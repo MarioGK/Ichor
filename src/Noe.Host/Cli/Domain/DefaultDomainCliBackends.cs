@@ -750,19 +750,32 @@ public sealed class DefaultImageCliBackend(
                     continue;
                 }
 
-                if (entry.Value.TryGetProperty("digest", out JsonElement digestEl)
-                    && digestEl.ValueKind == JsonValueKind.String)
+                if (!entry.Value.TryGetProperty("digest", out JsonElement digestEl))
                 {
-                    string digest = digestEl.GetString()?.Trim() ?? string.Empty;
-                    if (!string.IsNullOrEmpty(digest)
-                        && !string.Equals(digest, ToolchainLockInspector.PlaceholderToken, StringComparison.OrdinalIgnoreCase))
+                    issues.Add($"Missing required 'digest' on 'referenceBaseImages.{entry.Name}'.");
+                    continue;
+                }
+
+                if (digestEl.ValueKind != JsonValueKind.String)
+                {
+                    issues.Add($"Invalid 'digest' on 'referenceBaseImages.{entry.Name}': expected string.");
+                    continue;
+                }
+
+                string digest = digestEl.GetString()?.Trim() ?? string.Empty;
+                if (string.IsNullOrEmpty(digest))
+                {
+                    issues.Add($"Empty or whitespace 'digest' on 'referenceBaseImages.{entry.Name}'.");
+                    continue;
+                }
+
+                if (!string.Equals(digest, ToolchainLockInspector.PlaceholderToken, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool validOciDigest = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                        && Sha256Digest.TryParse(digest["sha256:".Length..], out _);
+                    if (!validOciDigest)
                     {
-                        bool validOciDigest = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
-                            && Sha256Digest.TryParse(digest["sha256:".Length..], out _);
-                        if (!validOciDigest)
-                        {
-                            issues.Add($"Malformed OCI digest on 'referenceBaseImages.{entry.Name}': expected 'sha256:<64 hex chars>'.");
-                        }
+                        issues.Add($"Malformed OCI digest on 'referenceBaseImages.{entry.Name}': expected 'sha256:<64 hex chars>'.");
                     }
                 }
             }
@@ -812,6 +825,10 @@ public sealed class DefaultImageCliBackend(
                     issues.Add($"Artifact '{artifactPath}' has malformed 'sha256' digest (expected 64 hex characters).");
                 }
             }
+        }
+        else
+        {
+            issues.Add($"Artifact '{artifactPath}' is missing required 'sha256'.");
         }
 
         if (obj.TryGetProperty("auxiliaryArtifacts", out JsonElement auxEl) && auxEl.ValueKind == JsonValueKind.Object)

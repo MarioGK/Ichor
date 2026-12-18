@@ -57,7 +57,7 @@ internal static class CliParseErrorRedactor
         var sanitized = new List<string>();
         foreach (string raw in rawMessages)
         {
-            string cleaned = ScrubMessage(raw, secretsToScrub, hasSensitiveFlag || isJoin || isSecretSet);
+            string cleaned = ScrubMessage(raw, secretsToScrub);
             if (!string.IsNullOrWhiteSpace(cleaned) && seen.Add(cleaned))
             {
                 sanitized.Add(cleaned);
@@ -228,11 +228,10 @@ internal static class CliParseErrorRedactor
             }
             else if (isJoin)
             {
-                int eq = arg.IndexOf('=');
-                if (eq > 0 && eq + 1 < arg.Length && IsSensitiveOptionToken(arg[..eq], out _))
+                int sep = arg.IndexOfAny(['=', ':']);
+                if (sep > 0 && sep + 1 < arg.Length && arg.StartsWith('-'))
                 {
-                    values.Add(arg[(eq + 1)..]);
-                    values.Add(arg);
+                    values.Add(arg[(sep + 1)..]);
                 }
             }
         }
@@ -242,7 +241,7 @@ internal static class CliParseErrorRedactor
         return values;
     }
 
-    private static string ScrubMessage(string raw, List<string> secretsToScrub, bool sensitiveContext)
+    private static string ScrubMessage(string raw, List<string> secretsToScrub)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -250,7 +249,6 @@ internal static class CliParseErrorRedactor
         }
 
         string cleaned = raw;
-        bool scrubbed = false;
         foreach (string secret in secretsToScrub)
         {
             if (string.IsNullOrEmpty(secret))
@@ -261,13 +259,7 @@ internal static class CliParseErrorRedactor
             if (cleaned.Contains(secret, StringComparison.Ordinal))
             {
                 cleaned = cleaned.Replace(secret, "<redacted>", StringComparison.Ordinal);
-                scrubbed = true;
             }
-        }
-
-        if (sensitiveContext && scrubbed)
-        {
-            return cleaned;
         }
 
         return cleaned;

@@ -18,6 +18,7 @@ internal sealed class StreamRingBuffer
     private int _head;
     private int _count;
     private long _coverageFloor = long.MaxValue;
+    private long _pendingBypassFloor;
     private long _publishedMaxSeq;
 
     public StreamRingBuffer(int capacity)
@@ -74,6 +75,7 @@ internal sealed class StreamRingBuffer
             {
                 _coverageFloor = Math.Max(dbMaxSeq, retentionFloor);
                 _publishedMaxSeq = dbMaxSeq;
+                ApplyPendingBypassFloorUnlocked();
                 return;
             }
 
@@ -97,6 +99,8 @@ internal sealed class StreamRingBuffer
                 _coverageFloor = Math.Max(dbMaxSeq, retentionFloor);
                 _publishedMaxSeq = dbMaxSeq;
             }
+
+            ApplyPendingBypassFloorUnlocked();
         }
     }
 
@@ -193,7 +197,14 @@ internal sealed class StreamRingBuffer
     {
         lock (_gate)
         {
-            if (_coverageFloor != long.MaxValue && seq > _coverageFloor)
+            if (_coverageFloor == long.MaxValue)
+            {
+                if (seq > _pendingBypassFloor)
+                {
+                    _pendingBypassFloor = seq;
+                }
+            }
+            else if (seq > _coverageFloor)
             {
                 _coverageFloor = seq;
             }
@@ -313,7 +324,8 @@ internal sealed class StreamRingBuffer
     {
         if (_coverageFloor == long.MaxValue)
         {
-            _coverageFloor = entry.Seq - 1;
+            _coverageFloor = Math.Max(entry.Seq - 1, _pendingBypassFloor);
+            _pendingBypassFloor = 0;
         }
 
         if (_entries.Length == 0)
@@ -343,6 +355,15 @@ internal sealed class StreamRingBuffer
         if (entry.Seq > _publishedMaxSeq)
         {
             _publishedMaxSeq = entry.Seq;
+        }
+    }
+
+    private void ApplyPendingBypassFloorUnlocked()
+    {
+        if (_pendingBypassFloor > 0)
+        {
+            _coverageFloor = Math.Max(_coverageFloor, _pendingBypassFloor);
+            _pendingBypassFloor = 0;
         }
     }
 }

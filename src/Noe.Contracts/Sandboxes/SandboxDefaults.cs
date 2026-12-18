@@ -61,7 +61,7 @@ public static class SandboxDefaults
 
     public static bool IsValidGuestPath(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/'))
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal))
             return false;
 
         int queryOrFragment = path.IndexOfAny(['?', '#']);
@@ -69,18 +69,46 @@ public static class SandboxDefaults
         if (pathOnly.Length == 0 || !pathOnly.StartsWith('/'))
             return false;
 
-        string normalized = pathOnly.TrimEnd('/');
+        string normalized = CollapseSlashes(pathOnly).TrimEnd('/');
         if (string.Equals(normalized, "/health", StringComparison.OrdinalIgnoreCase))
             return false;
 
         if (Uri.TryCreate($"https://localhost{path}", UriKind.Absolute, out Uri? parsed))
         {
-            string uriPath = parsed.AbsolutePath.TrimEnd('/');
+            string uriPath = CollapseSlashes(Uri.UnescapeDataString(parsed.AbsolutePath)).TrimEnd('/');
             if (string.Equals(uriPath, "/health", StringComparison.OrdinalIgnoreCase))
                 return false;
         }
 
         return true;
+    }
+
+    private static string CollapseSlashes(string path)
+    {
+        if (!path.Contains("//", StringComparison.Ordinal))
+            return path;
+
+        var chars = new char[path.Length];
+        int length = 0;
+        bool prevSlash = false;
+        for (int i = 0; i < path.Length; i++)
+        {
+            char c = path[i];
+            if (c == '/')
+            {
+                if (prevSlash)
+                    continue;
+                prevSlash = true;
+            }
+            else
+            {
+                prevSlash = false;
+            }
+
+            chars[length++] = c;
+        }
+
+        return new string(chars, 0, length);
     }
 
     public static string FormatCreateIdempotencyKey(IntentKey intentKey)

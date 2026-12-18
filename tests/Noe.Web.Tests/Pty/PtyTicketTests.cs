@@ -494,6 +494,46 @@ public sealed class PtyTicketTests
             new PtyAccessRequest(bobCtx, "sb-1", "pty-1", RequestedReadOnly: false));
         Assert.True(bobDecision.Allowed);
         Assert.True(bobDecision.ReadOnly);
+
+        // Non-member with no role claim -> denied 403 (ClaimsPrincipal path).
+        UserAccount charlie = (await identityService.CreateUserAsync(systemActor, "Charlie", "charlie", passphrase, CancellationToken.None)).Value;
+        var outsiderClaimsCtx = CreateAuthenticatedContext(charlie.UserId.Value, ws.WorkspaceId.Value, role: null);
+        PtyAccessDecision outsiderDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(outsiderClaimsCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.False(outsiderDecision.Allowed);
+        Assert.Equal(StatusCodes.Status403Forbidden, outsiderDecision.FailureStatusCode);
+
+        // Non-member with no role claim -> denied 403 (hostPrincipal path).
+        IssuedDeviceSession charlieSession = (await identityService.OpenSessionWithTokenAsync(charlie.UserId, passphrase, "dev-c", ua, null, CancellationToken.None)).Value;
+        DefaultHttpContext outsiderHostCtx = await RunHostGuardAsync(charlieSession.Token, ws.WorkspaceId.Value);
+        PtyAccessDecision outsiderHostDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(outsiderHostCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.False(outsiderHostDecision.Allowed);
+        Assert.Equal(StatusCodes.Status403Forbidden, outsiderHostDecision.FailureStatusCode);
+
+        // Removed member with no role claim -> denied 403.
+        NoeResult<WorkspaceMember> removed = await identityService.RemoveMemberAsync(systemActor, ws.WorkspaceId, bob.UserId, CancellationToken.None);
+        Assert.True(removed.IsSuccess);
+        DefaultHttpContext removedBobCtx = await RunHostGuardAsync(bobSession.Token, ws.WorkspaceId.Value);
+        PtyAccessDecision removedBobDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(removedBobCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.False(removedBobDecision.Allowed);
+        Assert.Equal(StatusCodes.Status403Forbidden, removedBobDecision.FailureStatusCode);
+
+        // Undefined WorkspaceRole enum on hostPrincipal -> denied 403 (never treated as read-write).
+        object principalKey = typeof(NoeHostGuards)
+            .GetField("PrincipalKey", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(null)!;
+        var badRoleCtx = new DefaultHttpContext();
+        badRoleCtx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("noe:workspace", ws.WorkspaceId.Value)], "NoeSession"));
+        badRoleCtx.Items[principalKey] = new Principal(
+            PrincipalKind.User,
+            UserId: alice.UserId,
+            WorkspaceRole: (WorkspaceRole)99);
+        PtyAccessDecision badRoleDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(badRoleCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.False(badRoleDecision.Allowed);
+        Assert.Equal(StatusCodes.Status403Forbidden, badRoleDecision.FailureStatusCode);
     }
 
     // -------------------------------------------------------------------------

@@ -79,11 +79,30 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
                     "Authenticated principal has an invalid workspace identifier.");
             }
 
+            if (hostPrincipal.WorkspaceRole is { } hostRole && !Enum.IsDefined(hostRole))
+            {
+                return PtyAccessDecision.Deny(
+                    StatusCodes.Status403Forbidden,
+                    "Authenticated principal has an invalid workspace role.");
+            }
+
             WorkspaceRole? resolvedRole = hostPrincipal.WorkspaceRole
                 ?? ResolveRole(httpContext.User, _options.RoleClaimType);
             if (resolvedRole is null && _identitySessions is not null)
             {
-                resolvedRole = await ResolveMembershipRoleAsync(hostUserId, workspaceId.Value, ct).ConfigureAwait(false);
+                MembershipLookupResult membership = await ResolveMembershipRoleAsync(hostUserId, workspaceId.Value, ct)
+                    .ConfigureAwait(false);
+                if (membership.Status == MembershipLookupStatus.NotActiveMember)
+                {
+                    return PtyAccessDecision.Deny(
+                        StatusCodes.Status403Forbidden,
+                        "Authenticated principal is not an active member of this workspace.");
+                }
+
+                if (membership.Status == MembershipLookupStatus.Found)
+                {
+                    resolvedRole = membership.Role;
+                }
             }
 
             WorkspaceRole role = resolvedRole ?? WorkspaceRole.Viewer;
@@ -119,7 +138,19 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
             WorkspaceRole? resolvedRole = ResolveRole(user, _options.RoleClaimType);
             if (resolvedRole is null && _identitySessions is not null)
             {
-                resolvedRole = await ResolveMembershipRoleAsync(userId, workspaceId.Value, ct).ConfigureAwait(false);
+                MembershipLookupResult membership = await ResolveMembershipRoleAsync(userId, workspaceId.Value, ct)
+                    .ConfigureAwait(false);
+                if (membership.Status == MembershipLookupStatus.NotActiveMember)
+                {
+                    return PtyAccessDecision.Deny(
+                        StatusCodes.Status403Forbidden,
+                        "Authenticated principal is not an active member of this workspace.");
+                }
+
+                if (membership.Status == MembershipLookupStatus.Found)
+                {
+                    resolvedRole = membership.Role;
+                }
             }
 
             WorkspaceRole role = resolvedRole ?? WorkspaceRole.Viewer;
@@ -145,14 +176,28 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
             "Authentication is required to issue a PTY attach ticket.");
     }
 
-    private async ValueTask<WorkspaceRole?> ResolveMembershipRoleAsync(
+    private enum MembershipLookupStatus
+    {
+        Unavailable,
+        NotActiveMember,
+        Found,
+    }
+
+    private readonly record struct MembershipLookupResult(MembershipLookupStatus Status, WorkspaceRole Role = default)
+    {
+        public static MembershipLookupResult Unavailable => new(MembershipLookupStatus.Unavailable);
+        public static MembershipLookupResult NotActiveMember => new(MembershipLookupStatus.NotActiveMember);
+        public static MembershipLookupResult Found(WorkspaceRole role) => new(MembershipLookupStatus.Found, role);
+    }
+
+    private async ValueTask<MembershipLookupResult> ResolveMembershipRoleAsync(
         UserId userId,
         WorkspaceId workspaceId,
         CancellationToken ct)
     {
         if (_identitySessions is null)
         {
-            return null;
+            return MembershipLookupResult.Unavailable;
         }
 
         NoeResult<IReadOnlyList<WorkspaceMember>> membersResult = await _identitySessions
@@ -161,18 +206,20 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
 
         if (!membersResult.IsSuccess || membersResult.Value is null)
         {
-            return null;
+            return MembershipLookupResult.Unavailable;
         }
 
         foreach (WorkspaceMember member in membersResult.Value)
         {
-            if (member.UserId == userId && member.RemovedAt is null && Enum.IsDefined(member.Role))
+            if (member.UserId == userId && member.RemovedAt is null)
             {
-                return member.Role;
+                return Enum.IsDefined(member.Role)
+                    ? MembershipLookupResult.Found(member.Role)
+                    : MembershipLookupResult.NotActiveMember;
             }
         }
 
-        return null;
+        return MembershipLookupResult.NotActiveMember;
     }
 
     private static WorkspaceId? ResolveWorkspaceId(ClaimsPrincipal user, string workspaceClaimType)

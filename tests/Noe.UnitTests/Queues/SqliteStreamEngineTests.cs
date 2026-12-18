@@ -843,6 +843,78 @@ public sealed class SqliteStreamEngineTests(ITestOutputHelper output) : IDisposa
         Assert.Equal(1002L, enumerator.Current.NextSeq);
     }
 
+    [Fact]
+    public async Task ColdRing_AppendAsync_followed_by_direct_bypass_Append_never_skips_bypassed_row()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        string path = DbPath("noe-stream-cold-bypass.db");
+        await using (var seedConn = await OpenConfiguredAsync(path, fullDurability: false))
+        {
+            await StreamSchemaSql.InitializeStreamDbAsync(seedConn);
+        }
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 15, 0, 0, TimeSpan.Zero));
+        var notifier = new CommitNotifier();
+        await using var innerExecutor = new StreamSqliteWriterActor(path, notifier, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero });
+        await using var readPool = new SqliteReadConnectionPool(path);
+        var ws = new WorkspaceId("ws-cold-bypass");
+        var topic = new TopicKey("thread:cold:events");
+
+        SqliteEventStream? streamRef = null;
+        bool bypassDone = false;
+        var executor = new InterceptingStreamWriteExecutor(innerExecutor, unit =>
+        {
+            if (!bypassDone && streamRef is not null)
+            {
+                bypassDone = true;
+                // Simulates direct Append(unit, ...) inserting row 2 in the same writer batch
+                // while row 1 from AppendAsync is pending on an uninitialized ring buffer.
+                streamRef.Append(unit, new StreamAppend(topic, ws, "bypass.event", "{\"seq\":2}", clock.GetUtcNow()));
+            }
+        });
+
+        var stream = new SqliteEventStream(
+            executor,
+            notifier,
+            async ct => await readPool.OpenAsync(ct),
+            new StreamEngineOptions { InMemoryRingCapacity = 16 },
+            clock);
+        streamRef = stream;
+
+        // Intentionally do NOT call InitializeAsync so the ring starts completely cold.
+        long seq1 = await stream.AppendAsync(new StreamAppend(topic, ws, "async.event", "{\"seq\":1}", clock.GetUtcNow()), cts.Token);
+        Assert.Equal(1L, seq1);
+        Assert.True(bypassDone);
+
+        long seq3 = await stream.AppendAsync(new StreamAppend(topic, ws, "async.event", "{\"seq\":3}", clock.GetUtcNow()), cts.Token);
+        Assert.Equal(3L, seq3);
+
+        var sub = new StreamSubscription(ws, TopicSet.From(topic), IncludeRetentionFloorReset: false);
+        List<StreamEntry> afterOne = await ReadEntriesAsync(stream, sub, afterSeq: 1L, expectedCount: 2);
+        Assert.Equal([2L, 3L], afterOne.Select(e => e.Seq).ToArray());
+        Assert.True(stream.SqliteReplayReads >= 1);
+
+        List<StreamEntry> fromStart = await ReadEntriesAsync(stream, sub, afterSeq: 0L, expectedCount: 3);
+        Assert.Equal([1L, 2L, 3L], fromStart.Select(e => e.Seq).ToArray());
+    }
+
+    private sealed class InterceptingStreamWriteExecutor(
+        IStreamWriteExecutor inner,
+        Action<IStreamWriteUnit> afterFirstOperation) : IStreamWriteExecutor
+    {
+        public ValueTask<T> ExecuteAsync<T>(
+            Func<IStreamWriteUnit, CancellationToken, ValueTask<T>> operation,
+            CancellationToken ct = default) =>
+            inner.ExecuteAsync(
+                async (unit, token) =>
+                {
+                    T result = await operation(unit, token).ConfigureAwait(false);
+                    afterFirstOperation(unit);
+                    return result;
+                },
+                ct);
+    }
+
     private static async Task<List<StreamEntry>> ReadEntriesAsync(
         SqliteEventStream stream,
         StreamSubscription subscription,
