@@ -124,6 +124,50 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.False(Directory.Exists(path));
     }
 
+    private sealed class PausingRemovalStore : IMutationLeaseStore
+    {
+        private readonly InMemoryMutationLeaseStore _inner = new();
+        public TaskCompletionSource Removing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ValueTask<WorktreeLeaseState> GetAsync(string path, CancellationToken ct) => _inner.GetAsync(path, ct);
+
+        public async ValueTask<bool> TryCommitAsync(WorktreeLeaseState next, CancellationToken ct)
+        {
+            if (!await _inner.TryCommitAsync(next, ct)) return false;
+            if (next.RemovalInProgress && Removing.TrySetResult()) await Resume.Task.WaitAsync(Generous);
+            return true;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RemovalBlocksEvenTakeoverUntilGitFinishes(bool force)
+    {
+        await InitAsync(Repo);
+        var store = new PausingRemovalStore();
+        var manager = new GitWorktreeManager(_runner, leases: new(store));
+        var other = new WorktreeMutationLeaseManager(store);
+        var path = Path.Combine(Root, "removing");
+        await manager.AddAsync(Repo, path, "HEAD");
+        File.WriteAllText(Path.Combine(path, "dirty"), "edits");
+        var removal = manager.RemoveAsync(Repo, path, force);
+        try
+        {
+            await store.Removing.Task.WaitAsync(Generous);
+            Assert.True(Directory.Exists(path));
+            Assert.Null(await other.TryAcquireAsync(Request(path, "reader", mode: LeaseMode.Read)));
+            Assert.Null(await other.TryAcquireAsync(Request(path, "other") with { TakeOver = true }));
+        }
+        finally { store.Resume.SetResult(); }
+        if (force) await removal;
+        else await Assert.ThrowsAsync<WorktreeDirtyException>(() => removal);
+        Assert.Equal(!force, Directory.Exists(path));
+        Assert.False((await store.GetAsync(path, default)).RemovalInProgress);
+        Assert.NotNull(await other.TryAcquireAsync(Request(path, "after")));
+    }
+
     [Fact]
     public void WorktreeManager_ParsesPorcelainRecords()
     {
@@ -409,6 +453,44 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.NotNull(await leases.TryAcquireAsync(Request(path, "t3")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleEpochRemainsFencedAcrossManagersAfterReleaseOrExpiry(bool expire)
+    {
+        var time = new FakeTimeProvider();
+        var store = new InMemoryMutationLeaseStore();
+        var leases = new WorktreeMutationLeaseManager(store, time);
+        var current = await leases.AcquireAsync(Request(Repo, "owner", 8));
+        if (expire)
+        {
+            time.Advance(current.Ttl);
+            Assert.Single(await leases.ReclaimExpiredAsync(Repo));
+        }
+        else Assert.True(await leases.ReleaseAsync(current));
+        var restarted = new WorktreeMutationLeaseManager(store, time);
+        var stale = await Assert.ThrowsAsync<WorktreeLeaseException>(() =>
+            restarted.TryAcquireAsync(Request(Repo, "owner", 7) with { TakeOver = true }));
+        Assert.Equal(WorktreeLeaseFailure.StaleOwnerEpoch, stale.Failure);
+        Assert.NotNull(await restarted.TryAcquireAsync(Request(Repo, "other", 1)));
+    }
+
+    [Fact]
+    public async Task GroupRejectsAndReleasesGrantsThatExpiredWaitingForTheLastPath()
+    {
+        var time = new FakeTimeProvider();
+        var leases = new WorktreeMutationLeaseManager(timeProvider: time);
+        var last = await leases.AcquireAsync(Request(Root, "blocker"));
+        var group = leases.AcquireAllAsync([Request(Repo, "group", ttl: TimeSpan.FromSeconds(1)), Request(Root, "group")]);
+        Assert.Single(await leases.GetActiveLeasesAsync(Repo));
+        time.Advance(TimeSpan.FromSeconds(2));
+        await leases.ReleaseAsync(last);
+        var failure = await Assert.ThrowsAsync<WorktreeLeaseException>(() => group.WaitAsync(Generous));
+        Assert.Equal(WorktreeLeaseFailure.Expired, failure.Failure);
+        Assert.Empty(await leases.GetActiveLeasesAsync(Repo));
+        Assert.Empty(await leases.GetActiveLeasesAsync(Root));
+    }
+
     [Fact]
     public async Task WorktreeManager_CombinedLeasesAcquireInSortedOrderWithoutDeadlock()
     {
@@ -513,6 +595,26 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.Equal(time.GetUtcNow(), list[1].CreatedAt);
         Assert.Equal(2, (await store.ListAsync(first.RepositoryKey, thread)).Count);
         Assert.Empty(await checkpoints.ListAsync(work, new ThreadId("another")));
+    }
+
+    [Fact]
+    public async Task RollbackSkipsPreservedAndOversizedFilesEvenWhenTheyExistInTheCheckpointIndex()
+    {
+        await InitAsync(Repo);
+        var leases = new WorktreeMutationLeaseManager();
+        var checkpoints = new GitCheckpointManager(_runner, leases);
+        var oversized = Path.Combine(Repo, "large.bin");
+        File.WriteAllText(oversized, "small");
+        var target = await checkpoints.CreateAsync(new(Repo, new("t1"), "before growth"));
+        const long size = 51L * 1024 * 1024;
+        using (var file = File.OpenWrite(oversized)) file.SetLength(size);
+        File.WriteAllText(Path.Combine(Repo, "a.txt"), "keep me");
+        File.WriteAllText(Path.Combine(Repo, "b.txt"), "restore me");
+        var lease = await leases.AcquireAsync(Request(Repo, "t1"));
+        await checkpoints.RollbackAsync(new(Repo, target, lease) { PreservePaths = ["a.txt"] });
+        Assert.Equal(size, new FileInfo(oversized).Length);
+        Assert.Equal("keep me", Read(Repo, "a.txt"));
+        Assert.Equal("b1", Read(Repo, "b.txt"));
     }
 
     [Fact]

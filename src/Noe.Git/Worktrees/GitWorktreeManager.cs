@@ -38,6 +38,7 @@ public sealed class WorktreeDirtyException(string worktreePath, WorktreeDirtySta
 public sealed class GitWorktreeManager(GitProcessRunner runner, CloneLockRegistry? locks = null,
     WorktreeMutationLeaseManager? leases = null)
 {
+    private readonly WorktreeMutationLeaseManager _leases = leases ?? new();
     private readonly CloneLockRegistry _locks = locks ?? new CloneLockRegistry();
 
     /// <summary>Adds a linked worktree at a reserved path.</summary>
@@ -178,7 +179,7 @@ public sealed class GitWorktreeManager(GitProcessRunner runner, CloneLockRegistr
 
     /// <summary>
     /// Removes a linked worktree and prunes stale metadata. A dirty worktree is refused unless
-    /// <paramref name="force"/> is true. When a lease manager is configured, a worktree leased by anyone
+    /// <paramref name="force"/> is true. A worktree leased by anyone
     /// other than <paramref name="lease"/> is refused as well.
     /// </summary>
     public async Task RemoveAsync(string repository, string worktreePath, bool force = false,
@@ -194,27 +195,20 @@ public sealed class GitWorktreeManager(GitProcessRunner runner, CloneLockRegistr
         if (worktree.IsLocked)
             throw new InvalidOperationException($"The worktree '{path}' is locked: {worktree.LockReason}");
 
-        if (leases != null)
+        await _leases.WithRemovalLeaseAsync(path, lease, async () =>
         {
-            var active = await leases.GetActiveLeasesAsync(path, cancellationToken);
-            if (active.Any(l => lease == null || l.LeaseId != lease.LeaseId))
-                throw new WorktreeLeaseException(WorktreeLeaseFailure.Conflict,
-                    $"The worktree '{path}' is leased by another holder.");
-            if (lease != null)
-                await leases.RequireValidLeaseAsync(lease, path, LeaseMode.Write, cancellationToken);
-        }
-
-        if (Directory.Exists(path))
-        {
-            var dirty = await GetDirtyStateAsync(path, cancellationToken);
-            if (dirty.IsDirty && !force)
-                throw new WorktreeDirtyException(path, dirty);
-            string[] forceArg = force ? ["--force"] : [];
-            var remove = await runner.RunAsync(repository, ["worktree", "remove", .. forceArg, "--", path],
-                cancellationToken: cancellationToken);
-            remove.RequireOutput();
-        }
-        await PruneCoreAsync(repository, cancellationToken);
+            if (Directory.Exists(path))
+            {
+                var dirty = await GetDirtyStateAsync(path, cancellationToken);
+                if (dirty.IsDirty && !force)
+                    throw new WorktreeDirtyException(path, dirty);
+                string[] forceArg = force ? ["--force"] : [];
+                var remove = await runner.RunAsync(repository, ["worktree", "remove", .. forceArg, "--", path],
+                    cancellationToken: cancellationToken);
+                remove.RequireOutput();
+            }
+            await PruneCoreAsync(repository, cancellationToken);
+        }, cancellationToken);
     }
 
     /// <summary>Prunes metadata of worktrees whose directories are gone.</summary>

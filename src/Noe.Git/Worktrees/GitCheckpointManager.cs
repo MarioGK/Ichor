@@ -102,17 +102,31 @@ public sealed class GitCheckpointManager
                 $"pre-rollback to {checkpoint.RefName}", parentOnPrevious: true, cancellationToken);
 
         var scan = await _scanner.ScanAsync(repo.Root, cancellationToken);
-        var excluded = scan.Gaps.Select(g => g.Path).Concat(preserve).Distinct(StringComparer.Ordinal).ToArray();
+        var excluded = scan.Gaps.Concat(checkpoint.Gaps).Select(g => g.Path).Concat(preserve)
+            .Distinct(StringComparer.Ordinal).ToArray();
         // Fence again right before the worktree changes: a takeover may have happened meanwhile.
         await _leases.RequireValidLeaseAsync(request.Lease, repo.Root, LeaseMode.Write, cancellationToken);
 
         using (var index = new CheckpointIndex())
         {
             (await index.RunAsync(_runner, repo.Root, ["read-tree", tree], cancellationToken)).RequireOutput();
+            // Use the same literal exclusions for cleanup and checkout. A gap today can be
+            // a regular file in the checkpoint index, including a file above a preserved path.
+            var listing = (await index.RunAsync(_runner, repo.Root,
+                ["ls-files", "-z", "--", ":/", .. excluded.Select(Exclude)], cancellationToken)).RequireOutput();
+            if (listing.Contains('\ufffd')) throw new InvalidDataException("Ambiguous UTF-8 in checkpoint paths.");
+            var ancestors = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in excluded)
+                for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+                    ancestors.Add(path[..slash]);
+
             // Relative to the checkpoint index, anything it does not hold is untracked; clean removes it.
             (await index.RunAsync(_runner, repo.Root, ["clean", "-f", "-d", "-q", "--", ":/", .. excluded.Select(Exclude)],
                 cancellationToken)).RequireOutput();
-            (await index.RunAsync(_runner, repo.Root, ["checkout-index", "-a", "-f"], cancellationToken)).RequireOutput();
+            foreach (var paths in listing.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Where(path => !ancestors.Contains(path)).Chunk(128))
+                (await index.RunAsync(_runner, repo.Root, ["checkout-index", "-f", "--", .. paths],
+                    cancellationToken)).RequireOutput();
         }
 
         var head = await ResolveHeadAsync(repo.Root, cancellationToken);

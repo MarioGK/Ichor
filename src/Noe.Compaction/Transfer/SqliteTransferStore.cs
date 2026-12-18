@@ -51,13 +51,38 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
         return result;
     }
 
+    /// <summary>Install the initial owner once. Missing current ownership is never inferred from a request.</summary>
+    public ValueTask<bool> BootstrapOwnershipAsync(ThreadOwnership owner, AuthorityTerm term, DateTimeOffset at,
+        CancellationToken ct = default) =>
+        ExecuteAsync(unit => Execute(unit, """
+            INSERT INTO thread_owners(thread_id,owner_epoch,owner_peer_id,authority_term,authority_log_index,committed_at_ms)
+            SELECT $thread,$epoch,$peer,$term,0,$now
+            WHERE NOT EXISTS (SELECT 1 FROM thread_owners WHERE thread_id=$thread)
+            """, ("$thread", owner.ThreadId.Value), ("$epoch", owner.OwnerEpoch.Value), ("$peer", owner.OwnerPeerId.Value),
+            ("$term", term.Value), ("$now", at.ToUnixTimeMilliseconds())) == 1, ct);
+
+    public async ValueTask ValidateFenceAsync(TransferFence fence, CancellationToken ct) =>
+        await ExecuteAsync(unit =>
+        {
+            ValidateFence(unit, fence, Read(unit, fence.TransferId));
+            return true;
+        }, ct);
+
+    private static void ValidateFence(IWriteUnit unit, TransferFence fence, TransferSnapshot? current, TransferSnapshot? next = null)
+    {
+        fence.RequireAuthority(unit);
+        fence.RequireSnapshot(current, next);
+        if (!OwnerMatches(unit, fence.ExpectedOwner, fence.ExpectedTerm))
+            throw new TransferFencedException(NoeErrorCode.StaleEpoch);
+    }
+
     public ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term, CancellationToken ct) =>
         ExecuteAsync(unit =>
         {
             var record = ThreadTransferRecord.Start(request, term);
             if (Read(unit, request.TransferId) is { } prior && prior.Request == request)
                 return NoeResult<ThreadTransferRecord>.Success(prior.Record);
-            if (!OwnerMatches(unit, record))
+            if (!OwnerMatches(unit, new(record.ThreadId, record.FromPeer, record.FromEpoch), term))
                 return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.StaleEpoch, "Source is fenced.");
             int inserted = Execute(unit, """
                 INSERT INTO thread_transfers(transfer_id,command_id,thread_id,from_peer_id,from_epoch,to_peer_id,
@@ -78,13 +103,14 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
 
     // Only a co-located, atomic Mode A projection can prove a crash occurred BEFORE
     // submission. Clearing the dispatch reservation fences any late CoCommit callback.
-    internal ValueTask<bool> TryCancelUnsubmittedAsync(TransferSnapshot previous, CancellationToken ct)
+    internal ValueTask<bool> TryCancelUnsubmittedAsync(TransferFence fence, CancellationToken ct)
     {
         if (modeA?.CoCommit != CoCommitAsync) return ValueTask.FromResult(false);
         return ExecuteAsync(unit =>
         {
-            var current = Read(unit, previous.Record.TransferId);
-            if (current?.Version != previous.Version || !current.CommitPending) return false;
+            var current = Read(unit, fence.TransferId);
+            ValidateFence(unit, fence, current);
+            if (!current!.CommitPending) return false;
             using var query = Command(unit, """
                 SELECT EXISTS(SELECT 1 FROM authority_log WHERE command_id=$id)
                     OR EXISTS(SELECT 1 FROM pending_authority_commands WHERE command_id=$id)
@@ -95,51 +121,100 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
         }, ct);
     }
 
-    public ValueTask<bool> TrySaveAsync(TransferSnapshot previous, TransferSnapshot next, CommittedCommand? commit, CancellationToken ct) =>
+    public ValueTask<bool> TrySaveAsync(TransferFence fence, TransferSnapshot next, CommittedCommand? commit, CancellationToken ct) =>
         ExecuteAsync(unit =>
         {
-            var current = Read(unit, previous.Record.TransferId);
-            if (current?.Version != previous.Version || current.Record != previous.Record) return false;
-            Save(unit, current, next, commit);
+            var current = Read(unit, fence.TransferId);
+            if (current?.Version != fence.Snapshot.Version || current.Record != fence.Snapshot.Record) return false;
+            if (commit == null)
+            {
+                ValidateFence(unit, fence, current, next);
+                Save(unit, current, next, null);
+            }
+            else
+            {
+                current.ValidateChange(next, commit);
+                Apply(unit, commit, requirePreparation: true);
+            }
             return true;
         }, ct);
 
-    /// <summary>Use as ModeAOptions.CoCommit to commit the ownership projection and log in
-    /// the very same FULL transaction. Never re-enter the SQLite writer from here.</summary>
+    /// <summary>Local Mode A submissions must have a matching durable dispatch reservation.</summary>
     public static ValueTask CoCommitAsync(IWriteUnit unit, CommittedCommand entry)
     {
-        if (entry.Command.Kind == TransferSnapshot.CommandKind)
-        {
-            var id = entry.Command.Payload.GetProperty("transferId").Deserialize<TransferId>(NoeJsonConventions.Options);
-            var previous = Read(unit, id) ?? throw new InvalidOperationException("Unknown transfer.");
-            Save(unit, previous, previous.Committed(entry), entry);
-        }
+        if (entry.Command.Kind == TransferSnapshot.CommandKind) Apply(unit, entry, requirePreparation: true);
         return ValueTask.CompletedTask;
     }
 
-    private static bool OwnerMatches(IWriteUnit unit, ThreadTransferRecord row)
+    /// <summary>Replay a verified log entry inside the caller's transaction. Followers need only
+    /// their initial ownership and ordered commits, never the source's private preparation.</summary>
+    public static void ApplyCommittedTransferProjection(IWriteUnit unit, CommittedCommand entry)
+    {
+        if (entry.Command.Kind != TransferSnapshot.CommandKind) return;
+        Execute(unit, Schema);
+        Apply(unit, entry, requirePreparation: false);
+    }
+
+    private static void Apply(IWriteUnit unit, CommittedCommand entry, bool requirePreparation)
+    {
+        var command = entry.Command;
+        var payload = command.Payload.Deserialize<TransferCommitPayload>(NoeJsonConventions.Options);
+        if (payload == null || payload.TransferId == default || payload.PackageDigest == default ||
+            payload.FromEpoch.Value is 0 or long.MaxValue || payload.FromPeer == payload.OwnerPeerId ||
+            payload.FromEpoch.Next() != payload.OwnerEpoch || command.PayloadDigest != Sha256Digest.Compute(command.Payload.GetRawText()) ||
+            command.Ownership != new ThreadOwnership(payload.ThreadId, payload.OwnerPeerId, payload.OwnerEpoch))
+            throw new InvalidDataException("Invalid committed ownership payload.");
+
+        var current = CurrentOwner(unit, payload.ThreadId) ?? throw new InvalidDataException("Missing current ownership.");
+        if (current.Index > entry.Index)
+        {
+            if (requirePreparation) throw new InvalidDataException("Local ownership commit is behind the current owner.");
+            return;
+        }
+        if (current.Index == entry.Index)
+        {
+            if (current.Owner != command.Ownership || current.Term != entry.Term || current.TransferId != payload.TransferId)
+                throw new InvalidDataException("Conflicting ownership at the applied log index.");
+            return;
+        }
+        if (current.Term > entry.Term || current.Owner.OwnerPeerId != payload.FromPeer || current.Owner.OwnerEpoch != payload.FromEpoch)
+            throw new InvalidDataException("Owner changed during transfer.");
+
+        var previous = Read(unit, payload.TransferId);
+        if (previous != null)
+            Save(unit, previous, previous.Committed(entry), entry);
+        else if (requirePreparation)
+            throw new InvalidDataException("Unknown local transfer.");
+        Execute(unit, """
+            UPDATE thread_owners SET superseded_at_ms=$now WHERE thread_id=$thread AND superseded_at_ms IS NULL;
+            INSERT INTO thread_owners(thread_id,owner_epoch,owner_peer_id,authority_term,authority_log_index,transfer_id,committed_at_ms)
+            VALUES ($thread,$epoch,$peer,$term,$idx,$id,$now)
+            """, ("$thread", payload.ThreadId.Value), ("$epoch", payload.OwnerEpoch.Value), ("$peer", payload.OwnerPeerId.Value),
+            ("$term", entry.Term.Value), ("$idx", entry.Index), ("$id", payload.TransferId.Value), ("$now", entry.CommittedAtMs));
+    }
+
+    private sealed record AppliedOwner(ThreadOwnership Owner, AuthorityTerm Term, long Index, TransferId? TransferId);
+
+    private static AppliedOwner? CurrentOwner(IWriteUnit unit, ThreadId thread)
     {
         using var query = Command(unit, """
-            SELECT owner_peer_id,owner_epoch FROM thread_owners WHERE thread_id=$thread AND superseded_at_ms IS NULL
-            """, ("$thread", row.ThreadId.Value));
+            SELECT owner_peer_id,owner_epoch,authority_term,authority_log_index,transfer_id
+            FROM thread_owners WHERE thread_id=$thread AND superseded_at_ms IS NULL
+            """, ("$thread", thread.Value));
         using var reader = query.ExecuteReader();
-        return !reader.Read() || (reader.GetString(0) == row.FromPeer.Value && reader.GetInt64(1) == row.FromEpoch.Value);
+        return reader.Read()
+            ? new(new(thread, new(reader.GetString(0)), new(reader.GetInt64(1))), new(reader.GetInt64(2)),
+                reader.GetInt64(3), reader.IsDBNull(4) ? null : new TransferId(reader.GetString(4)))
+            : null;
     }
+
+    private static bool OwnerMatches(IWriteUnit unit, ThreadOwnership expected, AuthorityTerm term) =>
+        CurrentOwner(unit, expected.ThreadId) is { } current && current.Owner == expected && current.Term <= term;
 
     private static void Save(IWriteUnit unit, TransferSnapshot previous, TransferSnapshot next, CommittedCommand? entry)
     {
         previous.ValidateChange(next, entry);
         var row = next.Record;
-        if (entry != null)
-        {
-            if (!OwnerMatches(unit, row)) throw new InvalidOperationException("Owner changed during transfer.");
-            Execute(unit, """
-                UPDATE thread_owners SET superseded_at_ms=$now WHERE thread_id=$thread AND superseded_at_ms IS NULL;
-                INSERT INTO thread_owners(thread_id,owner_epoch,owner_peer_id,authority_term,authority_log_index,transfer_id,committed_at_ms)
-                VALUES ($thread,$epoch,$peer,$term,$idx,$id,$now)
-                """, ("$thread", row.ThreadId.Value), ("$epoch", row.DestinationEpoch.Value), ("$peer", row.ToPeer.Value),
-                ("$term", entry.Term.Value), ("$idx", entry.Index), ("$id", row.TransferId.Value), ("$now", entry.CommittedAtMs));
-        }
         Execute(unit, """
             UPDATE thread_transfers SET state=$state, package_digest=$digest, authority_term=$term,
                 updated_at_ms=$now, reason=$reason WHERE transfer_id=$id

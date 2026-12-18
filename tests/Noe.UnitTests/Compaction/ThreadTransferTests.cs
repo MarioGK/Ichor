@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Providers;
+using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Authority.ModeA;
 using Noe.Compaction.Handoff;
@@ -30,12 +31,13 @@ public sealed class ThreadTransferTests : IDisposable
     private readonly TransferRequest _request = new(TransferId.New(), CommandId.New(), ThreadId.New(),
         new("source"), new(9), new("destination"), TransferTrigger.UserRequest, false, DateTimeOffset.UtcNow);
     private static readonly PeerId Anchor = new("anchor");
+    private ThreadOwnership InitialOwner => new(_request.ThreadId, _request.FromPeer, _request.FromEpoch);
     private TransferId Id => _request.TransferId;
     private string PathFor(string name) => Path.Combine(_temp.FullName, name);
     public void Dispose() => _temp.Delete(true);
 
     private async Task<ServiceProvider> OpenAsync(Action<IServiceCollection>? configure = null,
-        bool workspace = false, bool coCommit = true)
+        bool workspace = false, bool coCommit = true, bool bootstrap = true)
     {
         var services = new ServiceCollection().AddNoeSqliteWriters(PathFor("anchor"))
             .AddNoeAuthorityModeA(new(Anchor, NodeRole.Anchor, Anchor, _ => NodeRole.Worker,
@@ -51,6 +53,8 @@ public sealed class ThreadTransferTests : IDisposable
         }
         var provider = services.AddNoeThreadTransfer(PathFor("spool")).BuildServiceProvider();
         foreach (var service in provider.GetServices<IHostedService>()) await service.StartAsync(default);
+        if (bootstrap)
+            await provider.GetRequiredService<ITransferStore>().BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt);
         return provider;
     }
 
@@ -76,6 +80,124 @@ public sealed class ThreadTransferTests : IDisposable
             if (digest != null) Assert.Equal(digest, row.PackageDigest);
         }
         throw new InvalidOperationException();
+    }
+
+    [Fact]
+    public async Task MissingOwnershipFailsClosedAndBootstrapRequiresAnEmptyHistory()
+    {
+        await using var provider = await OpenAsync(bootstrap: false);
+        var store = provider.GetRequiredService<ITransferStore>();
+        var service = Service(provider);
+        Assert.Equal(NoeErrorCode.StaleEpoch, (await service.RequestAsync(_request)).Error!.Code);
+        Assert.Null(await service.GetAsync(Id));
+        Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt));
+        Assert.False(await store.BootstrapOwnershipAsync(InitialOwner with { OwnerEpoch = _request.FromEpoch.Next() },
+            AuthorityTerm.New(), _request.RequestedAt));
+        Ok(await service.RequestAsync(_request));
+    }
+
+    [Fact]
+    public async Task FollowerReplaysOwnershipWithoutLocalPreparationOrRegression()
+    {
+        await using var provider = await OpenAsync();
+        var service = Service(provider);
+        var first = await ReachAsync(service, TransferState.SourceRetired);
+        var second = _request with { TransferId = TransferId.New(), CommandId = CommandId.New(),
+            FromPeer = first.ToPeer, FromEpoch = first.DestinationEpoch, ToPeer = new("third") };
+        Ok(await service.RequestAsync(second));
+        Ok(await service.RunAsync(second.TransferId));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var stream = provider.GetRequiredService<AnchorAuthorityLog>().FollowAsync(0, timeout.Token).GetAsyncEnumerator();
+        Assert.True(await stream.MoveNextAsync());
+        var one = stream.Current;
+        Assert.True(await stream.MoveNextAsync());
+        var two = stream.Current;
+
+        await using var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("follower")).BuildServiceProvider();
+        var writer = follower.GetRequiredService<ISqliteWriteExecutor>();
+        var store = new SqliteTransferStore(writer);
+        Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt));
+        foreach (var entry in new[] { one, one, two, one, two })
+            await writer.ExecuteAsync((unit, _) =>
+            {
+                SqliteTransferStore.ApplyCommittedTransferProjection(unit, entry);
+                return ValueTask.FromResult(true);
+            });
+        Assert.Null(await store.ReadAsync(Id, default));
+        await using var db = await follower.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+        using var query = db.CreateCommand();
+        query.CommandText = """
+            SELECT owner_epoch,owner_peer_id,authority_log_index,(SELECT COUNT(*) FROM thread_owners)
+            FROM thread_owners WHERE superseded_at_ms IS NULL
+            """;
+        using var reader = query.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(second.FromEpoch.Next().Value, reader.GetInt64(0));
+        Assert.Equal(second.ToPeer.Value, reader.GetString(1));
+        Assert.Equal(two.Index, reader.GetInt64(2));
+        Assert.Equal(3, reader.GetInt64(3));
+        Assert.False(reader.Read());
+    }
+
+    [Fact]
+    public async Task AuthorityLossAfterDiscardKeepsSourceFrozenUntilFreshRecovery()
+    {
+        var log = Substitute.For<IAuthorityLog>();
+        log.IsAuthority.Returns(true);
+        log.CurrentTerm.Returns(AuthorityTerm.New());
+        var dest = Substitute.For<ITransferDestinationAgent>();
+        dest.DiscardAsync(Arg.Any<TransferFence>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var fence = call.Arg<TransferFence>();
+            Assert.Equal(InitialOwner, fence.ExpectedOwner);
+            if (fence.ExpectedTerm == AuthorityTerm.New()) log.IsAuthority.Returns(false);
+            return ValueTask.CompletedTask;
+        });
+        await using var provider = await OpenAsync(s => s.AddSingleton(log).AddSingleton(dest));
+        var service = Service(provider);
+        var before = await ReachAsync(service, TransferState.PackageDurable);
+        Assert.Equal(NoeErrorCode.StaleTerm, (await service.AbortAsync(Id, "cancel")).Error!.Code);
+        Assert.Equal(before, await service.GetAsync(Id));
+        Assert.True(_agent.IsFrozen(before.ThreadId));
+        log.CurrentTerm.Returns(AuthorityTerm.New().Next());
+        log.IsAuthority.Returns(true);
+        Assert.Equal(TransferState.RolledBack, Ok(await service.RecoverTransferAsync(Id)).State);
+        Assert.False(_agent.IsFrozen(before.ThreadId));
+    }
+
+    [Fact]
+    public async Task OwnerChangedDuringActivationRejectsParticipantMutationAndTransition()
+    {
+        var dest = Substitute.For<ITransferDestinationAgent>();
+        dest.PrepareAsync(Arg.Any<TransferFence>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
+            .Returns(call => _agent.PrepareAsync(call.Arg<TransferFence>(), call.Arg<TransferPackage>(), default));
+        dest.LookupReceiptAsync(Id, Arg.Any<Sha256Digest>(), Arg.Any<CancellationToken>())
+            .Returns(call => _agent.LookupReceiptAsync(Id, call.Arg<Sha256Digest>(), default));
+        await using var provider = await OpenAsync(s => s.AddSingleton(dest));
+        var service = Service(provider);
+        var committed = await ReachAsync(service, TransferState.OwnershipCommitted);
+        dest.ActivateAsync(Arg.Any<TransferFence>(), Arg.Any<DestinationReceipt>(), Arg.Any<CancellationToken>())
+            .Returns(call => ChangeOwnerAsync(call.Arg<TransferFence>(), call.Arg<DestinationReceipt>()));
+
+        async ValueTask<NoeResult<HandoffState>> ChangeOwnerAsync(TransferFence fence, DestinationReceipt receipt)
+        {
+            Assert.Equal(new ThreadOwnership(committed.ThreadId, committed.ToPeer, committed.DestinationEpoch), fence.ExpectedOwner);
+            Assert.Equal(committed.AuthorityTerm, fence.ExpectedTerm);
+            await provider.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            {
+                using var change = unit.Connection.CreateCommand();
+                change.Transaction = unit.Transaction;
+                change.CommandText = "UPDATE thread_owners SET owner_epoch=owner_epoch+1 WHERE superseded_at_ms IS NULL";
+                return ValueTask.FromResult(change.ExecuteNonQuery());
+            });
+            return await _agent.ActivateAsync(fence, receipt, default);
+        }
+
+        Assert.Equal(NoeErrorCode.StaleEpoch, (await service.AdvanceAsync(Id)).Error!.Code);
+        Assert.Equal(committed, await service.GetAsync(Id));
+        Assert.False(_agent.IsActivated(Id));
+        Assert.True(_agent.IsFrozen(_request.ThreadId));
     }
 
     [Theory]
@@ -212,7 +334,7 @@ public sealed class ThreadTransferTests : IDisposable
     {
         var dest = Substitute.For<ITransferDestinationAgent>();
         var incorrect = new DestinationReceipt(Id, Sha256Digest.New());
-        dest.PrepareAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
+        dest.PrepareAsync(Arg.Any<TransferFence>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
             .Returns(call => ValueTask.FromResult(NoeResult<DestinationReceipt>.Success(atCommit
                 ? new DestinationReceipt(Id, call.Arg<TransferPackage>().Manifest.PackageDigest) : incorrect)));
         dest.LookupReceiptAsync(Id, Arg.Any<Sha256Digest>(), Arg.Any<CancellationToken>())
@@ -275,7 +397,7 @@ public sealed class ThreadTransferTests : IDisposable
     {
         var dest = Substitute.For<ITransferDestinationAgent>();
         DestinationReceipt? receipt = null;
-        dest.PrepareAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
+        dest.PrepareAsync(Arg.Any<TransferFence>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
                 receipt = new(Id, call.Arg<TransferPackage>().Manifest.PackageDigest);
@@ -283,7 +405,7 @@ public sealed class ThreadTransferTests : IDisposable
             });
         dest.LookupReceiptAsync(Id, Arg.Any<Sha256Digest>(), Arg.Any<CancellationToken>())
             .Returns(call => ValueTask.FromResult(call.Arg<Sha256Digest>() == receipt?.PackageDigest ? receipt : null));
-        dest.ActivateAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<DestinationReceipt>(), Arg.Any<CancellationToken>())
+        dest.ActivateAsync(Arg.Any<TransferFence>(), Arg.Any<DestinationReceipt>(), Arg.Any<CancellationToken>())
             .Returns(ValueTask.FromResult(NoeResult<HandoffState>.Success(HandoffState.ConfirmedUnsent)),
                 ValueTask.FromResult(NoeResult<HandoffState>.Success(HandoffState.Inline)));
         await using var provider = await OpenAsync(s => s.AddSingleton(dest));
@@ -294,8 +416,8 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.True(_agent.IsFrozen(_request.ThreadId));
         Assert.Equal("PointOfNoReturnPassed", (await service.AbortAsync(Id, "unsafe")).Error!.Message);
         Assert.Equal(TransferState.SourceRetired, Ok(await service.RecoverTransferAsync(Id)).State);
-        await dest.Received(1).PrepareAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>());
-        await dest.Received(2).ActivateAsync(committed, receipt!, Arg.Any<CancellationToken>());
+        await dest.Received(1).PrepareAsync(Arg.Any<TransferFence>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>());
+        await dest.Received(2).ActivateAsync(Arg.Is<TransferFence>(f => f.Record == committed), receipt!, Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -383,25 +505,25 @@ public sealed class ThreadTransferTests : IDisposable
         var source = Substitute.For<ITransferSourceRuntime>();
         var dest = Substitute.For<ITransferDestinationRuntime>();
         var events = new List<string>();
-        source.FreezeAdmissionAsync(_request, Arg.Any<CancellationToken>()).Returns(_ =>
+        source.FreezeAdmissionAsync(Arg.Is<TransferFence>(f => f.Request == _request && f.ExpectedOwner == InitialOwner), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             Assert.Equal(2, holds.Active.Count);
             events.Add("freeze");
             return ValueTask.FromResult(NoeResult<bool>.Success(true));
         });
-        source.CancelCompactionAsync(_request.ThreadId, _request.FromEpoch, Arg.Any<CancellationToken>()).Returns(_ =>
+        source.CancelCompactionAsync(Arg.Is<TransferFence>(f => f.ExpectedOwner == InitialOwner), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             events.Add("cancel");
             return ValueTask.CompletedTask;
         });
-        source.DrainAsync(_request, Arg.Any<CancellationToken>()).Returns(_ =>
+        source.DrainAsync(Arg.Is<TransferFence>(f => f.Request == _request && f.ExpectedOwner == InitialOwner), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             events.Add("drain");
             return ValueTask.CompletedTask;
         });
-        dest.EnsureAwakeAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<CancellationToken>()).Returns(call =>
+        dest.EnsureAwakeAsync(Arg.Any<TransferFence>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
-            var row = call.Arg<ThreadTransferRecord>();
+            var row = call.Arg<TransferFence>().Record;
             Assert.NotNull(row.PackageDigest);
             events.Add(row.State.ToString());
             return ValueTask.FromResult(new GuestReadiness(new("guest"), GuestReadinessStage.ExecutionReady,
@@ -414,7 +536,7 @@ public sealed class ThreadTransferTests : IDisposable
             events.Add("activate");
             return ValueTask.FromResult(true);
         });
-        source.RetireAsync(Arg.Any<ThreadTransferRecord>(), new OwnerEpoch(10), Arg.Any<CancellationToken>()).Returns(_ =>
+        source.RetireAsync(Arg.Is<TransferFence>(f => f.ExpectedOwner.OwnerEpoch == new OwnerEpoch(10)), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             events.Add("retire");
             return ValueTask.CompletedTask;
@@ -464,10 +586,32 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.True((await new AttachmentCasStore(options).VerifyIntegrityAsync(attachment.Digest)).IsValid);
         if (abort)
         {
+            // Re-open staging through a fresh participant. Each same-length change leaves
+            // prepared.json and the advertised package digest untouched.
+            var restarted = ActivatorUtilities.CreateInstance<WorkspaceTransferDestinationAgent>(provider);
+            var paths = new[]
+            {
+                staged.GetJournalPath(row.ThreadId, generation),
+                new AttachmentCasStore(options).GetObjectPath(attachment.Digest),
+                Path.Combine(work, "tracked"), Path.Combine(work, "untracked")
+            };
+            foreach (var path in paths)
+            {
+                var original = File.ReadAllBytes(path);
+                var changed = original.ToArray();
+                changed[0] ^= 1;
+                File.WriteAllBytes(path, changed);
+                Assert.Null(await restarted.LookupReceiptAsync(Id, manifest.PackageDigest, default));
+                File.WriteAllBytes(path, original);
+            }
+            Assert.Equal(receipt, await restarted.LookupReceiptAsync(Id, manifest.PackageDigest, default));
+            File.Delete(Path.Combine(work, "untracked"));
+            Assert.False((await service.AdvanceAsync(Id)).IsSuccess);
+            Assert.Equal(row, await service.GetAsync(Id));
             Assert.Null(activation);
             Ok(await service.AbortAsync(Id, "test"));
             Assert.False(Directory.Exists(root));
-            await source.Received(1).UnfreezeAsync(_request, Arg.Any<CancellationToken>());
+            await source.Received(1).UnfreezeAsync(Arg.Is<TransferFence>(f => f.Request == _request && f.ExpectedOwner == InitialOwner), Arg.Any<CancellationToken>());
             Assert.Equal("worktree", File.ReadAllText(file));
             Assert.Equal(appended.Frames.Single(), Assert.Single(await journals.ReadFramesAsync(row.ThreadId, generation)));
         }

@@ -86,8 +86,36 @@ public sealed class GitTransferPackageImporter(GitProcessRunner runner)
         return new(package, work, conflicts);
     }
 
-    private static async Task<GitTransferPackage> ReadPackageAsync(TransferGit git, string source,
-        Sha256Digest? expected, CancellationToken token)
+    /// <summary>Recheck inactive staging against the sealed manifest without changing the live index or refs.</summary>
+    public async Task VerifyRestoredAsync(string work, GitTransferManifest manifest, Sha256Digest expected,
+        CancellationToken cancellationToken = default)
+    {
+        if (Sha256Digest.Compute(JsonSerializer.SerializeToUtf8Bytes(manifest, Json)) != expected)
+            throw new InvalidDataException("Staged Git manifest digest mismatch.");
+        SymlinkGuard.EnsureNoEscapingSymlinks(Path.GetPathRoot(work)!, Path.Combine(work, ".git"));
+        if (!Directory.Exists(Path.Combine(work, ".git"))) throw new InvalidDataException("Missing staged repository.");
+        using var git = new TransferGit(runner, cancellationToken);
+        await git.InitializeAsync(manifest.ObjectFormat, work);
+        var (index, entries) = await git.TreeAsync(await git.IndexAsync(work));
+        if (index != manifest.Index || await git.HeadAsync(work) != manifest.Head ||
+            manifest.Refs.Except(await git.RefsAsync(work)).Any())
+            throw new InvalidDataException("Staged Git index or refs changed.");
+        var untracked = TransferGit.Records(await git.OutputAsync(work, "ls-files", "-z", "--others"));
+        if (!untracked.ToHashSet(StringComparer.Ordinal).SetEquals(manifest.UntrackedPaths))
+            throw new InvalidDataException("Staged untracked paths changed.");
+        await VerifyWorktreeAsync(git, manifest, entries, work, null, cancellationToken);
+    }
+
+    /// <summary>Validate files in an already published export before reusing it after restart.</summary>
+    public static async Task VerifyExportAsync(string source, Sha256Digest expected, CancellationToken token)
+    {
+        var package = await ReadManifestAsync(source, expected, token);
+        if (await HashAsync(Path.Combine(source, Bundle), token) != package.Manifest.BundleSha256 ||
+            await HashAsync(Path.Combine(source, Tar), token) != package.Manifest.UntrackedSha256)
+            throw new InvalidDataException("Exported Git content digest mismatch.");
+    }
+
+    private static async Task<GitTransferPackage> ReadManifestAsync(string source, Sha256Digest? expected, CancellationToken token)
     {
         foreach (var file in new[] { Metadata, Receipt, Bundle, Tar })
             SymlinkGuard.EnsureNoEscapingSymlinks(source, file);
@@ -108,6 +136,14 @@ public sealed class GitTransferPackageImporter(GitProcessRunner runner)
         if (manifest.SchemaVersion != Schema || manifest.ObjectFormat is not ("sha1" or "sha256"))
             throw new InvalidDataException("Unsupported transfer schema or object format.");
 
+        return new(manifest, digest);
+    }
+
+    private static async Task<GitTransferPackage> ReadPackageAsync(TransferGit git, string source,
+        Sha256Digest? expected, CancellationToken token)
+    {
+        var package = await ReadManifestAsync(source, expected, token);
+        var manifest = package.Manifest;
         // Reopen only private copies after hashing, even if the transport can replace package files.
         foreach (var (file, hash) in new[] { (Bundle, manifest.BundleSha256), (Tar, manifest.UntrackedSha256) })
         {
@@ -115,7 +151,7 @@ public sealed class GitTransferPackageImporter(GitProcessRunner runner)
             File.Copy(Path.Combine(source, file), path);
             if (await HashAsync(path, token) != hash) throw new InvalidDataException(file + " digest mismatch.");
         }
-        return new(manifest, digest);
+        return package;
     }
 
     private static async Task<string> VerifyBundleAsync(TransferGit git, GitTransferManifest manifest, string bundle)

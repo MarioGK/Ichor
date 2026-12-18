@@ -49,6 +49,10 @@ public sealed record WorktreeLeaseState(
     long LastFenceToken,
     ImmutableArray<WorktreeMutationLease> Leases)
 {
+    // These fences belong to the path, independently of expiring grants.
+    public ImmutableDictionary<ThreadId, long> HighestEpochs { get; init; } = ImmutableDictionary<ThreadId, long>.Empty;
+    public bool RemovalInProgress { get; init; }
+
     public static WorktreeLeaseState Empty(string worktreePath) => new(worktreePath, 0, 0, []);
 }
 

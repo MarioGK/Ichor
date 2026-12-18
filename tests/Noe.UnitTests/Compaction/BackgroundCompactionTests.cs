@@ -8,6 +8,7 @@ using Noe.Compaction.Background;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Sandboxes;
+using Noe.Data;
 using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Queues.Engine;
@@ -209,6 +210,95 @@ public sealed class BackgroundCompactionTests
             r.OrderingKey == "providerThread:source" && !r.PayloadJson.Contains(Session.ResumeToken!)), None);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Migrated_database_keeps_preparation_and_projects_only_provider_decisions(bool adopted)
+    {
+        var directory = Directory.CreateTempSubdirectory("noe-k01-migrated-");
+        try
+        {
+            await new NoeDbInitializer().InitializeAsync(Path.Combine(directory.FullName, "noe.db"),
+                Path.Combine(directory.FullName, "backups"));
+            await using var sp = Open(directory.FullName);
+            var service = sp.GetRequiredService<BackgroundCompactionService>();
+            var store = sp.GetRequiredService<ICompactionAdoptionStore>();
+            Assert.True((await Prepare(service)).IsSuccess);
+            await using var db = await sp.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM compaction_adoptions";
+            Assert.Equal(0L, query.ExecuteScalar());
+            Assert.Equal(Prepared, (await store.GetAsync(Key, None))!.State);
+
+            var intent = Intent;
+            Assert.True((await service.RecordAdoptionIntentAsync(intent, None)).IsSuccess);
+            query.CommandText = "SELECT state FROM compaction_adoptions";
+            Assert.Equal("adopting", query.ExecuteScalar());
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            var pending = (await store.GetAsync(Key, None))!;
+            var next = pending with
+            {
+                State = adopted ? Completed : Aborted,
+                Intent = intent with { State = adopted ? CompactionAdoptionState.Adopted : CompactionAdoptionState.RolledBack,
+                    CompletionReceipt = adopted ? Key : null },
+                UpdatedAt = _clock.GetUtcNow()
+            };
+            Assert.True(await store.TryReplaceAsync(pending, next, None));
+            Assert.False(await store.TryReplaceAsync(pending, next, None));
+            Assert.Equal(next, await store.GetAsync(Key, None));
+            query.CommandText = """
+                SELECT thread_id,owner_epoch,source_digest,copy_digest,state,completion_receipt,created_at_ms,completed_at_ms
+                FROM compaction_adoptions WHERE provider_thread_id='source' AND copy_id='copy'
+                """;
+            using var reader = query.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(Session.ThreadId.Value, reader.GetString(0));
+            Assert.Equal(Session.OwnerEpoch.Value, reader.GetInt64(1));
+            Assert.Equal(Source.Value, reader.GetString(2));
+            Assert.Equal(Copy.Value, reader.GetString(3));
+            Assert.Equal(adopted ? "adopted" : "rolled_back", reader.GetString(4));
+            Assert.Equal(next.Intent.CompletionReceipt, reader.IsDBNull(5) ? null : reader.GetString(5));
+            Assert.Equal(intent.CreatedAt.ToUnixTimeMilliseconds(), reader.GetInt64(6));
+            Assert.Equal(next.UpdatedAt.ToUnixTimeMilliseconds(), reader.GetInt64(7));
+            Assert.False(reader.Read());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Standalone_database_keeps_pending_swaps_from_the_original_json_table()
+    {
+        var directory = Directory.CreateTempSubdirectory("noe-k01-legacy-");
+        try
+        {
+            await using (var before = Open(directory.FullName))
+            {
+                var service = before.GetRequiredService<BackgroundCompactionService>();
+                Assert.True((await Prepare(service)).IsSuccess);
+                Assert.True((await service.RecordAdoptionIntentAsync(Intent, None)).IsSuccess);
+                await before.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+                {
+                    using var cmd = unit.Connection.CreateCommand();
+                    cmd.Transaction = unit.Transaction;
+                    cmd.CommandText = """
+                        DROP TABLE compaction_adoptions;
+                        ALTER TABLE compaction_adoption_records RENAME TO compaction_adoptions;
+                        """;
+                    return ValueTask.FromResult(cmd.ExecuteNonQuery());
+                });
+            }
+
+            await using var after = Open(directory.FullName);
+            var store = after.GetRequiredService<ICompactionAdoptionStore>();
+            Assert.Equal(Intent, (await store.GetAsync(Key, None))!.Intent);
+            await using var db = await after.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT state FROM compaction_adoptions WHERE provider_thread_id='source' AND copy_id='copy'";
+            Assert.Equal("adopting", query.ExecuteScalar());
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Fact]
     public async Task Grown_tail_adopts_once_and_provider_sees_committed_sqlite_intent_before_swap()
     {
@@ -229,7 +319,7 @@ public sealed class BackgroundCompactionTests
                     var intent = call.Arg<CompactionAdoptionIntent>();
                     await using var db = await sp.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
                     using var cmd = db.CreateCommand();
-                    cmd.CommandText = "SELECT state FROM compaction_adoptions WHERE intent_id='adopt:source:copy'";
+                    cmd.CommandText = "SELECT state FROM compaction_adoptions WHERE provider_thread_id='source' AND copy_id='copy'";
                     seen.Add((string)cmd.ExecuteScalar()!);
                     Assert.Equal(Intent, intent);
                     Assert.Equal(0, await service.ScavengeAsync(None));
