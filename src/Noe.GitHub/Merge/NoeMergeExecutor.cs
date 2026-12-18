@@ -102,7 +102,7 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
             return new(OutcomeValue(original, MergeStatus.NeedsYou,
                 "Missing or inconsistent live PR while observing merge queue."), RemovedWithoutMerge: false);
 
-        if (!string.Equals(pull.Pr.Repository, original.RepositoryId, StringComparison.Ordinal) ||
+        if (!string.Equals(pull.Pr.Repository, original.RepositoryId, StringComparison.OrdinalIgnoreCase) ||
             pull.Pr.PrNumber != original.PrNumber ||
             !string.Equals(pull.Pr.BaseRef, original.BaseBranch, StringComparison.Ordinal))
             return new(OutcomeValue(original, MergeStatus.Conflict,
@@ -110,6 +110,10 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
 
         if (original.IsMergeGroup)
         {
+            if (pull.GroupHead is not null &&
+                !string.Equals(pull.GroupHead, original.ExpectedHeadSha.Value, StringComparison.OrdinalIgnoreCase))
+                return new(OutcomeValue(original, MergeStatus.Conflict,
+                    "Observed merge group head SHA does not match the queued request."), RemovedWithoutMerge: false);
             if (!pull.Merged && (pull.InMergeQueue || pull.GroupHead is not null))
                 return new(OutcomeValue(original, MergeStatus.EnqueuedInMergeQueue,
                     "PR is still in the merge queue."), RemovedWithoutMerge: false);
@@ -117,7 +121,7 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
                 "Cannot confirm a synthetic merge group round from the PR state alone."), RemovedWithoutMerge: false);
         }
 
-        if (!string.Equals(pull.Pr.HeadSha, original.ExpectedHeadSha.Value, StringComparison.Ordinal))
+        if (!string.Equals(pull.Pr.HeadSha, original.ExpectedHeadSha.Value, StringComparison.OrdinalIgnoreCase))
             return new(OutcomeValue(original, MergeStatus.Conflict,
                 "Observed PR head SHA does not match the queued request."), RemovedWithoutMerge: false);
 
@@ -149,8 +153,9 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
     {
         var pr = pull.Pr;
         var head = request.IsMergeGroup ? pull.GroupHead : pr.HeadSha;
-        if (pr.BaseRef != request.BaseBranch || head != request.ExpectedHeadSha.Value ||
-            request.IsMergeGroup && head == pr.HeadSha ||
+        if (!string.Equals(pr.BaseRef, request.BaseBranch, StringComparison.Ordinal) ||
+            !string.Equals(head, request.ExpectedHeadSha.Value, StringComparison.OrdinalIgnoreCase) ||
+            request.IsMergeGroup && string.Equals(head, pr.HeadSha, StringComparison.OrdinalIgnoreCase) ||
             !GitRevision.TryParse(pr.BaseSha, out var liveBase))
             return Outcome(request, MergeStatus.Conflict, "PR head, merge group or target branch changed.");
 
@@ -304,7 +309,8 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
                 // The PR is already queued. Signal only the verified synthetic SHA, never PUT it as a PR head.
                 var check = await app.UpsertCheckRunAsync(new(request.RepositoryId, CheckSourceIdentity.NoeProofOfWorkCheckName,
                     request.ExpectedHeadSha.Value, id.Value, "completed", "success"), ct);
-                if (check.HeadSha != request.ExpectedHeadSha.Value || check.Status != "completed" || check.Conclusion != "success")
+                if (!string.Equals(check.HeadSha, request.ExpectedHeadSha.Value, StringComparison.OrdinalIgnoreCase) ||
+                    check.Status != "completed" || check.Conclusion != "success")
                     throw new InvalidDataException("Unconfirmed group check.");
                 await ledger.ConfirmAsync(id, new(JsonSerializer.Serialize(new { checkRunId = check.Id })), CancellationToken.None);
                 return Outcome(request, MergeStatus.EnqueuedInMergeQueue, "Merge group verified.", attempts);
@@ -351,7 +357,7 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
         // Some App clients return 422 as a rejection without a status code. Re-read instead of
         // treating a head mismatch, validation failure or merge conflict as permission to update.
         var fresh = await api.ReadAsync(request.RepositoryId, request.PrNumber, ct);
-        if (fresh != null && (fresh.Pr.BaseSha != request.ExpectedBaseSha.Value ||
+        if (fresh != null && (!string.Equals(fresh.Pr.BaseSha, request.ExpectedBaseSha.Value, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(fresh.Pr.MergeStateStatus, "behind", StringComparison.OrdinalIgnoreCase) ||
             result.ErrorMessage?.Contains("out of date", StringComparison.OrdinalIgnoreCase) == true))
             return await ExecuteAsync(request, fresh, afterRejection: true, ct);

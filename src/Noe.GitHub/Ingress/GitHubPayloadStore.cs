@@ -15,11 +15,18 @@ public sealed class GitHubPayloadStore
     public const string RefPrefix = "cas:sha256:";
 
     private readonly string _root;
+    private readonly TimeProvider _timeProvider;
 
     public GitHubPayloadStore(GitHubIngressOptions options)
+        : this(options, TimeProvider.System)
+    {
+    }
+
+    public GitHubPayloadStore(GitHubIngressOptions options, TimeProvider? timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
         _root = GitHubIngressOptions.RequirePrivatePayloadDirectory(options.PayloadDirectory);
+        _timeProvider = timeProvider ?? TimeProvider.System;
         PayloadRetention = options.PayloadRetention > TimeSpan.Zero ? options.PayloadRetention : TimeSpan.FromDays(7);
         StagingDirectory = Path.Combine(_root, "staging");
         // A symlinked root would have its target chmod-ed below and every payload written through it (R-RET15A L10).
@@ -149,8 +156,18 @@ public sealed class GitHubPayloadStore
         if (File.Exists(target))
         {
             if (Verify(body.Digest))
-                return FormatRef(body.Digest);
-            replaceTampered = true;
+            {
+                if (TryTouchLastWriteTimeUtc(target))
+                    return FormatRef(body.Digest);
+
+                // A concurrent purge deleted the file (and possibly its empty shard directory) after Verify.
+                CreatePrivateDirectory(Path.Combine(_root, "sha256"));
+                CreatePrivateDirectory(Path.GetDirectoryName(target)!);
+            }
+            else
+            {
+                replaceTampered = true;
+            }
         }
 
         string staged;
@@ -248,46 +265,63 @@ public sealed class GitHubPayloadStore
             : null;
 
         int deleted = 0;
-        foreach (var subdirPath in Directory.EnumerateDirectories(shaRoot))
+        IEnumerable<string> subdirPaths;
+        try
+        {
+            subdirPaths = Directory.EnumerateDirectories(shaRoot).ToArray();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return 0;
+        }
+
+        foreach (var subdirPath in subdirPaths)
         {
             var subdir = new DirectoryInfo(subdirPath);
-            if (IsLinkOrReparsePoint(subdir) || subdir.Name.Length != 2 || !IsHex(subdir.Name))
+            if (IsLinkOrReparsePoint(subdir) || subdir.Name.Length != 2 || !IsLowerHex(subdir.Name))
                 continue;
 
             var fullSubdir = Path.GetFullPath(subdir.FullName);
             if (!fullSubdir.StartsWith(fullShaRoot, comparison))
                 continue;
 
-            foreach (var entryPath in Directory.EnumerateFileSystemEntries(subdir.FullName))
+            try
             {
-                var file = new FileInfo(entryPath);
-                if (IsLinkOrReparsePoint(file) || !file.Exists || (file.Attributes & FileAttributes.Directory) != 0)
-                    continue;
-                if (!file.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var digest = file.Name[..^5];
-                if (digest.Length != 64 || !IsHex(digest))
-                    continue;
-                if (protectedLookup is not null && protectedLookup.Contains(digest))
-                    continue;
-
-                var fullFile = Path.GetFullPath(file.FullName);
-                if (!fullFile.StartsWith(fullShaRoot, comparison))
-                    continue;
-
-                if (file.LastWriteTimeUtc >= cutoffUtc)
-                    continue;
-
-                try
+                foreach (var entryPath in Directory.EnumerateFileSystemEntries(subdir.FullName))
                 {
-                    File.Delete(file.FullName);
-                    deleted++;
+                    var file = new FileInfo(entryPath);
+                    if (IsLinkOrReparsePoint(file) || !file.Exists || (file.Attributes & FileAttributes.Directory) != 0)
+                        continue;
+                    if (!file.Name.EndsWith(".json", StringComparison.Ordinal))
+                        continue;
+
+                    var digest = file.Name[..^5];
+                    if (digest.Length != 64 || !IsLowerHex(digest) || !digest.StartsWith(subdir.Name, StringComparison.Ordinal))
+                        continue;
+                    if (protectedLookup is not null && protectedLookup.Contains(digest))
+                        continue;
+
+                    var fullFile = Path.GetFullPath(file.FullName);
+                    if (!fullFile.StartsWith(fullShaRoot, comparison))
+                        continue;
+
+                    try
+                    {
+                        if (file.LastWriteTimeUtc >= cutoffUtc)
+                            continue;
+
+                        File.Delete(file.FullName);
+                        deleted++;
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        // Removed concurrently (FileNotFound/DirectoryNotFound), locked, or inaccessible; skip without aborting.
+                    }
                 }
-                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-                {
-                    // Removed concurrently.
-                }
+            }
+            catch (DirectoryNotFoundException)
+            {
+                continue;
             }
 
             try
@@ -295,13 +329,31 @@ public sealed class GitHubPayloadStore
                 if (!Directory.EnumerateFileSystemEntries(subdir.FullName).Any())
                     Directory.Delete(subdir.FullName, recursive: false);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                // Keep directory if a concurrent write raced with cleanup.
+                // Keep directory if a concurrent write raced with cleanup or it was already removed.
             }
         }
 
         return deleted;
+    }
+
+    private bool TryTouchLastWriteTimeUtc(string path)
+    {
+        try
+        {
+            File.SetLastWriteTimeUtc(path, _timeProvider.GetUtcNow().UtcDateTime);
+            return true;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Preserve existing reuse behavior if metadata cannot be updated transiently.
+            return true;
+        }
     }
 
     private static bool IsLinkOrReparsePoint(FileSystemInfo info)
@@ -310,17 +362,17 @@ public sealed class GitHubPayloadStore
         {
             return info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
         }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return true;
         }
     }
 
-    private static bool IsHex(ReadOnlySpan<char> value)
+    private static bool IsLowerHex(ReadOnlySpan<char> value)
     {
         foreach (var ch in value)
         {
-            if (!char.IsAsciiHexDigit(ch))
+            if (!char.IsAsciiHexDigitLower(ch))
                 return false;
         }
 

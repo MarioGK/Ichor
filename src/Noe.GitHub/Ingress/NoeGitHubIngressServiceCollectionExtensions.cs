@@ -53,7 +53,9 @@ public static class NoeGitHubIngressServiceCollectionExtensions
         services.TryAddSingleton<IGitHubAppClient>(sp => sp.GetRequiredService<GitHubAppClient>());
         services.TryAddSingleton<IGitHubHookDeliveryApi>(sp => sp.GetRequiredService<GitHubAppClient>());
 
-        services.TryAddSingleton(sp => new GitHubPayloadStore(sp.GetRequiredService<GitHubIngressOptions>()));
+        services.TryAddSingleton(sp => new GitHubPayloadStore(
+            sp.GetRequiredService<GitHubIngressOptions>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton(sp => new GitHubEventNormalizer(sp.GetRequiredService<GitHubIngressOptions>()));
         services.TryAddSingleton(sp => new GitHubInboxStore(
             sp.GetRequiredService<ISqliteWriteExecutor>(),
@@ -91,6 +93,10 @@ public static class NoeGitHubIngressServiceCollectionExtensions
             sp.GetRequiredService<GitHubDeliveryReconciler>(),
             sp.GetRequiredService<GitHubIngressOptions>(),
             sp.GetService<ILogger<GitHubStartupReconciliation>>()));
+        services.AddHostedService(sp => new GitHubPayloadRetentionWorker(
+            sp,
+            sp.GetService<ILogger<GitHubPayloadRetentionWorker>>(),
+            sp.GetService<TimeProvider>()));
         return services;
     }
 
