@@ -70,7 +70,8 @@ public enum VerificationReason
     DuplicateEvidence,
     InvalidFinding,
     InvalidTriage,
-    InvalidOwner
+    InvalidOwner,
+    ReceiptBindingMismatch
 }
 
 public sealed record VerificationDecision(VerificationRound Round, VerificationReason Reason)

@@ -3,8 +3,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Agents;
 using Noe.Abstractions.Policy;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Agents;
 using Noe.Contracts.Policy;
+using Noe.Data;
+using Noe.Data.Journals;
 using Noe.Data.Writers;
 using Noe.GitHub.Verification;
 using Noe.Ledger;
@@ -13,7 +16,7 @@ using NSubstitute;
 
 namespace Noe.UnitTests.GitHub;
 
-public sealed class VerificationRoundReducerTests
+public sealed class VerificationRoundReducerTests : IDisposable
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(10);
     private static readonly Sha256Digest Tree = Sha256Digest.Compute("tree");
@@ -29,12 +32,20 @@ public sealed class VerificationRoundReducerTests
     private readonly FakeTimeProvider _clock = new(Now);
     private readonly IVerificationRoundStore _store;
     private readonly VerificationRoundCoordinator _rounds;
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("noe-receipts-");
+    private readonly AttachmentCasStore _cas;
 
     public VerificationRoundReducerTests()
     {
         _store = new InMemoryVerificationRoundStore(_ledger);
-        _rounds = new(_store, new(), _clock);
+        _cas = new(new() { DataDirectory = _directory.FullName });
+        _rounds = new(_store, new(), _clock, _cas);
     }
+
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    private async Task<VerificationDecision> RecordCheckAsync(RoundBinding binding, EvidenceCheckResult check, int attempt) =>
+        await _rounds.RecordCheckAsync(binding, await VerificationRoundReceipts.StageAsync(_cas, binding, check), attempt);
 
     private EffectIntent[] Planned => _ledger.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<EffectIntent>().ToArray();
 
@@ -61,7 +72,7 @@ public sealed class VerificationRoundReducerTests
 
     private async Task<VerificationDecision> LocalAsync(RoundBinding binding)
     {
-        await _rounds.RecordCheckAsync(binding, Check(), 1);
+        await RecordCheckAsync(binding, Check(), 1);
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Qa));
         return await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Review));
     }
@@ -87,17 +98,17 @@ public sealed class VerificationRoundReducerTests
         Assert.Equal(VerificationState.Pending, partial.Snapshot.VerificationState);
         Assert.Equal(["build", "test"], partial.Snapshot.ExpectedRequiredChecks);
         var test = Check("test");
-        Assert.Equal(VerificationState.Pending, (await _rounds.RecordCheckAsync(binding, test, 1)).Snapshot.VerificationState);
+        Assert.Equal(VerificationState.Pending, (await RecordCheckAsync(binding, test, 1)).Snapshot.VerificationState);
         Assert.Empty(Planned);
 
         var externalCheck = External(binding);
         var passed = await _rounds.RecordExternalCheckAsync(binding, externalCheck);
         Assert.Equal(VerificationState.Verified, passed.Snapshot.VerificationState);
         Assert.True(passed.Round.VerifiedEffectPlanned);
-        Assert.Equal(VerificationReason.DuplicateEvidence, (await _rounds.RecordCheckAsync(binding, test, 1)).Reason);
+        Assert.Equal(VerificationReason.DuplicateEvidence, (await RecordCheckAsync(binding, test, 1)).Reason);
         Assert.Equal(VerificationReason.DuplicateEvidence, (await _rounds.RecordExternalCheckAsync(binding, externalCheck)).Reason);
         await _rounds.RecordExternalCheckAsync(binding, External(binding));
-        await _rounds.RecordCheckAsync(binding, Check("test"), 1);
+        await RecordCheckAsync(binding, Check("test"), 1);
 
         var intent = Assert.Single(Planned);
         Assert.Equal($"pow-verified:{binding.RoundKey}", intent.IntentKey.Value);
@@ -185,7 +196,7 @@ public sealed class VerificationRoundReducerTests
         ];
         foreach (var (wrong, reason) in invalid)
         {
-            Assert.Equal(reason, (await _rounds.RecordCheckAsync(wrong, Check(), 1)).Reason);
+            Assert.Equal(reason, (await RecordCheckAsync(wrong, Check(), 1)).Reason);
             Assert.Equal(reason, (await _rounds.RecordEvidenceAsync(wrong, Evidence(wrong, EvidenceKind.Qa))).Reason);
             Assert.Equal(reason, (await _rounds.RecordExternalCheckAsync(wrong, External(wrong))).Reason);
             Assert.Equal(reason, (await _rounds.ApplyFindingsAsync(wrong, [Finding(FindingSeverity.High)])).Reason);
@@ -209,24 +220,54 @@ public sealed class VerificationRoundReducerTests
     }
 
     [Fact]
+    public async Task EarlierReceiptCannotBeRelabeledForAnIdenticalTreeOrANewExecution()
+    {
+        var original = await OpenAsync();
+        var result = await VerificationRoundReceipts.StageAsync(_cas, original, Check());
+        var next = await OpenAsync(2);
+        Assert.Equal(original.HeadSha, next.HeadSha);
+        Assert.Equal(original.BaseSha, next.BaseSha);
+        Assert.NotEqual(original.RoundKey, next.RoundKey);
+        Assert.Equal(VerificationReason.RoundClosed, (await _rounds.RecordCheckAsync(original, result, 1)).Reason);
+
+        var current = await VerificationRoundReceipts.StageAsync(_cas, next, Check());
+        foreach (var invalid in new[]
+        {
+            result, current with { EvidenceId = EvidenceId.New() }, current with { CheckName = "test" },
+            current with { ArtifactDigests = [] }, current with { ArtifactDigests = [Artifact] }
+        })
+        {
+            var rejected = await _rounds.RecordCheckAsync(next, invalid, 1);
+            Assert.Equal(VerificationReason.ReceiptBindingMismatch, rejected.Reason);
+            Assert.Empty(rejected.Snapshot.Evidence);
+            Assert.Empty(rejected.Round.CheckResults);
+        }
+        Assert.Empty(Planned);
+        var accepted = await _rounds.RecordCheckAsync(next, current, 1);
+        Assert.Equal(current.EvidenceId, Assert.Single(accepted.Round.CheckResults).EvidenceId);
+        Assert.Equal(VerificationReason.DuplicateEvidence, (await _rounds.RecordCheckAsync(next, current, 2)).Reason);
+        Assert.Equal(1, Assert.Single((await _store.GetAsync(next.RoundKey))!.Snapshot.Evidence).Attempt);
+    }
+
+    [Fact]
     public async Task NoPassingVerdictCanBypassTheCleanTreeOrRunner()
     {
         var binding = await OpenAsync();
         var other = Sha256Digest.New();
         var mutated = Check() with { TreeShaAfter = other };
         var wrongTree = Check() with { TreeShaBefore = other, TreeShaAfter = other };
-        Assert.Equal(VerificationReason.MutatedTree, (await _rounds.RecordCheckAsync(binding, mutated, 1)).Reason);
-        Assert.Equal(VerificationReason.TreeMismatch, (await _rounds.RecordCheckAsync(binding, wrongTree, 1)).Reason);
+        Assert.Equal(VerificationReason.MutatedTree, (await RecordCheckAsync(binding, mutated, 1)).Reason);
+        Assert.Equal(VerificationReason.TreeMismatch, (await RecordCheckAsync(binding, wrongTree, 1)).Reason);
         Assert.Equal(VerificationReason.InvalidEvidence,
             (await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Check))).Reason);
         Assert.Empty((await _store.GetAsync(binding.RoundKey))!.Snapshot.Evidence);
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Qa));
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Review));
         await _rounds.RecordExternalCheckAsync(binding, External(binding));
-        var fault = await _rounds.RecordCheckAsync(binding, Check() with { FaultKind = FaultKind.Environment }, 1);
+        var fault = await RecordCheckAsync(binding, Check() with { FaultKind = FaultKind.Environment }, 1);
         Assert.Equal(VerificationState.Failed, fault.Snapshot.VerificationState);
         Assert.Empty(Planned);
-        var retry = await _rounds.RecordCheckAsync(binding, Check(), 2);
+        var retry = await RecordCheckAsync(binding, Check(), 2);
         Assert.Equal(VerificationState.Verified, retry.Snapshot.VerificationState);
         Assert.Single(Planned);
     }
@@ -240,18 +281,18 @@ public sealed class VerificationRoundReducerTests
         await LocalAsync(binding);
         await _rounds.RecordExternalCheckAsync(binding, External(binding, 2) with { Verdict = EvidenceVerdict.Pending });
         await _rounds.RecordExternalCheckAsync(binding, External(binding));
-        var waiting = await _rounds.RecordCheckAsync(binding, Check(), 2);
+        var waiting = await RecordCheckAsync(binding, Check(), 2);
         Assert.Equal(VerificationState.Pending, waiting.Snapshot.VerificationState);
         Assert.Empty(Planned);
         var verified = await _rounds.RecordExternalCheckAsync(binding, External(binding, 2));
         Assert.Equal(VerificationState.Verified, verified.Snapshot.VerificationState);
         var running = await _rounds.RecordEvidenceAsync(binding, pending with { EvidenceId = EvidenceId.New(), Attempt = 3 });
         Assert.Equal(VerificationState.Pending, running.Snapshot.VerificationState);
-        var stale = await _rounds.RecordCheckAsync(binding, Check(), 2);
+        var stale = await RecordCheckAsync(binding, Check(), 2);
         Assert.Equal(VerificationState.Pending, stale.Snapshot.VerificationState);
-        var failed = await _rounds.RecordCheckAsync(binding, Check(exit: 1), 3);
+        var failed = await RecordCheckAsync(binding, Check(exit: 1), 3);
         Assert.Equal(VerificationState.Failed, failed.Snapshot.VerificationState);
-        var passed = await _rounds.RecordCheckAsync(binding, Check(), 4);
+        var passed = await RecordCheckAsync(binding, Check(), 4);
         Assert.Equal(VerificationState.Verified, passed.Snapshot.VerificationState);
         Assert.Single(Planned);
     }
@@ -262,7 +303,7 @@ public sealed class VerificationRoundReducerTests
     public async Task QaAndReviewAreIndependentlyRequired(EvidenceKind missing)
     {
         var binding = await OpenAsync();
-        await _rounds.RecordCheckAsync(binding, Check(), 1);
+        await RecordCheckAsync(binding, Check(), 1);
         await _rounds.RecordExternalCheckAsync(binding, External(binding));
         var other = missing == EvidenceKind.Qa ? EvidenceKind.Review : EvidenceKind.Qa;
         var waiting = await _rounds.RecordEvidenceAsync(binding, Evidence(binding, other));
@@ -279,7 +320,7 @@ public sealed class VerificationRoundReducerTests
     public async Task OnlyAttributedTriageUnblocksReviewWithoutRerunningChecks(FindingSeverity severity, FindingTriage triage)
     {
         var binding = await OpenAsync();
-        await _rounds.RecordCheckAsync(binding, Check(), 1);
+        await RecordCheckAsync(binding, Check(), 1);
         await _rounds.RecordExternalCheckAsync(binding, External(binding));
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Qa));
         var finding = Finding(severity);
@@ -307,14 +348,14 @@ public sealed class VerificationRoundReducerTests
         var binding = await OpenAsync();
         await _rounds.ApplyFindingsAsync(binding, [Finding(FindingSeverity.Low), Finding(FindingSeverity.Medium)]);
         Assert.Equal(VerificationState.Verified, (await CompleteAsync(binding)).Snapshot.VerificationState);
-        using var services = new ServiceCollection().AddSingleton(_ledger)
+        using var services = new ServiceCollection().AddSingleton(_ledger).AddSingleton(_cas)
             .AddNoeVerificationReducer(FindingSeverity.Medium).BuildServiceProvider();
         Assert.Same(services.GetRequiredService<VerificationRoundReducer>(), services.GetRequiredService<IVerificationRoundReducer>());
         var coordinator = services.GetRequiredService<VerificationRoundCoordinator>();
         var next = await coordinator.OpenAsync(Policy, "owner/repo", 7, 2, Head, Tree, false, false);
         var target = next.Round.Binding;
         await coordinator.ApplyFindingsAsync(target, [Finding(FindingSeverity.Medium)]);
-        await coordinator.RecordCheckAsync(target, Check(), 1);
+        await coordinator.RecordCheckAsync(target, await VerificationRoundReceipts.StageAsync(_cas, target, Check()), 1);
         await coordinator.RecordEvidenceAsync(target, Evidence(target, EvidenceKind.Qa));
         await coordinator.RecordEvidenceAsync(target, Evidence(target, EvidenceKind.Review));
         var blocked = await coordinator.RecordExternalCheckAsync(target, External(target));
@@ -429,8 +470,9 @@ public sealed class VerificationRoundReducerTests
     public async Task PacketFreezesNestedArtifactsAndNeverUsesClaimsForFacts()
     {
         var binding = await OpenAsync();
-        var artifacts = new List<Sha256Digest> { Artifact };
-        await _rounds.RecordCheckAsync(binding, Check() with { ArtifactDigests = artifacts }, 1);
+        var completed = await VerificationRoundReceipts.StageAsync(_cas, binding, Check());
+        var artifacts = completed.ArtifactDigests.ToList();
+        await _rounds.RecordCheckAsync(binding, completed with { ArtifactDigests = artifacts }, 1);
         artifacts.Clear();
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Qa));
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Review));
@@ -447,7 +489,7 @@ public sealed class VerificationRoundReducerTests
         foreach (var value in new[] { Head.Value, binding.BaseSha.Value, Tree.Value, Env.Value, binding.PolicyDigest.Value })
             Assert.Contains(packet.Facts, f => f.Value == value);
         var check = Assert.Single(packet.Evidence);
-        Assert.Equal(Artifact, Assert.Single(check.ArtifactDigests));
+        Assert.Equal(completed.ArtifactDigests, check.ArtifactDigests);
         Assert.Throws<NotSupportedException>(() => ((IList<Sha256Digest>)check.ArtifactDigests).Clear());
         Assert.Throws<NotSupportedException>(() => ((IList<ProofOfWorkFact>)packet.Facts).Clear());
 
@@ -461,6 +503,52 @@ public sealed class VerificationRoundReducerTests
             var result = reducer.BuildProofOfWork(verified.Snapshot, PowId.New(), WorkItemId.New(), Tree, [bad], [], Now);
             Assert.Equal(NoeErrorCode.ValidationFailed, result.Error?.Code);
         }
+    }
+
+    [Fact]
+    public async Task MigratedDatabasePreservesGroupIdentityAndAppendOnlyAttemptsAcrossSupersession()
+    {
+        var path = Path.Combine(_directory.FullName, "noe.db");
+        await new NoeDbInitializer().InitializeAsync(path, _directory.FullName);
+        ServiceProvider Open() => new ServiceCollection()
+            .AddSingleton<TimeProvider>(_clock).AddSingleton(_cas)
+            .AddSingleton<ISqliteWriteExecutor>(_ => new MainSqliteWriterActor(path, new CommitNotifier()))
+            .AddNoeLedger(() => new AuthorityTerm(7))
+            .AddNoeVerificationReducer(FindingSeverity.Medium)
+            .AddNoeSqliteVerificationRounds()
+            .BuildServiceProvider();
+
+        RoundBinding original;
+        VerificationRound group;
+        await using (var services = Open())
+        {
+            var rounds = services.GetRequiredService<VerificationRoundCoordinator>();
+            original = (await rounds.OpenAsync(Policy, "owner/repo", 7, 1, Head, Tree, false, false)).Round.Binding;
+            var next = (await rounds.OpenAsync(Policy, "owner/repo", 7, 2, Head, Tree, true, false)).Round.Binding;
+            var failed = Check(exit: 1) with { FaultKind = FaultKind.Work };
+            var failure = await rounds.RecordCheckAsync(next, await VerificationRoundReceipts.StageAsync(_cas, next, failed), 1);
+            Assert.Equal(VerificationState.Failed, failure.Snapshot.VerificationState);
+            await rounds.RecordExternalCheckAsync(next, External(next) with { DetailsUrl = "https://example.test/ci" });
+            var retry = await VerificationRoundReceipts.StageAsync(_cas, next, Check());
+            group = (await rounds.RecordCheckAsync(next, retry, 2)).Round;
+            Assert.Equal(VerificationState.Pending, group.Snapshot.VerificationState);
+        }
+
+        await using var reopened = Open();
+        var store = reopened.GetRequiredService<IVerificationRoundStore>();
+        var closed = Assert.IsType<VerificationRound>(await store.GetAsync(original.RoundKey));
+        Assert.Equal(VerificationState.Superseded, closed.Snapshot.VerificationState);
+        Assert.Equal("Newer round opened", closed.ClosedReason);
+        var loaded = Assert.IsType<VerificationRound>(await store.GetAsync(group.Binding.RoundKey));
+        Assert.True(loaded.Binding.IsMergeGroup);
+        Assert.Equal(FindingSeverity.Medium, loaded.BlockingSeverity);
+        Assert.Equal(JsonSerializer.Serialize(group), JsonSerializer.Serialize(loaded));
+        var coordinator = reopened.GetRequiredService<VerificationRoundCoordinator>();
+        var stale = await coordinator.OpenAsync(Policy, "owner/repo", 7, 1, GitRevision.New(), Tree, false, false);
+        Assert.Equal(VerificationReason.StaleRound, stale.Reason);
+        Assert.Equal(group.Binding, stale.Round.Binding);
+        Assert.Equal(VerificationReason.DuplicateEvidence,
+            (await coordinator.RecordCheckAsync(loaded.Binding, loaded.CheckResults[1], 3)).Reason);
     }
 
     [Fact]
