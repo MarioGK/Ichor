@@ -137,8 +137,16 @@ public sealed partial class ProjectBotService : IProjectBotService
     public Task<ProjectBotRecord?> GetBotRecordAsync(ProjectId projectId, CancellationToken ct = default) =>
         _store.GetByProjectIdAsync(projectId, ct);
 
-    public Task<ProjectBotRecord?> GetBotBySlugAsync(WorkspaceId workspaceId, string slug, CancellationToken ct = default) =>
-        _store.GetBySlugAsync(workspaceId, NormalizeSlug(slug), ct);
+    public Task<ProjectBotRecord?> GetBotBySlugAsync(WorkspaceId workspaceId, string slug, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+            return Task.FromResult<ProjectBotRecord?>(null);
+
+        var normalized = NormalizeSlug(slug);
+        return string.IsNullOrEmpty(normalized)
+            ? Task.FromResult<ProjectBotRecord?>(null)
+            : _store.GetBySlugAsync(workspaceId, normalized, ct);
+    }
 
     public Task<IReadOnlyList<ProjectBotRecord>> ListBotRecordsAsync(
         WorkspaceId workspaceId,
@@ -244,6 +252,7 @@ public sealed partial class ProjectBotService : IProjectBotService
             projectId,
             current =>
             {
+                rejection = null;
                 if (frozen)
                 {
                     // Restrictive-wins: any trusted peer may freeze immediately.

@@ -169,6 +169,23 @@ public sealed class WorkItemOrchestrator
             }
 
             // Concurrent read-only QA + Review fan_out (both acquire shared read leases).
+            if (causationDepth > _options.MaxCausationDepth)
+            {
+                escalations.Add($"causationDepth exceeded {_options.MaxCausationDepth}.");
+                return new WorkItemRunResult(
+                    workItem.WorkItemId, WorkItemOutcomeKind.EscalatedToNeedsYou, WorkItemState.NeedsYou,
+                    escalations[^1], returnCounts, totalCost, totalTokens, escalations, lastBatch);
+            }
+
+            var verifyRemainingBudget = RemainingBudget(totalCost);
+            if (verifyRemainingBudget <= 0m)
+            {
+                escalations.Add($"maxTotalCostUsd ({_options.MaxTotalCostUsd:0.######}) exhausted.");
+                return new WorkItemRunResult(
+                    workItem.WorkItemId, WorkItemOutcomeKind.BudgetExceeded, WorkItemState.NeedsYou,
+                    escalations[^1], returnCounts, totalCost, totalTokens, escalations, lastBatch);
+            }
+
             var verifyReq = new FanOutRequest(
                 requestId: RequestId.New(),
                 workItemId: workItem.WorkItemId,
@@ -179,7 +196,7 @@ public sealed class WorkItemOrchestrator
                 completionMode: FanOutCompletionMode.All,
                 quorumCount: null,
                 maxDepth: Math.Min(_options.MaxDepth, FanOutRequest.MaxAllowedDepth),
-                causationDepth: Math.Min(causationDepth++, _options.MaxCausationDepth),
+                causationDepth: causationDepth++,
                 branches:
                 [
                     new FanOutBranchSpec(
@@ -198,7 +215,7 @@ public sealed class WorkItemOrchestrator
                 new FanOutExecutionOptions
                 {
                     DefaultWorktreeId = targetWorktree,
-                    MaxTotalCostUsd = RemainingBudget(totalCost),
+                    MaxTotalCostUsd = verifyRemainingBudget,
                     ContextReads = reads,
                 },
                 ct: ct).ConfigureAwait(false);
@@ -250,11 +267,11 @@ public sealed class WorkItemOrchestrator
 
             if (qaOutcome.OutputPort == "fail")
             {
-                var count = IncrementEdge(returnCounts, GatesToCodingEdge);
-                var max = _options.GetMaxReturns(GatesToCodingEdge, SpecialistRegistryService.DefaultGatesToCodingMaxReturns);
+                var count = IncrementEdge(returnCounts, QaToCodingEdge);
+                var max = _options.GetMaxReturns(QaToCodingEdge, SpecialistRegistryService.DefaultGatesToCodingMaxReturns);
                 if (count > max)
                 {
-                    var reason = $"Edge '{GatesToCodingEdge}' exceeded maxReturns ({max}) on attempt {count}: {qaOutcome.Summary}";
+                    var reason = $"Edge '{QaToCodingEdge}' exceeded maxReturns ({max}) on attempt {count}: {qaOutcome.Summary}";
                     escalations.Add(reason);
                     return new WorkItemRunResult(
                         workItem.WorkItemId, WorkItemOutcomeKind.EscalatedToNeedsYou, WorkItemState.NeedsYou,
@@ -314,7 +331,7 @@ public sealed class WorkItemOrchestrator
             completionMode: FanOutCompletionMode.All,
             quorumCount: null,
             maxDepth: Math.Min(_options.MaxDepth, FanOutRequest.MaxAllowedDepth),
-            causationDepth: Math.Min(causationDepth, _options.MaxCausationDepth),
+            causationDepth: causationDepth,
             branches:
             [
                 new FanOutBranchSpec(

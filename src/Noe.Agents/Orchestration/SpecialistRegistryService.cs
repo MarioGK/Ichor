@@ -47,6 +47,7 @@ public sealed class SpecialistRegistryService : ISpecialistRegistry
     public const int DefaultReviewToCodingMaxReturns = 2;
     public const int DefaultGatesToCodingMaxReturns = 3;
 
+    private readonly Lock _registryLock = new();
     private readonly SpecialistPresetParser _parser;
     private readonly ModelProfileRegistry _modelProfiles;
     private readonly ConcurrentDictionary<string, SpecialistPreset> _presets = new(StringComparer.OrdinalIgnoreCase);
@@ -173,8 +174,11 @@ public sealed class SpecialistRegistryService : ISpecialistRegistry
         }
 
         var contract = ToContract(merged.Value!);
-        _presets[specialistKey] = merged.Value!;
-        _contracts[specialistKey] = contract;
+        lock (_registryLock)
+        {
+            _presets[specialistKey] = merged.Value!;
+            _contracts[specialistKey] = contract;
+        }
         return NoeResult<SpecialistContract>.Success(contract);
     }
 
@@ -196,8 +200,18 @@ public sealed class SpecialistRegistryService : ISpecialistRegistry
         }
 
         var contract = ToContract(parsed.Value!);
-        _presets[name] = parsed.Value!;
-        _contracts[name] = contract;
+        lock (_registryLock)
+        {
+            if (!_presets.TryAdd(name, parsed.Value!))
+            {
+                return NoeResult<SpecialistContract>.Failure(
+                    NoeErrorCode.Conflict,
+                    $"{PresetErrorCodes.DuplicatePreset}: Specialist '{name}' is already registered.");
+            }
+
+            _contracts[name] = contract;
+        }
+
         return NoeResult<SpecialistContract>.Success(contract);
     }
 

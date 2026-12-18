@@ -135,10 +135,15 @@ public static class NoeSandboxBootstrapServiceCollectionExtensions
             return new InMemoryStaticHostRegistry(opts.Hosts, opts.SupportsUnixUidIsolation);
         });
 
-        services.AddHttpClient(StaticHostProvider.HttpClientName)
+        services.AddHttpClient(StaticHostProvider.HttpClientName, static client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+            })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                UseCookies = false,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
                 KeepAlivePingDelay = TimeSpan.FromSeconds(60),
                 KeepAlivePingTimeout = TimeSpan.FromSeconds(15),
                 KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,

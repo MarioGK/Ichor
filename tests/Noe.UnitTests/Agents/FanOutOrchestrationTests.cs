@@ -1011,6 +1011,7 @@ public sealed class FanOutOrchestrationTests
             var audit = new List<CheckpointAuditEvent>();
             var service = new CheckpointRollbackService(new GitCheckpointManager(git, leases), leases,
                 new CheckpointRollbackOptions { OnAuditEvent = audit.Add });
+            service.RegisterWorktreePath(repo, repo);
             var thread = ThreadId.New();
             var epoch = OwnerEpoch.New();
             var target = (await service.CreateAsync(thread, repo, 1, epoch, false, default)).Value;

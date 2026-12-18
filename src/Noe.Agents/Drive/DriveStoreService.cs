@@ -358,37 +358,56 @@ public sealed class DriveStoreService : IDriveStore
             return NoeResult<DriveLearningProposal>.Success(stored);
         }
 
-        // Single-member workspace, approval gate disabled, or owner edit: apply immediately via CAS.
-        var writeResult = await WriteAsync(
-            new DriveWriteRequest(
-                stored.ProjectId,
-                stored.TargetPath,
-                stored.TargetKind,
-                stored.BaseVersion,
-                stored.ProposedContent,
-                isPrivate: false,
-                ownerUserId: null,
-                stored.ProposedByUserId,
-                stored.ProposalId,
-                createConflictCopyOnMismatch: true),
-            ct);
-
-        if (!writeResult.IsSuccess)
-            return NoeResult<DriveLearningProposal>.Failure(writeResult.Error);
-
-        var applied = stored with
-        {
-            State = NeedsYouState.Answered,
-            DecidedByUserId = stored.ProposedByUserId,
-            DecidedAtUtc = now,
-        };
-
+        // Single-member workspace, approval gate disabled, or owner edit:
+        // reserve proposal ID and apply atomically under _gate so retries return IdempotencyConflict.
         lock (_gate)
         {
-            _proposals[applied.ProposalId] = applied;
-        }
+            if (!_proposals.TryAdd(stored.ProposalId, stored))
+            {
+                return NoeResult<DriveLearningProposal>.Failure(
+                    NoeErrorCode.IdempotencyConflict,
+                    $"Learning proposal '{stored.ProposalId.Value}' already exists.");
+            }
 
-        return NoeResult<DriveLearningProposal>.Success(applied);
+            NoeResult<DriveWriteOutcome> writeResult;
+            try
+            {
+                writeResult = Write(
+                    new DriveWriteRequest(
+                        stored.ProjectId,
+                        stored.TargetPath,
+                        stored.TargetKind,
+                        stored.BaseVersion,
+                        stored.ProposedContent,
+                        isPrivate: false,
+                        ownerUserId: null,
+                        stored.ProposedByUserId,
+                        stored.ProposalId,
+                        createConflictCopyOnMismatch: true),
+                    ct);
+            }
+            catch
+            {
+                _proposals.Remove(stored.ProposalId);
+                throw;
+            }
+
+            if (!writeResult.IsSuccess)
+            {
+                _proposals.Remove(stored.ProposalId);
+                return NoeResult<DriveLearningProposal>.Failure(writeResult.Error);
+            }
+
+            var applied = stored with
+            {
+                State = NeedsYouState.Answered,
+                DecidedByUserId = stored.ProposedByUserId,
+                DecidedAtUtc = now,
+            };
+
+            _proposals[applied.ProposalId] = applied;
+            return NoeResult<DriveLearningProposal>.Success(applied);
+        }
     }
 
     public Task<NoeResult<DriveWriteOutcome>> ApproveLearningProposalAsync(

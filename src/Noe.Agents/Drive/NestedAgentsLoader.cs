@@ -14,30 +14,38 @@ public sealed class NestedAgentsLoader
 {
     public const string AgentsFileName = "AGENTS.md";
     public const string AgentsOverrideFileName = "AGENTS.override.md";
+    public const int DefaultMaxCacheEntries = 256;
 
     private readonly int _maxFileBytes;
     private readonly int _maxTotalBytes;
     private readonly bool _includeOverride;
+    private readonly int _maxCacheEntries;
 
     private readonly Lock _cacheLock = new();
     private readonly Dictionary<string, CachedAgentsEntry> _cache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _lruOrder = new();
 
     public NestedAgentsLoader(
         int maxFileBytes = DriveStoreOptions.DefaultMaxAgentsFileBytes,
         int maxTotalBytes = DriveStoreOptions.DefaultMaxAgentsTotalBytes,
-        bool includeOverride = true)
+        bool includeOverride = true,
+        int maxCacheEntries = DefaultMaxCacheEntries)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxFileBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTotalBytes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCacheEntries);
 
         _maxFileBytes = maxFileBytes;
         _maxTotalBytes = maxTotalBytes;
         _includeOverride = includeOverride;
+        _maxCacheEntries = maxCacheEntries;
     }
 
     public int MaxFileBytes => _maxFileBytes;
     public int MaxTotalBytes => _maxTotalBytes;
     public bool IncludeOverride => _includeOverride;
+    public int MaxCacheEntries => _maxCacheEntries;
+    public int CacheCount { get { lock (_cacheLock) return _cache.Count; } }
 
     /// <summary>
     /// Collects <c>AGENTS.md</c> (and optional <c>AGENTS.override.md</c>) from <paramref name="repositoryRoot"/>
@@ -90,6 +98,7 @@ public sealed class NestedAgentsLoader
         lock (_cacheLock)
         {
             _cache.Clear();
+            _lruOrder.Clear();
         }
     }
 
@@ -110,7 +119,7 @@ public sealed class NestedAgentsLoader
         {
             lock (_cacheLock)
             {
-                _cache.Remove(candidatePath);
+                RemoveCacheEntryLocked(candidatePath);
             }
 
             return false;
@@ -150,6 +159,7 @@ public sealed class NestedAgentsLoader
                 existing.LastWriteTimeUtc == mtimeUtc &&
                 existing.FileLength == length)
             {
+                TouchLruLocked(existing.LruNode);
                 return existing;
             }
         }
@@ -189,14 +199,44 @@ public sealed class NestedAgentsLoader
         lock (_cacheLock)
         {
             long version = 1;
+            LinkedListNode<string> node;
             if (_cache.TryGetValue(fullPath, out var previous))
             {
                 version = previous.Digest == digest ? previous.Version : previous.Version + 1;
+                node = previous.LruNode;
+                TouchLruLocked(node);
+            }
+            else
+            {
+                while (_cache.Count >= _maxCacheEntries && _lruOrder.Last is { } victim)
+                {
+                    _lruOrder.RemoveLast();
+                    _cache.Remove(victim.Value);
+                }
+
+                node = _lruOrder.AddFirst(fullPath);
             }
 
-            var updated = new CachedAgentsEntry(mtimeUtc, length, version, digest, contentBytes, content, contentBytes.Length);
+            var updated = new CachedAgentsEntry(mtimeUtc, length, version, digest, contentBytes, content, contentBytes.Length, node);
             _cache[fullPath] = updated;
             return updated;
+        }
+    }
+
+    private void TouchLruLocked(LinkedListNode<string> node)
+    {
+        if (node.List == _lruOrder && node != _lruOrder.First)
+        {
+            _lruOrder.Remove(node);
+            _lruOrder.AddFirst(node);
+        }
+    }
+
+    private void RemoveCacheEntryLocked(string fullPath)
+    {
+        if (_cache.Remove(fullPath, out var removed) && removed.LruNode.List == _lruOrder)
+        {
+            _lruOrder.Remove(removed.LruNode);
         }
     }
 
@@ -273,5 +313,6 @@ public sealed class NestedAgentsLoader
         Sha256Digest Digest,
         byte[] RawBytes,
         string Content,
-        int Utf8ByteCount);
+        int Utf8ByteCount,
+        LinkedListNode<string> LruNode);
 }

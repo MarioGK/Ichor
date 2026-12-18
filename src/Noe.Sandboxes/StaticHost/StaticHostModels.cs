@@ -111,6 +111,18 @@ public sealed record StaticHostDefinition(
                 $"Static host '{HostId}' BaseUrl must be an absolute HTTP or HTTPS URI without embedded credentials.");
         }
 
+        if (!string.IsNullOrEmpty(BaseUrl.Query) ||
+            !string.IsNullOrEmpty(BaseUrl.Fragment) ||
+            BaseUrl.OriginalString.Contains('?', StringComparison.Ordinal) ||
+            BaseUrl.OriginalString.Contains('#', StringComparison.Ordinal) ||
+            BaseUrl.AbsolutePath.Contains("%3F", StringComparison.OrdinalIgnoreCase) ||
+            BaseUrl.AbsolutePath.Contains("%23", StringComparison.OrdinalIgnoreCase))
+        {
+            return NoeResult<StaticHostDefinition>.Failure(
+                NoeErrorCode.ValidationFailed,
+                $"Static host '{HostId}' BaseUrl must not contain a query string, fragment, or encoded '?'/'#' characters.");
+        }
+
         if (!string.IsNullOrWhiteSpace(MeshAddress) && !IPAddress.TryParse(MeshAddress.Trim(), out _))
         {
             return NoeResult<StaticHostDefinition>.Failure(

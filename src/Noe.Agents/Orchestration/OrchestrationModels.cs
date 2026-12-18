@@ -19,12 +19,16 @@ public sealed class FanOutDispatcherOptions
     public const int DefaultMaxCausationDepth = 8;
     public const decimal DefaultMaxTotalCostUsd = 5.00m;
     public const int DefaultMaxMalformedPortRetries = 1;
+    public const int DefaultMaxRetainedCompletedBatches = 512;
+    public static readonly TimeSpan DefaultCompletedBatchRetention = TimeSpan.FromHours(1);
 
     public int MaxDepth { get; set; } = DefaultMaxDepth;
     public int MaxBranchesPerFanOut { get; set; } = DefaultMaxBranchesPerFanOut;
     public int MaxCausationDepth { get; set; } = DefaultMaxCausationDepth;
     public decimal MaxTotalCostUsd { get; set; } = DefaultMaxTotalCostUsd;
     public int MaxMalformedPortRetries { get; set; } = DefaultMaxMalformedPortRetries;
+    public int MaxRetainedCompletedBatches { get; set; } = DefaultMaxRetainedCompletedBatches;
+    public TimeSpan CompletedBatchRetention { get; set; } = DefaultCompletedBatchRetention;
     public TimeSpan DefaultLeaseTtl { get; set; } = TimeSpan.FromMinutes(5);
     public TimeSpan? DefaultBranchTimeout { get; set; }
     public TimeSpan? WorktreeLeaseWaitTimeout { get; set; } = TimeSpan.FromSeconds(30);
