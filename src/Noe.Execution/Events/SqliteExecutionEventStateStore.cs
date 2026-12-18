@@ -67,9 +67,7 @@ public sealed class NullExecutionPendingEventStore : IExecutionPendingEventStore
 /// Durable SQLite-backed execution state store implementing <see cref="IRunAttemptStore"/>,
 /// <see cref="IRunFactStore"/>, and <see cref="IExecutionPendingEventStore"/> on the single writer.
 /// </summary>
-public sealed class SqliteExecutionEventStateStore(
-    ISqliteWriteExecutor writer,
-    TimeProvider? timeProvider = null) : IRunAttemptStore, IRunFactStore, IExecutionPendingEventStore
+public sealed class SqliteExecutionEventStateStore : IRunAttemptStore, IRunFactStore, IExecutionPendingEventStore
 {
     public const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS execution_attempts_state (
@@ -129,9 +127,33 @@ public sealed class SqliteExecutionEventStateStore(
             WHERE pending_sequence IS NOT NULL;
         """;
 
-    private readonly ISqliteWriteExecutor _writer = writer ?? throw new ArgumentNullException(nameof(writer));
-    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly Lazy<ISqliteWriteExecutor> _writer;
+    private readonly TimeProvider _time;
     private volatile bool _initialized;
+
+    public SqliteExecutionEventStateStore(
+        ISqliteWriteExecutor writer,
+        TimeProvider? timeProvider = null)
+        : this(WrapWriter(writer), timeProvider)
+    {
+    }
+
+    public SqliteExecutionEventStateStore(
+        Func<ISqliteWriteExecutor> writerResolver,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(writerResolver);
+        _writer = new Lazy<ISqliteWriteExecutor>(
+            () => writerResolver() ?? throw new InvalidOperationException("ISqliteWriteExecutor resolver returned null."),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        _time = timeProvider ?? TimeProvider.System;
+    }
+
+    private static Func<ISqliteWriteExecutor> WrapWriter(ISqliteWriteExecutor writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return () => writer;
+    }
 
     public async ValueTask InitializeAsync(CancellationToken ct = default)
     {
@@ -492,7 +514,7 @@ public sealed class SqliteExecutionEventStateStore(
 
     private async ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, T> work, CancellationToken ct)
     {
-        var result = await _writer.ExecuteAsync((unit, token) =>
+        var result = await _writer.Value.ExecuteAsync((unit, token) =>
         {
             token.ThrowIfCancellationRequested();
             if (!_initialized)

@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
+using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
+using Noe.Authority.ModeA;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
 using Noe.Data;
@@ -1145,6 +1147,212 @@ public sealed class CommandAdmissionTests : IDisposable
         var retryReport = await restarted.RetireStaleIncarnationsAsync(default);
         Assert.Equal(1, retryReport.Retired);
         Assert.Equal(2, restarted.Retirements.Snapshot().Count);
+    }
+
+    [Fact]
+    public async Task RReexec2_RestoreQuarantinedKey_BlocksReadinessEvenWhenQuarantinedIsFalse()
+    {
+        await using var db = await OpenAsync();
+        await SqlAsync(db, ModeAAuthoritySchemaSql.Create);
+        await SqlAsync(db, """
+            INSERT INTO authority_terms (term, mode, authority_peer_id, start_log_index, reason, started_at_ms)
+            VALUES (3, 'anchor_authoritative', 'owner', 0, 'bootstrap', 0);
+            INSERT INTO authority_local_state (key, value) VALUES ('local_peer_id', 'owner');
+            INSERT INTO authority_local_state (key, value) VALUES ('highest_observed_epoch', '3');
+            INSERT INTO authority_local_state (key, value) VALUES ('quarantined', 'false');
+            INSERT INTO authority_local_state (key, value) VALUES ('restore_quarantined', 'true');
+            INSERT INTO authority_local_state (key, value) VALUES ('applied_projection_index', '0');
+            """);
+
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var blocked = await service.AdmitAsync(Turn("reexec2-rq-both"), default);
+        Assert.Equal(AdmissionOutcome.RejectedPolicy, blocked.Outcome);
+        Assert.Equal("Quarantined", blocked.Reason);
+
+        // Also blocks when 'quarantined' row is absent completely and no file marker exists.
+        await SqlAsync(db, "DELETE FROM authority_local_state WHERE key = 'quarantined'");
+        var blockedOnlyRestore = await service.AdmitAsync(Turn("reexec2-rq-only"), default);
+        Assert.Equal(AdmissionOutcome.RejectedPolicy, blockedOnlyRestore.Outcome);
+        Assert.Equal("Quarantined", blockedOnlyRestore.Reason);
+
+        // Clearing 'restore_quarantined' unblocks readiness.
+        await SqlAsync(db, "UPDATE authority_local_state SET value = 'false' WHERE key = 'restore_quarantined'");
+        var allowed = await service.AdmitAsync(Turn("reexec2-rq-clear"), default);
+        Assert.Equal(AdmissionOutcome.Admitted, allowed.Outcome);
+    }
+
+    [Fact]
+    public async Task RReexec2_UnroutedAdmittedCommand_AttemptNeutralReleaseAppliesBackoff()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+
+        var cmd = Turn("reexec2-backoff");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(cmd, default)).Outcome);
+
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock,
+            writer: writer);
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(1, lease.Attempt);
+        long releasedAtMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+
+        Assert.Equal(OutboxDispatchOutcome.Released, await outbox.ProcessLeaseAsync(lease, default));
+
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE idempotency_key = 'reexec2-backoff'"));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT attempts FROM queue_items WHERE idempotency_key = 'reexec2-backoff'"));
+        long visibleAtMs = (long)(await SqlAsync(db, "SELECT visible_at_ms FROM queue_items WHERE idempotency_key = 'reexec2-backoff'"))!;
+        Assert.True(visibleAtMs >= releasedAtMs + 1000, $"Expected visible_at_ms ({visibleAtMs}) >= {releasedAtMs + 1000}.");
+
+        // Immediate dequeue before backoff elapses returns nothing (no tight hot loop).
+        Assert.Empty(await DequeueAsync(db));
+
+        // After advancing TimeProvider past the 1s retry delay, the item becomes visible again with attempts intact.
+        _clock.Advance(FourLaneOutbox.UnroutedCommandRetryDelay);
+        var secondLease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(1, secondLease.Attempt);
+        Assert.Equal("reexec2-backoff", secondLease.IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task RReexec2_AreProjectionsReady_RejectsAheadCursorAndAnchorNotReady()
+    {
+        await using var db = await OpenAsync();
+        await SqlAsync(db, ModeAAuthoritySchemaSql.Create);
+        await SqlAsync(db, """
+            INSERT INTO authority_terms (term, mode, authority_peer_id, start_log_index, reason, started_at_ms)
+            VALUES (3, 'anchor_authoritative', 'owner', 0, 'bootstrap', 0);
+            INSERT INTO authority_local_state (key, value) VALUES ('local_peer_id', 'owner');
+            INSERT INTO authority_local_state (key, value) VALUES ('highest_observed_epoch', '3');
+            INSERT INTO authority_local_state (key, value) VALUES ('quarantined', 'false');
+            INSERT INTO authority_local_state (key, value) VALUES ('applied_projection_index', '0');
+            """);
+
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var guard = new SqliteExecutionReadinessGuard();
+
+        // Empty authority_log with applied == 0 is ready.
+        var emptyOk = await writer.ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(3))));
+        Assert.True(emptyOk.IsReady);
+
+        // applied > maxLogIndex (on empty log: 5 > 0) is rejected.
+        await SqlAsync(db, "UPDATE authority_local_state SET value = '5' WHERE key = 'applied_projection_index'");
+        var aheadEmpty = await writer.ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(3))));
+        Assert.Equal(ExecutionReadinessStatus.ProjectionsIncomplete, aheadEmpty.Status);
+
+        // applied > maxLogIndex (on non-empty log: 3 > 2) is rejected.
+        await SqlAsync(db, """
+            INSERT INTO authority_log (log_index, term, authority_peer_id, command_id, kind, payload_digest, payload_json, committed_at_ms)
+            VALUES (2, 3, 'owner', 'auth-2', 'noop', '0000000000000000000000000000000000000000000000000000000000000000', '{}', 0);
+            UPDATE authority_local_state SET value = '3' WHERE key = 'applied_projection_index';
+            """);
+        var aheadNonEmpty = await writer.ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(3))));
+        Assert.Equal(ExecutionReadinessStatus.ProjectionsIncomplete, aheadNonEmpty.Status);
+
+        // applied == maxLogIndex passes when no AnchorAuthorityLog blocks it.
+        await SqlAsync(db, "UPDATE authority_local_state SET value = '2' WHERE key = 'applied_projection_index'");
+        var caughtUp = await writer.ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(3))));
+        Assert.True(caughtUp.IsReady);
+
+        // Even when SQLite tables exist and applied == maxLogIndex, AnchorAuthorityLog.ProjectionsReady == false blocks readiness.
+        var unstartedAnchor = new AnchorAuthorityLog(
+            writer,
+            db.GetRequiredService<ICommitNotifier>(),
+            db.GetRequiredService<SqliteReadConnectionPool>(),
+            _clock,
+            new ModeAOptions(Local, NodeRole.Anchor, Local, _ => NodeRole.Anchor));
+        Assert.False(unstartedAnchor.ProjectionsReady);
+
+        var anchorGuard = new SqliteExecutionReadinessGuard(unstartedAnchor);
+        var anchorBlocked = await writer.ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(anchorGuard.CheckReadiness(unit, new("session"), new AuthorityTerm(3))));
+        Assert.Equal(ExecutionReadinessStatus.ProjectionsIncomplete, anchorBlocked.Status);
+    }
+
+    [Fact]
+    public async Task RReexec2_DiWiring_SharesSingleTurnsSemaphoreBetweenOutboxAndDispatcher()
+    {
+        static ForegroundReservedSemaphore GetTurnsSemaphore(FourLaneOutbox outbox)
+        {
+            var lanesField = typeof(FourLaneOutbox).GetField("_lanes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var lanes = (System.Collections.IDictionary)lanesField.GetValue(outbox)!;
+            var laneState = lanes[QueueLane.Turns]!;
+            return (ForegroundReservedSemaphore)laneState.GetType().GetProperty("Permits")!.GetValue(laneState)!;
+        }
+
+        static ForegroundReservedSemaphore GetDispatcherTurnsSemaphore(AdmittedCommandDispatcher dispatcher)
+        {
+            var permitsField = typeof(AdmittedCommandDispatcher).GetField("_lanePermits", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var permits = (System.Collections.IDictionary)permitsField.GetValue(dispatcher)!;
+            var entry = permits[QueueLane.Turns]!;
+            return (ForegroundReservedSemaphore)entry.GetType().GetField("Item1")!.GetValue(entry)!;
+        }
+
+        // Order 1: AddNoeExecutionEvents then AddNoeCommandAdmission.
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<TimeProvider>(_clock);
+            services.AddSingleton<IThreadOwnershipProvider>(_ownership);
+            services.AddSingleton<ISessionBridgeDispatcher>(_bridge);
+            services.AddNoeSqliteWriters(_directory.FullName);
+            services.AddNoeQueueEngine();
+            services.AddNoeExecutionEvents(o =>
+            {
+                o.HostOutboxWorkers = false;
+                o.Outbox.Turns = new OutboxLaneLimits(Soft: 2, HardCap: 3, SlotWait: TimeSpan.FromSeconds(5), ReservedForeground: 1);
+            });
+            services.AddNoeCommandAdmission(Local, () => _term);
+
+            await using var sp = services.BuildServiceProvider();
+            var shared = sp.GetRequiredService<ForegroundReservedSemaphore>();
+            var outbox = sp.GetRequiredService<FourLaneOutbox>();
+            var dispatcher = sp.GetRequiredService<AdmittedCommandDispatcher>();
+            Assert.Same(shared, GetTurnsSemaphore(outbox));
+            Assert.Same(shared, GetDispatcherTurnsSemaphore(dispatcher));
+            Assert.Equal(3, shared.MaxPermits);
+            Assert.Equal(1, shared.ReservedForForeground);
+
+            // Behavioral confirmation: acquiring from shared immediately reflects in outbox's Turns snapshot.
+            using var permit = await shared.TryAcquireAsync(TurnPriority.Foreground, TimeSpan.FromSeconds(1));
+            Assert.NotNull(permit);
+            Assert.Equal(1, outbox.GetLaneSnapshot(QueueLane.Turns).ActiveForeground);
+        }
+
+        // Order 2: AddNoeCommandAdmission then AddNoeExecutionEvents.
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<TimeProvider>(_clock);
+            services.AddSingleton<IThreadOwnershipProvider>(_ownership);
+            services.AddSingleton<ISessionBridgeDispatcher>(_bridge);
+            services.AddNoeSqliteWriters(_directory.FullName);
+            services.AddNoeQueueEngine();
+            services.AddNoeCommandAdmission(Local, () => _term);
+            services.AddNoeExecutionEvents(o =>
+            {
+                o.HostOutboxWorkers = false;
+                o.Outbox.Turns = new OutboxLaneLimits(Soft: 2, HardCap: 5, SlotWait: TimeSpan.FromSeconds(5), ReservedForeground: 2);
+            });
+
+            await using var sp = services.BuildServiceProvider();
+            var shared = sp.GetRequiredService<ForegroundReservedSemaphore>();
+            var outbox = sp.GetRequiredService<FourLaneOutbox>();
+            var dispatcher = sp.GetRequiredService<AdmittedCommandDispatcher>();
+            Assert.Same(shared, GetTurnsSemaphore(outbox));
+            Assert.Same(shared, GetDispatcherTurnsSemaphore(dispatcher));
+            Assert.Equal(5, shared.MaxPermits);
+            Assert.Equal(2, shared.ReservedForForeground);
+        }
     }
 
     private sealed class NoOpHandler(string effectType) : IOutboxEffectHandler

@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
@@ -13,6 +14,7 @@ using Noe.Contracts.Agents;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
+using Noe.Execution.Admission;
 using Noe.Execution.Events;
 using Noe.Primitives;
 using Noe.Queues.Engine;
@@ -1045,6 +1047,8 @@ public sealed class EventSinkTests
         var task1 = o.Outbox.ProcessLeaseAsync(lease1, CancellationToken.None).AsTask();
         await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        var task2Item = Assert.Single(o.Queue.Snapshot());
+        task2Item.LeaseToken = lease2.LeaseToken;
         var task2 = o.Outbox.ProcessLeaseAsync(lease2, CancellationToken.None).AsTask();
         await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -1489,6 +1493,165 @@ public sealed class EventSinkTests
         Assert.Equal(1, typedReport.Retired);
         Assert.Equal(RunStatus.Interrupted, (await attempts.GetAsync(olderAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
         Assert.Equal(RunStatus.Running, (await attempts.GetAsync(newerAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+    }
+
+    [Fact]
+    public async Task RReexec2_DiResolution_DoesNotEagerlyResolveSqliteWriteExecutor()
+    {
+        int writerFactoryCalls = 0;
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(time);
+        services.AddSingleton<INoeQueue>(queue);
+        services.AddSingleton<IThreadOwnershipProvider>(Substitute.For<IThreadOwnershipProvider>());
+        services.AddSingleton<ISessionBridgeDispatcher>(Substitute.For<ISessionBridgeDispatcher>());
+        services.AddSingleton<ISqliteWriteExecutor>(_ =>
+        {
+            Interlocked.Increment(ref writerFactoryCalls);
+            throw new InvalidOperationException("ISqliteWriteExecutor must not be resolved during DI construction.");
+        });
+        services.AddNoeExecutionEvents(o =>
+        {
+            o.HostOutboxWorkers = true;
+            o.BackgroundFlushInterval = null;
+        });
+        services.AddNoeCommandAdmission(new PeerId("local"), () => new AuthorityTerm(1));
+
+        await using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+
+        // Resolving hosted services and execution singletons must never touch ISqliteWriteExecutor.
+        var hostedServices = sp.GetServices<IHostedService>().ToList();
+        Assert.Contains(hostedServices, static s => s is FourLaneOutboxHostedService);
+        Assert.Contains(hostedServices, static s => s is SqliteCommandReceiptStore);
+        var attemptStore = sp.GetRequiredService<IRunAttemptStore>();
+        Assert.IsType<SqliteExecutionEventStateStore>(attemptStore);
+        Assert.IsType<SqliteExecutionEventStateStore>(sp.GetRequiredService<IRunFactStore>());
+        Assert.IsType<SqliteExecutionEventStateStore>(sp.GetRequiredService<IExecutionPendingEventStore>());
+        _ = sp.GetRequiredService<ExecutionEventSink>();
+        var outbox = sp.GetRequiredService<FourLaneOutbox>();
+        _ = sp.GetRequiredService<AdmittedCommandDispatcher>();
+        Assert.Equal(0, Volatile.Read(ref writerFactoryCalls));
+
+        // First operational method resolves the writer lazily.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            attemptStore.GetLatestAsync(RunId.New(), CancellationToken.None).AsTask());
+        Assert.Equal(1, Volatile.Read(ref writerFactoryCalls));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            outbox.RetireStaleIncarnationsAsync(CancellationToken.None).AsTask());
+    }
+
+    [Fact]
+    public async Task RReexec2_PostRestartPendingDrain_RejectsLaterSequenceUntilRedeliveredAndPlansEffects()
+    {
+        var time = new FakeTimeProvider(T0);
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+        var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("n1"), null, T0);
+        var attempt = NewAttempt(runId, session, attemptNumber: 1, RunStatus.Running);
+        var attempts = new InMemoryRunAttemptStore();
+        await attempts.UpsertAsync(new RunAttemptRecord(attempt), CancellationToken.None);
+        var facts = new InMemoryRunFactStore();
+        var pendingStore = new InMemoryPendingEventStore();
+        var enqueuer = new RecordingEnqueuer();
+        var planner = new DelegatePlanner((s, e) => e is ProviderEvent.TurnCompleted
+            ? [new OutboxEffectRequest { EffectType = "title.generate", Lane = QueueLane.Titles, ThreadId = s.ThreadId, OwnerEpoch = s.OwnerEpoch, PayloadJson = "{}" }]
+            : []);
+
+        // Persist a pending terminal event at seq 1 with Completed = Built (before EffectsPrepared),
+        // simulating a crash right after persisting PendingEvent and before planning effects.
+        await pendingStore.SaveAsync(new ExecutionRunStateSnapshot(
+            threadId,
+            runId,
+            session.OwnerEpoch,
+            attempt.AttemptId,
+            LastSequence: 0,
+            LastIngestSeq: 1,
+            IsTerminal: false,
+            Pending: new ExecutionPendingEventSnapshot(
+                attempt.AttemptId,
+                Sequence: 1,
+                IngestSeq: 2,
+                OccurredAt: T0,
+                CompletedStages: 1, // ProcessingStages.Built
+                Terminal: new ExecutionPendingTerminalState(
+                    RunStatus.Completed, null, null, TokenUsage.Zero, ToolCallCount: 0, CompactionCount: 0, Generation),
+                UnwrittenFrames: [],
+                PendingAppends: [],
+                NextAppendIndex: 0,
+                PlannedEffects: [],
+                NextEffectIndex: 0),
+            UpdatedAt: T0), CancellationToken.None);
+
+        // Fresh post-restart sink (no in-memory Session/Event for pending seq 1).
+        var sink = new ExecutionEventSink(
+            attempts,
+            new RunFactRecorder(facts),
+            new OwnerEpochTracker(),
+            AlwaysFocusedThreadFocusChecker.Instance,
+            options: new ExecutionEventsOptions { BackgroundFlushInterval = null },
+            timeProvider: time,
+            planner: planner,
+            enqueuer: enqueuer,
+            pendingStore: pendingStore);
+
+        // Higher sequence (seq 2) arriving before seq 1 is redelivered must fail with retryable Conflict
+        // and must NOT skip _planner.Plan or mark EffectsPrepared complete.
+        var premature = await sink.IngestAsync(session, Completed(session, runId, 2), CancellationToken.None);
+        Assert.False(premature.IsSuccess);
+        Assert.Equal(NoeErrorCode.Conflict, premature.Error!.Code);
+        Assert.Empty(enqueuer.Requests);
+        var stillPending = await pendingStore.GetAsync(threadId, runId, CancellationToken.None);
+        Assert.NotNull(stillPending?.Pending);
+        Assert.Equal(1, stillPending.Pending.CompletedStages);
+
+        // Redelivering pending seq 1 supplies (session, providerEvent), plans & enqueues effects, and clears pending state.
+        var redelivered = await sink.IngestAsync(session, Completed(session, runId, 1), CancellationToken.None);
+        Assert.True(redelivered.IsSuccess);
+        var planned = Assert.Single(enqueuer.Requests);
+        Assert.Equal("title.generate", planned.EffectType);
+        Assert.Equal(attempt.AttemptId, planned.AttemptId);
+        var cleared = await pendingStore.GetAsync(threadId, runId, CancellationToken.None);
+        Assert.NotNull(cleared);
+        Assert.Null(cleared.Pending);
+        Assert.True(cleared.IsTerminal);
+        Assert.Equal(1, cleared.LastSequence);
+    }
+
+    [Fact]
+    public async Task RReexec2_FreshLeaseStolenBeforeDispatch_IsRejectedWithoutInvokingHandler()
+    {
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var o = new OutboxHarness(queue: queue, time: time);
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Turns, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+
+        // Freshly dequeued lease: remaining visibility is 100% (> VisibilityTimeout / 2).
+        var freshLease = Assert.Single(await queue.DequeueAsync(
+            FourLaneOutbox.QueueName, QueueLane.Turns, 1, o.Outbox.Options.VisibilityTimeout, CancellationToken.None));
+        Assert.True(freshLease.LeaseExpiresAt - time.GetUtcNow() > o.Outbox.Options.VisibilityTimeout / 2);
+
+        // Simulate external steal/replacement so ExtendAsync returns false without advancing time.
+        var stolenLease = freshLease with { LeaseToken = freshLease.LeaseToken + 77 };
+
+        var outcome = await o.Outbox.ProcessLeaseAsync(stolenLease, CancellationToken.None);
+        Assert.Equal(OutboxDispatchOutcome.LeaseLost, outcome);
+        Assert.Empty(o.Handler(QueueLane.Turns).Dispatched);
+    }
+
+    private sealed class InMemoryPendingEventStore : IExecutionPendingEventStore
+    {
+        private readonly ConcurrentDictionary<(ThreadId, RunId), ExecutionRunStateSnapshot> _items = new();
+
+        public ValueTask<ExecutionRunStateSnapshot?> GetAsync(ThreadId threadId, RunId runId, CancellationToken ct) =>
+            ValueTask.FromResult(_items.GetValueOrDefault((threadId, runId)));
+
+        public ValueTask SaveAsync(ExecutionRunStateSnapshot snapshot, CancellationToken ct)
+        {
+            _items[(snapshot.ThreadId, snapshot.RunId)] = snapshot;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class CancellingFactStore(IRunFactStore inner, Func<bool> shouldCancel) : IRunFactStore

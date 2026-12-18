@@ -19,7 +19,7 @@ public enum CommandDispatchOutcome { Completed, Requeued, DeadLettered, LeaseLos
 public sealed class AdmittedCommandDispatcher
 {
     private readonly DurableCommandAdmissionService _admission;
-    private readonly INoeQueue _queue;
+    private readonly Lazy<INoeQueue> _queue;
     private readonly ISessionBridgeDispatcher _bridge;
     private readonly FrozenDictionary<QueueLane, (ForegroundReservedSemaphore Permits, TimeSpan SlotWait)> _lanePermits;
 
@@ -30,9 +30,23 @@ public sealed class AdmittedCommandDispatcher
         ForegroundReservedSemaphore turns,
         FourLaneOutboxOptions? laneOptions = null,
         TimeProvider? clock = null)
+        : this(admission, WrapQueue(queue), bridge, turns, laneOptions, clock)
     {
+    }
+
+    internal AdmittedCommandDispatcher(
+        DurableCommandAdmissionService admission,
+        Func<INoeQueue> queueResolver,
+        ISessionBridgeDispatcher bridge,
+        ForegroundReservedSemaphore turns,
+        FourLaneOutboxOptions? laneOptions = null,
+        TimeProvider? clock = null)
+    {
+        ArgumentNullException.ThrowIfNull(queueResolver);
         _admission = admission ?? throw new ArgumentNullException(nameof(admission));
-        _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        _queue = new Lazy<INoeQueue>(
+            () => queueResolver() ?? throw new InvalidOperationException("INoeQueue resolver returned null."),
+            LazyThreadSafetyMode.ExecutionAndPublication);
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         ArgumentNullException.ThrowIfNull(turns);
 
@@ -46,6 +60,12 @@ public sealed class AdmittedCommandDispatcher
             [QueueLane.Titles] = (new ForegroundReservedSemaphore(options.Titles.HardCap, options.Titles.ReservedForeground, time), options.Titles.SlotWait),
             [QueueLane.Housekeeping] = (new ForegroundReservedSemaphore(options.Housekeeping.HardCap, options.Housekeeping.ReservedForeground, time), options.Housekeeping.SlotWait),
         }.ToFrozenDictionary();
+    }
+
+    private static Func<INoeQueue> WrapQueue(INoeQueue queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        return () => queue;
     }
 
     public static bool CanDispatch(QueueLease lease) =>
@@ -145,11 +165,11 @@ public sealed class AdmittedCommandDispatcher
     }
 
     private async ValueTask<CommandDispatchOutcome> AckAsync(QueueLease lease, CancellationToken ct) =>
-        await _queue.AckAsync(lease, ct) ? CommandDispatchOutcome.Completed : CommandDispatchOutcome.LeaseLost;
+        await _queue.Value.AckAsync(lease, ct) ? CommandDispatchOutcome.Completed : CommandDispatchOutcome.LeaseLost;
 
     private async ValueTask<CommandDispatchOutcome> FailAsync(
         QueueLease lease, string reason, bool permanent, CancellationToken ct) =>
-        await _queue.NackAsync(lease, new QueueFailure(reason, Permanent: permanent), ct) switch
+        await _queue.Value.NackAsync(lease, new QueueFailure(reason, Permanent: permanent), ct) switch
         {
             NackOutcome.Requeued => CommandDispatchOutcome.Requeued,
             NackOutcome.DeadLettered => CommandDispatchOutcome.DeadLettered,
