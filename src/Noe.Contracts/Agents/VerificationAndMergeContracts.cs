@@ -42,6 +42,7 @@ public enum MergeStatus
 public sealed record CheckSourceIdentity
 {
     public const string NoeProofOfWorkCheckName = "noe/proof-of-work";
+    public const string NoeEvidenceRunnerAppSlug = "noe-evidence-runner";
 
     public CheckSourceIdentity(string name, string appSlug)
     {
@@ -56,7 +57,8 @@ public sealed record CheckSourceIdentity
 
     [JsonIgnore]
     public bool IsNoeSelfCheck =>
-        string.Equals(Name, NoeProofOfWorkCheckName, StringComparison.OrdinalIgnoreCase);
+        string.Equals(Name, NoeProofOfWorkCheckName, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(AppSlug, NoeEvidenceRunnerAppSlug, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record EvidenceCheckResult

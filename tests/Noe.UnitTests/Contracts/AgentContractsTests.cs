@@ -435,6 +435,8 @@ public sealed class AgentContractsTests
         var differentApp = new CheckSourceIdentity("build", "circleci");
         var differentName = new CheckSourceIdentity("lint", "github-actions");
         var selfCheck = new CheckSourceIdentity(CheckSourceIdentity.NoeProofOfWorkCheckName, "noe");
+        var runnerSelfCheck = new CheckSourceIdentity("build", CheckSourceIdentity.NoeEvidenceRunnerAppSlug);
+        var runnerSelfCheckMixedCase = new CheckSourceIdentity("build", "Noe-Evidence-Runner");
 
         Assert.Equal(a1, a2);
         Assert.Equal(a1.GetHashCode(), a2.GetHashCode());
@@ -442,6 +444,8 @@ public sealed class AgentContractsTests
         Assert.NotEqual(a1, differentName);
         Assert.False(a1.IsNoeSelfCheck);
         Assert.True(selfCheck.IsNoeSelfCheck);
+        Assert.True(runnerSelfCheck.IsNoeSelfCheck);
+        Assert.True(runnerSelfCheckMixedCase.IsNoeSelfCheck);
 
         Assert.Equal(a1, JsonSerializer.Deserialize<CheckSourceIdentity>(
             JsonSerializer.Serialize(a1, JsonOptions), JsonOptions));

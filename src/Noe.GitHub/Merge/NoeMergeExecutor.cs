@@ -25,6 +25,9 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
     public static readonly QueueName MergeQueue = new("merge");
     private const string RoundChanged = "Round changed during dispatch.";
     private const string DispatchBlocked = "Frozen or stale before submission.";
+    private const string PreSubmissionCancelled = "Cancelled before submission.";
+    private const string PreSubmissionInterrupted = "Interrupted before submission.";
+    private static readonly TimeSpan PreSubmissionAbortTimeout = TimeSpan.FromSeconds(5);
 
     // The queue serializes workers across leases. Also protect overlapping direct invocations
     // (including a worker whose lease expired) without retaining a lock per repository forever.
@@ -168,19 +171,45 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
 
         // The ledger writes can wait behind other commands. Supersession also closes this
         // specific round, so a point read here catches changes made while waiting for dispatch.
-        var current = await rounds.GetAsync(request.RoundKey, ct);
-        if (current == null || MergeAuthorization.Round(request, current) != null)
+        bool roundInvalid;
+        bool blocked;
+        try
+        {
+            var current = await rounds.GetAsync(request.RoundKey, ct);
+            roundInvalid = current == null || MergeAuthorization.Round(request, current) != null;
+            blocked = !roundInvalid && await FrozenOrStaleAsync(request, ct);
+        }
+        catch (Exception ex)
+        {
+            await TryAbortBeforeSubmissionAsync(request, id,
+                ex is OperationCanceledException ? PreSubmissionCancelled : PreSubmissionInterrupted);
+            throw;
+        }
+
+        if (roundInvalid)
         {
             await AbortAsync(request, id, RoundChanged);
             return Outcome(request, MergeStatus.BlockedByChecks, RoundChanged);
         }
-        if (await FrozenOrStaleAsync(request, ct))
+        if (blocked)
         {
             await AbortAsync(request, id, DispatchBlocked);
             return Blocked(request);
         }
 
         return await SubmitAsync(request, pull, effect, policy.MergePolicy.Method, attempts, ct);
+    }
+
+    private async ValueTask TryAbortBeforeSubmissionAsync(MergeRequest request, EffectId id, string reason)
+    {
+        try
+        {
+            await AbortAsync(request, id, reason).AsTask().WaitAsync(PreSubmissionAbortTimeout, CancellationToken.None);
+        }
+        catch
+        {
+            // Never mask the original pre-submission exception or cancellation.
+        }
     }
 
     private async ValueTask AbortAsync(MergeRequest request, EffectId id, string reason)
