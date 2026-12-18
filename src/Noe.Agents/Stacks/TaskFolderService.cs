@@ -72,7 +72,7 @@ public sealed class TaskFolderService : ITaskFolderService
     /// Provisions a real-Git multi-repository task folder at <c>&lt;root&gt;/tasks/&lt;taskId&gt;/&lt;repoSlug&gt;/</c>
     /// using <see cref="MultiRepoTaskFolders"/> and acquires a combined <see cref="WorktreeLeaseGroup"/> in sorted
     /// ordinal canonical-path order via <see cref="WorktreeMutationLeaseManager"/> to prevent deadlocks.
-    /// Rolls back all created worktrees and releases leases if any step fails.
+    /// If creation or persistence fails, rolls back only worktrees whose write grants are still live.
     /// </summary>
     public async Task<NoeResult<TaskFolderDescriptor>> ProvisionFolderAsync(
         TaskFolderProvisionRequest request,
@@ -106,119 +106,108 @@ public sealed class TaskFolderService : ITaskFolderService
         }
 
         var taskId = request.WorkItemId.Value;
-        var specs = request.Repositories
-            .Select(r => new TaskRepoSpec(r.RepoSlug, r.LocalRepositoryPath, r.Revision, r.BranchName))
-            .ToArray();
-
-        TaskFolder gitFolder;
-        bool taskDirectoryExisted;
+        var taskPath = _gitFolders.GetTaskPath(taskId);
+        var specs = request.Repositories.OrderBy(r => r.RepoSlug, StringComparer.Ordinal).ToArray();
+        // Even a read-only folder needs exclusive creation and rollback rights. Acquire
+        // these before Git can create anything, so there is never a path-only rollback.
+        var requests = specs.Select(r => new WorktreeLeaseRequest(_gitFolders.GetRepoPath(taskId, r.RepoSlug),
+            request.OwnerThreadId, request.OwnerEpoch.Value, request.LeaseReason)
+        {
+            RunId = request.RunId,
+            Ttl = request.LeaseTtl ?? _options.DefaultLeaseTtl
+        });
+        WorktreeLeaseGroup writes;
         try
         {
-            taskDirectoryExisted = Directory.Exists(_gitFolders.GetTaskPath(taskId));
-            // MultiRepoTaskFolders.CreateAsync creates worktrees in ordinal slug order and automatically rolls back
-            // previously created worktrees if any repository fails.
-            gitFolder = await _gitFolders.CreateAsync(taskId, specs, ct).ConfigureAwait(false);
+            writes = await _leaseManager.AcquireAllAsync(requests,
+                request.LeaseWaitTimeout ?? _options.DefaultLeaseWaitTimeout, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is WorktreeLeaseException or TimeoutException or ArgumentException)
         {
-            return NoeResult<TaskFolderDescriptor>.Failure(
-                NoeErrorCode.ValidationFailed,
-                $"Failed to provision task folder '{taskId}': {ex.Message}");
-        }
-
-        WorktreeLeaseGroup? leaseGroup = null;
-        try
-        {
-            leaseGroup = await _gitFolders.AcquireCombinedLeaseAsync(
-                _leaseManager,
-                gitFolder,
-                request.OwnerThreadId,
-                request.OwnerEpoch.Value,
-                request.LeaseReason,
-                request.LeaseMode,
-                request.RunId,
-                request.LeaseTtl ?? _options.DefaultLeaseTtl,
-                request.LeaseWaitTimeout ?? _options.DefaultLeaseWaitTimeout,
-                ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is WorktreeLeaseException or TimeoutException or OperationCanceledException or ArgumentException)
-        {
-            var rollback = await RollbackProvisionAsync(gitFolder, taskDirectoryExisted, null).ConfigureAwait(false);
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
-            {
-                if (rollback is not null)
-                    ex.Data["TaskFolderRollback"] = rollback;
-                throw;
-            }
-
             var code = ex is WorktreeLeaseException { Failure: WorktreeLeaseFailure.StaleOwnerEpoch }
                 ? NoeErrorCode.StaleEpoch
                 : NoeErrorCode.Conflict;
             return NoeResult<TaskFolderDescriptor>.Failure(
-                code,
-                $"Failed to acquire combined worktree leases for task folder '{taskId}': {ex.Message}{rollback}");
+                code, $"Failed to acquire combined worktree leases for task folder '{taskId}': {ex.Message}");
         }
 
-        var worktreeBySlug = gitFolder.Repositories.ToDictionary(r => r.RepoSlug, StringComparer.Ordinal);
-        var entries = new List<TaskFolderRepoEntry>(request.Repositories.Count);
-        foreach (var spec in request.Repositories.OrderBy(r => r.MergeOrder).ThenBy(r => r.RepoSlug, StringComparer.Ordinal))
-        {
-            var wt = worktreeBySlug[spec.RepoSlug];
-            var lease = leaseGroup.For(wt.WorktreePath);
-            GitRevision? headSha = !string.IsNullOrWhiteSpace(wt.Worktree.HeadSha)
-                ? new GitRevision(wt.Worktree.HeadSha)
-                : null;
-
-            entries.Add(new TaskFolderRepoEntry(
-                spec.ProjectId,
-                spec.RepositoryId.Trim(),
-                spec.RepoSlug,
-                wt.WorktreePath,
-                new LeaseId(lease.LeaseId),
-                PrNumber: null,
-                HeadSha: headSha,
-                BaseSha: headSha,
-                ActiveRoundKey: null,
-                VerificationState: VerificationState.Pending,
-                MergeOrder: spec.MergeOrder,
-                IsMerged: false));
-        }
-
-        var now = _timeProvider.GetUtcNow();
-        var descriptor = new TaskFolderDescriptor(
-            request.WorkItemId,
-            request.WorkspaceId,
-            request.SandboxId,
-            gitFolder.Path,
-            request.MergePolicy,
-            LeaseId.New(),
-            Array.AsReadOnly(entries.ToArray()),
-            now,
-            now);
-
+        var taskDirectoryExisted = Directory.Exists(taskPath);
+        var created = new List<(TaskRepoWorktree Worktree, WorktreeMutationLease Write)>(specs.Length);
+        var folderLeaseIds = new Dictionary<string, LeaseId>(StringComparer.Ordinal);
         NoeResult<TaskFolderDescriptor> saved;
+        var persisting = false;
         try
         {
+            var entries = new List<TaskFolderRepoEntry>(specs.Length);
+            foreach (var spec in specs)
+            {
+                // Keep partial creation rollback here too. MultiRepoTaskFolders' multi-add
+                // cleanup has no access to the original write grants.
+                var path = _gitFolders.GetRepoPath(taskId, spec.RepoSlug);
+                var write = writes.For(path);
+                await _leaseManager.RequireValidLeaseAsync(write, path, cancellationToken: ct).ConfigureAwait(false);
+                var repo = new TaskRepoSpec(spec.RepoSlug, spec.LocalRepositoryPath, spec.Revision, spec.BranchName);
+                var added = await _gitFolders.CreateAsync(taskId, [repo], ct).ConfigureAwait(false);
+                var wt = added.Repositories.Single();
+                created.Add((wt, write));
+                var leaseId = LeaseId.New();
+                folderLeaseIds.Add(write.WorktreePath, leaseId);
+                GitRevision? headSha = !string.IsNullOrWhiteSpace(wt.Worktree.HeadSha)
+                    ? new GitRevision(wt.Worktree.HeadSha)
+                    : null;
+                entries.Add(new TaskFolderRepoEntry(
+                    spec.ProjectId, spec.RepositoryId.Trim(), spec.RepoSlug, wt.WorktreePath, leaseId,
+                    PrNumber: null, HeadSha: headSha, BaseSha: headSha, ActiveRoundKey: null,
+                    VerificationState: VerificationState.Pending, MergeOrder: spec.MergeOrder, IsMerged: false));
+            }
+
+            // An earlier path may have been taken over while a later checkout was running.
+            foreach (var (worktree, write) in created)
+                await _leaseManager.RequireValidLeaseAsync(write, worktree.WorktreePath, cancellationToken: ct).ConfigureAwait(false);
+
+            var now = _timeProvider.GetUtcNow();
+            var descriptor = new TaskFolderDescriptor(
+                request.WorkItemId, request.WorkspaceId, request.SandboxId, taskPath, request.MergePolicy,
+                LeaseId.New(), Array.AsReadOnly(entries.OrderBy(e => e.MergeOrder).ToArray()), now, now);
+
+            persisting = true;
             saved = await _store.TryCreateAsync(descriptor, ct, provisioned: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            // Includes cancellation during persistence. Preserve the original exception and
-            // attach the exact cleanup targets if either rollback step failed.
-            var rollback = await RollbackProvisionAsync(gitFolder, taskDirectoryExisted, leaseGroup).ConfigureAwait(false);
+            var rollback = await RollbackProvisionAsync(taskPath, taskDirectoryExisted, created, writes).ConfigureAwait(false);
+            if (!persisting && ex is ArgumentException or IOException or InvalidOperationException)
+                return NoeResult<TaskFolderDescriptor>.Failure(NoeErrorCode.ValidationFailed,
+                    $"Failed to provision task folder '{taskId}': {ex.Message}{rollback}");
             if (rollback is not null)
                 ex.Data["TaskFolderRollback"] = rollback;
             throw;
         }
         if (!saved.IsSuccess)
         {
-            var rollback = await RollbackProvisionAsync(gitFolder, taskDirectoryExisted, leaseGroup).ConfigureAwait(false);
+            var rollback = await RollbackProvisionAsync(taskPath, taskDirectoryExisted, created, writes).ConfigureAwait(false);
             return rollback is null ? saved : NoeResult<TaskFolderDescriptor>.Failure(
                 saved.Error.Code, saved.Error.Message + rollback);
         }
 
-        _activeLeases[request.WorkItemId] = leaseGroup;
-        return saved;
+        // Persistence committed. Replace the rollback grants with the requested folder
+        // leases without surrendering any path between the two owners.
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            _activeLeases[request.WorkItemId] = await _leaseManager.CompleteProvisioningAsync(
+                writes, folderLeaseIds, request.LeaseMode, timeout.Token).ConfigureAwait(false);
+            return saved;
+        }
+        catch (Exception ex) when (ex is WorktreeLeaseException or OperationCanceledException)
+        {
+            return NoeResult<TaskFolderDescriptor>.Failure(NoeErrorCode.Conflict,
+                $"Task folder '{taskId}' was saved but its leases could not be transferred: {ex.Message}");
+        }
+        finally
+        {
+            await writes.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -434,12 +423,39 @@ public sealed class TaskFolderService : ITaskFolderService
         if (string.IsNullOrEmpty(request.PolicyDigest.Value))
             return NoeResult<TaskFolderMergeOutcome>.Failure(NoeErrorCode.ValidationFailed, "PolicyDigest is required.");
 
-        var batch = await _store.UpdateRecordAsync(request.WorkItemId, record => PrepareBatch(record, request), ct)
-            .ConfigureAwait(false);
+        var claimId = Guid.NewGuid();
+        var batch = await _store.UpdateRecordAsync(request.WorkItemId, record =>
+        {
+            var prepared = PrepareBatch(record, request);
+            if (prepared.OrderedBatch is not { } reservation || prepared.HasUnconfirmedMerges ||
+                prepared.ReconciliationRequired)
+                return prepared;
+
+            // Claim before dispatch, but never hold the store transaction across external I/O.
+            var now = _timeProvider.GetUtcNow();
+            if (reservation.Claim?.ExpiresAtUtc > now)
+                return prepared;
+            var claim = new OrderedMergeClaim(claimId, now.AddMinutes(5));
+            return prepared with { OrderedBatch = reservation with { Claim = claim } };
+        }, ct).ConfigureAwait(false);
         if (batch is null)
             return NoeResult<TaskFolderMergeOutcome>.Failure(NoeErrorCode.NotFound, $"Task folder '{request.WorkItemId.Value}' was not found.");
 
-        return await ExecuteBatchAsync(batch, request, mergeExecutor, ct).ConfigureAwait(false);
+        try
+        {
+            return await ExecuteBatchAsync(batch, request, mergeExecutor, claimId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (batch.OrderedBatch?.Claim?.Id == claimId)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await _store.UpdateRecordAsync(request.WorkItemId, current =>
+                    current.OrderedBatch is { } held && held.Claim?.Id == claimId && !current.HasUnconfirmedMerges
+                        ? current with { OrderedBatch = held with { Claim = null } }
+                        : current, timeout.Token).ConfigureAwait(false);
+            }
+        }
     }
 
     public string GeneratePrBodyFooter(TaskFolderDescriptor folder, ProjectId? currentProjectId = null, string? taskIdOverride = null) =>
@@ -454,13 +470,17 @@ public sealed class TaskFolderService : ITaskFolderService
 
     private static StoredTaskFolder PrepareBatch(StoredTaskFolder record, TaskFolderMergeRequest request)
     {
-        var ordered = record.Folder.MergePolicy == StackMergePolicy.AllOrNone;
-        // Never reconstruct an interrupted ordered batch from a potentially edited folder.
-        if (record.OrderedBatch is not null || (ordered && record.ActiveBatchId is not null))
+        if (record.HasUnconfirmedMerges || record.ReconciliationRequired)
             return record;
 
+        var ordered = record.Folder.MergePolicy == StackMergePolicy.AllOrNone;
+        // Persist missing membership before even a read-only observation can consume
+        // the last unfinished reservation. Never infer membership from an edited folder.
+        if (record.OrderedBatch is not null || (ordered && record.ActiveBatchId is not null))
+            return MatchesOrderedBatch(record) ? record : record with { ReconciliationRequired = true };
+
         var remaining = record.Folder.Repositories.Where(r => !r.IsMerged).ToArray();
-        if (record.HasUnconfirmedMerges || remaining.Length == 0 || (ordered && remaining.Any(r => !IsReadyForMerge(r, out _))))
+        if (remaining.Length == 0 || (ordered && remaining.Any(r => !IsReadyForMerge(r, out _))))
             return record;
 
         // Reserve every member before the first external call. Completed batches have no
@@ -482,14 +502,13 @@ public sealed class TaskFolderService : ITaskFolderService
     }
 
     private async Task<NoeResult<TaskFolderMergeOutcome>> ExecuteBatchAsync(
-        StoredTaskFolder batch, TaskFolderMergeRequest request, IMergeExecutor mergeExecutor, CancellationToken ct)
+        StoredTaskFolder batch, TaskFolderMergeRequest request, IMergeExecutor mergeExecutor, Guid claimId, CancellationToken ct)
     {
         var current = batch;
         var folder = batch.Folder;
         var ordered = folder.MergePolicy == StackMergePolicy.AllOrNone;
         var activeBatch = batch.ActiveBatchId;
-        var invalidBatch = (batch.OrderedBatch is not null || (ordered && activeBatch.HasValue)) &&
-            !MatchesOrderedBatch(batch);
+        var invalidBatch = batch.ReconciliationRequired;
         // Observe outstanding external work before testing readiness for any new submission.
         var remaining = folder.Repositories.Where(r => !r.IsMerged)
             .OrderByDescending(r => IsQueued(batch.Progress.GetValueOrDefault(r.ProjectId)))
@@ -530,6 +549,46 @@ public sealed class TaskFolderService : ITaskFolderService
                 $"{merged.Count} PR(s) merged before {failed.RepositoryId}#{failed.PrNumber} failed ({failed.Reason}). Revert actions prepared.");
         }
 
+        bool OwnsReservation(StoredTaskFolder record) =>
+            !record.ReconciliationRequired && record.OrderedBatch is { } reservation &&
+            reservation.HeldBy(claimId, _timeProvider.GetUtcNow()) &&
+            reservation.BatchId == activeBatch && !reservation.OriginalMembers.IsDefaultOrEmpty &&
+            reservation.OriginalMembers.SequenceEqual(batch.OrderedBatch!.OriginalMembers);
+
+        async Task<NoeResult<TaskFolderMergeOutcome>?> TryStopOrderedAsync(FailedTaskRepoPr failed, int index)
+        {
+            // A late enrollment can arrive even after a previous worker's claim expired.
+            // Compare the entire decision snapshot and consume our claim in the same write.
+            var expected = current;
+            var repo = remaining[index];
+            NoeResult<TaskFolderMergeOutcome>? decision = null;
+            var saved = await _store.UpdateRecordAsync(folder.WorkItemId, live =>
+            {
+                current = live;
+                folder = live.Folder;
+                if (live.HasUnconfirmedMerges || live.ReconciliationRequired)
+                    decision = Finish(TaskFolderMergeStatus.ReconciliationRequired, "Another merge needs reconciliation.");
+                else if (ConcurrentLanding(live, repo, batch.Progress.GetValueOrDefault(repo.ProjectId)) is { } landed)
+                    merged.Add(landed);
+                else if (live.Progress.Values.Any(IsQueued))
+                    decision = Finish(TaskFolderMergeStatus.PendingMergeQueue, "Waiting for merge queue confirmation.");
+                else if (!OwnsReservation(live) || folder.MergePolicy != expected.Folder.MergePolicy ||
+                    !folder.Repositories.SequenceEqual(expected.Folder.Repositories) ||
+                    live.Progress.Count != expected.Progress.Count ||
+                    live.Progress.Any(p => expected.Progress.GetValueOrDefault(p.Key) != p.Value))
+                    decision = Finish(TaskFolderMergeStatus.ReconciliationRequired, "Ordered merge reservation changed before stopping.");
+                else
+                {
+                    decision = StopOrdered(failed, index);
+                    return live with { OrderedBatch = live.OrderedBatch! with { Claim = null } };
+                }
+                return live;
+            }, ct).ConfigureAwait(false);
+            return saved is null
+                ? Finish(TaskFolderMergeStatus.ReconciliationRequired, "Task folder disappeared during merge.")
+                : decision; // A confirmed concurrent landing continues the batch.
+        }
+
         if (batch.HasUnconfirmedMerges)
             return Finish(TaskFolderMergeStatus.ReconciliationRequired, "A merged member has no matching confirmed merge receipt.");
 
@@ -541,6 +600,9 @@ public sealed class TaskFolderService : ITaskFolderService
                     merged.Add(ConfirmedPr(repo, batch.Progress[repo.ProjectId].Outcome!));
             }
         }
+
+        if (!invalidBatch && batch.OrderedBatch?.Claim is { } claim && claim.Id != claimId)
+            return Finish(TaskFolderMergeStatus.PendingMergeQueue, "Another worker is processing this ordered batch.");
 
         if (ordered && !invalidBatch && merged.Count == 0 && !batch.Progress.Values.Any(IsQueued) &&
             remaining.Any(r => !IsReadyForMerge(r, out _)))
@@ -578,7 +640,7 @@ public sealed class TaskFolderService : ITaskFolderService
                 continue;
             }
 
-            if (!queued && ordered)
+            if (ordered && !invalidBatch)
             {
                 // Recheck every submission, including the first one after a restart.
                 var latest = await _store.GetRecordAsync(folder.WorkItemId, ct).ConfigureAwait(false);
@@ -593,14 +655,16 @@ public sealed class TaskFolderService : ITaskFolderService
                     merged.Add(landed);
                     continue;
                 }
-                if (latest.Progress.Values.Any(IsQueued))
+                if (!queued && latest.Progress.Values.Any(IsQueued))
                     return Finish(TaskFolderMergeStatus.PendingMergeQueue, "Waiting for merge queue confirmation.");
-                if (latest.OrderedBatch is not { } reservation || reservation.BatchId != activeBatch ||
-                    reservation.OriginalMembers.IsDefaultOrEmpty ||
-                    !reservation.OriginalMembers.SequenceEqual(batch.OrderedBatch!.OriginalMembers))
+                if (!OwnsReservation(latest) || (queued && latest.Progress.GetValueOrDefault(repo.ProjectId) != progress))
                     return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Original ordered batch reservation changed.");
-                if (CheckRemainingBatch(reservation, batch, latest, repo) is { } invalid)
-                    return StopOrdered(invalid, i);
+                if (!queued && CheckRemainingBatch(latest.OrderedBatch!, batch, latest, repo) is { } invalid)
+                {
+                    if (await TryStopOrderedAsync(invalid, i).ConfigureAwait(false) is { } stopped)
+                        return stopped;
+                    continue;
+                }
             }
 
             if (progress is null || !folder.Repositories.Contains(repo))
@@ -624,8 +688,10 @@ public sealed class TaskFolderService : ITaskFolderService
             if (outcome is not null && (outcome.Status is MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue || removed))
             {
                 // Once the external side effect is confirmed, finish this write even if the caller cancels.
-                var (updated, applied) = await RecordOutcomeAsync(folder.WorkItemId, repo, progress, outcome)
-                    .ConfigureAwait(false);
+                // A late positive receipt is still evidence for the exact same reservation.
+                // A negative observation must never clear a newer worker's enrollment.
+                var (updated, applied) = await RecordOutcomeAsync(folder.WorkItemId, repo, progress, outcome,
+                    requiredClaim: removed && ordered && !invalidBatch ? claimId : null).ConfigureAwait(false);
                 current = updated ?? current;
                 folder = current.Folder;
                 if (outcome.Status == MergeStatus.Merged)
@@ -652,35 +718,18 @@ public sealed class TaskFolderService : ITaskFolderService
                 continue;
             }
 
-            if (ordered && !removed)
-            {
-                // Another worker may have enrolled or landed this PR while the executor
-                // was running. Decide from an atomic store snapshot before preparing reverts.
-                var latest = await _store.GetRecordAsync(folder.WorkItemId, ct).ConfigureAwait(false);
-                if (latest is null || latest.HasUnconfirmedMerges ||
-                    !latest.Progress.TryGetValue(repo.ProjectId, out var saved) || saved.BatchId != progress.BatchId ||
-                    !latest.Folder.Repositories.Any(r => StoredTaskFolder.SamePr(r, repo)))
-                    return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Merge reservation changed during submission.");
-                current = latest;
-                folder = latest.Folder;
-                if (IsQueued(saved) && saved.Matches(repo))
-                    return Finish(TaskFolderMergeStatus.PendingMergeQueue, "Waiting for merge queue confirmation.");
-                if (ConcurrentLanding(latest, repo, progress) is { } landed)
-                {
-                    merged.Add(landed);
-                    continue;
-                }
-                if (saved != progress)
-                    return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Merge progress changed during submission.");
-            }
-
-            failure ??= new FailedTaskRepoPr(
+            var failed = new FailedTaskRepoPr(
                 repo.ProjectId, repo.RepositoryId, repo.MergeOrder, repo.PrNumber!.Value, repo.HeadSha!.Value,
                 outcome?.Status, result.Error,
                 outcome is null ? $"{result.Error?.Code}: {result.Error?.Message}" : $"{outcome.Status}: {outcome.Reason}",
                 outcome);
             if (ordered)
-                return StopOrdered(failure, i);
+            {
+                if (await TryStopOrderedAsync(failed, i).ConfigureAwait(false) is { } stopped)
+                    return stopped;
+            }
+            else
+                failure ??= failed;
         }
 
         if (invalidBatch)
@@ -776,12 +825,15 @@ public sealed class TaskFolderService : ITaskFolderService
     }
 
     private async Task<(StoredTaskFolder? Record, bool Applied)> RecordOutcomeAsync(
-        WorkItemId workItemId, TaskFolderRepoEntry expected, TaskRepoMergeProgress progress, MergeOutcome outcome)
+        WorkItemId workItemId, TaskFolderRepoEntry expected, TaskRepoMergeProgress progress, MergeOutcome outcome,
+        Guid? requiredClaim)
     {
         var applied = false;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var updated = await _store.UpdateRecordAsync(workItemId, current =>
         {
+            if (requiredClaim is { } id && current.OrderedBatch?.HeldBy(id, _timeProvider.GetUtcNow()) != true)
+                return current;
             var repos = current.Folder.Repositories.ToArray();
             var index = Array.FindIndex(repos, r => r.ProjectId == expected.ProjectId);
             if (index < 0 || !StoredTaskFolder.SamePr(expected, repos[index]) || repos[index].IsMerged || current.HasUnconfirmedMerges ||
@@ -933,48 +985,48 @@ public sealed class TaskFolderService : ITaskFolderService
         return WorktreePath.Canonicalize(Path.Combine(folder.FolderPath, repo.RelativePath));
     }
 
-    private async Task<string?> RollbackProvisionAsync(TaskFolder folder, bool taskDirectoryExisted, WorktreeLeaseGroup? leases)
+    private async Task<string?> RollbackProvisionAsync(string taskPath, bool taskDirectoryExisted,
+        IReadOnlyList<(TaskRepoWorktree Worktree, WorktreeMutationLease Write)> created, WorktreeLeaseGroup leases)
     {
         // Cleanup must outlive the caller's cancellation, but cannot wait indefinitely.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var errors = new List<string>();
-        if (leases is not null)
-        {
-            try
-            {
-                await leases.DisposeAsync().AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                errors.Add($"lease release failed ({string.Join(", ", leases.Leases.Select(l => l.LeaseId))}): {ex.Message}");
-            }
-        }
         // CreateAsync returned the exact worktrees this attempt added. Never enumerate
         // the task root for removal targets, as it may contain unrelated work.
         var worktrees = new GitWorktreeManager(new GitProcessRunner(), leases: _leaseManager);
-        foreach (var created in folder.Repositories.Reverse())
+        foreach (var (worktree, write) in created.Reverse())
         {
             try
             {
-                await worktrees.RemoveAsync(created.Repository, created.WorktreePath, cancellationToken: timeout.Token)
-                    .ConfigureAwait(false);
+                // RemoveAsync checks the original live grant and its fence token in the
+                // same CAS that reserves removal, even after a later holder has left.
+                await worktrees.RemoveAsync(worktree.Repository, worktree.WorktreePath,
+                    lease: write, cancellationToken: timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                errors.Add($"worktree cleanup failed ({created.WorktreePath}): {ex.Message}");
+                errors.Add($"worktree cleanup failed ({worktree.WorktreePath}): {ex.Message}");
             }
         }
         try
         {
-            if (!taskDirectoryExisted && Directory.Exists(folder.Path) && !Directory.EnumerateFileSystemEntries(folder.Path).Any())
-                Directory.Delete(folder.Path, recursive: false);
+            await leases.DisposeAsync().AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            errors.Add($"task directory cleanup failed ({folder.Path}): {ex.Message}");
+            errors.Add($"lease release failed ({string.Join(", ", leases.Leases.Select(l => l.LeaseId))}): {ex.Message}");
+        }
+        try
+        {
+            if (!taskDirectoryExisted && Directory.Exists(taskPath) && !Directory.EnumerateFileSystemEntries(taskPath).Any())
+                Directory.Delete(taskPath, recursive: false);
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"task directory cleanup failed ({taskPath}): {ex.Message}");
         }
         return errors.Count == 0 ? null :
-            $" Rollback incomplete for {string.Join(", ", folder.Repositories.Select(r => r.WorktreePath))}. {string.Join(". ", errors)}";
+            $" Rollback incomplete for {taskPath}. {string.Join(". ", errors)}";
     }
 
     private static NoeError? ValidateProvisionRequest(TaskFolderProvisionRequest request)
@@ -989,6 +1041,8 @@ public sealed class TaskFolderService : ITaskFolderService
             return new NoeError(NoeErrorCode.ValidationFailed, "SandboxId is required.");
         if (string.IsNullOrEmpty(request.OwnerThreadId.Value))
             return new NoeError(NoeErrorCode.ValidationFailed, "OwnerThreadId is required.");
+        if (request.LeaseMode is not (LeaseMode.Read or LeaseMode.Write))
+            return new NoeError(NoeErrorCode.ValidationFailed, "Unknown lease mode.");
         if (request.Repositories is null || request.Repositories.Count == 0)
             return new NoeError(NoeErrorCode.ValidationFailed, "At least one repository is required.");
 

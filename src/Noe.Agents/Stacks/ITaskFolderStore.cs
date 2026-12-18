@@ -21,13 +21,24 @@ public sealed record TaskRepoMergeProgress(Guid BatchId, string BaseBranch, Merg
         Outcome is { } outcome && MergeConfirmation.Matches(outcome, member.PrNumber, member.HeadSha, member.ActiveRoundKey);
 }
 
-internal sealed record OrderedMergeBatch(Guid BatchId, ImmutableArray<TaskFolderRepoEntry> OriginalMembers);
+internal sealed record OrderedMergeClaim(Guid Id, DateTimeOffset ExpiresAtUtc);
+
+internal sealed record OrderedMergeBatch(Guid BatchId, ImmutableArray<TaskFolderRepoEntry> OriginalMembers)
+{
+    public OrderedMergeClaim? Claim { get; init; }
+
+    public bool HeldBy(Guid id, DateTimeOffset now) =>
+        Claim is { } claim && claim.Id == id && claim.ExpiresAtUtc > now;
+}
 
 /// <summary>Persisted alongside the public descriptor, in the same atomic store update.</summary>
 public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisioned)
 {
     public ImmutableDictionary<ProjectId, TaskRepoMergeProgress> Progress { get; init; } =
         ImmutableDictionary<ProjectId, TaskRepoMergeProgress>.Empty;
+    // A queue observation can complete the last reservation without proving membership.
+    // Clear only through an explicit record update after reconciling the original batch.
+    public bool ReconciliationRequired { get; init; }
     internal OrderedMergeBatch? OrderedBatch { get; init; }
     internal bool InvalidProgress { get; init; }
 
@@ -65,6 +76,8 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
             return new(NoeErrorCode.ValidationFailed, "TaskFolder update cannot alter WorkItemId.");
         if (next.HasUnconfirmedMerges)
             return UnconfirmedMerge;
+        if (next.ReconciliationRequired && next.Folder.Repositories.Count == 0)
+            return new(NoeErrorCode.Conflict, "Reconcile the ordered batch before removing its last member.");
 
         var active = ActiveBatchId;
         var hasConfirmedMember = false;
@@ -147,8 +160,19 @@ public interface ITaskFolderStore
 /// </summary>
 public sealed class InMemoryTaskFolderStore : ITaskFolderStore
 {
-    private readonly Lock _gate = new();
-    private readonly Dictionary<WorkItemId, StoredTaskFolder> _byWorkItem = [];
+    private readonly Lock _gate;
+    private readonly Dictionary<WorkItemId, StoredTaskFolder> _byWorkItem;
+
+    public InMemoryTaskFolderStore() : this(new Lock(), []) { }
+
+    private InMemoryTaskFolderStore(Lock gate, Dictionary<WorkItemId, StoredTaskFolder> records)
+    {
+        _gate = gate;
+        _byWorkItem = records;
+    }
+
+    /// <summary>Opens another store instance over the same records and atomic update lock.</summary>
+    public InMemoryTaskFolderStore OpenSession() => new(_gate, _byWorkItem);
 
     public async Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct) =>
         (await GetRecordAsync(workItemId, ct).ConfigureAwait(false))?.Folder;
@@ -355,7 +379,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         try
         {
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            // BEGIN IMMEDIATE serializes the read/compare/write across store instances.
+            await using var tx = conn.BeginTransaction(deferred: false);
 
             StoredTaskFolder? existing = null;
             await using (var select = conn.CreateCommand())
@@ -502,6 +527,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
             // One folder-wide snapshot, independent of which per-PR reservations survive edits.
             if (repositories.Count == 0 && record.OrderedBatch is { } batch)
                 node["orderedBatch"] = JsonSerializer.SerializeToNode(batch, JsonOptions);
+            if (repositories.Count == 0 && record.ReconciliationRequired)
+                node["reconciliationRequired"] = true;
             repositories.Add(node);
         }
 
@@ -522,6 +549,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         var repos = new List<TaskFolderRepoEntry>();
         var progress = ImmutableDictionary.CreateBuilder<ProjectId, TaskRepoMergeProgress>();
         OrderedMergeBatch? orderedBatch = null;
+        var reconciliationRequired = false;
         var invalidProgress = false;
         bool? provisioned = null;
         foreach (var node in json.RootElement.EnumerateArray())
@@ -537,6 +565,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 provisioned = null;
             try
             {
+                if (node.TryGetProperty("reconciliationRequired", out var required))
+                    reconciliationRequired |= required.ValueKind != JsonValueKind.False;
                 if (node.TryGetProperty("orderedBatch", out var batch))
                     orderedBatch = batch.Deserialize<OrderedMergeBatch>(JsonOptions);
                 if (node.TryGetProperty("mergeProgress", out var merge))
@@ -564,6 +594,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         {
             Progress = progress.ToImmutable(),
             OrderedBatch = orderedBatch,
+            ReconciliationRequired = reconciliationRequired,
             InvalidProgress = invalidProgress
         };
     }

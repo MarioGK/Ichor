@@ -87,6 +87,54 @@ public sealed class WorktreeMutationLeaseManager
         return new WorktreeLeaseGroup(this, granted);
     }
 
+    /// <summary>
+    /// Exchanges the write grants held for creation and fenced rollback for the folder's
+    /// persisted grants. Each exchange is atomic, with no unleased interval or blind takeover.
+    /// </summary>
+    public async Task<WorktreeLeaseGroup> CompleteProvisioningAsync(WorktreeLeaseGroup writes,
+        IReadOnlyDictionary<string, LeaseId> folderLeaseIds, LeaseMode mode, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(writes);
+        ArgumentNullException.ThrowIfNull(folderLeaseIds);
+        if (mode is not (LeaseMode.Read or LeaseMode.Write))
+            throw new ArgumentOutOfRangeException(nameof(mode));
+
+        var granted = new List<WorktreeMutationLease>(writes.Leases.Count);
+        try
+        {
+            foreach (var original in writes.Leases)
+            {
+                var path = original.WorktreePath;
+                var id = folderLeaseIds[path].Value;
+                if (string.IsNullOrEmpty(id) || id == original.LeaseId)
+                    throw new ArgumentException("A new folder lease ID is required.", nameof(folderLeaseIds));
+                while (true)
+                {
+                    var state = await _store.GetAsync(path, cancellationToken);
+                    var now = _time.GetUtcNow();
+                    if (state.Reserved)
+                        throw Failure(WorktreeLeaseFailure.Conflict, original.LeaseId, path);
+                    var grant = RequireGrant(state, original, LeaseMode.Write, now);
+                    var next = grant with
+                    {
+                        LeaseId = id, Mode = mode, FenceToken = state.LastFenceToken + 1,
+                        AcquiredAt = now, ExpiresAt = now + grant.Ttl
+                    };
+                    if (!await CommitAsync(state, next.FenceToken, [next], cancellationToken))
+                        continue;
+                    granted.Add(next);
+                    break;
+                }
+            }
+            return new WorktreeLeaseGroup(this, granted);
+        }
+        catch
+        {
+            await new WorktreeLeaseGroup(this, granted).DisposeAsync();
+            throw;
+        }
+    }
+
     /// <summary>Extends a live lease. The caller must present the owner epoch the lease was granted under.</summary>
     public async Task<WorktreeMutationLease> RenewAsync(WorktreeMutationLease lease, long ownerEpoch,
         TimeSpan? ttl = null, CancellationToken cancellationToken = default)
@@ -160,7 +208,14 @@ public sealed class WorktreeMutationLeaseManager
         if (WorktreePath.Canonicalize(lease.WorktreePath) != path)
             throw Failure(WorktreeLeaseFailure.PathMismatch, lease.LeaseId, path);
         var state = await _store.GetAsync(path, cancellationToken);
-        var current = Find(state, lease.LeaseId, lease.OwnerEpoch, _time.GetUtcNow(), lease.ThreadId, out var failure);
+        return RequireGrant(state, lease, required, _time.GetUtcNow());
+    }
+
+    private static WorktreeMutationLease RequireGrant(WorktreeLeaseState state, WorktreeMutationLease lease,
+        LeaseMode required, DateTimeOffset now)
+    {
+        var path = state.WorktreePath;
+        var current = Find(state, lease.LeaseId, lease.OwnerEpoch, now, lease.ThreadId, out var failure);
         if (current == null)
             throw Failure(failure!.Value, lease.LeaseId, path);
         if (current.FenceToken != lease.FenceToken || current.ThreadId != lease.ThreadId)
@@ -190,13 +245,7 @@ public sealed class WorktreeMutationLeaseManager
             if (state.Reserved || state.Leases.Any(l => !l.IsExpiredAt(now) && l.LeaseId != holder?.LeaseId))
                 throw Failure(WorktreeLeaseFailure.Conflict, holder?.LeaseId ?? "(remove)", path);
             if (holder != null)
-            {
-                var grant = Find(state, holder.LeaseId, holder.OwnerEpoch, now, holder.ThreadId, out var failure);
-                if (grant == null) throw Failure(failure!.Value, holder.LeaseId, path);
-                if (grant.FenceToken != holder.FenceToken || grant.ThreadId != holder.ThreadId)
-                    throw Failure(WorktreeLeaseFailure.Conflict, holder.LeaseId, path);
-                if (grant.Mode != LeaseMode.Write) throw Failure(WorktreeLeaseFailure.WrongMode, holder.LeaseId, path);
-            }
+                RequireGrant(state, holder, LeaseMode.Write, now);
             var reserved = removal ? state with { RemovalInProgress = true } : state with { MutationLeaseId = holder!.LeaseId };
             if (await CommitAsync(reserved, removal ? state.LastFenceToken + 1 : state.LastFenceToken, state.Leases, token))
                 break;

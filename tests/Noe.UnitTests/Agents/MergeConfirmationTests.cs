@@ -483,7 +483,7 @@ public sealed partial class StackedPrsTests
     {
         using var store = new SqliteTaskFolderStore(ConnectionString);
         using var second = new SqliteTaskFolderStore(ConnectionString);
-        var service = new TaskFolderService(store);
+        var service = new TaskFolderService(store, timeProvider: _time);
         var request = await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone);
         await InterruptAfterFirstMergeAsync(service, request);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -502,7 +502,14 @@ public sealed partial class StackedPrsTests
         fast.ConfigurePr(2, r => NoeResult<MergeOutcome>.Success(
             MergedOutcome(r, GitRevision.New()).Value with { Status = winner }));
         var expected = winner == MergeStatus.Merged ? TaskFolderMergeStatus.AllMerged : TaskFolderMergeStatus.PendingMergeQueue;
-        var won = (await new TaskFolderService(second).ExecuteMergeAsync(request, fast)).Value;
+        var retryService = new TaskFolderService(second, timeProvider: _time);
+        var busy = (await retryService.ExecuteMergeAsync(request, fast)).Value;
+        Assert.Equal(TaskFolderMergeStatus.PendingMergeQueue, busy.Status);
+        Assert.Empty(busy.RevertActions);
+        Assert.Empty(fast.Requests);
+        // Recover the abandoned claim, then fence its original worker's late failure.
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var won = (await retryService.ExecuteMergeAsync(request, fast)).Value;
         resume.SetResult();
         Assert.Equal(expected, won.Status);
         var retry = (await running).Value;
