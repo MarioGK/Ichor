@@ -27,7 +27,13 @@ public sealed record CheckpointAuditEvent(
 /// <summary>Options for <see cref="CheckpointRollbackService"/>.</summary>
 public sealed class CheckpointRollbackOptions
 {
+    public const int DefaultMaxCachedThreads = 512;
+    public const int DefaultMaxMetadataEntries = 2048;
+
     public TimeSpan RollbackLeaseTtl { get; set; } = TimeSpan.FromMinutes(2);
+    public bool AllowUnregisteredAbsolutePaths { get; set; }
+    public int MaxCachedThreads { get; set; } = DefaultMaxCachedThreads;
+    public int MaxMetadataEntries { get; set; } = DefaultMaxMetadataEntries;
     public Action<CheckpointAuditEvent>? OnAuditEvent { get; set; }
     public Func<CheckpointAuditEvent, CancellationToken, ValueTask>? OnAuditEventAsync { get; set; }
 }
@@ -51,11 +57,17 @@ public sealed class CheckpointRollbackService : ICheckpointService
     private readonly CheckpointRollbackOptions _options;
     private readonly TimeProvider _time;
 
+    private readonly Lock _turnGate = new();
+    private readonly Lock _evictionGate = new();
     private readonly ConcurrentDictionary<string, string> _worktreePaths = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<ThreadId, string> _threadWorktrees = new();
     private readonly ConcurrentDictionary<ThreadId, long> _threadEpochs = new();
-    private readonly ConcurrentDictionary<ThreadId, int> _activeTurns = new();
+    private readonly Dictionary<ThreadId, int> _activeTurns = new();
     private readonly ConcurrentDictionary<(ThreadId Thread, int Ordinal), CheckpointMeta> _metadata = new();
+    private readonly LinkedList<ThreadId> _threadOrder = new();
+    private readonly Dictionary<ThreadId, LinkedListNode<ThreadId>> _threadNodes = new();
+    private readonly LinkedList<(ThreadId Thread, int Ordinal)> _metadataOrder = new();
+    private readonly Dictionary<(ThreadId Thread, int Ordinal), LinkedListNode<(ThreadId Thread, int Ordinal)>> _metadataNodes = new();
 
     public CheckpointRollbackService(
         GitCheckpointManager checkpoints,
@@ -80,17 +92,73 @@ public sealed class CheckpointRollbackService : ICheckpointService
         _worktreePaths[worktreeId] = WorktreePath.Canonicalize(worktreePath);
     }
 
+    /// <summary>Removes a previously registered worktree mapping.</summary>
+    public bool UnregisterWorktree(string worktreeId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreeId);
+        return _worktreePaths.TryRemove(worktreeId, out _);
+    }
+
+    /// <summary>Removes cached state and metadata for <paramref name="threadId"/>.</summary>
+    public void UnregisterThread(ThreadId threadId)
+    {
+        _threadWorktrees.TryRemove(threadId, out _);
+        _threadEpochs.TryRemove(threadId, out _);
+        lock (_turnGate)
+        {
+            _activeTurns.Remove(threadId);
+        }
+
+        lock (_evictionGate)
+        {
+            if (_threadNodes.Remove(threadId, out var threadNode))
+                _threadOrder.Remove(threadNode);
+
+            foreach (var key in _metadata.Keys)
+            {
+                if (key.Thread == threadId)
+                {
+                    _metadata.TryRemove(key, out _);
+                    if (_metadataNodes.Remove(key, out var metaNode))
+                        _metadataOrder.Remove(metaNode);
+                }
+            }
+        }
+    }
+
     /// <summary>Marks a turn as active for <paramref name="threadId"/> so rollback is refused until it ends.</summary>
-    public void BeginTurn(ThreadId threadId) =>
-        _activeTurns.AddOrUpdate(threadId, 1, static (_, count) => count + 1);
+    public void BeginTurn(ThreadId threadId)
+    {
+        lock (_turnGate)
+        {
+            _activeTurns.TryGetValue(threadId, out var count);
+            _activeTurns[threadId] = count + 1;
+        }
+    }
 
     /// <summary>Marks an active turn as finished for <paramref name="threadId"/>.</summary>
-    public void EndTurn(ThreadId threadId) =>
-        _activeTurns.AddOrUpdate(threadId, 0, static (_, count) => Math.Max(0, count - 1));
+    public void EndTurn(ThreadId threadId)
+    {
+        lock (_turnGate)
+        {
+            if (!_activeTurns.TryGetValue(threadId, out var count))
+                return;
+
+            if (count <= 1)
+                _activeTurns.Remove(threadId);
+            else
+                _activeTurns[threadId] = count - 1;
+        }
+    }
 
     /// <summary>Checks whether <paramref name="threadId"/> currently has an active un-interrupted turn.</summary>
-    public bool HasActiveTurn(ThreadId threadId) =>
-        _activeTurns.TryGetValue(threadId, out var count) && count > 0;
+    public bool HasActiveTurn(ThreadId threadId)
+    {
+        lock (_turnGate)
+        {
+            return _activeTurns.TryGetValue(threadId, out var count) && count > 0;
+        }
+    }
 
     public async Task<NoeResult<CheckpointRecord>> CreateAsync(
         ThreadId threadId,
@@ -119,11 +187,10 @@ public sealed class CheckpointRollbackService : ICheckpointService
                 new CheckpointRequest(worktreePath, threadId, reason),
                 ct).ConfigureAwait(false);
 
-            _threadWorktrees[threadId] = worktreePath;
-            _threadEpochs.AddOrUpdate(threadId, ownerEpoch.Value, (_, prev) => Math.Max(prev, ownerEpoch.Value));
+            RecordThreadState(threadId, worktreePath, ownerEpoch.Value);
 
             var effectiveOrdinal = checked((int)created.Sequence);
-            _metadata[(threadId, effectiveOrdinal)] = new CheckpointMeta(ownerEpoch, isPreRollback, worktreeId);
+            RecordMetadata((threadId, effectiveOrdinal), new CheckpointMeta(ownerEpoch, isPreRollback, worktreeId));
 
             var record = ToRecord(created, ownerEpoch, isPreRollback);
             await EmitAuditAsync(
@@ -167,7 +234,7 @@ public sealed class CheckpointRollbackService : ICheckpointService
         if (!TryResolveWorktreePath(worktreeId, out var worktreePath))
             return [];
 
-        _threadWorktrees[threadId] = worktreePath;
+        RecordThreadState(threadId, worktreePath, epochValue: null);
         var list = await _checkpoints.ListAsync(worktreePath, threadId, ct).ConfigureAwait(false);
         return list.Select(MapWithMeta).ToArray();
     }
@@ -331,6 +398,21 @@ public sealed class CheckpointRollbackService : ICheckpointService
 
         try
         {
+            // Re-check active turns AFTER acquiring/verifying the write lease to close the TOCTOU window.
+            if (HasActiveTurn(request.ThreadId))
+            {
+                var refused = new RollbackOutcome(
+                    RollbackStatus.RefusedActiveTurn,
+                    request.ThreadId,
+                    request.TargetOrdinal,
+                    PreRollbackCheckpoint: null,
+                    NonRestorableGaps: contractGaps,
+                    EffectKey: null,
+                    Reason: "Cannot roll back while a turn is active for this thread.");
+                await EmitRollbackAuditAsync("checkpoint.rollback.refused", request, refused, ct).ConfigureAwait(false);
+                return NoeResult<RollbackOutcome>.Success(refused);
+            }
+
             // 6. Execute rollback with CreateSafetyCheckpoint = true so this rollback itself can be undone.
             var result = await _checkpoints.RollbackAsync(
                 new CheckpointRollbackRequest(worktreePath, target, writeLease)
@@ -343,18 +425,16 @@ public sealed class CheckpointRollbackService : ICheckpointService
             if (result.SafetyCheckpoint is { } safety)
             {
                 var safetyOrdinal = checked((int)safety.Sequence);
-                _metadata[(request.ThreadId, safetyOrdinal)] = new CheckpointMeta(
-                    request.ExpectedOwnerEpoch,
-                    IsPreRollback: true,
-                    request.WorktreeId);
+                RecordMetadata(
+                    (request.ThreadId, safetyOrdinal),
+                    new CheckpointMeta(
+                        request.ExpectedOwnerEpoch,
+                        IsPreRollback: true,
+                        request.WorktreeId));
                 safetyRecord = ToRecord(safety, request.ExpectedOwnerEpoch, isPreRollback: true);
             }
 
-            _threadWorktrees[request.ThreadId] = worktreePath;
-            _threadEpochs.AddOrUpdate(
-                request.ThreadId,
-                request.ExpectedOwnerEpoch.Value,
-                (_, prev) => Math.Max(prev, request.ExpectedOwnerEpoch.Value));
+            RecordThreadState(request.ThreadId, worktreePath, request.ExpectedOwnerEpoch.Value);
 
             if (!result.TreeMatches)
             {
@@ -407,6 +487,88 @@ public sealed class CheckpointRollbackService : ICheckpointService
         }
     }
 
+    private void RecordThreadState(ThreadId threadId, string worktreePath, long? epochValue)
+    {
+        var isNew = _threadWorktrees.TryAdd(threadId, worktreePath);
+        if (!isNew)
+            _threadWorktrees[threadId] = worktreePath;
+
+        if (epochValue is { } epoch)
+            _threadEpochs.AddOrUpdate(threadId, epoch, (_, prev) => Math.Max(prev, epoch));
+
+        var maxThreads = Math.Max(1, _options.MaxCachedThreads);
+        lock (_evictionGate)
+        {
+            if (_threadNodes.TryGetValue(threadId, out var existingNode))
+            {
+                if (existingNode != _threadOrder.Last)
+                {
+                    _threadOrder.Remove(existingNode);
+                    _threadOrder.AddLast(existingNode);
+                }
+            }
+            else
+            {
+                _threadNodes[threadId] = _threadOrder.AddLast(threadId);
+            }
+
+            var node = _threadOrder.First;
+            while (_threadWorktrees.Count > maxThreads && node is not null)
+            {
+                var next = node.Next;
+                var candidate = node.Value;
+                if (candidate != threadId && !HasActiveTurn(candidate))
+                {
+                    _threadOrder.Remove(node);
+                    _threadNodes.Remove(candidate);
+                    _threadWorktrees.TryRemove(candidate, out _);
+                    _threadEpochs.TryRemove(candidate, out _);
+                }
+
+                node = next;
+            }
+        }
+    }
+
+    private void RecordMetadata((ThreadId Thread, int Ordinal) key, CheckpointMeta meta)
+    {
+        var isNew = _metadata.TryAdd(key, meta);
+        if (!isNew)
+            _metadata[key] = meta;
+
+        var maxEntries = Math.Max(1, _options.MaxMetadataEntries);
+        lock (_evictionGate)
+        {
+            if (_metadataNodes.TryGetValue(key, out var existingNode))
+            {
+                if (existingNode != _metadataOrder.Last)
+                {
+                    _metadataOrder.Remove(existingNode);
+                    _metadataOrder.AddLast(existingNode);
+                }
+            }
+            else
+            {
+                _metadataNodes[key] = _metadataOrder.AddLast(key);
+            }
+
+            var node = _metadataOrder.First;
+            while (_metadata.Count > maxEntries && node is not null)
+            {
+                var next = node.Next;
+                var oldest = node.Value;
+                if (oldest != key)
+                {
+                    _metadataOrder.Remove(node);
+                    _metadataNodes.Remove(oldest);
+                    _metadata.TryRemove(oldest, out _);
+                }
+
+                node = next;
+            }
+        }
+    }
+
     private bool TryResolveWorktreePath(string worktreeId, out string canonicalPath)
     {
         if (_worktreePaths.TryGetValue(worktreeId, out var mapped))
@@ -415,7 +577,7 @@ public sealed class CheckpointRollbackService : ICheckpointService
             return true;
         }
 
-        if (Path.IsPathFullyQualified(worktreeId))
+        if (_options.AllowUnregisteredAbsolutePaths && Path.IsPathFullyQualified(worktreeId))
         {
             canonicalPath = WorktreePath.Canonicalize(worktreeId);
             return true;

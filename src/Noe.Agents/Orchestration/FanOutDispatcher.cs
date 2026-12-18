@@ -63,15 +63,15 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
     public FanOutDispatcherOptions Options => _options;
 
-    public Task<NoeResult<FanOutBatchStatus>> DispatchAsync(FanOutRequest request, CancellationToken ct) =>
-        DispatchCoreAsync(request, executionOptions: null, parentSemaphoreLease: null, parentPermitLease: null, ct)
-            .ContinueWith(
-                static t => t.Result.IsSuccess
-                    ? NoeResult<FanOutBatchStatus>.Success(t.Result.Value.Status)
-                    : NoeResult<FanOutBatchStatus>.Failure(t.Result.Error),
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+    public async Task<NoeResult<FanOutBatchStatus>> DispatchAsync(FanOutRequest request, CancellationToken ct)
+    {
+        var result = await DispatchCoreAsync(
+                request, executionOptions: null, parentSemaphoreLease: null, parentPermitLease: null, ct)
+            .ConfigureAwait(false);
+        return result.IsSuccess
+            ? NoeResult<FanOutBatchStatus>.Success(result.Value.Status)
+            : NoeResult<FanOutBatchStatus>.Failure(result.Error);
+    }
 
     /// <summary>
     /// Dispatches a <c>fan_out</c> batch with rich execution options and returns the full
@@ -149,19 +149,40 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                 "maxTotalCostUsd cannot be negative.");
         }
 
-        // Release parent permits immediately while awaiting children to prevent nested-semaphore deadlocks.
-        parentSemaphoreLease?.ReleaseWhileWaitingForChildren();
-        parentPermitLease?.ReleaseWhileWaitingForChildren();
+        if (request.Branches.Count == 0)
+        {
+            return NoeResult<FanOutBatchSnapshot>.Failure(
+                NoeErrorCode.ValidationFailed,
+                "fan_out request must contain at least one branch.");
+        }
+
+        var seenBranchKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var branch in request.Branches)
+        {
+            if (!seenBranchKeys.Add(branch.BranchKey))
+            {
+                return NoeResult<FanOutBatchSnapshot>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    $"fan_out request contains duplicate branchKey '{branch.BranchKey}'.");
+            }
+        }
+
+        // Validate and register batch state BEFORE releasing parent permits so invalid inputs,
+        // duplicate request IDs, or disposed cancellation tokens can never leak parent permits.
+        PruneCompletedBatches(_time.GetUtcNow());
 
         using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var batch = new BatchState(request, exec, maxCostUsd, batchCts, _time);
         if (!_batches.TryAdd(request.RequestId, batch))
         {
-            await ReacquireParentPermitsAsync(parentSemaphoreLease, parentPermitLease, ct).ConfigureAwait(false);
             return NoeResult<FanOutBatchSnapshot>.Failure(
                 NoeErrorCode.IdempotencyConflict,
                 $"fan_out batch '{request.RequestId.Value}' already exists.");
         }
+
+        // Release parent permits immediately while awaiting children to prevent nested-semaphore deadlocks.
+        parentSemaphoreLease?.ReleaseWhileWaitingForChildren();
+        parentPermitLease?.ReleaseWhileWaitingForChildren();
 
         try
         {
@@ -227,6 +248,8 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
             var finalSnapshot = batch.FinalizeAndBuildSnapshot();
             batch.NotifyProgress(finalSnapshot);
+            batch.DetachOnProgress();
+            PruneCompletedBatches(_time.GetUtcNow());
 
             if (finalSnapshot.BudgetExceeded)
             {
@@ -239,6 +262,9 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         }
         finally
         {
+            batch.FinalizeIfPending();
+            batch.DetachOnProgress();
+            PruneCompletedBatches(_time.GetUtcNow());
             await ReacquireParentPermitsAsync(parentSemaphoreLease, parentPermitLease, ct)
                 .ConfigureAwait(false);
         }
@@ -738,12 +764,51 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
     private sealed record BranchExecutionRecord(BranchRunResult? Result);
 
+    private void PruneCompletedBatches(DateTimeOffset nowUtc)
+    {
+        var retention = _options.CompletedBatchRetention;
+        var maxRetained = Math.Max(0, _options.MaxRetainedCompletedBatches);
+
+        List<(RequestId Id, DateTimeOffset CompletedAt)>? surviving = null;
+        foreach (var (id, state) in _batches)
+        {
+            if (state.CompletedAtUtc is not { } completedAt)
+                continue;
+
+            if (retention > TimeSpan.Zero && nowUtc - completedAt >= retention)
+            {
+                _batches.TryRemove(id, out _);
+                continue;
+            }
+
+            if (maxRetained == 0)
+            {
+                _batches.TryRemove(id, out _);
+                continue;
+            }
+
+            surviving ??= [];
+            surviving.Add((id, completedAt));
+        }
+
+        if (surviving is null || surviving.Count <= maxRetained)
+            return;
+
+        surviving.Sort(static (a, b) => a.CompletedAt.CompareTo(b.CompletedAt));
+        var toRemove = surviving.Count - maxRetained;
+        for (var i = 0; i < toRemove; i++)
+        {
+            _batches.TryRemove(surviving[i].Id, out _);
+        }
+    }
+
     private sealed class BatchState
     {
         private readonly Lock _gate = new();
         private readonly CancellationTokenSource _cts;
         private readonly TimeProvider _time;
         private readonly Dictionary<string, FanOutBranchOutcome> _outcomes;
+        private Action<FanOutBatchSnapshot>? _onProgress;
         private long _inputTokens;
         private long _outputTokens;
         private long _cacheHitTokens;
@@ -754,6 +819,7 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         private bool _budgetExceeded;
         private bool _shortCircuited;
         private bool _isComplete;
+        private DateTimeOffset? _completedAtUtc;
 
         public BatchState(
             FanOutRequest request,
@@ -763,7 +829,8 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
             TimeProvider time)
         {
             Request = request;
-            ExecutionOptions = executionOptions;
+            _onProgress = executionOptions.OnProgress;
+            ExecutionOptions = executionOptions with { OnProgress = null };
             MaxTotalCostUsd = maxTotalCostUsd;
             _cts = cts;
             _time = time;
@@ -789,6 +856,7 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         public bool BudgetExceeded { get { lock (_gate) return _budgetExceeded; } }
         public decimal TotalCostUsd { get { lock (_gate) return _costUsd; } }
         public int FailedCount { get { lock (_gate) return _outcomes.Values.Count(o => o.Status == FanOutBranchStatus.Failed); } }
+        public DateTimeOffset? CompletedAtUtc { get { lock (_gate) return _completedAtUtc; } }
 
         public void SetPriming(bool triggered, string? reason)
         {
@@ -924,7 +992,28 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
             lock (_gate)
             {
                 _isComplete = true;
+                _completedAtUtc ??= _time.GetUtcNow();
                 return BuildSnapshotLocked();
+            }
+        }
+
+        public void FinalizeIfPending()
+        {
+            lock (_gate)
+            {
+                if (_isComplete)
+                    return;
+
+                _isComplete = true;
+                _completedAtUtc ??= _time.GetUtcNow();
+            }
+        }
+
+        public void DetachOnProgress()
+        {
+            lock (_gate)
+            {
+                _onProgress = null;
             }
         }
 
@@ -938,9 +1027,18 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
         public void NotifyProgress(FanOutBatchSnapshot? snapshot = null)
         {
-            if (ExecutionOptions.OnProgress is { } callback)
+            Action<FanOutBatchSnapshot>? callback;
+            FanOutBatchSnapshot? payload = snapshot;
+            lock (_gate)
             {
-                callback(snapshot ?? BuildSnapshot());
+                callback = _onProgress;
+                if (callback is not null && payload is null)
+                    payload = BuildSnapshotLocked();
+            }
+
+            if (callback is not null && payload is not null)
+            {
+                callback(payload);
             }
         }
 

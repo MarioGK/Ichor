@@ -13,10 +13,14 @@ namespace Noe.Agents.Orchestration;
 /// </summary>
 public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
 {
+    private const int MaxRetainedEpochCounters = 4096;
+
     private readonly WorktreeMutationLeaseManager _manager;
     private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<string, string> _worktreePaths = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<LeaseId, LeaseRecord> _leaseRecords = new();
+    private readonly Lock _epochGate = new();
+    private readonly Dictionary<ThreadId, long> _threadEpochCounters = new();
 
     public WorktreeMutationLeaseAdapter(
         WorktreeMutationLeaseManager manager,
@@ -68,10 +72,24 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
     }
 
     public Task<NoeResult<MutationLease>> AcquireAsync(MutationLeaseRequest request, CancellationToken ct) =>
-        AcquireInternalAsync(request, forceTakeover: request.ForceTakeover, ct);
+        AcquireInternalAsync(request, explicitOwnerEpoch: null, forceTakeover: request.ForceTakeover, ct);
+
+    /// <summary>Acquires a mutation lease using an optional explicit <paramref name="ownerEpoch"/>.</summary>
+    public Task<NoeResult<MutationLease>> AcquireAsync(
+        MutationLeaseRequest request,
+        OwnerEpoch? ownerEpoch,
+        CancellationToken ct) =>
+        AcquireInternalAsync(request, explicitOwnerEpoch: ownerEpoch, forceTakeover: request.ForceTakeover, ct);
 
     public Task<NoeResult<MutationLease>> TakeOverAsync(MutationLeaseRequest request, CancellationToken ct) =>
-        AcquireInternalAsync(request, forceTakeover: true, ct);
+        AcquireInternalAsync(request, explicitOwnerEpoch: null, forceTakeover: true, ct);
+
+    /// <summary>Forces takeover of a mutation lease using an optional explicit <paramref name="ownerEpoch"/>.</summary>
+    public Task<NoeResult<MutationLease>> TakeOverAsync(
+        MutationLeaseRequest request,
+        OwnerEpoch? ownerEpoch,
+        CancellationToken ct) =>
+        AcquireInternalAsync(request, explicitOwnerEpoch: ownerEpoch, forceTakeover: true, ct);
 
     public async Task<NoeResult<bool>> ValidateFenceTokenAsync(string worktreeId, long fenceToken, CancellationToken ct)
     {
@@ -106,21 +124,22 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
         {
             var released = await _manager.ReleaseAsync(leaseId.Value, meta.CanonicalPath, meta.OwnerEpoch, ct)
                 .ConfigureAwait(false);
-            if (released)
-            {
-                _leaseRecords.TryRemove(leaseId, out _);
-            }
+            _leaseRecords.TryRemove(leaseId, out _);
+            PruneLeaseRecords(_time.GetUtcNow());
 
             return NoeResult<bool>.Success(released);
         }
         catch (WorktreeLeaseException ex)
         {
+            _leaseRecords.TryRemove(leaseId, out _);
+            PruneLeaseRecords(_time.GetUtcNow());
             return NoeResult<bool>.Failure(MapErrorCode(ex.Failure), ex.Message);
         }
     }
 
     private async Task<NoeResult<MutationLease>> AcquireInternalAsync(
         MutationLeaseRequest request,
+        OwnerEpoch? explicitOwnerEpoch,
         bool forceTakeover,
         CancellationToken ct)
     {
@@ -131,12 +150,33 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
             return NoeResult<MutationLease>.Failure(NoeErrorCode.ValidationFailed, "HolderId is required.");
         if (request.Duration <= TimeSpan.Zero)
             return NoeResult<MutationLease>.Failure(NoeErrorCode.ValidationFailed, "Duration must be positive.");
+        if (explicitOwnerEpoch is { Value: <= 0 })
+            return NoeResult<MutationLease>.Failure(NoeErrorCode.ValidationFailed, "OwnerEpoch must be positive.");
+
+        var now = _time.GetUtcNow();
+        PruneLeaseRecords(now);
 
         var path = ResolveWorktreePath(request.WorktreeId);
         var threadId = request.ThreadId ?? new ThreadId($"holder:{request.HolderId}");
-        var epoch = _time.GetUtcNow().ToUnixTimeMilliseconds();
-        if (epoch <= 0)
-            epoch = 1;
+
+        long epoch;
+        if (explicitOwnerEpoch is { } explicitEpoch)
+        {
+            epoch = explicitEpoch.Value;
+            RecordExplicitEpoch(threadId, epoch);
+        }
+        else
+        {
+            var active = await _manager.GetActiveLeasesAsync(path, ct).ConfigureAwait(false);
+            var activeThreadEpoch = 0L;
+            foreach (var lease in active)
+            {
+                if (lease.ThreadId == threadId && lease.OwnerEpoch > activeThreadEpoch)
+                    activeThreadEpoch = lease.OwnerEpoch;
+            }
+
+            epoch = NextOwnerEpoch(threadId, activeThreadEpoch);
+        }
 
         var leaseRequest = new WorktreeLeaseRequest(
             WorktreePath: path,
@@ -160,6 +200,17 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
             }
 
             var leaseId = new LeaseId(acquired.LeaseId);
+            // An exclusive write grant supersedes any prior local record on the same path or older epoch for this thread.
+            foreach (var (existingId, existingRecord) in _leaseRecords)
+            {
+                if (existingId != leaseId &&
+                    (string.Equals(existingRecord.CanonicalPath, path, StringComparison.Ordinal) ||
+                     (existingRecord.ThreadId == threadId && existingRecord.OwnerEpoch < acquired.OwnerEpoch)))
+                {
+                    _leaseRecords.TryRemove(existingId, out _);
+                }
+            }
+
             var record = new LeaseRecord(
                 leaseId,
                 request.WorktreeId,
@@ -167,6 +218,7 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
                 request.HolderId,
                 acquired.OwnerEpoch,
                 acquired.FenceToken,
+                acquired.ExpiresAt,
                 forceTakeover,
                 request.HumanUserId,
                 request.ThreadId);
@@ -177,6 +229,64 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
         catch (WorktreeLeaseException ex)
         {
             return NoeResult<MutationLease>.Failure(MapErrorCode(ex.Failure), ex.Message);
+        }
+    }
+
+    private long NextOwnerEpoch(ThreadId threadId, long activeThreadEpoch)
+    {
+        lock (_epochGate)
+        {
+            _threadEpochCounters.TryGetValue(threadId, out var current);
+            var next = checked(Math.Max(current, activeThreadEpoch) + 1);
+            _threadEpochCounters[threadId] = next;
+            PruneEpochCountersLocked(threadId);
+            return next;
+        }
+    }
+
+    private void RecordExplicitEpoch(ThreadId threadId, long epoch)
+    {
+        lock (_epochGate)
+        {
+            if (!_threadEpochCounters.TryGetValue(threadId, out var current) || epoch > current)
+            {
+                _threadEpochCounters[threadId] = epoch;
+            }
+
+            PruneEpochCountersLocked(threadId);
+        }
+    }
+
+    private void PruneLeaseRecords(DateTimeOffset nowUtc)
+    {
+        foreach (var (leaseId, record) in _leaseRecords)
+        {
+            if (record.ExpiresAtUtc <= nowUtc)
+            {
+                _leaseRecords.TryRemove(leaseId, out _);
+            }
+        }
+    }
+
+    private void PruneEpochCountersLocked(ThreadId protectedThreadId)
+    {
+        if (_threadEpochCounters.Count <= MaxRetainedEpochCounters)
+            return;
+
+        var activeThreads = new HashSet<ThreadId>();
+        foreach (var record in _leaseRecords.Values)
+        {
+            if (record.ThreadId is { } tid)
+                activeThreads.Add(tid);
+        }
+
+        foreach (var key in _threadEpochCounters.Keys.ToArray())
+        {
+            if (_threadEpochCounters.Count <= MaxRetainedEpochCounters)
+                break;
+
+            if (key != protectedThreadId && !activeThreads.Contains(key))
+                _threadEpochCounters.Remove(key);
         }
     }
 
@@ -212,6 +322,7 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
         string HolderId,
         long OwnerEpoch,
         long FenceToken,
+        DateTimeOffset ExpiresAtUtc,
         bool IsTakeover,
         UserId? HumanUserId,
         ThreadId? ThreadId)

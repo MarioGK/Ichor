@@ -73,12 +73,13 @@ public sealed class InMemoryStaticHostRegistry : IStaticHostRegistry
         if (!validation.IsSuccess)
             throw new ArgumentException(validation.Error.Message, nameof(definition));
 
+        string trimmedHostId = definition.HostId.Trim();
         SandboxExternalId externalId = definition.ResolveExternalId();
 
         lock (_gate)
         {
             if (_byExternalId.TryGetValue(externalId.Value, out StaticHostDefinition? existingByExt) &&
-                !string.Equals(existingByExt.HostId, definition.HostId, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(existingByExt.HostId.Trim(), trimmedHostId, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException(
                     $"Static host '{definition.HostId}' collides with '{existingByExt.HostId}' on normalized external ID '{externalId.Value}'.",
@@ -86,7 +87,7 @@ public sealed class InMemoryStaticHostRegistry : IStaticHostRegistry
             }
 
             _byExternalId[externalId.Value] = definition;
-            _byHostId[definition.HostId] = definition;
+            _byHostId[trimmedHostId] = definition;
         }
     }
 }

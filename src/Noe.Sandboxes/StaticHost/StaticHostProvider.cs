@@ -33,6 +33,7 @@ public sealed class StaticHostProvider : ISandboxProvider
     public const string ProviderName = "static-host";
     public const string HttpClientName = "Noe.StaticHost.Probe";
     public const string NoeTokenHeader = "X-Noe-Token";
+    public const int MaxReadyzBodyBytes = 64 * 1024;
 
     private static readonly JsonSerializerOptions ReadyzJsonOptions = CreateJsonOptions();
 
@@ -158,7 +159,18 @@ public sealed class StaticHostProvider : ISandboxProvider
                 $"Static host '{host.HostId}' readyz probe returned HTTP {(int)readyzRes.StatusCode} ({readyzRes.StatusCode}).");
         }
 
-        string body = await readyzRes.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var (body, bodyTooLarge) = await ReadBoundedBodyAsync(readyzRes.Content, MaxReadyzBodyBytes, ct)
+            .ConfigureAwait(false);
+        if (bodyTooLarge)
+        {
+            return CreateUnready(
+                id,
+                GuestReadinessStage.ProcessAlive,
+                livezOk: true,
+                checkedAt,
+                $"Static host '{host.HostId}' readyz response exceeded {MaxReadyzBodyBytes} bytes.");
+        }
+
         (GuestReadinessStage stage, string? blockingReason) = ParseReadyzPayload(body, readyzRes.StatusCode);
 
         if (stage == GuestReadinessStage.Unknown)
@@ -236,7 +248,7 @@ public sealed class StaticHostProvider : ISandboxProvider
         metadata[StaticHostMetadataKeys.HostId] = host.HostId;
         metadata[StaticHostMetadataKeys.Pool] = host.Pool;
         metadata[StaticHostMetadataKeys.Region] = host.Region;
-        metadata[StaticHostMetadataKeys.BaseUrl] = host.BaseUrl.ToString();
+        metadata[StaticHostMetadataKeys.BaseUrl] = host.BaseUrl.AbsoluteUri;
         metadata[StaticHostMetadataKeys.MaxConcurrentTurns] =
             host.Capacity.EffectiveMaxConcurrentTurns.ToString(CultureInfo.InvariantCulture);
 
@@ -274,8 +286,40 @@ public sealed class StaticHostProvider : ISandboxProvider
         if (!SandboxDefaults.IsValidGuestPath(relativePath))
             throw new ArgumentException($"Guest probe path '{relativePath}' is invalid or reserved.", nameof(relativePath));
 
-        string trimmedBase = baseUrl.ToString().TrimEnd('/');
+        string trimmedBase = baseUrl.AbsoluteUri.TrimEnd('/');
         return new Uri(trimmedBase + relativePath, UriKind.Absolute);
+    }
+
+    private static async Task<(string Body, bool TooLarge)> ReadBoundedBodyAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is long declaredLength && declaredLength > maxBytes)
+            return (string.Empty, true);
+
+        await using Stream stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[Math.Min(4096, maxBytes + 1)];
+        var total = 0;
+
+        while (true)
+        {
+            var remainingAllowed = (maxBytes + 1) - total;
+            var toRead = Math.Min(buffer.Length, remainingAllowed);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+            if (read == 0)
+                break;
+
+            total += read;
+            if (total > maxBytes)
+                return (string.Empty, true);
+
+            ms.Write(buffer, 0, read);
+        }
+
+        var body = System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        return (body, false);
     }
 
     private static bool IsRedirectStatus(HttpStatusCode statusCode) =>
