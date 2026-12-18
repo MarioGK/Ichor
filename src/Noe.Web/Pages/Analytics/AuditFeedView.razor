@@ -1,0 +1,423 @@
+@if (Embedded)
+{
+    <section id="audit-feed" class="noe-section" aria-labelledby="audit-feed-heading">
+        @RenderBody()
+    </section>
+}
+else
+{
+    <div id="audit-feed" class="noe-page">
+        <div class="noe-page__inner">
+            <header class="noe-page__header">
+                <div>
+                    <h1 id="audit-feed-heading" class="noe-page__title">Audit &amp; Activity Feed</h1>
+                    <p class="noe-page__subtitle">Append-only record of authoritative commands, policy changes, merges, secrets metadata, and share links.</p>
+                </div>
+                <div class="noe-page__actions">
+                    <NoeBadge Variant="NoeBadgeVariant.Verified"
+                              Icon="shield"
+                              Text="Zero prompts or file contents stored" />
+                    <a class="noe-btn noe-btn--ghost noe-btn--sm"
+                       href="/analytics?tab=cost"
+                       data-nav
+                       data-frag="/frag/analytics?tab=cost"
+                       data-on:click__prevent="@@get('/frag/analytics?tab=cost')">
+                        <NoeIcon Name="activity" Size="NoeSize.Xs" />
+                        <span>Cost &amp; Cache</span>
+                    </a>
+                </div>
+            </header>
+            @RenderBody()
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<AuditEntryProjection> Entries { get; set; } = [];
+    [Parameter] public string? ActorFilter { get; set; }
+    [Parameter] public string? ProjectFilter { get; set; }
+    [Parameter] public string? KindFilter { get; set; }
+    [Parameter] public bool Embedded { get; set; }
+    [Parameter] public DateTimeOffset? ReferenceTime { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, string>? ActorDisplayNames { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, string>? ProjectByEntryId { get; set; }
+    [Parameter] public string BaseHref { get; set; } = "/analytics";
+    [Parameter] public string FragEndpoint { get; set; } = "/frag/analytics";
+    [Parameter] public string ExportJsonlEndpoint { get; set; } = "/api/audit/export.jsonl";
+
+    private DateTimeOffset Now => ReferenceTime ?? ResolveReferenceTime();
+
+    private IReadOnlyList<AuditEntryDisplayModel> AllRows =>
+        AnalyticsDisplayDefaults.MapAuditEntries(Entries, Now, ActorDisplayNames, ProjectByEntryId);
+
+    private IReadOnlyList<string> AvailableActors => BuildFacet(AllRows.Select(static r => r.ActorUserId), ActorFilter);
+    private IReadOnlyList<string> AvailableProjects => BuildFacet(AllRows.Select(static r => r.ProjectSlug), ProjectFilter);
+    private IReadOnlyList<string> AvailableKinds => BuildFacet(AllRows.Select(static r => r.Action), KindFilter);
+
+    private bool HasActiveFilter =>
+        !string.IsNullOrWhiteSpace(ActorFilter) ||
+        !string.IsNullOrWhiteSpace(ProjectFilter) ||
+        !string.IsNullOrWhiteSpace(KindFilter);
+
+    private IReadOnlyList<AuditEntryDisplayModel> FilteredRows => ApplyFilters(AllRows);
+
+    private string ResetHref => Embedded
+        ? $"{BaseHref}?tab=audit"
+        : BaseHref;
+
+    private string ResetFragUrl => AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint);
+    private string ResetAction => NoeDisplayHelpers.BuildDatastarAction("get", ResetFragUrl);
+
+    private string FormActionUrl => Embedded ? BaseHref : "/audit";
+    private string FormSubmitAction => NoeDisplayHelpers.BuildDatastarAction("get", ResetFragUrl, "{contentType: 'form'}");
+
+    private string ExportJsonlUrl =>
+        AnalyticsDisplayDefaults.BuildAuditQueryUrl(
+            ExportJsonlEndpoint,
+            ActorFilter,
+            ProjectFilter,
+            KindFilter,
+            includeTabAudit: false);
+
+    private string FilterHref(string? actor, string? project, string? kind) =>
+        AnalyticsDisplayDefaults.BuildAuditQueryUrl(BaseHref, actor, project, kind, includeTabAudit: true);
+
+    private string FilterAction(string? actor, string? project, string? kind) =>
+        NoeDisplayHelpers.BuildDatastarAction(
+            "get",
+            AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, actor, project, kind, includeTabAudit: true));
+
+    private IReadOnlyList<AuditEntryDisplayModel> ApplyFilters(IReadOnlyList<AuditEntryDisplayModel> rows)
+    {
+        if (!HasActiveFilter)
+        {
+            return rows;
+        }
+
+        var actor = ActorFilter?.Trim();
+        var project = ProjectFilter?.Trim();
+        var kind = KindFilter?.Trim();
+
+        return rows.Where(r =>
+            (string.IsNullOrWhiteSpace(actor) || string.Equals(r.ActorUserId, actor, StringComparison.OrdinalIgnoreCase)) &&
+            (string.IsNullOrWhiteSpace(project) || string.Equals(r.ProjectSlug, project, StringComparison.OrdinalIgnoreCase)) &&
+            (string.IsNullOrWhiteSpace(kind) || string.Equals(r.Action, kind, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<string> BuildFacet(IEnumerable<string> values, string? activeValue)
+    {
+        var set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var val in values)
+        {
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                set.Add(val);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeValue))
+        {
+            set.Add(activeValue.Trim());
+        }
+
+        return [.. set];
+    }
+
+    private DateTimeOffset ResolveReferenceTime()
+    {
+        var max = DateTimeOffset.MinValue;
+        foreach (var entry in Entries)
+        {
+            if (entry.OccurredAt > max)
+            {
+                max = entry.OccurredAt;
+            }
+        }
+
+        return max == DateTimeOffset.MinValue ? DateTimeOffset.UtcNow : max;
+    }
+
+    private RenderFragment RenderBody() => @<div style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+        @if (Embedded)
+        {
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);flex-wrap:wrap;">
+                <div>
+                    <h2 id="audit-feed-heading" class="noe-section__title">Audit &amp; Activity Feed</h2>
+                    <p class="noe-muted" style="font-size:var(--noe-text-xs);margin-top:2px;">
+                        Append-only <span class="noe-mono">audit_log</span> (R-APPEND) carrying <span class="noe-mono">actorUserId</span>, <span class="noe-mono">runAs</span>, and <span class="noe-mono">authorityTerm</span>.
+                    </p>
+                </div>
+                <div style="display:flex;align-items:center;gap:var(--noe-space-2);flex-wrap:wrap;">
+                    <NoeBadge Variant="NoeBadgeVariant.Outline"
+                              Mono="true"
+                              Text="@($"{FilteredRows.Count.ToString(CultureInfo.InvariantCulture)} / {AllRows.Count.ToString(CultureInfo.InvariantCulture)} entries")" />
+                    <a class="noe-btn noe-btn--secondary noe-btn--sm"
+                       href="@ExportJsonlUrl"
+                       download="noe-audit.jsonl">
+                        <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+                        <span>Export JSONL</span>
+                    </a>
+                </div>
+            </div>
+        }
+
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:var(--noe-space-3);flex-wrap:wrap;padding:var(--noe-space-3);border-radius:var(--noe-radius-md);border:1px solid var(--noe-border);background:var(--noe-surface-1);">
+            <form method="get"
+                  action="@FormActionUrl"
+                  class="noe-audit-filters"
+                  style="flex:1 1 auto;align-items:flex-end;"
+                  aria-label="Filter audit entries"
+                  data-on:submit__prevent="@FormSubmitAction">
+                @if (Embedded)
+                {
+                    <input type="hidden" name="tab" value="audit" />
+                }
+
+                <div class="noe-field" style="min-width:150px;">
+                    <label for="audit-filter-actor" class="noe-label">Actor</label>
+                    <select id="audit-filter-actor"
+                            name="actor"
+                            class="noe-select"
+                            data-on:change="@FormSubmitAction">
+                        <option value="" selected="@(string.IsNullOrWhiteSpace(ActorFilter) ? "selected" : null)">All actors</option>
+                        @foreach (var actor in AvailableActors)
+                        {
+                            var isSelected = string.Equals(actor, ActorFilter?.Trim(), StringComparison.OrdinalIgnoreCase);
+                            <option value="@actor" selected="@(isSelected ? "selected" : null)">@actor</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="noe-field" style="min-width:150px;">
+                    <label for="audit-filter-project" class="noe-label">Project</label>
+                    <select id="audit-filter-project"
+                            name="project"
+                            class="noe-select"
+                            data-on:change="@FormSubmitAction">
+                        <option value="" selected="@(string.IsNullOrWhiteSpace(ProjectFilter) ? "selected" : null)">All projects</option>
+                        @foreach (var project in AvailableProjects)
+                        {
+                            var isSelected = string.Equals(project, ProjectFilter?.Trim(), StringComparison.OrdinalIgnoreCase);
+                            <option value="@project" selected="@(isSelected ? "selected" : null)">@project</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="noe-field" style="min-width:170px;">
+                    <label for="audit-filter-kind" class="noe-label">Kind</label>
+                    <select id="audit-filter-kind"
+                            name="kind"
+                            class="noe-select"
+                            data-on:change="@FormSubmitAction">
+                        <option value="" selected="@(string.IsNullOrWhiteSpace(KindFilter) ? "selected" : null)">All kinds</option>
+                        @foreach (var kind in AvailableKinds)
+                        {
+                            var isSelected = string.Equals(kind, KindFilter?.Trim(), StringComparison.OrdinalIgnoreCase);
+                            <option value="@kind" selected="@(isSelected ? "selected" : null)">@kind</option>
+                        }
+                    </select>
+                </div>
+
+                <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm">
+                    <NoeIcon Name="search" Size="NoeSize.Xs" />
+                    <span>Apply</span>
+                </button>
+
+                @if (HasActiveFilter)
+                {
+                    <a class="noe-btn noe-btn--ghost noe-btn--sm"
+                       href="@ResetHref"
+                       data-nav
+                       data-frag="@ResetFragUrl"
+                       data-on:click__prevent="@ResetAction">
+                        <NoeIcon Name="x" Size="NoeSize.Xs" />
+                        <span>Clear filters</span>
+                    </a>
+                }
+            </form>
+
+            @if (!Embedded)
+            {
+                <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                    <NoeBadge Variant="NoeBadgeVariant.Outline"
+                              Mono="true"
+                              Text="@($"{FilteredRows.Count.ToString(CultureInfo.InvariantCulture)} / {AllRows.Count.ToString(CultureInfo.InvariantCulture)} entries")" />
+                    <a class="noe-btn noe-btn--secondary noe-btn--sm"
+                       href="@ExportJsonlUrl"
+                       download="noe-audit.jsonl">
+                        <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+                        <span>Export JSONL</span>
+                    </a>
+                </div>
+            }
+        </div>
+
+        @if (AvailableActors.Count > 0)
+        {
+            <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);flex-wrap:wrap;font-size:var(--noe-text-2xs);">
+                <span class="noe-faint">Quick filter actor:</span>
+                @foreach (var actor in AvailableActors)
+                {
+                    var isSelected = string.Equals(actor, ActorFilter?.Trim(), StringComparison.OrdinalIgnoreCase);
+                    var nextActor = isSelected ? null : actor;
+                    <a class="noe-badge noe-badge--mono @(isSelected ? "noe-badge--accent" : "noe-badge--outline")"
+                       href="@FilterHref(nextActor, ProjectFilter, KindFilter)"
+                       data-nav
+                       data-frag="@AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, nextActor, ProjectFilter, KindFilter)"
+                       data-on:click__prevent="@FilterAction(nextActor, ProjectFilter, KindFilter)">
+                        @actor
+                    </a>
+                }
+            </div>
+        }
+
+        @if (FilteredRows.Count == 0)
+        {
+            <div style="border:1px solid var(--noe-border);border-radius:var(--noe-radius-md);background:var(--noe-surface-1);">
+                @if (HasActiveFilter)
+                {
+                    <NoeEmptyState Title="No matching audit entries"
+                                   Body="No audit records matched the active Actor, Project, or Kind filters."
+                                   Icon="search">
+                        <Actions>
+                            <a class="noe-btn noe-btn--primary noe-btn--sm"
+                               href="@ResetHref"
+                               data-nav
+                               data-frag="@ResetFragUrl"
+                               data-on:click__prevent="@ResetAction">
+                                <NoeIcon Name="x" Size="NoeSize.Xs" />
+                                <span>Clear filters</span>
+                            </a>
+                        </Actions>
+                    </NoeEmptyState>
+                }
+                else
+                {
+                    <NoeEmptyState Title="No audit entries yet"
+                                   Body="Authoritative commands, merges, policy activations, and secret rotations will appear here chronologically."
+                                   Icon="shield" />
+                }
+            </div>
+        }
+        else
+        {
+            <div class="noe-table-wrap">
+                <table class="noe-table noe-table--compact" aria-label="Chronological audit log entries">
+                    <caption class="noe-sr-only">Audit and activity feed entries</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Timestamp</th>
+                            <th scope="col">Actor</th>
+                            <th scope="col">runAs</th>
+                            <th scope="col">Authority Term</th>
+                            <th scope="col">Project</th>
+                            <th scope="col">Kind</th>
+                            <th scope="col">Summary</th>
+                            <th scope="col" class="is-num">Object</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in FilteredRows)
+                        {
+                            var safeDeepLink = NoeDisplayHelpers.SanitizeUrl(row.DeepLinkHref);
+                            var deepLinkGet = row.DeepLinkFragUrl is not null
+                                ? NoeDisplayHelpers.BuildDatastarAction("get", row.DeepLinkFragUrl)
+                                : string.Empty;
+
+                            <tr id="aud-@row.EntryId" class="noe-audit-entry">
+                                <td class="is-mono" style="white-space:nowrap;">
+                                    <time datetime="@row.OccurredAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)"
+                                          title="@row.RelativeAgeLabel"
+                                          style="color:var(--noe-text-muted);">
+                                        @row.TimestampLabel
+                                    </time>
+                                    <div class="noe-faint" style="font-size:10px;">@row.RelativeAgeLabel</div>
+                                </td>
+                                <td>
+                                    <a href="@FilterHref(row.ActorUserId, ProjectFilter, KindFilter)"
+                                       data-nav
+                                       data-frag="@AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, row.ActorUserId, ProjectFilter, KindFilter)"
+                                       data-on:click__prevent="@FilterAction(row.ActorUserId, ProjectFilter, KindFilter)"
+                                       class="noe-audit-row__actor"
+                                       title="@($"Filter by {row.ActorUserId}")">
+                                        <NoeAvatar Label="@row.ActorDisplayName"
+                                                   Initials="@row.ActorInitials"
+                                                   Size="NoeSize.Sm"
+                                                   IsBot="@row.IsSystemActor" />
+                                        <span style="display:flex;flex-direction:column;min-width:0;line-height:1.25;">
+                                            <span class="noe-truncate" style="color:var(--noe-text);font-size:var(--noe-text-xs);">@row.ActorDisplayName</span>
+                                            <span class="noe-mono noe-faint" style="font-size:10px;">@row.ActorUserId</span>
+                                        </span>
+                                    </a>
+                                </td>
+                                <td style="white-space:nowrap;">
+                                    @if (row.RunAs is { } runAsPrincipal)
+                                    {
+                                        <NoeBadge Variant="NoeBadgeVariant.Coding"
+                                                  Mono="true"
+                                                  Text="@runAsPrincipal"
+                                                  Title="@($"runAs principal: {runAsPrincipal}")" />
+                                    }
+                                    else
+                                    {
+                                        <NoeBadge Variant="NoeBadgeVariant.Outline"
+                                                  Mono="true"
+                                                  Text="direct"
+                                                  Title="Executed directly as acting user" />
+                                    }
+                                </td>
+                                <td class="is-mono" style="white-space:nowrap;">
+                                    <NoeBadge Variant="NoeBadgeVariant.Mono"
+                                              Text="@($"term {row.AuthorityTermValue.ToString(CultureInfo.InvariantCulture)}")"
+                                              Title="@($"authorityTerm: {row.AuthorityTermValue.ToString(CultureInfo.InvariantCulture)}")" />
+                                </td>
+                                <td class="is-mono" style="white-space:nowrap;">
+                                    <a href="@FilterHref(ActorFilter, row.ProjectSlug, KindFilter)"
+                                       data-nav
+                                       data-frag="@AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, ActorFilter, row.ProjectSlug, KindFilter)"
+                                       data-on:click__prevent="@FilterAction(ActorFilter, row.ProjectSlug, KindFilter)"
+                                       style="color:var(--noe-text-muted);">
+                                        @row.ProjectSlug
+                                    </a>
+                                </td>
+                                <td style="white-space:nowrap;">
+                                    <a href="@FilterHref(ActorFilter, ProjectFilter, row.Action)"
+                                       data-nav
+                                       data-frag="@AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, ActorFilter, ProjectFilter, row.Action)"
+                                       data-on:click__prevent="@FilterAction(ActorFilter, ProjectFilter, row.Action)"
+                                       title="@($"Filter by kind {row.Action}")">
+                                        <NoeBadge Variant="@row.KindVariant" Mono="true" Text="@row.Action" />
+                                    </a>
+                                </td>
+                                <td>
+                                    <div style="display:flex;align-items:center;gap:var(--noe-space-2);flex-wrap:wrap;">
+                                        <span style="color:var(--noe-text);">@row.Summary</span>
+                                        <NoeBadge Variant="@row.OutcomeVariant" Text="@row.Outcome" />
+                                    </div>
+                                </td>
+                                <td class="is-num" style="white-space:nowrap;">
+                                    @if (safeDeepLink is not null)
+                                    {
+                                        <a class="noe-btn noe-btn--ghost noe-btn--sm"
+                                           href="@safeDeepLink"
+                                           data-nav="@(row.DeepLinkFragUrl is not null ? string.Empty : null)"
+                                           data-frag="@row.DeepLinkFragUrl"
+                                           data-on:click__prevent="@(deepLinkGet.Length > 0 ? deepLinkGet : null)">
+                                            <NoeIcon Name="@row.DeepLinkIcon" Size="NoeSize.Xs" />
+                                            <span>@row.DeepLinkLabel</span>
+                                        </a>
+                                    }
+                                    else
+                                    {
+                                        <span class="noe-mono noe-faint">@row.DeepLinkLabel</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>;
+}
