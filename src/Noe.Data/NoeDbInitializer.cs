@@ -82,7 +82,8 @@ public sealed partial class NoeDbInitializer
         ArgumentException.ThrowIfNullOrWhiteSpace(backupDir);
         string path = Path.GetFullPath(dbPath);
         string backups = Path.GetFullPath(backupDir);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string dataDir = Path.GetDirectoryName(path)!;
+        EnsureDirectoryDurable(dataDir);
 
         using var ownerLock = new SqliteDatabaseLockFile(path);
 
@@ -217,10 +218,10 @@ public sealed partial class NoeDbInitializer
         string[] files = [full, .. SqliteSidecarSuffixes.Select(suffix => full + suffix)];
         foreach (string file in files)
         {
-            // A symlink (even a dangling one, or one to a directory) is unlinked itself: File.Delete never follows it.
+            // A symlink (even a dangling one, or one to a directory) is unlinked itself, never its target.
             if (!FileOrLinkExists(file))
                 continue;
-            File.Delete(file);
+            UnlinkFileOrLink(file);
             deleted.Add(file);
         }
 
@@ -230,13 +231,51 @@ public sealed partial class NoeDbInitializer
     /// <summary>True when <paramref name="path"/> is an existing file or any symlink, whether or not its target exists (R-REDATA L1).</summary>
     private static bool FileOrLinkExists(string path) => File.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
+    /// <summary>Creates <paramref name="directory"/> and flushes the parent of each newly created segment (R-REXFER5 M5).</summary>
+    private static void EnsureDirectoryDurable(string directory)
+    {
+        var parentsToFlush = new List<string>();
+        string? cursor = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        while (!string.IsNullOrEmpty(cursor) && !Directory.Exists(cursor))
+        {
+            string? parent = Path.GetDirectoryName(cursor);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, cursor, StringComparison.Ordinal))
+                break;
+            parentsToFlush.Add(parent);
+            cursor = Path.TrimEndingDirectorySeparator(parent);
+        }
+
+        Directory.CreateDirectory(directory);
+        foreach (string parent in parentsToFlush)
+            Backup.BackupPathGuard.FlushDirectory(parent);
+    }
+
+    /// <summary>Unlinks a file or symlink (including directory symlinks/junctions on Windows) without following it.</summary>
+    private static void UnlinkFileOrLink(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var attrs = new DirectoryInfo(path).Attributes;
+            if (attrs != (FileAttributes)(-1) && (attrs & FileAttributes.Directory) != 0)
+            {
+                Directory.Delete(path, recursive: false);
+                return;
+            }
+        }
+
+        File.Delete(path);
+    }
+
     /// <summary>
     /// Refuses a pre-migration backup directory that is itself a symlink or junction (R-REDATA L1): backups, scavenging and
     /// pruning must never write or delete through a redirected directory.
     /// </summary>
     private static void RejectLinkedBackupDirectory(string directory)
     {
-        if (new DirectoryInfo(directory).LinkTarget is not null)
+        // Trim any trailing separator so POSIX lstat/readlink inspects the link itself instead of dereferencing it.
+        string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var info = new DirectoryInfo(normalized);
+        if (info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint)))
             throw new IOException($"Backup directory '{directory}' is a symbolic link or junction; refusing to write or delete through it.");
     }
 
@@ -327,7 +366,7 @@ public sealed partial class NoeDbInitializer
             else if (isSidecar && !FileOrLinkExists(dbFile) && FileOrLinkExists(entry.FullName))
             {
                 // Unlinks a (possibly dangling) symlink itself, never its target.
-                File.Delete(entry.FullName);
+                UnlinkFileOrLink(entry.FullName);
                 deleted.Add(entry.FullName);
             }
         }
