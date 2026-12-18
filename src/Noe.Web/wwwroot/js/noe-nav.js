@@ -117,7 +117,7 @@ document.addEventListener("click", (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest?.(NAV_LINK_SELECTOR);
   if (!a || !a.href || a.target === "_blank" || a.hasAttribute("download") || a.dataset.nav === "off") return;
-  const datastarFetches = !a.hasAttribute("data-nav") && /@get\(/.test(a.getAttribute("data-on:click__prevent") || a.getAttribute("data-on:click") || "");
+  const datastarFetches = /@get\(/.test(a.getAttribute("data-on:click__prevent") || a.getAttribute("data-on:click") || "");
   if (!datastarFetches && !a.hasAttribute("data-nav")) return;
   e.preventDefault();
   navigate(a.href, { link: a, fetchFragment: !datastarFetches });
