@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>false</IsPackable>
+    <!-- CodeAlta does not ship the Copilot runtime: CopilotRuntimeInstaller downloads it when a provider needs it. -->
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+    <!-- The managed-settings surface of the SDK is marked experimental: CopilotManagedSettings maps the little it reads. -->
+    <NoWarn>$(NoWarn);MCPSDK001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CodeAlta.Hosting" />
+    <InternalsVisibleTo Include="CodeAlta.Plugin.CopilotSdk" />
+    <InternalsVisibleTo Include="CodeAlta.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodeAlta.Agent.Anthropic\CodeAlta.Agent.Anthropic.csproj" />
+    <ProjectReference Include="..\CodeAlta.Agent\CodeAlta.Agent.csproj" />
+    <ProjectReference Include="..\CodeAlta.Agent.OpenAI\CodeAlta.Agent.OpenAI.csproj" />
+    <ProjectReference Include="..\CodeAlta.NativeEngines\CodeAlta.NativeEngines.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Copilot.SDK" />
+    <PackageReference Include="XenoAtom.Logging" />
+  </ItemGroup>
+
+  <!-- Read the pin imported from the restored package, independently of CodeAlta's verified asset manifest. -->
+  <Target Name="GenerateCopilotSdkVersion" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_CopilotVersionFile>$(IntermediateOutputPath)CopilotSdkVersion.g.cs</_CopilotVersionFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_CopilotVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace CodeAlta.Agent.Copilot%3B public static partial class CopilotPinnedRuntime { internal const string SdkCopilotCliVersion = &quot;$(CopilotCliVersion)&quot;%3B }" />
+    <ItemGroup>
+      <Compile Include="$(_CopilotVersionFile)" />
+      <FileWrites Include="$(_CopilotVersionFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

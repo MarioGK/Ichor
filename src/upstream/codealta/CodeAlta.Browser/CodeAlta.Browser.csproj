@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>Drives web browsers for the agents of CodeAlta: the Chrome DevTools Protocol for Chromium browsers, WebDriver BiDi for Firefox, and the tools of Chrome DevTools MCP over both.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WebDriver BiDi, for Firefox. Pinned and used only behind IBrowserDriver (see doc/browser.md). -->
+    <PackageReference Include="WebDriverBiDi" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Agent\browser-agent.js" LogicalName="CodeAlta.Browser.browser-agent.js" />
+    <EmbeddedResource Include="Toolbar\codealta-toolbar.js" LogicalName="CodeAlta.Browser.codealta-toolbar.js" />
+    <EmbeddedResource Include="Agent\codealta-agent-overlay.js" LogicalName="CodeAlta.Browser.codealta-agent-overlay.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CodeAlta.Browser.Tests" />
+    <!-- The desktop application gives the plugin the browser built into it. -->
+    <InternalsVisibleTo Include="alta" />
+    <InternalsVisibleTo Include="CodeAlta.Desktop.Tests" />
+    <InternalsVisibleTo Include="CodeAlta.Plugin.Browser" />
+    <!-- The exports of a page that a browser prints (PDF, PNG). -->
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CodeAlta.Core/CodeAlta.Core.csproj" />
+  </ItemGroup>
+</Project>
