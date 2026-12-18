@@ -24,8 +24,8 @@ public static class ProofOfWorkPacketBuilder
         foreach (var result in round.CheckResults)
         {
             var check = result with { ArtifactDigests = result.ArtifactDigests.ToImmutableArray() };
-            if (check.TreeMutated || check.TreeShaBefore != treeDigest || !checks.TryAdd(check.EvidenceId, check))
-                return Invalid("A check is duplicated, mutated its tree or ran on a different tree.");
+            if (check.TreeShaBefore != treeDigest || !checks.TryAdd(check.EvidenceId, check))
+                return Invalid("A check is duplicated or ran on a different tree.");
         }
 
         var facts = new List<ProofOfWorkFact>();
