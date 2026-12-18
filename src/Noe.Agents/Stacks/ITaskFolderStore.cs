@@ -21,11 +21,22 @@ public sealed record TaskRepoMergeProgress(Guid BatchId, string BaseBranch, Merg
         Outcome is { } outcome && MergeConfirmation.Matches(outcome, member.PrNumber, member.HeadSha, member.ActiveRoundKey);
 }
 
+internal sealed record OrderedMergeBatch(Guid BatchId, ImmutableArray<TaskFolderRepoEntry> OriginalMembers);
+
 /// <summary>Persisted alongside the public descriptor, in the same atomic store update.</summary>
 public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisioned)
 {
     public ImmutableDictionary<ProjectId, TaskRepoMergeProgress> Progress { get; init; } =
         ImmutableDictionary<ProjectId, TaskRepoMergeProgress>.Empty;
+    internal OrderedMergeBatch? OrderedBatch { get; init; }
+    internal bool InvalidProgress { get; init; }
+
+    // Store callbacks and callers can retain the supplied IReadOnlyList and mutate
+    // its backing list. Freeze it before validation and share only immutable snapshots.
+    internal static TaskFolderDescriptor Snapshot(TaskFolderDescriptor folder) =>
+        folder.Repositories is ImmutableArray<TaskFolderRepoEntry>
+            ? folder
+            : folder with { Repositories = folder.Repositories.ToImmutableArray() };
 
     public Guid? ActiveBatchId => Folder.Repositories
         .Where(r => !r.IsMerged)
@@ -41,7 +52,7 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
         Progress.TryGetValue(member.ProjectId, out var saved) && saved.Matches(member) &&
         saved.Outcome is { Status: MergeStatus.Merged } merged && MergeConfirmation.IsCommit(merged.MergeCommitSha);
 
-    internal bool HasUnconfirmedMerges => Folder.Repositories.Any(r => r.IsMerged && !Confirmed(r));
+    internal bool HasUnconfirmedMerges => InvalidProgress || Folder.Repositories.Any(r => r.IsMerged && !Confirmed(r));
 
     internal static NoeError UnconfirmedMerge => new(NoeErrorCode.ValidationFailed,
         "A matching confirmed merge outcome is required to mark a PR merged.");
@@ -87,6 +98,9 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
     internal StoredTaskFolder ApplyUpdate(Func<StoredTaskFolder, StoredTaskFolder> mutate)
     {
         var next = mutate(this);
+        if (ReferenceEquals(next, this))
+            return this;
+        next = next with { Folder = Snapshot(next.Folder) };
         if (ValidateUpdate(next) is { } error)
             throw new InvalidOperationException(error.Message);
         return next;
@@ -94,6 +108,7 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
 
     internal StoredTaskFolder WithFolder(TaskFolderDescriptor updated)
     {
+        updated = Snapshot(updated);
         var progress = Progress;
         foreach (var previous in Folder.Repositories)
         {
@@ -164,6 +179,7 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(descriptor);
+        descriptor = StoredTaskFolder.Snapshot(descriptor);
         if (descriptor.Repositories.Any(r => r.IsMerged))
             return Task.FromResult(NoeResult<TaskFolderDescriptor>.Failure(StoredTaskFolder.UnconfirmedMerge));
         lock (_gate)
@@ -287,6 +303,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
     public async Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
+        descriptor = StoredTaskFolder.Snapshot(descriptor);
         if (descriptor.Repositories.Any(r => r.IsMerged))
             return NoeResult<TaskFolderDescriptor>.Failure(StoredTaskFolder.UnconfirmedMerge);
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
@@ -482,6 +499,9 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 node["provisioned"] = provisioned;
             if (record.Progress.TryGetValue(repo.ProjectId, out var progress))
                 node["mergeProgress"] = JsonSerializer.SerializeToNode(progress, JsonOptions);
+            // One folder-wide snapshot, independent of which per-PR reservations survive edits.
+            if (repositories.Count == 0 && record.OrderedBatch is { } batch)
+                node["orderedBatch"] = JsonSerializer.SerializeToNode(batch, JsonOptions);
             repositories.Add(node);
         }
 
@@ -501,6 +521,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         using var json = JsonDocument.Parse(reader.GetString(6));
         var repos = new List<TaskFolderRepoEntry>();
         var progress = ImmutableDictionary.CreateBuilder<ProjectId, TaskRepoMergeProgress>();
+        OrderedMergeBatch? orderedBatch = null;
+        var invalidProgress = false;
         bool? provisioned = null;
         foreach (var node in json.RootElement.EnumerateArray())
         {
@@ -513,20 +535,18 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 provisioned = owned;
             else if (provisioned != owned)
                 provisioned = null;
-            if (node.TryGetProperty("mergeProgress", out var merge))
+            try
             {
-                try
-                {
-                    if (merge.Deserialize<TaskRepoMergeProgress>(JsonOptions) is { } saved)
-                        progress.Add(repo.ProjectId, saved);
-                    else if (!repo.IsMerged)
-                        throw new InvalidDataException("Invalid stored task folder merge progress.");
-                }
-                catch (JsonException) when (repo.IsMerged)
-                {
-                    // An unreadable receipt (e.g. a malformed Git OID) is unconfirmed.
-                    // Keep the original row intact for reconciliation.
-                }
+                if (node.TryGetProperty("orderedBatch", out var batch))
+                    orderedBatch = batch.Deserialize<OrderedMergeBatch>(JsonOptions);
+                if (node.TryGetProperty("mergeProgress", out var merge))
+                    progress.Add(repo.ProjectId, ReadProgress(merge));
+            }
+            catch (JsonException)
+            {
+                // Keep the original row intact. An unreadable receipt must never
+                // become a confirmed merge or a fresh, unqueued reservation.
+                invalidProgress = true;
             }
         }
 
@@ -537,9 +557,32 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
             reader.GetString(3),
             Enum.Parse<StackMergePolicy>(reader.GetString(4), ignoreCase: true),
             new LeaseId(reader.GetString(5)),
-            repos.AsReadOnly(),
+            repos.ToImmutableArray(),
             DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(7)),
             DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(8)));
-        return new StoredTaskFolder(folder, provisioned) { Progress = progress.ToImmutable() };
+        return new StoredTaskFolder(folder, provisioned)
+        {
+            Progress = progress.ToImmutable(),
+            OrderedBatch = orderedBatch,
+            InvalidProgress = invalidProgress
+        };
+    }
+
+    private static TaskRepoMergeProgress ReadProgress(JsonElement merge)
+    {
+        var saved = merge.Deserialize<TaskRepoMergeProgress>(JsonOptions)
+            ?? throw new JsonException("Missing merge progress.");
+        // An unsubmitted reservation has no outcome. A receipt must explicitly
+        // name its status because the CLR default for MergeStatus is Merged.
+        if (saved.Outcome is not { } outcome)
+            return saved;
+        if (!merge.TryGetProperty("outcome", out var receipt) || receipt.ValueKind != JsonValueKind.Object ||
+            !receipt.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.Number ||
+            !status.TryGetInt32(out var value) || value != (int)outcome.Status || !Enum.IsDefined(outcome.Status))
+            throw new JsonException("Missing or invalid merge status.");
+        if (outcome.Status == MergeStatus.Merged &&
+            (!receipt.TryGetProperty("mergeCommitSha", out _) || !MergeConfirmation.IsCommit(outcome.MergeCommitSha)))
+            throw new JsonException("Missing or invalid merge commit.");
+        return saved;
     }
 }

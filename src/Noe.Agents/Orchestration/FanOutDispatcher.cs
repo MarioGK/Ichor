@@ -459,13 +459,12 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                     lastResult.CacheMissTokens,
                     lastResult.CostUsd);
 
-                // A cancelled attempt can still return billable usage.
-                runToken.ThrowIfCancellationRequested();
+                // A cancelled attempt can still return billable usage and exceed the cap.
                 if (batch.CheckAndTripBudget())
                 {
                     batch.Cancel($"maxTotalCostUsd exceeded ({batch.TotalCostUsd:0.######} > {batch.MaxTotalCostUsd:0.######}).");
-                    break;
                 }
+                runToken.ThrowIfCancellationRequested();
 
                 if (!lastResult.Succeeded || !string.IsNullOrWhiteSpace(lastResult.ErrorMessage))
                 {
