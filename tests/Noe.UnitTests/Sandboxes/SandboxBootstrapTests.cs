@@ -16,6 +16,7 @@ using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
 using Noe.Sandboxes.Bootstrap;
 using Noe.Sandboxes.StaticHost;
+using NSubstitute;
 
 namespace Noe.UnitTests.Sandboxes;
 
@@ -458,6 +459,41 @@ public sealed class SandboxBootstrapTests
     // -------------------------------------------------------------------------
 
     [Fact]
+    public async Task RegisteredArbiterRequiresExecutionIntentAndAuthorityBeforeBootstrapWake()
+    {
+        var external = new SandboxExternalId(TestExternalIdValue);
+        var id = new SandboxId("bootstrap");
+        var term = default(AuthorityTerm);
+        var provider = new FakeSandboxProvider();
+        var arbiter = Substitute.For<ISandboxLifecycleArbiter>();
+        var tracker = new InMemorySandboxStateTracker();
+        await tracker.UpsertAsync(new(external, SandboxState.Sleeping, FixedNow, id));
+        await using var services = new ServiceCollection().AddLogging()
+            .AddSingleton<ISandboxProvider>(provider).AddSingleton(arbiter)
+            .AddSingleton<ISandboxStateTracker>(tracker).AddSingleton<Func<AuthorityTerm>>(() => term)
+            .AddNoeSandboxBootstrap(CreateFastOptions()).BuildServiceProvider();
+        var coordinator = services.GetRequiredService<SandboxBootstrapCoordinator>();
+
+        Assert.False((await coordinator.EnsureAwakeAndReadyAsync(external, executionIntent: PreWakeTrigger.Run)).IsReady);
+        term = new(9);
+        Assert.False((await coordinator.EnsureAwakeAndReadyAsync(external)).IsReady);
+        await arbiter.DidNotReceiveWithAnyArgs().WakeAsync(default, default, "", default);
+        arbiter.WakeAsync(id, term, "Run", Arg.Any<CancellationToken>()).Returns(
+            NoeResult<WakeOutcome>.Failure(NoeErrorCode.Conflict, "held"),
+            NoeResult<WakeOutcome>.Success(new(external, SandboxState.Sleeping, SandboxState.Running,
+                false, false, TimeSpan.Zero, FixedNow)));
+        var denied = await coordinator.EnsureAwakeAndReadyAsync(external, executionIntent: PreWakeTrigger.Run);
+        Assert.False(denied.IsReady);
+        Assert.Equal("held", denied.DiagnosticMessage);
+        Assert.Equal(0, provider.GetReadinessCalls);
+        var result = await coordinator.EnsureAwakeAndReadyAsync(external, executionIntent: PreWakeTrigger.Run);
+        Assert.True(result.IsReady);
+        await arbiter.Received(2).WakeAsync(id, term, "Run", Arg.Any<CancellationToken>());
+        Assert.Equal(0, provider.StartCalls);
+        Assert.Equal(1, provider.GetReadinessCalls);
+    }
+
+    [Fact]
     public async Task EnsureAwakeAndReadyAsync_SkipsStartWhenRunning_AndNeverDialsWhileSleeping()
     {
         var time = new InstantAdvancingTimeProvider(FixedNow);
@@ -487,7 +523,7 @@ public sealed class SandboxBootstrapTests
             new RecordingBootstrapEnvCleaner(),
             stateTracker,
             CreateFastOptions(),
-            timeProvider: time);
+            timeProvider: time, allowStandaloneStart: true);
 
         EnsureAwakeResult alreadyAwake = await coordinator.EnsureAwakeAndReadyAsync(externalId);
         Assert.True(alreadyAwake.IsReady);
@@ -568,7 +604,7 @@ public sealed class SandboxBootstrapTests
             CreateFastOptions(),
             coldWakeResyncHandler: resyncHandler,
             timeProvider: time,
-            jitterSampleProvider: () => 0.5);
+            jitterSampleProvider: () => 0.5, allowStandaloneStart: true);
 
         EnsureAwakeResult result = await coordinator.EnsureAwakeAndReadyAsync(externalId);
 
@@ -615,7 +651,7 @@ public sealed class SandboxBootstrapTests
             stateTracker,
             CreateFastOptions(),
             timeProvider: time,
-            jitterSampleProvider: () => 0.5);
+            jitterSampleProvider: () => 0.5, allowStandaloneStart: true);
 
         EnsureAwakeResult result = await coordinator.EnsureAwakeAndReadyAsync(
             externalId,

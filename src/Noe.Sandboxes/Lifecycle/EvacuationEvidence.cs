@@ -15,7 +15,8 @@ public interface ISandboxEvacuationInventory
 
 public sealed record SandboxInventory(
     IReadOnlyList<HostedThread> Threads, IReadOnlyList<string> ScratchDirectories,
-    IReadOnlyList<Sha256Digest> RetainedArtifactDigests);
+    IReadOnlyList<Sha256Digest> RetainedArtifactDigests,
+    long InventoryRevision = 1, string? SupersessionAuditEntryId = null);
 
 /// <summary>The transfer package covers Git refs, index, worktree and untracked files. Its digest
 /// occupies WorktreeManifestDigest in the shared contract. JournalDigest binds the last committed frame.</summary>
@@ -69,11 +70,13 @@ internal static class EvacuationChecks
     public static bool Matches(EvacuationManifest supplied, EvacuationManifest live) =>
         supplied.ManifestDigest == live.ManifestDigest && ManifestDigest(supplied) == live.ManifestDigest;
 
-    public static string? Mismatch(EvacuationManifest m, EvacuationEvidence proof, AuthorityTerm term)
+    public static string? Mismatch(SandboxTransaction box, EvacuationManifest m, EvacuationEvidence proof)
     {
         var ack = proof.Ack;
         if (ack.SandboxId != m.SandboxId || ack.SandboxGeneration != m.SandboxGeneration ||
-            ack.ManifestDigest != m.ManifestDigest || ack.AuthorityTerm != term || ack.ReplicatedToPeerId == default)
+            ack.ManifestDigest != m.ManifestDigest || ack.AuthorityTerm != box.Term ||
+            ack.ReplicatedToPeerId == default || ack.ReplicatedToPeerId.Value == box.Row.MeshPeerId ||
+            box.ExpectedAnchorPeerId is { } expected && ack.ReplicatedToPeerId != expected)
             return "Acknowledgement does not match sandbox, generation, manifest digest, peer or authority term.";
         if (proof.Threads.DistinctBy(p => p.ThreadId).Count() != proof.Threads.Count ||
             !ack.AcknowledgedThreads.Order().SequenceEqual(proof.Threads.Select(p => p.ThreadId).Order()))
@@ -93,10 +96,12 @@ internal static class EvacuationChecks
         return null;
     }
 
-    public static DeletionEligibility Evaluate(SandboxTransaction box, EvacuationManifest m, EvacuationEvidence? evidence)
+    public static DeletionEligibility Evaluate(SandboxTransaction box, EvacuationManifest m, EvacuationEvidence? evidence,
+        LeaseId? evacuationHoldId = null)
     {
         var reasons = new List<string>();
-        foreach (var hold in box.Holds.Where(h => !h.Kind.Equals(nameof(HoldKind.Evacuation), StringComparison.OrdinalIgnoreCase)))
+        foreach (var hold in box.Holds.Where(h => h.HoldId != evacuationHoldId?.Value ||
+                     !h.Kind.Equals(nameof(HoldKind.Evacuation), StringComparison.OrdinalIgnoreCase)))
             reasons.Add($"Active {hold.Kind} hold {hold.HoldId} ({hold.OwnerRef}).");
         if (box.Reservations != 0)
             reasons.Add("Active placement reservations remain.");
@@ -106,7 +111,7 @@ internal static class EvacuationChecks
             reasons.Add("No durable anchor acknowledgement for this manifest.");
         else
         {
-            if (Mismatch(m, evidence, box.Term) is { } mismatch)
+            if (Mismatch(box, m, evidence) is { } mismatch)
                 reasons.Add(mismatch);
             if (!evidence.Ack.AnchorReachable)
                 reasons.Add("Replication anchor unreachable.");

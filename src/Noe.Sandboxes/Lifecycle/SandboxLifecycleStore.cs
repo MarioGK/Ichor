@@ -5,10 +5,18 @@ using Noe.Contracts.Queues;
 using Noe.Contracts.Sandboxes;
 using Noe.Data.Configurations;
 using Noe.Data.Entities;
+using Noe.Mesh.Transport;
 using Noe.Primitives;
 using Noe.Queues.Engine;
+using Noe.Sandboxes.Placement;
 
 namespace Noe.Sandboxes.Lifecycle;
+
+/// <summary>Project committed lifecycle state into the mesh reconnect checker.</summary>
+public interface ISandboxPeerStateObserver
+{
+    void OnPeerStateChanged(PeerId peer, PeerConnectionState state);
+}
 
 public sealed record SandboxLifecycleStatus(
     SandboxId SandboxId, SandboxExternalId ExternalId, JournalGeneration Generation, OwnerEpoch OwnerEpoch,
@@ -19,9 +27,11 @@ public sealed record SandboxDeadline(SandboxId SandboxId, JournalGeneration Gene
 /// <summary>All admission checks and changes to the catalog, holds and deadlines share the noe.db writer.</summary>
 public sealed class SandboxLifecycleStore(
     ISqliteWriteExecutor writer, INoeQueue queue, TimeProvider clock, Func<AuthorityTerm> currentTerm,
-    Agent37ProviderOptions options)
+    Agent37ProviderOptions options, SandboxEvacuationOptions? evacuation = null,
+    ISandboxPeerStateObserver? observer = null)
 {
-    public static readonly QueueName DeadlineQueue = new("sandbox-lifecycle");
+    public static readonly QueueName DeadlineQueue = new(SandboxPlacementOptions.DefaultLifecycleQueueName);
+    private readonly SemaphoreSlim _publication = new(1, 1);
 
     public ValueTask<int> InitializeAsync(CancellationToken ct = default) =>
         writer.ExecuteAsync((unit, _) =>
@@ -33,7 +43,15 @@ public sealed class SandboxLifecycleStore(
                 .Replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", StringComparison.Ordinal)
                 .Replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", StringComparison.Ordinal);
             db.Database.ExecuteSqlRaw(QueueSchemaSql.SchemaSql);
-            return ValueTask.FromResult(db.Database.ExecuteSqlRaw(sql));
+            var result = db.Database.ExecuteSqlRaw(sql);
+            if (!db.Database.SqlQueryRaw<int>("""
+                    SELECT 1 AS Value FROM pragma_table_info('sandbox_evacuation_inventory')
+                    WHERE name = 'inventory_revision'
+                    """).Any())
+                db.Database.ExecuteSqlRaw("""
+                    ALTER TABLE sandbox_evacuation_inventory ADD COLUMN inventory_revision INTEGER NOT NULL DEFAULT 1
+                    """);
+            return ValueTask.FromResult(result);
         }, ct);
 
     /// <summary>Register a new catalog entry. The external NetBird ID is distinct from Noe's MeshPeerId.</summary>
@@ -73,6 +91,7 @@ public sealed class SandboxLifecycleStore(
         }
         if (box.Control.DeadlineMs is null)
             box.Schedule();
+        box.PublishPeerState();
         return box.Status;
     }, ct);
 
@@ -82,15 +101,40 @@ public sealed class SandboxLifecycleStore(
     internal ValueTask<T> WithSandbox<T>(SandboxId id, Func<SandboxTransaction, T> action, CancellationToken ct) =>
         Write(db => action(Load(db, id)), ct);
 
-    internal ValueTask<T> Write<T>(Func<LifecycleDb, T> action, CancellationToken ct) =>
-        writer.ExecuteAsync((unit, token) =>
+    internal async ValueTask<T> Write<T>(Func<LifecycleDb, T> action, CancellationToken ct)
+    {
+        // Writer continuations can run out of commit order. Serialize through publication when
+        // projecting into a checker, and never notify it from an uncommitted writer callback.
+        if (observer is not null)
+            await _publication.WaitAsync(ct);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            using var db = LifecycleDb.Open(unit);
-            var result = action(db);
-            db.SaveChanges();
-            return ValueTask.FromResult(result);
-        }, ct);
+            var committed = await writer.ExecuteAsync((unit, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                using var db = LifecycleDb.Open(unit);
+                var result = action(db);
+                db.SaveChanges();
+                return ValueTask.FromResult((result, db.PeerChange));
+            }, ct);
+            if (committed.PeerChange is { } change)
+                observer?.OnPeerStateChanged(change.Peer, change.State);
+            return committed.result;
+        }
+        finally
+        {
+            if (observer is not null)
+                _publication.Release();
+        }
+    }
+
+    public async Task ReconcileDeadlinesAsync(CancellationToken ct = default)
+    {
+        var ids = await Write(db => db.Set<LifecycleControl>().Where(c => c.DeadlineMs != null)
+            .Select(c => c.SandboxId).ToArray(), ct);
+        foreach (var id in ids)
+            await WithSandbox(new(id), box => box.ReconcileDeadline(), ct);
+    }
 
     internal SandboxTransaction Load(LifecycleDb db, SandboxId id)
     {
@@ -104,19 +148,21 @@ public sealed class SandboxLifecycleStore(
         if (row.Generation != control.Generation || row.OwnerEpoch != control.OwnerEpoch)
             throw new InvalidOperationException("Lifecycle owner epoch or generation is stale.");
 
-        return new(db, row, control, queue, options, clock.GetUtcNow().ToUnixTimeMilliseconds(), currentTerm());
+        return new(db, row, control, queue, options, clock.GetUtcNow().ToUnixTimeMilliseconds(), currentTerm(), evacuation?.ExpectedAnchorPeerId);
     }
 }
 
 internal sealed class LifecycleDb(IWriteUnit unit) : DbContext
 {
     public IWriteUnit Unit { get; } = unit;
+    public (PeerId Peer, PeerConnectionState State)? PeerChange { get; set; }
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) => options.UseSqlite(Unit.Connection);
 
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.ApplyConfiguration(new SandboxEntityConfiguration());
+        model.ApplyConfiguration(new RestoreDrillEntityConfiguration());
         model.ApplyConfiguration(new PlacementReservationEntityConfiguration());
         model.ApplyConfiguration(new LifecycleHoldEntityConfiguration());
         model.ApplyConfiguration(new EvacuationManifestEntityConfiguration());
@@ -124,6 +170,8 @@ internal sealed class LifecycleDb(IWriteUnit unit) : DbContext
         model.ApplyConfiguration(new DeletionReceiptEntityConfiguration());
         model.Entity<LifecycleControl>().ToTable("sandbox_lifecycle").HasKey(x => x.SandboxId);
         model.Entity<InventorySnapshot>().ToTable("sandbox_evacuation_inventory").HasKey(x => new { x.SandboxId, x.Generation });
+        model.Entity<InventorySnapshot>().Property(x => x.InventoryRevision).HasColumnName("inventory_revision");
+        model.Entity<InventorySupersession>().ToTable("sandbox_inventory_supersessions").HasKey(x => x.AuditEntryId);
         model.Entity<TransferEvidence>().ToTable("evacuation_transfer_evidence").HasKey(x => x.AckId);
     }
 
@@ -162,6 +210,7 @@ internal sealed class SandboxTransaction
     public SandboxExternalId ExternalId => new(Row.ExternalId);
     public JournalGeneration Generation => new(Row.Generation);
     public AuthorityTerm Term { get; }
+    public PeerId? ExpectedAnchorPeerId { get; }
     public long NowMs { get; }
     public DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(NowMs);
     public SandboxState State => Enum.Parse<SandboxState>(Row.State, ignoreCase: true);
@@ -174,8 +223,9 @@ internal sealed class SandboxTransaction
         Control.DeadlineMs is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null);
 
     internal SandboxTransaction(LifecycleDb db, SandboxEntity row, LifecycleControl control, INoeQueue queue,
-        Agent37ProviderOptions options, long nowMs, AuthorityTerm term)
+        Agent37ProviderOptions options, long nowMs, AuthorityTerm term, PeerId? expectedAnchorPeerId)
     {
+        ExpectedAnchorPeerId = expectedAnchorPeerId;
         (Db, Row, Control, _queue, _options, NowMs, Term) = (db, row, control, queue, options, nowMs, term);
         Holds = db.Set<LifecycleHoldEntity>().Where(x => x.SandboxId == row.SandboxId && x.State.ToLower() == "active").ToList();
         var expired = Holds.Where(x => x.ExpiresAtMs <= nowMs).ToList();
@@ -185,8 +235,32 @@ internal sealed class SandboxTransaction
             hold.ReleasedAtMs = hold.ExpiresAtMs;
             Holds.Remove(hold);
         }
+        if (expired.Any(h => IsKind(h, HoldKind.Evacuation)))
+            PublishPeerState();
         if (expired.Count > 0 && State == SandboxState.Running)
             Schedule(expired.Max(x => x.ExpiresAtMs));
+    }
+
+    public static bool IsKind(LifecycleHoldEntity hold, HoldKind kind) =>
+        hold.Kind.Equals(kind.ToString(), StringComparison.OrdinalIgnoreCase);
+
+    public bool EvacuationHeld => Holds.Any(h => IsKind(h, HoldKind.Evacuation));
+    public bool WorkHeld => Holds.Any(h => IsKind(h, HoldKind.Compaction) || IsKind(h, HoldKind.ActiveTurn));
+
+    public void PublishPeerState()
+    {
+        if (Row.MeshPeerId is not { } peer)
+            return;
+        Db.PeerChange = (new(peer), State switch
+        {
+            SandboxState.Deleting => PeerConnectionState.Deleting,
+            SandboxState.Deleted => PeerConnectionState.Deleted,
+            SandboxState.Draining => PeerConnectionState.Draining,
+            _ when EvacuationHeld => PeerConnectionState.Evacuating,
+            SandboxState.Running when Control.ManifestId is not null => PeerConnectionState.Evacuating,
+            SandboxState.Running => PeerConnectionState.Active,
+            _ => PeerConnectionState.Sleeping
+        });
     }
 
     public void Transition(SandboxState state)
@@ -197,7 +271,10 @@ internal sealed class SandboxTransaction
         Row.UpdatedAtMs = NowMs;
         Control.PauseCommitted = false;
         Control.Flushing = false;
+        if (state == SandboxState.Sleeping)
+            RetireQueueKey(SandboxPlacementService.FormatPreWakeIdempotencyKey(Id, Generation));
         Schedule();
+        PublishPeerState();
     }
 
     public bool HeartbeatDue => State == SandboxState.Running && Holds.Count > 0 &&
@@ -217,10 +294,44 @@ internal sealed class SandboxTransaction
                     (Control.LastHeartbeatMs ?? Holds.Min(x => x.AcquiredAtMs)) + _options.HeartbeatMinutesWhileHeld * 60_000L)),
             SandboxState.Running => new SandboxDeadline(Id, Generation, "sleep",
                 (idleSince ?? NowMs) + _options.IdleSleepMinutes * 60_000L),
+            SandboxState.Waking or SandboxState.Starting => new SandboxDeadline(Id, Generation, "wake", NowMs + 5_000),
             SandboxState.Sleeping => new SandboxDeadline(Id, Generation, "delete",
                 (idleSince ?? NowMs) + _options.IdleDeleteDays * 86_400_000L),
             _ => null
         });
+
+    private string Key(string action) => $"sbx-{action}-check:{Id}:{Generation}";
+
+    public bool ReconcileDeadline()
+    {
+        if (Control.DeadlineAction is not { } action || Control.DeadlineMs is not { } due)
+            return false;
+        var deadline = new SandboxDeadline(Id, Generation, action, due);
+        if (Db.Database.SqlQuery<int>($"""
+            SELECT 1 AS Value FROM queue_items
+            WHERE queue_name = {SandboxLifecycleStore.DeadlineQueue.Value} AND lane = 'housekeeping'
+              AND idempotency_key = {Key(action)} AND status IN ('ready', 'leased')
+              AND payload_json = {JsonSerializer.Serialize(deadline)}
+            """).Any())
+            return false;
+        SetDeadline(null);
+        SetDeadline(deadline);
+        return true;
+    }
+
+    private void RetireQueueKey(string key)
+    {
+        var queue = SandboxLifecycleStore.DeadlineQueue.Value;
+        Db.Database.ExecuteSql($"""
+            UPDATE queue_items SET idempotency_key = NULL, updated_at_ms = {NowMs},
+                status = CASE WHEN status = 'ready' THEN 'cancelled' ELSE status END
+            WHERE queue_name = {queue} AND idempotency_key = {key}
+            """);
+        // Queue maintenance moves completed keys here when purging the original delivery.
+        Db.Database.ExecuteSql($"""
+            DELETE FROM dedupe_receipts WHERE scope = {queue} AND key = {key}
+            """);
+    }
 
     public void SetDeadline(SandboxDeadline? next)
     {
@@ -228,18 +339,12 @@ internal sealed class SandboxTransaction
             return;
 
         var queue = SandboxLifecycleStore.DeadlineQueue;
-        string Key(string action) => $"sbx-{action}-check:{Id}:{Generation}";
         if (Control.DeadlineAction is { } old)
         {
             // Cancel in the same write unit. The queue retains cancelled keys indefinitely. Retire
             // this timer's key so a later idle cycle in the same generation can arm it again.
             // Already leased deliveries are fenced by the deadline in their payload.
-            string key = Key(old);
-            Db.Database.ExecuteSql($"""
-                UPDATE queue_items SET idempotency_key = NULL, updated_at_ms = {NowMs},
-                    status = CASE WHEN status = 'ready' THEN 'cancelled' ELSE status END
-                WHERE queue_name = {queue.Value} AND idempotency_key = {key}
-                """);
+            RetireQueueKey(Key(old));
         }
         Control.DeadlineAction = next?.Action;
         Control.DeadlineMs = next?.DueAtMs;

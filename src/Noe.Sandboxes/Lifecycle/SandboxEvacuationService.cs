@@ -12,7 +12,7 @@ namespace Noe.Sandboxes.Lifecycle;
 
 public sealed partial class SandboxEvacuationService(
     SandboxLifecycleStore store, ISandboxEvacuationInventory inventory, Func<SandboxLifecycleArbiter> arbiter,
-    Func<ISandboxProvider> provider, Func<IExecutionLedger> ledger, IMeshProvider mesh)
+    Func<ISandboxProvider> provider, Func<IExecutionLedger> ledger, IMeshProvider mesh, IRestoreDrillGate? restoreDrill = null)
     : ISandboxEvacuationService, IDeletionReceiptVerifier
 {
     private static NoeResult<T> Refuse<T>(string reason) =>
@@ -46,6 +46,8 @@ public sealed partial class SandboxEvacuationService(
             });
         box.Control.ManifestId = id;
         box.Control.AckId = null;
+        if (box.State == SandboxState.Running)
+            box.PublishPeerState();
         return m;
     }
 
@@ -67,7 +69,7 @@ public sealed partial class SandboxEvacuationService(
             summary.AcknowledgedThreadsJson == JsonSerializer.Serialize(ack.AcknowledgedThreads) ? proof : null;
     }
 
-    private NoeResult<EvacuationManifest> Current(SandboxTransaction box, bool rebuild = false)
+    private NoeResult<EvacuationManifest> Current(SandboxTransaction box, bool rebuild = false, LeaseId? evacuationHoldId = null)
     {
         var data = inventory.Read(box.Db.Unit, box.Id, box.Generation);
         if (data is null || data.Threads.DistinctBy(t => t.ThreadId).Count() != data.Threads.Count ||
@@ -93,13 +95,15 @@ public sealed partial class SandboxEvacuationService(
             if (live.ManifestDigest == saved.ManifestDigest)
             {
                 var evidence = Evidence(box.Db, box.Control.AckId);
-                if (evidence is not null && Evaluate(box, live, evidence).Eligible)
+                if (evidence is not null && Evaluate(box, live, evidence, evacuationHoldId).Eligible)
                     live = live with { Threads = live.Threads.Select(t => t with { Status = EvacuationItemStatus.Replicated }).ToArray() };
                 return NoeResult<EvacuationManifest>.Success(live);
             }
         }
         if (!rebuild || box.State is SandboxState.Deleting or SandboxState.Deleted)
             return Refuse<EvacuationManifest>("Sandbox inventory or generation changed. Rebuild the evacuation manifest.");
+        if (box.WorkHeld)
+            return Refuse<EvacuationManifest>("Cannot begin evacuation during an active turn or compaction.");
         return NoeResult<EvacuationManifest>.Success(Persist(box, Compose(box, data, [], box.Now)));
     }
 
@@ -136,7 +140,7 @@ public sealed partial class SandboxEvacuationService(
             var result = Current(box);
             if (!result.IsSuccess)
                 return Refuse<EvacuationAck>(result.Error.Message);
-            if (Mismatch(result.Value, evidence, box.Term) is { } mismatch)
+            if (Mismatch(box, result.Value, evidence) is { } mismatch)
                 return Refuse<EvacuationAck>(mismatch);
             if (box.State is SandboxState.Deleting or SandboxState.Deleted)
                 return Refuse<EvacuationAck>("Deletion already in progress.");
@@ -174,10 +178,11 @@ public sealed partial class SandboxEvacuationService(
             return new DeletionEligibility([.. changed, .. Evaluate(box, result.Value, null).BlockingReasons]);
         }, ct);
 
-    private static NoeResult<EvacuationAck> Verify(SandboxTransaction box, EvacuationManifest live, AuthorityTerm term)
+    private static NoeResult<EvacuationAck> Verify(SandboxTransaction box, EvacuationManifest live, AuthorityTerm term,
+        LeaseId? evacuationHoldId = null)
     {
         var proof = Evidence(box.Db, box.Control.AckId);
-        var check = Evaluate(box, live, proof);
+        var check = Evaluate(box, live, proof, evacuationHoldId);
         if (!check.Eligible)
             return Refuse<EvacuationAck>(string.Join(" ", check.BlockingReasons));
         if (term != box.Term || proof is null || !proof.Ack.IsCompleteFor(live))
@@ -210,22 +215,44 @@ public sealed partial class SandboxEvacuationService(
             row.EvacuationManifestId == row.EvacuationManifestDigest ? receipt : null;
     }
 
-    private NoeResult<DeletionReceipt> Issue(SandboxTransaction box, EvacuationManifest m, EvacuationAck ack)
+    private bool DrillVerified(SandboxTransaction box) =>
+        restoreDrill?.IsVerified(box.Db.Unit, box.Id, box.Generation, box.Now) == true;
+
+    private NoeResult<DeletionReceipt> Issue(SandboxTransaction box, EvacuationManifest m, EvacuationAck ack,
+        LeaseId? evacuationHoldId = null)
     {
-        var verified = Verify(box, m, ack.AuthorityTerm);
+        var verified = Verify(box, m, ack.AuthorityTerm, evacuationHoldId);
         if (!verified.IsSuccess)
             return Refuse<DeletionReceipt>(verified.Error.Message);
         if (Digest(verified.Value) != Digest(ack))
             return Refuse<DeletionReceipt>("Unrecorded or altered anchor acknowledgement.");
+        if (!DrillVerified(box))
+            return Refuse<DeletionReceipt>("Current T21 restore drill verification required.");
         var existing = box.Db.Set<DeletionReceiptEntity>().SingleOrDefault(r => r.SandboxId == box.Row.SandboxId &&
             r.SandboxGeneration == box.Row.Generation);
         if (existing is not null)
-            return ReadReceipt(box.Db, existing) is { } old && existing.VerificationAckId == box.Control.AckId &&
-                old.ValidateFor(m).IsSuccess ? NoeResult<DeletionReceipt>.Success(old) :
-                Refuse<DeletionReceipt>("Stored receipt is invalid or belongs to another evacuation.");
+        {
+            if (ReadReceipt(box.Db, existing) is not { } old || old.ExternalId != box.ExternalId)
+                return Refuse<DeletionReceipt>("Stored receipt is invalid.");
+            if (existing.VerificationAckId == box.Control.AckId && old.AuthorityTerm == box.Term &&
+                old.ValidateFor(m).IsSuccess)
+                return NoeResult<DeletionReceipt>.Success(old);
+        }
+        if (box.State is SandboxState.Deleting or SandboxState.Deleted)
+            return Refuse<DeletionReceipt>("Cannot replace a receipt after deletion has begun.");
         var receipt = new DeletionReceipt(default, box.Id, box.ExternalId, box.Generation, m.ManifestDigest,
             verified.Value, box.Term, box.Now, IssuedBy: "noe-lifecycle");
         receipt = receipt with { ReceiptId = ReceiptId(receipt, box.Control.AckId!) };
+        var validated = receipt.ValidateFor(m);
+        if (!validated.IsSuccess)
+            return validated;
+        if (existing is not null)
+        {
+            // Retire the old authorization first, within the same writer transaction. The
+            // immutable manifest and transfer evidence remain available for audit.
+            box.Db.Remove(existing);
+            box.Db.SaveChanges();
+        }
         box.Db.Add(new DeletionReceiptEntity
         {
             ReceiptId = receipt.ReceiptId.Value, SandboxId = box.Id.Value, ExternalId = box.ExternalId.Value,
@@ -233,7 +260,7 @@ public sealed partial class SandboxEvacuationService(
             EvacuationManifestDigest = m.ManifestDigest.Value, VerificationAckId = box.Control.AckId!,
             AuthorityTerm = box.Term.Value, IssuedAtMs = box.NowMs, IssuedBy = receipt.IssuedBy
         });
-        return receipt.ValidateFor(m);
+        return validated;
     }
 
     public ValueTask<NoeResult<DeletionReceipt>> IssueDeletionReceiptAsync(EvacuationManifest manifest,
@@ -259,7 +286,7 @@ public sealed partial class SandboxEvacuationService(
                 return false;
             var box = store.Load(db, receipt.SandboxId);
             if (box.State is not (SandboxState.Sleeping or SandboxState.Deleting) ||
-                box.Control.AckId != row!.VerificationAckId || box.Term != receipt.AuthorityTerm)
+                box.Control.AckId != row!.VerificationAckId || box.Term != receipt.AuthorityTerm || !DrillVerified(box))
                 return false;
             var current = Current(box);
             return current.IsSuccess && receipt.ValidateFor(current.Value).IsSuccess &&

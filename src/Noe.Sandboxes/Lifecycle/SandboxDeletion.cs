@@ -25,7 +25,7 @@ public sealed class SandboxDeleteReconciler(ISandboxProvider provider) : IEffect
         var target = JsonSerializer.Deserialize<SandboxDelete>(record.PayloadJson)!;
         try
         {
-            if (await provider.GetAsync(target.ExternalId, ct) is not null)
+            if (await provider.GetAsync(target.ExternalId, ct) is { State: not SandboxState.Deleted })
                 return new(ReconcileOutcome.Retryable);
         }
         catch (Exception ex) when (IsNotFound(ex)) { }
@@ -78,7 +78,9 @@ public sealed partial class SandboxEvacuationService
             var acquired = await arbiter().AcquireHoldAsync(
                 new(sandboxId, HoldKind.Evacuation, "evacuation", term, Reason: "Verified deletion"), status.OwnerEpoch, ct);
             if (!acquired.IsSuccess)
-                return NoeResult<DeletionReceipt>.Failure(acquired.Error);
+                return acquired.Error.Code == NoeErrorCode.Conflict
+                    ? Refuse<DeletionReceipt>(acquired.Error.Message)
+                    : NoeResult<DeletionReceipt>.Failure(acquired.Error);
             hold = acquired.Value;
         }
         try
@@ -86,18 +88,26 @@ public sealed partial class SandboxEvacuationService
             var prepared = await store.WithSandbox(sandboxId, box => Prepare(box, term, hold, execution), ct);
             if (!prepared.IsSuccess)
                 return Refuse<DeletionReceipt>(prepared.Error.Message);
+            hold = null; // The Deleting transaction consumed the lease.
             var plan = prepared.Value;
             var effect = await execution.PlanAsync(plan.Sandbox, ct);
             var peer = plan.Peer is null ? null : await execution.PlanAsync(plan.Peer, ct);
             var receipt = plan.Receipt;
-            if (effect.EffectState != EffectState.Confirmed)
+            if (status.State == SandboxState.Deleting && effect.EffectState == EffectState.Planned)
             {
-                if (!await IsVerifiedAsync(receipt.ExternalId, receipt.ReceiptId, ct))
-                    return Refuse<DeletionReceipt>("Receipt failed verification immediately before dispatch.");
-                if (!await Dispatch(execution, effect, term,
-                    token => provider().DeleteAsync(receipt.ExternalId, receipt.ReceiptId, token), ct))
-                    return Refuse<DeletionReceipt>("Sandbox deletion is unconfirmed. Reconciliation required.");
+                // A crash can precede even the first dispatch. Observe existence before deciding
+                // whether a destructive call is still needed, including after a term change.
+                var observed = await new SandboxDeleteReconciler(provider()).ReconcileAsync(effect, ct);
+                if (observed.Outcome == ReconcileOutcome.Confirmed)
+                {
+                    await execution.MarkDispatchedAsync(effect.EffectId, term, ct);
+                    effect = await execution.ConfirmAsync(effect.EffectId, observed.Receipt!, ct);
+                }
             }
+            if (!await Dispatch(execution, effect, term,
+                () => new ValueTask<bool>(IsVerifiedAsync(receipt.ExternalId, receipt.ReceiptId, ct)),
+                token => provider().DeleteAsync(receipt.ExternalId, receipt.ReceiptId, token), ct))
+                return Refuse<DeletionReceipt>("Sandbox deletion lacks current authorization or is unconfirmed. Reconciliation required.");
 
             await store.WithSandbox(sandboxId, box =>
             {
@@ -133,18 +143,23 @@ public sealed partial class SandboxEvacuationService
         if (term != box.Term)
             return Refuse<DeletePlan>("Stale deletion authority.");
         DeletionReceipt receipt;
-        if (box.State == SandboxState.Sleeping && hold is not null && box.Holds.Any(h => h.HoldId == hold.HoldId.Value))
+        if (box.State == SandboxState.Sleeping && hold is not null &&
+            box.Holds.Find(h => h.HoldId == hold.HoldId.Value && h.AuthorityTerm == term.Value &&
+                SandboxTransaction.IsKind(h, HoldKind.Evacuation)) is { } lease)
         {
-            var manifest = Current(box);
+            var manifest = Current(box, evacuationHoldId: hold.HoldId);
             if (!manifest.IsSuccess)
                 return Refuse<DeletePlan>(manifest.Error.Message);
-            var ack = Verify(box, manifest.Value, term);
+            var ack = Verify(box, manifest.Value, term, hold.HoldId);
             if (!ack.IsSuccess)
                 return Refuse<DeletePlan>(ack.Error.Message);
-            var issued = Issue(box, manifest.Value, ack.Value);
+            var issued = Issue(box, manifest.Value, ack.Value, hold.HoldId);
             if (!issued.IsSuccess)
                 return Refuse<DeletePlan>(issued.Error.Message);
             receipt = issued.Value;
+            lease.State = "released";
+            lease.ReleasedAtMs = box.NowMs;
+            box.Holds.Remove(lease);
             box.Transition(SandboxState.Deleting);
         }
         else if (box.State is SandboxState.Deleting or SandboxState.Deleted)
@@ -211,7 +226,11 @@ public sealed partial class SandboxEvacuationService
     private async ValueTask<bool> DeletePeer(EffectRecord record, AuthorityTerm term, CancellationToken ct)
     {
         var target = JsonSerializer.Deserialize<PeerDelete>(record.PayloadJson)!;
-        if (!await Dispatch(ledger(), record, term, token => mesh.DeletePeerAsync(target.NetBirdPeerId, token), ct))
+        if (!await Dispatch(ledger(), record, term,
+            () => store.WithSandbox(target.SandboxId, box =>
+                box.State == SandboxState.Deleted && box.Generation == target.Generation && box.Term == term &&
+                box.Control.NetBirdPeerId == target.NetBirdPeerId && DrillVerified(box), ct),
+            token => mesh.DeletePeerAsync(target.NetBirdPeerId, token), ct))
             return false;
         return await store.WithSandbox(target.SandboxId, box =>
         {
@@ -222,12 +241,16 @@ public sealed partial class SandboxEvacuationService
     }
 
     private static async ValueTask<bool> Dispatch(IExecutionLedger ledger, EffectRecord effect, AuthorityTerm term,
-        Func<CancellationToken, Task> delete, CancellationToken ct)
+        Func<ValueTask<bool>> authorized, Func<CancellationToken, Task> delete, CancellationToken ct)
     {
         if (effect.EffectState == EffectState.Confirmed)
             return true;
         if (effect.EffectState == EffectState.Planned)
+        {
+            if (!await authorized())
+                return false;
             effect = await ledger.MarkDispatchedAsync(effect.EffectId, term, ct);
+        }
         else if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
         {
             var result = await ledger.ReconcileAsync(effect.EffectId, ct);
@@ -239,6 +262,10 @@ public sealed partial class SandboxEvacuationService
         else
             return false;
 
+        // A lost response may be reconciled even if the drill expired. Only the actual
+        // destructive call (including a retry after GET) requires live authorization.
+        if (!await authorized())
+            return false;
         int? response = null;
         try { await delete(ct); }
         catch (Exception ex) when (SandboxDeleteReconciler.IsNotFound(ex)) { response = 404; }
