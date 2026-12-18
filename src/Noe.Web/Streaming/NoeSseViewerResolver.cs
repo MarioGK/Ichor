@@ -1,11 +1,18 @@
+using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
+using Noe.Identity.Sessions;
 using Noe.Primitives;
 using Noe.Web.Endpoints;
+using Noe.Web.Middleware;
 using Noe.Web.Pages.Host;
+using Noe.Web.Projections;
 using Noe.Web.Sse;
 
 namespace Noe.Web.Streaming;
@@ -32,10 +39,10 @@ public sealed class NoeSseViewerResolver(
     public async ValueTask<NoeSseViewer?> ResolveAsync(HttpContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (ResolveIdentity(context) is not { } identity)
+        if (await ResolveAccessAsync(context, ct).ConfigureAwait(false) is not { } identity)
             return null;
 
-        var (workspaceId, userId) = identity;
+        var (workspaceId, userId, _, _) = identity;
         TopicSet topics = BaseTopics(workspaceId, userId);
         if (context.Request.Path.Equals(NoeWebEndpoints.AppStreamPattern, StringComparison.Ordinal)
             && context.Request.Query["cid"].ToString() is { Length: > 0 } cid
@@ -83,32 +90,93 @@ public sealed class NoeSseViewerResolver(
         NoeWebOptions web = webOptions.Value;
         NoeWebStreamingOptions o = streamingOptions.Value;
 
-        switch (context.Items.TryGetValue(o.ViewerItemKey, out object? item) ? item : null)
-        {
-            case NoeSseViewer viewer:
-                return (viewer.WorkspaceId, viewer.UserId);
-            case DeviceSession { RevokedAt: null } session:
-                return WorkspaceId.TryParse(context.User.FindFirstValue(web.WorkspaceClaimType) ?? o.DemoWorkspaceId, out var sw)
-                    ? (sw, session.UserId)
-                    : null;
-        }
-
+        context.Items.TryGetValue(o.ViewerItemKey, out object? item);
         ClaimsPrincipal user = context.User;
-        if (user.Identity?.IsAuthenticated == true)
+        Principal? principal = context.GetNoePrincipal();
+        DeviceSession? session = context.GetNoeSession() ?? item as DeviceSession;
+        NoeSseViewer? viewer = item as NoeSseViewer;
+        if (session?.RevokedAt is not null || principal is { Kind: not PrincipalKind.User })
+            return null;
+
+        if (user.Identity?.IsAuthenticated == true || principal is not null || session is not null || viewer is not null)
         {
-            string? userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
-            string? workspaceId = user.FindFirstValue(web.WorkspaceClaimType) ?? o.DemoWorkspaceId;
-            return UserId.TryParse(userId, out var uid) && WorkspaceId.TryParse(workspaceId, out var wid) ? (wid, uid) : null;
+            string? claim = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
+            string? workspace = user.FindFirstValue(web.WorkspaceClaimType) ?? user.FindFirstValue("noe:workspace_id");
+            UserId? trustedUser = principal?.UserId ?? session?.UserId ?? viewer?.UserId;
+            if (!UserId.TryParse(claim ?? trustedUser?.Value, out var uid)
+                || !WorkspaceId.TryParse(workspace ?? viewer?.WorkspaceId.Value, out var wid)
+                || (trustedUser is { } known && uid != known)
+                || (session is not null && uid != session.UserId)
+                || (viewer is not null && (uid != viewer.UserId || wid != viewer.WorkspaceId)))
+                return null;
+            return (wid, uid);
         }
 
-        if (web.AllowAnonymousLocalViewer
-            && UserId.TryParse(o.DemoUserId, out var demoUser)
+        if (IsDemo(context) && UserId.TryParse(o.DemoUserId, out var demoUser)
             && WorkspaceId.TryParse(o.DemoWorkspaceId, out var demoWorkspace))
-        {
             return (demoWorkspace, demoUser);
-        }
 
         return null;
+    }
+
+    internal bool IsDemo(HttpContext context) =>
+        (webOptions.Value.AllowAnonymousLocalViewer || context.IsNoeAnonymousDemo())
+        && context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote)
+        && context.User.Identity?.IsAuthenticated != true && context.GetNoePrincipal() is null
+        && context.GetNoeSession() is null && !context.Items.ContainsKey(streamingOptions.Value.ViewerItemKey);
+
+    internal sealed record Access(WorkspaceId WorkspaceId, UserId UserId, Principal Actor, bool Demo);
+
+    internal async ValueTask<Access?> ResolveAccessAsync(HttpContext context, CancellationToken ct)
+    {
+        if (ResolveIdentity(context) is not { } identity)
+            return null;
+
+        var (workspace, user) = identity;
+        IServiceProvider services = context.RequestServices;
+        bool demo = IsDemo(context);
+        context.Items.TryGetValue(streamingOptions.Value.ViewerItemKey, out object? item);
+        DeviceSession? session = context.GetNoeSession() ?? item as DeviceSession;
+        Principal actor = context.GetNoePrincipal() ?? (session is not null
+            ? IdentitySessionService.ToPrincipal(session)
+            : new Principal(PrincipalKind.User, user));
+        if (actor.SessionId is null && context.User.Identity?.IsAuthenticated == true
+            && SessionId.TryParse(context.User.FindFirstValue("noe:session_id"), out var sid))
+            actor = actor with { SessionId = sid };
+        WorkspaceRole? role = actor.WorkspaceRole;
+        if (!demo && services.GetService<INoeProjectionReader>() is SeededNoeProjectionReader
+            && workspace.Value != streamingOptions.Value.DemoWorkspaceId)
+            return null;
+        if (demo)
+        {
+            role = (services.GetService<INoeProjectionReader>() as SeededNoeProjectionReader)?
+                .GetWorkspaceDetail().Members.FirstOrDefault(m => m.UserId == user)?.Role ?? WorkspaceRole.Viewer;
+        }
+        else if (services.GetService<IIdentitySessionService>() is { } sessions)
+        {
+            var members = await sessions.ListMembersAsync(actor, workspace, ct).ConfigureAwait(false);
+            if (!members.IsSuccess)
+                return null;
+            role = members.Value.FirstOrDefault(m => m.UserId == user && m.WorkspaceId == workspace && m.RemovedAt is null)?.Role;
+        }
+        else if (role is null && context.User.Identity?.IsAuthenticated == true)
+        {
+            role = context.User.FindFirstValue(ClaimTypes.Role)?.ToLowerInvariant() switch
+            {
+                "owner" => WorkspaceRole.Owner,
+                "collaborator" => WorkspaceRole.Collaborator,
+                "viewer" => WorkspaceRole.Viewer,
+                _ => null,
+            };
+        }
+        else if (role is null && item is NoeSseViewer)
+        {
+            role = WorkspaceRole.Viewer;
+        }
+
+        return role is { } active && Enum.IsDefined(active)
+            ? new Access(workspace, user, actor with { WorkspaceRole = active }, demo)
+            : null;
     }
 
     public static TopicSet BaseTopics(WorkspaceId workspaceId, UserId userId) =>

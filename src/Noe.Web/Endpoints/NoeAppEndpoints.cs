@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -11,7 +12,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
@@ -22,10 +22,17 @@ using Noe.Abstractions.Policy;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
+using Noe.Data.Journals;
+using Noe.Identity.Multiplayer;
+using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
+using Noe.Secrets.Crypto;
+using Noe.Secrets.Service;
+using Noe.Web.Middleware;
 using Noe.Web.Pages.Host;
 using Noe.Web.Pages.Onboarding;
+using Noe.Web.Pages.Pane;
 using Noe.Web.Projections;
 using Noe.Web.Sse;
 using Noe.Web.Streaming;
@@ -106,6 +113,9 @@ public static class NoeAppEndpoints
             endpoints.MapGet(pattern, static context => RenderMainFragmentAsync(context)).WithDisplayName("Noe fragment " + pattern);
 
         endpoints.MapGet("/frag/p/{slug}/pane/{tab}", static context => RenderPaneFragmentAsync(context)).WithDisplayName("Noe fragment pane");
+        endpoints.MapGet("/frag/threads/{threadId}/history", static context => RenderHistoryAsync(context));
+        endpoints.MapGet("/frag/threads/{threadId}/subagents", static context => RenderPaneFragmentAsync(context));
+        endpoints.MapGet("/frag/diff/{powId}", static context => RenderPaneFragmentAsync(context));
         endpoints.MapGet("/frag/needs-you", static context => RenderNeedsYouFragmentAsync(context)).WithDisplayName("Noe fragment needs-you");
         endpoints.MapGet("/frag/palette", static context => RenderPaletteFragmentAsync(context)).WithDisplayName("Noe fragment palette");
 
@@ -132,15 +142,11 @@ public static class NoeAppEndpoints
         }
 
         IServiceProvider services = context.RequestServices;
-        if (services.GetRequiredService<NoeSseViewerResolver>().ResolveIdentity(context) is not { } identity)
-        {
-            await WritePlainAsync(context, StatusCodes.Status401Unauthorized, "Sign in required").ConfigureAwait(false);
+        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
             return;
-        }
 
-        string theme = ApplyThemeSelection(context);
+        ApplyThemeSelection(context);
         NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
-        ViewerContext viewer = composer.CreateViewer(identity.WorkspaceId, identity.UserId, theme);
         string cid = NoeConnectionIds.New();
         NoeAppPageModel page = await composer.ComposePageAsync(route, viewer, cid, context.RequestAborted).ConfigureAwait(false);
 
@@ -168,12 +174,46 @@ public static class NoeAppEndpoints
 
         ShareSnapshotProjection? snapshot = null;
         int status = StatusCodes.Status404NotFound;
-        if (ResolveShareId(context.Request.RouteValues["token"] as string) is { } snapshotId
-            && await reader.GetShareSnapshotAsync(snapshotId, ct).ConfigureAwait(false) is { } found)
+        string token = context.Request.RouteValues["token"] as string ?? string.Empty;
+        var service = services.GetService<IShareSnapshotService>();
+        var surface = services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.ResolveSurface?.Invoke(context);
+        bool publicListener = surface is { } known ? known == NoeRequestSurface.Public
+            : context.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote);
+        bool demo = !publicListener && services.GetRequiredService<NoeSseViewerResolver>().IsDemo(context);
+        if (demo && (token == "demo" || service is null) && ResolveShareId(token) is { } snapshotId)
         {
-            bool live = !found.Revoked && (found.ExpiresAt is not { } expires || expires > now);
+            snapshot = await reader.GetShareSnapshotAsync(snapshotId, ct).ConfigureAwait(false);
+        }
+        else if (service is not null)
+        {
+            var resolved = await service.ResolveAsync(token, publicListener, ct).ConfigureAwait(false);
+            if (resolved.IsSuccess && resolved.Value is { RevokedAt: null } record
+                && (record.ExpiresAt is null || record.ExpiresAt > now) && (!publicListener || record.PublicRoute))
+            {
+                var contentStore = services.GetService<IShareSnapshotContentStore>();
+                FrozenShareSnapshotContent? content = service is ShareSnapshotService shares
+                    ? await shares.GetFrozenContentAsync(record, ct).ConfigureAwait(false)
+                    : contentStore is null ? null : await contentStore.GetAsync(record.FrozenHtmlRef, ct).ConfigureAwait(false);
+                if (content is not null && content.SnapshotId == record.SnapshotId && content.WorkspaceId == record.WorkspaceId
+                    && content.ContentDigest == record.ContentDigest)
+                {
+                    context.Response.ContentType = "text/html; charset=utf-8";
+                    await context.Response.WriteAsync(content.FrozenHtml, ct).ConfigureAwait(false);
+                    return;
+                }
+                if (contentStore is null && service is not ShareSnapshotService && reader is not SeededNoeProjectionReader
+                    && await reader.GetShareSnapshotAsync(record.SnapshotId, ct).ConfigureAwait(false) is { } projection
+                    && projection.WorkspaceId == record.WorkspaceId)
+                    snapshot = projection;
+            }
+        }
+
+        if (snapshot is not null)
+        {
+            bool live = !snapshot.Revoked && (snapshot.ExpiresAt is null || snapshot.ExpiresAt > now);
             status = live ? StatusCodes.Status200OK : StatusCodes.Status410Gone;
-            snapshot = live ? found : null;
+            if (!live)
+                snapshot = null;
         }
 
         string? projectSlug = null;
@@ -269,6 +309,48 @@ public static class NoeAppEndpoints
             .ConfigureAwait(false);
     }
 
+    private static async Task RenderHistoryAsync(HttpContext context)
+    {
+        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
+            return;
+        HttpRequest request = context.Request;
+        INoeProjectionReader reader = context.RequestServices.GetRequiredService<INoeProjectionReader>();
+        if (!ThreadId.TryParse(request.RouteValues["threadId"] as string, out var id)
+            || await FindThreadProjectAsync(reader, viewer.WorkspaceId, id, context.RequestAborted).ConfigureAwait(false) is not { } project)
+        {
+            context.Response.StatusCode = 404;
+            return;
+        }
+        long? before = null;
+        int limit = 50;
+        if (request.Query.TryGetValue("before", out var cursor))
+        {
+            if (!long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out long seq) || seq <= 0)
+            {
+                context.Response.StatusCode = 400;
+                return;
+            }
+            before = seq;
+        }
+        if (request.Query.TryGetValue("limit", out var count)
+            && !int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out limit))
+        {
+            context.Response.StatusCode = 400;
+            return;
+        }
+        limit = Math.Clamp(limit, 1, 100);
+        var chat = await reader.GetChatPageAsync(project.ProjectId, id, before, limit, context.RequestAborted).ConfigureAwait(false);
+        if (chat is null)
+        {
+            context.Response.StatusCode = 404;
+            return;
+        }
+        await DatastarFragmentResult.Create()
+            .PatchElements(string.Empty, @"#messages button[data-on\:click*='/history?before=']", PatchMode.Remove)
+            .PatchComponent<FragmentHost>(HostParameters(NoeAppViewComposer.History(chat, limit)), "#messages", PatchMode.Prepend)
+            .ExecuteAsync(context).ConfigureAwait(false);
+    }
+
     private static async Task RenderPaneFragmentAsync(HttpContext context)
     {
         if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
@@ -278,10 +360,37 @@ public static class NoeAppEndpoints
         string slug = request.RouteValues["slug"] as string ?? string.Empty;
         string? tab = request.RouteValues["tab"] as string;
         NoeAppViewComposer composer = context.RequestServices.GetRequiredService<NoeAppViewComposer>();
+        string? selected = request.Query["threadId"];
+        if (request.RouteValues["threadId"] is string threadId)
+        {
+            if (!ThreadId.TryParse(threadId, out var id)
+                || await FindThreadProjectAsync(composer.Reader, viewer.WorkspaceId, id, context.RequestAborted).ConfigureAwait(false) is not { } project)
+            {
+                context.Response.StatusCode = 404;
+                return;
+            }
+            (slug, tab, selected) = (project.Slug, SidePaneTabs.Subagents, threadId);
+        }
+        else if (request.RouteValues["powId"] is string raw)
+        {
+            if (PowId.TryParse(raw, out var pow))
+            {
+                var sidebar = await composer.Reader.GetSidebarAsync(viewer.WorkspaceId, context.RequestAborted).ConfigureAwait(false);
+                foreach (var project in sidebar.Projects)
+                {
+                    var chat = await composer.Reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, null, 1, context.RequestAborted).ConfigureAwait(false);
+                    if (chat?.LatestPow?.PowId == pow || chat?.SidePane?.Pow?.PowId == pow)
+                    {
+                        (slug, tab, selected) = (project.Slug, SidePaneTabs.Diffs, project.BotThreadId.Value);
+                        break;
+                    }
+                }
+            }
+        }
         RenderFragment? pane = await composer.ComposePaneAsync(
                 slug,
                 tab,
-                request.Query["threadId"],
+                selected,
                 viewer,
                 autoOpen: string.Equals(request.Query["open"], "1", StringComparison.Ordinal),
                 context.RequestAborted)
@@ -334,14 +443,23 @@ public static class NoeAppEndpoints
     private static async ValueTask<ViewerContext?> ResolveViewerAsync(HttpContext context)
     {
         IServiceProvider services = context.RequestServices;
-        if (services.GetRequiredService<NoeSseViewerResolver>().ResolveIdentity(context) is { } identity)
-        {
-            return services.GetRequiredService<NoeAppViewComposer>()
-                .CreateViewer(identity.WorkspaceId, identity.UserId, NoeThemeSelection.Resolve(context.Request));
-        }
+        if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } access)
+            return null;
 
-        await WritePlainAsync(context, StatusCodes.Status401Unauthorized, "Sign in required").ConfigureAwait(false);
-        return null;
+        return services.GetRequiredService<NoeAppViewComposer>().CreateViewer(access, NoeThemeSelection.Resolve(context.Request));
+    }
+
+    private static async ValueTask<NoeSseViewerResolver.Access?> ResolveAccessAsync(HttpContext context)
+    {
+        var resolver = context.RequestServices.GetRequiredService<NoeSseViewerResolver>();
+        var access = await resolver.ResolveAccessAsync(context, context.RequestAborted).ConfigureAwait(false);
+        if (access is null)
+        {
+            bool forbidden = resolver.ResolveIdentity(context) is not null;
+            await WriteJsonAsync(context, forbidden ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized,
+                Json(w => w.WriteString("error", forbidden ? "forbidden" : "unauthenticated"))).ConfigureAwait(false);
+        }
+        return access;
     }
 
     private static ParameterView MainParameters(NoeMainModel main, long rev) =>
@@ -378,10 +496,12 @@ public static class NoeAppEndpoints
         public static CommandReply Unavailable => Error(StatusCodes.Status503ServiceUnavailable, "unavailable");
     }
 
-    private sealed class CommandContext(HttpContext http, ViewerContext viewer, CommandInput input, string? clientCommandId)
+    private sealed class CommandContext(HttpContext http, ViewerContext viewer, NoeSseViewerResolver.Access access, CommandInput input, string? clientCommandId)
     {
         public HttpContext Http => http;
         public ViewerContext Viewer => viewer;
+        public Principal Actor => access.Actor;
+        public bool IsDemo => access.Demo;
         public CommandInput Input => input;
         public string? ClientCommandId => clientCommandId;
         public WorkspaceId WorkspaceId => viewer.WorkspaceId;
@@ -389,7 +509,6 @@ public static class NoeAppEndpoints
         public CancellationToken Ct => http.RequestAborted;
         public IServiceProvider Services => http.RequestServices;
         public INoeProjectionReader Reader => Services.GetRequiredService<INoeProjectionReader>();
-        public SeededNoeProjectionReader? Seeded => Reader as SeededNoeProjectionReader;
         public ISeededDemoMutator? Mutator => Services.GetService<ISeededDemoMutator>();
         public NoeStreamPublisher Publisher => Services.GetRequiredService<NoeStreamPublisher>();
         public NoeDemoState Demo => Services.GetRequiredService<NoeDemoState>();
@@ -407,53 +526,99 @@ public static class NoeAppEndpoints
             Publisher.PublishJsonAsync(kind, json, WorkspaceId, projectId, threadId, ct: Ct);
     }
 
+    internal static ValueTask<object?> GuardBrowserMutationAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    {
+        HttpContext context = invocation.HttpContext;
+        HttpRequest request = context.Request;
+        var options = GuardOptions(context.RequestServices);
+        string origin = request.Headers.Origin.ToString();
+        string site = request.Headers["Sec-Fetch-Site"].ToString();
+        bool cookie = request.Cookies.ContainsKey(options.SessionCookieName)
+            || request.Cookies.ContainsKey(NoeHostGuards.SessionCookieNameFor(true, options));
+        // Header-authenticated API clients have no ambient browser credentials.
+        if (context.GetNoeSession() is null && !context.IsNoeAnonymousDemo()
+            && (cookie || origin.Length != 0 || site.Length != 0))
+        {
+            bool sameOrigin = origin.Length == 0
+                || string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase);
+            if (!sameOrigin || site is not ("" or "same-origin") || !NoeCommandRequest.HasAntiForgeryHeader(request))
+                return ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status403Forbidden));
+        }
+        return next(invocation);
+    }
+
     private static void MapCommands(IEndpointRouteBuilder endpoints)
     {
-        Command(endpoints, "/cmd/threads/{threadId}/messages", PostMessageAsync);
-        Command(endpoints, "/cmd/threads/{threadId}/typing", TypingAsync);
-        Command(endpoints, "/cmd/threads/{threadId}/takeover", static c => TakeoverAsync(c, takeOver: true));
-        Command(endpoints, "/cmd/threads/{threadId}/handback", static c => TakeoverAsync(c, takeOver: false));
-        Command(endpoints, "/cmd/threads/{threadId}/compact", CompactAsync);
+        Command(endpoints, "/cmd/threads/{threadId}/messages", PostMessageAsync, WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/threads/{threadId}/typing", TypingAsync, WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/threads/{threadId}/takeover", static c => TakeoverAsync(c, takeOver: true), WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/threads/{threadId}/handback", static c => TakeoverAsync(c, takeOver: false), WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/threads/{threadId}/compact", CompactAsync, WorkspaceRole.Collaborator);
 
         foreach (string action in (string[])["claim", "release", "answer", "approve", "dismiss"])
-            Command(endpoints, "/cmd/needs-you/{requestId}/" + action, c => NeedsYouAsync(c, action));
+            Command(endpoints, "/cmd/needs-you/{requestId}/" + action, c => NeedsYouAsync(c, action), WorkspaceRole.Collaborator);
 
-        Command(endpoints, "/cmd/findings/{findingId}/triage", TriageFindingAsync);
+        Command(endpoints, "/cmd/findings/{findingId}/triage", TriageFindingAsync, WorkspaceRole.Collaborator);
 
         foreach (string action in (string[])["wake", "sleep", "evacuate", "delete"])
-            Command(endpoints, "/cmd/sandboxes/{sandboxId}/" + action, c => SandboxAsync(c, action));
+            Command(endpoints, "/cmd/sandboxes/{sandboxId}/" + action, c => SandboxAsync(c, action),
+                action is "sleep" or "wake" ? WorkspaceRole.Collaborator : WorkspaceRole.Owner);
 
         Command(endpoints, "/cmd/backup/create", static c => AcknowledgeAsync(c, "backup.create"));
         Command(endpoints, "/cmd/backup/drill", static c => AcknowledgeAsync(c, "backup.drill"));
         Command(endpoints, "/cmd/ledger/reconcile", static c => ReconcileAsync(c, requireTile: false));
-        Command(endpoints, "/cmd/ledger/resolve", static c => ReconcileAsync(c, requireTile: true));
+        Command(endpoints, "/cmd/ledger/resolve", static c => ReconcileAsync(c, requireTile: true), stepUp: true);
         Command(endpoints, "/cmd/recoverability/reconcile", static c => ReconcileAsync(c, requireTile: false));
-        Command(endpoints, "/cmd/recoverability/resolve", static c => ReconcileAsync(c, requireTile: true));
-        Command(endpoints, "/cmd/events/dry-run", static c => AcknowledgeAsync(c, "events.dry_run", "deliveryId", "handlerId"));
+        Command(endpoints, "/cmd/recoverability/resolve", static c => ReconcileAsync(c, requireTile: true), stepUp: true);
+        Command(endpoints, "/cmd/events/dry-run", static c => AcknowledgeAsync(c, "events.dry_run", "deliveryId", "handlerId"), WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/events/replay", static c => AcknowledgeAsync(c, "events.replay", "deliveryId", "handlerId"));
-        Command(endpoints, "/cmd/events/emit", static c => AcknowledgeAsync(c, "events.emit", "kind"));
+        Command(endpoints, "/cmd/events/emit", static c => AcknowledgeAsync(c, "events.emit", "kind"), WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/webhooks/reconcile", static c => AcknowledgeAsync(c, "webhooks.reconcile"));
         Command(endpoints, "/cmd/drive/{slug}/save", DriveSaveAsync);
-        Command(endpoints, "/cmd/share/create", ShareCreateAsync);
+        Command(endpoints, "/cmd/share/create", ShareCreateAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/share/revoke", ShareRevokeAsync);
-        Command(endpoints, "/cmd/secrets/set", static c => SecretSetAsync(c, rotate: false));
-        Command(endpoints, "/cmd/secrets/rotate", static c => SecretSetAsync(c, rotate: true));
-        Command(endpoints, "/cmd/secrets/request-fulfill", SecretRequestFulfillAsync);
+        Command(endpoints, "/cmd/secrets/set", SecretSetAsync);
+        Command(endpoints, "/cmd/secrets/rotate", SecretRotateAsync, stepUp: true);
+        Command(endpoints, "/cmd/secrets/{secretId}/delete", SecretDeleteAsync);
+        Command(endpoints, "/cmd/secrets/delete", SecretDeleteAsync);
+        Command(endpoints, "/cmd/secrets/request-fulfill", SecretRequestFulfillAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/workspace/invite", static c => AcknowledgeAsync(c, "workspace.invite", "role"));
         Command(endpoints, "/cmd/policy/freeze", static c => AcknowledgeAsync(c, "policy.freeze", "scope"));
-        Command(endpoints, "/cmd/policy/unfreeze", static c => AcknowledgeAsync(c, "policy.unfreeze", "scope"));
+        Command(endpoints, "/cmd/policy/unfreeze", static c => AcknowledgeAsync(c, "policy.unfreeze", "scope"), stepUp: true);
         Command(endpoints, "/cmd/checkpoints/{checkpointId}/rollback", CheckpointRollbackAsync);
-        Command(endpoints, "/cmd/settings/theme", ThemeAsync);
+        Command(endpoints, "/cmd/settings/theme", ThemeAsync, WorkspaceRole.Viewer);
         Command(endpoints, "/cmd/onboarding/{**step}", OnboardingAsync);
 
-        // Commands rendered by views whose backends land in later packets: authenticated, CSRF-checked, accepted.
-        Command(endpoints, "/cmd/{**path}", static _ => ValueTask.FromResult(CommandReply.Accepted(refresh: false)));
+        Command(endpoints, "/cmd/{**path}", FallbackAsync, WorkspaceRole.Viewer);
     }
 
-    private static void Command(IEndpointRouteBuilder endpoints, string pattern, CommandHandler handler) =>
-        endpoints.MapPost(pattern, context => RunCommandAsync(context, handler)).WithDisplayName("Noe command " + pattern);
+    // These commands already have UI controls, but no handler on this host.
+    private static bool IsUnconfiguredCommand(string? path) =>
+        (path ?? string.Empty).TrimEnd('/').ToLowerInvariant().Split('/') switch
+        {
+            ["workspace", "members", _, "role" or "remove"] or ["workspace", "invites", _, "revoke"]
+                or ["workspace", "settings", "drive-approval"] or ["policy", "auto-merge", "toggle"]
+                or ["share", _, "public-route"] or ["sandboxes", "create"] => true,
+            ["mesh", "peers", "enroll"] or ["mesh", "peers", _, "revoke"] or ["mesh", "enroll" or "revoke"]
+                or ["skills", "add" or "sync"] or ["skills", _, "approve" or "remove"]
+                or ["mcp", "add" or "import"] or ["mcp", _, "auth" or "remove" or "sync"] => true,
+            ["drive", _, "proposals", _, "approve" or "reject"] or ["library", _, _, "pin" or "share"]
+                or ["threads", _, "swarm", "pause" or "cancel"] or ["sessions", _, "revoke"]
+                or ["prs", _, "merge" or "update-branch" or "revert"] or ["events", "handlers", _, "approve" or "enable" or "disable"]
+                or ["pty", "tickets" or "new" or "attach"] or ["push", "subscribe"] => true,
+            _ => false,
+        };
 
-    private static async Task RunCommandAsync(HttpContext context, CommandHandler handler)
+    private static ValueTask<CommandReply> FallbackAsync(CommandContext c) =>
+        ValueTask.FromResult(c.IsDemo ? CommandReply.Accepted(refresh: false)
+            : IsUnconfiguredCommand(c.Route("path")) ? CommandReply.Unavailable : CommandReply.NotFound);
+
+    private static void Command(IEndpointRouteBuilder endpoints, string pattern, CommandHandler handler,
+        WorkspaceRole minimum = WorkspaceRole.Owner, bool stepUp = false) =>
+        endpoints.MapPost(pattern, context => RunCommandAsync(context, handler, minimum, stepUp))
+            .WithDisplayName("Noe command " + pattern);
+
+    private static async Task RunCommandAsync(HttpContext context, CommandHandler handler, WorkspaceRole minimum, bool stepUp)
     {
         HttpRequest request = context.Request;
         CancellationToken ct = context.RequestAborted;
@@ -464,9 +629,23 @@ public static class NoeAppEndpoints
         }
 
         IServiceProvider services = context.RequestServices;
-        if (services.GetRequiredService<NoeSseViewerResolver>().ResolveIdentity(context) is not { } identity)
+        if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } access)
+            return;
+
+        NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
+        ViewerContext viewer = composer.CreateViewer(access, NoeThemeSelection.Resolve(request));
+        if (handler == FallbackAsync && (access.Demo || IsUnconfiguredCommand(request.RouteValues["path"] as string)))
+            minimum = WorkspaceRole.Owner;
+        bool allowed = minimum switch
         {
-            await WriteJsonAsync(context, StatusCodes.Status401Unauthorized, Json(static w => w.WriteString("error", "unauthenticated"))).ConfigureAwait(false);
+            WorkspaceRole.Viewer => true,
+            WorkspaceRole.Collaborator => viewer.Role is WorkspaceRole.Owner or WorkspaceRole.Collaborator,
+            _ => viewer.Role == WorkspaceRole.Owner,
+        };
+        if (!allowed || (stepUp && !access.Demo && !viewer.StepUpActive))
+        {
+            await WriteJsonAsync(context, StatusCodes.Status403Forbidden,
+                Json(w => w.WriteString("error", allowed ? "step_up_required" : "forbidden"))).ConfigureAwait(false);
             return;
         }
 
@@ -493,20 +672,43 @@ public static class NoeAppEndpoints
                 return;
             }
 
-            // Retries replay the first outcome (per user and route) instead of applying the mutation twice.
-            NoeDemoState demo = services.GetRequiredService<NoeDemoState>();
-            string? idempotencyKey = commandId is null ? null : string.Concat(identity.UserId.Value, "\n", request.Path.Value, "\n", commandId);
-            if (idempotencyKey is not null && demo.TryGetCommand(idempotencyKey, out NoeDemoState.CommandOutcome prior))
+            var command = new CommandContext(context, viewer, access, input, commandId);
+            if ((input.Get("workspaceId") is { } workspace && workspace != viewer.WorkspaceId.Value)
+                || (command.Query("workspaceId") is { } target && target != viewer.WorkspaceId.Value)
+                || (handler == ShareCreateAsync && IsPublicShare(command) && viewer.Role != WorkspaceRole.Owner))
             {
-                await WriteJsonAsync(context, prior.StatusCode, prior.BodyJson).ConfigureAwait(false);
+                await WriteJsonAsync(context, 403, Json(static w => w.WriteString("error", "forbidden"))).ConfigureAwait(false);
                 return;
             }
 
-            NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
-            ViewerContext viewer = composer.CreateViewer(identity.WorkspaceId, identity.UserId, NoeThemeSelection.Resolve(request));
-            var command = new CommandContext(context, viewer, input, commandId);
+            string? key = null;
+            TaskCompletionSource<NoeDemoState.CommandOutcome>? entry = null;
+            if (commandId is not null)
+            {
+                // Enqueue and send are distinct operations even when a client promotes using the original id.
+                string path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
+                if (handler == PostMessageAsync && IsQueued(input))
+                    path += "/queue";
+                if (handler == ShareCreateAsync && IsPublicShare(command))
+                    path += "/public";
+                if (access.Demo)
+                    path = "/demo" + path;
+                string tuple = string.Join('\n', viewer.WorkspaceId.Value, viewer.UserId.Value, request.Method, path, commandId);
+                key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(tuple)));
+                if (!command.Demo.Reserve(key, out entry))
+                {
+                    if (entry is null)
+                    {
+                        await WriteJsonAsync(context, 503, null).ConfigureAwait(false);
+                        return;
+                    }
+                    var prior = await entry.Task.WaitAsync(ct).ConfigureAwait(false);
+                    await WriteJsonAsync(context, prior.StatusCode, prior.BodyJson).ConfigureAwait(false);
+                    return;
+                }
+            }
 
-            CommandReply reply;
+            CommandReply reply = CommandReply.Unavailable;
             try
             {
                 reply = await handler(command).ConfigureAwait(false);
@@ -515,11 +717,13 @@ public static class NoeAppEndpoints
             {
                 reply = CommandReply.NotFound;
             }
+            finally
+            {
+                if (entry is not null)
+                    command.Demo.Complete(key!, entry, new(reply.StatusCode, reply.BodyJson));
+            }
 
             bool success = reply.StatusCode is >= 200 and < 300;
-            if (success && idempotencyKey is not null && reply.StatusCode != StatusCodes.Status204NoContent)
-                demo.RememberCommand(idempotencyKey, new NoeDemoState.CommandOutcome(reply.StatusCode, reply.BodyJson));
-
             if (success && IsDatastarRequest(request) && (reply.Refresh || reply.Navigate is not null || reply.SignalsJson is not null || reply.Script is not null))
             {
                 await WriteCommandPatchesAsync(command, composer, reply).ConfigureAwait(false);
@@ -591,21 +795,58 @@ public static class NoeAppEndpoints
         if (!ThreadId.TryParse(c.Route("threadId"), out ThreadId thread))
             return CommandReply.NotFound;
 
+        string mode = c.Input.Get("mode")?.Trim().ToLowerInvariant() ?? "send";
+        if (mode is not ("queue" or "queued" or "send" or "steer" or "aside"))
+            return CommandReply.Error(400, "bad_mode");
         string text = c.Input.Get("text")?.Trim() ?? string.Empty;
-        int attachments = c.Input.ArrayLength("attachments");
-        if (text.Length == 0 && attachments == 0)
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "empty_message");
         if (text.Length > MaxMessageChars)
-            return CommandReply.Error(StatusCodes.Status413PayloadTooLarge, "message_too_long");
+            return CommandReply.Error(413, "message_too_long");
         if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
         if (await FindThreadProjectAsync(c, thread).ConfigureAwait(false) is not { } project)
             return CommandReply.NotFound;
 
-        if (text.Length == 0)
-            text = attachments == 1 ? "Attached 1 file." : $"Attached {attachments.ToString(CultureInfo.InvariantCulture)} files.";
+        if (await ResolveAttachmentsAsync(c, thread).ConfigureAwait(false) is not { } attachments)
+            return CommandReply.Error(400, "invalid_attachment");
+        bool aside = mode == "aside" || c.Input.GetBool("aside") == true;
+        string? messageId = c.ClientCommandId ?? c.Input.Get("messageId");
+        if (IsQueued(c.Input))
+        {
+            if (text.Length == 0 && attachments.Count == 0)
+                return CommandReply.Error(400, "empty_message");
+            messageId ??= NoeConnectionIds.New();
+            if (messageId.Length is 0 or > MaxClientCommandIdLength)
+                return CommandReply.Error(400, "bad_message_id");
+            if (!c.Demo.TryQueue(c.WorkspaceId, c.UserId, thread, messageId, new(text, aside, attachments)))
+                return CommandReply.Error(409, "queue_conflict");
+            return CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
+            {
+                w.WriteString("status", "queued");
+                w.WriteString("clientCommandId", messageId);
+            }));
+        }
 
-        bool aside = c.Input.GetBool("aside") ?? false;
+        string? promote = c.Input.Get("promoteFromCommandId") ?? c.Input.Get("queuedId") ?? c.Input.Get("messageId");
+        if ((promote ?? messageId) is { } from)
+        {
+            var draft = c.Demo.TakeQueued(c.WorkspaceId, c.UserId, thread, from);
+            if (draft is null && promote is not null)
+                return CommandReply.Error(409, "not_queued");
+            if (draft is not null)
+            {
+                if (text.Length == 0)
+                    text = draft.Text;
+                if (attachments.Count == 0)
+                    attachments = draft.Attachments;
+                aside |= draft.Aside;
+            }
+        }
+        if (text.Length == 0 && attachments.Count == 0)
+            return CommandReply.Error(400, "empty_message");
+
+        // The seeded message contract has only Markdown. Persist validated content addresses alongside the names.
+        foreach (var attachment in attachments)
+            text += $"\n\nAttachment: {WebUtility.HtmlEncode(attachment.Name)} (sha256:{attachment.Digest})";
         MessageBlockProjection block = mutator.AppendMessage(project.ProjectId, thread, "user", c.Viewer.DisplayName, text, aside);
         var payload = new MessageCreatedPayload(
             thread.Value,
@@ -631,6 +872,44 @@ public static class NoeAppEndpoints
             if (c.ClientCommandId is { } id)
                 w.WriteString("clientCommandId", id);
         }));
+    }
+
+    private static bool IsQueued(CommandInput input) => input.Get("mode")?.Trim().ToLowerInvariant() is "queued" or "queue";
+
+    private static async ValueTask<IReadOnlyList<NoeDemoState.Attachment>?> ResolveAttachmentsAsync(CommandContext c, ThreadId thread)
+    {
+        if (!c.Input.TryGetProperty("attachments", out var items))
+            return c.Input.Get("attachments") is null ? [] : null;
+        if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() > 16)
+            return null;
+
+        List<NoeDemoState.Attachment> attachments = [];
+        foreach (JsonElement item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                return null;
+            string? Field(string key) => item.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String
+                ? field.GetString() : null;
+            string? id = Field("attachmentId") ?? Field("id");
+            string? digest = Field("sha256") ?? Field("digest");
+            if (id is null && Sha256Digest.TryParse(digest, out var parsed))
+                id = "att-" + parsed.Value[..24];
+            if (id is null || Field("name") is not { } name
+                || c.Demo.FindUpload(c.WorkspaceId, c.UserId, thread, id, name) is not { } upload
+                || (digest is not null && digest != upload.Digest)
+                || (Field("id") is { } alias && alias != id))
+                return null;
+
+            if (c.Services.GetService<AttachmentCasStore>() is { } store)
+            {
+                if (!(await store.VerifyIntegrityAsync(new Sha256Digest(upload.Digest), c.Ct).ConfigureAwait(false)).IsValid)
+                    return null;
+            }
+            else if (!c.IsDemo || !c.Demo.HasDemoContent(upload.Digest))
+                return null;
+            attachments.Add(upload);
+        }
+        return attachments;
     }
 
     private static async ValueTask<CommandReply> TypingAsync(CommandContext c)
@@ -683,6 +962,14 @@ public static class NoeAppEndpoints
         if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
 
+        var sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
+        if (sidebar.NeedsYou.FirstOrDefault(item => item.RequestId == requestId) is not { } current)
+            return CommandReply.NotFound;
+        if (c.Demo.IsDismissed(requestId))
+            return CommandReply.Error(409, "dismissed");
+        if (current.Kind is (NeedsYouKind.Secret or NeedsYouKind.OAuth) && action is ("answer" or "approve"))
+            return CommandReply.Error(400, "vault_required");
+
         NeedsYouSummary? updated;
         string? error;
         bool applied;
@@ -706,7 +993,13 @@ public static class NoeAppEndpoints
                 applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Approved.", out updated, out error);
                 break;
             default: // dismiss
-                applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Dismissed.", out updated, out error);
+                // Switch to the seeded Dismiss operation when it lands in FX-U05-STR.
+                applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "[dismissed]", out updated, out error);
+                if (applied && updated is not null)
+                {
+                    c.Demo.MarkDismissed(requestId);
+                    updated = updated with { State = NeedsYouState.Dismissed };
+                }
                 break;
         }
 
@@ -776,6 +1069,23 @@ public static class NoeAppEndpoints
         if (!SandboxId.TryParse(c.Route("sandboxId"), out SandboxId sandboxId))
             return CommandReply.NotFound;
 
+        if (!c.IsDemo && action is ("delete" or "evacuate"))
+            return CommandReply.Unavailable;
+
+        SemaphoreSlim gate = c.Demo.SandboxGate(sandboxId);
+        await gate.WaitAsync(c.Ct).ConfigureAwait(false);
+        try
+        {
+            return await ChangeSandboxAsync(c, sandboxId, action).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private static async ValueTask<CommandReply> ChangeSandboxAsync(CommandContext c, SandboxId sandboxId, string action)
+    {
         SandboxesPageProjection page = await c.Reader.GetSandboxesPageAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
         if (page.Sandboxes.FirstOrDefault(s => s.SandboxId == sandboxId) is not { } sandbox)
             return CommandReply.NotFound;
@@ -792,22 +1102,20 @@ public static class NoeAppEndpoints
         {
             if (c.Mutator is not { } mutator)
                 return CommandReply.Unavailable;
-            if (mutator.TryToggleSandboxSleep(sandboxId, out SandboxSummaryProjection? updated) && updated is not null)
-                state = updated.State;
+            if (!mutator.TryToggleSandboxSleep(sandboxId, out SandboxSummaryProjection? updated) || updated is null)
+                return CommandReply.NotFound;
+            state = updated.State;
         }
 
         string stateName = state.ToString().ToLowerInvariant();
-        await c.PublishAsync("sandbox." + action, Json(w =>
+        string json = Json(w =>
         {
             w.WriteString("sandboxId", sandboxId.Value);
             w.WriteString("state", stateName);
-        })).ConfigureAwait(false);
+        });
+        await c.PublishAsync("sandbox." + action, json).ConfigureAwait(false);
 
-        return CommandReply.Accepted(bodyJson: Json(w =>
-        {
-            w.WriteString("sandboxId", sandboxId.Value);
-            w.WriteString("state", stateName);
-        }));
+        return CommandReply.Accepted(bodyJson: json);
     }
 
     private static async ValueTask<CommandReply> ReconcileAsync(CommandContext c, bool requireTile)
@@ -818,27 +1126,13 @@ public static class NoeAppEndpoints
         if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
 
-        List<string> reconciled = [];
-        if (tile is not null)
-        {
-            if (!mutator.ReconcileTile(tile, out _))
-                return CommandReply.NotFound;
-            reconciled.Add(tile);
-        }
-        else
-        {
-            foreach (RecoverabilityTileProjection projection in await c.Reader.GetRecoverabilityTilesAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false))
-            {
-                if (mutator.ReconcileTile(projection.Key, out _))
-                    reconciled.Add(projection.Key);
-            }
-        }
-
+        tile ??= "uncertain-effects";
+        if (!mutator.ReconcileTile(tile, out _))
+            return CommandReply.NotFound;
         string json = Json(w =>
         {
             w.WriteStartArray("tiles");
-            foreach (string key in reconciled)
-                w.WriteStringValue(key);
+            w.WriteStringValue(tile);
             w.WriteEndArray();
         });
         await c.PublishAsync("recoverability.reconciled", json).ConfigureAwait(false);
@@ -847,6 +1141,8 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> DriveSaveAsync(CommandContext c)
     {
+        if (!c.IsDemo)
+            return CommandReply.Unavailable;
         if (await c.Projects.FindBySlugAsync(c.WorkspaceId, c.Route("slug"), c.Ct).ConfigureAwait(false) is not { } project)
             return CommandReply.NotFound;
 
@@ -860,103 +1156,250 @@ public static class NoeAppEndpoints
         return CommandReply.Accepted();
     }
 
+    private static bool IsPublicShare(CommandContext c) =>
+        c.Input.GetBool("publicRoute") == true || c.Query("publicRoute") is "true" or "1";
+
+    private static CommandReply ServiceFailure(NoeError error) => error.Code switch
+    {
+        NoeErrorCode.NotFound => CommandReply.NotFound,
+        NoeErrorCode.ValidationFailed => CommandReply.Error(400, "invalid_request"),
+        NoeErrorCode.PolicyDenied => CommandReply.Error(403, "forbidden"),
+        NoeErrorCode.Conflict or NoeErrorCode.IdempotencyConflict => CommandReply.Error(409, "conflict"),
+        NoeErrorCode.RateLimited => CommandReply.Error(429, "rate_limited"),
+        _ => CommandReply.Unavailable,
+    };
+
     private static async ValueTask<CommandReply> ShareCreateAsync(CommandContext c)
     {
-        if (c.Mutator is not { } mutator)
-            return CommandReply.Unavailable;
+        string? slug = c.Input.Get("projectSlug") ?? c.Input.Get("project") ?? c.Query("projectSlug")
+            ?? c.Query("project") ?? RouteFromReferer(c.Http.Request)?.ProjectSlug;
+        string? projectId = c.Input.Get("projectId") ?? c.Query("projectId");
+        if (!ThreadId.TryParse(c.Route("threadId") ?? c.Input.Get("threadId") ?? c.Query("threadId"), out var thread)
+            || await FindThreadProjectAsync(c, thread).ConfigureAwait(false) is not { } project
+            || (slug is not null && !string.Equals(slug, project.Slug, StringComparison.OrdinalIgnoreCase))
+            || (projectId is not null && projectId != project.ProjectId.Value))
+            return CommandReply.Error(400, "invalid_thread");
 
-        ProjectBotSummary? project = null;
-        ThreadId thread = default;
-        if (ThreadId.TryParse(c.Input.Get("threadId") ?? c.Query("threadId"), out ThreadId requested))
+        TimeSpan? ttl = int.TryParse(c.Input.Get("ttlHours"), NumberStyles.None, CultureInfo.InvariantCulture, out int hours) && hours is > 0 and <= 720
+            ? TimeSpan.FromHours(hours) : null;
+        ShareSnapshotId id;
+        string url;
+        DateTimeOffset? expiry;
+        if (c.Services.GetService<IShareSnapshotService>() is { } shares)
         {
-            project = await FindThreadProjectAsync(c, requested).ConfigureAwait(false);
-            thread = requested;
+            DateTimeOffset now = c.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+            var request = new ShareSnapshotRequest(c.WorkspaceId, ShareSnapshotKind.ThreadExcerpt, thread.Value, now + ttl, IsPublicShare(c));
+            var frozen = await shares.FreezeAsync(c.Actor, request, c.Ct).ConfigureAwait(false);
+            if (!frozen.IsSuccess)
+                return ServiceFailure(frozen.Error);
+            if (frozen.Value.WorkspaceId != c.WorkspaceId)
+                return CommandReply.NotFound;
+            id = frozen.Value.SnapshotId;
+            expiry = frozen.Value.ExpiresAt ?? now.AddDays(7);
+            var token = await shares.CreateTokenAsync(c.Actor, id, expiry.Value, c.Ct).ConfigureAwait(false);
+            if (!token.IsSuccess)
+                return ServiceFailure(token.Error);
+            url = "/s/" + Uri.EscapeDataString(token.Value);
+        }
+        else if (c.IsDemo && c.Mutator is { } mutator && !IsPublicShare(c))
+        {
+            string title = Truncate(c.Input.Get("title")?.Trim(), 200) is { Length: > 0 } t ? t : $"{project.Name} snapshot";
+            var share = mutator.CreateShareLink(project.ProjectId, thread, title, c.UserId, ttl);
+            (id, url, expiry) = (share.SnapshotId, share.PublicPath, share.ExpiresAt);
         }
         else
+            return CommandReply.Unavailable;
+
+        await c.PublishAsync("share.created", Json(w => w.WriteString("snapshotId", id.Value)), project.ProjectId).ConfigureAwait(false);
+        return new CommandReply(StatusCodes.Status201Created, Json(w =>
         {
-            string? slug = c.Input.Get("projectSlug") ?? c.Input.Get("project") ?? c.Query("project") ?? RouteFromReferer(c.Http.Request)?.ProjectSlug;
-            project = await c.Projects.FindBySlugAsync(c.WorkspaceId, slug, c.Ct).ConfigureAwait(false);
-            if (project is not null)
-                thread = project.BotThreadId;
-        }
-
-        if (project is null)
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "missing_thread");
-
-        string title = Truncate(c.Input.Get("title")?.Trim(), 200) is { Length: > 0 } t ? t : $"{project.Name} snapshot";
-        TimeSpan? ttl = int.TryParse(c.Input.Get("ttlHours"), NumberStyles.None, CultureInfo.InvariantCulture, out int hours) && hours is > 0 and <= 720
-            ? TimeSpan.FromHours(hours)
-            : null;
-
-        SeededShareLinkMetadata share = mutator.CreateShareLink(project.ProjectId, thread, title, c.UserId, ttl);
-        string json = Json(w =>
-        {
-            w.WriteString("snapshotId", share.SnapshotId.Value);
-            w.WriteString("url", share.PublicPath);
-            if (share.ExpiresAt is { } expires)
+            w.WriteString("snapshotId", id.Value);
+            w.WriteString("url", url);
+            if (expiry is { } expires)
                 w.WriteString("expiresAt", expires);
-        });
-        await c.PublishAsync("share.created", Json(w => w.WriteString("snapshotId", share.SnapshotId.Value)), project.ProjectId).ConfigureAwait(false);
-        return new CommandReply(StatusCodes.Status201Created, json, Refresh: true);
+        }), Refresh: true);
     }
 
     private static async ValueTask<CommandReply> ShareRevokeAsync(CommandContext c)
     {
         string? raw = c.Input.Get("snapshotId") ?? c.Input.Get("shareId") ?? c.Input.Get("id") ?? c.Query("snapshotId") ?? c.Query("id");
-        if (!ShareSnapshotId.TryParse(raw, out ShareSnapshotId snapshotId))
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "missing_snapshot");
-        if (c.Mutator is not { } mutator)
+        if (!ShareSnapshotId.TryParse(raw, out ShareSnapshotId id))
+            return CommandReply.Error(400, "missing_snapshot");
+        if (c.Services.GetService<IShareSnapshotService>() is { } shares)
+        {
+            WorkspaceId? workspace = c.Services.GetService<IShareSnapshotStore>() is { } store
+                ? (await store.GetSnapshotAsync(id, c.Ct).ConfigureAwait(false))?.Record.WorkspaceId
+                : (await c.Reader.GetShareSnapshotAsync(id, c.Ct).ConfigureAwait(false))?.WorkspaceId;
+            if (workspace != c.WorkspaceId)
+                return CommandReply.NotFound;
+            var result = await shares.RevokeAsync(c.Actor, id, c.Ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return ServiceFailure(result.Error);
+        }
+        else if (c.IsDemo && c.Mutator is { } mutator)
+        {
+            if (!mutator.RevokeShareLink(id))
+                return CommandReply.NotFound;
+        }
+        else
             return CommandReply.Unavailable;
-        if (!mutator.RevokeShareLink(snapshotId))
-            return CommandReply.NotFound;
 
-        await c.PublishAsync("share.revoked", Json(w => w.WriteString("snapshotId", snapshotId.Value))).ConfigureAwait(false);
+        await c.PublishAsync("share.revoked", Json(w => w.WriteString("snapshotId", id.Value))).ConfigureAwait(false);
         return CommandReply.Accepted();
     }
 
-    /// <summary>Secret values are accepted once and never logged, echoed, published or remembered.</summary>
-    private static async ValueTask<CommandReply> SecretSetAsync(CommandContext c, bool rotate)
+    private static async ValueTask<(SecretScope Scope, string? Id)?> SecretScopeAsync(CommandContext c)
     {
+        if (!Enum.TryParse(c.Input.Get("scope") ?? c.Query("scope") ?? "global", true, out SecretScope scope) || !Enum.IsDefined(scope))
+            return null;
+        string? id = c.Input.Get("scopeId") ?? c.Query("scopeId");
+        if (scope == SecretScope.Project && (!ProjectId.TryParse(id, out var project)
+            || await c.Projects.FindByIdAsync(c.WorkspaceId, project, c.Ct).ConfigureAwait(false) is null))
+            return null;
+        return (scope, string.IsNullOrWhiteSpace(id) ? null : id);
+    }
+
+    private static async ValueTask<CommandReply> SecretSetAsync(CommandContext c)
+    {
+        var vault = c.Services.GetService<IVaultService>();
+        if (vault is null && !c.IsDemo)
+            return CommandReply.Unavailable;
+
         string? name = (c.Input.Get("name") ?? c.Input.Get("secretName") ?? c.Input.Get("key"))?.Trim();
         if (!IsValidSecretName(name))
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "bad_secret_name");
-
-        bool hasValue = !string.IsNullOrEmpty(c.Input.Get("value") ?? c.Input.Get("secretValue"));
-        if (!rotate && !hasValue)
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "missing_value");
-
+            return CommandReply.Error(400, "bad_secret_name");
+        if ((c.Input.Get("value") ?? c.Input.Get("secretValue")) is not { Length: > 0 } value)
+            return CommandReply.Error(400, "missing_value");
+        if (await SecretScopeAsync(c).ConfigureAwait(false) is not { } scope)
+            return CommandReply.Error(400, "invalid_scope");
+        if (vault is not null)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            try
+            {
+                var result = await vault.WriteAsync(c.Actor, scope.Scope, scope.Id, name!, bytes, c.Ct).ConfigureAwait(false);
+                if (!result.IsSuccess)
+                    return ServiceFailure(result.Error);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+        }
         string json = Json(w =>
         {
             w.WriteString("name", name);
-            w.WriteString("status", rotate ? "rotation_requested" : "stored");
+            w.WriteString("status", vault is null ? "simulated" : "stored");
         });
-        await c.PublishAsync(rotate ? "secret.rotated" : "secret.set", json).ConfigureAwait(false);
+        await c.PublishAsync("secret.set", json).ConfigureAwait(false);
         return CommandReply.Accepted(bodyJson: json);
+    }
+
+    private static async ValueTask<CommandReply> SecretRotateAsync(CommandContext c)
+    {
+        if (c.Services.GetService<IVaultService>() is { } vault)
+        {
+            var result = await vault.RotateGenerationAsync(c.Actor, VaultKeyRing.DefaultOverlap, c.Ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return ServiceFailure(result.Error);
+        }
+        else if (!c.IsDemo)
+            return CommandReply.Unavailable;
+
+        await c.PublishAsync("secret.rotated", "{}").ConfigureAwait(false);
+        return CommandReply.Accepted();
+    }
+
+    private static async ValueTask<CommandReply> SecretDeleteAsync(CommandContext c)
+    {
+        // DeleteAsync is currently only exposed by the concrete vault.
+        if (c.Services.GetService<IVaultService>() is not VaultService vault)
+            return CommandReply.Unavailable;
+        if (!SecretId.TryParse(c.Route("secretId") ?? c.Input.Get("secretId") ?? c.Query("secretId"), out var id)
+            || await SecretScopeAsync(c).ConfigureAwait(false) is not { } scope)
+            return CommandReply.Error(400, "invalid_secret");
+        var result = await vault.DeleteAsync(c.Actor, scope.Scope, scope.Id, id, c.Ct).ConfigureAwait(false);
+        if (!result.IsSuccess)
+            return ServiceFailure(result.Error);
+        if (!result.Value)
+            return CommandReply.NotFound;
+        await c.PublishAsync("secret.deleted", Json(w => w.WriteString("secretId", id.Value))).ConfigureAwait(false);
+        return CommandReply.Accepted();
     }
 
     private static async ValueTask<CommandReply> SecretRequestFulfillAsync(CommandContext c)
     {
-        if (!RequestId.TryParse(c.Query("requestId") ?? c.Input.Get("requestId"), out RequestId requestId))
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "missing_request");
-        if (string.IsNullOrEmpty(c.Input.Get("secretValue") ?? c.Input.Get("value")))
-            return CommandReply.Error(StatusCodes.Status400BadRequest, "missing_value");
-        if (c.Mutator is not { } mutator)
+        var vault = c.Services.GetService<IVaultService>();
+        if (vault is null && !c.IsDemo)
             return CommandReply.Unavailable;
+        if (!RequestId.TryParse(c.Query("requestId") ?? c.Input.Get("requestId"), out RequestId requestId))
+            return CommandReply.Error(400, "missing_request");
+        if ((c.Input.Get("secretValue") ?? c.Input.Get("value")) is not { Length: > 0 } value)
+            return CommandReply.Error(400, "missing_value");
 
-        // The answer text is a constant: the value goes to the vault, never into the request transcript.
-        if (!mutator.TryAnswerNeedsYou(requestId, c.UserId, "Secret provided to the vault.", out NeedsYouSummary? updated, out string? error) || updated is null)
-            return NeedsYouFailure(error);
+        var sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
+        var request = sidebar.NeedsYou.FirstOrDefault(r => r.RequestId == requestId);
+        if (request is not null && request.Kind is not (NeedsYouKind.Secret or NeedsYouKind.OAuth))
+            return CommandReply.Error(400, "not_secret_request");
 
-        await PublishNeedsYouAsync(c, updated).ConfigureAwait(false);
+        if (vault is not null)
+        {
+            long version = request?.Revision ?? 0;
+            if (c.Services.GetService<IMultiplayerStore>() is { } store)
+            {
+                var target = await store.GetNeedsYouRequestAsync(requestId, c.Ct).ConfigureAwait(false);
+                if (target is null || target.WorkspaceId != c.WorkspaceId || target.Kind != NeedsYouKind.Secret)
+                    return CommandReply.NotFound;
+                version = target.Version;
+            }
+            string? expected = c.Input.Get("expectedVersion") ?? c.Query("expectedVersion") ?? c.Input.Get("version");
+            if (expected is not null && !long.TryParse(expected, NumberStyles.None, CultureInfo.InvariantCulture, out version))
+                return CommandReply.Error(400, "invalid_version");
+            if (version <= 0)
+                return CommandReply.Error(400, "missing_version");
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            NoeResult<SecretRequestBinding> bound;
+            try
+            {
+                bound = await vault.BindSecretRequestAsync(c.Actor, requestId, version, bytes, c.Ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+            if (!bound.IsSuccess)
+                return ServiceFailure(bound.Error);
+            if (c.Services.GetService<IMultiplayerService>() is { } multiplayer)
+            {
+                string prefix = MultiplayerOptions.DefaultSecretReferencePrefix;
+                string reference = bound.Value.RefId.StartsWith(prefix, StringComparison.Ordinal)
+                    ? bound.Value.RefId : prefix + bound.Value.RefId;
+                var answer = await multiplayer.AnswerAsync(c.Actor, requestId, version, reference, c.Ct).ConfigureAwait(false);
+                if (!answer.IsSuccess)
+                    return ServiceFailure(answer.Error);
+            }
+        }
+
+        if (c.IsDemo && request is not null && c.Mutator is { } mutator)
+        {
+            if (!mutator.TryAnswerNeedsYou(requestId, c.UserId, "[secret supplied]", out var updated, out var error) || updated is null)
+                return NeedsYouFailure(error);
+            await PublishNeedsYouAsync(c, updated).ConfigureAwait(false);
+        }
+        else if (vault is null)
+            return CommandReply.NotFound;
+
         return CommandReply.Accepted(bodyJson: Json(w =>
         {
             w.WriteString("requestId", requestId.Value);
-            w.WriteString("state", StateName(updated.State));
+            w.WriteString("state", "answered");
         }));
     }
 
     private static async ValueTask<CommandReply> CheckpointRollbackAsync(CommandContext c)
     {
+        if (!c.IsDemo)
+            return CommandReply.Unavailable;
         string? checkpoint = c.Route("checkpointId");
         if (string.IsNullOrWhiteSpace(checkpoint) || checkpoint.Length > 128)
             return CommandReply.NotFound;
@@ -971,7 +1414,8 @@ public static class NoeAppEndpoints
         if (requested is not ("light" or "oled"))
             return ValueTask.FromResult(CommandReply.Error(StatusCodes.Status400BadRequest, "bad_theme"));
 
-        c.Mutator?.SetDefaultTheme(requested);
+        if (c.IsDemo)
+            c.Mutator?.SetDefaultTheme(requested);
         c.Http.Response.Cookies.Append(NoeThemeSelection.CookieName, requested, ThemeCookieOptions(c.Http.Request));
         return ValueTask.FromResult(new CommandReply(
             StatusCodes.Status200OK,
@@ -982,6 +1426,8 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> OnboardingAsync(CommandContext c)
     {
+        if (!c.IsDemo)
+            return CommandReply.Unavailable;
         string step = c.Route("step") ?? string.Empty;
         if (step.Length is 0 or > 64)
             return CommandReply.NotFound;
@@ -1007,6 +1453,8 @@ public static class NoeAppEndpoints
     /// <summary>Commands whose effects land in later packets: recorded on the stream and acknowledged.</summary>
     private static async ValueTask<CommandReply> AcknowledgeAsync(CommandContext c, string kind, params string[] echoFields)
     {
+        if (!c.IsDemo)
+            return CommandReply.Unavailable;
         string json = Json(w =>
         {
             w.WriteString("action", kind);
@@ -1020,15 +1468,20 @@ public static class NoeAppEndpoints
         return CommandReply.Accepted(bodyJson: Json(w => w.WriteString("status", "queued")));
     }
 
-    private static async ValueTask<ProjectBotSummary?> FindThreadProjectAsync(CommandContext c, ThreadId thread)
-    {
-        ShellProjection shell = await c.Reader.GetShellAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
-        if (shell.Sidebar.Projects.FirstOrDefault(p => p.BotThreadId == thread) is { } bot)
-            return bot;
+    private static ValueTask<ProjectBotSummary?> FindThreadProjectAsync(CommandContext c, ThreadId thread) =>
+        FindThreadProjectAsync(c.Reader, c.WorkspaceId, thread, c.Ct);
 
-        return c.Seeded?.GetThreadNavItems().FirstOrDefault(t => t.ThreadId == thread) is { } nav
-            ? shell.Sidebar.Projects.FirstOrDefault(p => p.ProjectId == nav.ProjectId)
-            : null;
+    private static async ValueTask<ProjectBotSummary?> FindThreadProjectAsync(
+        INoeProjectionReader reader, WorkspaceId workspace, ThreadId thread, CancellationToken ct)
+    {
+        SidebarProjection sidebar = await reader.GetSidebarAsync(workspace, ct).ConfigureAwait(false);
+        foreach (var project in sidebar.Projects.OrderByDescending(p => p.BotThreadId == thread))
+        {
+            if (await reader.GetChatPageAsync(project.ProjectId, thread, null, 1, ct).ConfigureAwait(false) is { } chat
+                && chat.ProjectId == project.ProjectId && chat.ThreadId == thread)
+                return project;
+        }
+        return null;
     }
 
     /// <summary>Demo-only canned Project Bot reply, streamed through the coalescers like a real turn.</summary>
@@ -1078,11 +1531,8 @@ public static class NoeAppEndpoints
     private static async Task ExportAuditAsync(HttpContext context)
     {
         IServiceProvider services = context.RequestServices;
-        if (services.GetRequiredService<NoeSseViewerResolver>().ResolveIdentity(context) is not { } identity)
-        {
-            await WritePlainAsync(context, StatusCodes.Status401Unauthorized, "Sign in required").ConfigureAwait(false);
+        if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } identity)
             return;
-        }
 
         CancellationToken ct = context.RequestAborted;
         IReadOnlyList<AuditEntryProjection> entries = await services.GetRequiredService<INoeProjectionReader>()
@@ -1128,125 +1578,119 @@ public static class NoeAppEndpoints
             await response.Body.WriteAsync(buffer.WrittenMemory, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Bounded multipart upload: streams the first <c>file</c> part through SHA-256 (the content address the CAS keys
-    /// on) without buffering it, and answers the receipt the composer expects.
-    /// </summary>
     private static async Task UploadAsync(HttpContext context)
     {
         HttpRequest request = context.Request;
         CancellationToken ct = context.RequestAborted;
         if (!NoeCommandRequest.HasAntiForgeryHeader(request))
         {
-            await WriteJsonAsync(context, StatusCodes.Status403Forbidden, Json(static w => w.WriteString("error", "csrf"))).ConfigureAwait(false);
+            await WriteJsonAsync(context, 403, Json(static w => w.WriteString("error", "csrf"))).ConfigureAwait(false);
+            return;
+        }
+
+        if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } access)
+            return;
+        if (access.Actor.WorkspaceRole == WorkspaceRole.Viewer)
+        {
+            await WriteJsonAsync(context, 403, null).ConfigureAwait(false);
             return;
         }
 
         IServiceProvider services = context.RequestServices;
-        if (services.GetRequiredService<NoeSseViewerResolver>().ResolveIdentity(context) is null)
+        var store = services.GetService<AttachmentCasStore>();
+        if (store is null && !access.Demo)
         {
-            await WriteJsonAsync(context, StatusCodes.Status401Unauthorized, Json(static w => w.WriteString("error", "unauthenticated"))).ConfigureAwait(false);
+            await WriteJsonAsync(context, 503, Json(static w => w.WriteString("error", "storage_unavailable"))).ConfigureAwait(false);
             return;
         }
-
-        if (!MediaTypeHeaderValue.TryParse(request.ContentType, out MediaTypeHeaderValue? mediaType)
+        if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var mediaType)
             || !mediaType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
-            || HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value is not { Length: > 0 and <= 200 } boundary)
+            || HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value is not { Length: > 0 and <= 200 })
         {
-            await WriteJsonAsync(context, StatusCodes.Status415UnsupportedMediaType, Json(static w => w.WriteString("error", "multipart_required"))).ConfigureAwait(false);
+            await WriteJsonAsync(context, 415, Json(static w => w.WriteString("error", "multipart_required"))).ConfigureAwait(false);
             return;
         }
 
         long maxBytes = services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.MaxUploadBytes;
-        if (request.ContentLength > maxBytes + (64 * 1024))
-        {
-            await WriteJsonAsync(context, StatusCodes.Status413PayloadTooLarge, Json(static w => w.WriteString("error", "too_large"))).ConfigureAwait(false);
-            return;
-        }
-
-        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            limit.MaxRequestBodySize = maxBytes + (64 * 1024);
-
-        var reader = new MultipartReader(boundary, request.Body)
-        {
-            HeadersCountLimit = 16,
-            HeadersLengthLimit = 16 * 1024,
-            BodyLengthLimit = maxBytes,
-        };
-
-        string? fileName = null;
-        string? contentType = null;
-        string? digest = null;
-        string? threadId = null;
-        long size = 0;
-        byte[] chunk = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        if (store is null)
+            maxBytes = Math.Min(maxBytes, NoeDemoState.MaxStoredBytes);
+        long cap = Math.Min(maxBytes, long.MaxValue - 65536) + 65536;
+        NoeDemoState.Attachment upload;
+        ThreadId? thread = null;
         try
         {
-            MultipartSection? section;
-            while ((section = await reader.ReadNextSectionAsync(ct).ConfigureAwait(false)) is not null)
+            var form = await ReadFormBoundedAsync(request, cap, ct).ConfigureAwait(false);
+            if (form.Files.Count != 1 || form.Files["file"] is not { } file
+                || !ContentDispositionHeaderValue.TryParse(file.ContentDisposition, out var disposition)
+                || UnsafeFileName(file.FileName)
+                || UnsafeFileName(HeaderUtilities.RemoveQuotes(disposition.FileName).Value)
+                || UnsafeFileName(HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value))
             {
-                if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out ContentDispositionHeaderValue? disposition))
-                    continue;
-
-                string name = HeaderUtilities.RemoveQuotes(disposition.Name).Value ?? string.Empty;
-                if (digest is null && name == "file" && disposition.IsFileDisposition())
-                {
-                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                    int read;
-                    while ((read = await section.Body.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
-                    {
-                        size += read;
-                        hash.AppendData(chunk, 0, read);
-                    }
-
-                    digest = Convert.ToHexStringLower(hash.GetHashAndReset());
-                    fileName = SanitizeFileName(HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value
-                        ?? HeaderUtilities.RemoveQuotes(disposition.FileName).Value);
-                    contentType = SanitizeContentType(section.ContentType);
-                }
-                else if (threadId is null && name == "threadId" && disposition.IsFormDisposition())
-                {
-                    using var text = new StreamReader(section.Body, Encoding.UTF8);
-                    char[] value = new char[129];
-                    int length = await text.ReadBlockAsync(value, ct).ConfigureAwait(false);
-                    threadId = length is > 0 and <= 128 && ThreadId.TryParse(new string(value, 0, length), out ThreadId parsed) ? parsed.Value : null;
-                }
+                await WriteJsonAsync(context, 400, Json(static w => w.WriteString("error", "invalid_file"))).ConfigureAwait(false);
+                return;
             }
+
+            if (form.TryGetValue("threadId", out var threadId))
+            {
+                if (!ThreadId.TryParse(threadId.ToString(), out var parsed)
+                    || await FindThreadProjectAsync(services.GetRequiredService<INoeProjectionReader>(), access.WorkspaceId, parsed, ct).ConfigureAwait(false) is null)
+                {
+                    await WriteJsonAsync(context, 400, Json(static w => w.WriteString("error", "invalid_thread"))).ConfigureAwait(false);
+                    return;
+                }
+                thread = parsed;
+            }
+
+            if (file.Length > maxBytes)
+                throw TooLarge();
+            using Stream stream = file.OpenReadStream();
+            byte[]? bytes = null;
+            Sha256Digest digest;
+            if (store is not null)
+            {
+                var staged = await store.StageAsync(stream, maxBytes, ct).ConfigureAwait(false);
+                digest = staged.Digest;
+            }
+            else
+            {
+                bytes = new byte[checked((int)file.Length)];
+                await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+                digest = Sha256Digest.Compute(bytes);
+            }
+
+            upload = new(digest.Value, SanitizeFileName(file.FileName), file.Length, SanitizeContentType(file.ContentType));
+            if (!services.GetRequiredService<NoeDemoState>().StoreUpload(access.WorkspaceId, access.UserId, thread, upload, bytes))
+            {
+                await WriteJsonAsync(context, 503, Json(static w => w.WriteString("error", "storage_full"))).ConfigureAwait(false);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is AttachmentTooLargeException or BadHttpRequestException { StatusCode: 413 })
+        {
+            await WriteJsonAsync(context, 413, Json(static w => w.WriteString("error", "too_large"))).ConfigureAwait(false);
+            return;
         }
         catch (InvalidDataException)
         {
-            // Section larger than BodyLengthLimit, or malformed multipart framing.
-            await WriteJsonAsync(context, size > 0 ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest,
-                Json(w => w.WriteString("error", size > 0 ? "too_large" : "bad_multipart"))).ConfigureAwait(false);
+            await WriteJsonAsync(context, 400, Json(static w => w.WriteString("error", "bad_multipart"))).ConfigureAwait(false);
             return;
         }
-        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        catch (IOException)
         {
-            await WriteJsonAsync(context, StatusCodes.Status413PayloadTooLarge, Json(static w => w.WriteString("error", "too_large"))).ConfigureAwait(false);
-            return;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(chunk);
-        }
-
-        if (digest is null)
-        {
-            await WriteJsonAsync(context, StatusCodes.Status400BadRequest, Json(static w => w.WriteString("error", "missing_file"))).ConfigureAwait(false);
+            await WriteJsonAsync(context, 503, Json(static w => w.WriteString("error", "storage_unavailable"))).ConfigureAwait(false);
             return;
         }
 
-        string attachmentId = "att-" + digest[..24];
         await WriteJsonAsync(context, StatusCodes.Status201Created, Json(w =>
         {
-            w.WriteString("attachmentId", attachmentId);
-            w.WriteString("id", attachmentId);
-            w.WriteString("name", fileName);
-            w.WriteNumber("size", size);
-            w.WriteString("contentType", contentType);
-            w.WriteString("sha256", digest);
-            if (threadId is not null)
-                w.WriteString("threadId", threadId);
+            w.WriteString("attachmentId", upload.Id);
+            w.WriteString("id", upload.Id);
+            w.WriteString("name", upload.Name);
+            w.WriteNumber("size", upload.Size);
+            w.WriteString("contentType", upload.ContentType);
+            w.WriteString("sha256", upload.Digest);
+            if (thread is { } tid)
+                w.WriteString("threadId", tid.Value);
         })).ConfigureAwait(false);
     }
 
@@ -1297,7 +1741,7 @@ public static class NoeAppEndpoints
         }
 
         IServiceProvider services = context.RequestServices;
-        if (services.GetService<IIdentitySessionService>() is not { } sessions)
+        if (services.GetService<IDeviceSessionTokenService>() is not { } sessions)
         {
             await WriteJsonAsync(context, StatusCodes.Status503ServiceUnavailable, Json(static w => w.WriteString("error", "identity_unavailable"))).ConfigureAwait(false);
             return;
@@ -1335,9 +1779,9 @@ public static class NoeAppEndpoints
         }
 
         deviceId = ValidDeviceId(deviceId) ?? ValidDeviceId(request.Cookies[DeviceCookieName]) ?? NoeConnectionIds.New();
-        Sha256Digest userAgent = Sha256Digest.Compute(request.Headers.UserAgent.ToString());
-        NoeResult<DeviceSession> result = await sessions
-            .ExchangeBootstrapCodeAsync(new BootstrapCodeExchange(code, deviceId, userAgent), ct)
+        Sha256Digest userAgent = IdentityTokens.ComputeUserAgentDigest(request.Headers.UserAgent.ToString());
+        NoeResult<IssuedDeviceSession> result = await sessions
+            .ExchangeBootstrapCodeWithTokenAsync(new BootstrapCodeExchange(code, deviceId, userAgent), ct)
             .ConfigureAwait(false);
 
         if (!result.IsSuccess)
@@ -1346,8 +1790,8 @@ public static class NoeAppEndpoints
             return;
         }
 
-        DeviceSession session = result.Value;
-        NoeWebStreamingOptions options = services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value;
+        IssuedDeviceSession issued = result.Value;
+        NoeHostGuardOptions options = GuardOptions(services);
         bool secure = request.IsHttps;
         context.Response.Cookies.Append(DeviceCookieName, deviceId, new CookieOptions
         {
@@ -1358,17 +1802,20 @@ public static class NoeAppEndpoints
             IsEssential = true,
             MaxAge = TimeSpan.FromDays(400),
         });
-        context.Response.Cookies.Append(options.SessionCookieName, session.SessionId.Value, new CookieOptions
+        NoeHostGuards.AppendSessionCookie(context, issued, options);
+        // HostOriginCsrfGuard expects a nonempty custom header, not a second bearer credential.
+        context.Response.Headers[options.CsrfHeaderName] = "1";
+        await WriteJsonAsync(context, StatusCodes.Status200OK, Json(w =>
         {
-            HttpOnly = true,
-            SameSite = SameSiteMode.Strict,
-            Secure = secure,
-            Path = "/",
-            IsEssential = true,
-            Expires = session.ExpiresAt,
-        });
-        context.Response.StatusCode = StatusCodes.Status204NoContent;
+            w.WriteString("csrf", "1");
+            w.WriteString("expiresAt", issued.AbsoluteExpiresAt);
+            if (issued.WorkspaceId is { } workspace)
+                w.WriteString("workspaceId", workspace.Value);
+        })).ConfigureAwait(false);
     }
+
+    private static NoeHostGuardOptions GuardOptions(IServiceProvider services) =>
+        services.GetService<HostOriginCsrfGuard>()?.Options ?? services.GetRequiredService<IOptions<NoeHostGuardOptions>>().Value;
 
     private static string? ValidDeviceId(string? value) =>
         value is { Length: >= 8 and <= 128 } && value.All(static ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_') ? value : null;
@@ -1412,9 +1859,12 @@ public static class NoeAppEndpoints
     private static string? Truncate(string? value, int maxLength) =>
         value is null ? null : value.Length <= maxLength ? value : value[..maxLength];
 
+    private static bool UnsafeFileName(string? name) =>
+        name is not null && (name.Trim() is "." or ".." || name.AsSpan().IndexOfAny('/', '\\', '\0') >= 0);
+
     private static string SanitizeFileName(string? name)
     {
-        string candidate = Path.GetFileName(name ?? string.Empty).Trim();
+        string candidate = (name ?? string.Empty).Trim();
         var builder = new StringBuilder(Math.Min(candidate.Length, 255));
         foreach (char ch in candidate)
         {
@@ -1459,13 +1909,79 @@ public static class NoeAppEndpoints
         return response.WriteAsync(body, context.RequestAborted);
     }
 
+    private static long LimitBody(HttpRequest request, long cap)
+    {
+        if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { } feature)
+        {
+            if (feature.MaxRequestBodySize is { } existing && existing <= cap)
+                return existing;
+            if (!feature.IsReadOnly)
+                feature.MaxRequestBodySize = cap;
+        }
+        return cap;
+    }
+
+    private static BadHttpRequestException TooLarge() => new("Request body too large.", StatusCodes.Status413PayloadTooLarge);
+
+    // Multipart section limits alone do not constrain the sum of fields or chunked transfers.
+    private sealed class LimitedBody(Stream inner, long cap) : Stream
+    {
+        private long _remaining = cap;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Count(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        private int Count(int read) => (_remaining -= read) < 0 ? throw TooLarge() : read;
+    }
+
+    private static async Task<IFormCollection> ReadFormBoundedAsync(HttpRequest request, long cap, CancellationToken ct)
+    {
+        cap = LimitBody(request, cap);
+        if (request.ContentLength > cap)
+            throw TooLarge();
+
+        Stream original = request.Body;
+        using var counted = new LimitedBody(original, cap);
+        request.Body = counted;
+        try
+        {
+            IFormCollection form = await request.ReadFormAsync(new FormOptions
+            {
+                ValueCountLimit = 64,
+                KeyLengthLimit = 256,
+                ValueLengthLimit = (int)Math.Min(cap, int.MaxValue),
+                MultipartBodyLengthLimit = cap,
+                MultipartHeadersLengthLimit = 16 * 1024,
+                BufferBodyLengthLimit = cap,
+            }, ct).ConfigureAwait(false);
+            await counted.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
+            return form;
+        }
+        finally
+        {
+            request.Body = original;
+        }
+    }
+
     /// <summary>Reads at most <paramref name="maxBytes"/>; <see langword="null"/> when the body is larger.</summary>
     private static async ValueTask<byte[]?> ReadBoundedAsync(HttpRequest request, int maxBytes, CancellationToken ct)
     {
+        maxBytes = (int)LimitBody(request, maxBytes);
         if (request.ContentLength > maxBytes)
             return null;
 
-        byte[] rented = ArrayPool<byte>.Shared.Rent(Math.Min(maxBytes + 1, 16 * 1024));
+        byte[] rented = ArrayPool<byte>.Shared.Rent(Math.Min(maxBytes, 16 * 1024));
         var buffer = new ArrayBufferWriter<byte>(rented.Length);
         try
         {
@@ -1479,9 +1995,14 @@ public static class NoeAppEndpoints
 
             return buffer.WrittenSpan.ToArray();
         }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == 413)
+        {
+            return null;
+        }
         finally
         {
-            ArrayPool<byte>.Shared.Return(rented);
+            buffer.Clear();
+            ArrayPool<byte>.Shared.Return(rented, clearArray: true);
         }
     }
 
@@ -1506,18 +2027,10 @@ public static class NoeAppEndpoints
             {
                 try
                 {
-                    IFormCollection form = await request.ReadFormAsync(new FormOptions
-                    {
-                        ValueCountLimit = 64,
-                        KeyLengthLimit = 256,
-                        ValueLengthLimit = maxBytes,
-                        MultipartBodyLengthLimit = maxBytes,
-                        MultipartHeadersLengthLimit = 16 * 1024,
-                        BufferBodyLengthLimit = maxBytes,
-                    }, ct).ConfigureAwait(false);
+                    IFormCollection form = await ReadFormBoundedAsync(request, maxBytes, ct).ConfigureAwait(false);
                     return (new CommandInput(null, form), 0);
                 }
-                catch (InvalidDataException)
+                catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException { StatusCode: 413 })
                 {
                     return (null, StatusCodes.Status413PayloadTooLarge);
                 }
@@ -1566,12 +2079,9 @@ public static class NoeAppEndpoints
             _ => null,
         };
 
-        public int ArrayLength(string name) =>
-            TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : 0;
-
         public void Dispose() => _json?.Dispose();
 
-        private bool TryGetProperty(string name, out JsonElement value)
+        public bool TryGetProperty(string name, out JsonElement value)
         {
             if (_json?.RootElement is { ValueKind: JsonValueKind.Object } root)
             {

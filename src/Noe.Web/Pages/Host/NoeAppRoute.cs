@@ -85,6 +85,7 @@ public sealed record NoeAppRoute
         IReadOnlyDictionary<string, string> query = ParseQuery(queryString);
         string? tab = query.TryGetValue("tab", out string? t) && !string.IsNullOrWhiteSpace(t) ? t : null;
 
+        query.TryGetValue("threadId", out string? selectedThread);
         NoeAppRoute? parsed = seg switch
         {
             [] => Home with { Query = query },
@@ -92,7 +93,8 @@ public sealed record NoeAppRoute
             ["p", var slug] => new() { Kind = NoeAppPageKind.Project, Path = $"/p/{Esc(slug)}", ProjectSlug = slug, Query = query },
             ["p", var slug, "pane", var pane] => new()
             {
-                Kind = NoeAppPageKind.Project, Path = $"/p/{Esc(slug)}/pane/{Esc(pane)}", ProjectSlug = slug, PaneTab = pane, Query = query,
+                Kind = selectedThread is null ? NoeAppPageKind.Project : NoeAppPageKind.Thread,
+                Path = $"/p/{Esc(slug)}/pane/{Esc(pane)}", ProjectSlug = slug, PaneTab = pane, ThreadId = selectedThread, Query = query,
             },
             ["p", var slug, "t", var thread] => new()
             {
@@ -136,7 +138,9 @@ public sealed record NoeAppRoute
                 continue;
 
             string? value = values[0];
-            if (value is { Length: <= 512 })
+            if (key == "threadId" && (values.Count != 1 || value is null or { Length: > 512 }))
+                result[key] = string.Empty;
+            else if (value is { Length: <= 512 })
                 result[key] = value;
         }
 

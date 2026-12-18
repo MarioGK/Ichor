@@ -1,10 +1,13 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
+using Noe.Identity.Sessions;
 using Noe.Primitives;
+using Noe.Web.Components.Domain;
 using Noe.Web.Components.Primitives;
 using Noe.Web.Pages.Analytics;
 using Noe.Web.Pages.Chat;
@@ -64,7 +67,7 @@ public sealed class NoeAppViewComposer(
 
     public static string NormalizeTheme(string? theme) => theme is "light" ? "light" : DefaultTheme;
 
-    /// <summary>The viewer's display context (name, handle, role) from the workspace members.</summary>
+    /// <summary>Display metadata only. Privileges require verified request access.</summary>
     public ViewerContext CreateViewer(WorkspaceId workspaceId, UserId userId, string theme = DefaultTheme)
     {
         SeededWorkspaceMember? member = Seeded?.GetWorkspaceDetail().Members.FirstOrDefault(m => m.UserId == userId);
@@ -73,9 +76,20 @@ public sealed class NoeAppViewComposer(
             member?.DisplayName ?? userId.Value,
             member?.Handle ?? userId.Value,
             workspaceId,
-            member?.Role ?? WorkspaceRole.Viewer,
+            WorkspaceRole.Viewer,
             AvatarUrl: null,
             NormalizeTheme(theme));
+    }
+
+    internal ViewerContext CreateViewer(NoeSseViewerResolver.Access access, string theme)
+    {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        TimeSpan window = services.GetRequiredService<IOptions<IdentitySessionOptions>>().Value.StepUpWindow;
+        return CreateViewer(access.WorkspaceId, access.UserId, theme) with
+        {
+            Role = access.Actor.WorkspaceRole ?? WorkspaceRole.Viewer,
+            StepUpActive = access.Actor.StepUpVerifiedAt is { } at && at <= now && now - at < window,
+        };
     }
 
     /// <summary>The stream head a page is rendered at (its <c>rev</c>), when the event stream can tell.</summary>
@@ -93,8 +107,8 @@ public sealed class NoeAppViewComposer(
         RenderFragment palette = await ComposePaletteAsync(viewer.WorkspaceId, query: null, open: false, ct).ConfigureAwait(false);
         RenderFragment keyboard = NoeFragments.Component<KeyboardMapModal>();
 
-        string? paneLoader = route is { Kind: NoeAppPageKind.Project, PaneTab: { } paneTab, ProjectSlug: { } slug }
-            ? $"/frag/p/{Uri.EscapeDataString(slug)}/pane/{Uri.EscapeDataString(paneTab)}?open=1"
+        string? paneLoader = route.PaneTab is not null && main.StatusCode == 200
+            ? "/frag" + route.Path + "?open=1" + (route.ThreadId is { } id ? "&threadId=" + Uri.EscapeDataString(id) : string.Empty)
             : null;
 
         RenderFragment overlays = builder =>
@@ -141,6 +155,7 @@ public sealed class NoeAppViewComposer(
             case NoeAppPageKind.Thread:
                 return await ComposeChatAsync(route, viewer, ct).ConfigureAwait(false);
 
+            case NoeAppPageKind.Recoverability:
             case NoeAppPageKind.Sandboxes:
             {
                 SandboxesPageProjection projection = await reader.GetSandboxesPageAsync(ws, ct).ConfigureAwait(false);
@@ -150,18 +165,8 @@ public sealed class NoeAppViewComposer(
                     (nameof(SandboxesMeshView.MeshPeers), Seeded?.GetMeshPeers()),
                     (nameof(SandboxesMeshView.CostBreakdown), Seeded?.GetSandboxCostBreakdown()),
                     (nameof(SandboxesMeshView.RecoverabilityTiles), tiles),
-                    (nameof(SandboxesMeshView.ActiveTab), route.Tab),
+                    (nameof(SandboxesMeshView.ActiveTab), route.Kind == NoeAppPageKind.Recoverability ? "recoverability" : route.Tab),
                     (nameof(SandboxesMeshView.ReferenceTime), (DateTimeOffset?)now)));
-            }
-
-            case NoeAppPageKind.Recoverability:
-            {
-                SandboxesPageProjection projection = await reader.GetSandboxesPageAsync(ws, ct).ConfigureAwait(false);
-                IReadOnlyList<RecoverabilityTileProjection> tiles = await reader.GetRecoverabilityTilesAsync(ws, ct).ConfigureAwait(false);
-                return new NoeMainModel(route, "Recoverability", NoeFragments.Component<RecoverabilityDashboardView>(
-                    (nameof(RecoverabilityDashboardView.Tiles), tiles),
-                    (nameof(RecoverabilityDashboardView.Sandboxes), projection.Sandboxes),
-                    (nameof(RecoverabilityDashboardView.ReferenceTime), (DateTimeOffset?)now)));
             }
 
             case NoeAppPageKind.Events:
@@ -261,7 +266,7 @@ public sealed class NoeAppViewComposer(
     /// <param name="preserveOpenState">Live re-renders must not close a drawer the user opened (or open one they closed).</param>
     public RenderFragment ComposeNeedsYouDrawer(ShellProjection shell, ViewerContext viewer, string filter, bool open, bool preserveOpenState)
     {
-        IReadOnlyList<NeedsYouSummary> items = shell.Sidebar.NeedsYou;
+        IReadOnlyList<NeedsYouSummary> items = WithDismissals(shell.Sidebar.NeedsYou);
         Dictionary<RequestId, SeededNeedsYouMeta> meta = [];
         if (Seeded is { } seeded)
         {
@@ -319,26 +324,70 @@ public sealed class NoeAppViewComposer(
         if (project is null)
             return null;
 
-        ThreadId thread = ThreadId.TryParse(threadId, out var tid) ? tid : project.BotThreadId;
-        ChatPageProjection? chat = await reader.GetChatPageAsync(project.ProjectId, thread, null, 1, ct).ConfigureAwait(false);
-        if (chat is null)
-        {
-            thread = project.BotThreadId;
-            chat = await reader.GetChatPageAsync(project.ProjectId, thread, null, 1, ct).ConfigureAwait(false);
-        }
+        ThreadId thread = project.BotThreadId;
+        if (threadId is not null && !ThreadId.TryParse(threadId, out thread))
+            return null;
+        ChatPageProjection? chat = await reader.GetChatPageAsync(project.ProjectId, thread, null, 50, ct).ConfigureAwait(false);
+        if (chat is null || chat.ProjectId != project.ProjectId || chat.ThreadId != thread)
+            return null;
 
-        return NoeFragments.Component<SidePaneContainer>(
+        var member = chat.Crew.FirstOrDefault(m => m.ThreadId == thread);
+        var transcript = new PaneThreadContext(thread, chat.Title, ProjectionViewModelMapper.ToBotStatus(chat.Status),
+            member?.Model ?? project.Name, chat.OwnerEpoch,
+            Specialist: member is null ? null : ProjectionViewModelMapper.ToSpecialistRole(member.Role),
+            IsTakenOver: demo.IsTakenOver(thread, out _),
+            Messages: chat.Blocks.Select(static b => ProjectionViewModelMapper.ToMessageModel(b)).ToArray());
+        RenderFragment pane = NoeFragments.Component<SidePaneContainer>(
+            (nameof(SidePaneContainer.ThreadContext), transcript),
+            (nameof(SidePaneContainer.Swarm), chat.Swarms.FirstOrDefault()),
             (nameof(SidePaneContainer.PaneId), "pane"),
             (nameof(SidePaneContainer.ProjectSlug), project.Slug),
             (nameof(SidePaneContainer.ThreadId), thread),
             (nameof(SidePaneContainer.ActiveTab), SidePaneTabs.Normalize(tab)),
             (nameof(SidePaneContainer.Open), true),
-            (nameof(SidePaneContainer.Projection), chat?.SidePane),
+            (nameof(SidePaneContainer.Projection), chat.SidePane),
             (nameof(SidePaneContainer.Detail), Seeded?.GetSidePaneDetail(thread)),
             (nameof(SidePaneContainer.ViewerRole), viewer.Role),
             (nameof(SidePaneContainer.IsOwner), viewer.Role == WorkspaceRole.Owner),
             ("data-init", autoOpen ? "el.matches(':popover-open') || el.showPopover()" : null));
+
+        if (threadId is null)
+            return pane;
+
+        // SidePaneContainer builds its tab links internally. Qualify only its unscoped tab URLs.
+        using var html = new StringWriter(CultureInfo.InvariantCulture);
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(FragmentHost.ChildContent)] = pane });
+        await services.GetRequiredService<IRazorFragmentRenderer>().RenderAsync<FragmentHost>(html, parameters, ct).ConfigureAwait(false);
+        var buffer = html.GetStringBuilder();
+        foreach (var item in SidePaneTabs.All)
+        {
+            string url = $"/p/{Uri.EscapeDataString(project.Slug)}/pane/{item.Id}";
+            string selected = url + "?threadId=" + Uri.EscapeDataString(thread.Value);
+            buffer.Replace(url + "\"", selected + "\"");
+            buffer.Replace(url + "&#x27;", selected + "&#x27;");
+        }
+        string markup = buffer.ToString();
+        return builder => builder.AddMarkupContent(0, markup);
     }
+
+    internal static RenderFragment History(ChatPageProjection chat, int limit) => builder =>
+    {
+        if (chat.HasMoreHistory && chat.Blocks.Count > 0)
+        {
+            string url = FormattableString.Invariant($"/frag/threads/{Uri.EscapeDataString(chat.ThreadId.Value)}/history?before={chat.Blocks[0].Seq}&limit={limit}");
+            builder.OpenElement(0, "button");
+            builder.AddAttribute(1, "type", "button");
+            builder.AddAttribute(2, "data-on:click", $"@get('{url}')");
+            builder.AddContent(3, "Load earlier messages");
+            builder.CloseElement();
+        }
+        foreach (var block in chat.Blocks)
+        {
+            builder.AddContent(4, NoeFragments.Component<NoeMessageRow>(
+                (nameof(NoeMessageRow.Model), ProjectionViewModelMapper.ToMessageModel(block)),
+                ("data-seq", block.Seq.ToString(CultureInfo.InvariantCulture))));
+        }
+    };
 
     public static NoeMainModel NotFound(NoeAppRoute route, string title, string body) =>
         new(route, title, builder =>
@@ -356,9 +405,13 @@ public sealed class NoeAppViewComposer(
             builder.CloseElement();
         }, StatusCode: 404);
 
+    private NeedsYouSummary[] WithDismissals(IReadOnlyList<NeedsYouSummary> items) =>
+        items.Select(item => demo.IsDismissed(item.RequestId) ? item with { State = NeedsYouState.Dismissed } : item).ToArray();
+
     private async ValueTask<NoeMainModel> ComposeHomeAsync(NoeAppRoute route, ViewerContext viewer, CancellationToken ct)
     {
         ShellProjection shell = await reader.GetShellAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
+        shell = shell with { Sidebar = shell.Sidebar with { NeedsYou = WithDismissals(shell.Sidebar.NeedsYou) } };
         List<SwarmSummary> swarms = [];
         Dictionary<ProjectId, int> crew = [];
         Dictionary<ProjectId, string> stacks = [];
