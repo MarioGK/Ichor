@@ -65,9 +65,11 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
                     FROM thread_transfers JOIN thread_transfer_snapshots USING(transfer_id)
                     WHERE state='rolled_back' AND package_digest IS NULL
                         AND reason GLOB 'Superseded by committed transfer ?*.'
-                        AND json_extract(snapshot_json,'$.frozen') IS NULL
-                        AND json_extract(snapshot_json,'$.abortReason') IS NOT reason
-                        AND json_extract(snapshot_json,'$.cleanupCompleted') IS NOT 1
+                        AND CASE WHEN json_valid(snapshot_json) THEN
+                            json_extract(snapshot_json,'$.frozen') IS NULL
+                            AND json_extract(snapshot_json,'$.abortReason') IS NOT reason
+                            AND json_extract(snapshot_json,'$.cleanupCompleted') IS NOT 1
+                        END
                     """);
             }
             return ValueTask.FromResult(run(unit));
@@ -345,19 +347,21 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
         if (current.Term > entry.Term || current.Owner.OwnerPeerId != payload.FromPeer || current.Owner.OwnerEpoch != payload.FromEpoch)
             throw new InvalidDataException("Owner changed during transfer.");
 
-        if (!requirePreparation && previous is { CommitPending: false, Package: null, Record.PackageDigest: null,
-            Record.State: TransferState.Requested or TransferState.SourceFrozen } && previous.Record.AuthorityTerm < entry.Term)
+        if (!requirePreparation && previous is { CommitPending: false } && previous.Record.AuthorityTerm < entry.Term &&
+            TransferStateMachine.CanAbort(previous.Record.State) &&
+            (previous.Record.PackageDigest == null || previous.Record.PackageDigest == payload.PackageDigest))
         {
-            // The successor retried the same request before this peer saved a digest.
-            // The freeze belongs to the winner. Recover it by activation and retirement,
-            // never by unfreezing the source or discarding the committed destination.
-            RecordCleanup(unit, previous.Record);
+            // A successor can reuse the frozen source and its sealed package. Recovery
+            // must activate and retire this transfer, even if a local abort had started.
             var committed = previous.Record with
             {
                 State = TransferState.OwnershipCommitted, PackageDigest = payload.PackageDigest,
                 AuthorityTerm = entry.Term, UpdatedAt = DateTimeOffset.FromUnixTimeMilliseconds(entry.CommittedAtMs)
             };
-            Update(unit, new(previous.Request, committed, Version: previous.Version));
+            if (previous.Package is { } package && (!package.Matches(committed) || package.Journal != previous.Frozen))
+                throw new InvalidDataException("Committed ownership conflicts with the saved package.");
+            RecordCleanup(unit, previous.Record);
+            Update(unit, previous with { Record = committed, AbortReason = null, CommittedBySuccessor = true });
         }
         else if (previous != null)
             Save(unit, previous, previous.Committed(entry), entry);

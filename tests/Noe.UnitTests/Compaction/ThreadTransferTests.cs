@@ -502,6 +502,87 @@ public sealed class ThreadTransferTests : IDisposable
     }
 
     [Theory]
+    [InlineData(TransferState.PackageDurable, "package_durable")]
+    [InlineData(TransferState.DestinationPrepared, "destination_prepared")]
+    public async Task SameIdsAfterExportRetainThePackageAndRecoverToRetirement(TransferState stage, string priorState)
+    {
+        ThreadTransferRecord winner;
+        await using (var former = await OpenAsync())
+        {
+            var prior = await ReachAsync(Service(former), stage);
+            var store = former.GetRequiredService<ITransferStore>();
+            var snapshot = (await store.ReadAsync(Id, default))!;
+            Assert.False(snapshot.CommitPending);
+            Assert.NotNull(snapshot.Package);
+
+            var anchor = former.GetRequiredService<AnchorAuthorityLog>();
+            (_, winner) = await CommitOnSuccessorAsync(anchor, returnAuthority: true);
+            Assert.True(anchor.ProjectionsReady);
+            Assert.Equal(prior.PackageDigest, winner.PackageDigest);
+            var projected = (await store.ReadAsync(Id, default))!;
+            Assert.Equal(winner, projected.Record);
+            Assert.Equal(snapshot.Frozen, projected.Frozen);
+            Assert.True(projected.Package?.Matches(winner));
+            await using var db = await former.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT prior_state FROM transfer_cleanup_obligations WHERE transfer_id=$id";
+            query.Parameters.AddWithValue("$id", Id.Value);
+            Assert.Equal(priorState, query.ExecuteScalar());
+        }
+
+        await using var restarted = await OpenAsync();
+        Assert.True(_agent.IsFrozen(winner.ThreadId));
+        Assert.False(_agent.IsActivated(Id));
+        var service = Service(restarted);
+        var recovered = Ok(Assert.Single(await service.RecoverAsync()));
+        Assert.Equal(TransferState.SourceRetired, recovered.State);
+        Assert.Equal(winner.PackageDigest, (await service.GetManifestAsync(Id))!.PackageDigest);
+        Assert.True(_agent.IsActivated(Id));
+        Assert.False(_agent.IsFrozen(winner.ThreadId));
+        Assert.Empty(await service.RecoverAsync());
+        Assert.Empty(await restarted.GetRequiredService<IExecutionLedger>().ListUnsettledAsync(default).ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(TransferState.PackageDurable)]
+    [InlineData(TransferState.DestinationPrepared)]
+    public async Task SameIdsAfterExportRejectAConflictingPackageDigest(TransferState stage)
+    {
+        var oldAgent = new InMemoryTransferAgent();
+        await using var former = await OpenAsync(s => s.AddSingleton<ITransferSourceAgent>(oldAgent)
+            .AddSingleton<ITransferDestinationAgent>(oldAgent));
+        var service = Service(former);
+        // The in-memory exporter seals the request timestamp into the package.
+        var prior = Ok(await service.RequestAsync(_request with { RequestedAt = _request.RequestedAt.AddSeconds(-1) }));
+        while (prior.State != stage) prior = Ok(await service.AdvanceAsync(Id));
+        var anchor = former.GetRequiredService<AnchorAuthorityLog>();
+        var (entry, winner) = await CommitOnSuccessorAsync(anchor);
+        Assert.NotEqual(prior.PackageDigest, winner.PackageDigest);
+        await Assert.ThrowsAsync<InvalidDataException>(() => anchor.ApplyReplicatedEntriesAsync([entry]).AsTask());
+        Assert.Equal(prior, await service.GetAsync(Id));
+        Assert.Empty(await service.RecoverAsync());
+    }
+
+    [Fact]
+    public async Task SameIdsAfterExportRejectConflictingLocalReceiptDuringRecovery()
+    {
+        await using var former = await OpenAsync();
+        var service = Service(former);
+        var prior = await ReachAsync(service, TransferState.DestinationPrepared);
+        var ledger = former.GetRequiredService<SqliteExecutionLedger>();
+        var effect = await DispatchTransferAsync(ledger, prior, prior.AuthorityTerm);
+        var conflicting = new DestinationReceipt(Id, prior.PackageDigest!.Value, UsedFallback: true);
+        await ledger.ConfirmAsync(effect.EffectId,
+            new(JsonSerializer.Serialize(conflicting, NoeJsonConventions.Options)), effect.Attempts);
+
+        var (_, winner) = await CommitOnSuccessorAsync(former.GetRequiredService<AnchorAuthorityLog>(), returnAuthority: true);
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, Assert.Single(await service.RecoverAsync()).Error!.Code);
+        Assert.Equal(winner, await service.GetAsync(Id));
+        Assert.False(_agent.IsActivated(Id));
+        Assert.True(_agent.IsFrozen(winner.ThreadId));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ReplayCannotReuseAnUnpreparedIdForADifferentCommandOrDestination(bool changeDestination)
@@ -554,6 +635,36 @@ public sealed class ThreadTransferTests : IDisposable
         }
         await using var restarted = await OpenAsync(UseOldAgent);
         Assert.Empty(await Service(restarted).RecoverAsync());
+    }
+
+    [Fact]
+    public async Task CleanupBackfillSkipsMalformedRollbackSnapshotsAndServesOtherTransfers()
+    {
+        var other = _request with { TransferId = TransferId.New(), CommandId = CommandId.New() };
+        ThreadTransferRecord active;
+        await using (var provider = await OpenAsync())
+        {
+            var service = Service(provider);
+            Ok(await service.RequestAsync(_request));
+            var rolledBack = Ok(await service.AbortAsync(Id, $"Superseded by committed transfer {other.TransferId}."));
+            Assert.Equal(TransferState.RolledBack, rolledBack.State);
+            Assert.Null(rolledBack.PackageDigest);
+            var corrupted = await provider.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            {
+                using var command = unit.Connection.CreateCommand();
+                command.Transaction = unit.Transaction;
+                command.CommandText = "UPDATE thread_transfer_snapshots SET snapshot_json='{'";
+                return ValueTask.FromResult(command.ExecuteNonQuery());
+            });
+            Assert.Equal(1, corrupted);
+            active = Ok(await service.RequestAsync(other));
+        }
+
+        await using var restarted = await OpenAsync();
+        var recovered = Service(restarted);
+        Assert.Equal(active, await recovered.GetAsync(other.TransferId));
+        Assert.Empty(await recovered.RecoverAsync());
+        Assert.Equal(TransferState.SourceFrozen, Ok(await recovered.AdvanceAsync(other.TransferId)).State);
     }
 
     [Theory]

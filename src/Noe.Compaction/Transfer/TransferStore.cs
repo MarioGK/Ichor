@@ -22,6 +22,10 @@ public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRec
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     internal bool CleanupCompleted { get; init; }
 
+    // A successor can commit our package without a dispatch in our local ledger.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool CommittedBySuccessor { get; init; }
+
     internal AuthoritativeCommand OwnershipCommand()
     {
         if (Record.PackageDigest is not { } digest)
@@ -49,11 +53,11 @@ public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRec
     internal void ValidateChange(TransferSnapshot next, CommittedCommand? commit)
     {
         var row = next.Record;
-        // A replayed commit has only the authenticated digest. Its destination
-        // still holds the package and must prove activation against that digest.
+        // A follower without a local package carries the authenticated digest
+        // forward and verifies activation against the destination's receipt.
         var digest = next.Package?.Manifest.PackageDigest ??
             (TransferStateMachine.IsCommitted(Record.State) ? Record.PackageDigest : null);
-        if (next.Request != Request || next.Version != Version ||
+        if (next.Request != Request || next.Version != Version || next.CommittedBySuccessor != CommittedBySuccessor ||
             (Frozen != null && Frozen != next.Frozen) ||
             (Package != null && next.Package?.Manifest.PackageDigest != Package.Manifest.PackageDigest) ||
             (next.Package != null && (!next.Package.Matches(row) || next.Package.Journal != next.Frozen)) ||

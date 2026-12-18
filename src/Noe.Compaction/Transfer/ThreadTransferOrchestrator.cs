@@ -388,7 +388,7 @@ public sealed class ThreadTransferOrchestrator(
                 // Reconciliation may have won. Re-read the exact observed attempt below.
             }
         }
-        if (committed.Package == null)
+        if (committed.Package == null || committed.CommittedBySuccessor)
         {
             if (store is not SqliteTransferStore sqlite)
                 throw new EffectIntentConflictException(intent.IntentKey);
