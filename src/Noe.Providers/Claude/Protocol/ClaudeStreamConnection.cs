@@ -29,22 +29,33 @@ public interface IClaudeToolPermissionHandler
 public sealed record ClaudeControlResult(bool Succeeded, string? Error);
 
 /// <summary>
-/// Owns one transport: a single stdout pump parses frames into an unbounded channel, routes <c>control_response</c>
+/// Owns one transport: a single stdout pump parses frames into a bounded channel, routes <c>control_response</c>
 /// frames to their pending requests and answers inbound <c>control_request</c> frames so the CLI never blocks. The pump
-/// is the only reader; it ends at EOF and never polls.
+/// is the only reader; it ends at EOF and never polls. When the consumer stalls, the pump waits once
+/// <see cref="FrameBufferCapacity"/> parsed frames are buffered, so memory stays bounded; once the connection is
+/// closing it keeps draining stdout and drops frames, so a graceful exit is never blocked by a full pipe.
 /// </summary>
 internal sealed class ClaudeStreamConnection : IAsyncDisposable
 {
+    /// <summary>Parsed frames buffered ahead of a stalled consumer before the stdout pump waits.</summary>
+    public const int FrameBufferCapacity = 2048;
+
     private readonly IClaudeStreamTransport _transport;
     private readonly int _maxLineBytes;
     private readonly IClaudeToolPermissionHandler? _permissionHandler;
     private readonly string _requestIdPrefix;
     private readonly TimeProvider _timeProvider;
-    private readonly Channel<ClaudeStreamFrame> _frames = Channel.CreateUnbounded<ClaudeStreamFrame>(
-        new UnboundedChannelOptions { SingleWriter = true, SingleReader = false });
+    private readonly Channel<ClaudeStreamFrame> _frames = Channel.CreateBounded<ClaudeStreamFrame>(
+        new BoundedChannelOptions(FrameBufferCapacity)
+        {
+            SingleWriter = true,
+            SingleReader = false,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ClaudeControlResult>> _pending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _deniedToolUseIds = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly CancellationTokenSource _discard = new();
     private readonly Task _pump;
     private long _nextRequestId;
     private int _disposed;
@@ -75,22 +86,35 @@ internal sealed class ClaudeStreamConnection : IAsyncDisposable
 
     public bool WasDenied(string toolUseId) => _deniedToolUseIds.ContainsKey(toolUseId);
 
+    /// <summary>
+    /// Writes one frame. Per the <see cref="IClaudeStreamTransport.SendLineAsync"/> contract, <paramref name="ct"/> is
+    /// honored only until the write begins; once it began, the line is written whole.
+    /// </summary>
     public ValueTask SendAsync(string jsonLine, CancellationToken ct) => _transport.SendLineAsync(jsonLine, ct);
 
-    /// <summary>Sends a control request and waits for its <c>control_response</c>, up to <paramref name="timeout"/>.</summary>
-    public async Task<ClaudeControlResult> SendControlRequestAsync(string subtype, TimeSpan timeout, CancellationToken ct)
+    /// <summary>
+    /// Sends a control request and waits for its <c>control_response</c>. <paramref name="timeout"/> bounds both the
+    /// wait for the write slot and the wait for the answer. With <paramref name="awaitResponse"/> false the request is
+    /// only written: its answer, once it arrives, is an unmatched frame that the next turn drains.
+    /// </summary>
+    public async Task<ClaudeControlResult> SendControlRequestAsync(string subtype, TimeSpan timeout, CancellationToken ct,
+        bool awaitResponse = true)
     {
         string requestId = _requestIdPrefix + Interlocked.Increment(ref _nextRequestId).ToString(CultureInfo.InvariantCulture);
         var pending = new TaskCompletionSource<ClaudeControlResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[requestId] = pending;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
         try
         {
             if (_pump.IsCompleted)
                 return new ClaudeControlResult(false, "The Claude CLI stream is closed.");
-            await _transport.SendLineAsync(ClaudeStreamMessages.ControlRequest(requestId, subtype), ct).ConfigureAwait(false);
-            return await pending.Task.WaitAsync(timeout, ct).ConfigureAwait(false);
+            await _transport.SendLineAsync(ClaudeStreamMessages.ControlRequest(requestId, subtype), deadline.Token).ConfigureAwait(false);
+            if (!awaitResponse)
+                return new ClaudeControlResult(true, null);
+            return await pending.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
         }
-        catch (TimeoutException)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             return new ClaudeControlResult(false, $"No control_response to '{subtype}' within {timeout.TotalSeconds:0.#} s.");
         }
@@ -120,7 +144,7 @@ internal sealed class ClaudeStreamConnection : IAsyncDisposable
                     _ = AnswerControlRequestAsync(frame);
                     continue;
                 }
-                _frames.Writer.TryWrite(frame);
+                await BufferAsync(frame).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
@@ -134,6 +158,23 @@ internal sealed class ClaudeStreamConnection : IAsyncDisposable
             _frames.Writer.TryComplete();
             foreach (var pending in _pending.Values)
                 pending.TrySetResult(new ClaudeControlResult(false, "The Claude CLI stream closed."));
+        }
+    }
+
+    /// <summary>Waits for room in the bounded channel; once the connection is closing, frames are dropped instead.</summary>
+    private async ValueTask BufferAsync(ClaudeStreamFrame frame)
+    {
+        if (_discard.IsCancellationRequested)
+            return;
+        try
+        {
+            await _frames.Writer.WriteAsync(frame, _discard.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_discard.IsCancellationRequested)
+        {
+        }
+        catch (ChannelClosedException)
+        {
         }
     }
 
@@ -192,20 +233,49 @@ internal sealed class ClaudeStreamConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>Closes the transport and waits for the pump to finish.</summary>
-    public async Task CloseAsync()
+    /// <summary>
+    /// Closes the transport and waits for the pump to finish. <paramref name="ct"/> cuts the transport's graceful
+    /// shutdown short (it then kills the process tree); the read loop is always cancelled, even when closing fails.
+    /// </summary>
+    public async Task CloseAsync(CancellationToken ct = default)
     {
-        await _transport.CloseAsync(CancellationToken.None).ConfigureAwait(false);
-        await _shutdown.CancelAsync().ConfigureAwait(false);
-        await _pump.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // Stop buffering first: a pump waiting on a full channel must keep draining stdout so the CLI can exit.
+        await CancelQuietlyAsync(_discard).ConfigureAwait(false);
+        try
+        {
+            await _transport.CloseAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            await CancelQuietlyAsync(_shutdown).ConfigureAwait(false);
+            await _pump.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        await CloseAsync().ConfigureAwait(false);
-        await _transport.DisposeAsync().ConfigureAwait(false);
-        _shutdown.Dispose();
+        try
+        {
+            await CloseAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            await _transport.DisposeAsync().ConfigureAwait(false);
+            _shutdown.Dispose();
+            _discard.Dispose();
+        }
+    }
+
+    private static async Task CancelQuietlyAsync(CancellationTokenSource source)
+    {
+        try
+        {
+            await source.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 }

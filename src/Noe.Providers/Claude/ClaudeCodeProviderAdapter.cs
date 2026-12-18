@@ -20,6 +20,15 @@ public sealed class ClaudeControlException(string subtype, string? error)
 }
 
 /// <summary>
+/// An open was refused by the owner fence: a stale (equal or lower) owner epoch (<see cref="NoeErrorCode.StaleEpoch"/>)
+/// or a native session that belongs to another thread (<see cref="NoeErrorCode.Conflict"/>).
+/// </summary>
+public sealed class ClaudeSessionFenceException(NoeError error) : InvalidOperationException(error.Message)
+{
+    public NoeError Error { get; } = error;
+}
+
+/// <summary>
 /// Claude Code <c>stream-json</c> adapter (<see cref="HarnessParity.ClaudeCode"/>, packet E06b). One long-lived
 /// <c>claude --print --output-format stream-json --input-format stream-json --verbose</c> process per session, started
 /// with an isolated environment; each turn writes one user frame and normalizes frames until the CLI's <c>result</c>.
@@ -41,6 +50,7 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     private readonly Func<Guid> _newGuid;
     private readonly ConcurrentDictionary<ProviderThreadId, ClaudeLiveSession> _sessions = new();
     private readonly ClaudePreparedCompactionSupport _preparedCompaction;
+    private readonly ClaudeConfigDirectory _configDirectory;
     private ProbeState _state = new(Unprobed, ProviderCapabilities.None, null);
 
     private sealed record ProbeState(ProviderGeneration Generation, ProviderCapabilities Capabilities, string? CliVersion);
@@ -65,6 +75,7 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         _hostEnvironment = hostEnvironment;
         _newGuid = guidFactory ?? Guid.NewGuid;
         _preparedCompaction = new ClaudePreparedCompactionSupport(this);
+        _configDirectory = new ClaudeConfigDirectory(_options.ConfigDirectory);
     }
 
     public ProviderInstanceId InstanceId => _options.InstanceId;
@@ -90,7 +101,8 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     {
         ct.ThrowIfCancellationRequested();
         var probedAt = _timeProvider.GetUtcNow();
-        var environment = ClaudeEnvironmentBuilder.Build(_options, hostEnvironment: _hostEnvironment);
+        var environment = ClaudeEnvironmentBuilder.Build(_options, hostEnvironment: _hostEnvironment,
+            configDirectory: _configDirectory.Resolve());
         var result = await _versionProbe.ProbeAsync(_options.BinaryPath, ResolveWorkingDirectory(null), environment,
             _options.VersionProbeTimeout, ct).ConfigureAwait(false);
         var diagnostics = result.Diagnostics.ToList();
@@ -117,6 +129,11 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         return new ProbeResult(InstanceId, ProbeStatus.Ready, generation, capabilities, probedAt, diagnostics);
     }
 
+    /// <summary>
+    /// Opens (or resumes) a session and starts its CLI. Resuming a native session that is already open here is an owner
+    /// handover: a strictly higher owner epoch on the same thread retires the old session and tears its CLI down before
+    /// the new one resumes the transcript; an equal or lower epoch is refused as stale, another thread as a conflict.
+    /// </summary>
     public async Task<ProviderSession> OpenSessionAsync(OpenSessionRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -133,17 +150,43 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
             new ProviderThreadId(nativeId), nativeId, _timeProvider.GetUtcNow());
         var live = new ClaudeLiveSession(session, request, resume,
             new ClaudeCachePolicy(_timeProvider, _options.UseExtendedPromptCacheTtl), _options.ContextWindowTokens);
-        if (!_sessions.TryAdd(session.NativeSessionId, live))
-            throw new InvalidOperationException($"Claude session '{nativeId}' is already open on this adapter.");
+        var key = session.NativeSessionId;
+
+        ClaudeLiveSession? superseded = null;
+        while (!_sessions.TryAdd(key, live))
+        {
+            if (!_sessions.TryGetValue(key, out var existing))
+                continue;
+            if (!resume)
+                throw new InvalidOperationException($"Claude session '{nativeId}' is already open on this adapter.");
+            if (existing.Session.ThreadId != request.ThreadId)
+                throw new ClaudeSessionFenceException(new NoeError(NoeErrorCode.Conflict,
+                    $"Claude session '{nativeId}' belongs to thread '{existing.Session.ThreadId}', not '{request.ThreadId}'."));
+            if (request.OwnerEpoch.CompareTo(existing.Session.OwnerEpoch) <= 0)
+                throw new ClaudeSessionFenceException(new NoeError(NoeErrorCode.StaleEpoch,
+                    $"StaleEpoch: cannot resume Claude session '{nativeId}' with owner epoch {request.OwnerEpoch} " +
+                    $"(open with epoch {existing.Session.OwnerEpoch})."));
+            if (_sessions.TryUpdate(key, live, existing))
+            {
+                superseded = existing;
+                break;
+            }
+        }
 
         try
         {
+            if (superseded is not null)
+            {
+                // The newer owner wins: the old CLI is gone before a second one resumes the same transcript.
+                superseded.Retire();
+                await superseded.DisposeAsync().ConfigureAwait(false);
+            }
             await StartConnectionAsync(live, ct).ConfigureAwait(false);
             return session;
         }
         catch
         {
-            _sessions.TryRemove(session.NativeSessionId, out _);
+            _sessions.TryRemove(KeyValuePair.Create(key, live));
             await live.DisposeAsync().ConfigureAwait(false);
             throw;
         }
@@ -186,27 +229,50 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         ClaudeStreamConnection? connection = null;
         try
         {
+            // Re-checked under the gate: a close, a retirement (transcript adoption) or a newer owner while this turn
+            // waited wins, and no CLI is ever relaunched for a session that is no longer open.
+            if (!IsCurrent(live))
+            {
+                ended = true;
+                yield return stamp.Failed(ProviderFailureKind.Protocol,
+                    $"Claude session '{session.NativeSessionId}' was closed or retired.", retryable: false);
+                yield break;
+            }
+
             string? startError = await PrepareConnectionAsync(live, ct).ConfigureAwait(false);
             connection = live.Connection;
             if (startError is not null || connection is null)
             {
                 ended = true;
-                yield return stamp.Failed(ProviderFailureKind.Transport, startError ?? "The Claude CLI is not running.", retryable: true);
+                bool open = IsCurrent(live);
+                yield return stamp.Failed(open ? ProviderFailureKind.Transport : ProviderFailureKind.Protocol,
+                    startError ?? "The Claude CLI is not running.", retryable: open);
                 yield break;
             }
 
             var normalizer = new ClaudeTurnNormalizer(stamp, live, connection.WasDenied, _timeProvider,
                 _options.MaxDiagnosticsPerTurn, CliVersion);
             normalizer.BeginRequest(_timeProvider.GetUtcNow());
-            string? sendError = await TrySendAsync(connection, ClaudeStreamMessages.UserText(turn.Prompt, live.NativeSessionId), ct)
-                .ConfigureAwait(false);
-            if (sendError is not null)
+            var send = await SendTurnFrameAsync(live, connection, normalizer,
+                ClaudeStreamMessages.UserText(turn.Prompt, live.NativeSessionId), ct).ConfigureAwait(false);
+            switch (send.Kind)
             {
-                ended = true;
-                yield return ct.IsCancellationRequested
-                    ? stamp.Completed(TokenUsage.Zero, TurnStopReason.Interrupted)
-                    : stamp.Failed(ProviderFailureKind.Transport, sendError, retryable: true);
-                yield break;
+                case SendKind.CancelledBeforeWrite:
+                    // Nothing reached the CLI: the turn never started.
+                    ended = true;
+                    yield return stamp.Completed(TokenUsage.Zero, TurnStopReason.Interrupted);
+                    yield break;
+                case SendKind.Failed:
+                    // The process was torn down: a partial frame can never be completed by the next turn's write.
+                    ended = true;
+                    yield return stamp.Failed(ProviderFailureKind.Transport, send.Error!, retryable: true);
+                    yield break;
+                case SendKind.CancelledDuringWrite:
+                    // Interrupted and drained to its result, or the process was torn down: either way it is settled.
+                    ended = true;
+                    foreach (var providerEvent in send.Events!)
+                        yield return providerEvent;
+                    yield break;
             }
 
             var buffer = new List<ProviderEvent>();
@@ -231,13 +297,14 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
                         break;
                 }
 
+                // Settled before anything is yielded: a consumer that stops at the terminal event (or anywhere after the
+                // CLI's result) has not abandoned the turn, so the CLI is neither interrupted nor relaunched.
+                if (normalizer.IsTerminal)
+                    ended = true;
                 foreach (var providerEvent in buffer)
                     yield return providerEvent;
-                if (normalizer.IsTerminal)
-                {
-                    ended = true;
+                if (ended)
                     yield break;
-                }
             }
         }
         finally
@@ -325,19 +392,32 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         return TryGetFencedLiveSession(session, out var live, out _) ? live.Cache.Snapshot() : null;
     }
 
-    /// <summary>Closes one session and tears down its CLI process.</summary>
+    /// <summary>
+    /// Closes one session and tears down its CLI process. Fenced: only the current owner (same thread and owner epoch)
+    /// can close it, and only the exact session it opened is removed, so a stale owner never kills a newer owner's
+    /// session. A stale or unknown session is a no-op.
+    /// </summary>
     public async Task CloseSessionAsync(ProviderSession session, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (_sessions.TryRemove(session.NativeSessionId, out var live))
+        if (!TryGetFencedLiveSession(session, out var live, out _))
+            return;
+        if (_sessions.TryRemove(KeyValuePair.Create(session.NativeSessionId, live)))
             await live.DisposeAsync().ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var key in _sessions.Keys.ToArray())
-            if (_sessions.TryRemove(key, out var live))
-                await live.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            foreach (var key in _sessions.Keys.ToArray())
+                if (_sessions.TryRemove(key, out var live))
+                    await live.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _configDirectory.Dispose();
+        }
     }
 
     // ---- internals shared with ClaudePreparedCompactionSupport ----
@@ -365,11 +445,17 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     internal ClaudeLiveSession RequireFencedLiveSession(ProviderSession session) =>
         TryGetFencedLiveSession(session, out var live, out var error) ? live : throw new InvalidOperationException(error.Message);
 
+    /// <summary>Retires a session; a newer owner's session under the same native ID is never removed.</summary>
     internal void RetireSession(ClaudeLiveSession live)
     {
         live.Retire();
-        _sessions.TryRemove(live.Session.NativeSessionId, out _);
+        _sessions.TryRemove(KeyValuePair.Create(live.Session.NativeSessionId, live));
     }
+
+    /// <summary>True while <paramref name="live"/> is open, not retired, and still the adapter's entry for its native ID.</summary>
+    internal bool IsCurrent(ClaudeLiveSession live) =>
+        !live.IsRetired && !live.IsClosed &&
+        _sessions.TryGetValue(live.Session.NativeSessionId, out var current) && ReferenceEquals(current, live);
 
     internal ClaudeStreamLaunchSpec BuildLaunchSpec(OpenSessionRequest request, string sessionId, bool resume, ClaudeStreamProcessRole role)
     {
@@ -390,11 +476,10 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         if (_options.MaxTurns is { } maxTurns)
             args.AddRange(["--max-turns", maxTurns.ToString(CultureInfo.InvariantCulture)]);
         if (_options.McpConfigPath is { } mcp)
-        {
             args.AddRange(["--mcp-config", ClaudeArgumentGuard.RequireAbsolutePath(mcp, nameof(_options.McpConfigPath))]);
-            if (_options.StrictMcpConfig)
-                args.Add("--strict-mcp-config");
-        }
+        // Always, not only with --mcp-config: ambient user or project MCP configuration must never load.
+        if (_options.StrictMcpConfig)
+            args.Add("--strict-mcp-config");
         if (_options.PermissionPromptViaStdio)
             args.AddRange(["--permission-prompt-tool", "stdio"]);
 
@@ -403,7 +488,8 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
             ClaudeArgumentGuard.RequireSafeBinary(_options.BinaryPath, nameof(_options.BinaryPath)),
             args,
             ResolveWorkingDirectory(request.WorkspacePath),
-            ClaudeEnvironmentBuilder.Build(_options, request.GrantRef, request.EnvironmentRef, _hostEnvironment),
+            ClaudeEnvironmentBuilder.Build(_options, request.GrantRef, request.EnvironmentRef, _hostEnvironment,
+                _configDirectory.Resolve()),
             _options.ShutdownGracePeriod,
             _options.MaxLineBytes,
             _options.MaxStderrChars);
@@ -412,7 +498,11 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     internal ClaudeStreamConnection CreateConnection(IClaudeStreamTransport transport) =>
         new(transport, _options.MaxLineBytes, _permissionHandler, _timeProvider);
 
-    /// <summary>Runs native <c>/compact</c>. The caller holds the session's turn gate.</summary>
+    /// <summary>
+    /// Runs native <c>/compact</c>. The caller holds the session's turn gate. Honest under cancellation and process loss:
+    /// a <c>compact_boundary</c> already observed is reported as the completed compaction; a <c>/compact</c> that may have
+    /// reached the CLI but never produced a result is reported as an uncertain failure, with the prompt cache invalidated.
+    /// </summary>
     internal async Task<CompactionOutcome> RunNativeCompactCoreAsync(ClaudeLiveSession live, CompactionOutcomeKind successKind,
         string reasonPrefix, CancellationToken ct)
     {
@@ -430,14 +520,16 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
                 _options.MaxDiagnosticsPerTurn, CliVersion);
             var sink = new List<ProviderEvent>();
             normalizer.BeginRequest(_timeProvider.GetUtcNow());
-            if (await TrySendAsync(connection, ClaudeStreamMessages.UserText("/compact", live.NativeSessionId), ct).ConfigureAwait(false)
-                is { } sendError)
-            {
-                ct.ThrowIfCancellationRequested();
-                return new CompactionOutcome(CompactionOutcomeKind.Failed, 0, 0, null, null, $"{reasonPrefix}: {sendError}");
-            }
+            var send = await SendTurnFrameAsync(live, connection, normalizer,
+                ClaudeStreamMessages.UserText("/compact", live.NativeSessionId), ct).ConfigureAwait(false);
+            if (send.Kind == SendKind.CancelledBeforeWrite)
+                ct.ThrowIfCancellationRequested(); // nothing reached the CLI: the cancellation is certain
+            if (send.Kind == SendKind.Failed)
+                return Uncertain(live, reasonPrefix, send.Error!);
 
-            while (!normalizer.IsTerminal)
+            bool cancelled = send.Kind == SendKind.CancelledDuringWrite;
+            string? lost = null;
+            while (!normalizer.IsTerminal && !cancelled)
             {
                 var step = await ReadStepAsync(connection.Frames, ct).ConfigureAwait(false);
                 if (step.Kind == StepKind.Frame)
@@ -449,22 +541,37 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
                 {
                     normalizer.TransportClosed(connection.Transport.ExitCode, connection.Transport.StderrDiagnostics);
                     await live.CloseConnectionAsync().ConfigureAwait(false);
+                    lost = "the Claude CLI exited before its result";
                     break;
                 }
                 await CancelActiveTurnAsync(live, connection, normalizer).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
+                cancelled = true;
             }
 
             var boundary = normalizer.LastCompactBoundary;
-            if (normalizer.Terminal is ProviderEvent.TurnFailed failed)
-                return new CompactionOutcome(CompactionOutcomeKind.Failed, boundary?.PreTokens ?? 0, boundary?.PostTokens ?? 0,
-                    null, null, $"{reasonPrefix}: {failed.Message}");
             if (boundary is null)
+            {
+                if (!normalizer.HasResult)
+                    return Uncertain(live, reasonPrefix, lost ?? "cancelled before the CLI's result");
+                if (cancelled)
+                    ct.ThrowIfCancellationRequested(); // settled by its result without a boundary: nothing was compacted
+                if (normalizer.Terminal is ProviderEvent.TurnFailed failedWithoutBoundary)
+                    return new CompactionOutcome(CompactionOutcomeKind.Failed, 0, 0, null, null,
+                        $"{reasonPrefix}: {failedWithoutBoundary.Message}");
                 return new CompactionOutcome(CompactionOutcomeKind.Skipped, 0, 0, null, null,
                     $"{reasonPrefix}: no compact_boundary ({ClaudeSecretRedactor.Scrub(normalizer.ResultText ?? "no result text", 200)})");
+            }
+
+            // The boundary is on the transcript: the compaction happened, whatever ended the request afterwards.
+            if (normalizer.HasResult && !cancelled && normalizer.Terminal is ProviderEvent.TurnFailed failed)
+                return new CompactionOutcome(CompactionOutcomeKind.Failed, boundary.PreTokens ?? 0, boundary.PostTokens ?? 0,
+                    null, null, $"{reasonPrefix}: {failed.Message}");
             string tokens = boundary.PostTokens is null ? "; post-compaction tokens not reported" : string.Empty;
+            string ending = !normalizer.HasResult ? $"; the request then ended without a result ({lost ?? "cancelled"})"
+                : cancelled ? "; the request was then interrupted"
+                : string.Empty;
             return new CompactionOutcome(successKind, boundary.PreTokens ?? 0, boundary.PostTokens ?? 0, boundary.Ordinal, null,
-                $"{reasonPrefix}: compact_boundary trigger={boundary.Trigger ?? "unknown"}{tokens}");
+                $"{reasonPrefix}: compact_boundary trigger={boundary.Trigger ?? "unknown"}{tokens}{ending}");
         }
         finally
         {
@@ -472,14 +579,30 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         }
     }
 
+    /// <summary>
+    /// <c>/compact</c> may have reached the CLI but no result proves what happened: the transcript may or may not be
+    /// compacted, so the prompt cache is assumed cold and the outcome says so.
+    /// </summary>
+    private static CompactionOutcome Uncertain(ClaudeLiveSession live, string reasonPrefix, string why)
+    {
+        live.Cache.Invalidate();
+        return new CompactionOutcome(CompactionOutcomeKind.Failed, 0, 0, null, null,
+            $"{reasonPrefix}: uncertain: /compact was sent but no result arrived ({why}); the transcript may or may not be compacted.");
+    }
+
     internal static CompactionOutcome TurnActiveOutcome() => new(CompactionOutcomeKind.Skipped, 0, 0, null, null,
         "turn-active: /compact is only sent on an idle turn.");
 
-    /// <summary>Ensures a running CLI process with no stale frames. Returns an error message, or null.</summary>
+    /// <summary>
+    /// Ensures a running CLI process with no stale frames. Returns an error message, or null. A session that is closed,
+    /// retired or superseded is never relaunched.
+    /// </summary>
     internal async Task<string?> PrepareConnectionAsync(ClaudeLiveSession live, CancellationToken ct)
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
+            if (!IsCurrent(live))
+                return $"Claude session '{live.NativeSessionId}' was closed or retired.";
             if (live.Connection is not { IsClosed: false } connection)
             {
                 await live.CloseConnectionAsync().ConfigureAwait(false);
@@ -520,7 +643,13 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     {
         var spec = BuildLaunchSpec(live.OpenRequest, live.NativeSessionId, live.HasTranscript, ClaudeStreamProcessRole.LiveSession);
         var transport = await _transportFactory.StartAsync(spec, ct).ConfigureAwait(false);
-        live.SetConnection(CreateConnection(transport));
+        var connection = CreateConnection(transport);
+        if (!live.TrySetConnection(connection))
+        {
+            // Closed or retired while the CLI was starting: tear it down instead of leaving an orphan behind.
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException($"Claude session '{live.NativeSessionId}' was closed while its CLI was starting.");
+        }
     }
 
     private async Task<bool> AcquireTurnGateAsync(ClaudeLiveSession live, DeliveryMode delivery, CancellationToken ct)
@@ -547,7 +676,9 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     }
 
     /// <summary>
-    /// Interrupts the running turn and drains it until the CLI's <c>result</c>. If the CLI does not settle within
+    /// Interrupts the running turn and drains it until the CLI's <c>result</c>. Frames are read while the interrupt's
+    /// control response is pending, so a full frame buffer can never hold that response back. If the CLI rejects the
+    /// interrupt, or does not settle within <see cref="ClaudeCodeProviderOptions.ControlResponseTimeout"/> plus
     /// <see cref="ClaudeCodeProviderOptions.InterruptDrainTimeout"/>, its process tree is torn down so nothing leaks.
     /// </summary>
     internal async Task<List<ProviderEvent>> CancelActiveTurnAsync(ClaudeLiveSession live, ClaudeStreamConnection connection,
@@ -555,37 +686,62 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     {
         var events = new List<ProviderEvent>();
         live.RequestInterrupt();
-        var result = await connection.SendControlRequestAsync("interrupt", _options.ControlResponseTimeout, CancellationToken.None)
-            .ConfigureAwait(false);
-        if (result.Succeeded)
+        var interrupt = connection.SendControlRequestAsync("interrupt", _options.ControlResponseTimeout, CancellationToken.None);
+        using var drain = new CancellationTokenSource(_options.ControlResponseTimeout + _options.InterruptDrainTimeout);
+        Task<ReadStep>? read = null;
+        bool acknowledged = false;
+        while (!normalizer.IsTerminal)
         {
-            using var drain = new CancellationTokenSource(_options.InterruptDrainTimeout);
-            while (!normalizer.IsTerminal)
+            read ??= ReadStepAsync(connection.Frames, drain.Token).AsTask();
+            if (!acknowledged && !read.IsCompleted)
             {
-                var step = await ReadStepAsync(connection.Frames, drain.Token).ConfigureAwait(false);
-                if (step.Kind != StepKind.Frame)
-                    break;
-                normalizer.Process(step.Frame!, events);
+                await Task.WhenAny(read, interrupt).ConfigureAwait(false);
+                if (!read.IsCompleted)
+                {
+                    if (!(await interrupt.ConfigureAwait(false)).Succeeded)
+                        break;
+                    acknowledged = true;
+                    continue;
+                }
             }
+            var step = await read.ConfigureAwait(false);
+            read = null;
+            if (step.Kind != StepKind.Frame)
+                break;
+            normalizer.Process(step.Frame!, events);
         }
+        if (read is not null)
+        {
+            await drain.CancelAsync().ConfigureAwait(false);
+            await read.ConfigureAwait(false);
+        }
+
         if (!normalizer.IsTerminal)
         {
             await live.CloseConnectionAsync().ConfigureAwait(false);
             live.UnsettledTurns = 0;
             events.Add(normalizer.InterruptedWithoutResult());
         }
+        else
+        {
+            // Consume the acknowledgement (bounded by its own timeout) so it never surfaces in the next turn.
+            await interrupt.ConfigureAwait(false);
+        }
         return events;
     }
 
-    /// <summary>The consumer stopped enumerating before the turn's result: interrupt it and drain it before the next turn.</summary>
+    /// <summary>
+    /// The consumer stopped enumerating before the turn's result: interrupt it, and let the next turn drain it before
+    /// writing anything. The interrupt is only written here; its answer is drained with the result.
+    /// </summary>
     private async Task AbandonTurnAsync(ClaudeLiveSession live, ClaudeStreamConnection? connection)
     {
         if (connection is null || connection.IsClosed || !ReferenceEquals(connection, live.Connection))
             return;
         live.UnsettledTurns++;
         live.RequestInterrupt();
-        await connection.SendControlRequestAsync("interrupt", _options.ControlResponseTimeout, CancellationToken.None)
-            .ConfigureAwait(false);
+        await connection.SendControlRequestAsync("interrupt", _options.ControlResponseTimeout, CancellationToken.None,
+            awaitResponse: false).ConfigureAwait(false);
     }
 
     private static async Task<bool> DrainResultsAsync(ClaudeStreamConnection connection, int results, TimeSpan timeout)
@@ -603,22 +759,69 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         return true;
     }
 
-    private static async Task<string?> TrySendAsync(ClaudeStreamConnection connection, string line, CancellationToken ct)
+    private enum SendKind
     {
+        /// <summary>The frame was written whole.</summary>
+        Sent,
+
+        /// <summary>The caller cancelled before the write began: nothing reached the CLI.</summary>
+        CancelledBeforeWrite,
+
+        /// <summary>The caller cancelled while the write was in flight; the turn was interrupted and settled.</summary>
+        CancelledDuringWrite,
+
+        /// <summary>The write failed; the process was torn down because a partial frame may be on its stdin.</summary>
+        Failed,
+    }
+
+    private sealed record SendOutcome(SendKind Kind, string? Error = null, List<ProviderEvent>? Events = null);
+
+    /// <summary>
+    /// Writes a turn's user frame. The caller's token never reaches the pipe, so the frame is written whole or not at
+    /// all. A cancellation that arrives while the write is in flight is supervised like a cancelled turn (interrupt and
+    /// drain, or teardown), so a prompt that reached the CLI can never answer into the next turn.
+    /// </summary>
+    private async Task<SendOutcome> SendTurnFrameAsync(ClaudeLiveSession live, ClaudeStreamConnection connection,
+        ClaudeTurnNormalizer normalizer, string line, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+            return new SendOutcome(SendKind.CancelledBeforeWrite);
+        Task send;
         try
         {
-            await connection.SendAsync(line, ct).ConfigureAwait(false);
-            return null;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            return "cancelled";
+            send = connection.SendAsync(line, CancellationToken.None).AsTask();
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            return $"Could not write to the Claude CLI: {ex.GetType().Name}.";
+            return await FailWriteAsync(live, ex).ConfigureAwait(false);
+        }
+
+        try
+        {
+            await send.WaitAsync(ct).ConfigureAwait(false);
+            return new SendOutcome(SendKind.Sent);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !send.IsFaulted && !send.IsCanceled)
+        {
+            ObserveFault(send);
+            var events = await CancelActiveTurnAsync(live, connection, normalizer).ConfigureAwait(false);
+            return new SendOutcome(SendKind.CancelledDuringWrite, null, events);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
+        {
+            return await FailWriteAsync(live, send.Exception?.InnerException ?? ex).ConfigureAwait(false);
         }
     }
+
+    private static async Task<SendOutcome> FailWriteAsync(ClaudeLiveSession live, Exception ex)
+    {
+        await live.CloseConnectionAsync().ConfigureAwait(false);
+        live.UnsettledTurns = 0;
+        return new SendOutcome(SendKind.Failed, $"Could not write to the Claude CLI: {ex.GetType().Name}.");
+    }
+
+    private static void ObserveFault(Task task) => _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     private enum StepKind
     {

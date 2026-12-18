@@ -55,12 +55,18 @@ public static class ClaudeEnvironmentBuilder
             throw new ArgumentException($"Environment override '{key}' contains NUL.", nameof(value));
     }
 
-    /// <summary>Builds the isolated environment for one child process.</summary>
+    /// <summary>
+    /// Builds the isolated environment for one child process. <c>CLAUDE_CONFIG_DIR</c> is always set, to
+    /// <paramref name="configDirectory"/> (the adapter's prepared per-instance directory) or else to
+    /// <see cref="ClaudeCodeProviderOptions.ConfigDirectory"/>; with neither, the build fails rather than letting the CLI
+    /// fall back to the host's <c>$HOME/.claude</c> (its logins, settings and MCP servers).
+    /// </summary>
     public static IReadOnlyDictionary<string, string> Build(
         ClaudeCodeProviderOptions options,
         GrantId? grantRef = null,
         string? environmentRef = null,
-        IReadOnlyDictionary<string, string>? hostEnvironment = null)
+        IReadOnlyDictionary<string, string>? hostEnvironment = null,
+        string? configDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -87,8 +93,9 @@ public static class ClaudeEnvironmentBuilder
             }
         }
 
-        if (options.ConfigDirectory is not null)
-            env[ConfigDirVariable] = Path.GetFullPath(ClaudeArgumentGuard.RequireAbsolutePath(options.ConfigDirectory, nameof(options.ConfigDirectory)));
+        string isolatedConfig = configDirectory ?? options.ConfigDirectory ?? throw new InvalidOperationException(
+            "An isolated CLAUDE_CONFIG_DIR is required: the Claude CLI must never fall back to the host's ~/.claude.");
+        env[ConfigDirVariable] = Path.GetFullPath(ClaudeArgumentGuard.RequireAbsolutePath(isolatedConfig, nameof(configDirectory)));
         if (options.ApiKey is not null)
             env[ApiKeyVariable] = ClaudeArgumentGuard.RequireCredential(options.ApiKey, nameof(options.ApiKey));
         if (options.OAuthToken is not null)

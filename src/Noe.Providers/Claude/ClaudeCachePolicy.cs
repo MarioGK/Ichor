@@ -84,6 +84,10 @@ public sealed class ClaudeCachePolicy
         if (expiry is not { } at)
             return new ClaudeCacheWarmth(false, null, TimeSpan.Zero, EffectiveTtl);
         var remaining = at - CompactionSafetyMargin - _timeProvider.GetUtcNow();
+        // A wall clock stepped backwards must never report warmth beyond what one TTL can provide.
+        var ceiling = EffectiveTtl - CompactionSafetyMargin;
+        if (remaining > ceiling)
+            remaining = ceiling;
         return remaining > TimeSpan.Zero
             ? new ClaudeCacheWarmth(true, at, remaining, EffectiveTtl)
             : new ClaudeCacheWarmth(false, at, TimeSpan.Zero, EffectiveTtl);

@@ -58,7 +58,10 @@ public interface IClaudeStreamTransport : IAsyncDisposable
     /// <summary>Bounded stderr captured from the process.</summary>
     string StderrDiagnostics { get; }
 
-    /// <summary>Writes one single-line JSON frame followed by LF.</summary>
+    /// <summary>
+    /// Writes one single-line JSON frame followed by LF. <paramref name="ct"/> is honored only until the write begins:
+    /// once begun, the line is written whole, so an <see cref="OperationCanceledException"/> means nothing was written.
+    /// </summary>
     ValueTask SendLineAsync(string jsonLine, CancellationToken ct);
 
     /// <summary>Reads stdout frames until EOF or cancellation. Called by exactly one reader.</summary>

@@ -67,6 +67,15 @@ internal sealed class ClaudeTurnNormalizer
 {
     private const int MaxToolSummaryChars = 2048;
 
+    /// <summary>
+    /// Ceiling for one wire token count (2^53). Larger counts are bogus; clamping keeps every <see cref="TokenUsage"/>
+    /// total, and sums of many of them downstream, far from <see cref="long"/> overflow.
+    /// </summary>
+    internal const long MaxWireTokens = 1L << 53;
+
+    /// <summary>Ceiling for a reported turn cost, so downstream decimal sums cannot overflow.</summary>
+    internal const decimal MaxWireCostUsd = 1_000_000_000m;
+
     private readonly ClaudeEventStamp _stamp;
     private readonly ClaudeLiveSession _live;
     private readonly Func<string, bool> _wasDenied;
@@ -83,6 +92,7 @@ internal sealed class ClaudeTurnNormalizer
     private string? _lastStopReason;
     private TokenUsage _accumulated;
     private int _diagnostics;
+    private bool _sessionDriftReported;
 
     public ClaudeTurnNormalizer(
         ClaudeEventStamp stamp,
@@ -109,6 +119,9 @@ internal sealed class ClaudeTurnNormalizer
     public bool IsTerminal => Terminal is not null;
 
     public ClaudeCompactBoundary? LastCompactBoundary { get; private set; }
+
+    /// <summary>True once the CLI's <c>result</c> frame for this request arrived (the CLI settled the request).</summary>
+    public bool HasResult { get; private set; }
 
     public string? ResultSubtype { get; private set; }
     public string? ResultText { get; private set; }
@@ -137,8 +150,14 @@ internal sealed class ClaudeTurnNormalizer
                 return;
         }
 
-        if (frame.IsMainChain && frame.Type is "system" or "result" or "assistant" or "user")
-            _live.ObserveSessionId(frame.SessionId);
+        if (frame.IsMainChain && (frame.Type is "system" or "result" or "assistant" or "user") &&
+            !_live.ObserveSessionId(frame.SessionId) && !_sessionDriftReported)
+        {
+            // The bound native ID is kept: rebinding would desync the session map, resume token and adoption checks.
+            _sessionDriftReported = true;
+            Diagnostic(output, "claude.session_id.drift",
+                $"The CLI reported session '{frame.SessionId}' on session '{_live.NativeSessionId}'; the bound session ID is kept.");
+        }
 
         switch (frame.Type)
         {
@@ -385,13 +404,14 @@ internal sealed class ClaudeTurnNormalizer
     private void OnResult(ClaudeStreamFrame frame, List<ProviderEvent> output)
     {
         FlushCurrent(output);
+        HasResult = true;
         var root = frame.Root;
         ResultSubtype = frame.Subtype;
         ResultIsError = ClaudeJson.GetBool(root, "is_error") ?? false;
         ResultText = ClaudeJson.GetString(root, "result");
         ResultDurationMs = ClaudeJson.GetInt64(root, "duration_ms");
 
-        decimal cost = ClaudeJson.GetDecimal(root, "total_cost_usd") ?? 0m;
+        decimal cost = Math.Min(ClaudeJson.GetDecimal(root, "total_cost_usd") ?? 0m, MaxWireCostUsd);
         var usage = ClaudeJson.TryGetObject(root, "usage", out var usageElement)
             ? ReadUsage(usageElement) with { CostUsd = cost }
             : _accumulated with { CostUsd = cost };
@@ -474,11 +494,10 @@ internal sealed class ClaudeTurnNormalizer
         entry.Flushed = true;
         if (!entry.Seen)
             return;
-        var usage = new TokenUsage(entry.Input, entry.Output, entry.CacheRead, entry.CacheWrite, 0, 0m);
-        _accumulated += usage;
-        _live.Cache.RecordCacheActivity(entry.Anchor, entry.CacheRead, entry.CacheWrite);
-        output?.Add(_stamp.Usage(usage, checked(entry.Input + entry.CacheRead + entry.CacheWrite + entry.Output),
-            _live.ContextWindowTokens));
+        var usage = Clamp(new TokenUsage(entry.Input, entry.Output, entry.CacheRead, entry.CacheWrite, 0, 0m));
+        _accumulated = SaturatingAdd(_accumulated, usage);
+        _live.Cache.RecordCacheActivity(entry.Anchor, usage.CacheRead, usage.CacheWrite);
+        output?.Add(_stamp.Usage(usage, usage.Total, _live.ContextWindowTokens));
     }
 
     private void Diagnostic(List<ProviderEvent> output, string source, string payload)
@@ -489,13 +508,34 @@ internal sealed class ClaudeTurnNormalizer
         output.Add(_stamp.Raw(source, ClaudeSecretRedactor.Scrub(payload, 512)));
     }
 
-    private static TokenUsage ReadUsage(JsonElement usage) => new(
+    private static TokenUsage ReadUsage(JsonElement usage) => Clamp(new(
         ClaudeJson.GetInt64(usage, "input_tokens") ?? 0,
         ClaudeJson.GetInt64(usage, "output_tokens") ?? 0,
         ClaudeJson.GetInt64(usage, "cache_read_input_tokens") ?? 0,
         ClaudeJson.GetInt64(usage, "cache_creation_input_tokens") ?? 0,
         0,
-        0m);
+        0m));
+
+    /// <summary>Clamps every count to [0, <see cref="MaxWireTokens"/>] and the cost to [0, <see cref="MaxWireCostUsd"/>].</summary>
+    internal static TokenUsage Clamp(TokenUsage usage) => new(
+        ClampTokens(usage.Input),
+        ClampTokens(usage.Output),
+        ClampTokens(usage.CacheRead),
+        ClampTokens(usage.CacheWrite),
+        ClampTokens(usage.Reasoning),
+        Math.Clamp(usage.CostUsd, 0m, MaxWireCostUsd));
+
+    /// <summary>Adds two usages without ever throwing: each count saturates at <see cref="MaxWireTokens"/>.</summary>
+    internal static TokenUsage SaturatingAdd(TokenUsage left, TokenUsage right)
+    {
+        left = Clamp(left);
+        right = Clamp(right);
+        // Both operands are at most 2^53, so neither sum can overflow before it is clamped.
+        return Clamp(new TokenUsage(left.Input + right.Input, left.Output + right.Output, left.CacheRead + right.CacheRead,
+            left.CacheWrite + right.CacheWrite, left.Reasoning + right.Reasoning, left.CostUsd + right.CostUsd));
+    }
+
+    private static long ClampTokens(long tokens) => Math.Clamp(tokens, 0L, MaxWireTokens);
 
     private static string Summarize(JsonElement block)
     {

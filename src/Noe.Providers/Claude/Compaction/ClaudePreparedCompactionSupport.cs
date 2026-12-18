@@ -10,9 +10,11 @@ namespace Noe.Providers.Claude.Compaction;
 /// <summary>
 /// Speculative compaction over the verified transcript bridge (plan §14.2, F05 Option A). Prepare forks the source
 /// transcript through <see cref="IClaudeTranscriptCompactionSeam"/>, runs <c>/compact</c> on the copy in a helper CLI
-/// process and confirms that process exited. Adopt (idle turn only) closes the source writer, stages the splice and
-/// retires the live session; the caller commits the native pointer through the bridge's recovery and reopens the
-/// thread with the copy's session ID. Any bridge failure falls back to native blocking <c>/compact</c>.
+/// process and confirms that process exited. Adopt (idle turn only) claims the prepared copy, closes the source writer,
+/// stages the splice, commits the native pointer through <see cref="IClaudeTranscriptCompactionSeam.CommitAsync"/> and
+/// only then retires the live session and reports <see cref="CompactionOutcomeKind.Compacted"/>; the caller reopens the
+/// thread with the copy's session ID. A bridge failure before staging falls back to native blocking <c>/compact</c>; an
+/// uncertain stage or commit retires the session and fails, leaving the decision to the bridge's recovery.
 /// </summary>
 internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter adapter) : IPreparedCompactionSupport
 {
@@ -95,7 +97,13 @@ internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter 
             return ClaudeCodeProviderAdapter.TurnActiveOutcome();
         try
         {
-            _prepared.TryRemove(handle.CopySessionId, out _);
+            // Re-checked under the gate: a close, a retirement or a newer owner since the fence above wins.
+            if (!adapter.IsCurrent(live))
+                return Failed("the session was closed or retired before adoption started");
+            // Claimed atomically: a concurrent DiscardAsync or a second adoption either already won or finds nothing.
+            if (!_prepared.TryRemove(KeyValuePair.Create(handle.CopySessionId, prepared)))
+                return Failed("prepared handle is unknown or already consumed");
+
             var decision = adapter.DecideCompaction(session);
             if (!decision.UsesBridge || adapter.Seam is not { } seam)
                 return await Fallback(live, decision.Reason, ct).ConfigureAwait(false);
@@ -103,32 +111,76 @@ internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter 
                 return await Fallback(live, "no settled transcript cursor observed", ct).ConfigureAwait(false);
 
             var fork = prepared.Fork;
-            var staged = await seam.StageAsync(fork.CopySessionId, settled, async (id, token) =>
+            IClaudeStreamTransport? sourceTransport = null;
+            ClaudeSeamResult<ClaudeTranscriptStaged> staged;
+            try
             {
-                if (id == fork.CopySessionId)
-                    return true; // The helper process was closed and its exit confirmed during prepare.
-                if (id != fork.SourceSessionId)
-                    return false;
-                if (live.TakeConnection() is not { } connection)
-                    return true;
-                await using (connection.ConfigureAwait(false))
+                staged = await seam.StageAsync(fork.CopySessionId, settled, async (id, token) =>
                 {
-                    await connection.CloseAsync().ConfigureAwait(false);
-                    return await connection.Transport.WaitForExitAsync(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
-                }
-            }, ct).ConfigureAwait(false);
+                    if (id == fork.CopySessionId)
+                        return true; // The helper process was closed and its exit confirmed during prepare.
+                    if (id != fork.SourceSessionId)
+                        return false;
+                    if (live.TakeConnection() is not { } connection)
+                        return true;
+                    sourceTransport = connection.Transport;
+                    await using (connection.ConfigureAwait(false))
+                    {
+                        // The bridge's token bounds the whole shutdown: once it fires, the grace period is cut short and
+                        // the process tree is killed, so no source writer outlives the bridge's exit deadline.
+                        await connection.CloseAsync(token).ConfigureAwait(false);
+                        return await connection.Transport.WaitForExitAsync(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                    }
+                }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The seam must report failures as results; a throw (or cancellation) may have left a staged splice.
+                return await RetireUncertainAsync(live,
+                    $"transcript-bridge: staging is uncertain ({Describe(ex)}); do not resume {session.NativeSessionId} " +
+                    $"before the bridge's recovery for intent {fork.CopySessionId:D} decides.").ConfigureAwait(false);
+            }
 
             if (!staged.IsSuccess)
+            {
+                // A source writer whose exit was never confirmed must not get a second writer through `--resume <source>`.
+                if (sourceTransport is { ExitCode: null })
+                    return await RetireUncertainAsync(live,
+                        $"transcript-bridge: {staged.FailureReason}; the source CLI's exit was not confirmed, so the session " +
+                        "was retired instead of falling back to native /compact.").ConfigureAwait(false);
                 return await Fallback(live, $"bridge: {staged.FailureReason}", ct).ConfigureAwait(false);
+            }
 
-            // The live CLI process is gone and the splice is staged: the session cannot take turns until the caller
-            // commits the pointer and reopens the thread on the copy.
+            // Staged: from here on the source must never be resumed until the commit (or the bridge's recovery) decides.
+            var stagedSplice = staged.Value!;
+            string? commitFailure;
+            try
+            {
+                var committed = await seam.CommitAsync(stagedSplice, ct).ConfigureAwait(false);
+                commitFailure = !committed.IsSuccess ? committed.FailureReason
+                    : committed.Value!.IntentId != stagedSplice.IntentId ? "the commit reported another intent"
+                    : null;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                commitFailure = Describe(ex);
+            }
+
+            if (commitFailure is not null)
+                return await RetireUncertainAsync(live,
+                    $"transcript-bridge: commit of staged intent {stagedSplice.IntentId:D} is uncertain ({commitFailure}); " +
+                    $"neither resume {session.NativeSessionId} nor assume a rollback: run the bridge's recovery for intent " +
+                    $"{stagedSplice.IntentId:D} first.").ConfigureAwait(false);
+
+            // The pointer swap is durable: the source session is finished; the caller reopens the thread on the copy.
+            long ordinal = live.CompactionEpoch + 1;
             adapter.RetireSession(live);
+            live.Cache.Invalidate();
             await live.DisposeAsync().ConfigureAwait(false);
             return new CompactionOutcome(CompactionOutcomeKind.Compacted, prepared.TokensBefore ?? 0, prepared.TokensAfter ?? 0,
-                live.CompactionEpoch + 1, session.NativeSessionId,
-                $"transcript-bridge: staged intent {staged.Value!.IntentId:D} at cursor {settled:D}; " +
-                $"commit the pointer, then reopen with ResumeToken={fork.CopySessionId:D}.");
+                ordinal, session.NativeSessionId,
+                $"transcript-bridge: committed intent {stagedSplice.IntentId:D} at cursor {settled:D}; " +
+                $"reopen with ResumeToken={fork.CopySessionId:D}.");
         }
         finally
         {
@@ -136,16 +188,33 @@ internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter 
         }
     }
 
-    /// <summary>Forgets a prepared copy. Files on disk are left for the bridge's scavenger, which proves them unused first.</summary>
+    /// <summary>
+    /// Forgets a prepared copy. Files on disk are left for the bridge's scavenger, which proves them unused first. Only
+    /// the copy this handle names is removed, and an adoption that already claimed it is unaffected.
+    /// </summary>
     public Task DiscardAsync(PreparedCompactionHandle handle, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(handle);
-        _prepared.TryRemove(handle.CopySessionId, out _);
+        if (_prepared.TryGetValue(handle.CopySessionId, out var prepared) && prepared.Handle == handle)
+            _prepared.TryRemove(KeyValuePair.Create(handle.CopySessionId, prepared));
         return Task.CompletedTask;
     }
 
     private Task<CompactionOutcome> Fallback(ClaudeLiveSession live, string reason, CancellationToken ct) =>
         adapter.RunNativeCompactCoreAsync(live, CompactionOutcomeKind.FellBackToNative, $"native /compact fallback ({reason})", ct);
+
+    /// <summary>Fails closed: the session takes no more turns and no CLI is relaunched on its transcript.</summary>
+    private async Task<CompactionOutcome> RetireUncertainAsync(ClaudeLiveSession live, string reason)
+    {
+        adapter.RetireSession(live);
+        live.Cache.Invalidate();
+        await live.DisposeAsync().ConfigureAwait(false);
+        return Failed(reason);
+    }
+
+    private static string Describe(Exception ex) => ex is OperationCanceledException
+        ? "cancelled"
+        : $"{ex.GetType().Name}: {ClaudeSecretRedactor.Scrub(ex.Message, 200)}";
 
     private static CompactionOutcome Failed(string reason) =>
         new(CompactionOutcomeKind.Failed, 0, 0, null, null, reason);
