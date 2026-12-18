@@ -46,7 +46,7 @@ public sealed class AdmittedCommandDispatcher
         _admission = admission ?? throw new ArgumentNullException(nameof(admission));
         _queue = new Lazy<INoeQueue>(
             () => queueResolver() ?? throw new InvalidOperationException("INoeQueue resolver returned null."),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         ArgumentNullException.ThrowIfNull(turns);
 

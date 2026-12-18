@@ -1355,6 +1355,210 @@ public sealed class CommandAdmissionTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task RReexec3M1_LazyResolvers_RecoverAfterTransientFirstFailure()
+    {
+        await using var db = await OpenAsync();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var queue = db.GetRequiredService<INoeQueue>();
+
+        static Func<T> FailOnce<T>(T value)
+        {
+            int calls = 0;
+            return () =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                    throw new InvalidOperationException("transient resolver failure");
+                return value;
+            };
+        }
+
+        // 1. SqliteCommandReceiptStore._writer
+        var receiptCtor = typeof(SqliteCommandReceiptStore).GetConstructor(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+            [typeof(Func<ISqliteWriteExecutor>)])!;
+        var receiptStore = (SqliteCommandReceiptStore)receiptCtor.Invoke([FailOnce(writer)]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => receiptStore.InitializeAsync(default).AsTask());
+        await receiptStore.InitializeAsync(default);
+
+        // 2. SqliteExecutionEventStateStore._writer
+        var stateStore = new SqliteExecutionEventStateStore(FailOnce(writer), _clock);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => stateStore.InitializeAsync(default).AsTask());
+        await stateStore.InitializeAsync(default);
+
+        // 3. DurableCommandAdmissionService._writer and ._queue
+        var admissionCtor = typeof(DurableCommandAdmissionService).GetConstructor(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+            [
+                typeof(Func<ISqliteWriteExecutor>),
+                typeof(SqliteCommandReceiptStore),
+                typeof(Func<INoeQueue>),
+                typeof(IThreadOwnershipProvider),
+                typeof(PeerId),
+                typeof(Func<AuthorityTerm>),
+                typeof(TimeProvider),
+                typeof(IExecutionReadinessGuard),
+            ])!;
+        var admission = (DurableCommandAdmissionService)admissionCtor.Invoke(
+            [FailOnce(writer), receiptStore, FailOnce(queue), _ownership, Local, () => _term, _clock, null]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admission.AdmitAsync(Turn("m1-writer-retry"), default).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admission.AdmitAsync(Turn("m1-queue-retry"), default).AsTask());
+        Assert.Equal(AdmissionOutcome.Admitted, (await admission.AdmitAsync(Turn("m1-admitted"), default)).Outcome);
+
+        // 4. AdmittedCommandDispatcher._queue
+        var dispatcherCtor = typeof(AdmittedCommandDispatcher).GetConstructor(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+            [
+                typeof(DurableCommandAdmissionService),
+                typeof(Func<INoeQueue>),
+                typeof(ISessionBridgeDispatcher),
+                typeof(ForegroundReservedSemaphore),
+                typeof(FourLaneOutboxOptions),
+                typeof(TimeProvider),
+            ])!;
+        var turns = new ForegroundReservedSemaphore(4, 1, _clock);
+        var dispatcher = (AdmittedCommandDispatcher)dispatcherCtor.Invoke(
+            [admission, FailOnce(queue), _bridge, turns, null, _clock]);
+        var lease = Assert.Single(await DequeueAsync(db));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.DispatchAsync(lease, default).AsTask());
+        Assert.Equal(CommandDispatchOutcome.Completed, await dispatcher.DispatchAsync(lease, default));
+
+        // 5. FourLaneOutbox._queue, ._commandDispatcher, and ._writer
+        var outbox = new FourLaneOutbox(
+            FailOnce(queue),
+            new OutboxEffectHandlerRegistry([new NoOpHandler("m1.effect")]),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock,
+            commandDispatcherResolver: FailOnce<AdmittedCommandDispatcher?>(null),
+            writerResolver: FailOnce<ISqliteWriteExecutor?>(writer));
+
+        var effectReq = new OutboxEffectRequest
+        {
+            EffectType = "m1.effect",
+            Lane = QueueLane.Turns,
+            ThreadId = new("m1-effect-thread"),
+            OwnerEpoch = Epoch,
+            PayloadJson = "{}",
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outbox.EnqueueAsync(effectReq, default).AsTask());
+        Assert.True((await outbox.EnqueueAsync(effectReq, default)).IsSuccess);
+
+        Assert.Equal(AdmissionOutcome.Admitted, (await admission.AdmitAsync(Turn("m1-outbox-cmd"), default)).Outcome);
+        var cmdLease = (await DequeueAsync(db)).Single(l => l.IdempotencyKey == "m1-outbox-cmd");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outbox.ProcessLeaseAsync(cmdLease, default).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outbox.ProcessLeaseAsync(cmdLease, default).AsTask());
+        Assert.Equal(OutboxDispatchOutcome.Released, await outbox.ProcessLeaseAsync(cmdLease, default));
+    }
+
+    [Fact]
+    public async Task RReexec3M3_ReadDatabaseQuarantine_FailsClosedOnSqlNull()
+    {
+        // Part A: key/value authority_local_state with nullable value containing NULL for 'restore_quarantined'.
+        {
+            await using var db = await OpenAsync();
+            await SqlAsync(db, """
+                CREATE TABLE authority_local_state (key TEXT PRIMARY KEY, value TEXT NULL);
+                INSERT INTO authority_local_state (key, value) VALUES ('restore_quarantined', NULL);
+                """);
+            var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+            var guard = new SqliteExecutionReadinessGuard();
+
+            var nullRestore = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(1))));
+            Assert.Equal(ExecutionReadinessStatus.Quarantined, nullRestore.Status);
+
+            await SqlAsync(db, """
+                DELETE FROM authority_local_state;
+                INSERT INTO authority_local_state (key, value) VALUES ('quarantined', NULL);
+                """);
+            var nullQuarantined = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(1))));
+            Assert.Equal(ExecutionReadinessStatus.Quarantined, nullQuarantined.Status);
+
+            await SqlAsync(db, """
+                DELETE FROM authority_local_state;
+                INSERT INTO authority_local_state (key, value) VALUES ('restore_quarantined', '0');
+                """);
+            var cleared = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(1))));
+            Assert.True(cleared.IsReady);
+        }
+
+        // Part B: legacy single-column authority_local_state(quarantined) with NULL row fails closed; 0 rows stays clear.
+        {
+            await using var db = await OpenAsync();
+            await SqlAsync(db, """
+                DROP TABLE IF EXISTS authority_local_state;
+                CREATE TABLE authority_local_state (quarantined TEXT NULL);
+                """);
+            var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+            var guard = new SqliteExecutionReadinessGuard();
+
+            var emptyTable = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(1))));
+            Assert.True(emptyTable.IsReady);
+
+            await SqlAsync(db, "INSERT INTO authority_local_state (quarantined) VALUES (NULL);");
+            var nullLegacy = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(1))));
+            Assert.Equal(ExecutionReadinessStatus.Quarantined, nullLegacy.Status);
+
+            await SqlAsync(db, "UPDATE authority_local_state SET quarantined = '0';");
+            var clearedLegacy = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(guard.CheckReadiness(unit, new("session"), new AuthorityTerm(1))));
+            Assert.True(clearedLegacy.IsReady);
+        }
+    }
+
+    [Fact]
+    public async Task RReexec3M4_AttemptNeutralRelease_SchedulesDeadlineWakeup()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var scheduler = db.GetRequiredService<DeadlineScheduler>();
+
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(Turn("m4-wakeup"), default)).Outcome);
+
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock,
+            writer: writer);
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        long releasedAtMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        long expectedVisibleAtMs = releasedAtMs + (long)FourLaneOutbox.UnroutedCommandRetryDelay.TotalMilliseconds;
+
+        Assert.Equal(OutboxDispatchOutcome.Released, await outbox.ProcessLeaseAsync(lease, default));
+
+        // DeadlineScheduler must have the 1s wakeup armed instead of only the 30s lease-expiry deadline.
+        Assert.NotNull(scheduler.NextDeadlineMs);
+        Assert.True(scheduler.NextDeadlineMs <= expectedVisibleAtMs,
+            $"Expected NextDeadlineMs ({scheduler.NextDeadlineMs}) <= {expectedVisibleAtMs} (not 30s lease expiry).");
+
+        // An idle consumer wakes when TimeProvider advances by UnroutedCommandRetryDelay (1s), not 30s.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var enumerator = queue.ConsumeAsync(
+            Effects,
+            QueueLane.Turns,
+            new ConsumeOptions { MaxBatch = 1, VisibilityTimeout = TimeSpan.FromSeconds(30) },
+            cts.Token).GetAsyncEnumerator(cts.Token);
+
+        var moveNextTask = enumerator.MoveNextAsync().AsTask();
+        await Task.Delay(50, cts.Token);
+        Assert.False(moveNextTask.IsCompleted);
+
+        _clock.Advance(FourLaneOutbox.UnroutedCommandRetryDelay);
+        Assert.True(await moveNextTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal("m4-wakeup", enumerator.Current.IdempotencyKey);
+        Assert.Equal(1, enumerator.Current.Attempt);
+    }
+
     private sealed class NoOpHandler(string effectType) : IOutboxEffectHandler
     {
         public string EffectType => effectType;

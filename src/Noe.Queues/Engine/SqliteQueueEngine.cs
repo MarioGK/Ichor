@@ -1059,6 +1059,8 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         };
     }
 
+    public void ScheduleWakeup(long visibleAtMs) => _deadlineScheduler.Schedule(visibleAtMs);
+
     private (EnqueueResult Result, (long DeadlineMs, TopicKey Topic)? FutureDeadline) EnqueueCore(
         IWriteUnit unit,
         QueueName queue,

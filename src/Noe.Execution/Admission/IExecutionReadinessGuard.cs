@@ -173,7 +173,8 @@ public sealed class SqliteExecutionReadinessGuard(
         {
             using var colQuery = SqliteCommandReceiptStore.Command(unit,
                 "SELECT CAST(quarantined AS TEXT) FROM authority_local_state LIMIT 1");
-            if (colQuery.ExecuteScalar() is string value && !IsQuarantineClear(value))
+            object? scalar = colQuery.ExecuteScalar();
+            if (scalar is not null && (scalar is not string value || !IsQuarantineClear(value)))
                 return true;
         }
 
@@ -185,7 +186,7 @@ public sealed class SqliteExecutionReadinessGuard(
             while (reader.Read())
             {
                 if (reader.IsDBNull(0))
-                    continue;
+                    return true;
                 string flag = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? string.Empty;
                 if (!IsQuarantineClear(flag))
                     return true;

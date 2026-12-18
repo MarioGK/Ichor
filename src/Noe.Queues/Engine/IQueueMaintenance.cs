@@ -51,4 +51,5 @@ public interface IQueueMaintenance
     ValueTask<DedupeReceipt?> TryGetDedupeReceiptAsync(string scope, string key, CancellationToken ct = default);
     ValueTask<int> PurgeExpiredDedupeReceiptsAsync(CancellationToken ct = default);
     ValueTask<long?> GetEarliestDeadlineMsAsync(CancellationToken ct = default);
+    void ScheduleWakeup(long visibleAtMs) { }
 }

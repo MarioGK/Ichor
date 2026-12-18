@@ -9,6 +9,7 @@ using Noe.Contracts.Queues;
 using Noe.Execution.Admission;
 using Noe.Execution.Concurrency;
 using Noe.Primitives;
+using Noe.Queues.Engine;
 
 namespace Noe.Execution.Events;
 
@@ -116,7 +117,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         ArgumentNullException.ThrowIfNull(queueResolver);
         _queue = new Lazy<INoeQueue>(
             () => queueResolver() ?? throw new InvalidOperationException("INoeQueue resolver returned null."),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         Incarnation = incarnation ?? throw new ArgumentNullException(nameof(incarnation));
         _epochs = epochs ?? throw new ArgumentNullException(nameof(epochs));
@@ -126,10 +127,10 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         _attempts = attempts;
         _commandDispatcher = new Lazy<AdmittedCommandDispatcher?>(
             commandDispatcherResolver is null ? static () => null : commandDispatcherResolver,
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _writer = new Lazy<ISqliteWriteExecutor?>(
             writerResolver is null ? static () => null : writerResolver,
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _time = timeProvider ?? TimeProvider.System;
         _logger = (ILogger?)logger ?? NullLogger.Instance;
         _lanes = Lanes.ToFrozenDictionary(
@@ -501,12 +502,13 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             return ValueTask.FromResult(delete.ExecuteNonQuery() > 0);
         }, ct);
 
-    private ValueTask<bool> ReleaseLeaseAttemptNeutralAsync(ISqliteWriteExecutor writer, QueueLease lease, CancellationToken ct) =>
-        writer.ExecuteAsync((unit, token) =>
+    private async ValueTask<bool> ReleaseLeaseAttemptNeutralAsync(ISqliteWriteExecutor writer, QueueLease lease, CancellationToken ct)
+    {
+        var (released, visibleAtMs) = await writer.ExecuteAsync((unit, token) =>
         {
             token.ThrowIfCancellationRequested();
             long nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
-            long visibleAtMs = checked(nowMs + (long)UnroutedCommandRetryDelay.TotalMilliseconds);
+            long nextVisibleAtMs = checked(nowMs + (long)UnroutedCommandRetryDelay.TotalMilliseconds);
             using var update = unit.Connection.CreateCommand();
             update.Transaction = unit.Transaction;
             update.CommandText = """
@@ -520,13 +522,19 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                     updated_at_ms = $now
                 WHERE id = $id AND status = 'leased' AND lease_token = $token
                 """;
-            AddParameter(update, "$visibleAt", visibleAtMs);
+            AddParameter(update, "$visibleAt", nextVisibleAtMs);
             AddParameter(update, "$now", nowMs);
             AddParameter(update, "$id", lease.Id);
             AddParameter(update, "$token", lease.LeaseToken);
-            bool released = update.ExecuteNonQuery() == 1;
-            return ValueTask.FromResult(released);
-        }, ct);
+            bool updated = update.ExecuteNonQuery() == 1;
+            return ValueTask.FromResult((updated, nextVisibleAtMs));
+        }, ct).ConfigureAwait(false);
+
+        if (released && _queue.Value is IQueueMaintenance maintenance)
+            maintenance.ScheduleWakeup(visibleAtMs);
+
+        return released;
+    }
 
     private sealed record PersistedRetirement(
         long QueueItemId,
@@ -1169,14 +1177,17 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     /// <summary>Renews a lease's visibility every half period while it is held; signals when the lease is lost.</summary>
     private sealed class LeaseKeeper : IDisposable
     {
+        private enum ExtendStatus { Extended, Lost, TransientFailure }
+
         private readonly INoeQueue _queue;
         private readonly QueueLease _lease;
         private readonly TimeSpan _visibility;
         private readonly TimeProvider _time;
         private readonly CancellationTokenSource _lost = new();
         private readonly ITimer _timer;
+        private readonly Lock _extendLock = new();
+        private Task<ExtendStatus>? _inFlightExtend;
         private long _expiresAtMs;
-        private int _extending;
         private int _disposed;
 
         public LeaseKeeper(INoeQueue queue, QueueLease lease, TimeSpan visibility, TimeProvider time)
@@ -1196,7 +1207,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
         public async ValueTask<bool> EnsureValidBeforeDispatchAsync(CancellationToken ct)
         {
-            if (Lost || Volatile.Read(ref _disposed) != 0)
+            if (Volatile.Read(ref _disposed) != 0 || Lost)
                 return false;
 
             var now = _time.GetUtcNow();
@@ -1207,59 +1218,113 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                 return false;
             }
 
-            try
+            Task<ExtendStatus> inFlight;
+            TaskCompletionSource<ExtendStatus>? startedTcs = null;
+            lock (_extendLock)
             {
-                bool extended = await _queue.ExtendAsync(_lease, _visibility, ct).ConfigureAwait(false);
-                if (!extended)
+                if (_disposed != 0 || Lost)
+                    return false;
+
+                if (_inFlightExtend is { } current)
+                {
+                    inFlight = current;
+                }
+                else
+                {
+                    startedTcs = new TaskCompletionSource<ExtendStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    inFlight = _inFlightExtend = startedTcs.Task;
+                }
+            }
+
+            ExtendStatus status = startedTcs is not null
+                ? await ExtendCoreAsync(ct, startedTcs).ConfigureAwait(false)
+                : await inFlight.WaitAsync(ct).ConfigureAwait(false);
+
+            if (status == ExtendStatus.Extended)
+            {
+                if (Volatile.Read(ref _disposed) != 0 || Lost)
+                    return false;
+                if (ExpiresAt <= _time.GetUtcNow())
                 {
                     await CancelLostAsync().ConfigureAwait(false);
                     return false;
                 }
-
-                long nextExpiryMs = _time.GetUtcNow().ToUnixTimeMilliseconds() + (long)_visibility.TotalMilliseconds;
-                Interlocked.Exchange(ref _expiresAtMs, nextExpiryMs);
                 return true;
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
+
+            if (status == ExtendStatus.TransientFailure)
                 await CancelLostAsync().ConfigureAwait(false);
-                return false;
-            }
+
+            return false;
         }
 
         private void Tick()
         {
-            if (Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _extending, 1) != 0)
-                return;
-            _ = ExtendAsync();
+            TaskCompletionSource<ExtendStatus> tcs;
+            lock (_extendLock)
+            {
+                if (_disposed != 0 || _inFlightExtend is not null)
+                    return;
+                tcs = new TaskCompletionSource<ExtendStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _inFlightExtend = tcs.Task;
+            }
+
+            _ = ExtendCoreAsync(CancellationToken.None, tcs);
         }
 
-        private async Task ExtendAsync()
+        private async Task<ExtendStatus> ExtendCoreAsync(CancellationToken ct, TaskCompletionSource<ExtendStatus> tcs)
         {
+            ExtendStatus status = ExtendStatus.TransientFailure;
+            CancellationToken? canceledBy = null;
             try
             {
-                bool extended = await _queue.ExtendAsync(_lease, _visibility, CancellationToken.None).ConfigureAwait(false);
+                bool extended = await _queue.ExtendAsync(_lease, _visibility, ct).ConfigureAwait(false);
                 if (extended)
                 {
                     long nextExpiryMs = _time.GetUtcNow().ToUnixTimeMilliseconds() + (long)_visibility.TotalMilliseconds;
-                    Interlocked.Exchange(ref _expiresAtMs, nextExpiryMs);
+                    UpdateExpiresAtMonotonic(nextExpiryMs);
+                    status = ExtendStatus.Extended;
+                    return status;
                 }
-                else
-                {
-                    await CancelLostAsync().ConfigureAwait(false);
-                }
+
+                await CancelLostAsync().ConfigureAwait(false);
+                status = ExtendStatus.Lost;
+                return status;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                canceledBy = ct;
+                throw;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Transient renewal failure: the next tick retries before the lease can expire.
+                // Transient renewal failure: Tick retries on the next interval; EnsureValidBeforeDispatchAsync fails closed.
+                status = ExtendStatus.TransientFailure;
+                return status;
             }
             finally
             {
-                Volatile.Write(ref _extending, 0);
+                lock (_extendLock)
+                {
+                    _inFlightExtend = null;
+                }
+
+                if (canceledBy is { } token)
+                    tcs.TrySetCanceled(token);
+                else
+                    tcs.TrySetResult(status);
+            }
+        }
+
+        private void UpdateExpiresAtMonotonic(long candidateMs)
+        {
+            long current = Interlocked.Read(ref _expiresAtMs);
+            while (candidateMs > current)
+            {
+                long observed = Interlocked.CompareExchange(ref _expiresAtMs, candidateMs, current);
+                if (observed == current)
+                    return;
+                current = observed;
             }
         }
 
