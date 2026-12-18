@@ -25,8 +25,9 @@ public sealed partial class SqliteExecutionLedger
         ArgumentException.ThrowIfNullOrEmpty(payloadDigest.Value);
         ArgumentException.ThrowIfNullOrWhiteSpace(status);
         using var insert = unit.Command("""
-            INSERT INTO inbox_receipts (source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms)
-            VALUES ($source, $delivery, $digest, $status, $now, $expires)
+            INSERT INTO inbox_receipts (source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms,
+                webhook_id, event_name, content_length, signature_verified, authority_term)
+            VALUES ($source, $delivery, $digest, $status, $now, $expires, '', '', 0, 0, 0)
             ON CONFLICT(source, delivery_id) DO NOTHING
             """, ("$source", source), ("$delivery", deliveryId), ("$digest", payloadDigest.Value), ("$status", status),
             ("$now", NowMs), ("$expires", expiresAt.ToUnixTimeMilliseconds()));
@@ -43,11 +44,12 @@ public sealed partial class SqliteExecutionLedger
     private static InboxReceipt? GetInboxReceipt(IWriteUnit unit, string source, string deliveryId)
     {
         using var query = unit.Command("""
-            SELECT payload_digest, status, received_at_ms, expires_at_ms FROM inbox_receipts
+            SELECT payload_digest, coalesce(status, ''), received_at_ms, expires_at_ms FROM inbox_receipts
             WHERE source = $source AND delivery_id = $delivery
             """, ("$source", source), ("$delivery", deliveryId));
         using var reader = query.ExecuteReader();
         return reader.Read() ? new(source, deliveryId, new Sha256Digest(reader.GetString(0)), reader.GetString(1),
-            DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3))) : null;
+            DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.IsDBNull(3)
+                ? DateTimeOffset.MaxValue : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3))) : null;
     }
 }

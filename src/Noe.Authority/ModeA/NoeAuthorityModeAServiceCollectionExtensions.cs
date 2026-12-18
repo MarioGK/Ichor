@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
+using Noe.Primitives;
 
 namespace Noe.Authority.ModeA;
 
@@ -14,6 +16,8 @@ public static class NoeAuthorityModeAServiceCollectionExtensions
         services.AddSingleton<AuthorityLivenessDetector>();
         services.AddSingleton<AnchorAuthorityLog>();
         services.AddSingleton<IAuthorityLog>(sp => sp.GetRequiredService<AnchorAuthorityLog>());
+        services.AddSingleton<Func<IWriteUnit, AuthorityTerm, bool>>(sp =>
+            (unit, term) => sp.GetRequiredService<AnchorAuthorityLog>().CanDispatch(unit, term));
         services.AddHostedService(sp => sp.GetRequiredService<AnchorAuthorityLog>());
         return services;
     }

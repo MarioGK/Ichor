@@ -22,7 +22,7 @@ public sealed record ModeAOptions(
 
 public sealed partial class AnchorAuthorityLog(
     ISqliteWriteExecutor writer, ICommitNotifier notifier, SqliteReadConnectionPool readers,
-    TimeProvider timeProvider, ModeAOptions options) : IAuthorityLog, IHostedService
+    TimeProvider timeProvider, ModeAOptions options, IAuthorityEntryProjectionHook? projection = null) : IAuthorityLog, IHostedService
 {
     private const string Transfer = "authority.transfer";
     private const string Recover = "authority.recover";
@@ -37,6 +37,7 @@ public sealed partial class AnchorAuthorityLog(
     public AuthorityTerm HighestObservedEpoch => new(Math.Max(_state?.Highest.Value ?? 0, Volatile.Read(ref _observed)));
     public string? QuarantineReason => _state?.QuarantineReason;
     public bool IsQuarantined => QuarantineReason is not null;
+    public bool ProjectionsReady => _state?.ProjectionsReady == true;
     public bool IsAuthority => _state is { } state && CanWrite(state);
 
     private long Now => timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
@@ -44,12 +45,14 @@ public sealed partial class AnchorAuthorityLog(
     private bool Eligible(PeerId peer) => peer != default &&
         options.RoleOf(peer) is NodeRole.Anchor or NodeRole.Desktop or NodeRole.Worker;
 
-    private bool CanWrite(ModeAState state) => state.QuarantineReason is null && state.Holder == Local &&
+    private bool CanWrite(ModeAState state) => state.ProjectionsReady && state.QuarantineReason is null && state.Holder == Local &&
         Eligible(Local) && state.Term == state.Highest && state.Term.Value >= Volatile.Read(ref _observed);
 
     /// <summary>Check inside the same writer transaction that transitions an effect to dispatched.</summary>
     public bool CanDispatch(IWriteUnit unit, AuthorityTerm effectTerm)
     {
+        if (_state is null)
+            return false;
         var state = ModeAStore.ReadState(unit, Local);
         return state.Term == effectTerm && CanWrite(state);
     }
@@ -72,10 +75,52 @@ public sealed partial class AnchorAuthorityLog(
 
             _state = await writer.ExecuteAsync((unit, _) =>
                 ValueTask.FromResult(ModeAStore.Initialize(unit, options, Now)), ct);
+            await CatchUpLockedAsync(ct);
         }
         finally
         {
             _changes.Release();
+        }
+    }
+
+    /// <summary>Resume after a projection failure. A promoted follower stays fenced until the last page commits.</summary>
+    public async ValueTask CatchUpProjectionsAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct);
+        await _changes.WaitAsync(ct);
+        try
+        {
+            await CatchUpLockedAsync(ct);
+        }
+        finally
+        {
+            _changes.Release();
+        }
+    }
+
+    private async ValueTask CatchUpLockedAsync(CancellationToken ct)
+    {
+        while (_state is { ProjectionsReady: false })
+        {
+            _state = await writer.ExecuteAsync(async (unit, token) =>
+            {
+                var state = ModeAStore.ReadState(unit, Local);
+                long applied = state.AppliedProjectionIndex;
+                var page = ModeAStore.Replay(unit.Connection, applied, unit.Transaction);
+                foreach (var entry in page)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (entry.Index != applied + 1)
+                        throw new InvalidDataException("Gap in authority projection history.");
+                    if (projection is not null)
+                        await projection.ApplyAsync(unit, entry, token);
+                    else if (entry.Command.Kind == "xfer.commit")
+                        throw new InvalidOperationException("Ownership replay requires an authority projection hook.");
+                    applied = entry.Index;
+                }
+                ModeAStore.SetAppliedIndex(unit, applied);
+                return ModeAStore.ReadState(unit, Local);
+            }, ct);
         }
     }
 
@@ -118,7 +163,7 @@ public sealed partial class AnchorAuthorityLog(
         if (actor == default(UserId))
             return Reject(NoeErrorCode.ValidationFailed, "Invalid actor identity.");
 
-        return await writer.ExecuteAsync(async (unit, _) =>
+        return await writer.ExecuteAsync(async (unit, token) =>
         {
             var state = ModeAStore.ReadState(unit, Local);
             if (state.QuarantineReason is not null)
@@ -146,11 +191,14 @@ public sealed partial class AnchorAuthorityLog(
                 return new CommandResult(id, CommandStatus.PendingAuthority);
             }
 
-            var entry = new CommittedCommand(checked(ModeAStore.LastIndex(unit) + 1), state.Term, Local,
+            var entry = new CommittedCommand(checked(state.LastIndex + 1), state.Term, Local,
                 command with { Payload = command.Payload.Clone() }, Now);
             ModeAStore.Append(unit, entry);
             if (options.CoCommit is not null)
                 await options.CoCommit(unit, entry);
+            else if (projection is not null)
+                await projection.ApplyAsync(unit, entry, token);
+            ModeAStore.SetAppliedIndex(unit, entry.Index);
             return new CommandResult(id, CommandStatus.Committed, entry);
         }, ct);
     }

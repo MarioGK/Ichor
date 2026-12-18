@@ -92,6 +92,30 @@ public sealed class ExecutionLedgerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OlderRowsWithoutV2MetadataStillDeduplicateAndDispatch()
+    {
+        var plan = await _ledger.PlanAsync(Intent);
+        var digest = Validation.InputDigest;
+        await _ledger.RecordInboxReceiptAsync("github", "old", digest, "accepted", _clock.GetUtcNow());
+        _writer.Scalar("""
+            UPDATE effects SET payload_digest=NULL, external_idempotency_key=NULL;
+            UPDATE inbox_receipts SET status=NULL, expires_at_ms=NULL;
+            """);
+
+        var restarted = OpenLedger();
+        Assert.Equal(plan, await restarted.PlanAsync(Intent));
+        await Assert.ThrowsAsync<EffectIntentConflictException>(() =>
+            restarted.PlanAsync(Intent with { PayloadJson = "false" }).AsTask());
+        await restarted.MarkDispatchedAsync(plan.EffectId, _term);
+        Assert.Equal(digest.Value, _writer.Scalar("SELECT request_digest FROM effect_attempts"));
+        Assert.False(await restarted.RecordInboxReceiptAsync("github", "old", digest, "accepted", _clock.GetUtcNow()));
+        var receipt = await restarted.GetInboxReceiptAsync("github", "old");
+        Assert.NotNull(receipt);
+        Assert.Equal("", receipt.Status);
+        Assert.Equal(DateTimeOffset.MaxValue, receipt.ExpiresAt);
+    }
+
+    [Fact]
     public async Task IntentAndIngressReceiptRollBackWithTheCallingWriteUnit()
     {
         await Assert.ThrowsAsync<IOException>(() => _writer.ExecuteAsync<int>((unit, _) =>
@@ -121,7 +145,7 @@ public sealed class ExecutionLedgerTests : IAsyncLifetime
         var record = await _ledger.MarkDispatchedAsync(plan.EffectId, _term);
         Assert.Equal(_term, record.DispatchedTerm);
         Assert.Equal(1, record.Attempts);
-        Assert.Equal(_term.Value, _writer.Scalar("SELECT term FROM effect_attempts"));
+        Assert.Equal(_term.Value, _writer.Scalar("SELECT authority_term FROM effect_attempts"));
 
         _term = oldTerm;
         await Assert.ThrowsAsync<StaleAuthorityTermException>(() => _ledger.MarkDispatchedAsync(plan.EffectId, _term).AsTask());
@@ -186,15 +210,20 @@ public sealed class ExecutionLedgerTests : IAsyncLifetime
         Assert.Equal(result.Receipt?.ReceiptJson, recovered.ReceiptJson);
         if (expected == EffectState.Failed)
             Assert.Equal("rejected", recovered.FailureReason);
-        Assert.Equal($"dispatched,outcome_unknown,{auditOutcome}", _writer.Scalar(
-            "SELECT group_concat(outcome ORDER BY attempt_id) FROM effect_attempts"));
-        Assert.Equal(1L, _writer.Scalar("SELECT count(*) FROM effect_attempts WHERE finished_at_ms IS NULL"));
-        Assert.Equal(1L, _writer.Scalar("SELECT max(attempt_no) FROM effect_attempts"));
-        Assert.Equal(Validation.InputDigest.Value, _writer.Scalar("SELECT json_extract(detail, '$.payloadDigest') FROM effect_attempts LIMIT 1"));
+        Assert.Equal(1L, _writer.Scalar("SELECT count(*) FROM effect_attempts"));
+        Assert.Equal(auditOutcome, _writer.Scalar("SELECT outcome FROM effect_attempts"));
+        Assert.Equal(_clock.GetUtcNow().ToUnixTimeMilliseconds(), _writer.Scalar("SELECT completed_at_ms FROM effect_attempts"));
+        Assert.Equal(1L, _writer.Scalar("SELECT attempt_number FROM effect_attempts"));
+        Assert.Equal(Validation.InputDigest.Value, _writer.Scalar("SELECT request_digest FROM effect_attempts"));
         if (expected == EffectState.Confirmed)
         {
-            Assert.Equal(200L, _writer.Scalar("SELECT json_extract(detail, '$.responseCode') FROM effect_attempts WHERE outcome='confirmed'"));
-            Assert.Equal(Receipt.ResponseDigest?.Value, _writer.Scalar("SELECT json_extract(detail, '$.responseDigest') FROM effect_attempts WHERE outcome='confirmed'"));
+            Assert.Equal(200L, _writer.Scalar("SELECT response_code FROM effect_attempts"));
+            Assert.Equal(Receipt.ResponseDigest?.Value, _writer.Scalar("SELECT response_digest FROM effect_attempts"));
+        }
+        if (expected == EffectState.Failed)
+        {
+            Assert.Equal(409L, _writer.Scalar("SELECT response_code FROM effect_attempts"));
+            Assert.Equal("rejected", _writer.Scalar("SELECT error_message FROM effect_attempts"));
         }
         await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.MarkDispatchedAsync(id, _term).AsTask());
         Assert.Equal(recovered, await restarted.PlanAsync(Intent));
@@ -232,7 +261,7 @@ public sealed class ExecutionLedgerTests : IAsyncLifetime
         await Assert.ThrowsAsync<InvalidOperationException>(() => _ledger.MarkDispatchedAsync(id, _term).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => _ledger.ReconcileAsync(id).AsTask());
         Assert.Equal(terminal, await _ledger.GetEffectAsync(id));
-        Assert.Equal(2L, _writer.Scalar("SELECT count(*) FROM effect_attempts"));
+        Assert.Equal(1L, _writer.Scalar("SELECT count(*) FROM effect_attempts"));
     }
 
     [Fact]
@@ -255,7 +284,7 @@ public sealed class ExecutionLedgerTests : IAsyncLifetime
             await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.ReconcileAsync(id).AsTask());
             Assert.Equal(unknown, await ledger.GetEffectAsync(id));
         }
-        Assert.Equal(2L, _writer.Scalar("SELECT count(*) FROM effect_attempts"));
+        Assert.Equal(1L, _writer.Scalar("SELECT count(*) FROM effect_attempts"));
     }
 
     [Fact]

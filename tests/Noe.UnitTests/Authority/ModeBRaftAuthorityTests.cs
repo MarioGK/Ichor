@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
+using Noe.Authority;
 using Noe.Authority.ModeB;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Policy;
@@ -175,6 +177,8 @@ public sealed class ModeBRaftAuthorityTests
         {
             // Cross a snapshot chunk boundary and retain the exact submitted JSON bytes.
             var command = Command(i);
+            if (i == 2)
+                command = command with { Kind = "xfer.commit" };
             if (i == 1)
             {
                 string raw = $$"""{"text": "{{new string('x', 70000)}}", "symbol": "<"}""";
@@ -186,6 +190,11 @@ public sealed class ModeBRaftAuthorityTests
             commits.Add(commit);
         }
 
+        foreach (var voter in cluster.Voters)
+        {
+            Assert.Equal(commits.Select(c => c.Index), voter.Projection.Applied);
+            Assert.Equal(commits[^1].Index, voter.Log.AppliedProjectionIndex);
+        }
         await Task.WhenAll(cluster.Voters.Select(v => v.DisposeAsync().AsTask()));
         foreach (var voter in cluster.Voters)
             Assert.NotEmpty(Directory.GetFiles(Path.Combine(voter.Options.WalDirectory, "snapshots"), "*-*"));
@@ -202,6 +211,10 @@ public sealed class ModeBRaftAuthorityTests
                 Assert.True(await reader.MoveNextAsync());
                 AssertSameCommit(commit, reader.Current);
             }
+            await voter.Log.CatchUpProjectionsAsync(ct);
+            Assert.True(voter.Log.ProjectionsReady);
+            Assert.Equal(commits[^1].Index, voter.Log.AppliedProjectionIndex);
+            Assert.Equal(commits.Select(c => c.Index), voter.Projection.Applied);
         }
         var leader = await cluster.ElectAsync(ct);
         Assert.True(leader.Log.CurrentTerm > commits[^1].Term);
@@ -211,6 +224,77 @@ public sealed class ModeBRaftAuthorityTests
         Assert.Equal(NoeErrorCode.IdempotencyConflict, conflict.Error?.Code);
         var next = await CommitAsync(leader, Command(4), ct);
         Assert.True(next.Index > commits[^1].Index);
+    }
+
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("database")]
+    [InlineData("marker")]
+    [InlineData("corrupt-marker")]
+    public async Task Restarted_voter_loads_quarantine_before_leadership(string source)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster();
+        await cluster.StartAsync(ct);
+        var old = await cluster.ElectAsync(ct);
+        if (source == "manual")
+            old.Log.IsQuarantined = true;
+        else if (source == "database")
+            await old.Writer.ExecuteAsync((unit, _) =>
+            {
+                using var command = unit.Connection.CreateCommand();
+                command.Transaction = unit.Transaction;
+                command.CommandText = """
+                    CREATE TABLE IF NOT EXISTS authority_local_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    INSERT OR REPLACE INTO authority_local_state VALUES ('quarantined','true');
+                    """;
+                return ValueTask.FromResult(command.ExecuteNonQuery());
+            }, ct);
+        else
+            await File.WriteAllTextAsync(Path.Combine(old.Options.WalDirectory, "quarantine.json"),
+                source == "marker" ? """{"quarantined":true}""" : "{", ct);
+
+        await old.DisposeAsync();
+        var resumed = await cluster.RestartAsync(old, ct);
+        Assert.True(resumed.Log.IsQuarantined);
+        if (source != "manual")
+        {
+            resumed.Log.IsQuarantined = false;
+            Assert.True(resumed.Log.IsQuarantined);
+        }
+        Assert.NotSame(resumed, await cluster.ElectAsync(ct));
+        Assert.False(resumed.Log.IsAuthority);
+        Assert.False(await resumed.Log.EnsureReadIndexAsync(resumed.Log.CurrentTerm, ct));
+        Assert.Equal(CommandStatus.PendingAuthority, (await resumed.Log.SubmitAsync(Command(1), ct)).Status);
+    }
+
+    [Fact]
+    public async Task Failed_projection_fences_a_committed_raft_leader_until_catch_up()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster();
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var term = leader.Log.CurrentTerm;
+        var plan = await leader.Ledger.PlanAsync(new(IntentKey.New(), "merge", default, "{}", ""), ct);
+        var command = Command(1) with { Kind = "xfer.commit" };
+        leader.Projection.Fail = true;
+        Assert.Equal(CommandStatus.PendingAuthority, (await leader.Log.SubmitAsync(command, ct)).Status);
+        Assert.IsType<IOException>(leader.Log.ProjectionFailure);
+        Assert.False(leader.Log.ProjectionsReady);
+        Assert.False(leader.Log.IsAuthority);
+        Assert.False(await leader.Log.EnsureReadIndexAsync(term, ct));
+        await Assert.ThrowsAsync<StaleAuthorityTermException>(() =>
+            leader.Sqlite.MarkDispatchedAsync(plan.EffectId, term, ct).AsTask());
+        leader.Projection.Fail = false;
+        await leader.Log.CatchUpProjectionsAsync(ct);
+        Assert.True(leader.Log.IsAuthority);
+        Assert.Null(leader.Log.ProjectionFailure);
+        var commit = await CommitAsync(leader, command, ct);
+        Assert.Equal(commit.Index, leader.Log.AppliedProjectionIndex);
+        Assert.Equal(commit.Index, Assert.Single(leader.Projection.Applied));
     }
 
     private static readonly TopicSet AuthorityTopics = TopicSet.From(new TopicKey("authority:log"));
@@ -246,10 +330,38 @@ public sealed class ModeBRaftAuthorityTests
         Assert.Equal(expected.CommittedAtMs, actual.CommittedAtMs);
     }
 
+    private sealed class TestProjection : IAuthorityEntryProjectionHook
+    {
+        public ConcurrentQueue<long> Applied { get; } = new();
+        public bool Fail { get; set; }
+
+        public ValueTask ApplyAsync(IWriteUnit unit, CommittedCommand entry, CancellationToken ct)
+        {
+            if (Fail)
+                throw new IOException("projection offline");
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = """
+                CREATE TABLE IF NOT EXISTS projected(log_index INTEGER PRIMARY KEY);
+                INSERT OR IGNORE INTO projected VALUES ($index);
+                """;
+            var index = command.CreateParameter();
+            index.ParameterName = "$index";
+            index.Value = entry.Index;
+            command.Parameters.Add(index);
+            command.ExecuteNonQuery();
+            Applied.Enqueue(entry.Index);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class Voter(QuorumAuthorityOptions options) : IAsyncDisposable
     {
         private readonly ServiceProvider _services = new ServiceCollection()
-            .AddNoeSqliteWriters(options.WalDirectory).AddNoeLedger().AddNoeAuthorityModeB(options).BuildServiceProvider();
+            .AddNoeSqliteWriters(options.WalDirectory).AddNoeLedger().AddNoeAuthorityModeB(options)
+            .AddSingleton<IAuthorityEntryProjectionHook, TestProjection>().BuildServiceProvider();
+        public TestProjection Projection => (TestProjection)_services.GetRequiredService<IAuthorityEntryProjectionHook>();
+        public ISqliteWriteExecutor Writer => _services.GetRequiredService<ISqliteWriteExecutor>();
         public QuorumAuthorityOptions Options => options;
         public QuorumAuthorityLog Log => _services.GetRequiredService<QuorumAuthorityLog>();
         public ICommitNotifier Notifier => _services.GetRequiredService<ICommitNotifier>();

@@ -8,23 +8,26 @@ public sealed partial class SqliteExecutionLedger
 {
     /// <summary>Quarantine after restore, even when no authority has been claimed yet.</summary>
     public ValueTask<int> MarkAllNonTerminalUnknownAsync(string reason, CancellationToken ct = default) =>
-        ExecuteAsync(unit =>
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-            long now = NowMs;
-            using var audit = unit.Command("""
-                INSERT INTO effect_attempts (effect_id, attempt_no, term, started_at_ms, finished_at_ms, outcome, detail)
-                SELECT effect_id, attempts, dispatched_term, updated_at_ms, $now, 'outcome_unknown',
-                       json_object('payloadDigest', payload_digest, 'reason', $reason)
-                FROM effects WHERE state = 'dispatched'
-                """, ("$now", now), ("$reason", reason));
-            audit.ExecuteNonQuery();
-            using var update = unit.Command("""
-                UPDATE effects SET state = 'outcome_unknown', failure_reason = $reason, updated_at_ms = $now
-                WHERE state IN ('planned','dispatched')
-                """, ("$reason", reason), ("$now", now));
-            return update.ExecuteNonQuery();
-        }, ct);
+        ExecuteAsync(unit => MarkAllNonTerminalUnknown(unit, reason), ct);
+
+    /// <summary>Borrow the authority transaction so recovery and effect quarantine commit together.</summary>
+    public int MarkAllNonTerminalUnknown(IWriteUnit unit, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        long now = NowMs;
+        using var audit = unit.Command("""
+            UPDATE effect_attempts SET outcome = 'outcome_unknown', error_message = $reason, completed_at_ms = $now
+            WHERE (effect_id, attempt_number) IN (
+                SELECT effect_id, attempts FROM effects WHERE effect_state = 'dispatched'
+            )
+            """, ("$now", now), ("$reason", reason));
+        audit.ExecuteNonQuery();
+        using var update = unit.Command("""
+            UPDATE effects SET effect_state = 'outcome_unknown', failure_reason = $reason, updated_at_ms = $now
+            WHERE effect_state IN ('planned','dispatched')
+            """, ("$reason", reason), ("$now", now));
+        return update.ExecuteNonQuery();
+    }
 
     public async ValueTask<ReconcileResult> ReconcileAsync(EffectId id, CancellationToken ct = default)
     {
@@ -44,7 +47,6 @@ public sealed partial class SqliteExecutionLedger
             return new(ReconcileOutcome.StillUnknown);
 
         // Never hold the writer across a remote lookup. An operator may resolve the effect in the meantime.
-        long started = NowMs;
         var result = await reconciler.ReconcileAsync(snapshot, ct);
         return await ExecuteAsync(unit =>
         {
@@ -54,16 +56,16 @@ public sealed partial class SqliteExecutionLedger
             switch (result.Outcome)
             {
                 case ReconcileOutcome.Confirmed when result.Receipt is not null && result.Failure is null:
-                    Transition(unit, effect, EffectState.Confirmed, receipt: result.Receipt, reconciliationStart: started);
+                    Transition(unit, effect, EffectState.Confirmed, receipt: result.Receipt);
                     break;
                 case ReconcileOutcome.Failed when result.Failure is not null && result.Receipt is null:
-                    Transition(unit, effect, EffectState.Failed, failure: result.Failure, reconciliationStart: started);
+                    Transition(unit, effect, EffectState.Failed, failure: result.Failure);
                     break;
                 case ReconcileOutcome.StillUnknown:
                 case ReconcileOutcome.Retryable:
                     long now = NowMs;
-                    AppendAttempt(unit, id, result.Outcome == ReconcileOutcome.Retryable ? "retryable" : "still_unknown",
-                        started, now, result.Failure?.Reason, result.Failure?.ResponseCode, result.Failure?.ResponseDigest);
+                    SettleAttempt(unit, effect, result.Outcome == ReconcileOutcome.Retryable ? "retryable" : "still_unknown",
+                        now, result.Failure?.Reason, result.Failure?.ResponseCode, result.Failure?.ResponseDigest);
                     using (var update = unit.Command("UPDATE effects SET updated_at_ms = $now WHERE effect_id = $id",
                         ("$now", now), ("$id", id.Value)))
                         update.ExecuteNonQuery();
@@ -75,18 +77,32 @@ public sealed partial class SqliteExecutionLedger
         }, ct);
     }
 
-    // Start, outcome and any reconciliation observations are immutable rows for the same dispatch number.
-    // A restored plan can be reconciled with attempt_no = 0. Only a real dispatch increments attempts.
-    private static void AppendAttempt(IWriteUnit unit, EffectId id, string outcome, long started, long? finished,
-        string? reason = null, int? responseCode = null, Sha256Digest? responseDigest = null)
+    private static void StartAttempt(IWriteUnit unit, EffectRecord effect, AuthorityTerm term, long now)
     {
         using var command = unit.Command("""
-            INSERT INTO effect_attempts (effect_id, attempt_no, term, started_at_ms, finished_at_ms, outcome, detail)
-            SELECT effect_id, attempts, coalesce(dispatched_term, planned_term), $started, $finished, $outcome,
-                   json_object('payloadDigest', payload_digest, 'responseCode', $code, 'responseDigest', $digest, 'reason', $reason)
-            FROM effects WHERE effect_id = $id
-            """, ("$id", id.Value), ("$started", started), ("$finished", finished), ("$outcome", outcome),
-            ("$reason", reason), ("$code", responseCode), ("$digest", responseDigest?.Value));
+            INSERT INTO effect_attempts (attempt_id, effect_id, attempt_number, authority_term, request_digest,
+                outcome, started_at_ms)
+            VALUES ($attempt, $id, $number, $term, $digest, 'dispatched', $now)
+            """, ("$attempt", Guid.CreateVersion7().ToString("N")), ("$id", effect.EffectId.Value),
+            ("$number", effect.Attempts), ("$term", term.Value), ("$digest", Sha256Digest.Compute(effect.PayloadJson).Value),
+            ("$now", now));
         command.ExecuteNonQuery();
+    }
+
+    private static void SettleAttempt(IWriteUnit unit, EffectRecord effect, string outcome, long now,
+        string? reason, int? responseCode, Sha256Digest? responseDigest)
+    {
+        // A plan can be cancelled or quarantined before its first dispatch.
+        if (effect.Attempts == 0)
+            return;
+
+        using var command = unit.Command("""
+            UPDATE effect_attempts SET response_code = $code, response_digest = $digest, outcome = $outcome,
+                error_message = $reason, completed_at_ms = $now
+            WHERE effect_id = $id AND attempt_number = $number
+            """, ("$id", effect.EffectId.Value), ("$number", effect.Attempts), ("$now", now), ("$outcome", outcome),
+            ("$reason", reason), ("$code", responseCode), ("$digest", responseDigest?.Value));
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidDataException("Missing dispatch attempt for effect settlement.");
     }
 }
