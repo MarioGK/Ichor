@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text.Json;
 using Noe.Abstractions.Providers;
 using Noe.Contracts.Providers;
@@ -16,6 +17,11 @@ namespace Noe.Provider.OpenCode.V1;
 /// </summary>
 public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
 {
+    private const int CopyStateReady = 0;
+    private const int CopyStateAdopting = 1;
+    private const int CopyStateAdopted = 2;
+    private const int CopyStateDiscarded = 3;
+
     private sealed class PreparedCopyState
     {
         public required PreparedCompactionHandle Handle { get; init; }
@@ -24,8 +30,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         public required long TokensAfter { get; init; }
         public required string SummaryText { get; init; }
         public required IReadOnlyList<string> TailMessageIds { get; init; }
-        public int Adopted;
-        public int Discarded;
+        public int LifecycleState = CopyStateReady;
     }
 
     private readonly OpenCodeV1Adapter _adapter;
@@ -72,11 +77,13 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (session.InstanceId != _adapter.InstanceId || session.Generation.Parity != HarnessParity.OpenCodeV1)
+        if (session.InstanceId != _adapter.InstanceId ||
+            session.Generation.Parity != HarnessParity.OpenCodeV1 ||
+            !_adapter.HasLiveSession(session.ThreadId, session.OwnerEpoch, session.NativeSessionId))
         {
             return NoeResult<PreparedCompactionHandle>.Failure(
                 NoeErrorCode.ValidationFailed,
-                "Session does not belong to this OpenCode v1 adapter.");
+                "Session does not belong to an active OpenCode v1 session on this adapter.");
         }
 
         var sourceSessionId = OpenCodeHttpHelpers.ValidatePathSegment(session.NativeSessionId.Value, nameof(session));
@@ -110,7 +117,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         // 2. Fetch source session messages and compute cutIndex + SHA-256 prefix snapshot.
         var sourceMessages = await _http.ListMessagesAsync(sourceSessionId, workspacePath, ct).ConfigureAwait(false);
         var cutIndex = FindCutIndex(sourceMessages);
-        if (cutIndex < 0)
+        if (cutIndex < 0 || cutIndex >= int.MaxValue - 3)
         {
             return NoeResult<PreparedCompactionHandle>.Failure(
                 NoeErrorCode.ValidationFailed,
@@ -129,81 +136,90 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         var modelId = !string.IsNullOrWhiteSpace(cutAssistant.ModelId)
             ? cutAssistant.ModelId
             : _options.DefaultModelId ?? "default";
-        var tokensBefore = cutAssistant.Tokens.Input > 0 ? cutAssistant.Tokens.Input : cutAssistant.Tokens.Total;
+        var contextTokens = OpenCodeHttpHelpers.ComputeContextTokens(cutAssistant.Tokens);
+        var tokensBefore = contextTokens > 0 ? contextTokens : cutAssistant.Tokens.Total;
 
         // 3. Fork source session at the cut boundary.
         var forked = await _http.ForkAsync(sourceSessionId, forkAtMessageId, workspacePath, ct).ConfigureAwait(false);
         var forkedSessionId = forked.Id;
 
-        // 4. Verify forked messages match the exact source prefix count and SHA-256 digest.
-        var forkedMessages = await _http.ListMessagesAsync(forkedSessionId, workspacePath, ct).ConfigureAwait(false);
-        if (forkedMessages.Count != prefixCount ||
-            OpenCodeV1HttpClient.ComputeCanonicalMessagesDigest(forkedMessages, prefixCount) != sourcePrefixDigest)
+        try
+        {
+            // 4. Verify forked messages match the exact source prefix count and SHA-256 digest.
+            var forkedMessages = await _http.ListMessagesAsync(forkedSessionId, workspacePath, ct).ConfigureAwait(false);
+            if (forkedMessages.Count != prefixCount ||
+                OpenCodeV1HttpClient.ComputeCanonicalMessagesDigest(forkedMessages, prefixCount) != sourcePrefixDigest)
+            {
+                await TryDeleteForkAsync(forkedSessionId, workspacePath).ConfigureAwait(false);
+                return NoeResult<PreparedCompactionHandle>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    "OpenCode v1 forked session prefix did not match the source SHA-256 snapshot.");
+            }
+
+            // 5. Trigger summarize on the forked session.
+            var summarizeAccepted = await _http.SummarizeAsync(forkedSessionId, providerId, modelId, workspacePath, ct)
+                .ConfigureAwait(false);
+            if (!summarizeAccepted)
+            {
+                await TryDeleteForkAsync(forkedSessionId, workspacePath).ConfigureAwait(false);
+                return NoeResult<PreparedCompactionHandle>.Failure(
+                    NoeErrorCode.Conflict,
+                    "OpenCode v1 session.summarize returned false.");
+            }
+
+            // 6. Observe SSE compaction events for the forked session until summary completion (or stream end).
+            var observedSummaryTokens = await WaitForSummaryEventsAsync(forkedSessionId, pendingFrames, sseEnumerator, ct)
+                .ConfigureAwait(false);
+
+            // 7. Validate the resulting tail on the forked session: must be cutIndex + 3 messages
+            //    ([0..cutIndex] prefix + compaction request at cutIndex+1 + assistant summary at cutIndex+2).
+            var validatedMessages = await _http.ListMessagesAsync(forkedSessionId, workspacePath, ct).ConfigureAwait(false);
+            if (!ValidateCompactedTail(
+                    validatedMessages,
+                    cutIndex,
+                    sourcePrefixDigest,
+                    observedSummaryTokens,
+                    out var summaryText,
+                    out var tokensAfter,
+                    out var validationError))
+            {
+                await TryDeleteForkAsync(forkedSessionId, workspacePath).ConfigureAwait(false);
+                return NoeResult<PreparedCompactionHandle>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    validationError);
+            }
+
+            var copyDigest = OpenCodeV1HttpClient.ComputeCanonicalMessagesDigest(validatedMessages, validatedMessages.Count);
+            var handle = new PreparedCompactionHandle(
+                InstanceId: _adapter.InstanceId,
+                ThreadId: session.ThreadId,
+                OwnerEpoch: session.OwnerEpoch,
+                SourceSessionId: session.NativeSessionId,
+                CopySessionId: new ProviderThreadId(forkedSessionId),
+                SourceDigest: sourcePrefixDigest,
+                CopyDigest: copyDigest,
+                SourceCursor: sourceMessages.Count,
+                CutIndex: cutIndex,
+                State: PreparedCompactionState.Ready,
+                PreparedAt: _timeProvider.GetUtcNow());
+
+            _ownedCopies[forkedSessionId] = new PreparedCopyState
+            {
+                Handle = handle,
+                WorkspacePath = workspacePath,
+                TokensBefore = tokensBefore,
+                TokensAfter = tokensAfter,
+                SummaryText = summaryText,
+                TailMessageIds = tailMessageIds,
+            };
+
+            return NoeResult<PreparedCompactionHandle>.Success(handle);
+        }
+        catch
         {
             await TryDeleteForkAsync(forkedSessionId, workspacePath).ConfigureAwait(false);
-            return NoeResult<PreparedCompactionHandle>.Failure(
-                NoeErrorCode.ValidationFailed,
-                "OpenCode v1 forked session prefix did not match the source SHA-256 snapshot.");
+            throw;
         }
-
-        // 5. Trigger summarize on the forked session.
-        var summarizeAccepted = await _http.SummarizeAsync(forkedSessionId, providerId, modelId, workspacePath, ct)
-            .ConfigureAwait(false);
-        if (!summarizeAccepted)
-        {
-            await TryDeleteForkAsync(forkedSessionId, workspacePath).ConfigureAwait(false);
-            return NoeResult<PreparedCompactionHandle>.Failure(
-                NoeErrorCode.Conflict,
-                "OpenCode v1 session.summarize returned false.");
-        }
-
-        // 6. Observe SSE compaction events for the forked session until summary completion (or stream end).
-        var observedSummaryTokens = await WaitForSummaryEventsAsync(forkedSessionId, pendingFrames, sseEnumerator, ct)
-            .ConfigureAwait(false);
-
-        // 7. Validate the resulting tail on the forked session: must be cutIndex + 3 messages
-        //    ([0..cutIndex] prefix + compaction request at cutIndex+1 + assistant summary at cutIndex+2).
-        var validatedMessages = await _http.ListMessagesAsync(forkedSessionId, workspacePath, ct).ConfigureAwait(false);
-        if (!ValidateCompactedTail(
-                validatedMessages,
-                cutIndex,
-                sourcePrefixDigest,
-                observedSummaryTokens,
-                out var summaryText,
-                out var tokensAfter,
-                out var validationError))
-        {
-            await TryDeleteForkAsync(forkedSessionId, workspacePath).ConfigureAwait(false);
-            return NoeResult<PreparedCompactionHandle>.Failure(
-                NoeErrorCode.ValidationFailed,
-                validationError);
-        }
-
-        var copyDigest = OpenCodeV1HttpClient.ComputeCanonicalMessagesDigest(validatedMessages, validatedMessages.Count);
-        var handle = new PreparedCompactionHandle(
-            InstanceId: _adapter.InstanceId,
-            ThreadId: session.ThreadId,
-            OwnerEpoch: session.OwnerEpoch,
-            SourceSessionId: session.NativeSessionId,
-            CopySessionId: new ProviderThreadId(forkedSessionId),
-            SourceDigest: sourcePrefixDigest,
-            CopyDigest: copyDigest,
-            SourceCursor: sourceMessages.Count,
-            CutIndex: cutIndex,
-            State: PreparedCompactionState.Ready,
-            PreparedAt: _timeProvider.GetUtcNow());
-
-        _ownedCopies[forkedSessionId] = new PreparedCopyState
-        {
-            Handle = handle,
-            WorkspacePath = workspacePath,
-            TokensBefore = tokensBefore,
-            TokensAfter = tokensAfter,
-            SummaryText = summaryText,
-            TailMessageIds = tailMessageIds,
-        };
-
-        return NoeResult<PreparedCompactionHandle>.Success(handle);
     }
 
     public async Task<PreparedCompactionValidity> CheckValidityAsync(
@@ -220,9 +236,16 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
             return pureCheck;
         }
 
+        if (handle.InstanceId != _adapter.InstanceId ||
+            handle.CutIndex < 0 ||
+            handle.CutIndex >= int.MaxValue)
+        {
+            return PreparedCompactionValidity.NotReady;
+        }
+
         if (!_ownedCopies.TryGetValue(handle.CopySessionId.Value, out var state) ||
-            Volatile.Read(ref state.Discarded) != 0 ||
-            Volatile.Read(ref state.Adopted) != 0)
+            state.Handle != handle ||
+            Volatile.Read(ref state.LifecycleState) != CopyStateReady)
         {
             return PreparedCompactionValidity.NotReady;
         }
@@ -230,21 +253,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         var sourceMessages = await _http.ListMessagesAsync(handle.SourceSessionId.Value, state.WorkspacePath, ct)
             .ConfigureAwait(false);
 
-        if (sourceMessages.Count < handle.SourceCursor)
-        {
-            return PreparedCompactionValidity.CursorRegressed;
-        }
-
-        var prefixCount = checked((int)handle.CutIndex + 1);
-        if (sourceMessages.Count < prefixCount)
-        {
-            return PreparedCompactionValidity.SourceChanged;
-        }
-
-        var currentPrefixDigest = OpenCodeV1HttpClient.ComputeCanonicalMessagesDigest(sourceMessages, prefixCount);
-        return currentPrefixDigest == handle.SourceDigest
-            ? PreparedCompactionValidity.Valid
-            : PreparedCompactionValidity.SourceChanged;
+        return ValidateSourceSnapshot(handle, sourceMessages, currentEpoch);
     }
 
     public async Task<CompactionOutcome> AdoptAsync(
@@ -266,6 +275,31 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
                 null,
                 null,
                 "Adoption intent must already be persisted in the 'adopting' state.");
+        }
+
+        if (session.InstanceId != _adapter.InstanceId ||
+            handle.InstanceId != _adapter.InstanceId ||
+            session.Generation.Parity != HarnessParity.OpenCodeV1 ||
+            session.NativeSessionId != handle.SourceSessionId)
+        {
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                0,
+                0,
+                null,
+                null,
+                "Session or handle identity mismatch prevented OpenCode v1 compaction adoption.");
+        }
+
+        if (handle.CutIndex < 0 || handle.CutIndex >= int.MaxValue)
+        {
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                0,
+                0,
+                null,
+                null,
+                "Prepared OpenCode v1 compaction has an invalid cut index.");
         }
 
         if (session.OwnerEpoch != handle.OwnerEpoch || intent.OwnerEpoch != session.OwnerEpoch)
@@ -295,8 +329,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
                 "Adoption intent identity or digest mismatch prevented OpenCode v1 compaction adoption.");
         }
 
-        if (!_ownedCopies.TryGetValue(handle.CopySessionId.Value, out var state) ||
-            Volatile.Read(ref state.Discarded) != 0)
+        if (!_adapter.HasLiveSession(session.ThreadId, session.OwnerEpoch, handle.SourceSessionId))
         {
             return new CompactionOutcome(
                 CompactionOutcomeKind.Failed,
@@ -304,25 +337,23 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
                 0,
                 null,
                 null,
-                "Prepared OpenCode v1 copy is not available or was already discarded.");
+                "No matching live OpenCode v1 session record exists for adoption.");
         }
 
-        var sourceMessages = await _http.ListMessagesAsync(handle.SourceSessionId.Value, state.WorkspacePath, ct)
-            .ConfigureAwait(false);
-        var validity = await CheckValidityAsync(handle, sourceMessages.Count, session.OwnerEpoch, ct)
-            .ConfigureAwait(false);
-        if (validity != PreparedCompactionValidity.Valid)
+        if (!_ownedCopies.TryGetValue(handle.CopySessionId.Value, out var state) || state.Handle != handle)
         {
             return new CompactionOutcome(
                 CompactionOutcomeKind.Failed,
-                state.TokensBefore,
-                state.TokensBefore,
+                0,
+                0,
                 null,
                 null,
-                $"Prepared OpenCode v1 compaction is no longer valid: {validity}.");
+                "Prepared OpenCode v1 copy is not available or does not match the handle.");
         }
 
-        if (Interlocked.CompareExchange(ref state.Adopted, 1, 0) != 0)
+        // Transition Ready -> Adopting atomically BEFORE HTTP validation so DiscardAsync cannot race AdoptAsync.
+        var previousState = Interlocked.CompareExchange(ref state.LifecycleState, CopyStateAdopting, CopyStateReady);
+        if (previousState == CopyStateAdopted)
         {
             return new CompactionOutcome(
                 CompactionOutcomeKind.Skipped,
@@ -333,15 +364,77 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
                 "Prepared OpenCode v1 compaction was already adopted.");
         }
 
-        _adapter.RecordAdoptedSession(session.ThreadId, handle.CopySessionId);
+        if (previousState == CopyStateAdopting)
+        {
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                state.TokensBefore,
+                state.TokensBefore,
+                null,
+                null,
+                "Prepared OpenCode v1 compaction adoption is already in progress.");
+        }
 
-        return new CompactionOutcome(
-            CompactionOutcomeKind.Compacted,
-            TokensBefore: state.TokensBefore,
-            TokensAfter: state.TokensAfter,
-            ContextBoundaryOrdinal: handle.CutIndex,
-            RetiredProviderThreadId: handle.SourceSessionId,
-            Reason: "v1_fork_summarize_tail_adopted");
+        if (previousState != CopyStateReady)
+        {
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                0,
+                0,
+                null,
+                null,
+                "Prepared OpenCode v1 copy is not available or was already discarded.");
+        }
+
+        try
+        {
+            // Fetch ListMessagesAsync exactly once for adoption validation.
+            var sourceMessages = await _http.ListMessagesAsync(handle.SourceSessionId.Value, state.WorkspacePath, ct)
+                .ConfigureAwait(false);
+            var validity = ValidateSourceSnapshot(handle, sourceMessages, session.OwnerEpoch);
+            if (validity != PreparedCompactionValidity.Valid)
+            {
+                Interlocked.CompareExchange(ref state.LifecycleState, CopyStateReady, CopyStateAdopting);
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Failed,
+                    state.TokensBefore,
+                    state.TokensBefore,
+                    null,
+                    null,
+                    $"Prepared OpenCode v1 compaction is no longer valid: {validity}.");
+            }
+
+            if (!_adapter.TryRecordAdoptedSession(
+                    session.ThreadId,
+                    session.OwnerEpoch,
+                    handle.SourceSessionId,
+                    handle.CopySessionId))
+            {
+                Interlocked.CompareExchange(ref state.LifecycleState, CopyStateReady, CopyStateAdopting);
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Failed,
+                    state.TokensBefore,
+                    state.TokensBefore,
+                    null,
+                    null,
+                    "Active OpenCode v1 session record changed before adoption could commit.");
+            }
+
+            Interlocked.Exchange(ref state.LifecycleState, CopyStateAdopted);
+
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Compacted,
+                TokensBefore: state.TokensBefore,
+                TokensAfter: state.TokensAfter,
+                ContextBoundaryOrdinal: handle.CutIndex,
+                RetiredProviderThreadId: handle.SourceSessionId,
+                Reason: "v1_fork_summarize_tail_adopted");
+        }
+        catch
+        {
+            Interlocked.CompareExchange(ref state.LifecycleState, CopyStateReady, CopyStateAdopting);
+            throw;
+        }
     }
 
     public async Task DiscardAsync(PreparedCompactionHandle handle, CancellationToken ct)
@@ -349,37 +442,83 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         ArgumentNullException.ThrowIfNull(handle);
 
         // Only delete provably unused, Noe-created copies (§14.2).
-        if (!_ownedCopies.TryGetValue(handle.CopySessionId.Value, out var state))
+        if (!_ownedCopies.TryGetValue(handle.CopySessionId.Value, out var state) || state.Handle != handle)
         {
             return;
         }
 
-        if (Volatile.Read(ref state.Adopted) != 0)
+        while (true)
         {
-            return;
+            var current = Volatile.Read(ref state.LifecycleState);
+            if (current is CopyStateAdopted or CopyStateAdopting)
+            {
+                return;
+            }
+
+            if (current == CopyStateDiscarded)
+            {
+                // Keep non-adoptable and allow retry to complete DELETE.
+                break;
+            }
+
+            if (Interlocked.CompareExchange(ref state.LifecycleState, CopyStateDiscarded, CopyStateReady) == CopyStateReady)
+            {
+                break;
+            }
         }
 
-        if (Interlocked.Exchange(ref state.Discarded, 1) != 0)
-        {
-            return;
-        }
-
+        var deletionCompleted = false;
         try
         {
             await _http.DeleteSessionAsync(handle.CopySessionId.Value, state.WorkspacePath, ct).ConfigureAwait(false);
+            deletionCompleted = true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            // Keep state Discarded (non-adoptable) and retain entry so a subsequent retry can finish DELETE.
             throw;
+        }
+        catch (OpenCodeProtocolException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            deletionCompleted = true;
         }
         catch
         {
-            // Best-effort scavenge on unused fork.
+            // Keep entry in Discarded state so a later retry can scavenge the unused fork.
         }
-        finally
+
+        if (deletionCompleted)
         {
             _ownedCopies.TryRemove(handle.CopySessionId.Value, out _);
         }
+    }
+
+    private static PreparedCompactionValidity ValidateSourceSnapshot(
+        PreparedCompactionHandle handle,
+        IReadOnlyList<OpenCodeV1Message> sourceMessages,
+        OwnerEpoch currentEpoch)
+    {
+        var pureCheck = handle.CheckValidity(sourceMessages.Count, currentEpoch);
+        if (pureCheck != PreparedCompactionValidity.Valid)
+        {
+            return pureCheck;
+        }
+
+        if (handle.CutIndex < 0 || handle.CutIndex >= int.MaxValue)
+        {
+            return PreparedCompactionValidity.NotReady;
+        }
+
+        var prefixCount = (int)handle.CutIndex + 1;
+        if (sourceMessages.Count < prefixCount)
+        {
+            return PreparedCompactionValidity.SourceChanged;
+        }
+
+        var currentPrefixDigest = OpenCodeV1HttpClient.ComputeCanonicalMessagesDigest(sourceMessages, prefixCount);
+        return currentPrefixDigest == handle.SourceDigest
+            ? PreparedCompactionValidity.Valid
+            : PreparedCompactionValidity.SourceChanged;
     }
 
     private static int FindCutIndex(IReadOnlyList<OpenCodeV1Message> messages)

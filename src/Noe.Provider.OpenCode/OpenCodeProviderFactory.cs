@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Noe.Abstractions.Providers;
 using Noe.Contracts.Providers;
 using Noe.Primitives;
@@ -43,6 +45,7 @@ public sealed class OpenCodeProviderOptions
     public string? BaseUrl { get; set; }
 
     /// <summary>Optional Basic auth password sent with UTF-8 username <c>opencode</c>.</summary>
+    [JsonIgnore]
     public string? ServerPassword { get; set; }
 
     /// <summary>Executable name or absolute path to the OpenCode CLI binary (used for managed servers).</summary>
@@ -103,13 +106,26 @@ public sealed class OpenCodeProviderOptions
 
     /// <summary>Optional fallback model ID for OpenCode v1 <c>session.summarize</c>.</summary>
     public string? DefaultModelId { get; set; }
+
+    public override string ToString()
+    {
+        var passwordDisplay = string.IsNullOrEmpty(ServerPassword) ? "<null>" : "<redacted>";
+        return $"OpenCodeProviderOptions {{ InstanceId = {InstanceId}, BaseUrl = {BaseUrl ?? "<null>"}, ServerPassword = {passwordDisplay}, BinaryPath = {BinaryPath}, WorkingDirectory = {WorkingDirectory}, Hostname = {Hostname}, Port = {Port} }}";
+    }
 }
 
 /// <summary>
 /// Shared HTTP validation, path-traversal protection, and probe-mapping helpers for OpenCode v1 and v2 direct HTTP/SSE adapters.
 /// </summary>
-internal static class OpenCodeHttpHelpers
+internal static partial class OpenCodeHttpHelpers
 {
+    public const int MaxControlBodyBytes = 1 * 1024 * 1024;
+    public const int MaxMessageListBodyBytes = 16 * 1024 * 1024;
+    public const int MaxCompactionSummaryChars = 512 * 1024;
+
+    [GeneratedRegex(@"Basic\s+[A-Za-z0-9+/=]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BasicAuthPattern();
+
     public static Uri ParseAndValidateBaseUri(string baseUrl)
     {
         if (string.IsNullOrWhiteSpace(baseUrl) ||
@@ -117,6 +133,11 @@ internal static class OpenCodeHttpHelpers
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             throw new ArgumentException("OpenCode server URL must be a valid http:// or https:// URI.", nameof(baseUrl));
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new ArgumentException("OpenCode server URL must not contain embedded credentials.", nameof(baseUrl));
         }
 
         return uri;
@@ -203,12 +224,89 @@ internal static class OpenCodeHttpHelpers
 
     public static HttpClient CreateHttpClient(HttpMessageHandler? handler, bool disposeHandler)
     {
-        var resolvedHandler = handler ?? OpenCodeVersionProbe.CreateDefaultHandler();
+        var resolvedHandler = handler ?? new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        };
         var shouldDispose = handler is null || disposeHandler;
         return new HttpClient(resolvedHandler, shouldDispose)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+    }
+
+    public static string RedactSecrets(string? text, string? serverPassword)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var redacted = BasicAuthPattern().Replace(text, "Basic <redacted>");
+        if (!string.IsNullOrEmpty(serverPassword))
+        {
+            redacted = redacted.Replace(serverPassword, "<redacted>", StringComparison.Ordinal);
+            var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{OpenCodeVersionProbe.BasicAuthUsername}:{serverPassword}"));
+            redacted = redacted.Replace(encoded, "<redacted>", StringComparison.Ordinal);
+        }
+
+        return redacted;
+    }
+
+    public static void AppendBounded(StringBuilder buffer, string value, int maxChars)
+    {
+        if (string.IsNullOrEmpty(value) || buffer.Length >= maxChars)
+        {
+            return;
+        }
+
+        var remaining = maxChars - buffer.Length;
+        if (value.Length <= remaining)
+        {
+            buffer.Append(value);
+        }
+        else
+        {
+            buffer.Append(value.AsSpan(0, remaining));
+        }
+    }
+
+    public static TimeSpan ComputeReconnectDelay(
+        int attempt,
+        TimeSpan baseDelay,
+        TimeSpan maxDelay,
+        TimeSpan? retryHint)
+    {
+        TimeSpan Clamp(TimeSpan candidate)
+        {
+            if (candidate <= TimeSpan.Zero)
+            {
+                return TimeSpan.Zero;
+            }
+
+            return maxDelay > TimeSpan.Zero && candidate > maxDelay ? maxDelay : candidate;
+        }
+
+        if (retryHint is { } hint && hint > TimeSpan.Zero)
+        {
+            return Clamp(hint);
+        }
+
+        if (baseDelay <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var exponent = Math.Clamp(attempt - 1, 0, 30);
+        var scaledMs = baseDelay.TotalMilliseconds * Math.Pow(2, exponent);
+        if (double.IsNaN(scaledMs) || double.IsInfinity(scaledMs) || scaledMs >= TimeSpan.MaxValue.TotalMilliseconds)
+        {
+            return maxDelay > TimeSpan.Zero ? maxDelay : TimeSpan.FromSeconds(10);
+        }
+
+        return Clamp(TimeSpan.FromMilliseconds(scaledMs));
     }
 
     public static void ApplyStandardHeaders(HttpRequestMessage request, string? serverPassword, bool acceptJson = true)
@@ -268,11 +366,53 @@ internal static class OpenCodeHttpHelpers
         }
     }
 
+    public static async Task<string> ReadBoundedStringAsync(
+        HttpContent content,
+        int maxBytes,
+        string operation,
+        HttpStatusCode? statusCode,
+        CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } contentLength && contentLength > maxBytes)
+        {
+            throw new OpenCodeProtocolException(
+                $"OpenCode operation '{operation}' response exceeded maximum allowed size of {maxBytes} bytes.",
+                statusCode);
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        long totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                throw new OpenCodeProtocolException(
+                    $"OpenCode operation '{operation}' response exceeded maximum allowed size of {maxBytes} bytes.",
+                    statusCode);
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
     public static async Task<JsonDocument?> ReadValidatedJsonAsync(
         HttpResponseMessage response,
         string operation,
         bool allowEmptyOrNoContent,
-        CancellationToken ct)
+        CancellationToken ct,
+        int maxBytes = MaxControlBodyBytes)
     {
         EnsureNoRedirectOrHtmlTrap(response, operation);
 
@@ -295,7 +435,8 @@ internal static class OpenCodeHttpHelpers
                 HttpStatusCode.NoContent);
         }
 
-        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var body = await ReadBoundedStringAsync(response.Content, maxBytes, operation, response.StatusCode, ct)
+            .ConfigureAwait(false);
         var contentType = response.Content.Headers.ContentType?.ToString();
 
         if (!response.IsSuccessStatusCode)
@@ -412,6 +553,23 @@ internal static class OpenCodeHttpHelpers
         };
     }
 
+    public static DateTimeOffset FromUnixTimeMsOrFallback(long? ms, DateTimeOffset fallback)
+    {
+        if (ms is not > 0)
+        {
+            return fallback;
+        }
+
+        try
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(ms.Value);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return fallback;
+        }
+    }
+
     public static DateTimeOffset ParseUnixTimeMsOrFallback(JsonElement element, string propertyName, DateTimeOffset fallback)
     {
         if (element.ValueKind == JsonValueKind.Object &&
@@ -420,39 +578,78 @@ internal static class OpenCodeHttpHelpers
             prop.TryGetInt64(out var ms) &&
             ms > 0)
         {
-            try
-            {
-                return DateTimeOffset.FromUnixTimeMilliseconds(ms);
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                return fallback;
-            }
+            return FromUnixTimeMsOrFallback(ms, fallback);
         }
 
         return fallback;
     }
 
-    public static TokenUsage ParseTokenUsage(JsonElement? tokensElement, decimal costUsd = 0m)
+    public static long SaturatingAdd(long left, long right)
     {
-        if (tokensElement is not { ValueKind: JsonValueKind.Object } tokens)
+        if (left <= 0)
         {
-            return new TokenUsage(0, 0, 0, 0, 0, costUsd);
+            return Math.Max(0, right);
         }
 
-        var input = ReadInt64(tokens, "input");
-        var output = ReadInt64(tokens, "output");
-        var reasoning = ReadInt64(tokens, "reasoning");
+        if (right <= 0)
+        {
+            return left;
+        }
+
+        return left > long.MaxValue - right ? long.MaxValue : left + right;
+    }
+
+    public static long ComputeContextTokens(TokenUsage usage) =>
+        SaturatingAdd(SaturatingAdd(Math.Max(0, usage.Input), Math.Max(0, usage.CacheRead)), Math.Max(0, usage.CacheWrite));
+
+    public static TokenUsage ParseTokenUsage(JsonElement? tokensElement, decimal costUsd = 0m, bool inclusiveComponents = false)
+    {
+        var clampedCost = costUsd < 0m ? 0m : costUsd;
+        if (tokensElement is not { ValueKind: JsonValueKind.Object } tokens)
+        {
+            return new TokenUsage(0, 0, 0, 0, 0, clampedCost);
+        }
+
+        var input = Math.Max(0, ReadInt64(tokens, "input"));
+        var output = Math.Max(0, ReadInt64(tokens, "output"));
+        var reasoning = Math.Max(0, ReadInt64(tokens, "reasoning"));
         long cacheRead = 0;
         long cacheWrite = 0;
 
         if (tokens.TryGetProperty("cache", out var cache) && cache.ValueKind == JsonValueKind.Object)
         {
-            cacheRead = ReadInt64(cache, "read");
-            cacheWrite = ReadInt64(cache, "write");
+            cacheRead = Math.Max(0, ReadInt64(cache, "read"));
+            cacheWrite = Math.Max(0, ReadInt64(cache, "write"));
         }
 
-        return new TokenUsage(input, output, cacheRead, cacheWrite, reasoning, costUsd);
+        if (inclusiveComponents)
+        {
+            var cacheTotal = SaturatingAdd(cacheRead, cacheWrite);
+            input = input > cacheTotal ? input - cacheTotal : 0;
+            output = output > reasoning ? output - reasoning : 0;
+        }
+
+        // Saturate across all components so TokenUsage.Total (checked sum) can never overflow.
+        var budget = long.MaxValue;
+        input = ClampToBudget(input, ref budget);
+        output = ClampToBudget(output, ref budget);
+        cacheRead = ClampToBudget(cacheRead, ref budget);
+        cacheWrite = ClampToBudget(cacheWrite, ref budget);
+        reasoning = ClampToBudget(reasoning, ref budget);
+
+        return new TokenUsage(input, output, cacheRead, cacheWrite, reasoning, clampedCost);
+    }
+
+    private static long ClampToBudget(long value, ref long remainingBudget)
+    {
+        if (value <= 0 || remainingBudget <= 0)
+        {
+            return 0;
+        }
+
+        var clamped = Math.Min(value, remainingBudget);
+        remainingBudget -= clamped;
+        return clamped;
     }
 
     public static long ReadInt64(JsonElement obj, string name)
@@ -547,6 +744,7 @@ public sealed class OpenCodeProviderFactory
         bool disableV2BackgroundCompaction = false,
         CancellationToken ct = default)
     {
+        OpenCodeHttpHelpers.ParseAndValidateBaseUri(baseUrl);
         using var probe = CreateProbe();
         var raw = await probe.ProbeServerAsync(
             baseUrl,
@@ -599,6 +797,7 @@ public sealed class OpenCodeProviderFactory
 
         if (!string.IsNullOrWhiteSpace(options.BaseUrl))
         {
+            OpenCodeHttpHelpers.ParseAndValidateBaseUri(options.BaseUrl);
             var probe = CreateProbe();
             try
             {
@@ -712,52 +911,63 @@ public sealed class OpenCodeProviderFactory
         OpenCodeServerOwner? ownedServerOwner,
         OpenCodeServerLease? ownedServerLease)
     {
-        var restHandler = _handlerFactory?.Invoke();
-        var sseHandler = _handlerFactory?.Invoke();
-
-        var sseReader = sseHandler is not null
-            ? new OpenCodeSseReader(sseHandler, disposeHandler: false, _timeProvider)
-            : new OpenCodeSseReader(_timeProvider);
-
-        var httpClient = OpenCodeHttpHelpers.CreateHttpClient(restHandler, disposeHandler: false);
-
-        return generation switch
+        OpenCodeSseReader? sseReader = null;
+        HttpClient? httpClient = null;
+        try
         {
-            OpenCodeGeneration.V1 => new OpenCodeV1Adapter(
-                options: options,
-                baseUrl: baseUrl,
-                serverPassword: serverPassword,
-                version: version,
-                httpClient: httpClient,
-                ownsHttpClient: true,
-                probe: probe,
-                ownsProbe: true,
-                sseReader: sseReader,
-                ownsSseReader: true,
-                ownedServerOwner: ownedServerOwner,
-                ownedServerLease: ownedServerLease,
-                timeProvider: _timeProvider),
+            var restHandler = _handlerFactory?.Invoke();
+            var sseHandler = _handlerFactory?.Invoke();
 
-            OpenCodeGeneration.V2 => new OpenCodeV2Adapter(
-                options: options,
-                baseUrl: baseUrl,
-                serverPassword: serverPassword,
-                version: version,
-                supportsV2NativeBackgroundCompaction: supportsV2NativeBackgroundCompaction,
-                httpClient: httpClient,
-                ownsHttpClient: true,
-                probe: probe,
-                ownsProbe: true,
-                sseReader: sseReader,
-                ownsSseReader: true,
-                ownedServerOwner: ownedServerOwner,
-                ownedServerLease: ownedServerLease,
-                timeProvider: _timeProvider),
+            sseReader = sseHandler is not null
+                ? new OpenCodeSseReader(sseHandler, disposeHandler: false, _timeProvider)
+                : new OpenCodeSseReader(_timeProvider);
 
-            _ => throw new OpenCodeServerException(
-                "Unknown OpenCode server generation (fail-closed).",
-                OpenCodeProbeStatus.NotOpenCode),
-        };
+            httpClient = OpenCodeHttpHelpers.CreateHttpClient(restHandler, disposeHandler: false);
+
+            return generation switch
+            {
+                OpenCodeGeneration.V1 => new OpenCodeV1Adapter(
+                    options: options,
+                    baseUrl: baseUrl,
+                    serverPassword: serverPassword,
+                    version: version,
+                    httpClient: httpClient,
+                    ownsHttpClient: true,
+                    probe: probe,
+                    ownsProbe: true,
+                    sseReader: sseReader,
+                    ownsSseReader: true,
+                    ownedServerOwner: ownedServerOwner,
+                    ownedServerLease: ownedServerLease,
+                    timeProvider: _timeProvider),
+
+                OpenCodeGeneration.V2 => new OpenCodeV2Adapter(
+                    options: options,
+                    baseUrl: baseUrl,
+                    serverPassword: serverPassword,
+                    version: version,
+                    supportsV2NativeBackgroundCompaction: supportsV2NativeBackgroundCompaction,
+                    httpClient: httpClient,
+                    ownsHttpClient: true,
+                    probe: probe,
+                    ownsProbe: true,
+                    sseReader: sseReader,
+                    ownsSseReader: true,
+                    ownedServerOwner: ownedServerOwner,
+                    ownedServerLease: ownedServerLease,
+                    timeProvider: _timeProvider),
+
+                _ => throw new OpenCodeServerException(
+                    "Unknown OpenCode server generation (fail-closed).",
+                    OpenCodeProbeStatus.NotOpenCode),
+            };
+        }
+        catch
+        {
+            httpClient?.Dispose();
+            sseReader?.Dispose();
+            throw;
+        }
     }
 
     private OpenCodeVersionProbe CreateProbe()

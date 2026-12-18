@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Noe.Contracts.Providers;
+using Noe.Primitives;
 
 namespace Noe.Provider.OpenCode.V2;
 
@@ -20,11 +21,16 @@ public sealed record OpenCodeV2CompactionSummary(
 /// </summary>
 public sealed class OpenCodeV2CompactionCoordinator
 {
+    public static readonly TimeSpan DefaultActiveLeaseTimeout = TimeSpan.FromMinutes(5);
+
     private sealed class SessionCompactionSlot
     {
         public readonly object Gate = new();
+        public OwnerEpoch? OwnerEpoch;
         public bool NativeActive;
         public bool ExternalActive;
+        public DateTimeOffset? NativeStartedAt;
+        public DateTimeOffset? ExternalStartedAt;
         public string? ActiveReason;
         public string? ActiveInputId;
         public OpenCodeV2CompactionSummary? LastCompleted;
@@ -32,11 +38,16 @@ public sealed class OpenCodeV2CompactionCoordinator
 
     private readonly ConcurrentDictionary<string, SessionCompactionSlot> _slots = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _activeLeaseTimeout;
 
-    public OpenCodeV2CompactionCoordinator(bool nativeBackgroundCompactionEnabled, TimeProvider? timeProvider = null)
+    public OpenCodeV2CompactionCoordinator(
+        bool nativeBackgroundCompactionEnabled,
+        TimeProvider? timeProvider = null,
+        TimeSpan? activeLeaseTimeout = null)
     {
         NativeBackgroundCompactionEnabled = nativeBackgroundCompactionEnabled;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _activeLeaseTimeout = activeLeaseTimeout is { } t && t > TimeSpan.Zero ? t : DefaultActiveLeaseTimeout;
     }
 
     /// <summary>
@@ -53,6 +64,7 @@ public sealed class OpenCodeV2CompactionCoordinator
 
         lock (slot.Gate)
         {
+            ExpireStaleLeasesLocked(slot, _timeProvider.GetUtcNow());
             return slot.NativeActive || slot.ExternalActive;
         }
     }
@@ -66,6 +78,7 @@ public sealed class OpenCodeV2CompactionCoordinator
 
         lock (slot.Gate)
         {
+            ExpireStaleLeasesLocked(slot, _timeProvider.GetUtcNow());
             return slot.NativeActive;
         }
     }
@@ -79,25 +92,43 @@ public sealed class OpenCodeV2CompactionCoordinator
 
         lock (slot.Gate)
         {
+            ExpireStaleLeasesLocked(slot, _timeProvider.GetUtcNow());
             return slot.ExternalActive;
         }
     }
 
     /// <summary>
     /// Attempts to reserve the external compaction slot for <paramref name="sessionId"/>.
-    /// Returns <c>false</c> if either OpenCode v2 native compaction or another external compaction is already active.
+    /// Returns <c>false</c> if the epoch is stale, or if either OpenCode v2 native compaction or another external compaction is already active.
     /// </summary>
-    public bool TryBeginExternalCompaction(string sessionId)
+    public bool TryBeginExternalCompaction(string sessionId, OwnerEpoch? ownerEpoch = null)
     {
         var slot = GetOrCreateSlot(sessionId);
         lock (slot.Gate)
         {
+            var now = _timeProvider.GetUtcNow();
+            ExpireStaleLeasesLocked(slot, now);
+
+            if (ownerEpoch is { } reqEpoch)
+            {
+                if (slot.OwnerEpoch is { } slotEpoch && reqEpoch < slotEpoch)
+                {
+                    return false;
+                }
+
+                if (slot.OwnerEpoch is null || reqEpoch > slot.OwnerEpoch.Value)
+                {
+                    slot.OwnerEpoch = reqEpoch;
+                }
+            }
+
             if (slot.NativeActive || slot.ExternalActive)
             {
                 return false;
             }
 
             slot.ExternalActive = true;
+            slot.ExternalStartedAt = now;
             return true;
         }
     }
@@ -105,7 +136,7 @@ public sealed class OpenCodeV2CompactionCoordinator
     /// <summary>
     /// Releases the external compaction slot for <paramref name="sessionId"/>.
     /// </summary>
-    public void EndExternalCompaction(string sessionId)
+    public void EndExternalCompaction(string sessionId, OwnerEpoch? ownerEpoch = null)
     {
         if (!_slots.TryGetValue(sessionId, out var slot))
         {
@@ -114,20 +145,48 @@ public sealed class OpenCodeV2CompactionCoordinator
 
         lock (slot.Gate)
         {
+            if (ownerEpoch is { } reqEpoch && slot.OwnerEpoch is { } slotEpoch && reqEpoch != slotEpoch)
+            {
+                return;
+            }
+
             slot.ExternalActive = false;
+            slot.ExternalStartedAt = null;
         }
     }
 
     /// <summary>
     /// Marks OpenCode v2 native compaction as in-flight (triggered by SSE <c>session.compaction.started</c>,
-    /// <c>session.inbox.enqueued</c> of type <c>compaction</c>, or a server <c>409 CompactionAlreadyRunningError</c>).
+    /// <c>session.inbox.enqueued</c> of type <c>compaction</c>, accepted async <c>POST /compact</c>,
+    /// or a server <c>409 CompactionAlreadyRunningError</c>).
     /// </summary>
-    public void MarkNativeCompactionStarted(string sessionId, string? reason = null, string? inputId = null)
+    public void MarkNativeCompactionStarted(
+        string sessionId,
+        string? reason = null,
+        string? inputId = null,
+        OwnerEpoch? ownerEpoch = null)
     {
         var slot = GetOrCreateSlot(sessionId);
         lock (slot.Gate)
         {
+            var now = _timeProvider.GetUtcNow();
+            ExpireStaleLeasesLocked(slot, now);
+
+            if (ownerEpoch is { } reqEpoch)
+            {
+                if (slot.OwnerEpoch is { } slotEpoch && reqEpoch < slotEpoch)
+                {
+                    return;
+                }
+
+                if (slot.OwnerEpoch is null || reqEpoch > slot.OwnerEpoch.Value)
+                {
+                    slot.OwnerEpoch = reqEpoch;
+                }
+            }
+
             slot.NativeActive = true;
+            slot.NativeStartedAt = now;
             if (!string.IsNullOrWhiteSpace(reason))
             {
                 slot.ActiveReason = reason;
@@ -147,31 +206,48 @@ public sealed class OpenCodeV2CompactionCoordinator
         string sessionId,
         string? reason,
         string summaryText,
-        TokenUsage usage)
+        TokenUsage usage,
+        OwnerEpoch? ownerEpoch = null)
     {
         var slot = GetOrCreateSlot(sessionId);
-        var completed = new OpenCodeV2CompactionSummary(
-            SessionId: sessionId,
-            Reason: reason ?? slot.ActiveReason,
-            SummaryText: summaryText,
-            Usage: usage,
-            CompletedAt: _timeProvider.GetUtcNow());
-
         lock (slot.Gate)
         {
+            var now = _timeProvider.GetUtcNow();
+            if (ownerEpoch is { } reqEpoch && slot.OwnerEpoch is { } slotEpoch && reqEpoch < slotEpoch)
+            {
+                return slot.LastCompleted ?? new OpenCodeV2CompactionSummary(
+                    SessionId: sessionId,
+                    Reason: reason,
+                    SummaryText: summaryText,
+                    Usage: usage,
+                    CompletedAt: now);
+            }
+
+            if (ownerEpoch is { } newEpoch && (slot.OwnerEpoch is null || newEpoch > slot.OwnerEpoch.Value))
+            {
+                slot.OwnerEpoch = newEpoch;
+            }
+
+            var completed = new OpenCodeV2CompactionSummary(
+                SessionId: sessionId,
+                Reason: reason ?? slot.ActiveReason,
+                SummaryText: summaryText,
+                Usage: usage,
+                CompletedAt: now);
+
             slot.NativeActive = false;
+            slot.NativeStartedAt = null;
             slot.ActiveReason = null;
             slot.ActiveInputId = null;
             slot.LastCompleted = completed;
+            return completed;
         }
-
-        return completed;
     }
 
     /// <summary>
     /// Clears an in-flight native compaction flag on failure or session teardown so locks never stay wedged.
     /// </summary>
-    public void ClearNativeCompaction(string sessionId)
+    public void ClearNativeCompaction(string sessionId, OwnerEpoch? ownerEpoch = null)
     {
         if (!_slots.TryGetValue(sessionId, out var slot))
         {
@@ -180,7 +256,13 @@ public sealed class OpenCodeV2CompactionCoordinator
 
         lock (slot.Gate)
         {
+            if (ownerEpoch is { } reqEpoch && slot.OwnerEpoch is { } slotEpoch && reqEpoch < slotEpoch)
+            {
+                return;
+            }
+
             slot.NativeActive = false;
+            slot.NativeStartedAt = null;
             slot.ActiveReason = null;
             slot.ActiveInputId = null;
         }
@@ -196,6 +278,28 @@ public sealed class OpenCodeV2CompactionCoordinator
         lock (slot.Gate)
         {
             return slot.LastCompleted;
+        }
+    }
+
+    private void ExpireStaleLeasesLocked(SessionCompactionSlot slot, DateTimeOffset now)
+    {
+        if (_activeLeaseTimeout <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        if (slot.NativeActive && slot.NativeStartedAt is { } nativeStarted && (now - nativeStarted) >= _activeLeaseTimeout)
+        {
+            slot.NativeActive = false;
+            slot.NativeStartedAt = null;
+            slot.ActiveReason = null;
+            slot.ActiveInputId = null;
+        }
+
+        if (slot.ExternalActive && slot.ExternalStartedAt is { } externalStarted && (now - externalStarted) >= _activeLeaseTimeout)
+        {
+            slot.ExternalActive = false;
+            slot.ExternalStartedAt = null;
         }
     }
 
