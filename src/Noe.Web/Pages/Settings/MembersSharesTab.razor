@@ -1,0 +1,354 @@
+<div class="noe-settings-members" style="display:flex;flex-direction:column;gap:var(--noe-space-4);" @attributes="AdditionalAttributes">
+    <section class="noe-card" aria-label="Workspace members">
+        <header class="noe-card__header">
+            <div>
+                <h2 class="noe-card__title" style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                    <NoeIcon Name="users" Size="NoeSize.Sm" />
+                    <span>Workspace Members</span>
+                    <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@ResolvedMembers.Count.ToString(CultureInfo.InvariantCulture)" />
+                </h2>
+                <p class="noe-card__subtitle">
+                    NetBird mesh teammates share Project Bots in real time. Role changes require owner step-up; the last owner cannot be demoted or removed.
+                </p>
+            </div>
+            <NoeBadge Variant="@(StepUpActive ? NoeBadgeVariant.Verified : NoeBadgeVariant.Waiting)"
+                      Icon="@(StepUpActive ? "unlock" : "lock")"
+                      Text="@(StepUpActive ? "Step-up ready" : "Step-up for role changes")" />
+        </header>
+        <div class="noe-card__body" style="padding:0;">
+            <NoeTable TItem="WorkspaceMemberRowView"
+                      Items="@ResolvedMembers"
+                      Caption="Workspace members, roles, and NetBird mesh peers"
+                      Compact="true"
+                      EmptyTitle="No members found"
+                      EmptyIcon="users">
+                <HeaderTemplate>
+                    <th scope="col">Member</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">NetBird mesh peer</th>
+                    <th scope="col">Last active</th>
+                    <th scope="col" class="is-num">Manage</th>
+                </HeaderTemplate>
+                <RowTemplate Context="member">
+                    @{
+                        var roleKey = SettingsFormatting.RoleKey(member.Role);
+                        var isLastOwner = member.Role == WorkspaceRole.Owner && OwnerCount <= 1;
+                        var canMutateMember = EffectiveIsOwner && !isLastOwner;
+                        var escId = SettingsFormatting.EscapeSegment(member.UserId);
+                        var roleAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/workspace/members/{escId}/role", "{contentType: 'form'}");
+                        var removeAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/workspace/members/{escId}/remove");
+                    }
+                    <tr data-member-id="@member.UserId" data-last-owner="@(isLastOwner ? "true" : null)">
+                        <td>
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                                <NoeAvatar Label="@member.DisplayName"
+                                           Size="NoeSize.Sm"
+                                           Presence="@member.Presence" />
+                                <div style="display:flex;flex-direction:column;gap:1px;">
+                                    <span style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">@member.DisplayName</span>
+                                    <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">@($"@{member.Handle}")@(member.IsTyping ? " · typing" : string.Empty)</span>
+                                </div>
+                            </div>
+                        </td>
+                        <td>
+                            <div style="display:inline-flex;align-items:center;gap:var(--noe-space-1-5);">
+                                <NoeBadge Variant="@RoleVariant(member.Role)" Mono="true" Text="@roleKey" />
+                                @if (isLastOwner)
+                                {
+                                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Last owner" Title="Cannot demote or remove the last workspace owner" />
+                                }
+                            </div>
+                        </td>
+                        <td>
+                            <code class="noe-mono noe-muted" style="font-size:var(--noe-text-2xs);">@member.MeshPeer</code>
+                        </td>
+                        <td>
+                            <span class="noe-muted noe-num" style="font-size:var(--noe-text-xs);">@member.LastActiveLabel</span>
+                        </td>
+                        <td class="is-num">
+                            <div style="display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--noe-space-1-5);">
+                                <form method="post"
+                                      action="@($"/cmd/workspace/members/{escId}/role")"
+                                      data-on:submit__prevent="@(canMutateMember ? roleAction : null)"
+                                      style="display:inline-flex;align-items:center;gap:4px;">
+                                    <label class="noe-sr-only" for="@($"role-{SettingsFormatting.SafeDomId(member.UserId)}")">Role for @member.DisplayName</label>
+                                    <select id="@($"role-{SettingsFormatting.SafeDomId(member.UserId)}")"
+                                            name="role"
+                                            class="noe-select noe-mono"
+                                            style="height:28px;padding:0 var(--noe-space-2);font-size:var(--noe-text-2xs);"
+                                            disabled="@(!canMutateMember)">
+                                        <option value="owner" selected="@(member.Role == WorkspaceRole.Owner)">owner</option>
+                                        <option value="collaborator" selected="@(member.Role == WorkspaceRole.Collaborator)">collaborator</option>
+                                        <option value="viewer" selected="@(member.Role == WorkspaceRole.Viewer)">viewer</option>
+                                    </select>
+                                    <button type="submit"
+                                            class="noe-btn noe-btn--secondary noe-btn--sm"
+                                            disabled="@(!canMutateMember)"
+                                            title="@(isLastOwner ? "Last owner cannot be demoted" : EffectiveIsOwner ? "Update member role" : "Owner role required")">
+                                        Update
+                                    </button>
+                                </form>
+                                <button type="button"
+                                        class="noe-btn noe-btn--danger noe-btn--sm"
+                                        disabled="@(!canMutateMember)"
+                                        aria-label="@($"Remove {member.DisplayName}")"
+                                        title="@(isLastOwner ? "Last owner cannot be removed" : EffectiveIsOwner ? $"Remove {member.DisplayName}" : "Owner role required")"
+                                        data-on:click="@(canMutateMember ? removeAction : null)">
+                                    Remove
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                </RowTemplate>
+            </NoeTable>
+        </div>
+    </section>
+
+    <section class="noe-card" aria-label="Pending workspace invites">
+        <header class="noe-card__header">
+            <div>
+                <h2 class="noe-card__title">Pending Invites</h2>
+                <p class="noe-card__subtitle">
+                    Digest-only token IDs — raw invite tokens are never persisted or displayed after issuance. Expiry is capped at 72h.
+                </p>
+            </div>
+            <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Hash digest only" />
+        </header>
+        <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+            <NoeTable TItem="WorkspaceInviteRowView"
+                      Items="@ResolvedInvites"
+                      Caption="Pending workspace invites showing digest-only token identifiers"
+                      Compact="true"
+                      EmptyTitle="No pending invites"
+                      EmptyBody="Create an invite below to onboard a NetBird mesh teammate."
+                      EmptyIcon="users">
+                <HeaderTemplate>
+                    <th scope="col">Digest token ID</th>
+                    <th scope="col">Invitee</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Created by</th>
+                    <th scope="col">Expiry</th>
+                    <th scope="col" class="is-num">Actions</th>
+                </HeaderTemplate>
+                <RowTemplate Context="invite">
+                    @{
+                        var escId = SettingsFormatting.EscapeSegment(invite.InviteId);
+                        var revokeInviteAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/workspace/invites/{escId}/revoke");
+                    }
+                    <tr data-invite-id="@invite.InviteId">
+                        <td>
+                            <div style="display:flex;flex-direction:column;gap:2px;">
+                                <code class="noe-mono" style="font-size:var(--noe-text-xs);color:var(--noe-text);">@invite.InviteId</code>
+                                <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">@invite.TokenDigestPrefix</span>
+                            </div>
+                        </td>
+                        <td><span class="noe-mono" style="font-size:var(--noe-text-xs);">@invite.TargetLabel</span></td>
+                        <td><NoeBadge Variant="@RoleVariant(invite.Role)" Mono="true" Text="@SettingsFormatting.RoleKey(invite.Role)" /></td>
+                        <td><span class="noe-muted" style="font-size:var(--noe-text-xs);">@invite.CreatedBy</span></td>
+                        <td><span class="noe-muted noe-num" style="font-size:var(--noe-text-xs);">@invite.ExpiresLabel</span></td>
+                        <td class="is-num">
+                            <button type="button"
+                                    class="noe-btn noe-btn--danger noe-btn--sm"
+                                    disabled="@(!EffectiveIsOwner)"
+                                    aria-label="@($"Revoke invite {invite.InviteId}")"
+                                    data-on:click="@(EffectiveIsOwner ? revokeInviteAction : null)">
+                                Revoke
+                            </button>
+                        </td>
+                    </tr>
+                </RowTemplate>
+            </NoeTable>
+
+            <form method="post"
+                  action="/cmd/workspace/invite"
+                  data-on:submit__prevent="@(EffectiveIsOwner ? "@post('/cmd/workspace/invite', {contentType: 'form'})" : null)"
+                  style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:var(--noe-space-2);align-items:end;padding-top:var(--noe-space-3);border-top:1px solid var(--noe-border);">
+                <div class="noe-field">
+                    <label class="noe-label" for="invite-target">Teammate handle or mesh address</label>
+                    <input id="invite-target"
+                           name="target"
+                           type="text"
+                           class="noe-input noe-mono"
+                           placeholder="teammate@mesh.internal"
+                           disabled="@(!EffectiveIsOwner)"
+                           required />
+                </div>
+                <div class="noe-field">
+                    <label class="noe-label" for="invite-role">Role</label>
+                    <select id="invite-role" name="role" class="noe-select noe-mono" disabled="@(!EffectiveIsOwner)">
+                        <option value="collaborator">collaborator</option>
+                        <option value="viewer">viewer</option>
+                        <option value="owner">owner</option>
+                    </select>
+                </div>
+                <div class="noe-field">
+                    <label class="noe-label" for="invite-ttl">Expires</label>
+                    <select id="invite-ttl" name="ttlHours" class="noe-select noe-mono" disabled="@(!EffectiveIsOwner)">
+                        <option value="24">24h</option>
+                        <option value="48">48h</option>
+                        <option value="72" selected>72h (max)</option>
+                    </select>
+                </div>
+                <button type="submit"
+                        class="noe-btn noe-btn--primary"
+                        disabled="@(!EffectiveIsOwner)">
+                    <NoeIcon Name="plus" Size="NoeSize.Sm" />
+                    <span>Create invite</span>
+                </button>
+            </form>
+        </div>
+    </section>
+
+    <section class="noe-card" aria-label="Shared read-only snapshot links">
+        <header class="noe-card__header">
+            <div>
+                <h2 class="noe-card__title" style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                    <NoeIcon Name="share-2" Size="NoeSize.Sm" />
+                    <span>Shared Read-Only Snapshot Links</span>
+                </h2>
+                <p class="noe-card__subtitle">
+                    HMAC-signed frozen snapshots (14d default expiry) rendered in <code class="noe-mono">&lt;iframe sandbox srcdoc&gt;</code> with no scripts. Public route defaults to <strong>off</strong>.
+                </p>
+            </div>
+            <NoeBadge Variant="NoeBadgeVariant.Outline" Text="Public route: off by default" />
+        </header>
+        <div class="noe-card__body" style="padding:0;">
+            <NoeTable TItem="ShareLinkRowView"
+                      Items="@ResolvedShareLinks"
+                      Caption="Shared read-only snapshot links with HMAC prefix, expiry, view count, and public route toggle"
+                      Compact="true"
+                      EmptyTitle="No shared snapshot links"
+                      EmptyBody="Frozen thread, PoW, and page links created from chats appear here."
+                      EmptyIcon="share-2">
+                <HeaderTemplate>
+                    <th scope="col">HMAC prefix</th>
+                    <th scope="col">Target thread</th>
+                    <th scope="col">Created by</th>
+                    <th scope="col">Expiry</th>
+                    <th scope="col" class="is-num">Views</th>
+                    <th scope="col">Public route</th>
+                    <th scope="col" class="is-num">Actions</th>
+                </HeaderTemplate>
+                <RowTemplate Context="link">
+                    @{
+                        var escId = SettingsFormatting.EscapeSegment(link.SnapshotId);
+                        var publicRouteAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/share/{escId}/public-route");
+                    }
+                    <tr data-snapshot-id="@link.SnapshotId" data-public-route="@(link.PublicRoute ? "true" : "false")">
+                        <td>
+                            <div style="display:flex;flex-direction:column;gap:2px;">
+                                <code class="noe-mono" style="font-size:var(--noe-text-xs);color:var(--noe-text);">@link.HmacPrefix</code>
+                                <span class="noe-faint" style="font-size:var(--noe-text-2xs);">@link.Title</span>
+                            </div>
+                        </td>
+                        <td><code class="noe-mono" style="font-size:var(--noe-text-xs);">@link.TargetThread</code></td>
+                        <td><span class="noe-muted" style="font-size:var(--noe-text-xs);">@link.CreatedBy</span></td>
+                        <td>
+                            <span class="noe-muted noe-num" style="font-size:var(--noe-text-xs);">@link.ExpiresLabel</span>
+                            @if (link.Revoked)
+                            {
+                                <NoeBadge Variant="NoeBadgeVariant.Failed" Text="Revoked" />
+                            }
+                        </td>
+                        <td class="is-num noe-mono noe-num">@link.ViewCount.ToString(CultureInfo.InvariantCulture)</td>
+                        <td>
+                            <button type="button"
+                                    class="noe-btn noe-btn--ghost noe-btn--sm"
+                                    aria-pressed="@(link.PublicRoute ? "true" : "false")"
+                                    disabled="@(!EffectiveIsOwner || link.Revoked)"
+                                    title="@(link.PublicRoute ? "Disable public listener route" : "Public route is off — private mesh listener only")"
+                                    data-on:click="@(EffectiveIsOwner && !link.Revoked ? publicRouteAction : null)">
+                                <NoeBadge Variant="@(link.PublicRoute ? NoeBadgeVariant.Waiting : NoeBadgeVariant.Outline)"
+                                          Text="@(link.PublicRoute ? "On" : "Off")" />
+                            </button>
+                        </td>
+                        <td class="is-num">
+                            <form method="post"
+                                  action="/cmd/share/revoke"
+                                  data-on:submit__prevent="@(EffectiveIsOwner && !link.Revoked ? "@post('/cmd/share/revoke', {contentType: 'form'})" : null)"
+                                  style="display:inline-flex;">
+                                <input type="hidden" name="snapshotId" value="@link.SnapshotId" />
+                                <button type="submit"
+                                        class="noe-btn noe-btn--danger noe-btn--sm"
+                                        disabled="@(!EffectiveIsOwner || link.Revoked)"
+                                        aria-label="@($"Revoke share link {link.HmacPrefix}")">
+                                    Revoke
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                </RowTemplate>
+            </NoeTable>
+        </div>
+    </section>
+
+    <section class="noe-card" aria-label="Workspace multiplayer policies">
+        <header class="noe-card__header">
+            <h2 class="noe-card__title">Multiplayer &amp; Credentials</h2>
+            <NoeBadge Variant="NoeBadgeVariant.Outline" Text="runAs explicit" />
+        </header>
+        <div class="noe-settings-group" style="border:0;border-radius:0;">
+            <div class="noe-settings-row">
+                <div style="display:flex;flex-direction:column;gap:2px;">
+                    <strong style="font-size:var(--noe-text-sm);color:var(--noe-text);">Drive learning requires owner approval</strong>
+                    <span class="noe-muted" style="font-size:var(--noe-text-xs);">
+                        Default on when more than 1 member shares this workspace. Collaborator updates to <code class="noe-mono">BOT.md</code> / <code class="noe-mono">TEAM.md</code> create approval proposals.
+                    </span>
+                </div>
+                <form method="post"
+                      action="/cmd/workspace/settings/drive-approval"
+                      data-on:submit__prevent="@(EffectiveIsOwner ? "@post('/cmd/workspace/settings/drive-approval', {contentType: 'form'})" : null)"
+                      style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                    <input type="checkbox"
+                           name="enabled"
+                           value="true"
+                           class="noe-checkbox"
+                           checked="@EffectiveDriveApproval"
+                           aria-label="Drive learning requires owner approval"
+                           disabled="@(!EffectiveIsOwner)" />
+                    <NoeBadge Variant="@(EffectiveDriveApproval ? NoeBadgeVariant.Verified : NoeBadgeVariant.Outline)"
+                              Text="@(EffectiveDriveApproval ? "On" : "Off")" />
+                    <button type="submit"
+                            class="noe-btn noe-btn--secondary noe-btn--sm"
+                            disabled="@(!EffectiveIsOwner)">
+                        Save
+                    </button>
+                </form>
+            </div>
+            <div class="noe-settings-row">
+                <div style="display:flex;flex-direction:column;gap:2px;">
+                    <strong style="font-size:var(--noe-text-sm);color:var(--noe-text);">Consumer CLI logins</strong>
+                    <span class="noe-muted" style="font-size:var(--noe-text-xs);">
+                        Personal subscription logins (<code class="noe-mono">claude /login</code>, <code class="noe-mono">codex login</code>) stay user-scoped inside that user's provider home and are never synced into the workspace vault. Collaborators never silently escalate to an owner's personal credentials.
+                    </span>
+                </div>
+                <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="User-scoped" />
+            </div>
+        </div>
+    </section>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<WorkspaceMemberRowView>? Members { get; set; }
+    [Parameter] public IReadOnlyList<WorkspaceInviteRowView>? Invites { get; set; }
+    [Parameter] public IReadOnlyList<ShareLinkRowView>? ShareLinks { get; set; }
+    [Parameter] public bool? DriveLearningApprovalRequired { get; set; }
+    [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public bool StepUpActive { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private IReadOnlyList<WorkspaceMemberRowView> ResolvedMembers => Members ?? [];
+    private IReadOnlyList<WorkspaceInviteRowView> ResolvedInvites => Invites ?? [];
+    private IReadOnlyList<ShareLinkRowView> ResolvedShareLinks => ShareLinks ?? [];
+    private bool EffectiveIsOwner => IsOwner || ViewerRole == WorkspaceRole.Owner;
+    private int OwnerCount => ResolvedMembers.Count(static m => m.Role == WorkspaceRole.Owner);
+    private bool EffectiveDriveApproval => DriveLearningApprovalRequired ?? (ResolvedMembers.Count > 1);
+
+    private static NoeBadgeVariant RoleVariant(WorkspaceRole role) => role switch
+    {
+        WorkspaceRole.Owner => NoeBadgeVariant.Accent,
+        WorkspaceRole.Collaborator => NoeBadgeVariant.Coding,
+        _ => NoeBadgeVariant.Outline
+    };
+}
