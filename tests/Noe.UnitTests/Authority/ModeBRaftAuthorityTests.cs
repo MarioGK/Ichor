@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using DotNext.Net.Cluster.Consensus.Raft;
+using DotNext.Net.Cluster.Consensus.Raft.StateMachine;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Mesh;
@@ -15,6 +17,7 @@ using Noe.Contracts.Queues;
 using Noe.Data.Writers;
 using Noe.Ledger;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
 
 namespace Noe.UnitTests.Authority;
 
@@ -295,6 +298,155 @@ public sealed class ModeBRaftAuthorityTests
         var commit = await CommitAsync(leader, command, ct);
         Assert.Equal(commit.Index, leader.Log.AppliedProjectionIndex);
         Assert.Equal(commit.Index, Assert.Single(leader.Projection.Applied));
+    }
+
+    [Fact]
+    public async Task Mismatched_payload_digest_and_invalid_ownership_are_rejected_before_proposal()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster();
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var first = await CommitAsync(leader, Command(1), ct);
+        var wrongDigest = Sha256Digest.Compute("wrong");
+
+        AuthoritativeCommand[] invalid =
+        [
+            Command(2) with { PayloadDigest = wrongDigest },
+            Command(2) with { PayloadDigest = default },
+            Command(2) with { CommandId = first.Command.CommandId, PayloadDigest = wrongDigest },
+            Command(2) with { Ownership = new ThreadOwnership(default, PeerId.New(), OwnerEpoch.New()) },
+            Command(2) with { Ownership = new ThreadOwnership(ThreadId.New(), default, OwnerEpoch.New()) }
+        ];
+
+        foreach (var command in invalid)
+        {
+            var result = await leader.Log.SubmitAsync(command, ct);
+            Assert.Equal(CommandStatus.Rejected, result.Status);
+            Assert.Equal(NoeErrorCode.ValidationFailed, result.Error?.Code);
+        }
+
+        // None of the invalid commands were proposed or committed to the Raft log.
+        var second = await CommitAsync(leader, Command(2), ct);
+        Assert.Equal(first.Index + 1, second.Index);
+    }
+
+    [Fact]
+    public async Task Duplicate_command_id_with_same_digest_but_different_kind_or_ownership_is_rejected()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster();
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var first = await CommitAsync(leader, Command(1), ct);
+        var owner = first.Command.Ownership!;
+
+        var retry = await leader.Log.SubmitAsync(first.Command, ct);
+        Assert.Equal(CommandStatus.Committed, retry.Status);
+        AssertSameCommit(first, Assert.IsType<CommittedCommand>(retry.Commit));
+
+        AuthoritativeCommand[] conflicts =
+        [
+            first.Command with { Kind = "other" },
+            first.Command with { Ownership = owner with { ThreadId = ThreadId.New() } },
+            first.Command with { Ownership = owner with { OwnerPeerId = PeerId.New() } },
+            first.Command with { Ownership = owner with { OwnerEpoch = owner.OwnerEpoch.Next() } },
+            first.Command with { Ownership = null }
+        ];
+
+        foreach (var conflict in conflicts)
+        {
+            var result = await leader.Log.SubmitAsync(conflict, ct);
+            Assert.Equal(CommandStatus.Rejected, result.Status);
+            Assert.Equal(NoeErrorCode.IdempotencyConflict, result.Error?.Code);
+        }
+
+        var second = await CommitAsync(leader, Command(2), ct);
+        Assert.Equal(first.Index + 1, second.Index);
+    }
+
+    [Fact]
+    public async Task Corrupted_snapshot_payload_digest_is_rejected_on_restore()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster(snapshotInterval: 2);
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var commits = new List<CommittedCommand>();
+        for (int i = 1; i <= 3; i++)
+        {
+            var commit = await CommitAsync(leader, Command(i), ct);
+            foreach (var voter in cluster.Voters)
+                await voter.AssertAppliedAsync(commit, commits.LastOrDefault()?.Index ?? 0, ct);
+            commits.Add(commit);
+        }
+        var first = commits[0];
+
+        await Task.WhenAll(cluster.Voters.Select(v => v.DisposeAsync().AsTask()));
+        var target = cluster.Voters[0];
+        var snapshotPath = Directory.GetFiles(Path.Combine(target.Options.WalDirectory, "snapshots"), "*-*")
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .First();
+        string originalJson = await File.ReadAllTextAsync(snapshotPath, ct);
+        string tamperedDigest = Sha256Digest.Compute("tampered").Value;
+        string tamperedJson = originalJson.Replace(first.Command.PayloadDigest.Value, tamperedDigest, StringComparison.Ordinal);
+        Assert.NotEqual(originalJson, tamperedJson);
+        await File.WriteAllTextAsync(snapshotPath, tamperedJson, ct);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => cluster.RestartAsync(target, ct));
+        Assert.Contains("payload digest", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Corrupted_wal_entry_payload_digest_is_rejected_on_replay()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster(snapshotInterval: 1024);
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var first = await CommitAsync(leader, Command(1), ct);
+        foreach (var voter in cluster.Voters)
+            await voter.AssertAppliedAsync(first, 0, ct);
+
+        var term = leader.Log.CurrentTerm.Value;
+        var leaderPeerId = leader.Log.LocalPeerId;
+        await Task.WhenAll(cluster.Voters.Select(v => v.DisposeAsync().AsTask()));
+        var target = cluster.Voters[0];
+
+        var tampered = Command(2) with { PayloadDigest = Sha256Digest.Compute("tampered") };
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            holderPeerId = leaderPeerId,
+            command = new
+            {
+                commandId = tampered.CommandId,
+                kind = tampered.Kind,
+                payloadDigest = tampered.PayloadDigest,
+                payload = tampered.Payload.GetRawText(),
+                ownership = tampered.Ownership
+            },
+            committedAtMs = first.CommittedAtMs + 1
+        }, NoeJsonConventions.Options);
+
+        await using (var wal = new WriteAheadLog(new() { Location = target.Options.WalDirectory },
+            IStateMachine.CreateNoOp(long.MaxValue)))
+        {
+            await wal.InitializeAsync(ct);
+            long index = await wal.AppendAsync(new BinaryLogEntry { Term = term, Content = bytes }, ct);
+            await wal.CommitAsync(index, ct);
+            await wal.WaitForApplyAsync(index, ct);
+        }
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => cluster.RestartAsync(target, ct));
+        var invalid = error as InvalidDataException;
+        for (var current = error; invalid is null && current is not null; current = current.InnerException)
+            invalid = current as InvalidDataException;
+        Assert.NotNull(invalid);
+        Assert.Contains("payload digest", invalid.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private static readonly TopicSet AuthorityTopics = TopicSet.From(new TopicKey("authority:log"));
