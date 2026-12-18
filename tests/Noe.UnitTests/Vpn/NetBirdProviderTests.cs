@@ -5,13 +5,14 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 using Noe.Primitives;
 using Noe.Vpn;
 
 namespace Noe.UnitTests.Vpn;
 
-public sealed class NetBirdProviderTests
+public sealed partial class NetBirdProviderTests
 {
     private const string FixtureDirRelative = "tests/Noe.SandboxSmokeTests/Fixtures";
 
@@ -93,13 +94,14 @@ public sealed class NetBirdProviderTests
 
     private static (NetBirdMeshProvider Provider, RecordingHandler Handler, FakeCliRunner Cli) CreateSut(
         NetBirdOptions options,
-        Func<HttpRequestMessage, string?, HttpResponseMessage> handlerFunc)
+        Func<HttpRequestMessage, string?, HttpResponseMessage> handlerFunc,
+        INoeQueue? queue = null)
     {
         var handler = new RecordingHandler(handlerFunc);
         var httpClient = new HttpClient(handler);
         var apiClient = new NetBirdApiClient(httpClient, options);
         var cli = new FakeCliRunner();
-        var provider = new NetBirdMeshProvider(apiClient, cli, options);
+        var provider = new NetBirdMeshProvider(apiClient, cli, options, queue: queue);
         return (provider, handler, cli);
     }
 
@@ -369,6 +371,7 @@ public sealed class NetBirdProviderTests
 
         var hooksResult = await provider.EnsureRouteAsync(hooksRoute, CancellationToken.None);
         Assert.True(hooksResult.Changed);
+        Assert.False((await provider.EnsureRouteAsync(hooksRoute, CancellationToken.None)).Changed);
 
         var postBodies = handler.Requests
             .Where(r => r.Method == HttpMethod.Post && r.Path == "/api/reverse-proxies/services")
@@ -482,20 +485,20 @@ public sealed class NetBirdProviderTests
     {
         var options = CreateOptions();
         var (provider, _, cli) = CreateSut(options, (_, _) => new HttpResponseMessage(HttpStatusCode.OK));
-        bool upCalled = false;
+        string? connectedPeer = null;
 
         cli.OnRun = (args, env) =>
         {
             if (args[0] == "status")
             {
-                return upCalled
-                    ? new NetBirdCliResult(0, """{"netbirdIp":"100.64.0.42/16","peerId":"peer-a","publicKey":"pk-a","management":{"connected":true},"signal":{"connected":true}}""", "")
+                return connectedPeer is not null
+                    ? ConnectedStatus(connectedPeer)
                     : new NetBirdCliResult(0, """{"management":{"connected":false},"signal":{"connected":false}}""", "");
             }
 
             if (args[0] == "up")
             {
-                upCalled = true;
+                connectedPeer = args[args.ToList().IndexOf("--hostname") + 1];
                 Assert.Equal("true", env!["NB_USE_NETSTACK_MODE"]);
                 Assert.Equal("127.0.0.1", env["NB_SOCKS5_LISTENER_ADDRESS"]);
                 Assert.Equal("1080", env["NB_SOCKS5_LISTENER_PORT"]);
@@ -504,7 +507,7 @@ public sealed class NetBirdProviderTests
 
             if (args[0] == "down")
             {
-                upCalled = false;
+                connectedPeer = null;
                 return new NetBirdCliResult(0, "Disconnected", "");
             }
 
