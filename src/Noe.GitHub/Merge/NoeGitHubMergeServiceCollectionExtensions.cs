@@ -4,6 +4,7 @@ using Noe.Abstractions.Agents;
 using Noe.Abstractions.Policy;
 using Noe.Git.Evidence;
 using Noe.Git.Runner;
+using Noe.Git.Worktrees;
 using Noe.GitHub.Cleanup;
 using Noe.GitHub.Verification;
 
@@ -25,6 +26,7 @@ public static class NoeGitHubMergeServiceCollectionExtensions
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         configureApp?.Invoke(client);
         services.TryAddSingleton<GitProcessRunner>();
+        services.TryAddSingleton<CloneLockRegistry>();
         services.TryAddSingleton<GitLandedBranchCleaner>();
         services.TryAddSingleton<GitHubMergeApi>();
         services.TryAddSingleton<MergeIntentStore>();

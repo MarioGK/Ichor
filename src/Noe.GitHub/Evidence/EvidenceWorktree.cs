@@ -115,15 +115,19 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
     }
 
     private const int MaxSymlinkDepth = 40;
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
     private static readonly char[] PathSeparators = OperatingSystem.IsWindows()
         ? [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]
         : [Path.DirectorySeparatorChar];
 
-    internal static void EnsureNoEscapingSymlinksInCheckout(string checkoutRoot)
+    public static void EnsureNoEscapingSymlinksInCheckout(string checkoutRoot)
     {
         var canonicalRoot = WorktreePath.Canonicalize(checkoutRoot);
         var pending = new Stack<string>();
         pending.Push(canonicalRoot);
+        var resolvedCache = new Dictionary<string, (string Target, int Expansions)>(PathComparer);
 
         var options = new EnumerationOptions
         {
@@ -142,7 +146,7 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
 
                 if (IsReparsePointOrLink(entry))
                 {
-                    ValidateContainedSymlink(canonicalRoot, dir, entry);
+                    ValidateContainedSymlink(canonicalRoot, dir, entry, resolvedCache);
                     continue;
                 }
 
@@ -156,10 +160,16 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
         entry.LinkTarget != null ||
         (entry.Attributes != (FileAttributes)(-1) && entry.Attributes.HasFlag(FileAttributes.ReparsePoint));
 
-    private static void ValidateContainedSymlink(string canonicalRoot, string parentDir, FileSystemInfo link)
+    private static void ValidateContainedSymlink(
+        string canonicalRoot,
+        string parentDir,
+        FileSystemInfo link,
+        Dictionary<string, (string Target, int Expansions)> resolvedCache)
     {
-        var visited = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        ResolveLinkTargetWithinRoot(canonicalRoot, parentDir, link.FullName, link.LinkTarget, visited, depth: 0);
+        var visited = new HashSet<string>(PathComparer);
+        var totalExpansions = 0;
+        ResolveLinkTargetWithinRoot(canonicalRoot, parentDir, link.FullName, link.LinkTarget, visited, resolvedCache,
+            ref totalExpansions);
     }
 
     private static string ResolveLinkTargetWithinRoot(
@@ -168,10 +178,20 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
         string linkPath,
         string? rawTarget,
         HashSet<string> visited,
-        int depth)
+        Dictionary<string, (string Target, int Expansions)> resolvedCache,
+        ref int totalExpansions)
     {
-        if (depth > MaxSymlinkDepth)
-            throw new UnauthorizedAccessException($"Symlink chain exceeded maximum depth at '{linkPath}'.");
+        if (resolvedCache.TryGetValue(linkPath, out var cached))
+        {
+            totalExpansions += cached.Expansions;
+            if (totalExpansions > MaxSymlinkDepth)
+                throw new UnauthorizedAccessException($"Symlink expansion exceeded maximum limit at '{linkPath}'.");
+            return cached.Target;
+        }
+
+        var startExpansions = totalExpansions;
+        if (++totalExpansions > MaxSymlinkDepth)
+            throw new UnauthorizedAccessException($"Symlink expansion exceeded maximum limit at '{linkPath}'.");
         if (!visited.Add(linkPath))
             throw new UnauthorizedAccessException($"Cyclic symlink detected at '{linkPath}'.");
         if (string.IsNullOrWhiteSpace(rawTarget) || rawTarget.Contains('\0') || Path.IsPathRooted(rawTarget))
@@ -199,7 +219,8 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
 
             var info = GetEntryInfo(next);
             current = IsReparsePointOrLink(info)
-                ? ResolveLinkTargetWithinRoot(canonicalRoot, current, next, info.LinkTarget, visited, depth + 1)
+                ? ResolveLinkTargetWithinRoot(canonicalRoot, current, next, info.LinkTarget, visited, resolvedCache,
+                    ref totalExpansions)
                 : next;
         }
 
@@ -207,6 +228,7 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
             throw new UnauthorizedAccessException($"Symlink at '{linkPath}' escapes the checkout root.");
 
         visited.Remove(linkPath);
+        resolvedCache[linkPath] = (current, totalExpansions - startExpansions);
         return current;
     }
 
