@@ -19,12 +19,15 @@ namespace Noe.Web.Streaming;
 /// <item><c>datastar-patch-signals {"_resync":false,"_rev":head}</c>.</item>
 /// </list>
 /// If the regions cannot be rendered it falls back to the shell's <c>{"_resync":true}</c> full reload.
+/// The regions render with the connection's verified workspace role (re-checked against the membership authority, so a
+/// demoted member is re-rendered with the lesser role); when it cannot be verified they render as a viewer.
 /// </summary>
 public sealed class NoeFatMorphProvider(
     NoeAppViewComposer composer,
     NoeTabRouteRegistry tabs,
     NoeSseFrameWriter frames,
-    ILogger<NoeFatMorphProvider> logger) : IFatMorphProvider
+    ILogger<NoeFatMorphProvider> logger,
+    NoeSseViewerResolver? access = null) : IFatMorphProvider
 {
     private static readonly ReadOnlyMemory<byte> ReloadSignals = """{"_resync":true}"""u8.ToArray();
 
@@ -63,7 +66,7 @@ public sealed class NoeFatMorphProvider(
 
         NoeAppRoute route = focus.Route;
         string theme = NoeThemeSelection.Resolve(context.HttpContext.Request);
-        ViewerContext viewer = composer.CreateViewer(context.Viewer.WorkspaceId, context.Viewer.UserId, theme);
+        ViewerContext viewer = await ResolveViewerAsync(context, theme, ct).ConfigureAwait(false);
 
         NoeMainModel main = await composer.ComposeMainAsync(route, viewer, ct).ConfigureAwait(false);
         byte[] mainPatch = await frames.RenderMainPatchAsync(main, head, refreshStream: true, ct).ConfigureAwait(false);
@@ -80,6 +83,25 @@ public sealed class NoeFatMorphProvider(
 
         logger.LogDebug("SSE {ConnectionId}: fat morph of {Route} at {Head} ({Reason}).", context.ConnectionId, route.PathAndQuery, head, context.Reason);
         return NoeSseFrameWriter.Concat(mainPatch, drawerPatch, signals);
+    }
+
+    private async ValueTask<ViewerContext> ResolveViewerAsync(FatMorphContext context, string theme, CancellationToken ct)
+    {
+        if (access is not null)
+        {
+            var verified = await access.EvaluateAccessAsync(context.HttpContext, ct).ConfigureAwait(false);
+            if (verified.Access is { } granted
+                && granted.WorkspaceId == context.Viewer.WorkspaceId && granted.UserId == context.Viewer.UserId)
+            {
+                return composer.CreateViewer(granted, theme);
+            }
+
+            logger.LogDebug("SSE {ConnectionId}: fat morph without a verified role ({Denial}); rendering as a viewer.",
+                context.ConnectionId, verified.Denial);
+        }
+
+        // Least privilege: nothing role-gated is rendered without a verified role.
+        return composer.CreateViewer(context.Viewer.WorkspaceId, context.Viewer.UserId, theme);
     }
 }
 

@@ -176,10 +176,11 @@ public static class NoeAppEndpoints
         int status = StatusCodes.Status404NotFound;
         string token = context.Request.RouteValues["token"] as string ?? string.Empty;
         var service = services.GetService<IShareSnapshotService>();
-        var surface = services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.ResolveSurface?.Invoke(context);
-        bool publicListener = surface is { } known ? known == NoeRequestSurface.Public
-            : context.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote);
-        bool demo = !publicListener && services.GetRequiredService<NoeSseViewerResolver>().IsDemo(context);
+        // Only the host can say which listener accepted a request (a remote address cannot). Live shares therefore need an
+        // explicit ResolveSurface classification; an unclassified request is treated as public (private-only shares stay hidden).
+        NoeRequestSurface? surface = services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.ResolveSurface?.Invoke(context);
+        bool publicListener = surface is not (NoeRequestSurface.Private or NoeRequestSurface.Loopback);
+        bool demo = surface is not NoeRequestSurface.Public && services.GetRequiredService<NoeSseViewerResolver>().IsDemo(context);
         if (demo && (token == "demo" || service is null) && ResolveShareId(token) is { } snapshotId)
         {
             snapshot = await reader.GetShareSnapshotAsync(snapshotId, ct).ConfigureAwait(false);
@@ -345,10 +346,34 @@ public static class NoeAppEndpoints
             context.Response.StatusCode = 404;
             return;
         }
+        // Scope every selector to the requested thread (and to the pane or the main conversation), so a response that
+        // lands after the tab navigated elsewhere matches nothing instead of prepending into another thread's #messages.
+        bool pane = string.Equals(request.Query["target"], "pane", StringComparison.Ordinal);
+        string history = CssString($"/frag/threads/{Uri.EscapeDataString(id.Value)}/history");
+        string container = pane
+            ? $"#pane [role=\"feed\"][data-thread-id={CssString(id.Value)}]"
+            : $"noe-stream-scroll[thread-id={CssString(id.Value)}] #messages";
+        string loadEarlier = (pane ? "#pane" : container) + $" button[data-on\\:click*={history}]";
         await DatastarFragmentResult.Create()
-            .PatchElements(string.Empty, @"#messages button[data-on\:click*='/history?before=']", PatchMode.Remove)
-            .PatchComponent<FragmentHost>(HostParameters(NoeAppViewComposer.History(chat, limit)), "#messages", PatchMode.Prepend)
+            .PatchElements(string.Empty, loadEarlier, PatchMode.Remove)
+            .PatchComponent<FragmentHost>(HostParameters(NoeAppViewComposer.History(chat, limit, pane)), container, PatchMode.Prepend)
             .ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    /// <summary>A double-quoted CSS string: everything but ASCII letters, digits, <c>-</c> and <c>_</c> is hex-escaped.</summary>
+    internal static string CssString(string value)
+    {
+        var builder = new StringBuilder(value.Length + 2).Append('"');
+        // Escape whole code points: a surrogate pair escaped half by half would decode as two replacement characters.
+        foreach (Rune rune in value.EnumerateRunes())
+        {
+            if (rune.IsAscii && (char.IsAsciiLetterOrDigit((char)rune.Value) || rune.Value is '-' or '_'))
+                builder.Append((char)rune.Value);
+            else
+                builder.Append('\\').Append(rune.Value.ToString("x", CultureInfo.InvariantCulture)).Append(' ');
+        }
+
+        return builder.Append('"').ToString();
     }
 
     private static async Task RenderPaneFragmentAsync(HttpContext context)
@@ -361,6 +386,7 @@ public static class NoeAppEndpoints
         string? tab = request.RouteValues["tab"] as string;
         NoeAppViewComposer composer = context.RequestServices.GetRequiredService<NoeAppViewComposer>();
         string? selected = request.Query["threadId"];
+        PowSummary? requestedPow = null;
         if (request.RouteValues["threadId"] is string threadId)
         {
             if (!ThreadId.TryParse(threadId, out var id)
@@ -373,19 +399,14 @@ public static class NoeAppEndpoints
         }
         else if (request.RouteValues["powId"] is string raw)
         {
-            if (PowId.TryParse(raw, out var pow))
+            if (!PowId.TryParse(raw, out var pow)
+                || await FindPowAsync(composer.Reader, viewer.WorkspaceId, pow, context.RequestAborted).ConfigureAwait(false) is not { } found)
             {
-                var sidebar = await composer.Reader.GetSidebarAsync(viewer.WorkspaceId, context.RequestAborted).ConfigureAwait(false);
-                foreach (var project in sidebar.Projects)
-                {
-                    var chat = await composer.Reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, null, 1, context.RequestAborted).ConfigureAwait(false);
-                    if (chat?.LatestPow?.PowId == pow || chat?.SidePane?.Pow?.PowId == pow)
-                    {
-                        (slug, tab, selected) = (project.Slug, SidePaneTabs.Diffs, project.BotThreadId.Value);
-                        break;
-                    }
-                }
+                await WritePlainAsync(context, StatusCodes.Status404NotFound, "Proof of work not found").ConfigureAwait(false);
+                return;
             }
+
+            (slug, tab, selected, requestedPow) = (found.Project.Slug, SidePaneTabs.Diffs, found.Thread.Value, found.Pow);
         }
         RenderFragment? pane = await composer.ComposePaneAsync(
                 slug,
@@ -393,7 +414,8 @@ public static class NoeAppEndpoints
                 selected,
                 viewer,
                 autoOpen: string.Equals(request.Query["open"], "1", StringComparison.Ordinal),
-                context.RequestAborted)
+                context.RequestAborted,
+                requestedPow)
             .ConfigureAwait(false);
 
         if (pane is null)
@@ -406,6 +428,40 @@ public static class NoeAppEndpoints
             .PatchComponent<FragmentHost>(HostParameters(pane), "#pane", PatchMode.Outer)
             .ExecuteAsync(context)
             .ConfigureAwait(false);
+    }
+
+    private const int MaxPowLookupProjects = 64;
+    private const int MaxPowLookupThreads = 256;
+
+    /// <summary>
+    /// Finds a proof of work in the viewer's workspace only: every project's main (Project Bot) thread and its specialist
+    /// crew threads, matching both the thread's latest PoW and the revision its side pane holds. Bounded scan.
+    /// </summary>
+    private static async ValueTask<(ProjectBotSummary Project, ThreadId Thread, PowSummary Pow)?> FindPowAsync(
+        INoeProjectionReader reader, WorkspaceId workspace, PowId pow, CancellationToken ct)
+    {
+        SidebarProjection sidebar = await reader.GetSidebarAsync(workspace, ct).ConfigureAwait(false);
+        int scanned = 0;
+        foreach (ProjectBotSummary project in sidebar.Projects.Take(MaxPowLookupProjects))
+        {
+            var pending = new Queue<ThreadId>([project.BotThreadId]);
+            var seen = new HashSet<ThreadId>();
+            while (pending.TryDequeue(out ThreadId thread) && scanned < MaxPowLookupThreads)
+            {
+                if (!seen.Add(thread))
+                    continue;
+                scanned++;
+                ChatPageProjection? chat = await reader.GetChatPageAsync(project.ProjectId, thread, null, 1, ct).ConfigureAwait(false);
+                if (chat is null || chat.ProjectId != project.ProjectId || chat.ThreadId != thread)
+                    continue;
+                if ((chat.LatestPow?.PowId == pow ? chat.LatestPow : chat.SidePane?.Pow?.PowId == pow ? chat.SidePane.Pow : null) is { } match)
+                    return (project, thread, match);
+                foreach (CrewMemberSummary member in chat.Crew)
+                    pending.Enqueue(member.ThreadId);
+            }
+        }
+
+        return null;
     }
 
     private static async Task RenderNeedsYouFragmentAsync(HttpContext context)
@@ -452,22 +508,26 @@ public static class NoeAppEndpoints
     private static async ValueTask<NoeSseViewerResolver.Access?> ResolveAccessAsync(HttpContext context)
     {
         var resolver = context.RequestServices.GetRequiredService<NoeSseViewerResolver>();
-        var access = await resolver.ResolveAccessAsync(context, context.RequestAborted).ConfigureAwait(false);
+        var (access, denial) = await resolver.EvaluateAccessAsync(context, context.RequestAborted).ConfigureAwait(false);
         if (access is null)
         {
-            bool forbidden = resolver.ResolveIdentity(context) is not null;
-            await WriteJsonAsync(context, forbidden ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized,
-                Json(w => w.WriteString("error", forbidden ? "forbidden" : "unauthenticated"))).ConfigureAwait(false);
+            (int status, string code) = denial switch
+            {
+                NoeSseViewerResolver.AccessDenial.Unavailable => (StatusCodes.Status503ServiceUnavailable, "identity_unavailable"),
+                NoeSseViewerResolver.AccessDenial.Forbidden => (StatusCodes.Status403Forbidden, "forbidden"),
+                _ => (StatusCodes.Status401Unauthorized, "unauthenticated"),
+            };
+            await WriteJsonAsync(context, status, Json(w => w.WriteString("error", code))).ConfigureAwait(false);
         }
         return access;
     }
 
-    private static ParameterView MainParameters(NoeMainModel main, long rev) =>
+    private static ParameterView MainParameters(NoeMainModel main, long? rev) =>
         ParameterView.FromDictionary(new Dictionary<string, object?>
         {
             [nameof(MainRegion.ChildContent)] = main.Content,
             [nameof(MainRegion.Route)] = main.Route.PathAndQuery,
-            [nameof(MainRegion.Rev)] = (long?)rev,
+            [nameof(MainRegion.Rev)] = rev,
         });
 
     private static ParameterView HostParameters(RenderFragment content) =>
@@ -479,13 +539,15 @@ public static class NoeAppEndpoints
 
     /// <param name="Refresh">For Datastar requests: re-render <c>#main</c> (morph) and the Needs-you drawer.</param>
     /// <param name="Navigate">For Datastar requests: swap <c>#main</c> to this route and update the URL.</param>
+    /// <param name="ThemeCookie">A theme the command selected: the <c>noe_theme</c> cookie is (re-)issued with the reply.</param>
     private sealed record CommandReply(
         int StatusCode,
         string? BodyJson = null,
         bool Refresh = false,
         NoeAppRoute? Navigate = null,
         string? SignalsJson = null,
-        string? Script = null)
+        string? Script = null,
+        string? ThemeCookie = null)
     {
         public static CommandReply Accepted(bool refresh = true, string? bodyJson = null) => new(StatusCodes.Status202Accepted, bodyJson, refresh);
 
@@ -494,10 +556,40 @@ public static class NoeAppEndpoints
         public static CommandReply NotFound => Error(StatusCodes.Status404NotFound, "not_found");
 
         public static CommandReply Unavailable => Error(StatusCodes.Status503ServiceUnavailable, "unavailable");
+
+        public bool IsSuccess => StatusCode is >= 200 and < 300;
+
+        /// <summary>Everything a retry needs to receive the same response, including Datastar patches and cookies.</summary>
+        public NoeDemoState.CommandOutcome ToOutcome() => new(StatusCode, BodyJson)
+        {
+            Refresh = Refresh,
+            NavigatePathAndQuery = Navigate?.PathAndQuery,
+            SignalsJson = SignalsJson,
+            Script = Script,
+            ThemeCookie = ThemeCookie,
+        };
+
+        public static CommandReply FromOutcome(NoeDemoState.CommandOutcome outcome)
+        {
+            NoeAppRoute? navigate = null;
+            if (outcome.NavigatePathAndQuery is { } target)
+            {
+                int q = target.IndexOf('?', StringComparison.Ordinal);
+                if (NoeAppRoute.TryParse(q < 0 ? target : target[..q], q < 0 ? null : target[q..], out NoeAppRoute route))
+                    navigate = route;
+            }
+
+            return new(outcome.StatusCode, outcome.BodyJson, outcome.Refresh, navigate, outcome.SignalsJson, outcome.Script, outcome.ThemeCookie);
+        }
     }
 
     private sealed class CommandContext(HttpContext http, ViewerContext viewer, NoeSseViewerResolver.Access access, CommandInput input, string? clientCommandId)
     {
+        private Action<CommandReply>? _onCommit;
+
+        /// <summary>The reply recorded by <see cref="Commit"/> once the command's state change was applied.</summary>
+        public CommandReply? Committed { get; private set; }
+
         public HttpContext Http => http;
         public ViewerContext Viewer => viewer;
         public Principal Actor => access.Actor;
@@ -524,6 +616,47 @@ public static class NoeAppEndpoints
 
         public ValueTask<long> PublishAsync(string kind, string json, ProjectId? projectId = null, ThreadId? threadId = null) =>
             Publisher.PublishJsonAsync(kind, json, WorkspaceId, projectId, threadId, ct: Ct);
+
+        public void OnCommit(Action<CommandReply> callback) => _onCommit = callback;
+
+        /// <summary>
+        /// Records the reply of a state change that has been applied, before anything that may fail or be cancelled runs:
+        /// from here on a retry with the same idempotency key replays this reply instead of applying the change again.
+        /// </summary>
+        public CommandReply Commit(CommandReply reply)
+        {
+            if (Committed is null)
+            {
+                Committed = reply;
+                _onCommit?.Invoke(reply);
+            }
+
+            return Committed;
+        }
+
+        /// <summary>
+        /// <see cref="Commit"/>s <paramref name="reply"/>, then publishes on the host's lifetime token (a disconnecting
+        /// client cannot cancel it). A failed publication is logged; it never un-commits the applied change.
+        /// </summary>
+        public async ValueTask<CommandReply> PublishCommittedAsync(CommandReply reply, Func<CancellationToken, ValueTask> publish)
+        {
+            CommandReply committed = Commit(reply);
+            try
+            {
+                await publish(Publisher.ShutdownToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(NoeAppEndpoints).FullName!)
+                    .LogWarning(ex, "A committed command's stream publication failed; viewers converge on their next re-render.");
+            }
+
+            return committed;
+        }
+
+        /// <summary>Publishes JSON on <paramref name="ct"/> (use inside <see cref="PublishCommittedAsync"/>).</summary>
+        public ValueTask<long> PublishAsync(string kind, string json, CancellationToken ct, ProjectId? projectId = null, ThreadId? threadId = null) =>
+            Publisher.PublishJsonAsync(kind, json, WorkspaceId, projectId, threadId, ct: ct);
     }
 
     internal static ValueTask<object?> GuardBrowserMutationAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
@@ -550,6 +683,7 @@ public static class NoeAppEndpoints
     private static void MapCommands(IEndpointRouteBuilder endpoints)
     {
         Command(endpoints, "/cmd/threads/{threadId}/messages", PostMessageAsync, WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/threads/{threadId}/queue/{messageId}/discard", DiscardQueuedAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/threads/{threadId}/typing", TypingAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/threads/{threadId}/takeover", static c => TakeoverAsync(c, takeOver: true), WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/threads/{threadId}/handback", static c => TakeoverAsync(c, takeOver: false), WorkspaceRole.Collaborator);
@@ -577,7 +711,8 @@ public static class NoeAppEndpoints
         Command(endpoints, "/cmd/drive/{slug}/save", DriveSaveAsync);
         Command(endpoints, "/cmd/share/create", ShareCreateAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/share/revoke", ShareRevokeAsync);
-        Command(endpoints, "/cmd/secrets/set", SecretSetAsync);
+        // secret.write: collaborators may store workspace secrets; the vault still keeps global/reserved rows admin-only.
+        Command(endpoints, "/cmd/secrets/set", SecretSetAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/secrets/rotate", SecretRotateAsync, stepUp: true);
         Command(endpoints, "/cmd/secrets/{secretId}/delete", SecretDeleteAsync);
         Command(endpoints, "/cmd/secrets/delete", SecretDeleteAsync);
@@ -609,9 +744,11 @@ public static class NoeAppEndpoints
             _ => false,
         };
 
+    // The demo acknowledges controls that exist in the UI (simulated); any other route is unknown, demo or not.
     private static ValueTask<CommandReply> FallbackAsync(CommandContext c) =>
-        ValueTask.FromResult(c.IsDemo ? CommandReply.Accepted(refresh: false)
-            : IsUnconfiguredCommand(c.Route("path")) ? CommandReply.Unavailable : CommandReply.NotFound);
+        ValueTask.FromResult(!IsUnconfiguredCommand(c.Route("path")) ? CommandReply.NotFound
+            : c.IsDemo ? CommandReply.Accepted(refresh: false, bodyJson: Json(static w => w.WriteString("status", "simulated")))
+            : CommandReply.Unavailable);
 
     private static void Command(IEndpointRouteBuilder endpoints, string pattern, CommandHandler handler,
         WorkspaceRole minimum = WorkspaceRole.Owner, bool stepUp = false) =>
@@ -634,7 +771,7 @@ public static class NoeAppEndpoints
 
         NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
         ViewerContext viewer = composer.CreateViewer(access, NoeThemeSelection.Resolve(request));
-        if (handler == FallbackAsync && (access.Demo || IsUnconfiguredCommand(request.RouteValues["path"] as string)))
+        if (handler == FallbackAsync && IsUnconfiguredCommand(request.RouteValues["path"] as string))
             minimum = WorkspaceRole.Owner;
         bool allowed = minimum switch
         {
@@ -686,7 +823,8 @@ public static class NoeAppEndpoints
             if (commandId is not null)
             {
                 // Enqueue and send are distinct operations even when a client promotes using the original id.
-                string path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
+                // Resource ids are case-sensitive, so the path keeps its casing.
+                string path = request.Path.Value!.TrimEnd('/');
                 if (handler == PostMessageAsync && IsQueued(input))
                     path += "/queue";
                 if (handler == ShareCreateAsync && IsPublicShare(command))
@@ -695,17 +833,23 @@ public static class NoeAppEndpoints
                     path = "/demo" + path;
                 string tuple = string.Join('\n', viewer.WorkspaceId.Value, viewer.UserId.Value, request.Method, path, commandId);
                 key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(tuple)));
-                if (!command.Demo.Reserve(key, out entry))
+                switch (command.Demo.Reserve(key, RequestFingerprint(request, input), out entry))
                 {
-                    if (entry is null)
-                    {
-                        await WriteJsonAsync(context, 503, null).ConfigureAwait(false);
+                    case NoeDemoState.ReserveStatus.Conflict:
+                        await WriteJsonAsync(context, StatusCodes.Status409Conflict, Json(static w => w.WriteString("error", "idempotency_key_reused"))).ConfigureAwait(false);
                         return;
-                    }
-                    var prior = await entry.Task.WaitAsync(ct).ConfigureAwait(false);
-                    await WriteJsonAsync(context, prior.StatusCode, prior.BodyJson).ConfigureAwait(false);
-                    return;
+                    case NoeDemoState.ReserveStatus.Full:
+                        await WriteJsonAsync(context, StatusCodes.Status503ServiceUnavailable, Json(static w => w.WriteString("error", "busy"))).ConfigureAwait(false);
+                        return;
+                    case NoeDemoState.ReserveStatus.Existing:
+                        var prior = await entry!.Task.WaitAsync(ct).ConfigureAwait(false);
+                        await WriteReplyAsync(command, composer, CommandReply.FromOutcome(prior)).ConfigureAwait(false);
+                        return;
                 }
+
+                string reserved = key;
+                TaskCompletionSource<NoeDemoState.CommandOutcome> pending = entry!;
+                command.OnCommit(committed => command.Demo.Complete(reserved, pending, committed.ToOutcome()));
             }
 
             CommandReply reply = CommandReply.Unavailable;
@@ -715,23 +859,60 @@ public static class NoeAppEndpoints
             }
             catch (KeyNotFoundException)
             {
-                reply = CommandReply.NotFound;
+                reply = command.Committed ?? CommandReply.NotFound;
             }
             finally
             {
+                // A committed change keeps its reservation whatever happened afterwards (publication failure or
+                // cancellation); only a command that changed nothing releases the key for a retry.
                 if (entry is not null)
-                    command.Demo.Complete(key!, entry, new(reply.StatusCode, reply.BodyJson));
+                    command.Demo.Complete(key!, entry, (command.Committed ?? reply).ToOutcome());
             }
 
-            bool success = reply.StatusCode is >= 200 and < 300;
-            if (success && IsDatastarRequest(request) && (reply.Refresh || reply.Navigate is not null || reply.SignalsJson is not null || reply.Script is not null))
-            {
-                await WriteCommandPatchesAsync(command, composer, reply).ConfigureAwait(false);
-                return;
-            }
-
-            await WriteJsonAsync(context, reply.StatusCode, reply.BodyJson).ConfigureAwait(false);
+            await WriteReplyAsync(command, composer, reply).ConfigureAwait(false);
         }
+    }
+
+    private static async Task WriteReplyAsync(CommandContext command, NoeAppViewComposer composer, CommandReply reply)
+    {
+        HttpContext context = command.Http;
+        if (reply.IsSuccess && reply.ThemeCookie is { } theme)
+            context.Response.Cookies.Append(NoeThemeSelection.CookieName, theme, ThemeCookieOptions(context.Request));
+
+        if (reply.IsSuccess && IsDatastarRequest(context.Request)
+            && (reply.Refresh || reply.Navigate is not null || reply.SignalsJson is not null || reply.Script is not null))
+        {
+            await WriteCommandPatchesAsync(command, composer, reply).ConfigureAwait(false);
+            return;
+        }
+
+        await WriteJsonAsync(context, reply.StatusCode, reply.BodyJson).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What an idempotency key promises to repeat: method, exact path, canonical query and canonical body. Reusing a key
+    /// for anything else is a conflict, never a replay of an unrelated outcome.
+    /// </summary>
+    private static string RequestFingerprint(HttpRequest request, CommandInput input)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void Append(string value)
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(value));
+            hash.AppendData("\n"u8);
+        }
+
+        Append(request.Method);
+        Append(request.Path.Value ?? string.Empty);
+        foreach (KeyValuePair<string, StringValues> pair in request.Query.OrderBy(static q => q.Key, StringComparer.Ordinal))
+        {
+            foreach (string? value in pair.Value)
+                Append(Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(value ?? string.Empty));
+        }
+
+        Append("--");
+        hash.AppendData(input.CanonicalBody());
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     private static async Task WriteCommandPatchesAsync(CommandContext command, NoeAppViewComposer composer, CommandReply reply)
@@ -741,13 +922,14 @@ public static class NoeAppEndpoints
         DatastarFragmentResult result = DatastarFragmentResult.Create();
 
         NoeAppRoute? target = reply.Navigate ?? (reply.Refresh ? RouteFromReferer(context.Request) : null);
+        long? revision = composer.CurrentStreamHead();
         if (target is not null)
         {
             NoeMainModel main = await composer.ComposeMainAsync(target, command.Viewer, ct).ConfigureAwait(false);
 
             // Refresh morphs (the live stream island and composer keep their state); navigation swaps.
             result.PatchComponent<MainRegion>(
-                MainParameters(main, composer.CurrentStreamHead()),
+                MainParameters(main, revision),
                 "#main",
                 reply.Navigate is null ? PatchMode.Outer : PatchMode.Replace);
         }
@@ -796,8 +978,11 @@ public static class NoeAppEndpoints
             return CommandReply.NotFound;
 
         string mode = c.Input.Get("mode")?.Trim().ToLowerInvariant() ?? "send";
-        if (mode is not ("queue" or "queued" or "send" or "steer" or "aside"))
+        if (mode is not ("queue" or "queued" or "send" or "steer" or "aside" or "interrupt"))
             return CommandReply.Error(400, "bad_mode");
+        // Interrupting needs a turn runtime that can stop a running turn; only the demo reply loop is cancellable here.
+        if (mode == "interrupt" && !c.IsDemo)
+            return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "interrupt_unavailable");
         string text = c.Input.Get("text")?.Trim() ?? string.Empty;
         if (text.Length > MaxMessageChars)
             return CommandReply.Error(413, "message_too_long");
@@ -817,13 +1002,17 @@ public static class NoeAppEndpoints
             messageId ??= NoeConnectionIds.New();
             if (messageId.Length is 0 or > MaxClientCommandIdLength)
                 return CommandReply.Error(400, "bad_message_id");
-            if (!c.Demo.TryQueue(c.WorkspaceId, c.UserId, thread, messageId, new(text, aside, attachments)))
-                return CommandReply.Error(409, "queue_conflict");
-            return CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
+            return c.Demo.TryQueue(c.WorkspaceId, c.UserId, thread, messageId, new(text, aside, attachments)) switch
             {
-                w.WriteString("status", "queued");
-                w.WriteString("clientCommandId", messageId);
-            }));
+                NoeDemoState.QueueResult.Queued => c.Commit(CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
+                {
+                    w.WriteString("status", "queued");
+                    w.WriteString("clientCommandId", messageId);
+                    w.WriteString("expiresAt", c.Services.GetRequiredService<TimeProvider>().GetUtcNow().Add(NoeDemoState.QueuedDraftTtl));
+                }))),
+                NoeDemoState.QueueResult.Duplicate => CommandReply.Error(409, "queue_conflict"),
+                _ => CommandReply.Error(StatusCodes.Status429TooManyRequests, "queue_full"),
+            };
         }
 
         string? promote = c.Input.Get("promoteFromCommandId") ?? c.Input.Get("queuedId") ?? c.Input.Get("messageId");
@@ -844,6 +1033,8 @@ public static class NoeAppEndpoints
         if (text.Length == 0 && attachments.Count == 0)
             return CommandReply.Error(400, "empty_message");
 
+        bool interrupted = mode == "interrupt" && c.Demo.InterruptReply(c.WorkspaceId, thread);
+
         // The seeded message contract has only Markdown. Persist validated content addresses alongside the names.
         foreach (var attachment in attachments)
             text += $"\n\nAttachment: {WebUtility.HtmlEncode(attachment.Name)} (sha256:{attachment.Digest})";
@@ -859,19 +1050,45 @@ public static class NoeAppEndpoints
             project.Slug,
             IsAside: block.IsAside,
             ClientCommandId: c.ClientCommandId);
-        await c.Publisher.PublishAsync(NoeStreamKinds.MessageCreated, payload, NoeStreamingJsonContext.Default.MessageCreatedPayload,
-            c.WorkspaceId, project.ProjectId, thread, ct: c.Ct).ConfigureAwait(false);
-
-        if (!aside && c.Services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.DemoBotReplies)
-            StartDemoReply(c, mutator, project, thread);
-
-        return new CommandReply(StatusCodes.Status202Accepted, Json(w =>
+        CommandReply reply = new(StatusCodes.Status202Accepted, Json(w =>
         {
             w.WriteString("blockId", block.BlockId);
             w.WriteNumber("seq", block.Seq);
             if (c.ClientCommandId is { } id)
                 w.WriteString("clientCommandId", id);
+            if (mode == "interrupt")
+                w.WriteBoolean("interrupted", interrupted);
         }));
+
+        // The message is appended: commit before publishing so a failed or cancelled publication never re-appends it.
+        reply = await c.PublishCommittedAsync(reply, async ct =>
+        {
+            await c.Publisher.PublishAsync(NoeStreamKinds.MessageCreated, payload, NoeStreamingJsonContext.Default.MessageCreatedPayload,
+                c.WorkspaceId, project.ProjectId, thread, ct: ct).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        if (!aside && c.Services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.DemoBotReplies)
+            StartDemoReply(c, mutator, project, thread);
+
+        return reply;
+    }
+
+    /// <summary>Discards one queued draft (the composer's discard button); idempotent for an already-gone draft.</summary>
+    private static async ValueTask<CommandReply> DiscardQueuedAsync(CommandContext c)
+    {
+        string? messageId = c.Route("messageId");
+        if (!ThreadId.TryParse(c.Route("threadId"), out ThreadId thread) || messageId is not { Length: > 0 and <= MaxClientCommandIdLength }
+            || await FindThreadProjectAsync(c, thread).ConfigureAwait(false) is null)
+        {
+            return CommandReply.NotFound;
+        }
+
+        bool removed = c.Demo.CancelQueued(c.WorkspaceId, c.UserId, thread, messageId);
+        return c.Commit(CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
+        {
+            w.WriteString("status", removed ? "discarded" : "absent");
+            w.WriteString("clientCommandId", messageId);
+        })));
     }
 
     private static bool IsQueued(CommandInput input) => input.Get("mode")?.Trim().ToLowerInvariant() is "queued" or "queue";
@@ -895,7 +1112,7 @@ public static class NoeAppEndpoints
             if (id is null && Sha256Digest.TryParse(digest, out var parsed))
                 id = "att-" + parsed.Value[..24];
             if (id is null || Field("name") is not { } name
-                || c.Demo.FindUpload(c.WorkspaceId, c.UserId, thread, id, name) is not { } upload
+                || c.Demo.FindUpload(c.WorkspaceId, c.UserId, thread, id, name, c.Services.GetService<AttachmentCasStore>()?.CasRootPath) is not { } upload
                 || (digest is not null && digest != upload.Digest)
                 || (Field("id") is { } alias && alias != id))
                 return null;
@@ -928,6 +1145,9 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> TakeoverAsync(CommandContext c, bool takeOver)
     {
+        // Takeover is simulated in-process; without a turn runtime that honours it, claiming success would be a lie.
+        if (!c.IsDemo)
+            return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "takeover_unavailable");
         if (!ThreadId.TryParse(c.Route("threadId"), out ThreadId thread)
             || await FindThreadProjectAsync(c, thread).ConfigureAwait(false) is not { } project)
         {
@@ -936,13 +1156,16 @@ public static class NoeAppEndpoints
 
         c.Demo.SetTakeover(thread, c.UserId, takeOver);
         var payload = new SwarmStatusPayload(ThreadId: thread.Value, Status: takeOver ? "taken-over" : "bot");
-        await c.Publisher.PublishAsync(NoeStreamKinds.Status, payload, NoeStreamingJsonContext.Default.SwarmStatusPayload,
-            c.WorkspaceId, project.ProjectId, thread, ct: c.Ct).ConfigureAwait(false);
-        return CommandReply.Accepted();
+        return await c.PublishCommittedAsync(CommandReply.Accepted(), async ct =>
+            await c.Publisher.PublishAsync(NoeStreamKinds.Status, payload, NoeStreamingJsonContext.Default.SwarmStatusPayload,
+                c.WorkspaceId, project.ProjectId, thread, ct: ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> CompactAsync(CommandContext c)
     {
+        // Only the demo simulates compaction (a status flash); a real host has no compactor wired to this command.
+        if (!c.IsDemo)
+            return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "compact_unavailable");
         if (!ThreadId.TryParse(c.Route("threadId"), out ThreadId thread)
             || await FindThreadProjectAsync(c, thread).ConfigureAwait(false) is not { } project)
         {
@@ -955,6 +1178,18 @@ public static class NoeAppEndpoints
         return CommandReply.Accepted(refresh: false);
     }
 
+    /// <summary>
+    /// Which actions each request kind accepts. Secret and OAuth requests are fulfilled only through the vault
+    /// (<c>/cmd/secrets/request-fulfill</c>); claim, release and dismiss apply to every kind.
+    /// </summary>
+    private static bool NeedsYouActionAllowed(NeedsYouKind kind, string action) => action switch
+    {
+        "claim" or "release" or "dismiss" => true,
+        "approve" => kind is NeedsYouKind.Approval or NeedsYouKind.Policy or NeedsYouKind.LearningProposal,
+        "answer" => kind is NeedsYouKind.Decision or NeedsYouKind.Error or NeedsYouKind.Takeover,
+        _ => false,
+    };
+
     private static async ValueTask<CommandReply> NeedsYouAsync(CommandContext c, string action)
     {
         if (!RequestId.TryParse(c.Route("requestId"), out RequestId requestId))
@@ -962,57 +1197,95 @@ public static class NoeAppEndpoints
         if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
 
-        var sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
-        if (sidebar.NeedsYou.FirstOrDefault(item => item.RequestId == requestId) is not { } current)
-            return CommandReply.NotFound;
-        if (c.Demo.IsDismissed(requestId))
-            return CommandReply.Error(409, "dismissed");
-        if (current.Kind is (NeedsYouKind.Secret or NeedsYouKind.OAuth) && action is ("answer" or "approve"))
-            return CommandReply.Error(400, "vault_required");
-
-        NeedsYouSummary? updated;
-        string? error;
-        bool applied;
-        switch (action)
+        string? answer = null;
+        if (action == "answer")
         {
-            case "claim":
-                applied = mutator.TryClaimNeedsYou(requestId, c.UserId, out updated, out error);
-                break;
-            case "release":
-                applied = mutator.TryReleaseNeedsYou(requestId, c.UserId, out updated, out error);
-                break;
-            case "answer":
-                string answer = (c.Input.Get("answer") ?? c.Input.Get("text") ?? c.Input.Get("answerText") ?? string.Empty).Trim();
-                if (answer.Length == 0)
-                    return CommandReply.Error(StatusCodes.Status400BadRequest, "empty_answer");
-                if (answer.Length > MaxAnswerChars)
-                    return CommandReply.Error(StatusCodes.Status413PayloadTooLarge, "answer_too_long");
-                applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, answer, out updated, out error);
-                break;
-            case "approve":
-                applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Approved.", out updated, out error);
-                break;
-            default: // dismiss
-                // Switch to the seeded Dismiss operation when it lands in FX-U05-STR.
-                applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "[dismissed]", out updated, out error);
-                if (applied && updated is not null)
-                {
-                    c.Demo.MarkDismissed(requestId);
-                    updated = updated with { State = NeedsYouState.Dismissed };
-                }
-                break;
+            answer = (c.Input.Get("answer") ?? c.Input.Get("text") ?? c.Input.Get("answerText") ?? string.Empty).Trim();
+            if (answer.Length == 0)
+                return CommandReply.Error(StatusCodes.Status400BadRequest, "empty_answer");
+            if (answer.Length > MaxAnswerChars)
+                return CommandReply.Error(StatusCodes.Status413PayloadTooLarge, "answer_too_long");
         }
 
-        if (!applied || updated is null)
-            return NeedsYouFailure(error);
-
-        await PublishNeedsYouAsync(c, updated).ConfigureAwait(false);
-        return CommandReply.Accepted(bodyJson: Json(w =>
+        long? expectedRevision = null;
+        if ((c.Input.Get("expectedRevision") ?? c.Input.Get("revision") ?? c.Query("revision")) is { } rawRevision)
         {
-            w.WriteString("requestId", updated.RequestId.Value);
-            w.WriteString("state", StateName(updated.State));
+            if (!long.TryParse(rawRevision, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed))
+                return CommandReply.Error(StatusCodes.Status400BadRequest, "bad_revision");
+            expectedRevision = parsed;
+        }
+
+        // Check-then-act under one gate per request: two answers racing for the same request cannot both succeed.
+        NeedsYouSummary? updated;
+        SemaphoreSlim gate = c.Demo.RequestGate(requestId);
+        await gate.WaitAsync(c.Ct).ConfigureAwait(false);
+        try
+        {
+            var sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
+            if (sidebar.NeedsYou.FirstOrDefault(item => item.RequestId == requestId) is not { } current)
+                return CommandReply.NotFound;
+            if (current.Kind is (NeedsYouKind.Secret or NeedsYouKind.OAuth) && action is ("answer" or "approve"))
+                return CommandReply.Error(StatusCodes.Status400BadRequest, "vault_required");
+            if (!NeedsYouActionAllowed(current.Kind, action))
+                return CommandReply.Error(StatusCodes.Status400BadRequest, "action_not_allowed_for_kind");
+            if (current.State is NeedsYouState.Answered or NeedsYouState.Dismissed or NeedsYouState.Expired)
+                return NeedsYouConflict("already_resolved", current);
+            if (expectedRevision is { } expected && current.Revision != expected)
+                return NeedsYouConflict("stale_revision", current);
+            if (action == "release" && current.ClaimedByUserId is { } claimant && claimant != c.UserId
+                && c.Viewer.Role != WorkspaceRole.Owner)
+            {
+                return NeedsYouConflict("claimed_by_other", current);
+            }
+
+            string? error;
+            bool applied;
+            switch (action)
+            {
+                case "claim":
+                    applied = mutator.TryClaimNeedsYou(requestId, c.UserId, out updated, out error);
+                    break;
+                case "release":
+                    applied = mutator.TryReleaseNeedsYou(requestId, c.UserId, out updated, out error);
+                    break;
+                case "answer":
+                    applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, answer!, out updated, out error);
+                    break;
+                case "approve":
+                    applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Approved.", out updated, out error);
+                    break;
+                default: // dismiss
+                    if (mutator is not SeededNoeProjectionReader seeded)
+                        return CommandReply.Unavailable;
+                    applied = seeded.DismissNeedsYou(requestId, c.UserId, out updated, out error);
+                    break;
+            }
+
+            if (!applied || updated is null)
+                return NeedsYouFailure(error);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        NeedsYouSummary resolved = updated;
+        CommandReply reply = CommandReply.Accepted(bodyJson: Json(w =>
+        {
+            w.WriteString("requestId", resolved.RequestId.Value);
+            w.WriteString("state", StateName(resolved.State));
+            w.WriteNumber("revision", resolved.Revision);
         }));
+        return await c.PublishCommittedAsync(reply, ct => PublishNeedsYouAsync(c, resolved, ct)).ConfigureAwait(false);
     }
+
+    private static CommandReply NeedsYouConflict(string code, NeedsYouSummary current) =>
+        new(StatusCodes.Status409Conflict, Json(w =>
+        {
+            w.WriteString("error", code);
+            w.WriteString("state", StateName(current.State));
+            w.WriteNumber("revision", current.Revision);
+        }));
 
     private static CommandReply NeedsYouFailure(string? error) =>
         error is null || error.Contains("not found", StringComparison.OrdinalIgnoreCase)
@@ -1023,12 +1296,16 @@ public static class NoeAppEndpoints
                 w.WriteString("message", error);
             }));
 
-    private static async ValueTask PublishNeedsYouAsync(CommandContext c, NeedsYouSummary updated)
+    private static ValueTask PublishNeedsYouAsync(CommandContext c, NeedsYouSummary updated, CancellationToken ct) =>
+        PublishNeedsYouAsync(c, updated.RequestId.Value, StateName(updated.State), updated.ProjectSlug, updated.ThreadId?.Value, ct);
+
+    private static async ValueTask PublishNeedsYouAsync(CommandContext c, string requestId, string state, string? projectSlug,
+        string? threadId, CancellationToken ct)
     {
-        ShellProjection shell = await c.Reader.GetShellAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
-        var payload = new NeedsYouPayload(updated.RequestId.Value, StateName(updated.State), shell.OpenNeedsYouCount, updated.ProjectSlug, updated.ThreadId?.Value);
+        ShellProjection shell = await c.Reader.GetShellAsync(c.WorkspaceId, ct).ConfigureAwait(false);
+        var payload = new NeedsYouPayload(requestId, state, shell.OpenNeedsYouCount, projectSlug, threadId);
         await c.Publisher.PublishAsync(NoeStreamKinds.NeedsYou, payload, NoeStreamingJsonContext.Default.NeedsYouPayload,
-            c.WorkspaceId, topic: NoeTopics.Workspace(c.WorkspaceId), ct: c.Ct).ConfigureAwait(false);
+            c.WorkspaceId, topic: NoeTopics.Workspace(c.WorkspaceId), ct: ct).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> TriageFindingAsync(CommandContext c)
@@ -1051,17 +1328,13 @@ public static class NoeAppEndpoints
             return CommandReply.NotFound;
 
         string statusName = status.ToString().ToLowerInvariant();
-        await c.PublishAsync("finding.triaged", Json(w =>
+        string json = Json(w =>
         {
             w.WriteString("findingId", findingId.Value);
             w.WriteString("status", statusName);
-        })).ConfigureAwait(false);
-
-        return CommandReply.Accepted(bodyJson: Json(w =>
-        {
-            w.WriteString("findingId", findingId.Value);
-            w.WriteString("status", statusName);
-        }));
+        });
+        return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: json),
+            async ct => await c.PublishAsync("finding.triaged", json, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> SandboxAsync(CommandContext c, string action)
@@ -1091,18 +1364,23 @@ public static class NoeAppEndpoints
             return CommandReply.NotFound;
 
         SandboxState state = sandbox.State;
-        bool toggle = action switch
+        SandboxState? target = action switch
         {
-            "wake" => state is not (SandboxState.Running or SandboxState.Waking or SandboxState.Starting),
-            "sleep" => state == SandboxState.Running,
-            _ => false,
+            "wake" when state is not (SandboxState.Running or SandboxState.Waking or SandboxState.Starting) => SandboxState.Running,
+            "sleep" when state == SandboxState.Running => SandboxState.Sleeping,
+            _ => null,
         };
 
-        if (toggle)
+        if (target is { } desired)
         {
             if (c.Mutator is not { } mutator)
                 return CommandReply.Unavailable;
-            if (!mutator.TryToggleSandboxSleep(sandboxId, out SandboxSummaryProjection? updated) || updated is null)
+            // An explicit target state is idempotent; a toggle could flip a sandbox back under a concurrent command.
+            SandboxSummaryProjection? updated;
+            bool changed = mutator is SeededNoeProjectionReader seeded
+                ? seeded.SetSandboxState(sandboxId, desired, out updated)
+                : mutator.TryToggleSandboxSleep(sandboxId, out updated);
+            if (!changed || updated is null)
                 return CommandReply.NotFound;
             state = updated.State;
         }
@@ -1113,9 +1391,8 @@ public static class NoeAppEndpoints
             w.WriteString("sandboxId", sandboxId.Value);
             w.WriteString("state", stateName);
         });
-        await c.PublishAsync("sandbox." + action, json).ConfigureAwait(false);
-
-        return CommandReply.Accepted(bodyJson: json);
+        return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: json),
+            async ct => await c.PublishAsync("sandbox." + action, json, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> ReconcileAsync(CommandContext c, bool requireTile)
@@ -1123,21 +1400,25 @@ public static class NoeAppEndpoints
         string? tile = c.Query("tile") ?? c.Input.Get("tile") ?? c.Input.Get("tileKey");
         if (tile is null && requireTile)
             return CommandReply.Error(StatusCodes.Status400BadRequest, "missing_tile");
+        // Only uncertain effects have a reconcile operation; any other tile is rejected before anything is dispatched.
+        if (tile is not null && !string.Equals(tile.Trim(), ReconcilableTile, StringComparison.OrdinalIgnoreCase))
+            return CommandReply.Error(StatusCodes.Status400BadRequest, "unsupported_tile");
         if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
 
-        tile ??= "uncertain-effects";
-        if (!mutator.ReconcileTile(tile, out _))
+        if (!mutator.ReconcileTile(ReconcilableTile, out _))
             return CommandReply.NotFound;
-        string json = Json(w =>
+        string json = Json(static w =>
         {
             w.WriteStartArray("tiles");
-            w.WriteStringValue(tile);
+            w.WriteStringValue(ReconcilableTile);
             w.WriteEndArray();
         });
-        await c.PublishAsync("recoverability.reconciled", json).ConfigureAwait(false);
-        return CommandReply.Accepted(bodyJson: json);
+        return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: json),
+            async ct => await c.PublishAsync("recoverability.reconciled", json, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
+
+    private const string ReconcilableTile = "uncertain-effects";
 
     private static async ValueTask<CommandReply> DriveSaveAsync(CommandContext c)
     {
@@ -1147,13 +1428,14 @@ public static class NoeAppEndpoints
             return CommandReply.NotFound;
 
         string? path = Truncate(c.Input.Get("path") ?? c.Input.Get("docId"), 512);
-        await c.PublishAsync("drive.saved", Json(w =>
+        string json = Json(w =>
         {
             w.WriteString("projectSlug", project.Slug);
             if (path is not null)
                 w.WriteString("path", path);
-        }), project.ProjectId).ConfigureAwait(false);
-        return CommandReply.Accepted();
+        });
+        return await c.PublishCommittedAsync(CommandReply.Accepted(),
+            async ct => await c.PublishAsync("drive.saved", json, ct, project.ProjectId).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static bool IsPublicShare(CommandContext c) =>
@@ -1210,14 +1492,16 @@ public static class NoeAppEndpoints
         else
             return CommandReply.Unavailable;
 
-        await c.PublishAsync("share.created", Json(w => w.WriteString("snapshotId", id.Value)), project.ProjectId).ConfigureAwait(false);
-        return new CommandReply(StatusCodes.Status201Created, Json(w =>
+        var reply = new CommandReply(StatusCodes.Status201Created, Json(w =>
         {
             w.WriteString("snapshotId", id.Value);
             w.WriteString("url", url);
             if (expiry is { } expires)
                 w.WriteString("expiresAt", expires);
         }), Refresh: true);
+        string created = Json(w => w.WriteString("snapshotId", id.Value));
+        return await c.PublishCommittedAsync(reply,
+            async ct => await c.PublishAsync("share.created", created, ct, project.ProjectId).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> ShareRevokeAsync(CommandContext c)
@@ -1244,13 +1528,14 @@ public static class NoeAppEndpoints
         else
             return CommandReply.Unavailable;
 
-        await c.PublishAsync("share.revoked", Json(w => w.WriteString("snapshotId", id.Value))).ConfigureAwait(false);
-        return CommandReply.Accepted();
+        string revoked = Json(w => w.WriteString("snapshotId", id.Value));
+        return await c.PublishCommittedAsync(CommandReply.Accepted(),
+            async ct => await c.PublishAsync("share.revoked", revoked, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
-    private static async ValueTask<(SecretScope Scope, string? Id)?> SecretScopeAsync(CommandContext c)
+    private static async ValueTask<(SecretScope Scope, string? Id)?> SecretScopeAsync(CommandContext c, string fallback = "global")
     {
-        if (!Enum.TryParse(c.Input.Get("scope") ?? c.Query("scope") ?? "global", true, out SecretScope scope) || !Enum.IsDefined(scope))
+        if (!Enum.TryParse(c.Input.Get("scope") ?? c.Query("scope") ?? fallback, true, out SecretScope scope) || !Enum.IsDefined(scope))
             return null;
         string? id = c.Input.Get("scopeId") ?? c.Query("scopeId");
         if (scope == SecretScope.Project && (!ProjectId.TryParse(id, out var project)
@@ -1291,12 +1576,20 @@ public static class NoeAppEndpoints
             w.WriteString("name", name);
             w.WriteString("status", vault is null ? "simulated" : "stored");
         });
-        await c.PublishAsync("secret.set", json).ConfigureAwait(false);
-        return CommandReply.Accepted(bodyJson: json);
+        return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: json),
+            async ct => await c.PublishAsync("secret.set", json, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> SecretRotateAsync(CommandContext c)
     {
+        // Rotation re-keys the vault generation; it never writes a named secret. A legacy name/value payload would be
+        // silently ignored, so reject it instead of reporting a rotation the caller did not ask for.
+        foreach (string legacy in (string[])["name", "secretName", "key", "value", "secretValue"])
+        {
+            if (c.Input.Get(legacy) is not null || c.Query(legacy) is not null)
+                return CommandReply.Error(StatusCodes.Status400BadRequest, "unsupported_fields");
+        }
+
         if (c.Services.GetService<IVaultService>() is { } vault)
         {
             var result = await vault.RotateGenerationAsync(c.Actor, VaultKeyRing.DefaultOverlap, c.Ct).ConfigureAwait(false);
@@ -1306,8 +1599,8 @@ public static class NoeAppEndpoints
         else if (!c.IsDemo)
             return CommandReply.Unavailable;
 
-        await c.PublishAsync("secret.rotated", "{}").ConfigureAwait(false);
-        return CommandReply.Accepted();
+        return await c.PublishCommittedAsync(CommandReply.Accepted(),
+            async ct => await c.PublishAsync("secret.rotated", "{}", ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> SecretDeleteAsync(CommandContext c)
@@ -1315,16 +1608,59 @@ public static class NoeAppEndpoints
         // DeleteAsync is currently only exposed by the concrete vault.
         if (c.Services.GetService<IVaultService>() is not VaultService vault)
             return CommandReply.Unavailable;
-        if (!SecretId.TryParse(c.Route("secretId") ?? c.Input.Get("secretId") ?? c.Query("secretId"), out var id)
-            || await SecretScopeAsync(c).ConfigureAwait(false) is not { } scope)
+        if (!SecretId.TryParse(c.Route("secretId") ?? c.Input.Get("secretId") ?? c.Query("secretId"), out var id))
             return CommandReply.Error(400, "invalid_secret");
+
+        (SecretScope Scope, string? Id) scope;
+        if (c.Input.Get("scope") is not null || c.Query("scope") is not null || c.Input.Get("scopeId") is not null || c.Query("scopeId") is not null)
+        {
+            // An explicit scope is validated (a Project scope must be one of this workspace's projects) and must hold the id.
+            if (await SecretScopeAsync(c, fallback: "project").ConfigureAwait(false) is not { } explicitScope)
+                return CommandReply.Error(400, "invalid_scope");
+            scope = explicitScope;
+        }
+        else if (await FindSecretScopeAsync(c, vault, id).ConfigureAwait(false) is { } found)
+            scope = found;
+        else
+            return CommandReply.NotFound;
+
         var result = await vault.DeleteAsync(c.Actor, scope.Scope, scope.Id, id, c.Ct).ConfigureAwait(false);
         if (!result.IsSuccess)
             return ServiceFailure(result.Error);
         if (!result.Value)
             return CommandReply.NotFound;
-        await c.PublishAsync("secret.deleted", Json(w => w.WriteString("secretId", id.Value))).ConfigureAwait(false);
-        return CommandReply.Accepted();
+        string deleted = Json(w => w.WriteString("secretId", id.Value));
+        return await c.PublishCommittedAsync(CommandReply.Accepted(),
+            async ct => await c.PublishAsync("secret.deleted", deleted, ct).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    private const int MaxSecretScopeLookups = 64;
+
+    /// <summary>
+    /// Resolves the scope of a secret from its id alone, asking the vault (which applies the caller's own visibility)
+    /// about a bounded set of scopes: global (instance administrators), the unqualified provider/MCP/webhook scopes and
+    /// each of this workspace's projects. Secrets in a qualified non-project scope need an explicit scope.
+    /// </summary>
+    private static async ValueTask<(SecretScope Scope, string? Id)?> FindSecretScopeAsync(CommandContext c, VaultService vault, SecretId id)
+    {
+        List<(SecretScope Scope, string? Id)> candidates = [];
+        if (c.Actor.IsInstanceAdmin)
+            candidates.Add((SecretScope.Global, null));
+        candidates.Add((SecretScope.Provider, null));
+        candidates.Add((SecretScope.Mcp, null));
+        candidates.Add((SecretScope.Webhook, null));
+        SidebarProjection sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
+        foreach (ProjectBotSummary project in sidebar.Projects.Take(MaxSecretScopeLookups))
+            candidates.Add((SecretScope.Project, project.ProjectId.Value));
+
+        foreach (var candidate in candidates)
+        {
+            var listed = await vault.ListAsync(c.Actor, candidate.Scope, candidate.Id, c.Ct).ConfigureAwait(false);
+            if (listed is { IsSuccess: true } && listed.Value.Any(m => m.SecretId == id))
+                return candidate;
+        }
+
+        return null;
     }
 
     private static async ValueTask<CommandReply> SecretRequestFulfillAsync(CommandContext c)
@@ -1342,58 +1678,125 @@ public static class NoeAppEndpoints
         if (request is not null && request.Kind is not (NeedsYouKind.Secret or NeedsYouKind.OAuth))
             return CommandReply.Error(400, "not_secret_request");
 
-        if (vault is not null)
+        if (vault is null)
+            return await FulfillSeededSecretRequestAsync(c, request).ConfigureAwait(false);
+
+        // Every dependency is checked before the value is bound: a binding is single-use and cannot be undone.
+        if (c.Services.GetService<IMultiplayerService>() is not { } multiplayer)
+            return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "multiplayer_unavailable");
+
+        long version = request?.Revision ?? 0;
+        NeedsYouRequestRecord? target = null;
+        if (c.Services.GetService<IMultiplayerStore>() is { } store)
         {
-            long version = request?.Revision ?? 0;
-            if (c.Services.GetService<IMultiplayerStore>() is { } store)
+            target = await store.GetNeedsYouRequestAsync(requestId, c.Ct).ConfigureAwait(false);
+            if (target is null || target.WorkspaceId != c.WorkspaceId || target.Kind != NeedsYouKind.Secret)
+                return CommandReply.NotFound;
+            version = target.Version;
+        }
+        string? expected = c.Input.Get("expectedVersion") ?? c.Query("expectedVersion") ?? c.Input.Get("version");
+        if (expected is not null && !long.TryParse(expected, NumberStyles.None, CultureInfo.InvariantCulture, out version))
+            return CommandReply.Error(400, "invalid_version");
+        if (version <= 0)
+            return CommandReply.Error(400, "missing_version");
+
+        string reference;
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            switch (c.Demo.FindPendingAnswer(c.WorkspaceId, c.UserId, requestId, version, bytes, out string? pending))
             {
-                var target = await store.GetNeedsYouRequestAsync(requestId, c.Ct).ConfigureAwait(false);
-                if (target is null || target.WorkspaceId != c.WorkspaceId || target.Kind != NeedsYouKind.Secret)
-                    return CommandReply.NotFound;
-                version = target.Version;
-            }
-            string? expected = c.Input.Get("expectedVersion") ?? c.Query("expectedVersion") ?? c.Input.Get("version");
-            if (expected is not null && !long.TryParse(expected, NumberStyles.None, CultureInfo.InvariantCulture, out version))
-                return CommandReply.Error(400, "invalid_version");
-            if (version <= 0)
-                return CommandReply.Error(400, "missing_version");
-            byte[] bytes = Encoding.UTF8.GetBytes(value);
-            NoeResult<SecretRequestBinding> bound;
-            try
-            {
-                bound = await vault.BindSecretRequestAsync(c.Actor, requestId, version, bytes, c.Ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(bytes);
-            }
-            if (!bound.IsSuccess)
-                return ServiceFailure(bound.Error);
-            if (c.Services.GetService<IMultiplayerService>() is { } multiplayer)
-            {
-                string prefix = MultiplayerOptions.DefaultSecretReferencePrefix;
-                string reference = bound.Value.RefId.StartsWith(prefix, StringComparison.Ordinal)
-                    ? bound.Value.RefId : prefix + bound.Value.RefId;
-                var answer = await multiplayer.AnswerAsync(c.Actor, requestId, version, reference, c.Ct).ConfigureAwait(false);
-                if (!answer.IsSuccess)
-                    return ServiceFailure(answer.Error);
+                case NoeDemoState.PendingAnswerMatch.Match:
+                    reference = pending!; // a previous attempt bound this value; only its answer is retried
+                    break;
+                case NoeDemoState.PendingAnswerMatch.Mismatch:
+                    return CommandReply.Error(StatusCodes.Status409Conflict, "binding_pending");
+                default:
+                    NoeResult<SecretRequestBinding> bound = await vault.BindSecretRequestAsync(c.Actor, requestId, version, bytes, c.Ct).ConfigureAwait(false);
+                    if (!bound.IsSuccess)
+                        return ServiceFailure(bound.Error);
+                    string prefix = MultiplayerOptions.DefaultSecretReferencePrefix;
+                    reference = bound.Value.RefId.StartsWith(prefix, StringComparison.Ordinal) ? bound.Value.RefId : prefix + bound.Value.RefId;
+                    c.Demo.RememberPendingAnswer(c.WorkspaceId, c.UserId, requestId, version, reference, bytes, bound.Value.ExpiresAt);
+                    break;
             }
         }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
 
+        // The value is bound: a disconnecting client must not abandon the answer half-way.
+        NoeResult<NeedsYouClaimResult>? answer = null;
+        Exception? failure = null;
+        try
+        {
+            answer = await multiplayer.AnswerAsync(c.Actor, requestId, version, reference, c.Publisher.ShutdownToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            failure = ex;
+        }
+
+        if (answer is not { IsSuccess: true })
+        {
+            c.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(NoeAppEndpoints).FullName!).LogWarning(failure,
+                "Secret request {RequestId} was bound but its answer failed ({Error}); the binding is kept for a retry.",
+                requestId.Value, answer?.Error?.Code.ToString() ?? failure?.GetType().Name);
+            bool conflict = answer?.Error?.Code is NoeErrorCode.Conflict or NoeErrorCode.IdempotencyConflict or NoeErrorCode.StaleEpoch or NoeErrorCode.StaleTerm;
+            return new CommandReply(conflict ? StatusCodes.Status409Conflict : StatusCodes.Status503ServiceUnavailable, Json(w =>
+            {
+                w.WriteString("error", "answer_failed");
+                w.WriteString("requestId", requestId.Value);
+                w.WriteString("state", "bound");
+                w.WriteBoolean("retryable", !conflict);
+            }));
+        }
+
+        c.Demo.ForgetPendingAnswer(c.WorkspaceId, c.UserId, requestId);
         if (c.IsDemo && request is not null && c.Mutator is { } mutator)
-        {
-            if (!mutator.TryAnswerNeedsYou(requestId, c.UserId, "[secret supplied]", out var updated, out var error) || updated is null)
-                return NeedsYouFailure(error);
-            await PublishNeedsYouAsync(c, updated).ConfigureAwait(false);
-        }
-        else if (vault is null)
-            return CommandReply.NotFound;
+            mutator.TryAnswerNeedsYou(requestId, c.UserId, "[secret supplied]", out _, out _);
 
-        return CommandReply.Accepted(bodyJson: Json(w =>
+        CommandReply reply = CommandReply.Accepted(bodyJson: Json(w =>
         {
             w.WriteString("requestId", requestId.Value);
             w.WriteString("state", "answered");
         }));
+        return await c.PublishCommittedAsync(reply, ct => PublishNeedsYouAsync(c, requestId.Value, "answered",
+            request?.ProjectSlug, (request?.ThreadId ?? target?.ThreadId)?.Value, ct)).ConfigureAwait(false);
+    }
+
+    /// <summary>Demo without a vault: the seeded request is marked answered; the value is discarded.</summary>
+    private static async ValueTask<CommandReply> FulfillSeededSecretRequestAsync(CommandContext c, NeedsYouSummary? request)
+    {
+        if (request is null || c.Mutator is not { } mutator)
+            return CommandReply.NotFound;
+
+        NeedsYouSummary? updated;
+        SemaphoreSlim gate = c.Demo.RequestGate(request.RequestId);
+        await gate.WaitAsync(c.Ct).ConfigureAwait(false);
+        try
+        {
+            var sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
+            if (sidebar.NeedsYou.FirstOrDefault(r => r.RequestId == request.RequestId) is not { } current)
+                return CommandReply.NotFound;
+            if (current.State is NeedsYouState.Answered or NeedsYouState.Dismissed or NeedsYouState.Expired)
+                return NeedsYouConflict("already_resolved", current);
+            if (!mutator.TryAnswerNeedsYou(request.RequestId, c.UserId, "[secret supplied]", out updated, out var error) || updated is null)
+                return NeedsYouFailure(error);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        NeedsYouSummary resolved = updated;
+        CommandReply reply = CommandReply.Accepted(bodyJson: Json(w =>
+        {
+            w.WriteString("requestId", resolved.RequestId.Value);
+            w.WriteString("state", StateName(resolved.State));
+        }));
+        return await c.PublishCommittedAsync(reply, ct => PublishNeedsYouAsync(c, resolved, ct)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> CheckpointRollbackAsync(CommandContext c)
@@ -1404,8 +1807,9 @@ public static class NoeAppEndpoints
         if (string.IsNullOrWhiteSpace(checkpoint) || checkpoint.Length > 128)
             return CommandReply.NotFound;
 
-        await c.PublishAsync("checkpoint.rollback", Json(w => w.WriteString("checkpointId", checkpoint))).ConfigureAwait(false);
-        return CommandReply.Accepted();
+        string json = Json(w => w.WriteString("checkpointId", checkpoint));
+        return await c.PublishCommittedAsync(CommandReply.Accepted(),
+            async ct => await c.PublishAsync("checkpoint.rollback", json, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static ValueTask<CommandReply> ThemeAsync(CommandContext c)
@@ -1416,12 +1820,13 @@ public static class NoeAppEndpoints
 
         if (c.IsDemo)
             c.Mutator?.SetDefaultTheme(requested);
-        c.Http.Response.Cookies.Append(NoeThemeSelection.CookieName, requested, ThemeCookieOptions(c.Http.Request));
-        return ValueTask.FromResult(new CommandReply(
+        // The cookie travels with the reply, so a replayed idempotent retry sets it too.
+        return ValueTask.FromResult(c.Commit(new CommandReply(
             StatusCodes.Status200OK,
             Json(w => w.WriteString("theme", requested)),
             SignalsJson: Json(w => w.WriteString("_theme", requested)),
-            Script: $"document.documentElement.dataset.theme={JsString(requested)};"));
+            Script: $"document.documentElement.dataset.theme={JsString(requested)};",
+            ThemeCookie: requested)));
     }
 
     private static async ValueTask<CommandReply> OnboardingAsync(CommandContext c)
@@ -1464,8 +1869,8 @@ public static class NoeAppEndpoints
                     w.WriteString(field, value);
             }
         });
-        await c.PublishAsync(kind, json).ConfigureAwait(false);
-        return CommandReply.Accepted(bodyJson: Json(w => w.WriteString("status", "queued")));
+        return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: Json(static w => w.WriteString("status", "queued"))),
+            async ct => await c.PublishAsync(kind, json, ct).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static ValueTask<ProjectBotSummary?> FindThreadProjectAsync(CommandContext c, ThreadId thread) =>
@@ -1492,13 +1897,19 @@ public static class NoeAppEndpoints
         ILogger logger = c.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(NoeAppEndpoints).FullName!);
         WorkspaceId workspace = c.WorkspaceId;
 
+        NoeDemoState demo = c.Demo;
+        CancellationTokenSource running = demo.BeginReply(workspace, thread, publisher.ShutdownToken);
+
         _ = Task.Run(async () =>
         {
-            CancellationToken ct = publisher.ShutdownToken;
+            CancellationToken ct = running.Token;
+            string? blockId = null;
+            var streamed = new StringBuilder();
             try
             {
                 const string Reply = "On it. I'll work through this in the sandbox and post the proof of work here when it verifies.";
                 MessageBlockProjection block = mutator.AppendMessage(project.ProjectId, thread, "assistant", project.Name, Reply);
+                blockId = block.BlockId;
                 await publisher.PublishAsync(
                     NoeStreamKinds.MessageCreated,
                     new MessageCreatedPayload(thread.Value, block.BlockId, block.Seq, "assistant", project.Name, null, block.CreatedAt,
@@ -1509,11 +1920,30 @@ public static class NoeAppEndpoints
                 foreach (string word in Reply.Split(' '))
                 {
                     publisher.AppendDelta(workspace, project.ProjectId, thread, block.BlockId, word + " ");
+                    streamed.Append(word).Append(' ');
                     await Task.Delay(TimeSpan.FromMilliseconds(25), time, ct).ConfigureAwait(false);
                 }
 
                 await publisher.FinalizeBlockAsync(workspace, project.ProjectId, thread, block.BlockId, Reply, ct).ConfigureAwait(false);
                 await publisher.CompleteTurnAsync(workspace, project.ProjectId, thread, ct: ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!publisher.ShutdownToken.IsCancellationRequested)
+            {
+                // Interrupted by a newer message: close the partial block and the turn so viewers stop streaming.
+                try
+                {
+                    CancellationToken shutdown = publisher.ShutdownToken;
+                    if (blockId is not null)
+                    {
+                        await publisher.FinalizeBlockAsync(workspace, project.ProjectId, thread, blockId,
+                            streamed.ToString().TrimEnd() + " — interrupted", shutdown).ConfigureAwait(false);
+                    }
+                    await publisher.CompleteTurnAsync(workspace, project.ProjectId, thread, ct: shutdown).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or KeyNotFoundException or IOException)
+                {
+                    logger.LogDebug(ex, "Closing the interrupted demo reply for thread {ThreadId} failed.", thread.Value);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -1522,6 +1952,10 @@ public static class NoeAppEndpoints
             catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or IOException)
             {
                 logger.LogWarning(ex, "Demo reply for thread {ThreadId} failed.", thread.Value);
+            }
+            finally
+            {
+                demo.EndReply(workspace, thread, running);
             }
         });
     }
@@ -1659,7 +2093,7 @@ public static class NoeAppEndpoints
             }
 
             upload = new(digest.Value, SanitizeFileName(file.FileName), file.Length, SanitizeContentType(file.ContentType));
-            if (!services.GetRequiredService<NoeDemoState>().StoreUpload(access.WorkspaceId, access.UserId, thread, upload, bytes))
+            if (!services.GetRequiredService<NoeDemoState>().StoreUpload(access.WorkspaceId, access.UserId, thread, upload, bytes, store?.CasRootPath))
             {
                 await WriteJsonAsync(context, 503, Json(static w => w.WriteString("error", "storage_full"))).ConfigureAwait(false);
                 return;
@@ -2080,6 +2514,56 @@ public static class NoeAppEndpoints
         };
 
         public void Dispose() => _json?.Dispose();
+
+        /// <summary>
+        /// The body in a stable form: form fields or top-level JSON properties sorted by name, with their raw values.
+        /// Two requests that mean the same command produce the same bytes regardless of field order.
+        /// </summary>
+        public byte[] CanonicalBody()
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartArray();
+                if (_form is not null)
+                {
+                    foreach (KeyValuePair<string, StringValues> field in _form.OrderBy(static f => f.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteStringValue(field.Key);
+                        writer.WriteStartArray();
+                        foreach (string? value in field.Value)
+                            writer.WriteStringValue(value);
+                        writer.WriteEndArray();
+                    }
+
+                    foreach (IFormFile file in _form.Files.OrderBy(static f => f.Name, StringComparer.Ordinal).ThenBy(static f => f.FileName, StringComparer.Ordinal))
+                    {
+                        writer.WriteStringValue("file:" + file.Name);
+                        writer.WriteStringValue(file.FileName);
+                        writer.WriteNumberValue(file.Length);
+                    }
+                }
+                else if (_json?.RootElement is { } root)
+                {
+                    if (root.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (JsonProperty property in root.EnumerateObject().OrderBy(static p => p.Name, StringComparer.Ordinal))
+                        {
+                            writer.WriteStringValue(property.Name);
+                            property.Value.WriteTo(writer);
+                        }
+                    }
+                    else
+                    {
+                        root.WriteTo(writer);
+                    }
+                }
+
+                writer.WriteEndArray();
+            }
+
+            return buffer.WrittenSpan.ToArray();
+        }
 
         public bool TryGetProperty(string name, out JsonElement value)
         {

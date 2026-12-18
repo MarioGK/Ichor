@@ -17,6 +17,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Playwright;
 using Noe.Abstractions.Queues;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
 using Noe.Primitives;
@@ -412,16 +413,20 @@ public sealed class ClientResilienceTests
         Assert.Equal(HttpStatusCode.OK, theme2.StatusCode);
         Assert.Equal(theme1Body, theme2Body);
 
-        // 4d. Duplicate POST /cmd/threads/{id}/cancel with identical clientCommandId.
+        // 4d. Duplicate POST of a simulated demo operation (the subagents pane's swarm cancel) with identical clientCommandId.
+        // Only operations with a UI control are acknowledged by the demo; unknown command routes are 404.
         string cancelPayload = JsonSerializer.Serialize(new { clientCommandId = "cmd-dup-cancel-001" });
-        using HttpResponseMessage cancel1 = await host.PostJsonAsync($"/cmd/threads/{BotThread}/cancel", cancelPayload, ("X-Noe-Csrf", "1"));
+        using HttpResponseMessage cancel1 = await host.PostJsonAsync($"/cmd/threads/{BotThread}/swarm/cancel", cancelPayload, ("X-Noe-Csrf", "1"));
         string cancel1Body = await cancel1.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.Accepted, cancel1.StatusCode);
 
-        using HttpResponseMessage cancel2 = await host.PostJsonAsync($"/cmd/threads/{BotThread}/cancel", cancelPayload, ("X-Noe-Csrf", "1"));
+        using HttpResponseMessage cancel2 = await host.PostJsonAsync($"/cmd/threads/{BotThread}/swarm/cancel", cancelPayload, ("X-Noe-Csrf", "1"));
         string cancel2Body = await cancel2.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.Accepted, cancel2.StatusCode);
         Assert.Equal(cancel1Body, cancel2Body);
+
+        using HttpResponseMessage unknown = await host.PostJsonAsync($"/cmd/threads/{BotThread}/cancel", "{}", ("X-Noe-Csrf", "1"));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
     // -------------------------------------------------------------------------
@@ -431,8 +436,24 @@ public sealed class ClientResilienceTests
     [Fact]
     public async Task SecretFulfillment_AndRetryAfterDisconnect_NeverEchoPlaintextSecret()
     {
-        await using var host = await LoopbackWebHost.StartInMemoryAsync();
+        var vault = new RecordingVault();
+        var multiplayer = new RecordingMultiplayer();
+        var requests = new Noe.Identity.Multiplayer.InMemoryMultiplayerStore();
+        await using var host = await LoopbackWebHost.StartInMemoryAsync(configure: services =>
+        {
+            services.AddSingleton<Noe.Abstractions.Policy.IVaultService>(vault);
+            services.AddSingleton<Noe.Abstractions.Policy.IMultiplayerService>(multiplayer);
+            services.AddSingleton<Noe.Identity.Multiplayer.IMultiplayerStore>(requests);
+        });
         await host.AppendSeedEventAsync();
+
+        // A genuine secret request (kind Secret, claimed by the demo viewer), not a decision.
+        var secretRequest = RequestId.New();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await requests.UpsertNeedsYouRequestAsync(new Noe.Identity.Multiplayer.NeedsYouRequestRecord(
+            secretRequest, SeededIds.Workspace, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot,
+            NeedsYouKind.Secret, NeedsYouState.Claimed, "E2E provider key", 3,
+            new AuthorityTerm(1), now, now, ClaimedByUserId: SeededIds.UserMario), CancellationToken.None);
 
         string pageHtml = await host.Client.GetStringAsync("/p/noe");
         string cid = ExtractQueryValue(pageHtml, "/sse/app?cid=");
@@ -444,7 +465,7 @@ public sealed class ClientResilienceTests
             await sse.ReadUntilAsync(f => f.Data.Contains("\"_hb\":", StringComparison.Ordinal), "initial heartbeat");
 
             // Fulfill a Needs-You secret request via /cmd/secrets/request-fulfill.
-            string fulfillUrl = $"/cmd/secrets/request-fulfill?requestId={SeededIds.NeedsYouOpenDecision.Value}";
+            string fulfillUrl = $"/cmd/secrets/request-fulfill?requestId={secretRequest.Value}";
             string fulfillPayload = JsonSerializer.Serialize(new
             {
                 secretValue = SecretSentinel,
@@ -465,6 +486,12 @@ public sealed class ClientResilienceTests
             Assert.Equal(fulfill1Body, fulfillRetryBody);
             Assert.Equal(headAfterFulfill, host.InMemoryStream.HeadSeq);
             AssertResponseNeverContainsSecret(fulfillRetry, fulfillRetryBody, SecretSentinel);
+
+            // The value went to the vault exactly once; the request was answered with an opaque reference only.
+            Assert.Equal([SecretSentinel], vault.BoundValues);
+            string answer = Assert.Single(multiplayer.Answers);
+            Assert.StartsWith("secret_ref:", answer, StringComparison.Ordinal);
+            Assert.DoesNotContain(SecretSentinel, answer, StringComparison.Ordinal);
 
             // Also submit and retry /cmd/secrets/set with the same sentinel secret.
             string setPayload = JsonSerializer.Serialize(new
@@ -957,6 +984,89 @@ public sealed class ClientResilienceTests
     // Self-contained ephemeral-port Kestrel test hosts
     // -------------------------------------------------------------------------
 
+    /// <summary>A vault that records what was bound (to prove the value reached only the vault) and answers opaquely.</summary>
+    private sealed class RecordingVault : Noe.Abstractions.Policy.IVaultService
+    {
+        private readonly ConcurrentQueue<string> _bound = new();
+
+        public IReadOnlyList<string> BoundValues => [.. _bound];
+
+        public ValueTask<NoeResult<SecretRequestBinding>> BindSecretRequestAsync(
+            Principal actor, RequestId request, long expectedVersion, ReadOnlyMemory<byte> value, CancellationToken ct)
+        {
+            _bound.Enqueue(Encoding.UTF8.GetString(value.Span));
+            var binding = new SecretRequestBinding(Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+                request, SessionId.New(), SeededIds.ProjectNoe, "e2e", "e2e-consumer", PeerId.New(), DateTimeOffset.UtcNow.AddMinutes(5));
+            return ValueTask.FromResult(NoeResult<SecretRequestBinding>.Success(binding));
+        }
+
+        public ValueTask<NoeResult<SecretMetadata>> WriteAsync(
+            Principal actor, SecretScope scope, string? scopeId, string name, ReadOnlyMemory<byte> value, CancellationToken ct) =>
+            ValueTask.FromResult(NoeResult<SecretMetadata>.Success(new(SecretId.New(), scope, scopeId, name, 1, VaultKeyId.New(), DateTimeOffset.UtcNow)));
+
+        public ValueTask<NoeResult<IReadOnlyList<SecretMetadata>>> ListAsync(Principal actor, SecretScope scope, string? scopeId, CancellationToken ct) =>
+            ValueTask.FromResult(NoeResult<IReadOnlyList<SecretMetadata>>.Success([]));
+
+        public ValueTask<NoeResult<SecretMetadata>> ReadAsync(
+            Principal actor, SecretScope scope, string? scopeId, SecretId secret, Action<ReadOnlySpan<byte>> consume, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<VaultKeyId>> RotateGenerationAsync(Principal actor, TimeSpan overlap, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<long>> RevokePeerGrantsAsync(Principal actor, PeerId peer, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<bool>> ConsumeSecretRequestAsync(
+            Principal consumer, SecretRequestBinding binding, Action<ReadOnlySpan<byte>> consume, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>Records the answers given to Needs-you requests; everything else is out of scope for these tests.</summary>
+    private sealed class RecordingMultiplayer : Noe.Abstractions.Policy.IMultiplayerService
+    {
+        private readonly ConcurrentQueue<string> _answers = new();
+
+        public IReadOnlyList<string> Answers => [.. _answers];
+
+        public ValueTask<NoeResult<NeedsYouClaimResult>> AnswerAsync(
+            Principal actor, RequestId request, long expectedVersion, string responseJson, CancellationToken ct)
+        {
+            _answers.Enqueue(responseJson);
+            return ValueTask.FromResult(NoeResult<NeedsYouClaimResult>.Success(
+                new(request, NeedsYouState.Answered, expectedVersion + 1, actor.UserId, null, null)));
+        }
+
+        public ValueTask<NoeResult<ActorAttribution>> ResolveRunAsAsync(
+            Principal actor, WorkspaceId workspace, ProviderInstanceId provider, RunAsPolicy policy, GrantId? grant, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<Noe.Primitives.EventId>> PostAsideAsync(Principal actor, ThreadId thread, string text, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<Noe.Primitives.EventId>> PromoteAsideAsync(Principal actor, ThreadId thread, Noe.Primitives.EventId aside, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<NeedsYouClaimResult>> ClaimAsync(Principal actor, RequestId request, long expectedVersion, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<NeedsYouClaimResult>> ReleaseAsync(Principal actor, RequestId request, long expectedVersion, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<DriveLearningProposal>> ProposeLearningAsync(
+            Principal actor, ProjectId project, string path, long baseVersion, string patch, ThreadId? sourceThread, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<DriveLearningProposal>> DecideLearningAsync(Principal actor, string proposalId, bool approve, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<NoeResult<AuditLogEntry>> AppendAuditAsync(AuditLogEntry entry, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public IAsyncEnumerable<AuditLogEntry> ReadAuditAsync(Principal actor, WorkspaceId workspace, string? afterAuditId, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class LoopbackWebHost : IAsyncDisposable
     {
         private LoopbackWebHost(WebApplication app, Uri baseUri)
@@ -975,7 +1085,8 @@ public sealed class ClientResilienceTests
 
         public static async Task<LoopbackWebHost> StartInMemoryAsync(
             int inMemoryCapacity = InMemoryNoeEventStream.DefaultCapacity,
-            bool serveStaticWebAssets = false)
+            bool serveStaticWebAssets = false,
+            Action<IServiceCollection>? configure = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
@@ -991,6 +1102,7 @@ public sealed class ClientResilienceTests
             builder.Services.AddNoeSeededProjections();
             builder.Services.AddNoeInMemoryEventStream(inMemoryCapacity);
             builder.Services.AddNoeWebStreaming();
+            configure?.Invoke(builder.Services);
 
             WebApplication app = builder.Build();
             if (serveStaticWebAssets && FindWebWwwroot() is { } wwwroot)
