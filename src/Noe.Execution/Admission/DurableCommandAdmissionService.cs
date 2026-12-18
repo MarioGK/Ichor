@@ -1,0 +1,134 @@
+using System.Text.Json;
+using Noe.Abstractions.Providers;
+using Noe.Abstractions.Queues;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Queues;
+using Noe.Primitives;
+using Noe.Primitives.Serialization;
+
+namespace Noe.Execution.Admission;
+
+public sealed class DurableCommandAdmissionService(
+    ISqliteWriteExecutor writer,
+    SqliteCommandReceiptStore receipts,
+    INoeQueue queue,
+    IThreadOwnershipProvider ownership,
+    PeerId localPeerId,
+    Func<AuthorityTerm> currentTerm,
+    TimeProvider clock) : ICommandAdmissionService
+{
+    internal static readonly QueueName Effects = new("effects");
+
+    public ValueTask<CommandReceipt?> GetReceiptAsync(CommandId commandId, CancellationToken ct = default) =>
+        receipts.GetReceiptAsync(commandId, ct);
+
+    public ValueTask<NoeResult<CommandReceipt>> CompleteAsync(CommandId commandId, string resultJson, CancellationToken ct = default) =>
+        receipts.UpdateResultAsync(commandId, resultJson, ct);
+
+    public ValueTask<AdmissionDecision> AdmitAsync(ThreadCommand command, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ct.ThrowIfCancellationRequested();
+        // Don't trust a digest supplied alongside a mutable wire payload. Do canonicalization off the writer.
+        bool validDigest = ThreadCommand.ComputePayloadDigest(command.PayloadJson) == command.PayloadDigest;
+        return writer.ExecuteAsync((unit, _) => ValueTask.FromResult(Admit(unit, command, validDigest)), ct);
+    }
+
+    internal ValueTask<AdmissionDecision> AdmitResumeAsync(ThreadCommand command, DateTimeOffset resumeAt, CancellationToken ct) =>
+        writer.ExecuteAsync((unit, _) => ValueTask.FromResult(Admit(unit, command, true, resumeAt)), ct);
+
+    private AdmissionDecision Admit(IWriteUnit unit, ThreadCommand command, bool validDigest, DateTimeOffset? resumeAt = null)
+    {
+        var prior = receipts.Find(unit, command.CommandId);
+        var (owner, epoch, frozen) = ownership.GetOwnership(unit, command.ThreadId);
+        AdmissionDecision Reject(AdmissionOutcome outcome, string reason) =>
+            new(outcome, command.CommandId, epoch, null, null, reason);
+
+        // Imported schedules have no upstream epoch. Bind them to the owner in this very transaction.
+        if (resumeAt.HasValue) command = command with { ExpectedOwnerEpoch = epoch };
+        if (!validDigest || prior is not null && prior.ThreadId != command.ThreadId)
+            return Reject(AdmissionOutcome.RejectedDigestMismatch, "DigestMismatch");
+
+        var outcome = CommandAdmissionRules.Classify(command, epoch, prior);
+        if (outcome == AdmissionOutcome.Replayed)
+            return new(outcome, command.CommandId, epoch, null, prior, null);
+        if (outcome == AdmissionOutcome.RejectedDigestMismatch)
+            return Reject(outcome, "DigestMismatch");
+        if (owner == default || owner != localPeerId)
+            return Reject(AdmissionOutcome.RejectedNotOwner, "NotOwner");
+        if (frozen)
+            return Reject(AdmissionOutcome.RejectedPolicy, "ThreadFrozen");
+        if (outcome == AdmissionOutcome.RejectedStaleEpoch)
+            return Reject(outcome, "StaleEpoch");
+
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().ToUnixTimeMilliseconds());
+        var term = currentTerm();
+        var receipt = new CommandReceipt(command.CommandId, command.ThreadId, owner, epoch, command.PayloadDigest,
+            AdmissionOutcome.Admitted, null, term, now);
+        if (!receipts.TryRecord(unit, receipt, command.Kind, out long sequence))
+            throw new InvalidOperationException("Receipt changed within a single writer operation.");
+
+        var lane = LaneFor(command);
+        var admitted = new AdmittedCommand(command, epoch, term, lane, sequence, null, now);
+        queue.Enqueue(unit, Effects, new EnqueueRequest
+        {
+            PayloadJson = JsonSerializer.Serialize(admitted, NoeJsonConventions.Options),
+            Lane = lane,
+            // D05's group head is queue-wide. Sharing a key across lanes would block a control
+            // behind the very turn it needs to interrupt. Preserve FIFO within each group.
+            OrderingKey = lane == QueueLane.Control ? $"control:thread:{command.ThreadId}" : $"thread:{command.ThreadId}",
+            IdempotencyKey = command.CommandId.Value,
+            CorrelationId = $"command:{command.CommandId}",
+            Priority = command.Foreground ? 1 : 0,
+            AuthorityTerm = term,
+            NotBefore = resumeAt
+        });
+        return new(AdmissionOutcome.Admitted, command.CommandId, epoch, admitted, receipt, null);
+    }
+
+    private static QueueLane LaneFor(ThreadCommand command)
+    {
+        // Composer delivery overrides the turn kind. Other commands retain C04's dedicated
+        // lanes, e.g. housekeeping for compaction and control for detach or drain.
+        if (command.Kind is not (ThreadCommandKind.Turn or ThreadCommandKind.Steer or ThreadCommandKind.Interrupt))
+            return command.Lane;
+        return command.Delivery switch
+        {
+            DeliveryMode.Steer or DeliveryMode.Interrupt => QueueLane.Control,
+            DeliveryMode.Queue => QueueLane.Turns,
+            _ => throw new ArgumentOutOfRangeException(nameof(command))
+        };
+    }
+
+    // Called after waiting for a turn permit. No actor call or retry delay ever holds the writer.
+    internal ValueTask<DispatchCheck> CheckDispatchAsync(QueueLease lease, AdmittedCommand admitted, CancellationToken ct) =>
+        writer.ExecuteAsync((unit, _) => ValueTask.FromResult(CheckDispatch(unit, lease, admitted)), ct);
+
+    private DispatchCheck CheckDispatch(IWriteUnit unit, QueueLease lease, AdmittedCommand admitted)
+    {
+        using var active = SqliteCommandReceiptStore.Command(unit, """
+            SELECT 1 FROM queue_items WHERE id = $id AND status = 'leased' AND lease_token = $token
+                AND lease_expires_ms > $now AND payload_digest = $digest
+            """, ("$id", lease.Id), ("$token", lease.LeaseToken), ("$now", clock.GetUtcNow().ToUnixTimeMilliseconds()),
+            ("$digest", Convert.FromHexString(lease.PayloadDigest.Value)));
+        if (active.ExecuteScalar() is null) return DispatchCheck.LeaseLost;
+
+        var command = admitted.Command;
+        var receipt = receipts.Find(unit, command.CommandId);
+        if (receipt is null || receipt.Admission != AdmissionOutcome.Admitted ||
+            receipt.ThreadId != command.ThreadId || receipt.PayloadDigest != command.PayloadDigest ||
+            receipt.OwnerEpoch != admitted.OwnerEpoch || command.ExpectedOwnerEpoch != admitted.OwnerEpoch ||
+            receipt.AuthorityTerm != admitted.AuthorityTerm || admitted.Lane != LaneFor(command))
+            return DispatchCheck.InvalidCommand;
+        if (receipt.ResultJson is not null) return DispatchCheck.Completed;
+
+        var (owner, epoch, frozen) = ownership.GetOwnership(unit, command.ThreadId);
+        if (owner != localPeerId || owner != receipt.OwnerPeerId) return DispatchCheck.NotOwner;
+        if (epoch != admitted.OwnerEpoch) return DispatchCheck.StaleEpoch;
+        if (frozen) return DispatchCheck.ThreadFrozen;
+        if (currentTerm() != admitted.AuthorityTerm) return DispatchCheck.StaleTerm;
+        return DispatchCheck.Ready;
+    }
+}
+
+internal enum DispatchCheck { Ready, Completed, LeaseLost, InvalidCommand, NotOwner, StaleEpoch, ThreadFrozen, StaleTerm }
