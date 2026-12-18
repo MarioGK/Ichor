@@ -13,6 +13,7 @@ using Noe.Data.Entities;
 using Noe.Primitives;
 using Noe.Queues.Engine;
 using Noe.Sandboxes.Agent37;
+using Noe.Sandboxes.Placement;
 
 namespace Noe.Sandboxes.Lifecycle;
 
@@ -21,7 +22,7 @@ public static class NoeSandboxLifecycleServiceCollectionExtensions
     /// <summary>Register with the noe.db writer, queue, ledger, mesh and sandbox provider. The host
     /// supplies ISandboxDrainHook and records the complete local inventory or overrides its reader.</summary>
     public static IServiceCollection AddNoeSandboxLifecycle(this IServiceCollection services,
-        Agent37ProviderOptions? options = null)
+        Agent37ProviderOptions? options = null, SandboxEvacuationOptions? evacuation = null)
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(sp =>
@@ -30,6 +31,8 @@ public static class NoeSandboxLifecycleServiceCollectionExtensions
             var validation = settings.Validate();
             return validation.IsSuccess ? settings : throw new ArgumentException(validation.Error.Message, nameof(options));
         });
+        services.TryAddSingleton(evacuation ?? new SandboxEvacuationOptions());
+        services.TryAddSingleton<IRestoreDrillGate, SqliteRestoreDrillGate>();
         services.TryAddSingleton<ISandboxHeartbeat, Agent37Heartbeat>();
         services.TryAddSingleton<SandboxLifecycleStore>();
         services.TryAddSingleton<SqliteSandboxEvacuationInventory>();
@@ -40,7 +43,8 @@ public static class NoeSandboxLifecycleServiceCollectionExtensions
         services.TryAddSingleton(sp => new SandboxEvacuationService(
             sp.GetRequiredService<SandboxLifecycleStore>(), sp.GetRequiredService<ISandboxEvacuationInventory>(),
             sp.GetRequiredService<SandboxLifecycleArbiter>, sp.GetRequiredService<ISandboxProvider>,
-            sp.GetRequiredService<IExecutionLedger>, sp.GetRequiredService<IMeshProvider>()));
+            sp.GetRequiredService<IExecutionLedger>, sp.GetRequiredService<IMeshProvider>(),
+            sp.GetRequiredService<IRestoreDrillGate>()));
         services.TryAddSingleton<ISandboxEvacuationService>(sp => sp.GetRequiredService<SandboxEvacuationService>());
         services.TryAddSingleton<IDeletionReceiptVerifier>(sp => sp.GetRequiredService<SandboxEvacuationService>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IEffectReconciler, SandboxDeleteReconciler>());
@@ -58,17 +62,41 @@ internal sealed class SandboxDeadlineWorker(
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         await store.InitializeAsync(cancellationToken);
-        var interrupted = await store.Write(db => db.Set<SandboxEntity>()
-            .Where(s => s.State == "draining" || s.State == "waking")
+        var ids = await store.Write(db => db.Set<SandboxEntity>()
+            .Where(s => s.MeshPeerId != null || s.State == "draining" || s.State == "waking" ||
+                s.State == "starting" || s.State == "deleting")
             .Select(s => s.SandboxId).ToArray(), cancellationToken);
-        foreach (string id in interrupted)
+        foreach (string id in ids)
         {
-            var snapshot = await store.WithSandbox(new(id), box => (box.Status, box.Control.PauseCommitted), cancellationToken);
-            if (snapshot.Status.State is not (SandboxState.Draining or SandboxState.Waking))
-                continue;
-            await arbiter.RecoverTransitionAsync(snapshot.Status,
-                snapshot.PauseCommitted || snapshot.Status.State == SandboxState.Waking, currentTerm(), cancellationToken);
+            var snapshot = await store.WithSandbox(new(id), box =>
+            {
+                box.PublishPeerState();
+                return (box.Status, box.Control.PauseCommitted);
+            }, cancellationToken);
+            try
+            {
+                switch (snapshot.Status.State)
+                {
+                    case SandboxState.Deleting:
+                        var recovery = await evacuation.DeleteWithEvacuationAsync(new(id), currentTerm(), cancellationToken);
+                        if (!recovery.IsSuccess)
+                            log.LogWarning("Deletion of {SandboxId} pending: {Reason}", id, recovery.Error.Message);
+                        break;
+                    case SandboxState.Draining:
+                        await arbiter.RecoverTransitionAsync(snapshot.Status, snapshot.PauseCommitted,
+                            currentTerm(), cancellationToken);
+                        break;
+                    case SandboxState.Waking or SandboxState.Starting:
+                        await arbiter.RecoverWakeAsync(new(id), null, currentTerm(), cancellationToken);
+                        break;
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                log.LogWarning(ex, "Lifecycle recovery for {SandboxId} remains pending", id);
+            }
         }
+        await store.ReconcileDeadlinesAsync(cancellationToken);
         var deadlines = await store.Write(db => db.Set<LifecycleControl>()
             .Where(c => c.DeadlineMs != null).Select(c => c.DeadlineMs!.Value).ToArray(), cancellationToken);
         var topic = SqliteQueueEngine.QueueTopic(SandboxLifecycleStore.DeadlineQueue, QueueLane.Housekeeping);
@@ -77,23 +105,64 @@ internal sealed class SandboxDeadlineWorker(
         await base.StartAsync(cancellationToken);
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(Consume(QueueLane.Housekeeping, stoppingToken), Consume(QueueLane.Control, stoppingToken));
+
+    private async Task Consume(QueueLane lane, CancellationToken ct)
     {
-        await foreach (var lease in queue.ConsumeAsync(SandboxLifecycleStore.DeadlineQueue, QueueLane.Housekeeping,
-            new ConsumeOptions { MaxBatch = 1 }, stoppingToken))
+        await foreach (var lease in queue.ConsumeAsync(SandboxLifecycleStore.DeadlineQueue, lane,
+            new ConsumeOptions { MaxBatch = 1 }, ct))
         {
+            SandboxDeadline? deadline = null;
             try
             {
-                var deadline = JsonSerializer.Deserialize<SandboxDeadline>(lease.PayloadJson)!;
-                await Process(deadline, stoppingToken);
-                await queue.AckAsync(lease, stoppingToken);
+                if (lane == QueueLane.Control)
+                    await ProcessWake(lease, ct);
+                else
+                {
+                    deadline = JsonSerializer.Deserialize<SandboxDeadline>(lease.PayloadJson)
+                        ?? throw new InvalidDataException("Missing lifecycle deadline.");
+                    await Process(deadline, ct);
+                }
+                await queue.AckAsync(lease, ct);
             }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                log.LogWarning(ex, "Sandbox lifecycle deadline {LeaseId} failed", lease.Id);
-                await queue.NackAsync(lease, new QueueFailure(ex.GetType().Name), stoppingToken);
+                log.LogWarning(ex, "Sandbox lifecycle delivery {LeaseId} failed", lease.Id);
+                var outcome = await queue.NackAsync(lease, new QueueFailure(ex.GetType().Name), ct);
+                if (outcome == NackOutcome.DeadLettered && deadline is not null)
+                    await store.WithSandbox(deadline.SandboxId, box =>
+                    {
+                        if (!box.Matches(deadline))
+                            return false;
+                        // Keep the exhausted delivery for diagnostics. Give ongoing obligations
+                        // a fresh timer and a cooldown instead of leaving the old key wedged.
+                        box.SetDeadline(null);
+                        if (deadline.Action is "held" or "peer" or "wake")
+                            box.SetDeadline(deadline with { DueAtMs = box.NowMs + 60_000 });
+                        return true;
+                    }, ct);
             }
         }
+    }
+
+    private static readonly JsonSerializerOptions WakeJson = new(JsonSerializerDefaults.Web)
+    {
+        RespectRequiredConstructorParameters = true
+    };
+
+    private async Task ProcessWake(QueueLease lease, CancellationToken ct)
+    {
+        var request = JsonSerializer.Deserialize<SandboxLifecycleWakePayload>(lease.PayloadJson, WakeJson);
+        if (request is not { Action: "wake" } || request.ProjectId == default || request.SandboxId == default ||
+            !Enum.IsDefined(request.Trigger) || request.RequestedAtUtc == default)
+            throw new InvalidDataException("Invalid execution intent.");
+        var term = currentTerm();
+        if (lease.AuthorityTerm != default && lease.AuthorityTerm != term)
+            return;
+        var result = await arbiter.Wake(request.SandboxId, term, request, ct);
+        if (!result.IsSuccess)
+            log.LogInformation("Wake skipped for {SandboxId}: {Reason}", request.SandboxId, result.Error.Message);
     }
 
     private async Task Process(SandboxDeadline deadline, CancellationToken ct)
@@ -103,6 +172,9 @@ internal sealed class SandboxDeadlineWorker(
             return;
         switch (deadline.Action)
         {
+            case "wake":
+                await arbiter.RecoverWakeAsync(id, deadline, currentTerm(), ct);
+                break;
             case "held":
                 if (!await arbiter.SendActivityHeartbeatIfHeldAsync(id, ct) &&
                     await arbiter.ShouldSendKeepaliveHeartbeat(id, ct))

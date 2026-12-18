@@ -16,6 +16,9 @@ namespace Noe.Sandboxes.Bootstrap;
 public sealed class SandboxBootstrapCoordinator
 {
     private readonly ISandboxProvider _sandboxProvider;
+    private readonly ISandboxLifecycleArbiter? _arbiter;
+    private readonly Func<AuthorityTerm>? _currentTerm;
+    private readonly bool _allowStandaloneStart;
     private readonly IBootstrapTokenStore _tokenStore;
     private readonly IBootstrapEnvCleaner _envCleaner;
     private readonly ISandboxStateTracker _stateTracker;
@@ -36,8 +39,14 @@ public sealed class SandboxBootstrapCoordinator
         IColdWakeResyncHandler? coldWakeResyncHandler = null,
         TimeProvider? timeProvider = null,
         ILogger<SandboxBootstrapCoordinator>? logger = null,
-        Func<double>? jitterSampleProvider = null)
+        Func<double>? jitterSampleProvider = null,
+        ISandboxLifecycleArbiter? arbiter = null,
+        Func<AuthorityTerm>? currentTerm = null,
+        bool allowStandaloneStart = false)
     {
+        _arbiter = arbiter;
+        _currentTerm = currentTerm;
+        _allowStandaloneStart = allowStandaloneStart;
         _sandboxProvider = sandboxProvider ?? throw new ArgumentNullException(nameof(sandboxProvider));
         _tokenStore = tokenStore ?? throw new ArgumentNullException(nameof(tokenStore));
         _envCleaner = envCleaner ?? throw new ArgumentNullException(nameof(envCleaner));
@@ -397,7 +406,7 @@ public sealed class SandboxBootstrapCoordinator
 
     /// <summary>
     /// Enforces wake-before-dial for sandboxes with <c>auto_wake = false</c> (§10.4, F03 §4.4):
-    /// NEVER dials the guest URL while asleep; explicitly invokes <see cref="ISandboxProvider.StartAsync"/> when sleeping,
+    /// routes explicit execution intent through the lifecycle arbiter before dialing a sleeping guest,
     /// waits with bounded backoff on HTTP <c>202</c> relocation/cold-storage pull, detects <c>memory_not_restored</c>
     /// (marking in-memory PTYs/ephemeral processes lost and triggering cold-wake re-sync), and then verifies four-stage readiness.
     /// </summary>
@@ -405,7 +414,8 @@ public sealed class SandboxBootstrapCoordinator
         SandboxExternalId externalId,
         TimeSpan? wakeDeadline = null,
         TimeSpan? readinessDeadline = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        PreWakeTrigger? executionIntent = null)
     {
         if (string.IsNullOrEmpty(externalId.Value))
             throw new ArgumentException("ExternalId is required.", nameof(externalId));
@@ -422,6 +432,7 @@ public sealed class SandboxBootstrapCoordinator
         DateTimeOffset wakeDeadlineUtc = startedAtUtc + effectiveWakeDeadline;
 
         TrackedSandboxState? tracked = await _stateTracker.GetAsync(externalId, ct).ConfigureAwait(false);
+        SandboxId? sandboxId = tracked?.SandboxId;
         SandboxState currentState;
         bool memoryNotRestored = tracked?.MemoryNotRestored ?? false;
         bool inMemoryProcessesLost = tracked?.InMemoryProcessesLost ?? false;
@@ -453,6 +464,7 @@ public sealed class SandboxBootstrapCoordinator
                     DiagnosticMessage: missingReadiness.BlockingReason);
             }
 
+            sandboxId = info.SandboxId;
             currentState = info.State;
             if (HasMemoryNotRestoredMetadata(info))
             {
@@ -501,8 +513,35 @@ public sealed class SandboxBootstrapCoordinator
         // 1. Explicit wake when sleeping or stopped — NEVER dial guest URL while asleep!
         if (currentState is SandboxState.Sleeping or SandboxState.Stopped)
         {
+            EnsureAwakeResult Refused(string reason) => new(externalId, false, false, false,
+                memoryNotRestored, inMemoryProcessesLost, false, currentState, null,
+                BuildSimpleUnready(externalId, _timeProvider.GetUtcNow(), reason), reason);
+
+            if (_arbiter is not null)
+            {
+                if (executionIntent is not { } intent || !Enum.IsDefined(intent) ||
+                    _currentTerm?.Invoke() is not { Value: > 0 } term)
+                    return Refused("Wake requires explicit execution intent and current authority.");
+                if (sandboxId is null)
+                {
+                    var observed = await _sandboxProvider.GetAsync(externalId, ct).ConfigureAwait(false);
+                    if (observed?.ExternalId == externalId)
+                        sandboxId = observed.SandboxId;
+                }
+                if (sandboxId is not { } id || id == default)
+                    return Refused("Cannot identify sandbox for wake admission.");
+                var admitted = await _arbiter.WakeAsync(id, term, intent.ToString(), ct).ConfigureAwait(false);
+                if (!admitted.IsSuccess)
+                    return Refused(admitted.Error.Message);
+                wakeOutcome = admitted.Value;
+                if (wakeOutcome.ExternalId != externalId)
+                    return Refused("Wake returned a different sandbox.");
+            }
+            else if (_allowStandaloneStart)
+                wakeOutcome = await StartWithBoundedRetryAsync(externalId, wakeDeadlineUtc, ct).ConfigureAwait(false);
+            else
+                return Refused("Sandbox lifecycle arbiter is unavailable.");
             wakeTriggered = true;
-            wakeOutcome = await StartWithBoundedRetryAsync(externalId, wakeDeadlineUtc, ct).ConfigureAwait(false);
             currentState = wakeOutcome.CurrentState;
 
             if (wakeOutcome.MemoryNotRestored || wakeOutcome.RequiresGuestRebootstrap)
@@ -593,6 +632,13 @@ public sealed class SandboxBootstrapCoordinator
                     Readiness: unready,
                     DiagnosticMessage: reason);
             }
+        }
+
+        if (currentState != SandboxState.Running)
+        {
+            string reason = $"Sandbox is {currentState}. Guest readiness requires Running.";
+            return new(externalId, false, wakeTriggered, wasAsyncRelocation, memoryNotRestored, inMemoryProcessesLost,
+                false, currentState, wakeOutcome, BuildSimpleUnready(externalId, _timeProvider.GetUtcNow(), reason), reason);
         }
 
         // 3. Cold-wake re-bootstrap / re-sync on memory_not_restored (in-memory PTYs/ephemeral processes lost).
@@ -914,7 +960,7 @@ public sealed class SandboxBootstrapCoordinator
             ],
             BlockingReason: reason);
 
-    private static bool HasMemoryNotRestoredMetadata(SandboxInfo info) =>
+    internal static bool HasMemoryNotRestoredMetadata(SandboxInfo info) =>
         string.Equals(
             GetMetadataValue(info, Agent37MetadataKeys.StatusReasonCode),
             "memory_not_restored",

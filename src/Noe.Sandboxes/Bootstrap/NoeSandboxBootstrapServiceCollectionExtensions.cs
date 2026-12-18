@@ -71,7 +71,9 @@ public static class NoeSandboxBootstrapServiceCollectionExtensions
                 meshRevoker,
                 sp.GetService<IColdWakeResyncHandler>(),
                 sp.GetRequiredService<TimeProvider>(),
-                sp.GetService<ILogger<SandboxBootstrapCoordinator>>());
+                sp.GetService<ILogger<SandboxBootstrapCoordinator>>(),
+                arbiter: sp.GetService<ISandboxLifecycleArbiter>(),
+                currentTerm: sp.GetService<Func<AuthorityTerm>>());
         });
 
         services.TryAddSingleton(sp => new Agent37WebhookHandler(

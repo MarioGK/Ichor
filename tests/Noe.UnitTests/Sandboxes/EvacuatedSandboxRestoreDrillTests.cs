@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Sandboxes;
@@ -38,6 +39,7 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
     private readonly PeerIncarnation _guest = new(new("guest"), PeerIncarnationId.New());
     private readonly PeerIncarnation _anchor = new(new("anchor"), PeerIncarnationId.New());
     private readonly FakeTimeProvider _clock = new();
+    private readonly IRestoreDrillGate _gate = Substitute.For<IRestoreDrillGate>();
     private readonly ISandboxProvider _provider = Substitute.For<ISandboxProvider>();
     private readonly GitProcessRunner _git = new();
     private readonly InMemoryJournalReferenceStore _guestRefs = new();
@@ -67,12 +69,13 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
     {
         var drain = Substitute.For<ISandboxDrainHook>();
         drain.FlushAndCloseConnectionsAsync(Id, Arg.Any<CancellationToken>()).Returns(Generation);
-        return new ServiceCollection().AddLogging()
+        _gate.IsVerified(Arg.Any<IWriteUnit>(), Id, Generation, Arg.Any<DateTimeOffset>()).Returns(true);
+        return new ServiceCollection().AddLogging().AddSingleton(_gate)
             .AddSingleton<TimeProvider>(_clock).AddSingleton(_provider).AddSingleton(drain)
             .AddSingleton(Substitute.For<IMeshProvider>()).AddSingleton(Substitute.For<ISandboxHeartbeat>())
             .AddNoeSqliteWriters(directory, new() { MaxBatchDelay = TimeSpan.Zero })
             .AddNoeJournals(o => o.DataDirectory = directory).AddSqliteJournalReferenceStore()
-            .AddNoeQueueEngine().AddNoeLedger(() => Term).AddNoeSandboxLifecycle()
+            .AddNoeQueueEngine().AddNoeLedger(() => Term).AddNoeSandboxLifecycle(evacuation: new() { ExpectedAnchorPeerId = _anchor.PeerId })
             .BuildServiceProvider();
     }
 
@@ -134,7 +137,7 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
         var inventory = migrated.GetRequiredService<SqliteSandboxEvacuationInventory>();
         var data = Inventory();
         Assert.True(await inventory.RecordAsync(Id, Generation, Epoch, Term, data));
-        Assert.True(await inventory.RecordAsync(Id, Generation, Epoch, Term, data with { Threads = [data.Threads[0]] }));
+        Assert.True(await inventory.RecordAsync(Id, Generation, Epoch, Term, data with { InventoryRevision = 2, Threads = [data.Threads[0]] }));
         var writer = migrated.GetRequiredService<MainSqliteWriterActor>();
         Assert.Null(await writer.ExecuteAsync((unit, _) =>
             ValueTask.FromResult(inventory.Read(unit, Id, Generation.Next()))));
@@ -318,15 +321,16 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
         Assert.True((await Evacuation.EvaluateDeletionEligibilityAsync(Id)).Eligible);
         foreach (var kind in Enum.GetValues<HoldKind>())
         {
-            var hold = (await Arbiter.AcquireHoldAsync(new(Id, kind, "worker", Term), Epoch, default)).Value;
-            // S04 exempts every evacuation lease from evidence checks, including unrelated
-            // evacuation leases on a sleeping sandbox. Here all kinds must block the drain.
-            if (kind != HoldKind.Evacuation)
+            var acquired = await Arbiter.AcquireHoldAsync(new(Id, kind, "worker", Term), Epoch, default);
+            if (kind is HoldKind.Compaction or HoldKind.ActiveTurn)
             {
-                var check = await Evacuation.EvaluateDeletionEligibilityAsync(Id);
-                Assert.Contains(check.BlockingReasons, r => r.Contains(hold.HoldId.Value, StringComparison.Ordinal));
-                Assert.False((await Evacuation.VerifyEvacuationAsync(manifest, Term, default)).IsSuccess);
+                Assert.False(acquired.IsSuccess);
+                continue;
             }
+            var hold = acquired.Value;
+            var check = await Evacuation.EvaluateDeletionEligibilityAsync(Id);
+            Assert.Contains(check.BlockingReasons, r => r.Contains(hold.HoldId.Value, StringComparison.Ordinal));
+            Assert.False((await Evacuation.VerifyEvacuationAsync(manifest, Term, default)).IsSuccess);
             Assert.False((await Arbiter.TryAtomicSleepAsync(Id, Term, default)).IsSuccess);
             Assert.False((await Evacuation.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
             Assert.True(await Arbiter.ReleaseHoldAsync(hold.HoldId, default));
@@ -364,6 +368,7 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
     [Fact]
     public async Task UnverifiedT21DeadlineOnlyEvaluatesAnOtherwiseEligibleSandbox()
     {
+        _gate.IsVerified(Arg.Any<IWriteUnit>(), Id, Generation, Arg.Any<DateTimeOffset>()).Returns(false);
         var proof = await ReplicateAsync(await PublishAsync());
         await SleepAsync();
         Assert.True((await Evacuation.RecordAckAsync(proof)).IsSuccess);
