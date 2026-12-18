@@ -1890,7 +1890,8 @@ public sealed partial class PeerTransportAndReplicationTests : IDisposable
         }
     }
 
-    private sealed class CancellationCheckingChannel(IPeerWireChannel inner, Action<PeerWireFrame> onSend, bool failDispose = false)
+    private sealed class CancellationCheckingChannel(IPeerWireChannel inner, Action<PeerWireFrame> onSend,
+        bool failDispose = false, Func<CancellationToken, Task>? beforeClose = null)
         : IPeerWireChannel
     {
         public PeerIncarnation Local => inner.Local;
@@ -1907,7 +1908,12 @@ public sealed partial class PeerTransportAndReplicationTests : IDisposable
         }
 
         public IAsyncEnumerable<PeerWireFrame> ReadFramesAsync(CancellationToken ct) => inner.ReadFramesAsync(ct);
-        public ValueTask CloseAsync(string? reason = null, CancellationToken ct = default) => inner.CloseAsync(reason, ct);
+        public async ValueTask CloseAsync(string? reason = null, CancellationToken ct = default)
+        {
+            if (beforeClose is not null)
+                await beforeClose(ct);
+            await inner.CloseAsync(reason, ct);
+        }
         public async ValueTask DisposeAsync()
         {
             await inner.DisposeAsync();

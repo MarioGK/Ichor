@@ -186,13 +186,40 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
     private async ValueTask<NoeResult<JournalReference?>> ReadCertifiedTipAsync(
         ThreadOwnership owner, JournalGeneration generation, CancellationToken ct)
     {
-        if (!RequiresSqliteFence)
-            return NoeResult<JournalReference?>.Success(
-                await _referenceStore.GetReferenceAsync(owner.ThreadId, generation, ct).ConfigureAwait(false));
+        JournalReference? tip;
+        if (RequiresSqliteFence)
+        {
+            if (_journalWriter() is not { } writer)
+                return NoeResult<JournalReference?>.Failure(NoeErrorCode.AuthorityUnavailable, "SQLite journal replication requires its write executor.");
+            var certified = await SqliteOwnershipFence.ReadTipAsync(writer, owner, generation, ct).ConfigureAwait(false);
+            if (!certified.IsSuccess)
+                return certified;
+            tip = certified.Value;
+        }
+        else
+        {
+            tip = await _referenceStore.GetReferenceAsync(owner.ThreadId, generation, ct).ConfigureAwait(false);
+        }
 
-        if (_journalWriter() is not { } writer)
-            return NoeResult<JournalReference?>.Failure(NoeErrorCode.AuthorityUnavailable, "SQLite journal replication requires its write executor.");
-        return await SqliteOwnershipFence.ReadTipAsync(writer, owner, generation, ct).ConfigureAwait(false);
+        // A committed reference can outlive its JSONL. Never advertise an unavailable
+        // prefix as durable or as an empty journal that can be overwritten from zero.
+        if (tip is { ByteEnd: > 0 } && !HasJournalPrefix(owner.ThreadId, generation, tip.ByteEnd))
+            return NoeResult<JournalReference?>.Failure(NoeErrorCode.Conflict, "Committed journal bytes are unavailable.");
+        return NoeResult<JournalReference?>.Success(tip);
+    }
+
+    private bool HasJournalPrefix(ThreadId threadId, JournalGeneration generation, long byteEnd)
+    {
+        try
+        {
+            var path = _journalStore.GetJournalPath(threadId, generation);
+            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return RandomAccess.GetLength(handle) >= byteEnd;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
     }
 
     public bool HasAttachment(Sha256Digest digest)
@@ -798,6 +825,23 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                 $"Remote tip byteEnd {startOffset} exceeds local committed bound {targetBound} for '{ownership.ThreadId.Value}/{generation.Value}'.");
         }
 
+        // The remote query and the subsequent transfer both allow ownership or the
+        // local tip to change. Fence each before relying on the remote response.
+        async ValueTask<NoeError?> CheckSourceAsync()
+        {
+            var certified = await ReadCertifiedTipAsync(ownership, generation, ct).ConfigureAwait(false);
+            if (!certified.IsSuccess)
+                return certified.Error;
+            if (certified.Value != localRef || (targetBound == 0 && certified.Value is not null))
+                return new NoeError(NoeErrorCode.Conflict, "Local tip changed during replication.");
+            if (_expectedGenerations.TryGetValue(ownership.ThreadId, out var pinned) && pinned != generation)
+                return new NoeError(NoeErrorCode.Conflict, "Local journal generation changed.");
+            return null;
+        }
+
+        if (await CheckSourceAsync().ConfigureAwait(false) is { } queryError)
+            return NoeResult<JournalReplicationResult>.Failure(queryError);
+
         if (startOffset == targetBound)
         {
             var remoteTipSha = tipHeader.TipSha256 ?? JournalFrame.GenesisPrevSha256;
@@ -808,13 +852,6 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                     $"Equal-length journal divergence detected for '{ownership.ThreadId.Value}/{generation.Value}' at byteEnd {startOffset}: local digest '{expectedSha.Value}', remote digest '{remoteTipSha.Value}'.");
             }
 
-            var certified = await ReadCertifiedTipAsync(ownership, generation, ct).ConfigureAwait(false);
-            if (!certified.IsSuccess)
-                return NoeResult<JournalReplicationResult>.Failure(certified.Error);
-            if (certified.Value != localRef || (targetBound == 0 && certified.Value is not null))
-                return NoeResult<JournalReplicationResult>.Failure(NoeErrorCode.Conflict, "Local tip changed during tip query.");
-            if (_expectedGenerations.TryGetValue(ownership.ThreadId, out var pinned) && pinned != generation)
-                return NoeResult<JournalReplicationResult>.Failure(NoeErrorCode.Conflict, "Local journal generation changed.");
             var ack = new JournalAck(ownership, generation, startOffset, remoteTipSha, transport.Remote.PeerId);
             var tipBindingError = ValidateJournalAckBinding(
                 ack,
@@ -943,6 +980,9 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
             resolvedExpectedDigest);
         if (finalBindingError is not null)
             return NoeResult<JournalReplicationResult>.Failure(finalBindingError);
+
+        if (await CheckSourceAsync().ConfigureAwait(false) is { } transferError)
+            return NoeResult<JournalReplicationResult>.Failure(transferError);
 
         return NoeResult<JournalReplicationResult>.Success(
             new JournalReplicationResult(lastAck, startOffset, totalTransferred, chunksSent, AlreadyUpToDate: chunksSent == 0));

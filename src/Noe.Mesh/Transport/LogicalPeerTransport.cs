@@ -19,6 +19,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
 {
     private const string ReceiveWindowHeader = "noe-receive-window";
     private const string ReplayWindowHeader = "noe-replay-window";
+    private static readonly TimeSpan ReplayCooldown = TimeSpan.FromMilliseconds(250);
 
     private sealed class StreamState
     {
@@ -101,6 +102,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
     private IPeerWireChannel? _activeChannel;
     private ChannelSession? _activeSession;
     private PeerIncarnation? _activeInitiator;
+    private readonly HashSet<Task> _closingReceivers = [];
     private CancellationTokenSource? _reconnectCts;
     private Task? _reconnectTask;
     private string? _lastReceivedTraceParent;
@@ -260,21 +262,28 @@ public sealed class LogicalPeerTransport : IPeerTransport
         return await DialAndAttachAsync(gen, version, ct).ConfigureAwait(false);
     }
 
-    private async ValueTask<bool> DialAndAttachAsync(long generation, long version, CancellationToken ct)
+    private async ValueTask<bool> DialAndAttachAsync(
+        long generation, long version, CancellationToken ct, CancellationTokenSource? loopCts = null)
     {
+        IPeerWireChannel? channel = null;
         bool attached = false;
         try
         {
             Interlocked.Increment(ref _dialAttempts);
-            var channel = await _dialer.DialAsync(Local, Remote.PeerId, generation, ct).ConfigureAwait(false);
-            attached = await AttachChannelCoreAsync(channel, version, ct).ConfigureAwait(false);
+            channel = await _dialer.DialAsync(Local, Remote.PeerId, generation, ct).ConfigureAwait(false);
+            attached = await AttachChannelCoreAsync(channel, version, ct, loopCts).ConfigureAwait(false);
             return attached;
         }
         finally
         {
+            // A dial may ignore cancellation and return after disposal, before attachment
+            // can take ownership of the new endpoint or clean it up.
+            if (!attached && channel is { IsClosed: false })
+                await SafeCloseAsync(channel, "dial_abandoned", CancellationToken.None).ConfigureAwait(false);
+
             // An explicit dial owns recovery until a session takes over. A later close or
             // invalidation supersedes it, including when the dial itself was cancelled.
-            if (!attached)
+            if (!attached && loopCts is null)
             {
                 lock (_stateGate)
                 {
@@ -836,6 +845,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
         ChannelSession? session;
         CancellationTokenSource? reconnectCts;
         Task? reconnectTask;
+        Task[] closingReceivers;
         List<TaskCompletionSource> waiters = [];
 
         lock (_stateGate)
@@ -848,6 +858,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
             _reconnectCts = null;
             reconnectTask = _reconnectTask;
             _reconnectTask = null;
+            closingReceivers = [.. _closingReceivers];
 
             foreach (var state in _streams.Values)
             {
@@ -877,6 +888,9 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
         if (reconnectTask is not null)
             await IgnoreCancellationAsync(reconnectTask).ConfigureAwait(false);
+
+        foreach (var receiver in closingReceivers)
+            await IgnoreCancellationAsync(receiver).ConfigureAwait(false);
 
         foreach (var state in _streams.Values)
             state.ReceiveDeliveryGate.Dispose();
@@ -935,7 +949,9 @@ public sealed class LogicalPeerTransport : IPeerTransport
     private async Task RunReceiveLoopAsync(ChannelSession session, CancellationToken ct)
     {
         var channel = session.Channel;
-        bool closedByRemote = false;
+        // Only this receive loop handles replay requests. A new session gets a fresh
+        // history, even if the connection generation did not change.
+        Dictionary<PeerStream, (long Watermark, long Timestamp)> replays = [];
         try
         {
             await foreach (var frame in channel.ReadFramesAsync(ct).ConfigureAwait(false))
@@ -968,13 +984,21 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
                 if (frame.Kind == PeerWireFrameKind.Ack && TryReadWindow(frame, ReplayWindowHeader, out int replayWindow))
                 {
+                    long watermark;
                     lock (_stateGate)
                     {
                         if (!ReferenceEquals(_activeSession, session))
                             return;
                         session.SendWindow = Math.Min(session.SendWindow, replayWindow);
+                        watermark = _streams[frame.Stream].LastAckedSeq;
                     }
+                    // A burst beyond the advertised window can request the same gap once
+                    // per frame. Allow immediate progress and retries after a lost replay.
+                    if (replays.TryGetValue(frame.Stream, out var last) && last.Watermark == watermark &&
+                        _timeProvider.GetElapsedTime(last.Timestamp) < ReplayCooldown)
+                        continue;
                     await RetransmitPendingAsync(session, ct, frame.Stream).ConfigureAwait(false);
+                    replays[frame.Stream] = (watermark, _timeProvider.GetTimestamp());
                 }
                 else if (deferred is { } after)
                 {
@@ -991,7 +1015,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
                             {
                                 if (TryReadWindow(frame, ReceiveWindowHeader, out int window))
                                     session.SendWindow = Math.Min(session.SendWindow, window);
-                                SwitchRemoteIncarnationLocked(frame.Sender, out waitersToRelease);
+                                if (SwitchRemoteIncarnationLocked(frame.Sender, out waitersToRelease))
+                                    replays.Clear();
                             }
                         }
 
@@ -1019,38 +1044,22 @@ public sealed class LogicalPeerTransport : IPeerTransport
                             "clean_close" or
                             "remote_close_ack" or
                             "disposed";
-                        closedByRemote = !intentionalClose;
-                        await SafeCloseAsync(channel, "remote_close_ack", CancellationToken.None).ConfigureAwait(false);
+                        await InvalidateBrokenSessionAsync(session, "remote_close_ack", fromReceiveLoop: true,
+                            reconnect: !intentionalClose).ConfigureAwait(false);
                         return;
                 }
             }
-
-            closedByRemote = true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || _disposeCts.IsCancellationRequested)
         {
             // Expected when superseded or disposed.
+            return;
         }
         catch (Exception)
         {
-            closedByRemote = true;
+            // A read or replay write can fail while the underlying channel is still open.
         }
-        finally
-        {
-            if (closedByRemote)
-            {
-                lock (_stateGate)
-                {
-                    if (ReferenceEquals(_activeSession, session))
-                    {
-                        _activeSession = null;
-                        _activeChannel = null;
-                        _activeInitiator = null;
-                        StartReconnectLocked();
-                    }
-                }
-            }
-        }
+        await InvalidateBrokenSessionAsync(session, "receive_failed", fromReceiveLoop: true).ConfigureAwait(false);
     }
 
     private async Task HandleInboundDataAsync(ChannelSession session, PeerWireFrame frame, CancellationToken ct)
@@ -1340,9 +1349,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
             try
             {
-                Interlocked.Increment(ref _dialAttempts);
-                var channel = await _dialer.DialAsync(Local, Remote.PeerId, nextGen, ct).ConfigureAwait(false);
-                if (await AttachChannelCoreAsync(channel, loopVersion, ct, loopCts).ConfigureAwait(false))
+                if (await DialAndAttachAsync(nextGen, loopVersion, ct, loopCts).ConfigureAwait(false))
                     return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1389,7 +1396,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
         session.DisposeCts();
     }
 
-    private async ValueTask InvalidateBrokenSessionAsync(ChannelSession session, string reason)
+    private async ValueTask InvalidateBrokenSessionAsync(
+        ChannelSession session, string reason, bool fromReceiveLoop = false, bool reconnect = true)
     {
         lock (_stateGate)
         {
@@ -1399,14 +1407,30 @@ public sealed class LogicalPeerTransport : IPeerTransport
             _activeSession = null;
             _activeChannel = null;
             _activeInitiator = null;
-            StartReconnectLocked();
+            // Once detached, DisposeAsync can only find a pending close through
+            // the receive task. The receive loop itself must never await that task.
+            if (fromReceiveLoop)
+                _closingReceivers.Add(session.ReceiveTask!);
+            if (reconnect)
+                StartReconnectLocked();
         }
 
-        session.RequestCancel();
-        await SafeCloseAsync(session.Channel, reason, CancellationToken.None).ConfigureAwait(false);
-        if (session.ReceiveTask is { } receiveTask)
-            await IgnoreCancellationAsync(receiveTask).ConfigureAwait(false);
-        session.DisposeCts();
+        try
+        {
+            session.RequestCancel();
+            await SafeCloseAsync(session.Channel, reason, CancellationToken.None).ConfigureAwait(false);
+            if (!fromReceiveLoop && session.ReceiveTask is { } receiveTask)
+                await IgnoreCancellationAsync(receiveTask).ConfigureAwait(false);
+        }
+        finally
+        {
+            session.DisposeCts();
+            if (fromReceiveLoop)
+            {
+                lock (_stateGate)
+                    _closingReceivers.Remove(session.ReceiveTask!);
+            }
+        }
     }
 
     private void ReconnectIfPendingLocked()
