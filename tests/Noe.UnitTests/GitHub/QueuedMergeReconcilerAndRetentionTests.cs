@@ -557,7 +557,9 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
         var leasedDigest = await fixture.CommitDeliveryAsync("deliv-leased", """{"kind":"leased"}""", now - TimeSpan.FromDays(8));
         var doneDigest = await fixture.CommitDeliveryAsync("deliv-done", """{"kind":"done"}""", now - TimeSpan.FromDays(8));
 
-        // Transition one delivery to leased and one to done in queue_items.
+        // Transition one delivery to leased and one to done in queue_items, and backdate
+        // received_at_ms to match the 8-day-old payload timestamps (R-REGHH6A H3 protects recent rows).
+        var expiredMs = (now - TimeSpan.FromDays(8)).ToUnixTimeMilliseconds();
         await fixture.Writer.ExecuteAsync((unit, _) =>
         {
             using var cmd = unit.Connection.CreateCommand();
@@ -565,7 +567,9 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
             cmd.CommandText = """
                 UPDATE queue_items SET status = 'leased' WHERE queue_name = 'inbox' AND idempotency_key = 'github:deliv-leased';
                 UPDATE queue_items SET status = 'done' WHERE queue_name = 'inbox' AND idempotency_key = 'github:deliv-done';
+                UPDATE github_inbox_deliveries SET received_at_ms = $expiredMs WHERE delivery_id IN ('deliv-ready', 'deliv-leased', 'deliv-done');
                 """;
+            cmd.Parameters.AddWithValue("$expiredMs", expiredMs);
             return ValueTask.FromResult(cmd.ExecuteNonQuery());
         });
 
