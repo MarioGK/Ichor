@@ -1,16 +1,167 @@
 name: CI
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_NOLOGO: "1"
+
 jobs:
-  build:
+  checks:
+    name: Static, License, Script & Notice Checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          dotnet-version: 11.0.100
-      - run: dotnet restore Noe.slnx
-      - run: dotnet build Noe.slnx --configuration Release --no-restore
-      - run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Validate Python scripts
+        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py
+
+      - name: Validate OWNERS.toml registry
+        run: python3 scripts/check-owners.py --validate-only
+
+      - name: Check license inventory
+        run: python3 scripts/check-licenses.py --inventory docs/licenses-inventory.json
+
+      - name: Check CodeAlta dependency closure (if present)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f scripts/check-closure.py ]; then
+            python3 scripts/check-closure.py
+          else
+            echo "scripts/check-closure.py not present yet (created by packet C07a); skipping closure check."
+          fi
+
+      - name: ShellCheck scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          shopt -s nullglob
+          sh_files=(scripts/*.sh docker/*.sh)
+          if [ "${#sh_files[@]}" -gt 0 ]; then
+            shellcheck "${sh_files[@]}"
+          else
+            echo "No shell scripts found under scripts/*.sh or docker/*.sh."
+          fi
+
+      - name: Check toolchain lockfile digests (if present)
+        shell: bash
+        run: bash scripts/verify-digests.sh --check-lockfile
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          js_files=(src/Noe.Web/wwwroot/js/**/*.js)
+          if [ "${#js_files[@]}" -gt 0 ]; then
+            for js in "${js_files[@]}"; do
+              echo "node --check $js"
+              node --check "$js"
+            done
+          else
+            echo "No JS files under src/Noe.Web/wwwroot/js yet; skipping node --check."
+          fi
+
+      - name: Check THIRD_PARTY_NOTICES.md freshness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -s THIRD_PARTY_NOTICES.md ]; then
+            echo "ERROR: THIRD_PARTY_NOTICES.md is missing or empty." >&2
+            exit 1
+          fi
+          generator=""
+          for candidate in scripts/generate-notices.py scripts/generate-third-party-notices.py; do
+            if [ -f "$candidate" ]; then
+              generator="$candidate"
+              break
+            fi
+          done
+          if [ -n "$generator" ] && [ -f docs/licenses-inventory.json ]; then
+            tmp_notices="$(mktemp)"
+            trap 'rm -f "$tmp_notices"' EXIT
+            python3 "$generator" --inventory docs/licenses-inventory.json --output "$tmp_notices"
+            if ! diff -u THIRD_PARTY_NOTICES.md "$tmp_notices"; then
+              echo "ERROR: THIRD_PARTY_NOTICES.md is stale. Re-run $generator." >&2
+              exit 1
+            fi
+            echo "THIRD_PARTY_NOTICES.md matches generated output."
+          else
+            echo "THIRD_PARTY_NOTICES.md is present and non-empty (generator from U12e / inventory from C07d not yet both present)."
+          fi
+
+  build-and-test:
+    name: Build, Test & linux-x64 ReadyToRun Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore solution
+        run: dotnet restore Noe.slnx
+
+      - name: Build solution (Release)
+        run: dotnet build Noe.slnx --configuration Release --no-restore
+
+      - name: Run Unit tests
+        run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build --logger "trx;LogFileName=unit-tests.trx"
+
+      - name: Run Web tests
+        run: dotnet test tests/Noe.Web.Tests/Noe.Web.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=web-tests.trx"
+
+      - name: Run Events tests
+        run: dotnet test tests/Noe.Events.Tests/Noe.Events.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=events-tests.trx"
+
+      - name: Run Replay tests
+        run: dotnet test tests/Noe.ReplayTests/Noe.ReplayTests.csproj --configuration Release --no-build --logger "trx;LogFileName=replay-tests.trx"
+
+      - name: Run Integration tests
+        run: dotnet test tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj --configuration Release --no-build --logger "trx;LogFileName=integration-tests.trx"
+
+      - name: Publish linux-x64 ReadyToRun host
+        run: |
+          dotnet publish src/Noe.Host/Noe.Host.csproj \
+            --configuration Release \
+            --runtime linux-x64 \
+            --self-contained false \
+            -p:PublishReadyToRun=true \
+            --output artifacts/publish/linux-x64
+
+      - name: Verify published binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x artifacts/publish/linux-x64/noe
+          ls -lh artifacts/publish/linux-x64/noe

@@ -1,0 +1,352 @@
+name: Images (Operator-Built Private Templates Only)
+
+# DISTRIBUTION POLICY (§2.2, §10.7, §10.8):
+# - Manual workflow_dispatch ONLY.
+# - Operator-built private templates only — NEVER pushes public images containing vendor CLIs.
+# - Sandbox images enforce a 12 GB warning and 15 GB hard cap plus credential-free snapshot hygiene.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Image target to build"
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - noe-anchor
+          - sandbox-default
+          - sandbox-vm
+      image_tag:
+        description: "Tag applied to locally built images"
+        type: string
+        required: false
+        default: "local"
+      private_registry:
+        description: "Optional operator-controlled PRIVATE registry prefix (e.g. registry.internal.example/noe). Leave empty for local build & verification only."
+        type: string
+        required: false
+        default: ""
+      push_private_template:
+        description: "Push to private_registry AFTER passing size & hygiene gates (NEVER set for public registries)"
+        type: boolean
+        required: false
+        default: false
+      run_hygiene_check:
+        description: "Run credential-free snapshot hygiene check on built sandbox images"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # 12 GB warning / 15 GB hard cap (strict decimal GB = 10^9 bytes, safely under 15 GiB)
+  SANDBOX_WARN_BYTES: "12000000000"
+  SANDBOX_HARD_CAP_BYTES: "15000000000"
+
+jobs:
+  preflight:
+    name: Policy & Toolchain Digest Preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Enforce operator-built private template policy
+        shell: bash
+        env:
+          PUSH_PRIVATE: ${{ inputs.push_private_template }}
+          PRIVATE_REGISTRY: ${{ inputs.private_registry }}
+        run: |
+          set -euo pipefail
+          echo "Policy check: Noe NEVER publishes public images containing vendor CLIs."
+          if [ "$PUSH_PRIVATE" = "true" ]; then
+            if [ -z "$PRIVATE_REGISTRY" ]; then
+              echo "::error::push_private_template=true requires an explicit operator-controlled private_registry."
+              exit 1
+            fi
+            host="${PRIVATE_REGISTRY%%/*}"
+            case "$host" in
+              docker.io|index.docker.io|registry-1.docker.io)
+                echo "::error::Refusing to push vendor-CLI templates to Docker Hub ($PRIVATE_REGISTRY). Use a private operator registry."
+                exit 1
+                ;;
+              *.*|*:*|localhost)
+                ;;
+              *)
+                echo "::error::private_registry ($PRIVATE_REGISTRY) must include an explicit private registry host (bare Docker Hub namespaces are refused)."
+                exit 1
+                ;;
+            esac
+            echo "Private registry push requested for operator registry: $PRIVATE_REGISTRY"
+          else
+            echo "Local build and verification mode (push disabled)."
+          fi
+
+      - name: Validate toolchain.lock.json digests
+        shell: bash
+        run: bash scripts/verify-digests.sh --check-lockfile
+
+  build-noe-anchor:
+    name: Build noe-anchor
+    needs: preflight
+    if: ${{ inputs.target == 'all' || inputs.target == 'noe-anchor' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Locate anchor Dockerfile
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f docker/anchor.Dockerfile ]; then
+            echo "dockerfile=docker/anchor.Dockerfile" >> "$GITHUB_OUTPUT"
+          elif [ -f docker/noe-anchor.Dockerfile ]; then
+            echo "dockerfile=docker/noe-anchor.Dockerfile" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Missing docker/anchor.Dockerfile (or docker/noe-anchor.Dockerfile)."
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build noe-anchor (local linux/amd64, push disabled)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ steps.locate.outputs.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: noe-anchor:${{ inputs.image_tag }}
+
+      - name: Report noe-anchor image size
+        shell: bash
+        env:
+          IMAGE_REF: noe-anchor:${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          size_bytes="$(docker image inspect "$IMAGE_REF" --format='{{.Size}}')"
+          size_gb="$(awk -v b="$size_bytes" 'BEGIN { printf "%.2f", b / 1000000000 }')"
+          echo "Image $IMAGE_REF size: ${size_bytes} bytes (${size_gb} GB)"
+          {
+            echo "### noe-anchor"
+            echo "- Ref: \`$IMAGE_REF\`"
+            echo "- Size: **${size_gb} GB** (\`${size_bytes}\` bytes)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Optional push to operator private registry
+        if: ${{ inputs.push_private_template && inputs.private_registry != '' }}
+        shell: bash
+        env:
+          SRC_REF: noe-anchor:${{ inputs.image_tag }}
+          DST_REF: ${{ inputs.private_registry }}/noe-anchor:${{ inputs.image_tag }}
+          REGISTRY_HOST: ${{ inputs.private_registry }}
+          REGISTRY_USERNAME: ${{ secrets.PRIVATE_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.PRIVATE_REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "::error::PRIVATE_REGISTRY_USERNAME and PRIVATE_REGISTRY_PASSWORD secrets are required to push private templates."
+            exit 1
+          fi
+          host="${REGISTRY_HOST%%/*}"
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$host" -u "$REGISTRY_USERNAME" --password-stdin
+          docker tag "$SRC_REF" "$DST_REF"
+          docker push "$DST_REF"
+
+  build-sandbox:
+    name: Build & Verify ${{ matrix.image }}
+    needs: preflight
+    if: ${{ inputs.target == 'all' || inputs.target == 'sandbox-default' || inputs.target == 'sandbox-vm' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: sandbox-default
+            dockerfile: docker/sandbox-default.Dockerfile
+          - image: sandbox-vm
+            dockerfile: docker/sandbox-vm.Dockerfile
+    steps:
+      - name: Skip non-selected target
+        if: ${{ inputs.target != 'all' && inputs.target != matrix.image }}
+        run: echo "Skipping ${{ matrix.image }} (target=${{ inputs.target }})"
+
+      - name: Checkout
+        if: ${{ inputs.target == 'all' || inputs.target == matrix.image }}
+        uses: actions/checkout@v4
+
+      - name: Verify Dockerfile exists
+        if: ${{ inputs.target == 'all' || inputs.target == matrix.image }}
+        shell: bash
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$DOCKERFILE" ]; then
+            echo "::error::Missing $DOCKERFILE (owned by S06/S07)."
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        if: ${{ inputs.target == 'all' || inputs.target == matrix.image }}
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build ${{ matrix.image }} (local linux/amd64, push disabled)
+        if: ${{ inputs.target == 'all' || inputs.target == matrix.image }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: noe-${{ matrix.image }}:${{ inputs.image_tag }}
+
+      - name: Enforce 12 GB warning / 15 GB hard cap on ${{ matrix.image }}
+        if: ${{ inputs.target == 'all' || inputs.target == matrix.image }}
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+          IMAGE_REF: noe-${{ matrix.image }}:${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          size_bytes="$(docker image inspect "$IMAGE_REF" --format='{{.Size}}')"
+          size_gb="$(awk -v b="$size_bytes" 'BEGIN { printf "%.2f", b / 1000000000 }')"
+          size_gib="$(awk -v b="$size_bytes" 'BEGIN { printf "%.2f", b / 1073741824 }')"
+          status="PASS"
+
+          echo "Measured $IMAGE_REF: ${size_bytes} bytes (${size_gb} GB / ${size_gib} GiB)"
+          if [ "$size_bytes" -ge "$SANDBOX_HARD_CAP_BYTES" ]; then
+            status="FAIL (>= 15 GB hard cap)"
+            echo "::error::$IMAGE_NAME image size ${size_gb} GB (${size_bytes} bytes) exceeds the 15 GB hard cap (${SANDBOX_HARD_CAP_BYTES} bytes)."
+          elif [ "$size_bytes" -ge "$SANDBOX_WARN_BYTES" ]; then
+            status="WARN (>= 12 GB warning threshold)"
+            echo "::warning::$IMAGE_NAME image size ${size_gb} GB (${size_bytes} bytes) exceeds the 12 GB warning threshold (${SANDBOX_WARN_BYTES} bytes)."
+          fi
+
+          {
+            echo "### $IMAGE_NAME Size Gate"
+            echo "- Ref: \`$IMAGE_REF\`"
+            echo "- Size: **${size_gb} GB** (${size_gib} GiB, \`${size_bytes}\` bytes)"
+            echo "- Warning threshold: 12.00 GB | Hard cap: 15.00 GB"
+            echo "- Result: **$status**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$size_bytes" -ge "$SANDBOX_HARD_CAP_BYTES" ]; then
+            exit 1
+          fi
+
+      - name: Credential-free snapshot hygiene check on ${{ matrix.image }}
+        if: ${{ (inputs.target == 'all' || inputs.target == matrix.image) && inputs.run_hygiene_check }}
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+          IMAGE_REF: noe-${{ matrix.image }}:${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          echo "Running credential-free snapshot hygiene check on $IMAGE_REF..."
+
+          # 1. Verify no secrets are baked into image Config.Env
+          leaked_env="$(
+            docker image inspect "$IMAGE_REF" --format='{{range .Config.Env}}{{println .}}{{end}}' \
+              | grep -E '^(ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|NOE_VAULT_KEY|NETBIRD_SETUP_KEY|GITHUB_TOKEN|GH_TOKEN|AWS_SECRET_ACCESS_KEY|AGENT37_API_KEY)=.+' \
+              || true
+          )"
+          if [ -n "$leaked_env" ]; then
+            echo "::error::$IMAGE_NAME has non-empty secret environment variable(s) baked into image metadata."
+            exit 1
+          fi
+
+          # 2. Verify no machine identity, peer keys, vault keys, or provider credential files exist in image filesystem
+          docker run --rm --network=none --entrypoint /bin/sh "$IMAGE_REF" -eu -c '
+            violations=0
+            check_absent() {
+              for p in "$@"; do
+                if [ -e "$p" ] || [ -L "$p" ]; then
+                  echo "HYGIENE VIOLATION: forbidden identity/credential path present: $p" >&2
+                  violations=$((violations + 1))
+                fi
+              done
+            }
+
+            check_absent \
+              /etc/netbird/config.json \
+              /etc/netbird/setup-key \
+              /var/lib/netbird/config.json \
+              /var/lib/netbird/peer-key \
+              /etc/noe/join-token \
+              /etc/noe/vault.key \
+              /opt/noe/defaults/vault.key \
+              /root/.noe/vault.key \
+              /root/.claude/.credentials.json \
+              /root/.codex/auth.json \
+              /root/.config/gh/hosts.yml \
+              /root/.netrc \
+              /root/.aws/credentials \
+              /home/node/.noe/vault.key \
+              /home/node/.claude/.credentials.json \
+              /home/node/.codex/auth.json \
+              /home/node/.config/gh/hosts.yml \
+              /home/node/.netrc \
+              /home/node/.aws/credentials \
+              /home/node/.config/opencode/auth.json \
+              /home/node/.config/antigravity/auth.json
+
+            for home_dir in /root /home/node; do
+              if [ -d "$home_dir/.ssh" ]; then
+                for key in "$home_dir"/.ssh/id_*; do
+                  if [ -e "$key" ]; then
+                    echo "HYGIENE VIOLATION: private SSH key present: $key" >&2
+                    violations=$((violations + 1))
+                  fi
+                done
+              fi
+              if [ -d "$home_dir/.noe" ]; then
+                for idfile in "$home_dir"/.noe/*identity* "$home_dir"/.noe/*token*; do
+                  if [ -e "$idfile" ]; then
+                    echo "HYGIENE VIOLATION: machine identity/token present: $idfile" >&2
+                    violations=$((violations + 1))
+                  fi
+                done
+              fi
+            done
+
+            if [ "$violations" -gt 0 ]; then
+              echo "Credential-free snapshot hygiene check FAILED ($violations violation(s))." >&2
+              exit 1
+            fi
+            echo "Credential-free snapshot hygiene check PASSED."
+          '
+
+          # 3. Invoke packet S05 extended hygiene script if present
+          if [ -x scripts/hygiene-check.sh ]; then
+            bash scripts/hygiene-check.sh "$IMAGE_REF"
+          fi
+
+      - name: Optional push to operator private registry (only after size & hygiene gates)
+        if: ${{ (inputs.target == 'all' || inputs.target == matrix.image) && inputs.push_private_template && inputs.private_registry != '' }}
+        shell: bash
+        env:
+          SRC_REF: noe-${{ matrix.image }}:${{ inputs.image_tag }}
+          DST_REF: ${{ inputs.private_registry }}/noe-${{ matrix.image }}:${{ inputs.image_tag }}
+          REGISTRY_HOST: ${{ inputs.private_registry }}
+          REGISTRY_USERNAME: ${{ secrets.PRIVATE_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.PRIVATE_REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "::error::PRIVATE_REGISTRY_USERNAME and PRIVATE_REGISTRY_PASSWORD secrets are required to push private templates."
+            exit 1
+          fi
+          host="${REGISTRY_HOST%%/*}"
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$host" -u "$REGISTRY_USERNAME" --password-stdin
+          docker tag "$SRC_REF" "$DST_REF"
+          docker push "$DST_REF"
