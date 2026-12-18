@@ -160,7 +160,26 @@ internal sealed class SandboxDeadlineProcessor(
             await Task.Delay(TimeSpan.FromMinutes(1), clock, ct);
             _recovered = await TryRecoverAsync(ct);
         }
-        await Task.WhenAll(Consume(QueueLane.Housekeeping, ct), Consume(QueueLane.Control, ct));
+        await Task.WhenAll(Consume(QueueLane.Housekeeping, ct), Consume(QueueLane.Control, ct),
+            RecoverExpiredDeliveriesAsync(ct));
+    }
+
+    private async Task RecoverExpiredDeliveriesAsync(CancellationToken ct)
+    {
+        // A lease accepted at startup can later expire on its final attempt without a NACK.
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), clock, ct);
+            try
+            {
+                if (await store.HasDeadLetteredDeadlinesAsync(ct) && await HasAuthorityAsync(ct))
+                    await store.ReconcileDeadlinesAsync(ct);
+            }
+            catch (InvalidOperationException ex) when (!ct.IsCancellationRequested)
+            {
+                log.LogWarning(ex, "Expired lifecycle delivery recovery deferred");
+            }
+        }
     }
 
     private ValueTask<bool> Rearm(SandboxDeadline deadline, CancellationToken ct) =>
@@ -205,18 +224,19 @@ internal sealed class SandboxDeadlineProcessor(
 
     private async Task RecoverDeliveryAsync(QueueLease lease, NackOutcome outcome, SandboxDeadline? deadline, CancellationToken ct)
     {
-        // A dead letter may have been the last delivery. Recover before waiting for another one.
-        bool needsReconcile = false;
+        // Authority can return immediately after a NACK that preceded deserialization.
+        bool needsReconcile = lease.Lane == QueueLane.Housekeeping &&
+            (deadline is null || lease.Attempt >= lease.MaxAttempts || outcome == NackOutcome.DeadLettered);
         while (true)
         {
             try
             {
                 if (await HasAuthorityAsync(ct))
                 {
+                    if (outcome == NackOutcome.DeadLettered && deadline is not null)
+                        await Rearm(deadline, ct);
                     if (needsReconcile)
                         await store.ReconcileDeadlinesAsync(ct);
-                    else if (outcome == NackOutcome.DeadLettered && deadline is not null)
-                        await Rearm(deadline, ct);
                     return;
                 }
             }
@@ -224,6 +244,8 @@ internal sealed class SandboxDeadlineProcessor(
             {
                 log.LogWarning(ex, "Lifecycle deadline recovery deferred for {LeaseId}", lease.Id);
             }
+            // After waiting for authority, recover from the persisted deadlines.
+            deadline = null;
             needsReconcile = true;
             await Task.Delay(TimeSpan.FromMinutes(1), clock, ct);
         }

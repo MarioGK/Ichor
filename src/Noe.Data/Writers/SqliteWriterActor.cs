@@ -1,11 +1,43 @@
 using System.Data.Common;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Noe.Abstractions.Queues;
 using Noe.Primitives;
 
 namespace Noe.Data.Writers;
+
+/// <summary>Keep SQLite writers and deadline publishers above any externally assigned commit sequence.</summary>
+public static class SqliteCommitSequence
+{
+    // Custom notifiers need not track sequences supplied by a custom executor. Share the
+    // floor across all SQLite producers using that notifier, without retaining the notifier.
+    private static readonly ConditionalWeakTable<ICommitNotifier, StrongBox<long>> Floors = new();
+
+    public static void Observe(ICommitNotifier notifier, long sequence)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(sequence);
+        Advance(Floors.GetOrCreateValue(notifier), sequence, allocate: false);
+    }
+
+    public static long Allocate(ICommitNotifier notifier)
+    {
+        long next = CommitNotifier.AllocateSequence(notifier);
+        return Floors.TryGetValue(notifier, out var floor) ? Advance(floor, next, allocate: true) : next;
+    }
+
+    private static long Advance(StrongBox<long> floor, long sequence, bool allocate)
+    {
+        while (true)
+        {
+            long current = Volatile.Read(ref floor.Value);
+            long next = Math.Max(sequence, allocate ? checked(current + 1) : current);
+            if (next == current || Interlocked.CompareExchange(ref floor.Value, next, current) == current)
+                return next;
+        }
+    }
+}
 
 public sealed class MainSqliteWriterActor(string databasePath, ICommitNotifier notifier, SqliteWriterOptions? options = null)
     : SqliteWriterActor(databasePath, notifier, options, stream: false), ISqliteWriteExecutor
@@ -223,7 +255,8 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 }
 
                 var write = batch[i];
-                _diagnostics.Dequeued(write.QueuedAt);
+                try { _diagnostics.Dequeued(write.QueuedAt); }
+                catch (Exception) { /* An inline listener must not abort the batch. */ }
                 var unit = new WriteUnit(connection, transaction);
                 // Reuse the name only after RELEASE. A failed ROLLBACK TO or RELEASE means
                 // isolation was lost, so the outer transaction must fail as a whole.
@@ -276,8 +309,9 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         {
             if (succeeded > 0)
             {
-                seq = CommitNotifier.AllocateSequence(_notifier);
-                _diagnostics.Committed(seq, commitStarted);
+                seq = SqliteCommitSequence.Allocate(_notifier);
+                try { _diagnostics.Committed(seq, commitStarted); }
+                catch (Exception) { /* Always publish committed topics, even if a listener failed. */ }
                 if (topics.Count > 0)
                     _notifier.Publish([.. topics], seq);
             }

@@ -321,18 +321,18 @@ public sealed partial class SandboxEvacuationService(
         var key = $"sbx-delete:{receipt.SandboxId}:{receipt.SandboxGeneration}";
         if (intent.IntentKey.Value != key && intent.IntentKey.Value != $"{key}:{receipt.AuthorityTerm}")
             return false;
-        return HasActiveIntent(box, intent, receipt.AuthorityTerm, allowPlanned, expectedAttemptNo);
+        return HasActiveIntent(box, intent, receipt.AuthorityTerm, allowPlanned, expectedAttemptNo, box.Term);
     }
 
     private static bool HasActiveIntent(SandboxTransaction box, EffectIntent intent, AuthorityTerm plannedTerm,
-        bool allowPlanned, int? expectedAttemptNo) =>
+        bool allowPlanned, int? expectedAttemptNo, AuthorityTerm? dispatchedTerm) =>
         box.Db.Database.SqlQuery<int>($"""
             SELECT 1 AS Value FROM effects
             WHERE intent_key = {intent.IntentKey.Value} AND effect_kind = {intent.EffectKind}
               AND payload_json = {intent.PayloadJson} AND payload_digest = {Sha256Digest.Compute(intent.PayloadJson).Value}
               AND planned_term = {plannedTerm.Value}
               AND ({expectedAttemptNo} IS NULL OR attempts = {expectedAttemptNo})
-              AND ((effect_state IN ('dispatched', 'outcome_unknown') AND dispatched_term = {box.Term.Value})
+              AND ((effect_state IN ('dispatched', 'outcome_unknown') AND dispatched_term IS {dispatchedTerm?.Value})
                 OR ({allowPlanned} AND effect_state = 'planned' AND dispatched_term IS NULL))
             """).Any();
 
