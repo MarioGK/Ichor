@@ -22,6 +22,9 @@ public sealed partial class AnchorAuthorityLog
                 return Deny(NoeErrorCode.AuthorityUnavailable, "The target must acknowledge the full log before transfer.");
 
             var entry = ControlEntry(Transfer, request, last, state.Term);
+            // Resolving the remote role can outlive the initial restore snapshot.
+            if (ObserveRestore(state, unit).RestoreQuarantined)
+                return Deny(NoeErrorCode.AuthorityUnavailable, "Explicitly clear restore quarantine before transfer.");
             ModeAStore.Append(unit, entry);
             ModeAStore.StartTerm(unit, request.NextTerm, request.Target, "transfer", entry.CommittedAtMs);
             ModeAStore.SetAppliedIndex(unit, entry.Index);
@@ -37,9 +40,6 @@ public sealed partial class AnchorAuthorityLog
             if (!stepUpVerified || !request.ConfirmAnchorDown || request.Target != Local || !Eligible(Local))
                 return NoeResult<CommittedCommand>.Failure(NoeErrorCode.PolicyDenied,
                     "Recovery requires owner step-up, anchor-down confirmation and an eligible local target.");
-            if (state.RestoreQuarantined)
-                return NoeResult<CommittedCommand>.Failure(NoeErrorCode.AuthorityUnavailable,
-                    "Explicitly clear restore quarantine before recovery.");
             if (CanWrite(state) || request.ExpectedTerm != state.Highest || request.PreviousAnchor != state.Holder ||
                 state.Highest.Value < Volatile.Read(ref _observed))
                 return NoeResult<CommittedCommand>.Failure(NoeErrorCode.StaleTerm,
@@ -51,6 +51,9 @@ public sealed partial class AnchorAuthorityLog
                     "Recovery requires current projections and a ledger recovery callback when effects exist.");
 
             var entry = ControlEntry(Recover, request, state.LastIndex, state.Highest.Next());
+            if (ObserveRestore(state, unit).RestoreQuarantined)
+                return NoeResult<CommittedCommand>.Failure(NoeErrorCode.AuthorityUnavailable,
+                    "Explicitly clear restore quarantine before recovery.");
             ModeAStore.Append(unit, entry);
             ModeAStore.StartTerm(unit, entry.Term, Local, "recover", entry.CommittedAtMs);
             if (options.OnForcedRecovery is not null)
@@ -111,7 +114,8 @@ public sealed partial class AnchorAuthorityLog
         {
             if (state.RestoreQuarantined || !state.ProjectionsReady || holder == Local || holder != state.Holder ||
                 !Eligible(holder) || term != state.Term || term != state.Highest ||
-                term.Value < Volatile.Read(ref _observed) || remoteLastIndex != state.LastIndex)
+                term.Value < Volatile.Read(ref _observed) || remoteLastIndex != state.LastIndex ||
+                ObserveRestore(state, unit).RestoreQuarantined)
                 return ValueTask.FromResult(false);
             ModeAStore.Quarantine(unit, null);
             return ValueTask.FromResult(true);

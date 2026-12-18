@@ -10,7 +10,7 @@ using Noe.Primitives.Serialization;
 namespace Noe.Authority.ModeA;
 
 internal sealed record ModeAState(AuthorityTerm Term, PeerId Holder, AuthorityTerm Highest, string? QuarantineReason,
-    long AppliedProjectionIndex, long LastIndex, bool RestoreQuarantined, string? OrdinaryQuarantineReason, string? Directory)
+    long? AppliedProjectionIndex, long LastIndex, bool RestoreQuarantined, string? OrdinaryQuarantineReason, string? Directory)
 {
     internal bool ProjectionsReady => AppliedProjectionIndex == LastIndex;
 }
@@ -147,7 +147,7 @@ internal static partial class ModeAStore
                 (SELECT value FROM authority_local_state WHERE key = 'highest_observed_epoch'),
                 (SELECT value FROM authority_local_state WHERE key = 'quarantined'),
                 (SELECT value FROM authority_local_state WHERE key = 'quarantine_reason'),
-                coalesce((SELECT value FROM authority_local_state WHERE key = 'applied_projection_index'), '0'),
+                (SELECT value FROM authority_local_state WHERE key = 'applied_projection_index'),
                 (SELECT coalesce(max(log_index), 0) FROM authority_log),
                 (SELECT value FROM authority_local_state WHERE key = 'restore_quarantined'),
                 (SELECT nullif(value, '') FROM authority_local_state WHERE key = 'ordinary_quarantine_reason')
@@ -163,7 +163,7 @@ internal static partial class ModeAStore
             throw new InvalidDataException("Authority epoch regressed.");
         string? reason = AuthorityQuarantine.IsClear(row.GetString(3)) ? null :
             row.IsDBNull(4) || row.GetString(4).Length == 0 ? AuthorityQuarantine.RestoreReason : row.GetString(4);
-        long applied = long.Parse(row.GetString(5), CultureInfo.InvariantCulture);
+        long? applied = row.IsDBNull(5) ? null : long.Parse(row.GetString(5), CultureInfo.InvariantCulture);
         long last = row.GetInt64(6);
         var holder = new PeerId(row.GetString(1));
         bool restore = !row.IsDBNull(7) && !AuthorityQuarantine.IsClear(row.GetString(7));
