@@ -77,6 +77,7 @@ public sealed class CoreCliRunner(CoreCliServices services)
     {
         var config = new CommandConfig
         {
+            StrictOptionParsing = true,
             EnvironmentVariableResolver = Services.Context.GetEnvironmentVariable,
         };
 
@@ -102,14 +103,46 @@ public sealed class CoreCliRunner(CoreCliServices services)
     public async Task<int> RunAsync(IEnumerable<string> args, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(args);
-        var app = BuildApp(cancellationToken);
+        IReadOnlyList<string> argList = args as IReadOnlyList<string> ?? [.. args];
+        bool json = HasJsonFlag(argList);
+
+        var parseApp = BuildApp(cancellationToken);
+        var parseResult = parseApp.Parse(argList, new CommandRunConfig { Out = TextWriter.Null, Error = TextWriter.Null });
+        if (parseResult.HasErrors)
+        {
+            IReadOnlyList<string> sanitizedErrors = CliParseErrorRedactor.SanitizeParseErrors(
+                parseResult.Errors.Select(e => e.Message),
+                argList);
+            foreach (string message in sanitizedErrors)
+            {
+                WriteParseError(message, json);
+            }
+
+            return NoeCliExitCodes.UsageOrValidation;
+        }
+
         var runConfig = new CommandRunConfig
         {
             Out = Services.Context.Out,
             Error = Services.Context.Error,
         };
 
-        return await app.RunAsync(args, runConfig);
+        if (parseResult.HelpRequested)
+        {
+            var helpApp = BuildApp(cancellationToken);
+            return await helpApp.RunAsync(argList, runConfig);
+        }
+
+        try
+        {
+            var app = BuildApp(cancellationToken);
+            return await app.RunAsync(argList, runConfig);
+        }
+        catch (CommandException ex)
+        {
+            WriteParseError(CliParseErrorRedactor.SanitizeSingleMessage(ex.Message, argList), json);
+            return NoeCliExitCodes.UsageOrValidation;
+        }
     }
 
     public ParseResult Parse(IEnumerable<string> args)
@@ -123,5 +156,33 @@ public sealed class CoreCliRunner(CoreCliServices services)
         };
 
         return app.Parse(args, runConfig);
+    }
+
+    private void WriteParseError(string message, bool json)
+    {
+        if (json)
+        {
+            CoreCliOutput.WriteJson(
+                Services.Context.Error,
+                new CoreCliErrorOutput("usage.invalid", message, NoeCliExitCodes.UsageOrValidation),
+                CoreCliJsonContext.Default.CoreCliErrorOutput);
+        }
+        else
+        {
+            Services.Context.Error.WriteLine(message);
+        }
+    }
+
+    private static bool HasJsonFlag(IReadOnlyList<string> args)
+    {
+        for (int i = 0; i < args.Count; i++)
+        {
+            if (string.Equals(args[i], "--json", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

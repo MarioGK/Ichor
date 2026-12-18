@@ -11,10 +11,12 @@ using Noe.Contracts.Policy;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Sandboxes;
 using Noe.Events.Catalog;
+using Noe.Host.Cli.Core;
 using Noe.Host.Config;
 using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Registry.Mcp;
+using Noe.Sandboxes.Snapshots;
 
 namespace Noe.Host.Cli.Domain;
 
@@ -372,15 +374,7 @@ public sealed class DefaultSkillCliBackend(ISkillRegistry? registry = null) : IS
         if (!string.Equals(manifest.Digest.Value, request.Sha256, StringComparison.OrdinalIgnoreCase))
             return DomainCliResult<SkillView>.PolicyDenied("skill.digest_mismatch", $"SHA-256 mismatch for skill '{request.SkillId}'.");
 
-        return DomainCliResult<SkillView>.Ok(new SkillView(
-            manifest.SkillId.Value,
-            manifest.Name,
-            manifest.Origin.ToString(),
-            manifest.Digest.Value,
-            "Approved",
-            manifest.Permissions,
-            manifest.ProjectId?.Value,
-            manifest.Revision?.Value));
+        return DomainCliResult<SkillView>.NotConfigured("ISkillRegistry.Approve");
     }
 
     public ValueTask<DomainCliResult<SkillRevokeResult>> RevokeAsync(string skillId, CancellationToken ct)
@@ -404,7 +398,10 @@ public sealed class DefaultSandboxCliBackend(
     ISandboxProvider? provider = null,
     ISandboxBudgetService? budget = null,
     ISandboxEvacuationService? evacuation = null,
-    NoeConfig? config = null) : ISandboxCliBackend
+    NoeConfig? config = null,
+    ISandboxLifecycleArbiter? lifecycleArbiter = null,
+    IAuthorityLog? authorityLog = null,
+    INoeAuthorityCliService? authorityCliService = null) : ISandboxCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<SandboxView>>> ListAsync(string? pool, CancellationToken ct)
     {
@@ -461,7 +458,8 @@ public sealed class DefaultSandboxCliBackend(
         if (!validation.IsSuccess)
             return NoeErrorMapper.FromError<SandboxCreateCliResult>(validation.Error);
 
-        var outcome = await provider.CreateAsync(createRequest, $"sbx-create:cli:{sandboxId.Value}", ct).ConfigureAwait(false);
+        var idempotencyKey = SandboxDefaults.FormatCreateIdempotencyKey(new IntentKey($"cli-{sandboxId.Value}"));
+        var outcome = await provider.CreateAsync(createRequest, idempotencyKey, ct).ConfigureAwait(false);
         var diskMonthly = Math.Round(outcome.Sandbox.DiskGb * SandboxDefaults.DiskUsdPerGbMonth, 2, MidpointRounding.AwayFromZero);
         return DomainCliResult<SandboxCreateCliResult>.Ok(new SandboxCreateCliResult(
             outcome.Sandbox.SandboxId.Value,
@@ -480,11 +478,21 @@ public sealed class DefaultSandboxCliBackend(
 
     public async ValueTask<DomainCliResult<SandboxActionResult>> WakeAsync(string id, CancellationToken ct)
     {
-        if (provider is null)
-            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(ISandboxProvider));
+        if (lifecycleArbiter is null)
+            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(ISandboxLifecycleArbiter));
 
-        var extId = new SandboxExternalId(id);
-        var outcome = await provider.StartAsync(extId, ct).ConfigureAwait(false);
+        if (!SandboxId.TryParse(id, out var sandboxId))
+            return DomainCliResult<SandboxActionResult>.Invalid("sandbox.invalid_id", $"Invalid sandbox id '{id}'.");
+
+        var term = await ResolveAuthorityTermAsync(ct).ConfigureAwait(false);
+        if (term is null)
+            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(IAuthorityLog));
+
+        var result = await lifecycleArbiter.WakeAsync(sandboxId, term.Value, "cli.sandbox.wake", ct).ConfigureAwait(false);
+        if (!result.IsSuccess)
+            return NoeErrorMapper.FromError<SandboxActionResult>(result.Error);
+
+        var outcome = result.Value;
         return DomainCliResult<SandboxActionResult>.Ok(new SandboxActionResult(
             id,
             "wake",
@@ -494,15 +502,33 @@ public sealed class DefaultSandboxCliBackend(
 
     public async ValueTask<DomainCliResult<SandboxActionResult>> SleepAsync(string id, CancellationToken ct)
     {
-        if (provider is null)
-            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(ISandboxProvider));
+        if (lifecycleArbiter is null)
+            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(ISandboxLifecycleArbiter));
 
-        await provider.SleepAsync(new SandboxExternalId(id), ct).ConfigureAwait(false);
+        if (!SandboxId.TryParse(id, out var sandboxId))
+            return DomainCliResult<SandboxActionResult>.Invalid("sandbox.invalid_id", $"Invalid sandbox id '{id}'.");
+
+        var term = await ResolveAuthorityTermAsync(ct).ConfigureAwait(false);
+        if (term is null)
+            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(IAuthorityLog));
+
+        var result = await lifecycleArbiter.TryAtomicSleepAsync(sandboxId, term.Value, ct).ConfigureAwait(false);
+        if (!result.IsSuccess)
+            return NoeErrorMapper.FromError<SandboxActionResult>(result.Error);
+
+        var outcome = result.Value;
+        if (!outcome.Slept)
+        {
+            return DomainCliResult<SandboxActionResult>.PolicyDenied(
+                "sandbox.sleep_blocked",
+                outcome.Reason ?? $"Sandbox '{id}' could not sleep while in state '{outcome.ResultingState}'.");
+        }
+
         return DomainCliResult<SandboxActionResult>.Ok(new SandboxActionResult(
             id,
             "sleep",
-            SandboxState.Sleeping.ToString(),
-            $"Sandbox '{id}' put to sleep (disk remains billed at $0.08/GB-mo)."));
+            outcome.ResultingState.ToString(),
+            outcome.Reason ?? $"Sandbox '{id}' put to sleep (disk remains billed at $0.08/GB-mo)."));
     }
 
     public async ValueTask<DomainCliResult<SandboxActionResult>> DeleteAsync(string id, bool forceAfterEvacuation, CancellationToken ct)
@@ -520,7 +546,11 @@ public sealed class DefaultSandboxCliBackend(
         if (!SandboxId.TryParse(id, out var sandboxId))
             return DomainCliResult<SandboxActionResult>.Invalid("sandbox.invalid_id", $"Invalid sandbox id '{id}'.");
 
-        var receiptResult = await evacuation.EvacuateAndDeleteAsync(sandboxId, new AuthorityTerm(1), ct).ConfigureAwait(false);
+        var term = await ResolveAuthorityTermAsync(ct).ConfigureAwait(false);
+        if (term is null)
+            return DomainCliResult<SandboxActionResult>.NotConfigured(nameof(IAuthorityLog));
+
+        var receiptResult = await evacuation.EvacuateAndDeleteAsync(sandboxId, term.Value, ct).ConfigureAwait(false);
         if (!receiptResult.IsSuccess)
             return NoeErrorMapper.FromError<SandboxActionResult>(receiptResult.Error);
 
@@ -531,6 +561,21 @@ public sealed class DefaultSandboxCliBackend(
             $"Sandbox '{id}' deleted after verified evacuation receipt '{receiptResult.Value.ReceiptId.Value}'.",
             RequiresEvacuationReceipt: true,
             EvacuationReceiptId: receiptResult.Value.ReceiptId.Value));
+    }
+
+    private async ValueTask<AuthorityTerm?> ResolveAuthorityTermAsync(CancellationToken ct)
+    {
+        if (authorityLog is not null && authorityLog.CurrentTerm.Value > 0)
+            return authorityLog.CurrentTerm;
+
+        if (authorityCliService is not null)
+        {
+            var status = await authorityCliService.GetStatusAsync(ct).ConfigureAwait(false);
+            if (status.Term.Value > 0)
+                return status.Term;
+        }
+
+        return null;
     }
 
     public async ValueTask<DomainCliResult<SandboxBudgetView>> GetBudgetAsync(CancellationToken ct)
@@ -555,7 +600,9 @@ public sealed class DefaultSandboxCliBackend(
     }
 }
 
-public sealed class DefaultImageCliBackend(ISandboxSnapshotPipeline? snapshots = null) : IImageCliBackend
+public sealed class DefaultImageCliBackend(
+    ISandboxSnapshotPipeline? snapshots = null,
+    string? lockFilePath = null) : IImageCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<ImageSnapshotView>>> ListAsync(CancellationToken ct)
     {
@@ -608,7 +655,11 @@ public sealed class DefaultImageCliBackend(ISandboxSnapshotPipeline? snapshots =
 
     public ValueTask<DomainCliResult<ImageLockVerifyResult>> VerifyLockAsync(CancellationToken ct)
     {
-        const string lockPath = "docker/manifest/toolchain.lock.json";
+        ct.ThrowIfCancellationRequested();
+        string lockPath = string.IsNullOrWhiteSpace(lockFilePath)
+            ? "docker/manifest/toolchain.lock.json"
+            : lockFilePath;
+
         if (!File.Exists(lockPath))
         {
             return ValueTask.FromResult(DomainCliResult<ImageLockVerifyResult>.Fail(
@@ -616,11 +667,168 @@ public sealed class DefaultImageCliBackend(ISandboxSnapshotPipeline? snapshots =
                 $"Toolchain lock file '{lockPath}' was not found."));
         }
 
+        byte[] rawBytes;
+        try
+        {
+            rawBytes = File.ReadAllBytes(lockPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ValueTask.FromResult(DomainCliResult<ImageLockVerifyResult>.Fail(
+                "image.lock_unreadable",
+                $"Cannot read toolchain lock file '{lockPath}': {ex.Message}"));
+        }
+
+        NoeResult<ToolchainLockManifest> parsed = ToolchainLockInspector.ParseBytes(rawBytes);
+        if (!parsed.IsSuccess)
+        {
+            return ValueTask.FromResult(DomainCliResult<ImageLockVerifyResult>.Ok(new ImageLockVerifyResult(
+                Valid: false,
+                LockPath: lockPath,
+                Message: parsed.Error.Message,
+                Issues: [parsed.Error.Message])));
+        }
+
+        var issues = new List<string>();
+        ToolchainLockManifest manifest = parsed.Value;
+
+        ValidateToolchainLockSchemaAndDigests(rawBytes, issues);
+
+        foreach (UnpinnedToolchainEntry entry in manifest.UnpinnedEntries)
+        {
+            issues.Add($"Unpinned artifact '{entry.ArtifactPath}' has placeholder/empty digest '{entry.PlaceholderValue}'.");
+        }
+
+        if (issues.Count > 0)
+        {
+            return ValueTask.FromResult(DomainCliResult<ImageLockVerifyResult>.Ok(new ImageLockVerifyResult(
+                Valid: false,
+                LockPath: lockPath,
+                Message: $"Toolchain lock file '{lockPath}' failed verification with {issues.Count} issue(s).",
+                Issues: issues)));
+        }
+
         return ValueTask.FromResult(DomainCliResult<ImageLockVerifyResult>.Ok(new ImageLockVerifyResult(
             Valid: true,
             LockPath: lockPath,
-            Message: $"Toolchain lock file '{lockPath}' is present and readable.",
+            Message: $"Toolchain lock file '{lockPath}' is valid ({manifest.ToolVersions.Count} pinned tool(s), sha256={manifest.ContentDigest.Value}).",
             Issues: [])));
+    }
+
+    private static void ValidateToolchainLockSchemaAndDigests(byte[] rawBytes, List<string> issues)
+    {
+        using JsonDocument document = JsonDocument.Parse(rawBytes);
+        JsonElement root = document.RootElement;
+
+        if (!root.TryGetProperty("manifestVersion", out JsonElement versionEl)
+            || versionEl.ValueKind != JsonValueKind.Number
+            || !versionEl.TryGetInt32(out int manifestVersion)
+            || manifestVersion < 1)
+        {
+            issues.Add("Missing or invalid 'manifestVersion' (expected positive integer).");
+        }
+
+        if (!root.TryGetProperty("toolchains", out JsonElement toolchainsEl)
+            || toolchainsEl.ValueKind != JsonValueKind.Object
+            || !toolchainsEl.EnumerateObject().MoveNext())
+        {
+            issues.Add("Missing or empty 'toolchains' object.");
+        }
+
+        ValidateSectionDigests(root, "toolchains", issues);
+        ValidateSectionDigests(root, "vendorClis", issues);
+        ValidateSectionDigests(root, "vmExtras", issues);
+
+        if (root.TryGetProperty("referenceBaseImages", out JsonElement baseImagesEl)
+            && baseImagesEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in baseImagesEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object)
+                {
+                    issues.Add($"referenceBaseImages.{entry.Name} must be a JSON object.");
+                    continue;
+                }
+
+                if (entry.Value.TryGetProperty("digest", out JsonElement digestEl)
+                    && digestEl.ValueKind == JsonValueKind.String)
+                {
+                    string digest = digestEl.GetString()?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrEmpty(digest)
+                        && !string.Equals(digest, ToolchainLockInspector.PlaceholderToken, StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool validOciDigest = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                            && Sha256Digest.TryParse(digest["sha256:".Length..], out _);
+                        if (!validOciDigest)
+                        {
+                            issues.Add($"Malformed OCI digest on 'referenceBaseImages.{entry.Name}': expected 'sha256:<64 hex chars>'.");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void ValidateSectionDigests(JsonElement root, string sectionName, List<string> issues)
+    {
+        if (!root.TryGetProperty(sectionName, out JsonElement sectionEl))
+        {
+            return;
+        }
+
+        if (sectionEl.ValueKind != JsonValueKind.Object)
+        {
+            issues.Add($"Section '{sectionName}' must be a JSON object.");
+            return;
+        }
+
+        foreach (JsonProperty entry in sectionEl.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                issues.Add($"Entry '{sectionName}.{entry.Name}' must be a JSON object.");
+                continue;
+            }
+
+            ValidateArtifactDigests($"{sectionName}.{entry.Name}", entry.Value, issues);
+        }
+    }
+
+    private static void ValidateArtifactDigests(string artifactPath, JsonElement obj, List<string> issues)
+    {
+        if (obj.TryGetProperty("sha256", out JsonElement shaEl))
+        {
+            if (shaEl.ValueKind != JsonValueKind.String)
+            {
+                issues.Add($"Artifact '{artifactPath}' has non-string 'sha256'.");
+            }
+            else
+            {
+                string rawSha = shaEl.GetString()?.Trim() ?? string.Empty;
+                if (!string.IsNullOrEmpty(rawSha)
+                    && !string.Equals(rawSha, ToolchainLockInspector.PlaceholderToken, StringComparison.OrdinalIgnoreCase)
+                    && !Sha256Digest.TryParse(rawSha, out _))
+                {
+                    issues.Add($"Artifact '{artifactPath}' has malformed 'sha256' digest (expected 64 hex characters).");
+                }
+            }
+        }
+
+        if (obj.TryGetProperty("auxiliaryArtifacts", out JsonElement auxEl) && auxEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty aux in auxEl.EnumerateObject())
+            {
+                if (aux.Value.ValueKind == JsonValueKind.Object)
+                {
+                    ValidateArtifactDigests($"{artifactPath}.{aux.Name}", aux.Value, issues);
+                }
+            }
+        }
+
+        if (obj.TryGetProperty("v1CompatibilityPin", out JsonElement compatEl) && compatEl.ValueKind == JsonValueKind.Object)
+        {
+            ValidateArtifactDigests($"{artifactPath}.v1CompatibilityPin", compatEl, issues);
+        }
     }
 }
 

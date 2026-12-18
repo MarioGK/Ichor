@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Noe.Abstractions.Policy;
 using Noe.Contracts.Policy;
 using Noe.Primitives;
 using Noe.Web.Middleware;
@@ -44,15 +45,21 @@ public interface IPtyAccessAuthorizer
 /// </summary>
 public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
 {
-    private readonly PtyTicketOptions _options;
+    private static readonly Principal MembershipLookupActor = new(PrincipalKind.System);
 
-    public DefaultPtyAccessAuthorizer(PtyTicketOptions options)
+    private readonly PtyTicketOptions _options;
+    private readonly IIdentitySessionService? _identitySessions;
+
+    public DefaultPtyAccessAuthorizer(
+        PtyTicketOptions options,
+        IIdentitySessionService? identitySessions = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
+        _identitySessions = identitySessions;
     }
 
-    public ValueTask<PtyAccessDecision> AuthorizeAsync(PtyAccessRequest request, CancellationToken ct = default)
+    public async ValueTask<PtyAccessDecision> AuthorizeAsync(PtyAccessRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.HttpContext);
@@ -64,13 +71,24 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
         Principal? hostPrincipal = httpContext.GetNoePrincipal();
         if (hostPrincipal is { Kind: PrincipalKind.User, UserId: { } hostUserId })
         {
-            WorkspaceId workspaceId = ResolveWorkspaceId(httpContext.User, _options.WorkspaceClaimType)
-                ?? new WorkspaceId("local");
-            WorkspaceRole role = hostPrincipal.WorkspaceRole
-                ?? ResolveRole(httpContext.User, _options.RoleClaimType)
-                ?? WorkspaceRole.Viewer;
-            bool readOnly = role == WorkspaceRole.Viewer || request.RequestedReadOnly;
-            return ValueTask.FromResult(PtyAccessDecision.Allow(hostUserId, workspaceId, readOnly));
+            WorkspaceId? workspaceId = ResolveWorkspaceId(httpContext.User, _options.WorkspaceClaimType);
+            if (workspaceId is null)
+            {
+                return PtyAccessDecision.Deny(
+                    StatusCodes.Status401Unauthorized,
+                    "Authenticated principal has an invalid workspace identifier.");
+            }
+
+            WorkspaceRole? resolvedRole = hostPrincipal.WorkspaceRole
+                ?? ResolveRole(httpContext.User, _options.RoleClaimType);
+            if (resolvedRole is null && _identitySessions is not null)
+            {
+                resolvedRole = await ResolveMembershipRoleAsync(hostUserId, workspaceId.Value, ct).ConfigureAwait(false);
+            }
+
+            WorkspaceRole role = resolvedRole ?? WorkspaceRole.Viewer;
+            bool readOnly = _options.ForceReadOnly || role == WorkspaceRole.Viewer || request.RequestedReadOnly;
+            return PtyAccessDecision.Allow(hostUserId, workspaceId.Value, readOnly);
         }
 
         // 2. Fall back to authenticated ASP.NET Core ClaimsPrincipal.
@@ -84,27 +102,33 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
 
             if (!UserId.TryParse(rawUserId, out UserId userId))
             {
-                return ValueTask.FromResult(PtyAccessDecision.Deny(
+                return PtyAccessDecision.Deny(
                     StatusCodes.Status401Unauthorized,
-                    "Authenticated principal is missing a valid user identifier."));
+                    "Authenticated principal is missing a valid user identifier.");
             }
 
             WorkspaceId? workspaceId = ResolveWorkspaceId(user, _options.WorkspaceClaimType);
             if (workspaceId is null)
             {
-                return ValueTask.FromResult(PtyAccessDecision.Deny(
+                return PtyAccessDecision.Deny(
                     StatusCodes.Status401Unauthorized,
-                    "Authenticated principal has an invalid workspace identifier."));
+                    "Authenticated principal has an invalid workspace identifier.");
             }
 
-            // Missing role defaults to Viewer (least privilege: read-only).
-            WorkspaceRole role = ResolveRole(user, _options.RoleClaimType) ?? WorkspaceRole.Viewer;
-            bool readOnly = role == WorkspaceRole.Viewer || request.RequestedReadOnly;
-            return ValueTask.FromResult(PtyAccessDecision.Allow(userId, workspaceId.Value, readOnly));
+            // Missing role resolves from workspace membership if available, otherwise defaults to Viewer (least privilege: read-only).
+            WorkspaceRole? resolvedRole = ResolveRole(user, _options.RoleClaimType);
+            if (resolvedRole is null && _identitySessions is not null)
+            {
+                resolvedRole = await ResolveMembershipRoleAsync(userId, workspaceId.Value, ct).ConfigureAwait(false);
+            }
+
+            WorkspaceRole role = resolvedRole ?? WorkspaceRole.Viewer;
+            bool readOnly = _options.ForceReadOnly || role == WorkspaceRole.Viewer || request.RequestedReadOnly;
+            return PtyAccessDecision.Allow(userId, workspaceId.Value, readOnly);
         }
 
         // 3. Explicit loopback demo mode (opt-in only, strictly loopback, always read-only).
-        if (_options.AllowAnonymousLoopbackDemo && IsLoopbackDemoEligible(httpContext))
+        if ((_options.AllowAnonymousLoopbackDemo || httpContext.IsNoeAnonymousDemo()) && IsLoopbackDemoEligible(httpContext))
         {
             UserId demoUser = UserId.TryParse(_options.DemoUserId, out UserId parsedUser)
                 ? parsedUser
@@ -113,12 +137,42 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
                 ? parsedWorkspace
                 : new WorkspaceId("demo");
 
-            return ValueTask.FromResult(PtyAccessDecision.Allow(demoUser, demoWorkspace, readOnly: true));
+            return PtyAccessDecision.Allow(demoUser, demoWorkspace, readOnly: true);
         }
 
-        return ValueTask.FromResult(PtyAccessDecision.Deny(
+        return PtyAccessDecision.Deny(
             StatusCodes.Status401Unauthorized,
-            "Authentication is required to issue a PTY attach ticket."));
+            "Authentication is required to issue a PTY attach ticket.");
+    }
+
+    private async ValueTask<WorkspaceRole?> ResolveMembershipRoleAsync(
+        UserId userId,
+        WorkspaceId workspaceId,
+        CancellationToken ct)
+    {
+        if (_identitySessions is null)
+        {
+            return null;
+        }
+
+        NoeResult<IReadOnlyList<WorkspaceMember>> membersResult = await _identitySessions
+            .ListMembersAsync(MembershipLookupActor, workspaceId, ct)
+            .ConfigureAwait(false);
+
+        if (!membersResult.IsSuccess || membersResult.Value is null)
+        {
+            return null;
+        }
+
+        foreach (WorkspaceMember member in membersResult.Value)
+        {
+            if (member.UserId == userId && member.RemovedAt is null && Enum.IsDefined(member.Role))
+            {
+                return member.Role;
+            }
+        }
+
+        return null;
     }
 
     private static WorkspaceId? ResolveWorkspaceId(ClaimsPrincipal user, string workspaceClaimType)
@@ -155,7 +209,13 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
     private static bool IsLoopbackDemoEligible(HttpContext context)
     {
         IPAddress? remote = context.Connection.RemoteIpAddress;
-        if (remote is null || !IPAddress.IsLoopback(remote))
+        if (remote is null)
+        {
+            return false;
+        }
+
+        IPAddress normalizedRemote = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
+        if (!IPAddress.IsLoopback(normalizedRemote))
         {
             return false;
         }

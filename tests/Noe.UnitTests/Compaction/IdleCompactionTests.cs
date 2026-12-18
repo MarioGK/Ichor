@@ -404,6 +404,33 @@ public sealed class IdleCompactionTests
         finally { directory.Delete(true); }
     }
 
+    [Theory]
+    [InlineData("{not-json")]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{\"threadId\":123}")]
+    public async Task Corrupt_lease_payload_json_returns_SkippedSessionChanged_without_throwing(string corruptJson)
+    {
+        var service = Create();
+        var corruptLease = new QueueLease(
+            Id: 1,
+            Seq: 1,
+            Queue: new QueueName("housekeeping"),
+            Lane: QueueLane.Housekeeping,
+            PayloadJson: corruptJson,
+            PayloadDigest: Sha256Digest.Compute(corruptJson),
+            Attempt: 1,
+            MaxAttempts: 1,
+            LeaseToken: 1,
+            LeaseOwner: "worker-1",
+            LeaseExpiresAt: _clock.GetUtcNow().AddMinutes(1),
+            IdempotencyKey: "idle-compact:thread:42",
+            AuthorityTerm: _snapshot.AuthorityTerm);
+
+        Assert.Equal(SkippedSessionChanged, await service.HandleIdleCheckAsync(corruptLease));
+        Assert.Empty(_executor.ReceivedCalls());
+    }
+
     private static DirectoryInfo Scratch() =>
         Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"noe-idle-{Guid.NewGuid():N}"));
 }

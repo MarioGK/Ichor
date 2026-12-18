@@ -15,6 +15,12 @@ public interface INoeDaemonController
 {
     Task<DaemonStopResult> StopAsync(string pidFilePath, TimeSpan timeout, CancellationToken ct);
 
+    Task<DaemonStopResult> StopAsync(NoePaths paths, TimeSpan timeout, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        return StopAsync(PidFileDaemonController.GetPidFilePath(paths), timeout, ct);
+    }
+
     Task<DaemonStatusSnapshot> GetStatusAsync(NoePaths paths, CancellationToken ct);
 }
 
@@ -22,6 +28,12 @@ public interface INoeDaemonController
 public interface INoeProcessControl
 {
     bool IsProcessRunning(int pid);
+
+    /// <summary>
+    /// Verifies that the process identified by <paramref name="metadata"/> is running, owned/signalable,
+    /// and matches any recorded start time and process/executable name (prevents signaling recycled PIDs).
+    /// </summary>
+    bool IsMatchingProcess(PidFileMetadata metadata) => IsProcessRunning(metadata.Pid);
 
     bool TrySendGracefulStop(int pid, out string? error);
 

@@ -61,7 +61,18 @@ public sealed partial class IdleCompactionService
     /// <summary>Handle one idle-compact lease. The housekeeping dispatcher owns acknowledgement.</summary>
     public ValueTask<IdleCompactionOutcome> HandleIdleCheckAsync(QueueLease lease, CancellationToken ct = default)
     {
-        var check = JsonSerializer.Deserialize(lease.PayloadJson, IdleCheckJsonContext.Default.IdleCheck);
+        IdleCheck? check;
+        try
+        {
+            check = string.IsNullOrWhiteSpace(lease.PayloadJson)
+                ? null
+                : JsonSerializer.Deserialize(lease.PayloadJson, IdleCheckJsonContext.Default.IdleCheck);
+        }
+        catch (JsonException)
+        {
+            return ValueTask.FromResult(IdleCompactionOutcome.SkippedSessionChanged);
+        }
+
         if (check == null || lease.Queue != Housekeeping || lease.Lane != QueueLane.Housekeeping ||
             lease.IdempotencyKey != check.Key() || lease.AuthorityTerm.Value != check.AuthorityTerm ||
             !ThreadId.TryParse(check.ThreadId, out var threadId))

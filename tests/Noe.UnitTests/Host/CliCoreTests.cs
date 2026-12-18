@@ -237,7 +237,7 @@ public sealed class CliCoreTests : IDisposable
     [Theory]
     [InlineData(null, "127.0.0.1")]
     [InlineData("127.0.0.1", "127.0.0.1")]
-    [InlineData("::1", "::1")]
+    [InlineData("::1", "[::1]")]
     [InlineData("[::1]", "[::1]")]
     [InlineData("localhost", "localhost")]
     public async Task Up_DemoAllowsLoopbackBindsAndSynthesizesOptionsWithoutConfig(string? bind, string expectedBind)
@@ -480,6 +480,117 @@ public sealed class CliCoreTests : IDisposable
         Assert.Equal(DaemonStopStatus.Stopped, stopResult.Status);
         Assert.Equal([54321], processControl.SignaledPids);
         Assert.False(File.Exists(pidFile));
+    }
+
+    [Fact]
+    public async Task PidFileDaemonController_VerifiesProcessIdentity_RejectsUnconfiguredArbitraryPath_AndRejectsAllSymlinks()
+    {
+        var dataDir = Path.Combine(_tempRoot, "pid-hardened");
+        Directory.CreateDirectory(dataDir);
+        var pidFile = Path.Combine(dataDir, PidFileDaemonController.PidFileName);
+        var startedAt = _time.GetUtcNow().AddMinutes(-5);
+        await File.WriteAllTextAsync(pidFile, $"pid=54321\nstarted_at={startedAt:O}\nprocess_name=noe\n");
+
+        // 1. Without allowedDataDir, arbitrary StopAsync(string) MUST fail closed; StopAsync(NoePaths) succeeds.
+        var processControl = new FakeProcessControl
+        {
+            RunningPids = { 54321 },
+            MatchingPredicate = meta => meta.Pid == 54321 && meta.ProcessName == "noe",
+        };
+        var unconfiguredController = new PidFileDaemonController(processControl, _time);
+
+        var arbitraryResult = await unconfiguredController.StopAsync(pidFile, TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.False(arbitraryResult.Success);
+        Assert.Equal(DaemonStopStatus.PathOutsideDataDir, arbitraryResult.Status);
+        Assert.Empty(processControl.SignaledPids);
+
+        var pathsResult = await unconfiguredController.StopAsync(new NoePaths(dataDir), TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.True(pathsResult.Success);
+        Assert.Equal(DaemonStopStatus.Stopped, pathsResult.Status);
+        Assert.Equal([54321], processControl.SignaledPids);
+
+        // 2. Recycled PID (running, but metadata mismatch) -> StalePidFile and NEVER signaled!
+        await File.WriteAllTextAsync(pidFile, $"pid=60000\nstarted_at={startedAt:O}\nprocess_name=noe\n");
+        var recycledControl = new FakeProcessControl
+        {
+            RunningPids = { 60000 },
+            MatchingPredicate = _ => false,
+        };
+        var controller = new PidFileDaemonController(recycledControl, _time, allowedDataDir: dataDir);
+        var staleStatus = await controller.GetStatusAsync(new NoePaths(dataDir), CancellationToken.None);
+        Assert.False(staleStatus.IsRunning);
+        Assert.Equal(DaemonState.StalePidFile, staleStatus.State);
+
+        var staleStop = await controller.StopAsync(new NoePaths(dataDir), TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.True(staleStop.Success);
+        Assert.Equal(DaemonStopStatus.NotRunning, staleStop.Status);
+        Assert.Empty(recycledControl.SignaledPids);
+        Assert.False(File.Exists(pidFile));
+
+        // 3. SystemProcessControl verifies process name and start time on live processes and refuses PID 1.
+        var sysControl = new SystemProcessControl();
+        Assert.False(sysControl.IsProcessRunning(1));
+        Assert.False(sysControl.IsMatchingProcess(new PidFileMetadata(Environment.ProcessId, ProcessName: "definitely-not-this-binary")));
+        Assert.False(sysControl.IsMatchingProcess(new PidFileMetadata(Environment.ProcessId, StartedAtUtc: DateTimeOffset.UtcNow.AddHours(-2))));
+
+        // 4. Symlinks pointing INSIDE dataDir, dangling symlinks, and symlinked parent dirs are all rejected.
+        if (!OperatingSystem.IsWindows())
+        {
+            var innerTarget = Path.Combine(dataDir, "other.pid");
+            await File.WriteAllTextAsync(innerTarget, "54321");
+            File.CreateSymbolicLink(pidFile, innerTarget);
+            var insideSymlink = await controller.StopAsync(pidFile, TimeSpan.FromSeconds(5), CancellationToken.None);
+            Assert.False(insideSymlink.Success);
+            Assert.Equal(DaemonStopStatus.PathOutsideDataDir, insideSymlink.Status);
+            File.Delete(pidFile);
+
+            File.CreateSymbolicLink(pidFile, Path.Combine(dataDir, "does-not-exist.pid"));
+            var danglingSymlink = await controller.StopAsync(pidFile, TimeSpan.FromSeconds(5), CancellationToken.None);
+            Assert.False(danglingSymlink.Success);
+            Assert.Equal(DaemonStopStatus.PathOutsideDataDir, danglingSymlink.Status);
+            File.Delete(pidFile);
+
+            var outsideDir = Path.Combine(_tempRoot, "escaped-parent");
+            Directory.CreateDirectory(outsideDir);
+            var escapedSubDir = Path.Combine(dataDir, "link-sub");
+            Directory.CreateSymbolicLink(escapedSubDir, outsideDir);
+            var escapedPid = Path.Combine(escapedSubDir, PidFileDaemonController.PidFileName);
+            await File.WriteAllTextAsync(Path.Combine(outsideDir, PidFileDaemonController.PidFileName), "54321");
+            var parentEscape = await controller.StopAsync(escapedPid, TimeSpan.FromSeconds(5), CancellationToken.None);
+            Assert.False(parentEscape.Success);
+            Assert.Equal(DaemonStopStatus.PathOutsideDataDir, parentEscape.Status);
+        }
+    }
+
+    [Fact]
+    public async Task CoreCliRunner_StrictParsingReturnsExitCode2_FormatsJsonErrors_AndRedactsSecrets()
+    {
+        const string secretToken = "noe_join_secret_DO_NOT_ECHO_777";
+        const string secretPassword = "super-secret-password-888";
+
+        // Unknown flag -> exit code 2 with JSON error output when --json is passed.
+        var hUnknown = CreateHarness();
+        var rcUnknown = await hUnknown.RunAsync("up", "--unknown-flag", "--json");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcUnknown);
+        using (var doc = JsonDocument.Parse(hUnknown.Stderr))
+        {
+            Assert.Equal("usage.invalid", doc.RootElement.GetProperty("code").GetString());
+            Assert.Equal(NoeCliExitCodes.UsageOrValidation, doc.RootElement.GetProperty("exitCode").GetInt32());
+        }
+
+        // Join with secret token + invalid flag must NEVER echo secretToken to stderr or stdout.
+        var hJoin = CreateHarness();
+        var rcJoin = await hJoin.RunAsync("join", "--token", secretToken, "--unknown-opt", secretToken, "--json");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcJoin);
+        Assert.DoesNotContain(secretToken, hJoin.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, hJoin.Stderr, StringComparison.Ordinal);
+
+        // Passing --password=<secret> on any core command must NEVER echo the password.
+        var hPass = CreateHarness();
+        var rcPass = await hPass.RunAsync("up", $"--password={secretPassword}");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcPass);
+        Assert.DoesNotContain(secretPassword, hPass.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretPassword, hPass.Stderr, StringComparison.Ordinal);
     }
 
     // -------------------------------------------------------------------------
@@ -779,8 +890,12 @@ public sealed class CliCoreTests : IDisposable
     {
         public HashSet<int> RunningPids { get; } = [];
         public List<int> SignaledPids { get; } = [];
+        public Func<PidFileMetadata, bool>? MatchingPredicate { get; set; }
 
         public bool IsProcessRunning(int pid) => RunningPids.Contains(pid);
+
+        public bool IsMatchingProcess(PidFileMetadata metadata) =>
+            RunningPids.Contains(metadata.Pid) && (MatchingPredicate is null || MatchingPredicate(metadata));
 
         public bool TrySendGracefulStop(int pid, out string? error)
         {

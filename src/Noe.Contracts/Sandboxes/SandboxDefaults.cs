@@ -64,14 +64,29 @@ public static class SandboxDefaults
         if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/'))
             return false;
 
-        string normalized = path.TrimEnd('/');
-        return !string.Equals(normalized, "/health", StringComparison.OrdinalIgnoreCase);
+        int queryOrFragment = path.IndexOfAny(['?', '#']);
+        string pathOnly = queryOrFragment >= 0 ? path[..queryOrFragment] : path;
+        if (pathOnly.Length == 0 || !pathOnly.StartsWith('/'))
+            return false;
+
+        string normalized = pathOnly.TrimEnd('/');
+        if (string.Equals(normalized, "/health", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (Uri.TryCreate($"https://localhost{path}", UriKind.Absolute, out Uri? parsed))
+        {
+            string uriPath = parsed.AbsolutePath.TrimEnd('/');
+            if (string.Equals(uriPath, "/health", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        return true;
     }
 
     public static string FormatCreateIdempotencyKey(IntentKey intentKey)
     {
-        ArgumentException.ThrowIfNullOrEmpty(intentKey.Value);
-        return $"sbx-create:{intentKey.Value}";
+        ArgumentException.ThrowIfNullOrWhiteSpace(intentKey.Value);
+        return $"sbx-create-{intentKey.Value}";
     }
 }
 

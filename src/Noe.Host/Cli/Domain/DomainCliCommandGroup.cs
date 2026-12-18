@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Noe.Host.Cli.Core;
 using XenoAtom.CommandLine;
 using Command = XenoAtom.CommandLine.Command;
 
@@ -36,8 +37,14 @@ public static partial class DomainCliCommandGroup
     {
         var command = new Command(name, help)
         {
-            new HelpOption("h|help", "Show help for this command."),
+            new CommandUsage(),
+            new HelpOption(),
         };
+        command.Add((runCtx, _) =>
+        {
+            runCtx.Error.WriteLine($"Specify a '{name}' subcommand. Run 'noe {name} --help' for available subcommands.");
+            return ValueTask.FromResult(DomainCliExitCodes.InvalidArguments);
+        });
         return command;
     }
 
@@ -45,7 +52,7 @@ public static partial class DomainCliCommandGroup
     {
         var command = new Command(name, help)
         {
-            new HelpOption("h|help", "Show help for this command."),
+            new HelpOption(),
         };
         return command;
     }
@@ -187,9 +194,12 @@ public sealed class DomainCliRunner
         var parseResult = parseApp.Parse(args, new CommandRunConfig { Out = TextWriter.Null, Error = TextWriter.Null });
         if (parseResult.HasErrors)
         {
-            foreach (var error in parseResult.Errors)
+            IReadOnlyList<string> sanitizedErrors = CliParseErrorRedactor.SanitizeParseErrors(
+                parseResult.Errors.Select(e => e.Message),
+                args);
+            foreach (var message in sanitizedErrors)
             {
-                DomainCliCommandGroup.WriteError(effectiveContext, "usage.invalid", error.Message, DomainCliExitCodes.InvalidArguments, json);
+                DomainCliCommandGroup.WriteError(effectiveContext, "usage.invalid", message, DomainCliExitCodes.InvalidArguments, json);
             }
 
             return DomainCliExitCodes.InvalidArguments;
@@ -225,7 +235,8 @@ public sealed class DomainCliRunner
         }
         catch (CommandException ex)
         {
-            return DomainCliCommandGroup.WriteError(effectiveContext, "usage.invalid", ex.Message, DomainCliExitCodes.InvalidArguments, json);
+            var sanitized = CliParseErrorRedactor.SanitizeSingleMessage(ex.Message, args);
+            return DomainCliCommandGroup.WriteError(effectiveContext, "usage.invalid", sanitized, DomainCliExitCodes.InvalidArguments, json);
         }
     }
 }

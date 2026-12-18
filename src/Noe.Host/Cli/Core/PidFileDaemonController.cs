@@ -71,27 +71,58 @@ public sealed class PidFileDaemonController : INoeDaemonController
             return false;
         }
 
-        // Resolve symlink target if the file exists so a symlink inside dataDir cannot point outside it.
-        if (File.Exists(normalizedPidFile))
+        // Reject any PID file that is itself a symlink or reparse point (including dangling symlinks).
+        try
         {
-            try
+            var pidInfo = new FileInfo(normalizedPidFile);
+            if (pidInfo.LinkTarget is not null
+                || (pidInfo.Exists && (pidInfo.Attributes & FileAttributes.ReparsePoint) != 0))
             {
-                var info = new FileInfo(normalizedPidFile);
-                if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
-                {
-                    var resolvedTarget = Path.GetFullPath(target.FullName);
-                    if (!IsChildPath(resolvedTarget, normalizedDataDir))
-                    {
-                        error = $"PID file symlink '{pidFilePath}' escapes data directory '{normalizedDataDir}'.";
-                        return false;
-                    }
-                }
-            }
-            catch (IOException ex)
-            {
-                error = $"Cannot inspect PID file '{pidFilePath}': {ex.Message}";
+                error = $"PID file '{pidFilePath}' must not be a symbolic link or reparse point.";
                 return false;
             }
+        }
+        catch (IOException ex)
+        {
+            error = $"Cannot inspect PID file '{pidFilePath}': {ex.Message}";
+            return false;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            error = $"Cannot inspect PID file '{pidFilePath}': {ex.Message}";
+            return false;
+        }
+
+        // Resolve real paths for both dataDir and the PID file's parent directory so symlinked
+        // parent components cannot escape dataDir.
+        var parentDir = Path.GetDirectoryName(normalizedPidFile);
+        if (string.IsNullOrWhiteSpace(parentDir))
+        {
+            error = $"PID file '{pidFilePath}' has no valid parent directory.";
+            return false;
+        }
+
+        if (!TryResolveRealDirectoryPath(normalizedDataDir, out var resolvedDataDir, out error))
+        {
+            return false;
+        }
+
+        if (!TryResolveRealDirectoryPath(parentDir, out var resolvedParentDir, out error))
+        {
+            return false;
+        }
+
+        if (!IsSameOrChildDirectory(resolvedParentDir, resolvedDataDir))
+        {
+            error = $"PID file parent directory '{parentDir}' escapes data directory '{resolvedDataDir}'.";
+            return false;
+        }
+
+        var resolvedPidFile = Path.Combine(resolvedParentDir, Path.GetFileName(normalizedPidFile));
+        if (!IsChildPath(resolvedPidFile, resolvedDataDir))
+        {
+            error = $"PID file '{pidFilePath}' escapes data directory '{resolvedDataDir}'.";
+            return false;
         }
 
         error = null;
@@ -243,22 +274,22 @@ public sealed class PidFileDaemonController : INoeDaemonController
     public Task<DaemonStopResult> StopAsync(NoePaths paths, TimeSpan timeout, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        return StopWithinDataDirAsync(GetPidFilePath(paths), paths.Root, timeout, ct);
+        var effectiveDataDir = _allowedDataDir ?? paths.Root;
+        return StopWithinDataDirAsync(GetPidFilePath(paths), effectiveDataDir, timeout, ct);
     }
 
     public Task<DaemonStopResult> StopAsync(string pidFilePath, TimeSpan timeout, CancellationToken ct)
     {
-        var dataDir = _allowedDataDir ?? (Path.IsPathFullyQualified(pidFilePath) ? Path.GetDirectoryName(Path.GetFullPath(pidFilePath)) : null);
-        if (string.IsNullOrWhiteSpace(dataDir))
+        if (string.IsNullOrWhiteSpace(_allowedDataDir))
         {
             return Task.FromResult(new DaemonStopResult(
                 DaemonStopStatus.PathOutsideDataDir,
                 Success: false,
                 Pid: null,
-                Message: $"PID file path '{pidFilePath}' must be an absolute path within the data directory."));
+                Message: $"Refusing to derive data directory from arbitrary PID file path '{pidFilePath}'. Configure allowedDataDir or use StopAsync(NoePaths, ...)."));
         }
 
-        return StopWithinDataDirAsync(pidFilePath, dataDir, timeout, ct);
+        return StopWithinDataDirAsync(pidFilePath, _allowedDataDir, timeout, ct);
     }
 
     public Task<DaemonStatusSnapshot> GetStatusAsync(NoePaths paths, CancellationToken ct)
@@ -267,7 +298,8 @@ public sealed class PidFileDaemonController : INoeDaemonController
         ct.ThrowIfCancellationRequested();
 
         var pidFilePath = GetPidFilePath(paths);
-        if (!IsPathWithinDataDir(pidFilePath, paths.Root, out var pathError))
+        var effectiveDataDir = _allowedDataDir ?? paths.Root;
+        if (!IsPathWithinDataDir(pidFilePath, effectiveDataDir, out var pathError))
         {
             return Task.FromResult(new DaemonStatusSnapshot(
                 DaemonState.InvalidPidFile,
@@ -302,7 +334,7 @@ public sealed class PidFileDaemonController : INoeDaemonController
                 Error: parseError));
         }
 
-        if (!_processControl.IsProcessRunning(metadata.Pid))
+        if (!_processControl.IsMatchingProcess(metadata))
         {
             return Task.FromResult(new DaemonStatusSnapshot(
                 DaemonState.StalePidFile,
@@ -311,7 +343,7 @@ public sealed class PidFileDaemonController : INoeDaemonController
                 StartedAtUtc: metadata.StartedAtUtc,
                 Uptime: null,
                 PidFilePath: pidFilePath,
-                Error: $"PID {metadata.Pid.ToString(CultureInfo.InvariantCulture)} is not running (stale PID file)."));
+                Error: $"PID {metadata.Pid.ToString(CultureInfo.InvariantCulture)} is not running or does not match PID file metadata (stale PID file)."));
         }
 
         TimeSpan? uptime = null;
@@ -370,14 +402,14 @@ public sealed class PidFileDaemonController : INoeDaemonController
                 Message: parseError);
         }
 
-        if (!_processControl.IsProcessRunning(metadata.Pid))
+        if (!_processControl.IsMatchingProcess(metadata))
         {
             TryRemoveStalePidFile(pidFilePath);
             return new DaemonStopResult(
                 DaemonStopStatus.NotRunning,
                 Success: true,
                 Pid: metadata.Pid,
-                Message: $"Process {metadata.Pid.ToString(CultureInfo.InvariantCulture)} is not running; cleaned stale PID file.");
+                Message: $"Process {metadata.Pid.ToString(CultureInfo.InvariantCulture)} is not running or does not match PID file metadata; cleaned stale PID file.");
         }
 
         if (!_processControl.TrySendGracefulStop(metadata.Pid, out var stopError))
@@ -413,6 +445,12 @@ public sealed class PidFileDaemonController : INoeDaemonController
         try
         {
             var info = new FileInfo(pidFilePath);
+            if (info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                error = $"PID file '{pidFilePath}' must not be a symbolic link or reparse point.";
+                return false;
+            }
+
             if (info.Length > MaxPidFileBytes)
             {
                 error = $"PID file '{pidFilePath}' exceeds maximum allowed size ({MaxPidFileBytes} bytes).";
@@ -446,12 +484,91 @@ public sealed class PidFileDaemonController : INoeDaemonController
     private static string NormalizeDirectoryPath(string path) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
+    private static bool TryResolveRealDirectoryPath(
+        string directoryPath,
+        out string resolvedPath,
+        [NotNullWhen(false)] out string? error)
+    {
+        resolvedPath = NormalizeDirectoryPath(directoryPath);
+        try
+        {
+            var root = Path.GetPathRoot(resolvedPath);
+            if (string.IsNullOrEmpty(root))
+            {
+                error = $"Directory '{directoryPath}' has no root.";
+                return false;
+            }
+
+            var relative = Path.GetRelativePath(root, resolvedPath);
+            if (relative == ".")
+            {
+                resolvedPath = Path.TrimEndingDirectorySeparator(root);
+                if (string.IsNullOrEmpty(resolvedPath))
+                {
+                    resolvedPath = root;
+                }
+
+                error = null;
+                return true;
+            }
+
+            var current = root;
+            var segments = relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (var segment in segments)
+            {
+                current = Path.Combine(current, segment);
+                var dirInfo = new DirectoryInfo(current);
+                if (dirInfo.LinkTarget is not null
+                    || (dirInfo.Exists && (dirInfo.Attributes & FileAttributes.ReparsePoint) != 0))
+                {
+                    FileSystemInfo? target = dirInfo.ResolveLinkTarget(returnFinalTarget: true);
+                    if (target is null)
+                    {
+                        error = $"Directory symlink '{current}' cannot be resolved.";
+                        return false;
+                    }
+
+                    current = Path.GetFullPath(target.FullName);
+                }
+            }
+
+            resolvedPath = NormalizeDirectoryPath(current);
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"Cannot resolve directory path '{directoryPath}': {ex.Message}";
+            return false;
+        }
+    }
+
+    private static bool IsSameOrChildDirectory(string candidateDir, string normalizedDirectory)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(candidateDir, normalizedDirectory, comparison))
+        {
+            return true;
+        }
+
+        return IsChildPath(candidateDir, normalizedDirectory);
+    }
+
     private static bool IsChildPath(string fullPath, string normalizedDirectory)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!fullPath.StartsWith(normalizedDirectory, comparison))
         {
             return false;
+        }
+
+        if (normalizedDirectory.EndsWith(Path.DirectorySeparatorChar)
+            || normalizedDirectory.EndsWith(Path.AltDirectorySeparatorChar))
+        {
+            return fullPath.Length > normalizedDirectory.Length;
         }
 
         return fullPath.Length > normalizedDirectory.Length
@@ -464,7 +581,7 @@ public sealed class PidFileDaemonController : INoeDaemonController
 public sealed class SystemProcessControl : INoeProcessControl
 {
     private const int SigTerm = 15;
-    private const int Esrch = 3;
+    private static readonly TimeSpan StartTimeSkewTolerance = TimeSpan.FromSeconds(5);
 
     public bool IsProcessRunning(int pid)
     {
@@ -475,14 +592,9 @@ public sealed class SystemProcessControl : INoeProcessControl
 
         if (!OperatingSystem.IsWindows())
         {
-            var rc = PosixKill(pid, 0);
-            if (rc == 0)
-            {
-                return true;
-            }
-
-            var errno = Marshal.GetLastPInvokeError();
-            return errno != Esrch;
+            // Only rc == 0 proves the process exists and is signalable by this user.
+            // Both ESRCH (not running) and EPERM (owned by another user) return false.
+            return PosixKill(pid, 0) == 0;
         }
 
         try
@@ -497,6 +609,93 @@ public sealed class SystemProcessControl : INoeProcessControl
         catch (InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    public bool IsMatchingProcess(PidFileMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+
+        if (!IsProcessRunning(metadata.Pid))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(metadata.ProcessName) && metadata.StartedAtUtc is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(metadata.Pid);
+            if (process.HasExited)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(metadata.ProcessName))
+            {
+                string expectedName = NormalizeProcessName(metadata.ProcessName);
+                string actualName = NormalizeProcessName(process.ProcessName);
+                bool nameMatches = string.Equals(actualName, expectedName, StringComparison.OrdinalIgnoreCase);
+                if (!nameMatches)
+                {
+                    string? mainModuleName = TryGetMainModuleBaseName(process);
+                    if (mainModuleName is not null)
+                    {
+                        nameMatches = string.Equals(
+                            NormalizeProcessName(mainModuleName),
+                            expectedName,
+                            StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (!nameMatches)
+                {
+                    return false;
+                }
+            }
+
+            if (metadata.StartedAtUtc is { } expectedStartUtc)
+            {
+                DateTimeOffset actualStartUtc = new(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+                if ((actualStartUtc - expectedStartUtc).Duration() > StartTimeSkewTolerance)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static string NormalizeProcessName(string name)
+    {
+        var trimmed = Path.GetFileName(name.Trim());
+        if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^4];
+        }
+
+        return trimmed;
+    }
+
+    private static string? TryGetMainModuleBaseName(Process process)
+    {
+        try
+        {
+            return process.MainModule?.FileName is { Length: > 0 } fileName
+                ? Path.GetFileName(fileName)
+                : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return null;
         }
     }
 

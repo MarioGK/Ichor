@@ -5,6 +5,7 @@ using Noe.Abstractions.Events;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Sandboxes;
+using Noe.Host.Cli.Core;
 using Noe.Host.Config;
 using Noe.Registry.Mcp;
 
@@ -39,7 +40,10 @@ public static class DomainCliServiceCollectionExtensions
                 sp.GetService<ISandboxProvider>(),
                 sp.GetService<ISandboxBudgetService>(),
                 sp.GetService<ISandboxEvacuationService>(),
-                sp.GetService<NoeConfig>()));
+                sp.GetService<NoeConfig>(),
+                sp.GetService<ISandboxLifecycleArbiter>(),
+                sp.GetService<IAuthorityLog>(),
+                sp.GetService<INoeAuthorityCliService>()));
 
         services.TryAddSingleton<IImageCliBackend>(sp =>
             new DefaultImageCliBackend(sp.GetService<ISandboxSnapshotPipeline>()));

@@ -139,6 +139,11 @@ internal sealed record PeerApproveOutput(
     string Message,
     string? ErrorCode);
 
+internal sealed record CoreCliErrorOutput(
+    string Code,
+    string Message,
+    int ExitCode);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
@@ -157,6 +162,7 @@ internal sealed record PeerApproveOutput(
 [JsonSerializable(typeof(PeerInviteOutput))]
 [JsonSerializable(typeof(PeerRevokeOutput))]
 [JsonSerializable(typeof(PeerApproveOutput))]
+[JsonSerializable(typeof(CoreCliErrorOutput))]
 internal sealed partial class CoreCliJsonContext : JsonSerializerContext;
 
 internal static class CoreCliOutput

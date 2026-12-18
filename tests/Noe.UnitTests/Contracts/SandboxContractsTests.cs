@@ -33,8 +33,14 @@ public sealed class SandboxContractsTests
 
         Assert.True(SandboxDefaults.IsValidGuestPath(SandboxDefaults.GuestLivezPath));
         Assert.True(SandboxDefaults.IsValidGuestPath(SandboxDefaults.GuestReadyzPath));
+        Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/livez?v=1"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/health"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/health/"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/health?check=1"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/health#frag"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/health/?a=1#b"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/./health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/../health"));
 
         foreach (int reservedPort in new[] { 22022, 22023, 3737, 7681 })
             Assert.True(SandboxDefaults.IsReservedGuestPort(reservedPort));
@@ -149,7 +155,7 @@ public sealed class SandboxContractsTests
             (req with { RuntimeType = SandboxPoolType.Vm, DiskGb = 101 }).Validate().Error!.Code);
 
         var intentKey = new IntentKey("intent-123");
-        Assert.Equal("sbx-create:intent-123", SandboxDefaults.FormatCreateIdempotencyKey(intentKey));
+        Assert.Equal("sbx-create-intent-123", SandboxDefaults.FormatCreateIdempotencyKey(intentKey));
     }
 
     [Fact]
