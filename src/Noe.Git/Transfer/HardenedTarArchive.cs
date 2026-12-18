@@ -18,7 +18,14 @@ public sealed record TarLimits(long MaxTotalBytes = 1024L * 1024 * 1024, int Max
 /// <summary>Regular files and directories only. The caller holds exclusive access to the extraction root.</summary>
 public static class HardenedTarArchive
 {
-    private const UnixFileMode Permissions = (UnixFileMode)0x1ff;
+    private const UnixFileMode PrivateDirMode =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    private const UnixFileMode PrivateFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private const UnixFileMode ForbiddenModeBits =
+        UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit |
+        UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+    private const UnixFileMode DefaultFileMode = (UnixFileMode)0x1a4; // 0644
+    private const UnixFileMode ExecutableFileMode = (UnixFileMode)0x1ed; // 0755
     private static readonly string[] SecretSuffixes = [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"];
 
     internal static bool Confidential(string name) =>
@@ -70,7 +77,7 @@ public static class HardenedTarArchive
             writer.WriteEntry(new GnuTarEntry(TarEntryType.RegularFile, path)
             {
                 DataStream = input,
-                Mode = OperatingSystem.IsWindows() ? (UnixFileMode)0x1a4 : file.UnixFileMode & Permissions,
+                Mode = OperatingSystem.IsWindows() ? DefaultFileMode : file.UnixFileMode & (UnixFileMode)0x1ff,
                 ModificationTime = DateTimeOffset.UnixEpoch,
                 AccessTime = DateTimeOffset.UnixEpoch,
                 ChangeTime = DateTimeOffset.UnixEpoch
@@ -90,57 +97,129 @@ public static class HardenedTarArchive
         // Budget framing too, including padding, extended names and trailing data. Spool compressed
         // input before any writes so even a bomb made entirely of tar metadata is bounded.
         long budget = checked(limits.MaxTotalBytes + ((long)limits.MaxPathLength + 2048) * limits.MaxFiles + 10240);
-        using var buffered = input.CanSeek ? null : Buffer(input, budget, cancellationToken);
-        var archive = buffered ?? input;
-        using var inflated = gzip ? Inflate(archive, budget, limits.MaxCompressionRatio, cancellationToken) : null;
-        archive = inflated ?? archive;
-        if (archive.Length - archive.Position > budget) throw new InvalidDataException("Archive too large.");
-
-        using var reader = new TarReader(archive, leaveOpen: true);
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        long total = 0;
-        while (archive.Position < archive.Length)
+        var tempDirs = new List<string>();
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            CheckHeaders(archive, limits.MaxPathLength);
-            var entry = reader.GetNextEntry();
-            if (entry == null) break;
-            bool directory = entry.EntryType == TarEntryType.Directory;
-            if (!directory && entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
-                throw new InvalidDataException("Tar links and special files are forbidden.");
-            string path = directory && entry.Name.EndsWith('/') ? entry.Name[..^1] : entry.Name;
-            CheckEntry(path, entry.Length, limits, ref total, names);
-            var target = Path.Combine(root, path);
-            SymlinkGuard.EnsureNoEscapingSymlinks(root, target);
-            if (directory)
-            {
-                if (entry.Length != 0 || File.Exists(target)) throw new InvalidDataException("Invalid tar directory.");
-                Directory.CreateDirectory(target);
-                continue;
-            }
+            using var buffered = input.CanSeek ? null : Buffer(input, budget, tempDirs, cancellationToken);
+            var archive = buffered ?? input;
+            using var inflated = gzip ? Inflate(archive, budget, limits.MaxCompressionRatio, tempDirs, cancellationToken) : null;
+            archive = inflated ?? archive;
+            if (archive.Length - archive.Position > budget) throw new InvalidDataException("Archive too large.");
 
-            if (Path.Exists(target)) throw new InvalidDataException("Tar entry collides with an existing path.");
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            SymlinkGuard.EnsureNoEscapingSymlinks(root, target);
-            using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            entry.DataStream?.CopyTo(output);
-            if (output.Position != entry.Length) throw new InvalidDataException("Truncated tar entry.");
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(output.SafeFileHandle, entry.Mode & Permissions);
-            output.Flush(flushToDisk: true);
+            using var reader = new TarReader(archive, leaveOpen: true);
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            long total = 0;
+            long nextHeader = archive.Position;
+            while (nextHeader < archive.Length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Inspect wire headers at the 512-byte boundary without disturbing TarReader's own cursor.
+                long readerPosition = archive.Position;
+                archive.Position = nextHeader;
+                long dataStart = CheckHeaders(archive, limits.MaxPathLength);
+                archive.Position = readerPosition;
+
+                var entry = reader.GetNextEntry();
+                if (entry == null) break;
+                bool directory = entry.EntryType == TarEntryType.Directory;
+                if (!directory && entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+                    throw new InvalidDataException("Tar links and special files are forbidden.");
+                string path = directory && entry.Name.EndsWith('/') ? entry.Name[..^1] : entry.Name;
+                CheckEntry(path, entry.Length, limits, ref total, names);
+                var target = Path.Combine(root, path);
+                SymlinkGuard.EnsureNoEscapingSymlinks(root, target);
+                if (directory)
+                {
+                    if (entry.Length != 0 || File.Exists(target)) throw new InvalidDataException("Invalid tar directory.");
+                    Directory.CreateDirectory(target);
+                    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(target, ClampDirectoryMode(entry.Mode));
+                    nextHeader = dataStart;
+                    continue;
+                }
+
+                if (Path.Exists(target)) throw new InvalidDataException("Tar entry collides with an existing path.");
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                SymlinkGuard.EnsureNoEscapingSymlinks(root, target);
+                var fileOptions = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None
+                };
+                if (!OperatingSystem.IsWindows()) fileOptions.UnixCreateMode = PrivateFileMode;
+                using var output = new FileStream(target, fileOptions);
+                entry.DataStream?.CopyTo(output);
+                if (output.Position != entry.Length) throw new InvalidDataException("Truncated tar entry.");
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(output.SafeFileHandle, ClampFileMode(entry.Mode));
+                output.Flush(flushToDisk: true);
+                nextHeader = checked(dataStart + RoundUpToBlock(entry.Length));
+            }
+        }
+        finally
+        {
+            foreach (var tempDir in tempDirs) TryDeleteDirectory(tempDir);
         }
     }
 
-    private static FileStream Inflate(Stream input, long budget, int ratio, CancellationToken token)
+    private static long RoundUpToBlock(long length)
+    {
+        if (length < 0) throw new InvalidDataException("Negative tar entry length.");
+        long remainder = length % 512;
+        return remainder == 0 ? length : checked(length + (512 - remainder));
+    }
+
+    private static UnixFileMode ClampFileMode(UnixFileMode mode)
+    {
+        var masked = (mode & ~ForbiddenModeBits) | PrivateFileMode;
+        var cap = (mode & UnixFileMode.UserExecute) != 0 ? ExecutableFileMode : DefaultFileMode;
+        return masked & cap;
+    }
+
+    private static UnixFileMode ClampDirectoryMode(UnixFileMode mode) =>
+        ((mode & ~ForbiddenModeBits) | PrivateDirMode) & ExecutableFileMode;
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static FileStream Inflate(Stream input, long budget, int ratio, List<string> tempDirs,
+        CancellationToken token)
     {
         long length = input.Length - input.Position;
         using var gzip = new GZipStream(input, CompressionMode.Decompress, leaveOpen: true);
-        return Buffer(gzip, length > budget / ratio ? budget : length * ratio, token);
+        return Buffer(gzip, length > budget / ratio ? budget : length * ratio, tempDirs, token);
     }
 
-    private static FileStream Buffer(Stream source, long budget, CancellationToken token)
+    private static FileStream Buffer(Stream source, long budget, List<string> tempDirs, CancellationToken token)
     {
-        var file = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        var tempDir = Path.Combine(Path.GetTempPath(), $"noe-tar-{Guid.NewGuid():N}");
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(tempDir);
+        else
+            Directory.CreateDirectory(tempDir, PrivateDirMode);
+        tempDirs.Add(tempDir);
+
+        var fileOptions = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            BufferSize = 81920,
+            Options = FileOptions.DeleteOnClose
+        };
+        if (!OperatingSystem.IsWindows()) fileOptions.UnixCreateMode = PrivateFileMode;
+
+        var file = new FileStream(Path.Combine(tempDir, Path.GetRandomFileName()), fileOptions);
         try
         {
             var bytes = new byte[81920];
@@ -163,7 +242,7 @@ public static class HardenedTarArchive
 
     // TarReader strips NUL padding and can allocate extended headers before exposing an entry.
     // Check these fields on the wire first. Accept at most one PAX or GNU name extension.
-    private static void CheckHeaders(Stream archive, int maxPathLength)
+    private static long CheckHeaders(Stream archive, int maxPathLength)
     {
         var start = archive.Position;
         Span<byte> header = stackalloc byte[512];
@@ -186,7 +265,9 @@ public static class HardenedTarArchive
             RejectEmbeddedNul(metadata);
             archive.Position += (512 - metadata.Length % 512) % 512;
         }
+        var dataStart = archive.Position;
         archive.Position = start;
+        return dataStart;
     }
 
     private static void RejectEmbeddedNul(ReadOnlySpan<byte> field)
