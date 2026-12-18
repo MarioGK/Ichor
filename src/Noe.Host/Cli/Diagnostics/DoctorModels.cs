@@ -187,6 +187,12 @@ public sealed class NoeDiagnosticsOptions
 
     /// <summary>Optional explicit path to <c>toolchain.lock.json</c>. Defaults to <c>&lt;NOE_HOME&gt;/toolchain.lock.json</c>.</summary>
     public string? ToolchainLockPath { get; set; }
+
+    /// <summary>
+    /// Opt-in flag allowing unauthenticated loopback callers to access diagnostics endpoints (default <c>false</c>, fail-closed).
+    /// Authenticated non-owner/non-admin callers remain forbidden even when this option is enabled.
+    /// </summary>
+    public bool AllowAnonymousLocalAdmin { get; set; }
 }
 
 /// <summary>
@@ -205,6 +211,7 @@ public static partial class DoctorSecretRedactor
         }
 
         var redacted = PemPrivateKeyRegex().Replace(value, RedactedPlaceholder);
+        redacted = UrlCredentialsRegex().Replace(redacted, "$1$2:" + RedactedPlaceholder + "@");
         redacted = BearerTokenRegex().Replace(redacted, "$1" + RedactedPlaceholder);
         redacted = KnownTokenPrefixRegex().Replace(redacted, RedactedPlaceholder);
         redacted = KeyValueSecretRegex().Replace(redacted, "$1" + RedactedPlaceholder);
@@ -224,7 +231,7 @@ public static partial class DoctorSecretRedactor
         var sanitized = new Dictionary<string, string>(details.Count, StringComparer.Ordinal);
         foreach (var (key, value) in details)
         {
-            if (IsSensitiveDetailKey(key))
+            if (IsSensitiveDetailKey(key, value))
             {
                 sanitized[key] = RedactedPlaceholder;
             }
@@ -248,7 +255,9 @@ public static partial class DoctorSecretRedactor
         };
     }
 
-    public static bool IsSensitiveDetailKey(string key)
+    public static bool IsSensitiveDetailKey(string key) => IsSensitiveDetailKey(key, value: null);
+
+    public static bool IsSensitiveDetailKey(string key, string? value)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -257,17 +266,27 @@ public static partial class DoctorSecretRedactor
 
         var lower = key.ToLowerInvariant();
         if (lower.EndsWith("_ref", StringComparison.Ordinal) ||
-            lower.EndsWith("ref", StringComparison.Ordinal) && lower.Contains("secret", StringComparison.Ordinal))
+            (lower.EndsWith("ref", StringComparison.Ordinal) && lower.Contains("secret", StringComparison.Ordinal)))
         {
-            return false;
+            // Only skip redaction for *_ref keys when the value is a valid vault secret reference name;
+            // literal tokens accidentally stored in a *_ref field must still be redacted.
+            if (value is not null && NoeConfigValidator.IsSecretReference(value))
+            {
+                return false;
+            }
         }
 
         return lower.Contains("token", StringComparison.Ordinal)
             || lower.Contains("secret", StringComparison.Ordinal)
             || lower.Contains("password", StringComparison.Ordinal)
             || lower.Contains("passwd", StringComparison.Ordinal)
+            || lower.Contains("pwd", StringComparison.Ordinal)
             || lower.Contains("apikey", StringComparison.Ordinal)
             || lower.Contains("api_key", StringComparison.Ordinal)
+            || lower.Contains("accountkey", StringComparison.Ordinal)
+            || lower.Contains("account_key", StringComparison.Ordinal)
+            || lower.Contains("sharedaccesskey", StringComparison.Ordinal)
+            || lower.Contains("shared_access_key", StringComparison.Ordinal)
             || lower.Contains("private_key", StringComparison.Ordinal)
             || lower.Contains("privatekey", StringComparison.Ordinal)
             || lower.Contains("authorization", StringComparison.Ordinal)
@@ -277,12 +296,15 @@ public static partial class DoctorSecretRedactor
     [GeneratedRegex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----", RegexOptions.CultureInvariant)]
     private static partial Regex PemPrivateKeyRegex();
 
+    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/@:\s]+):([^/@\s]+)@", RegexOptions.CultureInvariant)]
+    private static partial Regex UrlCredentialsRegex();
+
     [GeneratedRegex(@"(?i)\b(Bearer\s+|Basic\s+|Token\s+)[A-Za-z0-9._\-~+/=]{8,}", RegexOptions.CultureInvariant)]
     private static partial Regex BearerTokenRegex();
 
     [GeneratedRegex(@"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}\b|\bgithub_pat_[A-Za-z0-9_]{16,}\b|\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_\-]{12,}\b|\ba37_[A-Za-z0-9_\-]{10,}\b|\bnbp_[A-Za-z0-9_\-]{10,}\b|\bAIza[0-9A-Za-z\-_]{20,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex KnownTokenPrefixRegex();
 
-    [GeneratedRegex(@"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret|password|passwd|token|secret)\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^\s,;]+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret|account[_-]?key|shared[_-]?access[_-]?key|password|passwd|pwd|token|secret)\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^\s,;]+)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyValueSecretRegex();
 }

@@ -210,7 +210,21 @@ public sealed class RecoverabilityFactsService
         var quarantineState = await TryReadQuarantineStateAsync(ct).ConfigureAwait(false);
         var isQuarantined = snapshot.Authority?.Quarantined ?? (quarantineState is not null && quarantineState.Quarantined);
 
-        var backups = await _backupService.ListBackupsAsync(_paths.Backups, ct).ConfigureAwait(false);
+        IReadOnlyList<BackupSummary> backups = [];
+        string? backupListError = null;
+        try
+        {
+            backups = await _backupService.ListBackupsAsync(_paths.Backups, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            backupListError = DoctorSecretRedactor.RedactText(ex.Message);
+        }
+
         var lastDrill = await _drillHistoryProbe.GetLastDrillAsync(_paths.Backups, ct).ConfigureAwait(false);
 
         var tiles = new List<RecoverabilityTileFact>(9)
@@ -221,7 +235,7 @@ public sealed class RecoverabilityFactsService
             BuildUncertainEffectsTile(snapshot.UncertainEffects, quarantineState, isQuarantined, now),
             BuildMeshSyncAgeTile(snapshot.MeshSyncAge, now),
             BuildAuthorityTile(snapshot.Authority, isQuarantined, now),
-            BuildBackupsDrillsTile(snapshot.BackupsAndDrills, backups, lastDrill, now),
+            BuildBackupsDrillsTile(snapshot.BackupsAndDrills, backups, backupListError, lastDrill, now),
             await BuildProviderImageCompatTileAsync(snapshot.ProviderImageCompat, now, ct).ConfigureAwait(false),
             BuildAgent37NativeBackupsTile(snapshot.Agent37NativeBackups, now),
         };
@@ -252,9 +266,9 @@ public sealed class RecoverabilityFactsService
             return new RecoverabilityTileFact(
                 RecoverabilityTileKeys.JournalAck,
                 "Last durable journal ack",
-                "0 B lag",
-                "All local thread journals flushed cleanly.",
-                TileHealth.Healthy,
+                "Unknown",
+                "Live journal ack facts source not configured.",
+                TileHealth.Info,
                 UpdatedAtUtc: now);
         }
 
@@ -283,9 +297,9 @@ public sealed class RecoverabilityFactsService
             return new RecoverabilityTileFact(
                 RecoverabilityTileKeys.CheckpointGaps,
                 "Unreplicated & checkpoint gaps",
-                "0 gaps",
-                "No oversized blobs or missing refs across active worktrees.",
-                TileHealth.Healthy,
+                "Unknown",
+                "Live checkpoint gap facts source not configured.",
+                TileHealth.Info,
                 UpdatedAtUtc: now);
         }
 
@@ -315,9 +329,9 @@ public sealed class RecoverabilityFactsService
             return new RecoverabilityTileFact(
                 RecoverabilityTileKeys.DeletionEligibility,
                 "Deletion eligibility",
-                "0 blocked",
-                "No sandboxes currently blocked from deletion.",
-                TileHealth.Healthy,
+                "Unknown",
+                "Live deletion eligibility facts source not configured.",
+                TileHealth.Info,
                 UpdatedAtUtc: now);
         }
 
@@ -335,7 +349,7 @@ public sealed class RecoverabilityFactsService
             DoctorSecretRedactor.RedactText(detail),
             health,
             UpdatedAtUtc: facts.UpdatedAtUtc ?? now,
-            BlockingReasons: facts.BlockingReasons);
+            BlockingReasons: facts.BlockingReasons?.Select(DoctorSecretRedactor.RedactText).ToArray());
     }
 
     private static RecoverabilityTileFact BuildUncertainEffectsTile(
@@ -344,6 +358,17 @@ public sealed class RecoverabilityFactsService
         bool isQuarantined,
         DateTimeOffset now)
     {
+        if (facts is null && quarantineState is null && !isQuarantined)
+        {
+            return new RecoverabilityTileFact(
+                RecoverabilityTileKeys.UncertainEffects,
+                "Uncertain external effects",
+                "Unknown",
+                "Live external effect reconciliation source not configured.",
+                TileHealth.Info,
+                UpdatedAtUtc: now);
+        }
+
         var unknownCount = facts?.UnknownCount ?? quarantineState?.QuarantinedEffectsCount ?? 0;
         var health = unknownCount == 0
             ? (isQuarantined ? TileHealth.Warning : TileHealth.Healthy)
@@ -375,9 +400,9 @@ public sealed class RecoverabilityFactsService
             return new RecoverabilityTileFact(
                 RecoverabilityTileKeys.MeshSyncAge,
                 "Mesh sync age",
-                "0 s max",
-                "Local node cursors past retention watermark.",
-                TileHealth.Healthy,
+                "Unknown",
+                "Live mesh sync age facts source not configured.",
+                TileHealth.Info,
                 UpdatedAtUtc: now);
         }
 
@@ -407,6 +432,17 @@ public sealed class RecoverabilityFactsService
     {
         var mode = facts?.Mode ?? _config.Authority.Mode;
         var modeLabel = mode == NoeAuthorityMode.Quorum ? "Mode B" : "Mode A";
+        if (facts is null && !isQuarantined)
+        {
+            return new RecoverabilityTileFact(
+                RecoverabilityTileKeys.Authority,
+                "Authority",
+                $"{modeLabel} · Unknown",
+                "Live authority facts source not configured.",
+                TileHealth.Info,
+                UpdatedAtUtc: now);
+        }
+
         var anchorName = string.IsNullOrWhiteSpace(facts?.AnchorName) ? _config.Node.Name : facts!.AnchorName;
         var term = facts?.Term ?? 1;
         var healthy = facts?.Healthy ?? !isQuarantined;
@@ -435,9 +471,23 @@ public sealed class RecoverabilityFactsService
     private RecoverabilityTileFact BuildBackupsDrillsTile(
         BackupsAndDrillsFacts? facts,
         IReadOnlyList<BackupSummary> localBackups,
+        string? backupListError,
         BackupDrillHistorySnapshot? localDrill,
         DateTimeOffset now)
     {
+        if (backupListError is not null)
+        {
+            return new RecoverabilityTileFact(
+                RecoverabilityTileKeys.BackupsDrills,
+                "Backups & drills",
+                "Backup error",
+                DoctorSecretRedactor.RedactText($"Failed to list backups: {backupListError}"),
+                TileHealth.Critical,
+                ActionLabel: "Run restore drill",
+                ActionEndpoint: "/cmd/backup/drill",
+                UpdatedAtUtc: now);
+        }
+
         var thresholdDays = Math.Max(1, facts?.ThresholdDays ?? _options.BackupDrillThresholdDays);
         var lastBackupAt = facts?.LastBackupAtUtc ?? (localBackups.Count > 0 ? localBackups[0].CreatedAtUtc : null);
         var backupCount = facts?.BackupCount ?? localBackups.Count;
@@ -517,7 +567,13 @@ public sealed class RecoverabilityFactsService
         }
         else
         {
-            passing = total;
+            return new RecoverabilityTileFact(
+                RecoverabilityTileKeys.ProviderImageCompat,
+                "Provider & image compat",
+                "Unknown",
+                "Harness parity probe not configured.",
+                TileHealth.Info,
+                UpdatedAtUtc: now);
         }
 
         var health = passing < total
@@ -549,14 +605,25 @@ public sealed class RecoverabilityFactsService
                 RecoverabilityTileKeys.Agent37NativeBackups,
                 "Agent 37 native backups",
                 "Disabled",
-                facts?.Detail ?? "StaticHostProvider-only mode; Agent 37 native snapshots not applicable.",
+                DoctorSecretRedactor.RedactText(facts?.Detail ?? "StaticHostProvider-only mode; Agent 37 native snapshots not applicable."),
                 TileHealth.Info,
                 UpdatedAtUtc: facts?.UpdatedAtUtc ?? now);
         }
 
-        var nightly = facts?.NightlyCount ?? 7;
-        var manual = facts?.ManualCount ?? 1;
-        var detail = facts?.Detail ?? $"{nightly} nightly + {manual} manual provider snapshot available (included free, informational).";
+        if (facts is null)
+        {
+            return new RecoverabilityTileFact(
+                RecoverabilityTileKeys.Agent37NativeBackups,
+                "Agent 37 native backups",
+                "Unknown",
+                "Agent 37 native backup facts source not configured.",
+                TileHealth.Info,
+                UpdatedAtUtc: now);
+        }
+
+        var nightly = facts.NightlyCount;
+        var manual = facts.ManualCount;
+        var detail = facts.Detail ?? $"{nightly} nightly + {manual} manual provider snapshot available (included free, informational).";
 
         return new RecoverabilityTileFact(
             RecoverabilityTileKeys.Agent37NativeBackups,

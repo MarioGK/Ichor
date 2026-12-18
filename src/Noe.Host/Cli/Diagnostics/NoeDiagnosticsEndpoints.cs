@@ -1,7 +1,14 @@
+using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Noe.Contracts.Policy;
+using Noe.Host.Hosting;
+using Noe.Primitives;
+using Noe.Web.Middleware;
 
 namespace Noe.Host.Cli.Diagnostics;
 
@@ -10,6 +17,14 @@ namespace Noe.Host.Cli.Diagnostics;
 /// using source-generated <see cref="System.Text.Json"/>. Health endpoints (<c>/_noe/livez</c>, <c>/_noe/readyz</c>)
 /// are owned by <c>NoeHostBuilder</c> and intentionally never mapped here.
 /// </summary>
+/// <remarks>
+/// Fail-closed authorization: both endpoints require an authenticated <see cref="WorkspaceRole.Owner"/> principal
+/// (via <see cref="NoeHostGuards.GetNoePrincipal"/>) or an authenticated <see cref="ClaimsPrincipal"/> carrying an
+/// <c>Owner</c> or <c>Admin</c> role claim (<see cref="ClaimTypes.Role"/>, <c>role</c>, or <c>noe:role</c>).
+/// Unauthenticated requests receive <c>401 Unauthorized</c> unless <see cref="NoeDiagnosticsOptions.AllowAnonymousLocalAdmin"/>
+/// is explicitly enabled for loopback-only access. Authenticated non-owner/non-admin callers (such as
+/// <see cref="WorkspaceRole.Viewer"/> or <see cref="WorkspaceRole.Collaborator"/>) always receive <c>403 Forbidden</c>.
+/// </remarks>
 public static class NoeDiagnosticsEndpoints
 {
     public const string RecoverabilityPath = "/api/diagnostics/recoverability";
@@ -26,6 +41,11 @@ public static class NoeDiagnosticsEndpoints
             RecoverabilityFactsService factsService,
             CancellationToken ct) =>
         {
+            if (AuthorizeRequest(httpContext) is { } denied)
+            {
+                return denied;
+            }
+
             var report = await factsService.GetFactsAsync(ct).ConfigureAwait(false);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(report, DiagnosticsJsonContext.Default.RecoverabilityFactsReport);
             httpContext.Response.Headers.CacheControl = "no-store";
@@ -37,6 +57,11 @@ public static class NoeDiagnosticsEndpoints
             NoeDoctorService doctorService,
             CancellationToken ct) =>
         {
+            if (AuthorizeRequest(httpContext) is { } denied)
+            {
+                return denied;
+            }
+
             var strict = string.Equals(httpContext.Request.Query["strict"], "true", StringComparison.OrdinalIgnoreCase);
             var report = await doctorService.RunAsync(new DoctorRunOptions { Strict = strict }, ct).ConfigureAwait(false);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(report, DiagnosticsJsonContext.Default.DoctorReport);
@@ -45,5 +70,89 @@ public static class NoeDiagnosticsEndpoints
         });
 
         return endpoints;
+    }
+
+    private static IResult? AuthorizeRequest(HttpContext httpContext)
+    {
+        // 1. Prefer session-backed Principal installed by NoeHostGuardsMiddleware.
+        Principal? principal = httpContext.GetNoePrincipal();
+        if (principal is { Kind: PrincipalKind.User })
+        {
+            if (principal.WorkspaceRole is { } workspaceRole)
+            {
+                return workspaceRole == WorkspaceRole.Owner
+                    ? null
+                    : Deny(httpContext, StatusCodes.Status403Forbidden);
+            }
+
+            return HasOwnerOrAdminRoleClaim(httpContext.User)
+                ? null
+                : Deny(httpContext, StatusCodes.Status403Forbidden);
+        }
+
+        // 2. Fall back to authenticated ASP.NET Core ClaimsPrincipal (e.g. projected by NoeHttpContextUserBridge).
+        if (httpContext.User?.Identity?.IsAuthenticated == true)
+        {
+            return HasOwnerOrAdminRoleClaim(httpContext.User)
+                ? null
+                : Deny(httpContext, StatusCodes.Status403Forbidden);
+        }
+
+        // 3. Unauthenticated caller: fail closed unless explicitly opted in for loopback-only local admin access.
+        var allowAnonymousLocalAdmin = httpContext.RequestServices
+            .GetService<NoeDiagnosticsOptions>()?.AllowAnonymousLocalAdmin == true;
+        if (allowAnonymousLocalAdmin && IsLoopbackRemoteIp(httpContext.Connection.RemoteIpAddress))
+        {
+            return null;
+        }
+
+        return Deny(httpContext, StatusCodes.Status401Unauthorized);
+    }
+
+    private static bool HasOwnerOrAdminRoleClaim(ClaimsPrincipal? user)
+    {
+        if (user is null)
+        {
+            return false;
+        }
+
+        return HasAllowedRole(user, ClaimTypes.Role)
+            || HasAllowedRole(user, NoeHttpContextUserBridge.RoleShortClaimType)
+            || HasAllowedRole(user, NoeHttpContextUserBridge.RoleClaimType);
+    }
+
+    private static bool HasAllowedRole(ClaimsPrincipal user, string claimType)
+    {
+        foreach (var claim in user.FindAll(claimType))
+        {
+            if (string.Equals(claim.Value, nameof(WorkspaceRole.Owner), StringComparison.OrdinalIgnoreCase)
+                || string.Equals(claim.Value, "Admin", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsLoopbackRemoteIp(IPAddress? remoteIp)
+    {
+        if (remoteIp is null)
+        {
+            return false;
+        }
+
+        if (remoteIp.IsIPv4MappedToIPv6)
+        {
+            remoteIp = remoteIp.MapToIPv4();
+        }
+
+        return IPAddress.IsLoopback(remoteIp);
+    }
+
+    private static IResult Deny(HttpContext httpContext, int statusCode)
+    {
+        httpContext.Response.Headers.CacheControl = "no-store";
+        return Results.StatusCode(statusCode);
     }
 }

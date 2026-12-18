@@ -90,7 +90,7 @@ public sealed record GoldenImageSnapshotStatus(
     string Name,
     DateTimeOffset BuiltAtUtc,
     string? PinnedDigest,
-    bool CredentialFreeVerified = true);
+    bool CredentialFreeVerified = false);
 
 /// <summary>Optional injected probe supplying golden image snapshot status.</summary>
 public interface IGoldenImageProbe
