@@ -4,7 +4,7 @@
 <div class="noe-page"
      data-view="events"
      data-active-tab="@NormalizedTab"
-     data-signals="{_emitEventType:'custom.release.candidate',_emitReason:''}"
+     data-signals="@EmitSignalsInit"
      @attributes="AdditionalAttributes">
     <div class="noe-page__inner" style="gap:var(--noe-space-5);">
         <header class="noe-page__header" style="padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
@@ -555,7 +555,7 @@
                            pattern="custom\.[a-zA-Z0-9._-]+"
                            placeholder="custom.release.candidate"
                            value="custom.release.candidate"
-                           data-bind="_emitEventType" />
+                           data-bind="emitEventType" />
                     <span class="noe-help">Must start with <span class="noe-mono">custom.</span> (non-custom types are rejected).</span>
                 </div>
 
@@ -566,7 +566,7 @@
                               name="payloadJson"
                               rows="6"
                               spellcheck="false"
-                              data-bind="_emitPayload"
+                              data-bind="emitPayload"
                               style="background:var(--noe-bg);font-size:var(--noe-text-xs);">@EventsDisplayHelpers.DefaultCustomEventPayloadJson</textarea>
                 </div>
 
@@ -577,7 +577,7 @@
                            type="text"
                            name="reason"
                            placeholder="Manual smoke test for release candidate flow"
-                           data-bind="_emitReason" />
+                           data-bind="emitReason" />
                 </div>
             </div>
         </ChildContent>
@@ -636,6 +636,16 @@
         Math.Max(Projection?.AutoDisabledCount ?? 0, HandlerRows.Count(static h => h.Status == EventHandlerStatus.AutoDisabled));
 
     private int DeadLetterCount => Projection?.DeadLetterCount ?? 0;
+
+    private string EmitSignalsInit =>
+        $"{{emitEventType:'custom.release.candidate',emitPayload:'{EscapeJsSingleQuotedPreserveNewlines(EventsDisplayHelpers.DefaultCustomEventPayloadJson)}',emitReason:''}}";
+
+    private static string EscapeJsSingleQuotedPreserveNewlines(string value) =>
+        value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("'", "\\'", StringComparison.Ordinal)
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal);
 
     private IReadOnlyList<NoeTabItem> TabItems =>
     [

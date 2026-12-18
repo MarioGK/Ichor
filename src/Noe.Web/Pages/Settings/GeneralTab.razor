@@ -49,6 +49,8 @@
                 <button type="button"
                         class="@NoeDisplayHelpers.JoinClasses("noe-btn noe-btn--sm", !IsLight ? "noe-btn--primary" : "noe-btn--secondary")"
                         aria-pressed="@(!IsLight ? "true" : "false")"
+                        data-noe-theme-toggle=""
+                        data-theme-value="oled"
                         data-theme-choice="oled"
                         data-on:click="@@post('/cmd/settings/theme?theme=oled')">
                     <NoeIcon Name="moon" Size="NoeSize.Xs" />
@@ -57,6 +59,8 @@
                 <button type="button"
                         class="@NoeDisplayHelpers.JoinClasses("noe-btn noe-btn--sm", IsLight ? "noe-btn--primary" : "noe-btn--secondary")"
                         aria-pressed="@(IsLight ? "true" : "false")"
+                        data-noe-theme-toggle=""
+                        data-theme-value="light"
                         data-theme-choice="light"
                         data-on:click="@@post('/cmd/settings/theme?theme=light')">
                     <NoeIcon Name="sun" Size="NoeSize.Xs" />
@@ -149,7 +153,7 @@
             <button type="button"
                     class="noe-btn noe-btn--primary noe-btn--sm"
                     data-noe-push-subscribe=""
-                    data-on:click="@@post('/cmd/push/subscribe')">
+                    aria-label="Enable push notifications">
                 <NoeIcon Name="bell" Size="NoeSize.Xs" />
                 <span>Enable push notifications</span>
             </button>

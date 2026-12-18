@@ -202,32 +202,6 @@
     <p class="hint">Unsent drafts stay saved locally on this device.</p>
   </main>
 
-  <script>
-    (() => {
-      const btn = document.getElementById('retry-btn');
-      const pill = document.getElementById('status-pill');
-      const statusText = document.getElementById('status-text');
-
-      function retry() {
-        btn.disabled = true;
-        btn.textContent = 'Reconnecting…';
-        window.location.reload();
-      }
-
-      function syncOnlineState() {
-        const online = navigator.onLine;
-        pill.dataset.online = online ? 'true' : 'false';
-        statusText.textContent = online ? 'Network restored' : 'Connection offline';
-      }
-
-      btn.addEventListener('click', retry);
-      window.addEventListener('online', () => {
-        syncOnlineState();
-        retry();
-      });
-      window.addEventListener('offline', syncOnlineState);
-      syncOnlineState();
-    })();
-  </script>
+  <script src="/js/offline.js" defer></script>
 </body>
 </html>

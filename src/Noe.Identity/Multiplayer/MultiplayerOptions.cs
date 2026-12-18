@@ -7,7 +7,7 @@ namespace Noe.Identity.Multiplayer;
 /// </summary>
 public sealed class MultiplayerOptions
 {
-    public const string DefaultPushEscalationQueueName = "push-escalations";
+    public const string DefaultPushEscalationQueueName = "notifications";
     public const string DefaultBotTurnQueueName = "bot-turns";
     public const string DefaultSecretReferencePrefix = "secret_ref:";
 

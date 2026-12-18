@@ -58,6 +58,7 @@
   --noe-status-failed: #ff4f5e;
   --noe-status-idle: #6e7681;
   --noe-needs-you: #ff3ea5;
+  --noe-needs-you-contrast: #000000;
 
   /* Specialist badges */
   --noe-role-pm: #b18cff;
@@ -201,6 +202,7 @@
   --noe-status-failed: #bd1b2e;
   --noe-status-idle: #545b64;
   --noe-needs-you: #b51566;
+  --noe-needs-you-contrast: #ffffff;
 
   --noe-role-pm: #6138cc;
   --noe-role-coding: #0b6b84;

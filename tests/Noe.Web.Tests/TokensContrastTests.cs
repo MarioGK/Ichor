@@ -434,6 +434,24 @@ public sealed partial class TokensContrastTests
         return result;
     }
 
+    [Fact]
+    public void NeedsYouBadgeContrast_MeetsWcagNormalTextInBothThemes()
+    {
+        var (oled, light) = LoadThemeTokens();
+        AssertContrast(
+            "OLED --noe-needs-you-contrast",
+            ResolveHex(oled, "--noe-needs-you-contrast"),
+            "--noe-needs-you",
+            ResolveHex(oled, "--noe-needs-you"),
+            NormalTextMinContrast);
+        AssertContrast(
+            "Light --noe-needs-you-contrast",
+            ResolveHex(light, "--noe-needs-you-contrast"),
+            "--noe-needs-you",
+            ResolveHex(light, "--noe-needs-you"),
+            NormalTextMinContrast);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
