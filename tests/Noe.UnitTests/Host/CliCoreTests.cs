@@ -8,6 +8,7 @@ using XenoAtom.CommandLine;
 
 namespace Noe.UnitTests.Host;
 
+[Collection("ConsoleStreams")]
 public sealed class CliCoreTests : IDisposable
 {
     private readonly string _tempRoot;

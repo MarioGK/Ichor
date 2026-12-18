@@ -148,6 +148,9 @@ public sealed class AttachmentCasStore
             var digest = new Sha256Digest(Convert.ToHexStringLower(hash.GetHashAndReset()));
             var targetPath = ResolveObjectPathCore(digest);
             var targetDir = Path.GetDirectoryName(targetPath)!;
+            var shardParentDir = Path.GetDirectoryName(targetDir)!;
+            bool targetDirExisted = Directory.Exists(targetDir);
+            bool shardParentExisted = Directory.Exists(shardParentDir);
 
             JournalPathGuard.EnsurePrivateDirectory(_casRoot, targetDir);
             JournalPathGuard.EnsureNoEscapingSymlinks(_casRoot, targetPath);
@@ -162,12 +165,24 @@ public sealed class AttachmentCasStore
                 try
                 {
                     File.Move(tempPath, targetPath, overwrite: false);
-                    BackupPathGuard.FlushDirectory(targetDir);
                 }
                 catch (IOException) when (File.Exists(targetPath))
                 {
                     JournalPathGuard.EnsureNoEscapingSymlinks(_casRoot, targetPath);
                     deduplicated = true;
+                }
+
+                // Flush outside the File.Move catch so directory fsync errors are never
+                // swallowed or misreported as deduplication; also fences losing racers.
+                BackupPathGuard.FlushDirectory(targetDir);
+                if (!targetDirExisted)
+                {
+                    BackupPathGuard.FlushDirectory(shardParentDir);
+                }
+
+                if (!shardParentExisted)
+                {
+                    BackupPathGuard.FlushDirectory(_casRoot);
                 }
             }
 

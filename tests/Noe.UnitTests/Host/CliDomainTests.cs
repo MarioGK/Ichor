@@ -16,6 +16,7 @@ using Command = XenoAtom.CommandLine.Command;
 
 namespace Noe.UnitTests.Host;
 
+[Collection("ConsoleStreams")]
 public sealed class CliDomainTests
 {
     private static readonly DateTimeOffset FixedNow = new(2026, 12, 18, 18, 0, 0, TimeSpan.Zero);
