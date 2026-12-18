@@ -5,7 +5,6 @@ using CodeAlta.Orchestration.Runtime;
 using CodeAlta.Orchestration.Runtime.Plugins;
 using CodeAlta.Plugins;
 using CodeAlta.Plugins.Abstractions;
-using CodeAlta.Sandbox;
 
 namespace CodeAlta.Orchestration.Hosting;
 
@@ -266,30 +265,8 @@ public sealed class CodeAltaHostOptions
     /// <remarks>A host that enables it must show the pending questions and resolve them; a run waits until it does or ends.</remarks>
     public bool AskWhenConversationHeld { get; init; }
 
-    /// <summary>
-    /// Gets the sandbox the sessions of the host run in when they are sandboxed; null, the default, for the one of this
-    /// computer (<see cref="Runtime.SessionRuntimeService.SandboxBackend"/>). Tests give another.
-    /// </summary>
-    public ISandboxBackend? SandboxBackend { get; init; }
-
-    /// <summary>
-    /// Gets the ports of this computer of the host itself that no sandbox reaches (its own listeners), beside those of the
-    /// MCP servers of CodeAlta Desktop, which every host keeps away from (<see cref="McpPorts"/>); null for none.
-    /// </summary>
-    public Func<IReadOnlyCollection<int>>? ReservedLocalPorts { get; init; }
-
-    /// <summary>
-    /// Gets the record of the ports the MCP servers of the CodeAlta Desktop instances of this user listen on, which no
-    /// sandbox of the host reaches; null, the default, for the record they share
-    /// (<see cref="CodeAlta.Core.IO.McpPortRecord.DefaultFolder"/>). An instance on explicit roots gives the record of its
-    /// own: a host with a <see cref="DiscoveryScope"/> and no record reads none.
-    /// </summary>
-    public CodeAlta.Core.IO.McpPortRecord? McpPorts { get; init; }
-
-    /// <summary>
-    /// Gets the profile the sessions of the host run in when no scope sandboxes them, where the sandbox can run
-    /// (<see cref="Runtime.SessionRuntimeService.DefaultSandbox"/>); null, the default, for none.
-    /// </summary>
+    // NOE: The host cannot inject a local sandbox backend or proxy.
+    /// <summary>Default sandbox requirement. Any effective profile other than off blocks local execution.</summary>
     public string? DefaultSandbox { get; init; }
 
     /// <summary>Gets an optional environment map copied for host-created plugin adapter operation options; null preserves the original ambient snapshot.</summary>

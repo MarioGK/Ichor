@@ -903,10 +903,9 @@ public sealed class CodeAltaHost : IAsyncDisposable
             if (options.VaultProviderWaiter is { } waiter) modelProviderRegistry.SecretWaiter = waiter(credentials);
             else if (options.WaitForVaultProviders) modelProviderRegistry.SecretWaiter = new CodeAlta.Credentials.VaultSecretWaiter(credentials);
             pluginRuntime.Secrets.AttachBound(credentials);
-            // The values of vaults given to the shells of the sessions, which never enter a sandbox under any name.
-            var shellSecrets = new ShellBoundSecrets(credentials);
+            // NOE: There is no sandbox to filter. Avoid retaining a second copy of every shell secret.
             // The shell of a session that attaches waits for the user's answer to the secrets that ask before use.
-            var shellConfirmations = new ShellSecretConfirmations(credentials, shellSecrets, ShellConfirmationTimeout);
+            var shellConfirmations = new ShellSecretConfirmations(credentials, ShellConfirmationTimeout);
             // A secret given to a provider (its key, a variable of its CLI) is masked from then on, before the provider gets it; so is
             // one a plugin gives out (an MCP server's variables and headers), told to the runtime of the plugins.
             modelProviderRegistry.SecretIssued = secretMasker.Retain;
@@ -999,15 +998,7 @@ public sealed class CodeAltaHost : IAsyncDisposable
                 AskWhenConversationHeld = options.AskWhenConversationHeld,
                 ReadOnlyGlobalState = readOnlyGlobalState,
                 ReadKnownSecrets = new CodeAlta.Catalog.Secrets.LocalSecretStore(catalogOptions.GlobalRoot).ReadSecretValues,
-                SandboxBackend = options.SandboxBackend,
-                ReservedLocalPorts = ReservedPortsOf(options),
-                SandboxWithheldValues = shellSecrets.Given,
-                // The variables a sandbox profile sets read their references as the shell of the session does, masked as they are
-                // given. A secret that asks before use is asked for as the session attaches, with those of its identity; a read at
-                // a tool call waits for nobody, and gets it only for a use the user confirmed.
-                SandboxVariables = (scope, attachment) => SecretReferenceResolver.ForScope(catalogOptions.GlobalRoot, scope, shell: true,
-                    scope.RunId is { } run ? used => secretUses.Record(used, run) : null, secretMasker.Retain,
-                    attachment is null ? credentials.WithoutAsking(recorded: false) : shellConfirmations.SecretsOf(attachment), ShellUseOf(scope)),
+                // NOE: Keep the host requirement even without a backend.
                 DefaultSandbox = options.DefaultSandbox,
                 ScratchpadRoot = instructionTemplateProvider.ScratchpadRoot,
                 Leases = options.SessionLeaseOwner is { } leaseOwner
@@ -1131,30 +1122,6 @@ public sealed class CodeAltaHost : IAsyncDisposable
 
             throw;
         }
-    }
-
-    // The ports no sandbox of a host reaches, beside the fixed ones of the runtime: those the MCP servers of the Desktop
-    // instances of this user recorded, read as they are at each start of a sandbox, and the listeners of the host itself.
-    // Every host keeps away from the recorded ones: a host that had to ask for them (the terminal UI, a node) did not.
-    private static Func<IReadOnlyCollection<int>>? ReservedPortsOf(CodeAltaHostOptions options)
-    {
-        var recorded = options.McpPorts;
-        if (recorded is null)
-        {
-            // A host that reads nothing of the user outside its own roots reads no record of the user either: it is given one.
-            if (options.DiscoveryScope is not null) return options.ReservedLocalPorts;
-            try
-            {
-                recorded = new CodeAlta.Core.IO.McpPortRecord(CodeAlta.Core.IO.McpPortRecord.DefaultFolder());
-            }
-            catch (InvalidOperationException)
-            {
-                // A computer without a folder of the user records no port: the fixed ones and those of the host stay.
-                return options.ReservedLocalPorts;
-            }
-        }
-
-        return options.ReservedLocalPorts is { } own ? () => [.. recorded.Current(), .. own()] : recorded.Current;
     }
 
     private static async Task<ProjectDescriptor> ResolveCurrentProjectAsync(
@@ -1751,9 +1718,8 @@ public sealed class CodeAltaHost : IAsyncDisposable
     /// first build took is not lost, and a use denied is not asked again.
     /// </remarks>
     /// <param name="broker">The credential broker of the host.</param>
-    /// <param name="secrets">The secrets the shells of the sessions are given.</param>
     /// <param name="timeout">How long it waits.</param>
-    internal sealed class ShellSecretConfirmations(CodeAlta.Credentials.CredentialBroker broker, ShellBoundSecrets secrets, TimeSpan timeout) : ISessionSecretConfirmations
+    internal sealed class ShellSecretConfirmations(CodeAlta.Credentials.CredentialBroker broker, TimeSpan timeout) : ISessionSecretConfirmations
     {
         // What each resolution read, by its scope, which the builds of one resolution share; gone with the scope.
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SecretScope, ResolutionSecrets> _resolutions = new();
@@ -1768,7 +1734,7 @@ public sealed class CodeAltaHost : IAsyncDisposable
             // always did: its use waits in Settings, where the user confirms it ahead. The environment of a session that does not
             // attach (what the window shows of it, a job started while it is not attached) asks nobody: nothing waits for an
             // answer, and it takes no confirmation the next start of the session would need.
-            return _resolutions.GetValue(scope, created => new ResolutionSecrets(broker, secrets, asks: created.RunId is not { Length: > 0 }, attachment: null));
+            return _resolutions.GetValue(scope, created => new ResolutionSecrets(broker, asks: created.RunId is not { Length: > 0 }, attachment: null));
         }
 
         /// <inheritdoc />
@@ -1776,7 +1742,7 @@ public sealed class CodeAltaHost : IAsyncDisposable
         {
             ArgumentNullException.ThrowIfNull(scope);
             ArgumentNullException.ThrowIfNull(attachment);
-            _resolutions.AddOrUpdate(scope, new ResolutionSecrets(broker, secrets, asks: true, attachment));
+            _resolutions.AddOrUpdate(scope, new ResolutionSecrets(broker, asks: true, attachment));
         }
 
         /// <inheritdoc />
@@ -1842,17 +1808,15 @@ public sealed class CodeAltaHost : IAsyncDisposable
 
         /// <summary>Initializes the secrets of one resolution.</summary>
         /// <param name="broker">The credential broker of the host.</param>
-        /// <param name="secrets">The secrets the shells of the sessions are given.</param>
         /// <param name="asks">Whether a use that is not confirmed waits for the user; false asks nobody.</param>
         /// <param name="attachment">How the session attaches; null for an environment built without attaching.</param>
-        public ResolutionSecrets(CodeAlta.Credentials.CredentialBroker broker, ShellBoundSecrets secrets, bool asks, SessionSecretAttachment? attachment)
+        public ResolutionSecrets(CodeAlta.Credentials.CredentialBroker broker, bool asks, SessionSecretAttachment? attachment)
         {
             ArgumentNullException.ThrowIfNull(broker);
-            ArgumentNullException.ThrowIfNull(secrets);
             _broker = broker;
-            _asked = secrets;
+            _asked = broker;
             // A use left out is recorded when a session starts without the secret, not when its environment is only shown.
-            _unasked = secrets.Noting(broker.WithoutAsking(recorded: attachment is not null));
+            _unasked = broker.WithoutAsking(recorded: attachment is not null);
             _asks = asks;
             _unattended = attachment?.Unattended == true;
             _inherited = attachment?.Inherited is { } inherited ? new Dictionary<string, bool>(inherited, StringComparer.OrdinalIgnoreCase) : null;
@@ -2028,66 +1992,6 @@ public sealed class CodeAltaHost : IAsyncDisposable
             public bool Confirmed { get; set; }
 
             public string? Problem { get; set; }
-        }
-    }
-
-    /// <summary>
-    /// The secrets kept in vaults as the shells of the sessions are given them: each value given is noted, so that a sandbox,
-    /// which gets none of them, finds it in the variables of a session whatever their names.
-    /// </summary>
-    internal sealed class ShellBoundSecrets : IBoundSecretSource
-    {
-        private readonly IBoundSecretSource _inner;
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _given;
-
-        /// <summary>Initializes a new instance of the <see cref="ShellBoundSecrets"/> class.</summary>
-        /// <param name="inner">The secrets kept in vaults the host holds.</param>
-        public ShellBoundSecrets(IBoundSecretSource inner)
-            : this(inner, new(StringComparer.Ordinal))
-        {
-        }
-
-        private ShellBoundSecrets(IBoundSecretSource inner, System.Collections.Concurrent.ConcurrentDictionary<string, byte> given)
-        {
-            ArgumentNullException.ThrowIfNull(inner);
-            _inner = inner;
-            _given = given;
-            Given = new Values(_given);
-        }
-
-        /// <summary>Gets the same secrets read another way, such as without asking the user: the values it gives are noted here too.</summary>
-        /// <param name="other">The other way to read the secrets the host holds.</param>
-        /// <returns>The secrets.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="other"/> is null.</exception>
-        public ShellBoundSecrets Noting(IBoundSecretSource other) => new(other, _given);
-
-        /// <summary>Gets the values given so far, as they are when they are read: a value given later is in it then.</summary>
-        public IReadOnlyCollection<string> Given { get; }
-
-        /// <inheritdoc />
-        public BoundSecretRead ReadBound(string name, string? use)
-        {
-            var read = _inner.ReadBound(name, use);
-            if (read.Value is { Length: > 0 } value) _given.TryAdd(value, 0);
-            return read;
-        }
-
-        /// <inheritdoc />
-        public string? AuthorizeUse(string name, string? use) => _inner.AuthorizeUse(name, use);
-
-        /// <inheritdoc />
-        public void RecordProjectRefusal(string name, string? use, string problem) => _inner.RecordProjectRefusal(name, use, problem);
-
-        private sealed class Values(System.Collections.Concurrent.ConcurrentDictionary<string, byte> values) : IReadOnlyCollection<string>
-        {
-            public int Count => values.Count;
-
-            public IEnumerator<string> GetEnumerator()
-            {
-                foreach (var pair in values) yield return pair.Key;
-            }
-
-            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
         }
     }
 }

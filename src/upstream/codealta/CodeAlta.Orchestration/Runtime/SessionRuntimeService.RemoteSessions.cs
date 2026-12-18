@@ -1,5 +1,3 @@
-using CodeAlta.Sandbox;
-
 namespace CodeAlta.Orchestration.Runtime;
 
 /// <summary>
@@ -96,14 +94,16 @@ public sealed record RemoteChildRequest(string ParentSessionId, string Machine)
     /// <summary>Gets the widest permission mode the child may run in; null for <c>default</c>.</summary>
     public string? PermissionMode { get; init; }
 
-    /// <summary>Gets the sandbox profile the child runs in at least; null when the parent runs without one.</summary>
-    public string? Sandbox { get; init; }
-
-    /// <summary>
-    /// Gets what <see cref="Sandbox"/> confines on this computer: the machine runs the child in a profile at least as
-    /// strict, or refuses it (<c>doc/fleet/security-and-privacy.md</c>, "Remote execution", rule 8). Set with <see cref="Sandbox"/>.
-    /// </summary>
-    public SandboxConfinement? Confinement { get; init; }
+    // NOE: Reject a profile before a remote child request can be forwarded without confinement.
+    public string? Sandbox
+    {
+        get;
+        init
+        {
+            SandboxProfiles.RequireOff(value);
+            field = value;
+        }
+    }
 
     /// <summary>Gets whether the child may start sessions of its own.</summary>
     public bool SubSessions { get; init; } = true;

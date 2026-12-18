@@ -195,13 +195,8 @@ public sealed partial class SessionRuntimeService
         throw refusal;
     }
 
-    // Called where an attachment goes away for good (not where it is replaced). The sandbox worker of the session goes
-    // with it, unless a background command still runs there.
-    private void ReleaseEntryLease(string sessionId)
-    {
-        Leases?.ReleaseEntry(sessionId);
-        StopUnusedSandboxWorker(sessionId);
-    }
+    // NOE: There is no local sandbox worker to release with the lease.
+    private void ReleaseEntryLease(string sessionId) => Leases?.ReleaseEntry(sessionId);
 
     // An attachment removed while it retires: the lease goes once the retirement ended, since the attachment may still write
     // until then, unless another attachment of the session was published meanwhile.

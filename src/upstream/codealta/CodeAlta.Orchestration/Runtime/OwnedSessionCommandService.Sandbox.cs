@@ -1,10 +1,8 @@
-using CodeAlta.Sandbox;
-
 namespace CodeAlta.Orchestration.Runtime;
 
 /// <summary>The outcome of choosing the sandbox of an owned session.</summary>
 /// <param name="Status">
-/// <c>ok</c>; <c>unknown_profile</c> when no profile has the name; <c>unavailable</c> when the session is unknown or
+/// <c>ok</c>; <c>CapabilityNotSupported</c> when a sandbox is required; <c>unavailable</c> when the session is unknown or
 /// its attachment is not owned; <c>busy</c> while its provider is being changed or it is being deleted;
 /// <c>session_in_use</c> when another process holds it; <c>closed</c> when the owner is closing.
 /// </param>
@@ -17,7 +15,7 @@ public sealed partial class OwnedSessionCommandService
     public const string ScopeSandbox = "scope";
 
     /// <summary>
-    /// Chooses the sandbox of an owned session: a profile, <see cref="SandboxProfiles.Off"/>, or
+    /// Chooses <see cref="SandboxProfiles.Off"/> or
     /// <see cref="ScopeSandbox"/> to follow its model, provider, project, space and the setting of every session. It is
     /// saved with the session and applies from its next command.
     /// </summary>
@@ -31,23 +29,24 @@ public sealed partial class OwnedSessionCommandService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(sandbox);
+        // NOE: Only explicit off and a return to unrestricted scopes can be saved.
+        var value = sandbox.Trim();
+        var inherit = value.Equals(ScopeSandbox, StringComparison.OrdinalIgnoreCase);
+        if (!inherit && SandboxProfiles.IsRequested(value)) return new(SandboxProfiles.CapabilityNotSupported, null);
+        var chosen = inherit ? null : SandboxProfiles.Off;
         lock (_gate)
         {
             if (_closed || _retained) return new("closed", null);
             if (Reserved(sessionId)) return new("busy", null);
         }
 
-        var value = sandbox.Trim();
-        string? chosen = value.Equals(ScopeSandbox, StringComparison.OrdinalIgnoreCase) ? null
-            : value.Equals(SandboxProfiles.Off, StringComparison.OrdinalIgnoreCase) ? SandboxProfiles.Off
-            : value;
-        if (chosen is not null and not SandboxProfiles.Off
-            && !SandboxProfiles.Names(_runtime.ReadSandboxSettings().Profiles).Contains(chosen, StringComparer.OrdinalIgnoreCase))
-            return new("unknown_profile", null);
         try
         {
             var session = await _runtime.ResolveOwnedSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
             if (session is null || !string.Equals(session.SessionId, sessionId, StringComparison.OrdinalIgnoreCase)) return new("unavailable", null);
+            var effective = await _runtime.ResolveSandboxAsync(chosen, session.ResolvedProviderKey, session.ModelId,
+                session.ProjectRef, session.SpaceId, cancellationToken).ConfigureAwait(false);
+            if (effective.IsSandboxed) return new(SandboxProfiles.CapabilityNotSupported, null);
             cancellationToken.ThrowIfCancellationRequested();
             await _runtime.SetOwnedSandboxAsync(session, chosen).ConfigureAwait(false);
             return new("ok", chosen);

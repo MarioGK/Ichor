@@ -88,9 +88,8 @@ public sealed class HeadlessSessionDriver : IAsyncDisposable
             if (AgentToolPatterns.Validate(pattern) is { } error) return Invalid(error);
         }
 
-        if (request.Sandbox is { } asked && !asked.Equals(CodeAlta.Sandbox.SandboxProfiles.Off, StringComparison.OrdinalIgnoreCase)
-            && !CodeAlta.Sandbox.SandboxProfiles.Names(_host.RuntimeService.ReadSandboxSettings().Profiles).Contains(asked, StringComparer.OrdinalIgnoreCase))
-            return Invalid($"'{asked}' is not a sandbox profile: name `off` or one of {string.Join(", ", CodeAlta.Sandbox.SandboxProfiles.Names(_host.RuntimeService.ReadSandboxSettings().Profiles))}.");
+        // NOE: Reject before opening a lease or changing an existing session.
+        if (SandboxProfiles.IsRequested(request.Sandbox)) return Invalid(SandboxProfiles.Unsupported);
 
         string? existingId = null;
         if ((request.ResumeSessionId ?? request.SessionId) is { } named)
@@ -148,7 +147,8 @@ public sealed class HeadlessSessionDriver : IAsyncDisposable
             if (existing is null)
             {
                 descriptor = await _host.Commands.CreateDraftSessionAsync(project, model.Provider, request.Title, request.CreatedBy, worktreeDirectory: request.WorktreeDirectory is { } worktreeFolder ? Path.GetFullPath(worktreeFolder) : null,
-                    spaceId, bypass, sessionId, request.ParentSessionId, request.SessionOptions).ConfigureAwait(false);
+                    spaceId, bypass, sessionId, request.ParentSessionId, request.SessionOptions, agentPromptId: null, sessionKind: null, memoryMode: null,
+                    sandbox: request.Sandbox).ConfigureAwait(false);
             }
             else
             {
@@ -166,8 +166,8 @@ public sealed class HeadlessSessionDriver : IAsyncDisposable
             if (model.Tier is { } tier) await runtime.SetSessionTierAsync(sessionId, tier, cancellationToken).ConfigureAwait(false);
             if (request.Adaptive && await _host.Commands.SetSessionAdaptiveAsync(sessionId, request.AdaptiveLevel, cancellationToken).ConfigureAwait(false) is { Status: not "ok" } adaptive)
                 return NotReady($"Session '{sessionId}' cannot be put on Adaptive ({adaptive.Status}).");
-            // The sandbox asked is the session's own choice: no setting makes the run leave it.
-            if (request.Sandbox is { } sandbox && await _host.Commands.SetSandboxAsync(sessionId, sandbox, cancellationToken).ConfigureAwait(false) is { Status: not "ok" } refused)
+            // NOE: New sessions already have their choice before attachment.
+            if (existing is not null && request.Sandbox is { } sandbox && await _host.Commands.SetSandboxAsync(sessionId, sandbox, cancellationToken).ConfigureAwait(false) is { Status: not "ok" } refused)
                 return NotReady($"The sandbox of session '{sessionId}' cannot be chosen now ({refused.Status}).");
             var check = await _host.Commands.CheckSelectionAsync(sessionId, model.ModelId, model.Effort, request.AgentPromptId ?? (existing is null ? AgentPromptCatalog.DefaultPromptName : null),
                 bypass, cancellationToken).ConfigureAwait(false);

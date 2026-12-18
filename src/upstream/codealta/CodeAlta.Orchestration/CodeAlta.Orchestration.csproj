@@ -16,7 +16,7 @@
     <ProjectReference Include="..\CodeAlta.CodeMode\CodeAlta.CodeMode.csproj" />
     <ProjectReference Include="..\CodeAlta.Credentials\CodeAlta.Credentials.csproj" />
     <ProjectReference Include="..\CodeAlta.Plugins\CodeAlta.Plugins.csproj" />
-    <ProjectReference Include="..\CodeAlta.Sandbox\CodeAlta.Sandbox.csproj" />
+    <!-- NOE: Local sandbox execution is unsupported. -->
   </ItemGroup>
 
   <ItemGroup>
