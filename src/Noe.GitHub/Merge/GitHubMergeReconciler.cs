@@ -2,6 +2,7 @@ using System.Text.Json;
 using Noe.Abstractions.Policy;
 using Noe.Contracts.Agents;
 using Noe.Contracts.Policy;
+using Noe.GitHub.Ingress;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -12,8 +13,11 @@ internal sealed record MergeTarget(string Repository, int PrNumber, string BaseR
     public static MergeTarget From(MergeRequest request) =>
         new(request.RepositoryId, request.PrNumber, request.BaseBranch, request.ExpectedHeadSha);
 
-    public bool Matches(LivePull pull) => pull.Pr.Repository == Repository && pull.Pr.PrNumber == PrNumber &&
-        pull.Pr.BaseRef == BaseRef && pull.Pr.HeadSha == HeadSha.Value;
+    public bool Matches(LivePull pull) =>
+        string.Equals(pull.Pr.Repository, Repository, StringComparison.OrdinalIgnoreCase) &&
+        pull.Pr.PrNumber == PrNumber &&
+        string.Equals(pull.Pr.BaseRef, BaseRef, StringComparison.Ordinal) &&
+        string.Equals(pull.Pr.HeadSha, HeadSha.Value, StringComparison.OrdinalIgnoreCase);
 
     public string Json => JsonSerializer.Serialize(new { Repository, PrNumber, BaseRef, HeadSha }, NoeJsonConventions.Options);
 }
@@ -57,5 +61,6 @@ public sealed class GitHubMergeReconciler(GitHubMergeApi api) : IEffectReconcile
     }
 
     internal static bool IsUncertain(Exception ex) => ex is HttpRequestException or TimeoutException or
-        OperationCanceledException or IOException or InvalidDataException or JsonException or Octokit.ApiException;
+        OperationCanceledException or IOException or InvalidDataException or JsonException or Octokit.ApiException or
+        GitHubApiException;
 }
