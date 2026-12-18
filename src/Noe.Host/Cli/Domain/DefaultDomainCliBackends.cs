@@ -238,7 +238,7 @@ public sealed class DefaultSecretCliBackend(IVaultService? vault = null) : ISecr
     private static bool TryParseScope(string? raw, out SecretScope scope, out string? scopeId)
     {
         scopeId = null;
-        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), "global", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(raw))
         {
             scope = SecretScope.Global;
             return true;
@@ -246,11 +246,51 @@ public sealed class DefaultSecretCliBackend(IVaultService? vault = null) : ISecr
 
         var trimmed = raw.Trim();
         var colon = trimmed.IndexOf(':', StringComparison.Ordinal);
-        var kind = colon > 0 ? trimmed[..colon] : trimmed;
-        if (colon > 0 && colon < trimmed.Length - 1)
-            scopeId = trimmed[(colon + 1)..];
+        if (colon == 0 || (colon > 0 && colon == trimmed.Length - 1))
+        {
+            scope = default;
+            return false;
+        }
 
-        return Enum.TryParse(kind, ignoreCase: true, out scope);
+        var kind = colon > 0 ? trimmed[..colon] : trimmed;
+        var parsedId = colon > 0 ? trimmed[(colon + 1)..] : null;
+        if (parsedId is not null && string.IsNullOrWhiteSpace(parsedId))
+        {
+            scope = default;
+            return false;
+        }
+
+        switch (kind.ToLowerInvariant())
+        {
+            case "global":
+                if (parsedId is not null)
+                {
+                    scope = default;
+                    return false;
+                }
+
+                scope = SecretScope.Global;
+                return true;
+            case "project":
+                scope = SecretScope.Project;
+                scopeId = parsedId;
+                return true;
+            case "provider":
+                scope = SecretScope.Provider;
+                scopeId = parsedId;
+                return true;
+            case "mcp":
+                scope = SecretScope.Mcp;
+                scopeId = parsedId;
+                return true;
+            case "webhook":
+                scope = SecretScope.Webhook;
+                scopeId = parsedId;
+                return true;
+            default:
+                scope = default;
+                return false;
+        }
     }
 }
 
@@ -288,7 +328,8 @@ public sealed class DefaultMcpCliBackend(
             _ => McpTransport.Stdio,
         };
 
-        var serverId = new McpServerId($"mcp_{request.Name.ToLowerInvariant()}");
+        if (string.IsNullOrWhiteSpace(request.Name) || !McpServerId.TryParse($"mcp_{request.Name.ToLowerInvariant()}", out var serverId))
+            return DomainCliResult<McpServerView>.Invalid("mcp.invalid_name", $"Invalid MCP server name '{request.Name}'.");
         var result = await registry.RegisterAsync(new McpServerRegistration(serverId, request.Name, transport, request.Target), ct).ConfigureAwait(false);
         if (!result.IsSuccess)
             return NoeErrorMapper.FromError<McpServerView>(result.Error);
@@ -981,7 +1022,11 @@ public sealed class DefaultLedgerCliBackend(IExecutionLedger? ledger = null) : I
         if (!EffectId.TryParse(request.EffectId, out var id))
             return DomainCliResult<LedgerResolveResult>.Invalid("ledger.invalid_effect_id", $"Invalid effect id '{request.EffectId}'.");
 
-        var isSucceeded = string.Equals(request.Outcome, "succeeded", StringComparison.OrdinalIgnoreCase);
+        var normalizedOutcome = request.Outcome?.Trim().ToLowerInvariant();
+        if (normalizedOutcome is not ("succeeded" or "failed"))
+            return DomainCliResult<LedgerResolveResult>.Invalid("ledger.invalid_outcome", $"Invalid outcome '{request.Outcome}'. Expected succeeded or failed.");
+
+        var isSucceeded = normalizedOutcome == "succeeded";
         EffectRecord updated = isSucceeded
             ? await ledger.ConfirmAsync(id, new ExternalReceipt(JsonSerializer.Serialize(request.Reason, Noe.Primitives.Serialization.NoeJsonConventions.Options)), ct).ConfigureAwait(false)
             : await ledger.FailAsync(id, new EffectFailure(request.Reason), ct).ConfigureAwait(false);
@@ -990,7 +1035,7 @@ public sealed class DefaultLedgerCliBackend(IExecutionLedger? ledger = null) : I
             updated.EffectId.Value,
             EffectState.OutcomeUnknown.ToString(),
             updated.EffectState.ToString(),
-            request.Outcome.ToLowerInvariant(),
+            normalizedOutcome,
             request.Reason));
     }
 
@@ -1066,7 +1111,7 @@ public sealed class DefaultWorkspaceCliBackend(IIdentitySessionService? identity
         if (identity is null)
             return DomainCliResult<WorkspaceInviteResult>.NotConfigured(nameof(IIdentitySessionService));
 
-        if (!Enum.TryParse<WorkspaceRole>(role, ignoreCase: true, out var parsedRole))
+        if (!TryParseWorkspaceRole(role, out var parsedRole))
             return DomainCliResult<WorkspaceInviteResult>.Invalid("workspace.invalid_role", $"Invalid role '{role}'.");
 
         var wsId = new WorkspaceId("ws_default");
@@ -1106,6 +1151,25 @@ public sealed class DefaultWorkspaceCliBackend(IIdentitySessionService? identity
             userId,
             Revoked: true,
             $"Removed member '{userId}' from workspace."));
+    }
+
+    private static bool TryParseWorkspaceRole(string? raw, out WorkspaceRole role)
+    {
+        switch (raw?.Trim().ToLowerInvariant())
+        {
+            case "owner":
+                role = WorkspaceRole.Owner;
+                return true;
+            case "collaborator":
+                role = WorkspaceRole.Collaborator;
+                return true;
+            case "viewer":
+                role = WorkspaceRole.Viewer;
+                return true;
+            default:
+                role = default;
+                return false;
+        }
     }
 }
 

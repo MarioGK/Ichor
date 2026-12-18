@@ -27,26 +27,27 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("list", "List registered projects.");
         cmd.Add("workspace=", "Filter by workspace id.", v => workspace = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Projects.ListAsync(workspace, ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListProjectSummary);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListProjectSummary);
 
+            var output = context.ResolveOut(runCtx);
             if (result.Value.Count == 0)
             {
-                context.Out.WriteLine("No projects registered.");
+                output.WriteLine("No projects registered.");
                 return DomainCliExitCodes.Success;
             }
 
             foreach (var p in result.Value)
             {
                 var status = p.Archived ? " [archived]" : string.Empty;
-                context.Out.WriteLine($"{p.Slug}\t{p.Name}\t{p.Repository}\tbranch={p.DefaultBranch}{status}");
+                output.WriteLine($"{p.Slug}\t{p.Name}\t{p.Repository}\tbranch={p.DefaultBranch}{status}");
             }
 
             return DomainCliExitCodes.Success;
@@ -67,24 +68,24 @@ public static partial class DomainCliCommandGroup
         cmd.Add("name=", "Optional display name.", v => name = v);
         cmd.Add("accent=", "Optional UI accent token.", v => accent = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(repo))
-                return WriteError(context, "project.repo_required", "Option --repo is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "project.repo_required", "Option --repo is required.", DomainCliExitCodes.InvalidArguments, json);
             if (string.IsNullOrWhiteSpace(slug))
-                return WriteError(context, "project.slug_required", "Option --slug is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "project.slug_required", "Option --slug is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Projects.AddAsync(
                 new ProjectAddRequest(repo.Trim(), slug.Trim(), name?.Trim(), accent?.Trim()), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.ProjectSummary);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.ProjectSummary);
 
             var p = result.Value;
-            context.Out.WriteLine($"Added project '{p.Slug}' ({p.ProjectId}) -> {p.Repository}");
+            context.ResolveOut(runCtx).WriteLine($"Added project '{p.Slug}' ({p.ProjectId}) -> {p.Repository}");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -97,28 +98,29 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("show", "Show details for a project.");
         cmd.Add("<slug>", "Project slug.", v => slug = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(slug))
-                return WriteError(context, "project.slug_required", "Argument <slug> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "project.slug_required", "Argument <slug> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Projects.ShowAsync(slug.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.ProjectSummary);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.ProjectSummary);
 
             var p = result.Value;
-            context.Out.WriteLine($"slug: {p.Slug}");
-            context.Out.WriteLine($"id: {p.ProjectId}");
-            context.Out.WriteLine($"name: {p.Name}");
-            context.Out.WriteLine($"repo: {p.Repository}");
-            context.Out.WriteLine($"workspace: {p.WorkspaceId}");
-            context.Out.WriteLine($"branch: {p.DefaultBranch}");
-            context.Out.WriteLine($"accent: {p.Accent}");
-            context.Out.WriteLine($"archived: {p.Archived}");
+            var output = context.ResolveOut(runCtx);
+            output.WriteLine($"slug: {p.Slug}");
+            output.WriteLine($"id: {p.ProjectId}");
+            output.WriteLine($"name: {p.Name}");
+            output.WriteLine($"repo: {p.Repository}");
+            output.WriteLine($"workspace: {p.WorkspaceId}");
+            output.WriteLine($"branch: {p.DefaultBranch}");
+            output.WriteLine($"accent: {p.Accent}");
+            output.WriteLine($"archived: {p.Archived}");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -131,20 +133,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("archive", "Archive a project.");
         cmd.Add("<slug>", "Project slug.", v => slug = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(slug))
-                return WriteError(context, "project.slug_required", "Argument <slug> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "project.slug_required", "Argument <slug> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Projects.ArchiveAsync(slug.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.ProjectArchiveResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.ProjectArchiveResult);
 
-            context.Out.WriteLine(result.Value.Message);
+            context.ResolveOut(runCtx).WriteLine(result.Value.Message);
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -169,18 +171,19 @@ public static partial class DomainCliCommandGroup
         var json = false;
         var cmd = Leaf("list", "List accessible workspaces.");
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Workspaces.ListAsync(ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListWorkspaceView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListWorkspaceView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var w in result.Value)
-                context.Out.WriteLine($"{w.WorkspaceId}\t{w.Name}\towner={w.OwnerUserId}\taccent={w.DefaultAccent}");
+                output.WriteLine($"{w.WorkspaceId}\t{w.Name}\towner={w.OwnerUserId}\taccent={w.DefaultAccent}");
 
             return DomainCliExitCodes.Success;
         });
@@ -194,20 +197,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("create", "Create a new workspace.");
         cmd.Add("name=", "Workspace name (required).", v => name = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(name))
-                return WriteError(context, "workspace.name_required", "Option --name is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "workspace.name_required", "Option --name is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Workspaces.CreateAsync(name.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.WorkspaceView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.WorkspaceView);
 
-            context.Out.WriteLine($"Created workspace '{result.Value.Name}' ({result.Value.WorkspaceId}).");
+            context.ResolveOut(runCtx).WriteLine($"Created workspace '{result.Value.Name}' ({result.Value.WorkspaceId}).");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -220,18 +223,19 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("members", "List members of a workspace.");
         cmd.Add("workspace=", "Workspace id.", v => workspace = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Workspaces.ListMembersAsync(workspace?.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListWorkspaceMemberView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListWorkspaceMemberView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var m in result.Value)
-                context.Out.WriteLine($"{m.UserId}\trole={m.Role}\tjoined={m.JoinedAtUtc:O}");
+                output.WriteLine($"{m.UserId}\trole={m.Role}\tjoined={m.JoinedAtUtc:O}");
 
             return DomainCliExitCodes.Success;
         });
@@ -248,35 +252,36 @@ public static partial class DomainCliCommandGroup
         cmd.Add("role=", "Member role: collaborator|viewer|owner (required).", v => role = v);
         cmd.Add("ttl-hours=", "Invite lifetime in hours (default 72, max 72).", v => ttlRaw = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(role))
-                return WriteError(context, "workspace.role_required", "Option --role is required (collaborator|viewer|owner).", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "workspace.role_required", "Option --role is required (collaborator|viewer|owner).", DomainCliExitCodes.InvalidArguments, json);
 
             var normalizedRole = role.Trim().ToLowerInvariant();
             if (normalizedRole is not ("collaborator" or "viewer" or "owner"))
-                return WriteError(context, "workspace.invalid_role", $"Invalid role '{role}'. Expected collaborator, viewer, or owner.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "workspace.invalid_role", $"Invalid role '{role}'. Expected collaborator, viewer, or owner.", DomainCliExitCodes.InvalidArguments, json);
 
             if (ttlRaw is not null && !int.TryParse(ttlRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out ttlHours))
-                return WriteError(context, "workspace.invalid_ttl", $"Invalid --ttl-hours value '{ttlRaw}'.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "workspace.invalid_ttl", $"Invalid --ttl-hours value '{ttlRaw}'.", DomainCliExitCodes.InvalidArguments, json);
 
             if (ttlHours is < 1 or > 72)
-                return WriteError(context, "workspace.invalid_ttl", "--ttl-hours must be between 1 and 72.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "workspace.invalid_ttl", "--ttl-hours must be between 1 and 72.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Workspaces.InviteAsync(normalizedRole, ttlHours, ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.WorkspaceInviteResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.WorkspaceInviteResult);
 
             var invite = result.Value;
-            context.Out.WriteLine($"invite: {invite.InviteId} role={invite.Role} expires={invite.ExpiresAtUtc:O}");
-            context.Out.WriteLine($"token: {invite.Token}");
+            var output = context.ResolveOut(runCtx);
+            output.WriteLine($"invite: {invite.InviteId} role={invite.Role} expires={invite.ExpiresAtUtc:O}");
+            output.WriteLine($"token: {invite.Token}");
             if (invite.RequiresStepUp)
-                context.Out.WriteLine("warning: role=owner requires owner step-up reauthentication.");
-            context.Out.WriteLine(invite.Notice);
+                output.WriteLine("warning: role=owner requires owner step-up reauthentication.");
+            output.WriteLine(invite.Notice);
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -289,20 +294,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("revoke-member", "Revoke a member's access to the workspace.");
         cmd.Add("<userId>", "User id to revoke.", v => userId = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(userId))
-                return WriteError(context, "workspace.user_required", "Argument <userId> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "workspace.user_required", "Argument <userId> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Workspaces.RevokeMemberAsync(userId.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.WorkspaceMemberRevokeResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.WorkspaceMemberRevokeResult);
 
-            context.Out.WriteLine(result.Value.Message);
+            context.ResolveOut(runCtx).WriteLine(result.Value.Message);
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -325,18 +330,19 @@ public static partial class DomainCliCommandGroup
         var json = false;
         var cmd = Leaf("list", "List active and revoked share snapshots.");
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Shares.ListAsync(ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListShareSnapshotView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListShareSnapshotView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var s in result.Value)
-                context.Out.WriteLine($"{s.ShareId}\tkind={s.Kind}\tsource={s.SourceRef}\tviews={s.ViewCount}\texpires={s.ExpiresAtUtc:O}");
+                output.WriteLine($"{s.ShareId}\tkind={s.Kind}\tsource={s.SourceRef}\tviews={s.ViewCount}\texpires={s.ExpiresAtUtc:O}");
 
             return DomainCliExitCodes.Success;
         });
@@ -353,19 +359,20 @@ public static partial class DomainCliCommandGroup
         cmd.Add("thread=", "Thread id to snapshot (required).", v => threadId = v);
         cmd.Add("expires-days=", $"Link lifetime in days (default {ShareSnapshotOptions.DefaultExpiryDaysValue}, max {ShareSnapshotOptions.DefaultMaxExpiryDaysValue}).", v => expiresRaw = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(threadId))
-                return WriteError(context, "share.thread_required", "Option --thread is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "share.thread_required", "Option --thread is required.", DomainCliExitCodes.InvalidArguments, json);
 
             if (expiresRaw is not null && !int.TryParse(expiresRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out expiresDays))
-                return WriteError(context, "share.invalid_expiry", $"Invalid --expires-days value '{expiresRaw}'.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "share.invalid_expiry", $"Invalid --expires-days value '{expiresRaw}'.", DomainCliExitCodes.InvalidArguments, json);
 
             if (expiresDays < 1 || expiresDays > ShareSnapshotOptions.DefaultMaxExpiryDaysValue)
             {
                 return WriteError(
                     context,
+                    runCtx,
                     "share.expiry_out_of_range",
                     $"--expires-days must be between 1 and {ShareSnapshotOptions.DefaultMaxExpiryDaysValue}.",
                     DomainCliExitCodes.InvalidArguments,
@@ -374,17 +381,18 @@ public static partial class DomainCliCommandGroup
 
             var result = await context.Backends.Shares.CreateAsync(threadId.Trim(), expiresDays, ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.ShareCreateResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.ShareCreateResult);
 
             var share = result.Value;
-            context.Out.WriteLine($"shareId: {share.ShareId}");
-            context.Out.WriteLine($"url: {share.SharePath}");
-            context.Out.WriteLine($"expires: {share.ExpiresAtUtc:O} ({share.ExpiresDays}d)");
-            context.Out.WriteLine($"cache-control: {share.CacheControlHeader}");
-            context.Out.WriteLine($"warning: Read-only snapshot link shown once. {share.Notice}");
+            var output = context.ResolveOut(runCtx);
+            output.WriteLine($"shareId: {share.ShareId}");
+            output.WriteLine($"url: {share.SharePath}");
+            output.WriteLine($"expires: {share.ExpiresAtUtc:O} ({share.ExpiresDays}d)");
+            output.WriteLine($"cache-control: {share.CacheControlHeader}");
+            output.WriteLine($"warning: Read-only snapshot link shown once. {share.Notice}");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -397,20 +405,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("revoke", "Revoke a share snapshot link.");
         cmd.Add("<shareId>", "Share snapshot id.", v => shareId = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(shareId))
-                return WriteError(context, "share.id_required", "Argument <shareId> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "share.id_required", "Argument <shareId> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Shares.RevokeAsync(shareId.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.ShareRevokeResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.ShareRevokeResult);
 
-            context.Out.WriteLine(result.Value.Message);
+            context.ResolveOut(runCtx).WriteLine(result.Value.Message);
             return DomainCliExitCodes.Success;
         });
         return cmd;

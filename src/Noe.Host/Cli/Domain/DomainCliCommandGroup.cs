@@ -57,25 +57,43 @@ public static partial class DomainCliCommandGroup
         return command;
     }
 
-    internal static int WriteError(DomainCliContext context, string code, string message, int exitCode, bool json)
+    internal static int WriteError(DomainCliContext context, CommandRunContext runCtx, string code, string message, int exitCode, bool json) =>
+        WriteErrorCore(context.ResolveError(runCtx), code, message, exitCode, json);
+
+    internal static int WriteError(DomainCliContext context, string code, string message, int exitCode, bool json) =>
+        WriteErrorCore(context.Error, code, message, exitCode, json);
+
+    private static int WriteErrorCore(TextWriter errorWriter, string code, string message, int exitCode, bool json)
     {
         if (json)
         {
             var payload = new DomainCliErrorPayload(code, message, exitCode);
-            context.Error.WriteLine(JsonSerializer.Serialize(payload, DomainCliJsonContext.Default.DomainCliErrorPayload));
+            errorWriter.WriteLine(JsonSerializer.Serialize(payload, DomainCliJsonContext.Default.DomainCliErrorPayload));
         }
         else
         {
-            context.Error.WriteLine($"error [{code}]: {message}");
+            errorWriter.WriteLine($"error [{code}]: {message}");
         }
 
         return exitCode;
+    }
+
+    internal static int WriteFailure<T>(DomainCliContext context, CommandRunContext runCtx, DomainCliResult<T> result, bool json)
+    {
+        var error = result.Error!;
+        return WriteError(context, runCtx, error.Code, error.Message, error.ExitCode, json);
     }
 
     internal static int WriteFailure<T>(DomainCliContext context, DomainCliResult<T> result, bool json)
     {
         var error = result.Error!;
         return WriteError(context, error.Code, error.Message, error.ExitCode, json);
+    }
+
+    internal static int WriteJson<T>(DomainCliContext context, CommandRunContext runCtx, T payload, JsonTypeInfo<T> typeInfo)
+    {
+        context.ResolveOut(runCtx).WriteLine(JsonSerializer.Serialize(payload, typeInfo));
+        return DomainCliExitCodes.Success;
     }
 
     internal static int WriteJson<T>(DomainCliContext context, T payload, JsonTypeInfo<T> typeInfo)

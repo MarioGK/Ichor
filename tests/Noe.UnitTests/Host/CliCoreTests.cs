@@ -879,6 +879,103 @@ public sealed class CliCoreTests : IDisposable
         public Task<int> RunAsync(params string[] args) => runner.RunAsync(args);
     }
 
+    [Fact]
+    public async Task Init_RejectsSymlinkAndDanglingSymlinkConfigTargetEvenWithForce()
+    {
+        var outsideDir = Path.Combine(_tempRoot, "init-outside");
+        Directory.CreateDirectory(outsideDir);
+        var outsideFile = Path.Combine(outsideDir, "victim.toml");
+        await File.WriteAllTextAsync(outsideFile, "untouched = true\n");
+
+        // 1. Live symlink pointing outside dataDir.
+        var dataDirLive = Path.Combine(_tempRoot, "init-symlink-live");
+        Directory.CreateDirectory(dataDirLive);
+        var liveLink = Path.Combine(dataDirLive, NoePaths.ConfigFileName);
+        File.CreateSymbolicLink(liveLink, outsideFile);
+
+        var hLiveNoForce = CreateHarness(defaultDataDir: dataDirLive);
+        var rcLiveNoForce = await hLiveNoForce.RunAsync("init", "--data-dir", dataDirLive, "--role", "anchor");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcLiveNoForce);
+        Assert.Contains("symbolic link", hLiveNoForce.Stderr, StringComparison.OrdinalIgnoreCase);
+
+        var hLiveForce = CreateHarness(defaultDataDir: dataDirLive);
+        var rcLiveForce = await hLiveForce.RunAsync("init", "--data-dir", dataDirLive, "--role", "anchor", "--force");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcLiveForce);
+        Assert.Contains("symbolic link", hLiveForce.Stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("untouched = true\n", await File.ReadAllTextAsync(outsideFile));
+        Assert.Empty(Directory.GetFiles(dataDirLive, "*.tmp"));
+
+        // 2. Dangling symlink pointing to non-existent file.
+        var dataDirDangling = Path.Combine(_tempRoot, "init-symlink-dangling");
+        Directory.CreateDirectory(dataDirDangling);
+        var danglingTarget = Path.Combine(outsideDir, "does-not-exist.toml");
+        var danglingLink = Path.Combine(dataDirDangling, NoePaths.ConfigFileName);
+        File.CreateSymbolicLink(danglingLink, danglingTarget);
+
+        var hDangling = CreateHarness(defaultDataDir: dataDirDangling);
+        var rcDangling = await hDangling.RunAsync("init", "--data-dir", dataDirDangling, "--role", "anchor", "--force");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcDangling);
+        Assert.Contains("symbolic link", hDangling.Stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(danglingTarget));
+        Assert.Empty(Directory.GetFiles(dataDirDangling, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task CliParseErrorRedactor_AndCoreRunner_ScrubSingleDashAndSlashSensitiveFlags()
+    {
+        const string secret = "SUPERSECRET_VALUE_42";
+
+        var hJoinDash = CreateHarness();
+        var rcJoinDash = await hJoinDash.RunAsync("join", "-token", secret, "--unknown-flag");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcJoinDash);
+        Assert.DoesNotContain(secret, hJoinDash.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, hJoinDash.Stderr, StringComparison.Ordinal);
+
+        var hJoinSlash = CreateHarness();
+        var rcJoinSlash = await hJoinSlash.RunAsync("join", $"/token:{secret}", "--unknown-flag");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcJoinSlash);
+        Assert.DoesNotContain(secret, hJoinSlash.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, hJoinSlash.Stderr, StringComparison.Ordinal);
+
+        var hAuthority = CreateHarness();
+        var rcAuthority = await hAuthority.RunAsync("authority", "force-recover", "-step-up-code", secret, "--unknown-flag");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcAuthority);
+        Assert.DoesNotContain(secret, hAuthority.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, hAuthority.Stderr, StringComparison.Ordinal);
+
+        // Also assert POSIX path containing ':' in join args is not falsely treated as a slash option.
+        var hJoinPath = CreateHarness();
+        await hJoinPath.RunAsync("join", "/tmp/foo:bar");
+        Assert.Contains("/tmp/foo:bar", hJoinPath.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NoeCliContext_ResolvesConsoleStreamsLazily()
+    {
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        try
+        {
+            var context = new NoeCliContext();
+            using var swappedOut = new StringWriter();
+            using var swappedError = new StringWriter();
+            Console.SetOut(swappedOut);
+            Console.SetError(swappedError);
+
+            Assert.Same(Console.Out, context.Out);
+            Assert.Same(Console.Error, context.Error);
+            context.Out.Write("lazy-out");
+            context.Error.Write("lazy-err");
+            Assert.Equal("lazy-out", swappedOut.ToString());
+            Assert.Equal("lazy-err", swappedError.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
+
     private sealed class FakeServerRunner : INoeServerRunner
     {
         public NoeUpOptions? LastOptions { get; private set; }

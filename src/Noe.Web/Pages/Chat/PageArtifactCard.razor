@@ -97,7 +97,7 @@
 
             if (Document is not null)
             {
-                return $"/frag/p/{ProjectSlug}/pane/drive?path={Uri.EscapeDataString(Document.Path)}";
+                return $"/frag/p/{Uri.EscapeDataString(ProjectSlug)}/pane/drive?path={Uri.EscapeDataString(Document.Path)}";
             }
 
             if (Page is not null)

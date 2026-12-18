@@ -16,6 +16,10 @@ public static class NoeCliExitCodes
 /// </summary>
 public sealed class NoeCliContext
 {
+    private readonly TextWriter? _out;
+    private readonly TextWriter? _error;
+    private readonly TextReader? _in;
+
     public NoeCliContext(
         TextWriter? output = null,
         TextWriter? error = null,
@@ -26,9 +30,9 @@ public sealed class NoeCliContext
         TimeProvider? timeProvider = null,
         string? userHome = null)
     {
-        Out = output ?? Console.Out;
-        Error = error ?? Console.Error;
-        In = input ?? Console.In;
+        _out = output;
+        _error = error;
+        _in = input;
         DefaultDataDir = defaultDataDir;
         DefaultConfigPath = defaultConfigPath;
         Environment = environment ?? SnapshotProcessEnvironment();
@@ -36,11 +40,11 @@ public sealed class NoeCliContext
         UserHome = userHome;
     }
 
-    public TextWriter Out { get; }
+    public TextWriter Out => _out ?? Console.Out;
 
-    public TextWriter Error { get; }
+    public TextWriter Error => _error ?? Console.Error;
 
-    public TextReader In { get; }
+    public TextReader In => _in ?? Console.In;
 
     public string? DefaultDataDir { get; }
 

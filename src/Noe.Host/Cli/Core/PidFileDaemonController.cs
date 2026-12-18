@@ -483,7 +483,8 @@ public sealed class PidFileDaemonController : INoeDaemonController
         try
         {
             var info = new FileInfo(pidFilePath);
-            if (info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            if (info.LinkTarget is not null
+                || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
             {
                 error = $"PID file '{pidFilePath}' must not be a symbolic link or reparse point.";
                 return false;

@@ -9,14 +9,14 @@ internal static class CliParseErrorRedactor
 {
     private static readonly HashSet<string> SensitiveOptionNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--value",
-        "--token",
-        "--password",
-        "--passphrase",
-        "--secret",
-        "--step-up-code",
-        "--api-key",
-        "--apikey",
+        "value",
+        "token",
+        "password",
+        "passphrase",
+        "secret",
+        "step-up-code",
+        "api-key",
+        "apikey",
     };
 
     private static readonly HashSet<string> SafeSecretSetTokens = new(StringComparer.OrdinalIgnoreCase)
@@ -136,7 +136,8 @@ internal static class CliParseErrorRedactor
 
         int sep = arg.IndexOfAny(['=', ':']);
         string optionPart = sep > 0 ? arg[..sep] : arg;
-        if (!SensitiveOptionNames.Contains(optionPart))
+        string? bareOption = StripOptionPrefix(optionPart);
+        if (bareOption is null || !SensitiveOptionNames.Contains(bareOption))
         {
             return false;
         }
@@ -147,6 +148,21 @@ internal static class CliParseErrorRedactor
         }
 
         return true;
+    }
+
+    private static string? StripOptionPrefix(string optionPart)
+    {
+        if (optionPart.StartsWith("--", StringComparison.Ordinal))
+        {
+            return optionPart[2..];
+        }
+
+        if (optionPart.StartsWith('-') || optionPart.StartsWith('/'))
+        {
+            return optionPart[1..];
+        }
+
+        return null;
     }
 
     private static List<string> CollectSensitiveValues(IReadOnlyList<string> args, bool isSecretSet, bool isJoin)
@@ -229,7 +245,7 @@ internal static class CliParseErrorRedactor
             else if (isJoin)
             {
                 int sep = arg.IndexOfAny(['=', ':']);
-                if (sep > 0 && sep + 1 < arg.Length && arg.StartsWith('-'))
+                if (sep > 0 && sep + 1 < arg.Length && IsOptionStylePrefix(arg, sep))
                 {
                     values.Add(arg[(sep + 1)..]);
                 }
@@ -239,6 +255,22 @@ internal static class CliParseErrorRedactor
         // Scrub longest values first so partial overlaps don't leave fragments behind.
         values.Sort(static (a, b) => b.Length.CompareTo(a.Length));
         return values;
+    }
+
+    private static bool IsOptionStylePrefix(string arg, int sep)
+    {
+        if (arg.StartsWith('-'))
+        {
+            return true;
+        }
+
+        if (arg.StartsWith('/'))
+        {
+            int nextSlash = arg.IndexOf('/', 1);
+            return nextSlash < 0 || nextSlash > sep;
+        }
+
+        return false;
     }
 
     private static string ScrubMessage(string raw, List<string> secretsToScrub)

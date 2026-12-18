@@ -205,6 +205,29 @@ public sealed class UiCssHardeningTests
     }
 
     [Fact]
+    public async Task PageArtifactCard_DocumentRoutesToEscapedDrivePaneUrl()
+    {
+        var doc = new SeededDriveDocument(
+            "docs/spec.md",
+            "Spec Doc",
+            1,
+            Sha256Digest.Compute("spec"),
+            "Mario",
+            HasConflictCopy: false,
+            DateTimeOffset.UtcNow,
+            "Preview text");
+
+        var html = await RazorTestHarness.RenderAsync<PageArtifactCard>(new Dictionary<string, object?>
+        {
+            [nameof(PageArtifactCard.ProjectSlug)] = "my project",
+            [nameof(PageArtifactCard.Document)] = doc
+        });
+        var decoded = RazorTestHarness.Decode(html);
+
+        Assert.Contains("@get('/frag/p/my%20project/pane/drive?path=docs%2Fspec.md')", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ThreadView_RemovesDuplicateHeaderExtraTakeoverButtonWhileKeepingStatusBadge()
     {
         var reader = new SeededNoeProjectionReader();
