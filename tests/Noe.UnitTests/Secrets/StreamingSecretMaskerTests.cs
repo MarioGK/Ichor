@@ -49,6 +49,37 @@ public class StreamingSecretMaskerTests
         Assert.Equal("before *** after", output);
     }
 
+    [Theory]
+    [InlineData("tok%2fa%2bb%3cc")]
+    [InlineData("tok%2Fa%2Bb%3Cc")]
+    [InlineData("tok\\/a+b<c")]
+    [InlineData("tok/a+b\\u003cc")]
+    [InlineData("tok/a+b\\u003Cc")]
+    [InlineData("tok\\/a+b\\u003cc")]
+    [InlineData("tok/a\\u002bb\\u003cc")]
+    [InlineData("tok\\/a\\u002Bb\\u003Cc")]
+    public void RRet15aM4_LowercaseHexAndEscapedSlashFormsAreMasked(string encoded)
+    {
+        const string secret = "tok/a+b<c";
+        var masker = new StreamingSecretMasker([secret]);
+        var output = string.Concat($"[{encoded}]".Select(c => masker.ProcessChunk(c.ToString()))) + masker.Flush();
+
+        Assert.Equal("[***]", output);
+    }
+
+    [Fact]
+    public void RRet15aM4_LowercasingTouchesOnlyEscapeDigits()
+    {
+        // An escaped backslash followed by literal "u00AB" text is not a unicode escape and must keep its case.
+        var forms = StreamingSecretMasker.WithEncodedForms("A\\u00ABz%2Fq");
+        Assert.Contains("A\\\\u00ABz%2Fq", forms);
+        Assert.DoesNotContain("A\\\\u00abz%2Fq", forms);
+        Assert.Contains("A%5Cu00ABz%252Fq", forms);
+        // Only the digits of each %XX escape change case: the literal "2Fq" after "%25" stays as written.
+        Assert.Contains("A%5cu00ABz%252Fq", forms);
+        Assert.DoesNotContain("A%5cu00ABz%252fq", forms);
+    }
+
     [Fact]
     public void ShortSecretsGetNoEncodedForms()
     {

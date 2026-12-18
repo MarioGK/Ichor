@@ -1,6 +1,10 @@
 using System.Collections.Immutable;
 using System.Net;
+using Microsoft.Extensions.Time.Testing;
+using Noe.Contracts.Policy;
 using Noe.Policy.Engine;
+using Noe.Policy.Service;
+using Noe.Primitives;
 
 namespace Noe.UnitTests.Policy;
 
@@ -316,6 +320,24 @@ public sealed class PolicyEngineTests
 
         Assert.False(result.IsAllowed);
         Assert.Equal(expectedReason, result.Reason);
+    }
+
+    [Theory]
+    // RFC 8215 local-use NAT64: the operator's prefix length and IPv4 pool are unknown, so even an address whose
+    // decoding looks public is blocked (R-RET15A L8).
+    [InlineData("64:ff9b:1::5db8:d822")]
+    [InlineData("64:ff9b:1:5db8:d8:2200::")]
+    [InlineData("64:ff9b:1:ffff:ffff:ffff:ffff:ffff")]
+    [InlineData("64:ff9b:1::")]
+    public async Task RRet15aL8_SsrfGuard_BlocksTheWholeLocalUseNat64Prefix(string resolvedIp)
+    {
+        var guard = new SsrfOutboundGuard(["hooks.example.com"], new StubDnsResolver(IPAddress.Parse(resolvedIp)));
+
+        var result = await guard.ValidateAsync(new Uri("https://hooks.example.com/trigger"));
+
+        Assert.False(result.IsAllowed);
+        Assert.Equal(SsrfRejectionReason.Ipv4MappedBlockedAddress, result.Reason);
+        Assert.True(SsrfOutboundGuard.IsBlockedAddress(IPAddress.Parse(resolvedIp), allowCgnat: true, out _));
     }
 
     [Theory]
@@ -652,5 +674,84 @@ public sealed class PolicyEngineTests
 
         Assert.True(TrustGroupPlacementRule.Evaluate(pubA, pubB).IsAllowed);
         Assert.True(TrustGroupPlacementRule.Evaluate(privA, privB).IsAllowed);
+    }
+    // -------------------------------------------------------------------------
+    // R-REAUDITLAST H1: qualified or re-cased privileged capabilities keep their step-up and deny rules
+    // -------------------------------------------------------------------------
+
+    private static (NoePolicyEngine Engine, FakeTimeProvider Clock) CreatePolicyEngine()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
+        var engine = new NoePolicyEngine(
+            new GitTrustedPolicySource(new InMemoryProjectRepositoryLocator()),
+            new InMemoryAdminPolicyStore(),
+            new InMemoryHandlerManifestStore(),
+            new InMemoryRoundPolicyContextStore(),
+            new InMemoryPeerTrustResolver(),
+            new InMemoryGrantGenerationProvider(),
+            new StubDnsResolver(IPAddress.Parse("93.184.216.34")),
+            clock);
+        return (engine, clock);
+    }
+
+    public static TheoryData<string, string?> DisguisedStepUpCapabilities => new()
+    {
+        { "secret.reveal", "db_password" },
+        { "Secret.Reveal", null },
+        { "SECRET.REVEAL", "db_password" },
+        { " secret.reveal ", null },
+        { "secret.reveal:db_password", null },
+        { "Peer.Revoke", "peer-1" },
+        { "authority.Transfer", null },
+        { "Ledger.Resolve", "entry-9" },
+    };
+
+    [Theory]
+    [MemberData(nameof(DisguisedStepUpCapabilities))]
+    public async Task RReauditLastH1_QualifiedOrReCasedStepUpCapabilities_StillRequireStepUp(string name, string? qualifier)
+    {
+        var (engine, clock) = CreatePolicyEngine();
+        var capability = new Capability(name, qualifier);
+        var workspace = WorkspaceId.New();
+        var resource = new ResourceRef("workspace", "ws-1", WorkspaceId: workspace);
+        var owner = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New(), WorkspaceId: workspace);
+
+        var noStepUp = await engine.AuthorizeAsync(owner, capability, resource, CancellationToken.None);
+        Assert.False(noStepUp.Allowed);
+        Assert.True(noStepUp.RequiresStepUp);
+        Assert.True((await engine.AuthorizeAsync(owner with { StepUpVerifiedAt = clock.GetUtcNow() }, capability, resource,
+            CancellationToken.None)).Allowed);
+
+        var trustedAdminPeer = new Principal(PrincipalKind.Peer, PeerId: PeerId.New(), PeerTrustLevel: PeerTrustLevel.TrustedAdmin);
+        var peer = await engine.AuthorizeAsync(trustedAdminPeer, capability, resource, CancellationToken.None);
+        Assert.False(peer.Allowed);
+        Assert.True(peer.RequiresStepUp);
+
+        var system = await engine.AuthorizeAsync(new Principal(PrincipalKind.System), capability, resource, CancellationToken.None);
+        Assert.False(system.Allowed);
+        Assert.True(system.RequiresStepUp);
+
+        var specialist = new Principal(PrincipalKind.Specialist, RunId: RunId.New(), SpecialistRole: "reviewer");
+        Assert.False((await engine.AuthorizeAsync(specialist, capability, resource, CancellationToken.None)).Allowed);
+    }
+
+    [Theory]
+    [InlineData("Secret.Read", null)]
+    [InlineData("VAULT.list", null)]
+    [InlineData("Credential.Vault_Key", null)]
+    [InlineData("credential.github_app_key", "repo")]
+    public async Task RReauditLastH1_ReCasedOrQualifiedSecretCapabilities_StayDeniedToViewersAndSandboxes(string name, string? qualifier)
+    {
+        var (engine, _) = CreatePolicyEngine();
+        var capability = new Capability(name, qualifier);
+        var workspace = WorkspaceId.New();
+        var resource = new ResourceRef("secret", "s", WorkspaceId: workspace);
+
+        var viewer = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Viewer, SessionId.New(), WorkspaceId: workspace);
+        Assert.False((await engine.AuthorizeAsync(viewer, capability, resource, CancellationToken.None)).Allowed);
+        var collaborator = viewer with { WorkspaceRole = WorkspaceRole.Collaborator };
+        Assert.False((await engine.AuthorizeAsync(collaborator, capability, resource, CancellationToken.None)).Allowed);
+        var sandbox = new Principal(PrincipalKind.Peer, PeerId: PeerId.New(), PeerTrustLevel: PeerTrustLevel.Sandbox, RunId: RunId.New());
+        Assert.False((await engine.AuthorizeAsync(sandbox, capability, resource, CancellationToken.None)).Allowed);
     }
 }

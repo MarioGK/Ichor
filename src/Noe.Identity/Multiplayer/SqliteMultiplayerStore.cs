@@ -953,9 +953,9 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
             {
                 await using DbCommand cmd = CreateCommand(unit, """
                     INSERT INTO drive_learning_proposals
-                      (proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms)
+                      (proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms, workspace_id)
                     VALUES
-                      (@proposal_id, @project_id, @path, @base_version, @patch, @proposed_by_user_id, @source_thread_id, @state, @decided_by, @decided_at_ms, @created_at_ms);
+                      (@proposal_id, @project_id, @path, @base_version, @patch, @proposed_by_user_id, @source_thread_id, @state, @decided_by, @decided_at_ms, @created_at_ms, @workspace_id);
                     """);
                 AddParam(cmd, "@proposal_id", p.ProposalId);
                 AddParam(cmd, "@project_id", p.ProjectId.Value);
@@ -968,6 +968,8 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
                 AddParam(cmd, "@decided_by", p.DecidedBy?.Value);
                 AddParam(cmd, "@decided_at_ms", p.DecidedAt?.ToUnixTimeMilliseconds());
                 AddParam(cmd, "@created_at_ms", record.CreatedAt.ToUnixTimeMilliseconds());
+                // default(WorkspaceId).Value is "", the legacy/unbound marker (R-RET15A H1).
+                AddParam(cmd, "@workspace_id", record.WorkspaceId.Value);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 return 0;
             },
@@ -979,7 +981,7 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
             async (conn, tx, token) =>
             {
                 await using DbCommand cmd = CreateCommand(conn, tx, """
-                    SELECT proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms
+                    SELECT proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms, workspace_id
                     FROM drive_learning_proposals
                     WHERE proposal_id = @proposal_id;
                     """);
@@ -994,7 +996,7 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
             async (conn, tx, token) =>
             {
                 await using DbCommand cmd = CreateCommand(conn, tx, """
-                    SELECT proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms
+                    SELECT proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms, workspace_id
                     FROM drive_learning_proposals
                     WHERE project_id = @project_id
                     ORDER BY created_at_ms ASC;
@@ -1021,7 +1023,7 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
             async (unit, token) =>
             {
                 await using DbCommand select = CreateCommand(unit, """
-                    SELECT proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms
+                    SELECT proposal_id, project_id, path, base_version, patch, proposed_by_user_id, source_thread_id, state, decided_by, decided_at_ms, created_at_ms, workspace_id
                     FROM drive_learning_proposals
                     WHERE proposal_id = @proposal_id;
                     """);
@@ -1413,7 +1415,9 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
             State: Enum.Parse<LearningProposalState>(reader.GetString(7), ignoreCase: true),
             DecidedBy: reader.IsDBNull(8) ? null : new UserId(reader.GetString(8)),
             DecidedAt: reader.IsDBNull(9) ? null : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(9)));
-        return new LearningProposalRecord(proposal, DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(10)));
+        string? workspaceText = reader.IsDBNull(11) ? null : reader.GetString(11);
+        WorkspaceId workspaceId = WorkspaceId.TryParse(workspaceText, out WorkspaceId parsed) ? parsed : default;
+        return new LearningProposalRecord(proposal, DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(10)), workspaceId);
     }
 
     private static DbCommand CreateCommand(IWriteUnit unit, string sql) =>

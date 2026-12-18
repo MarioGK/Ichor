@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -575,6 +576,45 @@ public sealed class IdentitySessionTests
         h.Time.Advance(TimeSpan.FromMinutes(2));
         Fails(await Guess(), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
         Fails(await Guess(), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+    }
+
+    [Fact]
+    public async Task RRet15aM5_LockedKeysNeverGrowPastTheBound_AndHandleSpraysCannotUnlockRealAccounts()
+    {
+        const int bound = 16;
+        var h = new Harness(o =>
+        {
+            o.MaxTrackedSignInKeys = bound;
+            o.MaxFailedSignInAttempts = 1;
+            o.MaxSignInLockout = TimeSpan.FromMinutes(10);
+        });
+        var alice = await h.CreateUserAsync("alice");
+        Fails(await h.Service.OpenSessionWithTokenAsync(alice.UserId, "wrong passphrase".AsMemory(), Device, Ua, null, Ct),
+            NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+
+        // Every sprayed handle locks on its first failure, so the table fills with nothing but locked keys.
+        for (var i = 0; i < bound * 3; i++)
+        {
+            h.Time.Advance(TimeSpan.FromMilliseconds(10));
+            Fails(await h.Service.OpenSessionByHandleWithTokenAsync($"ghost{i}", "nope".AsMemory(), Device, Ua, null, Ct),
+                NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+            Assert.True(TrackedSignInKeys(h.Service) <= bound);
+        }
+
+        Assert.Equal(bound, TrackedSignInKeys(h.Service));
+        // The real account stays locked; the newest sprayed handle is still tracked and locked.
+        Fails(await h.Service.OpenSessionWithTokenAsync(alice.UserId, Passphrase.AsMemory(), Device, Ua, null, Ct),
+            NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        Fails(await h.Service.OpenSessionByHandleWithTokenAsync($"ghost{bound * 3 - 1}", "nope".AsMemory(), Device, Ua, null, Ct),
+            NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+    }
+
+    private static int TrackedSignInKeys(IdentitySessionService service)
+    {
+        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+        object limiter = typeof(IdentitySessionService).GetField("_limiter", Private)!.GetValue(service)!;
+        var entries = (System.Collections.ICollection)limiter.GetType().GetField("_entries", Private)!.GetValue(limiter)!;
+        return entries.Count;
     }
 
     [Fact]

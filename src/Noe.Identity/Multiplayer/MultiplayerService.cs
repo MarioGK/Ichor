@@ -971,7 +971,8 @@ public sealed class MultiplayerService : IMultiplayerService
             DecidedBy: autoApprove ? actorUserId : null,
             DecidedAt: autoApprove ? now : null);
 
-        await _store.InsertLearningProposalAsync(new LearningProposalRecord(proposal, now), ct).ConfigureAwait(false);
+        // Bind the proposal to the workspace it was submitted in so only that workspace's owner can decide it (R-RET15A H1).
+        await _store.InsertLearningProposalAsync(new LearningProposalRecord(proposal, now, workspace), ct).ConfigureAwait(false);
         await RecordAuditInternalAsync(
             workspace,
             new ActorAttribution(actorUserId, actorUserId, RunAsPolicy.Actor, _authorityTermProvider.CurrentTerm),
@@ -1018,6 +1019,21 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<DriveLearningProposal>.Failure(
                 NoeErrorCode.PolicyDenied,
                 $"Principal is not scoped to workspace '{workspace.Value}'.");
+        }
+
+        // The decision must target the workspace the proposal was submitted in (R-RET15A H1). A proposal's workspace
+        // never changes after insert, so this read cannot race the decision below.
+        LearningProposalRecord? existing = await _store.GetLearningProposalAsync(proposalId, ct).ConfigureAwait(false);
+        if (existing is null)
+        {
+            return NoeResult<DriveLearningProposal>.Failure(
+                NoeErrorCode.NotFound,
+                $"Proposal '{proposalId}' was not found.");
+        }
+
+        if (LearningProposalDecisionDenial(actor, existing, workspace) is { } denial)
+        {
+            return NoeResult<DriveLearningProposal>.Failure(NoeErrorCode.PolicyDenied, denial);
         }
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
@@ -1178,6 +1194,27 @@ public sealed class MultiplayerService : IMultiplayerService
         }
 
         return actor.WorkspaceId is { } own && own != default ? filter with { WorkspaceId = own } : null;
+    }
+
+    /// <summary>
+    /// Why <paramref name="actor"/> may not decide <paramref name="existing"/> in <paramref name="workspace"/>, or null
+    /// when the decision may proceed. A proposal bound to a workspace may be decided only in that workspace by a
+    /// principal scoped to it. A legacy proposal with no workspace binding, or one bound to the unscoped fallback,
+    /// fails closed to instance administrators so no workspace owner can decide another workspace's learning.
+    /// </summary>
+    private static string? LearningProposalDecisionDenial(Principal actor, LearningProposalRecord existing, WorkspaceId workspace)
+    {
+        WorkspaceId bound = existing.WorkspaceId;
+        if (bound == default || bound == UnscopedWorkspace)
+        {
+            return actor.Kind == PrincipalKind.User && actor.IsInstanceAdmin
+                ? null
+                : $"Drive learning proposal '{existing.Proposal.ProposalId}' has no workspace binding; only an instance administrator may decide it.";
+        }
+
+        return bound == workspace && actor.IsInWorkspace(bound)
+            ? null
+            : $"Principal is not scoped to the workspace of Drive learning proposal '{existing.Proposal.ProposalId}'.";
     }
 
     /// <summary>A refusal when the request exists in a workspace the actor is not scoped to; null otherwise.</summary>

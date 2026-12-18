@@ -469,10 +469,11 @@ public sealed class PolicyServiceTests
     {
         var h = CreateHarness();
         var now = h.Clock.GetUtcNow();
-        var resource = new ResourceRef("workspace", "ws-1");
+        var workspace = WorkspaceId.New();
+        var resource = new ResourceRef("workspace", "ws-1", WorkspaceId: workspace);
         var cap = new Capability(capabilityName);
 
-        var ownerNoStepUp = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New());
+        var ownerNoStepUp = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New(), WorkspaceId: workspace);
         var noStepUp = await h.Engine.AuthorizeAsync(ownerNoStepUp, cap, resource, CancellationToken.None);
         Assert.False(noStepUp.Allowed);
         Assert.True(noStepUp.RequiresStepUp);
@@ -485,11 +486,67 @@ public sealed class PolicyServiceTests
         var ownerFresh = ownerNoStepUp with { StepUpVerifiedAt = now - TimeSpan.FromMinutes(2) };
         Assert.True((await h.Engine.AuthorizeAsync(ownerFresh, cap, resource, CancellationToken.None)).Allowed);
 
-        var collaborator = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Collaborator, SessionId.New(), StepUpVerifiedAt: now);
+        var collaborator = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Collaborator, SessionId.New(), StepUpVerifiedAt: now,
+            WorkspaceId: workspace);
         Assert.False((await h.Engine.AuthorizeAsync(collaborator, cap, resource, CancellationToken.None)).Allowed);
 
-        var viewer = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Viewer, SessionId.New(), StepUpVerifiedAt: now);
+        var viewer = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Viewer, SessionId.New(), StepUpVerifiedAt: now,
+            WorkspaceId: workspace);
         Assert.False((await h.Engine.AuthorizeAsync(viewer, cap, resource, CancellationToken.None)).Allowed);
+    }
+
+    [Fact]
+    public async Task RRet15aM3_WorkspaceRoleWithoutWorkspace_GrantsNothing_EvenOnUnscopedResources()
+    {
+        var h = CreateHarness();
+        var now = h.Clock.GetUtcNow();
+        var unscopedResource = new ResourceRef("project", "proj-1");
+        var owner = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New(), StepUpVerifiedAt: now);
+
+        foreach (var roleOnly in new[] { owner, owner with { WorkspaceId = default(WorkspaceId) } })
+        {
+            foreach (var capability in new[] { "project.read", "thread.create", "policy.unfreeze", "authority.recover" })
+            {
+                var decision = await h.Engine.AuthorizeAsync(roleOnly, new Capability(capability), unscopedResource, CancellationToken.None);
+                Assert.False(decision.Allowed);
+                Assert.False(decision.RequiresStepUp);
+            }
+        }
+
+        // A workspace-scoped role keeps its ordinary rights on a resource that names no workspace.
+        var scoped = owner with { WorkspaceId = WorkspaceId.New() };
+        Assert.True((await h.Engine.AuthorizeAsync(scoped, new Capability("project.read"), unscopedResource, CancellationToken.None)).Allowed);
+        Assert.True((await h.Engine.AuthorizeAsync(scoped, new Capability("policy.unfreeze"), unscopedResource, CancellationToken.None)).Allowed);
+
+        // An instance administrator needs no workspace.
+        var admin = owner with { IsInstanceAdmin = true };
+        Assert.True((await h.Engine.AuthorizeAsync(admin, new Capability("project.read"), unscopedResource, CancellationToken.None)).Allowed);
+    }
+
+    [Theory]
+    [InlineData("authority.recover")]
+    [InlineData("authority.transfer")]
+    [InlineData("peer.revoke")]
+    [InlineData("peer.retire")]
+    [InlineData("secret.rotate")]
+    [InlineData("credential.vault_key")]
+    [InlineData("credential.github_app_key")]
+    [InlineData("credential.netbird_admin_key")]
+    public async Task RRet15aM3_InstanceLevelCapabilities_OnUnscopedResource_RequireInstanceAdmin(string capabilityName)
+    {
+        var h = CreateHarness();
+        var workspace = WorkspaceId.New();
+        var cap = new Capability(capabilityName);
+        var owner = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New(),
+            StepUpVerifiedAt: h.Clock.GetUtcNow(), WorkspaceId: workspace);
+        var instanceResource = new ResourceRef("instance", "authority");
+
+        var workspaceOwner = await h.Engine.AuthorizeAsync(owner, cap, instanceResource, CancellationToken.None);
+        Assert.False(workspaceOwner.Allowed);
+        Assert.False(workspaceOwner.RequiresStepUp);
+
+        Assert.True((await h.Engine.AuthorizeAsync(owner with { IsInstanceAdmin = true }, cap, instanceResource, CancellationToken.None)).Allowed);
+        Assert.True((await h.Engine.AuthorizeAsync(owner with { IsInstanceAdmin = true, WorkspaceId = null }, cap, instanceResource, CancellationToken.None)).Allowed);
     }
 
     [Fact]
@@ -518,7 +575,7 @@ public sealed class PolicyServiceTests
     public async Task AuthorizeAsync_ViewerIsReadOnly_AndCannotMutateOrReadSecrets()
     {
         var h = CreateHarness();
-        var viewer = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Viewer, SessionId.New());
+        var viewer = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Viewer, SessionId.New(), WorkspaceId: WorkspaceId.New());
         var resource = new ResourceRef("project", "proj-1");
 
         Assert.True((await h.Engine.AuthorizeAsync(viewer, new Capability("project.read"), resource, CancellationToken.None)).Allowed);

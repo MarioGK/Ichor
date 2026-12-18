@@ -145,9 +145,15 @@ public sealed record UserNoteSaveResult(
     UserNoteRecord? Note = null,
     string? Message = null);
 
+/// <summary>
+/// A stored Drive learning proposal. <paramref name="WorkspaceId"/> binds the proposal to the workspace it was
+/// submitted in; <c>default</c> marks a legacy record written before the binding existed, which only an instance
+/// administrator may decide (R-RET15A H1).
+/// </summary>
 public sealed record LearningProposalRecord(
     DriveLearningProposal Proposal,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    WorkspaceId WorkspaceId = default);
 
 public sealed record LearningProposalDecisionResult(
     NeedsYouMutationStatus Status,

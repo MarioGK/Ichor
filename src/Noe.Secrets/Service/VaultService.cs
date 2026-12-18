@@ -138,7 +138,10 @@ public sealed partial class VaultService : IVaultService, IDisposable
         return member;
     }
 
-    /// <summary>With a registered ownership source, a workspace principal may only target scopes its workspace owns.</summary>
+    /// <summary>
+    /// With a registered ownership source, a workspace principal may only target scopes its workspace owns; an unknown
+    /// scope (null owner) is refused. Without one, <paramref name="required"/> decides: true fails closed.
+    /// </summary>
     private async ValueTask<bool> ScopeOwnedByActor(Principal actor, SecretScope scope, string? scopeId, bool required,
         CancellationToken ct)
     {
@@ -212,7 +215,11 @@ public sealed partial class VaultService : IVaultService, IDisposable
         var admin = InstanceAdmin(actor);
         if (!admin && (!UiClaimant(actor) || !InWorkspace(actor) || InstanceOnly(scope, name, adminOnly)))
             return Denied<SecretMetadata>();
-        if (!await MembershipConfirmed(actor, ct) || !await ScopeOwnedByActor(actor, scope, scopeId, required: false, ct) ||
+        // With a registered IVaultScopeOwnership the target scope must belong to the writer's workspace; an unknown or
+        // foreign scope is refused whatever `required` says. Only without an ownership source does a non-admin write
+        // stay allowed (for compatibility) and the new row is then owned by the writer's workspace (R-RET15A L7).
+        if (!await MembershipConfirmed(actor, ct) ||
+            !await ScopeOwnedByActor(actor, scope, scopeId, required: _scopeOwnership is not null, ct) ||
             !await Allowed(actor, "secret.write", Resource(scope, scopeId, workspace: admin ? null : actor.WorkspaceId), ct))
             return Denied<SecretMetadata>();
         lock (_gate)

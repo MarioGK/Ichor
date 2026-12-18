@@ -72,7 +72,8 @@ public static class MultiplayerSchemaSql
           state               TEXT    NOT NULL CHECK (state IN ('open', 'approved', 'rejected', 'superseded')),
           decided_by          TEXT,
           decided_at_ms       INTEGER,
-          created_at_ms       INTEGER NOT NULL
+          created_at_ms       INTEGER NOT NULL,
+          workspace_id        TEXT    NOT NULL DEFAULT ''
         );
 
         CREATE INDEX IF NOT EXISTS ix_drive_learning_proposals_project_state
@@ -162,6 +163,16 @@ public static class MultiplayerSchemaSql
 
 public static class MultiplayerSchemaInitializer
 {
+    /// <summary>
+    /// Columns added after a table first shipped. <c>CREATE TABLE IF NOT EXISTS</c> leaves an existing table alone,
+    /// so each is added by an idempotent <c>ALTER TABLE ... ADD COLUMN</c> when <c>pragma_table_info</c> lacks it.
+    /// </summary>
+    private static readonly (string Table, string Column, string Definition)[] AddedColumns =
+    [
+        // R-RET15A H1: binds a Drive learning proposal to its workspace; '' marks a legacy, unbound proposal.
+        ("drive_learning_proposals", "workspace_id", "TEXT NOT NULL DEFAULT ''"),
+    ];
+
     public static async ValueTask InitializeAsync(DbConnection connection, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -170,9 +181,13 @@ public static class MultiplayerSchemaInitializer
             await connection.OpenAsync(ct).ConfigureAwait(false);
         }
 
-        await using DbCommand command = connection.CreateCommand();
-        command.CommandText = MultiplayerSchemaSql.SchemaSql;
-        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await using (DbCommand command = connection.CreateCommand())
+        {
+            command.CommandText = MultiplayerSchemaSql.SchemaSql;
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await AddMissingColumnsAsync(connection, transaction: null, ct).ConfigureAwait(false);
     }
 
     public static async ValueTask InitializeAsync(ISqliteWriteExecutor writeExecutor, CancellationToken ct = default)
@@ -181,12 +196,47 @@ public static class MultiplayerSchemaInitializer
         await writeExecutor.ExecuteAsync(
             static async (unit, token) =>
             {
-                await using DbCommand command = unit.Connection.CreateCommand();
-                command.Transaction = unit.Transaction;
-                command.CommandText = MultiplayerSchemaSql.SchemaSql;
-                await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                await using (DbCommand command = unit.Connection.CreateCommand())
+                {
+                    command.Transaction = unit.Transaction;
+                    command.CommandText = MultiplayerSchemaSql.SchemaSql;
+                    await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+
+                await AddMissingColumnsAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
                 return 0;
             },
             ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask AddMissingColumnsAsync(DbConnection connection, DbTransaction? transaction, CancellationToken ct)
+    {
+        foreach ((string table, string column, string definition) in AddedColumns)
+        {
+            await using DbCommand probe = connection.CreateCommand();
+            probe.Transaction = transaction;
+            probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info(@table) WHERE name = @column;";
+            AddParameter(probe, "@table", table);
+            AddParameter(probe, "@column", column);
+            long present = Convert.ToInt64(await probe.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
+            if (present > 0)
+            {
+                continue;
+            }
+
+            await using DbCommand alter = connection.CreateCommand();
+            alter.Transaction = transaction;
+            // Identifiers come from the constant table above, never from input.
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private static void AddParameter(DbCommand command, string name, object value)
+    {
+        DbParameter parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
     }
 }

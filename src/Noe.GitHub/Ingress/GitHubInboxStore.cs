@@ -46,7 +46,17 @@ public static class GitHubIngressSchemaSql
             expires_at_ms INTEGER NOT NULL
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_received ON github_inbox_deliveries(received_at_ms);
-        CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_payload ON github_inbox_deliveries(payload_digest, event_name, received_at_ms);
+        """;
+
+    /// <summary>
+    /// Index for payload-replay detection, created by <see cref="GitHubInboxStore.EnsureSchemaAsync"/> after
+    /// <see cref="Create"/> (which stays the verbatim DDL frozen in the v2 migration). Replays are matched on the payload
+    /// digest alone: <c>X-GitHub-Event</c> is not covered by the signature, so it cannot scope dedupe (R-RET15A M6).
+    /// The superseded <c>(payload_digest, event_name, received_at_ms)</c> index is dropped.
+    /// </summary>
+    public const string ReplayIndex = """
+        DROP INDEX IF EXISTS ix_github_inbox_deliveries_payload;
+        CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_payload_received ON github_inbox_deliveries(payload_digest, received_at_ms);
         """;
 }
 
@@ -108,7 +118,9 @@ public sealed class GitHubInboxStore
             await _writer.ExecuteAsync((unit, _) =>
             {
                 using var command = Command(unit, GitHubIngressSchemaSql.Create);
-                return ValueTask.FromResult(command.ExecuteNonQuery());
+                command.ExecuteNonQuery();
+                using var replayIndex = Command(unit, GitHubIngressSchemaSql.ReplayIndex);
+                return ValueTask.FromResult(replayIndex.ExecuteNonQuery());
             }, ct).ConfigureAwait(false);
             _schemaReady = true;
         }
@@ -120,8 +132,9 @@ public sealed class GitHubInboxStore
 
     /// <param name="record">The delivery to commit.</param>
     /// <param name="payloadReplayWindow">
-    /// When positive, a new delivery ID whose event and payload digest match a delivery received within this window is
-    /// a replay of a captured signed body: it is deduplicated against the original receipt and enqueues nothing.
+    /// When positive, a new delivery ID whose payload digest matches a delivery received within this window is a replay
+    /// of a captured signed body, whatever <c>X-GitHub-Event</c> it claims (the header is unsigned): it is deduplicated
+    /// against the original receipt and enqueues nothing.
     /// </param>
     /// <param name="ct">Cancellation.</param>
     public async ValueTask<GitHubInboxCommitResult> CommitAsync(GitHubInboxRecord record, CancellationToken ct = default,
@@ -306,15 +319,19 @@ public sealed class GitHubInboxStore
         }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The earliest delivery in <paramref name="window"/> with the same signed payload digest. The event name is
+    /// deliberately not compared: it comes from the unsigned <c>X-GitHub-Event</c> header (R-RET15A M6).
+    /// </summary>
     private static string? FindPayloadReplayOriginal(IWriteUnit unit, GitHubDeliveryContext delivery, TimeSpan window)
     {
         long since = (delivery.ReceivedAt - window).ToUnixTimeMilliseconds();
         using var query = Command(unit, """
             SELECT d.delivery_id FROM github_inbox_deliveries d
             JOIN inbox_receipts r ON r.source = $source AND r.delivery_id = d.delivery_id
-            WHERE d.payload_digest = $digest AND d.event_name = $name AND d.delivery_id <> $delivery AND d.received_at_ms >= $since
+            WHERE d.payload_digest = $digest AND d.delivery_id <> $delivery AND d.received_at_ms >= $since
             ORDER BY d.received_at_ms LIMIT 1
-            """, ("$source", Source), ("$digest", delivery.PayloadDigest.Value), ("$name", delivery.EventName),
+            """, ("$source", Source), ("$digest", delivery.PayloadDigest.Value),
             ("$delivery", delivery.DeliveryId), ("$since", since));
         return query.ExecuteScalar() as string;
     }

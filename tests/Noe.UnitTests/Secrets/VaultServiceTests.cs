@@ -479,6 +479,72 @@ public sealed class VaultServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RRet15aL7_BindSecretRequest_RechecksTheClaimantsMembership()
+    {
+        var membership = Substitute.For<IWorkspaceMembershipChecker>();
+        membership.IsActiveMemberAsync(User.UserId!.Value, WorkspaceA, WorkspaceRole.Collaborator, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(false));
+        using var vault = new VaultService(_keys, new InMemoryVaultStore(), _clock, AllowAll(), membership: membership);
+        var target = Target();
+        Assert.True((await vault.CreateSecretRequestBindingAsync(Admin, target, default)).IsSuccess);
+
+        // A removed or demoted member cannot answer the request it once claimed.
+        var stale = await vault.BindSecretRequestAsync(User, target.RequestId, target.Version, Payload, default);
+        Assert.Equal(NoeErrorCode.PolicyDenied, stale.Error?.Code);
+        // Nor can a claimant that names no workspace at all.
+        var unscoped = await vault.BindSecretRequestAsync(User with { WorkspaceId = null }, target.RequestId, target.Version, Payload, default);
+        Assert.Equal(NoeErrorCode.PolicyDenied, unscoped.Error?.Code);
+
+        membership.IsActiveMemberAsync(User.UserId!.Value, WorkspaceA, WorkspaceRole.Collaborator, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(true));
+        var bound = await vault.BindSecretRequestAsync(User, target.RequestId, target.Version, Payload, default);
+        Assert.True(bound.IsSuccess);
+        Assert.Equal(64, bound.Value.RefId.Length);
+    }
+
+    [Fact]
+    public async Task RRet15aL7_RegisteredScopeOwnership_RefusesForeignAndUnknownScopesOnWrite()
+    {
+        var ownership = Substitute.For<IVaultScopeOwnership>();
+        var foreignProject = new ProjectId("p-foreign");
+        ownership.GetOwningWorkspaceAsync(SecretScope.Project, Project.Value, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<WorkspaceId?>(WorkspaceA));
+        ownership.GetOwningWorkspaceAsync(SecretScope.Project, foreignProject.Value, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<WorkspaceId?>(WorkspaceB));
+        using var vault = new VaultService(_keys, new InMemoryVaultStore(), _clock, AllowAll(), scopeOwnership: ownership);
+        var ownerA = OwnerIn(WorkspaceA);
+
+        Assert.True((await vault.WriteAsync(ownerA, SecretScope.Project, Project.Value, "ci_token", Payload, default)).IsSuccess);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await vault.WriteAsync(ownerA, SecretScope.Project, foreignProject.Value, "ci_token", Payload, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await vault.WriteAsync(ownerA, SecretScope.Provider, "unregistered", "api_key", Payload, default)).Error?.Code);
+        // An instance administrator is not bound to the ownership source.
+        Assert.True((await vault.WriteAsync(OwnerIn(WorkspaceB, instanceAdmin: true), SecretScope.Provider, "unregistered", "api_key",
+            Payload, default)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task RRet15aL9_ConsumedRequestAnswer_StaysMaskedForTheRetirementGraceAfterTheRequestExpires()
+    {
+        const string answer = "one-use-request-answer-value";
+        var target = Target();
+        Assert.True((await _vault.CreateSecretRequestBindingAsync(Admin, target, default)).IsSuccess);
+        var binding = (await _vault.BindSecretRequestAsync(User, target.RequestId, target.Version,
+            Encoding.UTF8.GetBytes(answer), default)).Value;
+        Assert.True((await _vault.ConsumeSecretRequestAsync(Peer, binding, _ => { }, default)).IsSuccess);
+        Assert.Equal("***", Mask(_vault.CreateMasker(), answer));
+
+        // The request tombstone expires after five minutes; its answer is still masked for the 24-hour grace.
+        _clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.Equal("***", Mask(_vault.CreateMasker(), answer));
+        _clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromMinutes(2));
+        Assert.Equal("***", Mask(_vault.CreateMasker(), answer));
+        _clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.Equal(answer, Mask(_vault.CreateMasker(), answer));
+    }
+
+    [Fact]
     public async Task MissingPolicyEngineFailsClosed()
     {
         using var unguarded = new VaultService(_keys, new InMemoryVaultStore(), _clock);
@@ -570,6 +636,9 @@ public sealed class VaultServiceTests : IDisposable
         var expired = await Answer(Target());
         _clock.Advance(TimeSpan.FromMinutes(5));
         Assert.False((await _vault.ConsumeSecretRequestAsync(Peer, expired, _ => { }, default)).IsSuccess);
+        // An expired answer stays masked for the retirement grace (R-RET15A L9), and only then is forgotten.
+        Assert.Equal("***", Mask(_vault.CreateMasker(), Value));
+        _clock.Advance(TimeSpan.FromHours(24) + TimeSpan.FromMinutes(1));
         Assert.Equal(Value, Mask(_vault.CreateMasker(), Value));
     }
 

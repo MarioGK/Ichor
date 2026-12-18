@@ -420,6 +420,11 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
             var current = await ledger.PlanAsync(Intent(request, effect.EffectKind), CancellationToken.None);
             if (current.EffectId != effect.EffectId || current.EffectState != EffectState.OutcomeUnknown)
                 throw;
+            // The OutcomeUnknown must still be this worker's own dispatch: the term it dispatched under and the one
+            // attempt it made. A retry authorized under a newer term (or another attempt) re-dispatches the effect;
+            // a stale worker must not reconcile or complete that dispatch as if it were its own (R-RESBXLOW L4).
+            if (current.DispatchedTerm != request.AuthorityTerm || current.Attempts != effect.Attempts + 1)
+                throw new StaleAuthorityTermException(effect.EffectId, request.AuthorityTerm);
         }
     }
 

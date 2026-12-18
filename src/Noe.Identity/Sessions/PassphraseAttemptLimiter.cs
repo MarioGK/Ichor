@@ -35,7 +35,9 @@ internal sealed class PassphraseAttemptLimiter
 
     public static string UserKey(Noe.Primitives.UserId user) => "user:" + user.Value;
 
-    public static string HandleKey(string? normalizedHandle) => "handle:" + (normalizedHandle ?? string.Empty);
+    private const string HandleKeyPrefix = "handle:";
+
+    public static string HandleKey(string? normalizedHandle) => HandleKeyPrefix + (normalizedHandle ?? string.Empty);
 
     /// <summary>True while <paramref name="key"/> is locked out; no passphrase work may run for it.</summary>
     public bool IsLockedOut(string key)
@@ -94,6 +96,10 @@ internal sealed class PassphraseAttemptLimiter
         return new HashSlot(_hashSlots);
     }
 
+    /// <summary>
+    /// Makes room for one new key. Afterwards fewer than <see cref="IdentitySessionOptions.MaxTrackedSignInKeys"/> keys
+    /// remain, so the table never exceeds the bound even when every tracked key is locked out (R-RET15A M5).
+    /// </summary>
     private void Prune(DateTimeOffset now)
     {
         foreach (var (key, entry) in _entries)
@@ -107,6 +113,20 @@ internal sealed class PassphraseAttemptLimiter
         {
             foreach (var key in _entries.Where(e => e.Value.LockedUntil <= now)
                          .OrderBy(e => e.Value.LastFailure).Take(_entries.Count / 4 + 1).Select(e => e.Key).ToArray())
+                _entries.Remove(key);
+        }
+
+        // Every remaining key is locked. Release only as many as the new key needs: unknown-handle keys before real
+        // accounts, so a spray of made-up handles cannot unlock a real account, then the soonest to expire, which
+        // lose the least lockout, then the oldest failure.
+        int excess = _entries.Count - _options.MaxTrackedSignInKeys + 1;
+        if (excess > 0)
+        {
+            foreach (var key in _entries
+                         .OrderBy(e => e.Key.StartsWith(HandleKeyPrefix, StringComparison.Ordinal) ? 0 : 1)
+                         .ThenBy(e => e.Value.LockedUntil)
+                         .ThenBy(e => e.Value.LastFailure)
+                         .Take(excess).Select(e => e.Key).ToArray())
                 _entries.Remove(key);
         }
     }
