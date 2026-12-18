@@ -143,6 +143,16 @@ public sealed class DirectApiSessionState
         lock (_gate) return [.. _messages];
     }
 
+    /// <summary>Atomically snapshots the messages together with the cursor they correspond to.</summary>
+    public IReadOnlyList<DirectApiMessage> SnapshotMessages(out long cursor)
+    {
+        lock (_gate)
+        {
+            cursor = _cursor;
+            return [.. _messages];
+        }
+    }
+
     public IReadOnlyList<DirectApiToolDefinition> SnapshotTools()
     {
         lock (_gate) return [.. _tools];
@@ -192,6 +202,50 @@ public sealed class DirectApiSessionState
                 _lastInputTokens = tokens;
             }
             _cursor++;
+        }
+    }
+
+    /// <summary>
+    /// Compare-and-swap form of <see cref="ReplaceMessages"/>. Under the state lock, fails (writing nothing) when the
+    /// cursor moved past <paramref name="expectedCursor"/> (a steer, user or assistant message landed), when
+    /// <paramref name="expectedOwner"/> is given and the owner (thread, epoch, generation) changed, or when
+    /// <paramref name="rewrite"/> declines by returning null. Otherwise <paramref name="rewrite"/> receives the exact
+    /// messages the cursor names, its result replaces them and the cursor advances. <paramref name="rewrite"/> runs under
+    /// the lock: it must be fast and must not call back into this state.
+    /// </summary>
+    public bool TryReplaceMessages(
+        long expectedCursor,
+        Func<IReadOnlyList<DirectApiMessage>, IEnumerable<DirectApiMessage>?> rewrite,
+        long? newEstimatedTokens = null,
+        ProviderSession? expectedOwner = null)
+    {
+        ArgumentNullException.ThrowIfNull(rewrite);
+        lock (_gate)
+        {
+            if (_cursor != expectedCursor || (expectedOwner is not null && _session != expectedOwner))
+            {
+                return false;
+            }
+
+            if (rewrite([.. _messages]) is not { } replacement)
+            {
+                return false;
+            }
+
+            List<DirectApiMessage> next = [.. replacement];
+            if (next.Any(static m => m is null))
+            {
+                throw new ArgumentException("Rewritten conversation must not contain null messages.", nameof(rewrite));
+            }
+
+            _messages.Clear();
+            _messages.AddRange(next);
+            if (newEstimatedTokens is { } tokens)
+            {
+                _lastInputTokens = tokens;
+            }
+            _cursor++;
+            return true;
         }
     }
 

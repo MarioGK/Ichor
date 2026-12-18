@@ -20,7 +20,7 @@ using Noe.ReplayTests.Fixtures;
 
 namespace Noe.ReplayTests.Antigravity;
 
-public sealed class AntigravityAdapterTests
+public sealed partial class AntigravityAdapterTests
 {
     private const string V15Fixture = "Antigravity/acp_init_and_steer_v1_5_plus.jsonl";
     private const string Pre15Fixture = "Antigravity/acp_init_and_steer_pre_1_5.jsonl";
@@ -1325,7 +1325,7 @@ public sealed class AntigravityAdapterTests
 
         public bool IsClosed { get; private set; }
 
-        public string StderrDiagnostics => string.Empty;
+        public string StderrDiagnostics { get; init; } = string.Empty;
 
         public void Inject(string line) => _inbound.Writer.TryWrite(line);
 

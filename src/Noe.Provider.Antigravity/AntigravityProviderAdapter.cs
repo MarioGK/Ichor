@@ -49,6 +49,9 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
     private readonly IReadOnlyDictionary<string, string>? _hostEnvironment;
     private readonly SemaphoreSlim _connectionGate = new(1, 1);
     private readonly ConcurrentDictionary<string, AntigravityLiveSession> _sessions = new(StringComparer.Ordinal);
+    private readonly Lock _sessionGate = new();
+    private readonly HashSet<string> _pendingOpens = new(StringComparer.Ordinal);
+    private readonly ConditionalWeakTable<AntigravityActiveTurn, TurnFence> _turnFences = new();
     private readonly ClientHandler _clientHandler;
     private AntigravityAcpConnection? _connection;
     private InitializeInfo? _initialize;
@@ -123,46 +126,171 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
         }
 
         var workspace = Path.GetFullPath(request.WorkspacePath);
+        var resumeToken = string.IsNullOrWhiteSpace(request.ResumeToken) ? null : request.ResumeToken;
+        if (resumeToken is not null)
+        {
+            if (!init.LoadSession)
+                throw new AntigravityCapabilityNotSupportedException(ProviderCapabilities.ResumeBySessionId, "This agy build does not advertise session/load.");
+
+            // Fence before contacting the agent: session/load replays history as session/update notifications, which
+            // must never reach a turn the current owner is running. A newer epoch of the same thread takes the open
+            // session over; anything else fails closed. Otherwise the token is reserved until the load settles.
+            if (await TryTakeOverAsync(resumeToken, request, workspace, connection, ct).ConfigureAwait(false) is { } takenOver)
+                return takenOver;
+        }
+
         var parameters = new JsonObject { ["cwd"] = workspace, ["mcpServers"] = new JsonArray() };
         if (BuildSessionMeta(init) is { } meta)
             parameters["_meta"] = meta;
 
-        string nativeId;
-        if (!string.IsNullOrWhiteSpace(request.ResumeToken))
+        bool reserved = resumeToken is not null;
+        try
         {
-            if (!init.LoadSession)
-                throw new AntigravityCapabilityNotSupportedException(ProviderCapabilities.ResumeBySessionId, "This agy build does not advertise session/load.");
-            parameters["sessionId"] = request.ResumeToken;
-            var loaded = await connection.RequestAsync("session/load", parameters, ct).ConfigureAwait(false);
-            ThrowIfFailed("session/load", loaded);
-            nativeId = request.ResumeToken;
+            string nativeId;
+            if (resumeToken is not null)
+            {
+                parameters["sessionId"] = resumeToken;
+                var loaded = await connection.RequestAsync("session/load", parameters, ct).ConfigureAwait(false);
+                ThrowIfFailed("session/load", loaded);
+                nativeId = resumeToken;
+            }
+            else
+            {
+                var created = await connection.RequestAsync("session/new", parameters, ct).ConfigureAwait(false);
+                ThrowIfFailed("session/new", created);
+                nativeId = created.Result is { ValueKind: JsonValueKind.Object } r && r.TryGetProperty("sessionId", out var sid) && sid.ValueKind == JsonValueKind.String
+                    ? sid.GetString()!
+                    : throw new AntigravityProtocolException("session/new result is missing sessionId.");
+            }
+
+            var session = new ProviderSession(
+                InstanceId,
+                Generation,
+                request.ThreadId,
+                request.OwnerEpoch,
+                new ProviderThreadId(nativeId),
+                ResumeToken: nativeId,
+                OpenedAt: _timeProvider.GetUtcNow());
+
+            var live = new AntigravityLiveSession(session, workspace, connection);
+            reserved = false;
+            RegisterSession(nativeId, live, releaseReservation: resumeToken is not null);
+
+            if (_options.AwaitMcpReadinessOnOpen && _options.ProfileMcpServerNames.Count > 0)
+            {
+                try
+                {
+                    live.McpReadiness = await WaitForMcpReadinessAsync(session, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // The caller never receives this session: do not leave it registered (and routable) behind.
+                    if (_sessions.TryRemove(KeyValuePair.Create(nativeId, live)))
+                        live.CancelPendingElicitations();
+                    throw;
+                }
+            }
+
+            return session;
         }
-        else
+        finally
         {
-            var created = await connection.RequestAsync("session/new", parameters, ct).ConfigureAwait(false);
-            ThrowIfFailed("session/new", created);
-            nativeId = created.Result is { ValueKind: JsonValueKind.Object } r && r.TryGetProperty("sessionId", out var sid) && sid.ValueKind == JsonValueKind.String
-                ? sid.GetString()!
-                : throw new AntigravityProtocolException("session/new result is missing sessionId.");
+            if (reserved)
+            {
+                lock (_sessionGate)
+                    _pendingOpens.Remove(resumeToken!);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Decides a resume of <paramref name="token"/> without contacting the agent. Returns the advanced handle when the
+    /// session is already open for the same thread at a lower epoch (the superseded turn is fenced, ended and
+    /// cancelled); returns null after reserving the token for a fresh <c>session/load</c>; throws for an equal or
+    /// lower epoch (<see cref="NoeErrorCode.StaleEpoch"/>), another thread, another workspace or a concurrent open.
+    /// </summary>
+    private async Task<ProviderSession?> TryTakeOverAsync(
+        string token, OpenSessionRequest request, string workspace, AntigravityAcpConnection connection, CancellationToken ct)
+    {
+        AntigravityLiveSession? existing;
+        AntigravityLiveSession? stale = null;
+        ProviderSession? advanced = null;
+        AntigravityActiveTurn? superseded = null;
+        lock (_sessionGate)
+        {
+            if (_pendingOpens.Contains(token))
+                throw new AntigravityAdapterException(new NoeError(NoeErrorCode.Conflict, $"Antigravity session '{token}' is already being opened."));
+
+            if (!_sessions.TryGetValue(token, out existing) || existing.Connection.IsClosed || !ReferenceEquals(existing.Connection, connection))
+            {
+                // An entry left on a replaced connection cannot be taken over: reload it on the live one.
+                if (existing is not null && _sessions.TryRemove(KeyValuePair.Create(token, existing)))
+                    stale = existing;
+                _pendingOpens.Add(token);
+                existing = null;
+            }
+            else
+            {
+                var current = existing.Session;
+                if (current.ThreadId != request.ThreadId)
+                {
+                    throw new AntigravityAdapterException(new NoeError(
+                        NoeErrorCode.Conflict,
+                        $"OwnerEpochMismatch: Antigravity session '{token}' is owned by thread {current.ThreadId}, not {request.ThreadId}."));
+                }
+
+                if (request.OwnerEpoch <= current.OwnerEpoch)
+                {
+                    throw new AntigravityAdapterException(new NoeError(
+                        NoeErrorCode.StaleEpoch,
+                        $"OwnerEpochMismatch: Antigravity session '{token}' is already open at epoch {current.OwnerEpoch}; epoch {request.OwnerEpoch} cannot resume it."));
+                }
+
+                if (!string.Equals(existing.WorkspaceRoot, workspace, StringComparison.Ordinal))
+                {
+                    throw new AntigravityAdapterException(new NoeError(
+                        NoeErrorCode.Conflict,
+                        $"Antigravity session '{token}' is open for another workspace; resume it with the same working directory."));
+                }
+
+                advanced = existing.AdvanceOwnerEpoch(current, request.OwnerEpoch);
+                superseded = existing.ActiveTurn;
+                if (superseded is not null)
+                    CloseTurn(existing, superseded);
+            }
         }
 
-        var session = new ProviderSession(
-            InstanceId,
-            Generation,
-            request.ThreadId,
-            request.OwnerEpoch,
-            new ProviderThreadId(nativeId),
-            ResumeToken: nativeId,
-            OpenedAt: _timeProvider.GetUtcNow());
+        stale?.CancelPendingElicitations();
+        if (existing is null)
+            return null;
 
-        var live = new AntigravityLiveSession(session, workspace, connection);
-        if (!_sessions.TryAdd(nativeId, live))
-            throw new AntigravityAdapterException(new NoeError(NoeErrorCode.Conflict, $"Antigravity session '{nativeId}' is already open."));
+        existing.CancelPendingElicitations();
+        if (superseded is not null)
+        {
+            try
+            {
+                await connection.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = token }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is AntigravityProtocolException or IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                // Best effort: the superseded turn is already fenced and ended on this side.
+            }
+        }
 
-        if (_options.AwaitMcpReadinessOnOpen && _options.ProfileMcpServerNames.Count > 0)
-            live.McpReadiness = await WaitForMcpReadinessAsync(session, ct).ConfigureAwait(false);
+        return advanced;
+    }
 
-        return session;
+    private void RegisterSession(string nativeId, AntigravityLiveSession live, bool releaseReservation)
+    {
+        lock (_sessionGate)
+        {
+            if (releaseReservation)
+                _pendingOpens.Remove(nativeId);
+            if (live.Connection.IsClosed)
+                throw new IOException($"Antigravity ACP connection closed while opening session '{nativeId}'.");
+            if ((!releaseReservation && _pendingOpens.Contains(nativeId)) || !_sessions.TryAdd(nativeId, live))
+                throw new AntigravityAdapterException(new NoeError(NoeErrorCode.Conflict, $"Antigravity session '{nativeId}' is already open."));
+        }
     }
 
     public async IAsyncEnumerable<ProviderEvent> RunTurnAsync(
@@ -213,6 +341,7 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
 
             if (sendFailure is not null)
             {
+                CloseTurn(live, active);
                 yield return sendFailure;
                 yield break;
             }
@@ -238,13 +367,16 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
 
                 if (cancelled)
                 {
+                    MarkTurnClosed(active); // no steer may join a turn that is being cancelled
                     await CancelAndDrainAsync(live, active).ConfigureAwait(false);
+                    CloseTurn(live, active);
                     yield return stamp.Completed(translator.LastUsage, TurnStopReason.Interrupted);
                     yield break;
                 }
 
                 if (live.CurrentOwnerEpoch != session.OwnerEpoch)
                 {
+                    CloseTurn(live, active);
                     yield return stamp.Failed(ProviderFailureKind.Protocol, $"OwnerEpochMismatch: epoch {session.OwnerEpoch} was superseded by {live.CurrentOwnerEpoch}; events are fenced.", retryable: false);
                     yield break;
                 }
@@ -263,13 +395,16 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
                         break;
 
                     case TurnItem.ConnectionLost lost:
+                        CloseTurn(live, active);
                         yield return lost.Fault is not null
                             ? stamp.Failed(ProviderFailureKind.Protocol, $"Antigravity ACP stream failed closed: {lost.Fault.Message}", retryable: false)
                             : stamp.Failed(ProviderFailureKind.Transport, "Antigravity ACP connection closed before the turn completed.", retryable: true);
                         yield break;
                 }
 
-                if (initialResponse is not null && active.OutstandingPrompts <= 0)
+                // Close atomically with the outstanding-prompt check so a concurrent steer either lands before the
+                // terminal event (and keeps the turn open) or is refused; it never reaches a finished turn.
+                if (initialResponse is not null && TryCloseTurn(live, active, requireIdle: true))
                 {
                     yield return Terminal(stamp, initialResponse, translator.LastUsage);
                     yield break;
@@ -278,7 +413,7 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
         }
         finally
         {
-            live.EndTurn(active);
+            CloseTurn(live, active);
         }
     }
 
@@ -314,8 +449,20 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
         var live = RequireOwnedSession(session);
         var active = live.ActiveTurn
             ?? throw new AntigravityAdapterException(new NoeError(NoeErrorCode.Conflict, $"No running turn to steer on Antigravity session '{live.NativeId}'."));
+        if (active.OwnerEpoch != session.OwnerEpoch)
+        {
+            throw new AntigravityAdapterException(new NoeError(
+                NoeErrorCode.StaleEpoch,
+                $"OwnerEpochMismatch: the running turn ({active.RunId}) on Antigravity session '{live.NativeId}' belongs to epoch {active.OwnerEpoch}."));
+        }
 
-        active.ReservePrompt();
+        if (!TryReservePrompt(active))
+        {
+            throw new AntigravityAdapterException(new NoeError(
+                NoeErrorCode.Conflict,
+                $"The turn ({active.RunId}) on Antigravity session '{live.NativeId}' has already completed; start a new turn instead."));
+        }
+
         try
         {
             await live.Connection
@@ -460,9 +607,19 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
         }
 
         var connection = new AntigravityAcpConnection(transport, _options.RpcResponseTimeout, _timeProvider, _clientHandler);
-        connection.Start();
+        HandshakeOutcome outcome;
+        try
+        {
+            connection.Start();
+            outcome = await HandshakeAsync(connection, diagnostics, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Cancellation or an unexpected failure mid-handshake: never leak the agy process.
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
 
-        var outcome = await HandshakeAsync(connection, diagnostics, ct).ConfigureAwait(false);
         if (outcome.Status is not (ProbeStatus.Ready or ProbeStatus.Degraded))
         {
             await connection.DisposeAsync().ConfigureAwait(false);
@@ -496,7 +653,9 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
             return HandshakeOutcome.Failed(ProbeStatus.Unreachable);
         }
 
-        int protocolVersion = result.TryGetProperty("protocolVersion", out var pv) && pv.TryGetInt32(out var parsedPv) ? parsedPv : -1;
+        int protocolVersion = result.TryGetProperty("protocolVersion", out var pv) && pv.ValueKind == JsonValueKind.Number && pv.TryGetInt32(out var parsedPv)
+            ? parsedPv
+            : -1;
         if (protocolVersion is < 1 or > RequestedProtocolVersion)
         {
             diagnostics.Add($"Unsupported ACP protocol version {protocolVersion}.");
@@ -683,6 +842,51 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
             return (ProviderFailureKind.ContextOverflow, false);
         return (ProviderFailureKind.Unknown, false);
     }
+
+    private TurnFence FenceOf(AntigravityActiveTurn turn) => _turnFences.GetValue(turn, static _ => new TurnFence());
+
+    /// <summary>Reserves a steer prompt unless the turn has closed (terminal event decided).</summary>
+    private bool TryReservePrompt(AntigravityActiveTurn turn)
+    {
+        var fence = FenceOf(turn);
+        lock (fence.Gate)
+        {
+            if (fence.Closed)
+                return false;
+            turn.ReservePrompt();
+            return true;
+        }
+    }
+
+    private void MarkTurnClosed(AntigravityActiveTurn turn)
+    {
+        var fence = FenceOf(turn);
+        lock (fence.Gate)
+            fence.Closed = true;
+    }
+
+    /// <summary>
+    /// Closes <paramref name="turn"/> (no further steer is accepted) and releases it from <paramref name="live"/>, before
+    /// the terminal event is yielded. With <paramref name="requireIdle"/>, refuses while a steer prompt is outstanding.
+    /// </summary>
+    private bool TryCloseTurn(AntigravityLiveSession live, AntigravityActiveTurn turn, bool requireIdle)
+    {
+        var fence = FenceOf(turn);
+        lock (fence.Gate)
+        {
+            if (!fence.Closed)
+            {
+                if (requireIdle && turn.OutstandingPrompts > 0)
+                    return false;
+                fence.Closed = true;
+            }
+        }
+
+        live.EndTurn(turn);
+        return true;
+    }
+
+    private void CloseTurn(AntigravityLiveSession live, AntigravityActiveTurn turn) => TryCloseTurn(live, turn, requireIdle: false);
 
     private async Task CancelAndDrainAsync(AntigravityLiveSession live, AntigravityActiveTurn active)
     {
@@ -884,25 +1088,10 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
         if (!AntigravityEnvironmentBuilder.IsWithin(full, live.WorkspaceRoot))
             throw new AcpMethodException(AcpErrorCodes.InvalidParams, "fs/read_text_file is confined to the session workspace.");
 
-        // Refuse to traverse links below the workspace root so a link cannot point reads outside it.
-        var cursor = Path.TrimEndingDirectorySeparator(live.WorkspaceRoot);
-        foreach (var segment in full[(cursor.Length + 1)..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-        {
-            cursor = Path.Combine(cursor, segment);
-            FileSystemInfo info = Directory.Exists(cursor) ? new DirectoryInfo(cursor) : new FileInfo(cursor);
-            if (info.Exists && info.LinkTarget is not null)
-                throw new AcpMethodException(AcpErrorCodes.InvalidParams, "fs/read_text_file does not follow links.");
-        }
-
-        var file = new FileInfo(full);
-        if (!file.Exists)
-            throw new AcpMethodException(AcpErrorCodes.ResourceNotFound, "File not found.");
-        if (file.Length > _options.MaxClientFileReadBytes)
-            throw new AcpMethodException(AcpErrorCodes.InvalidParams, "File exceeds the client read bound.");
-
-        var text = await File.ReadAllTextAsync(full, Encoding.UTF8, ct).ConfigureAwait(false);
-        int? line = parameters.TryGetProperty("line", out var l) && l.TryGetInt32(out var li) && li >= 1 ? li : null;
-        int? limit = parameters.TryGetProperty("limit", out var lm) && lm.TryGetInt32(out var lmi) && lmi >= 0 ? lmi : null;
+        // One handle, opened component by component without following links, checked regular, read with a bound.
+        var text = await AntigravityWorkspaceFileReader.ReadAsync(live.WorkspaceRoot, full, _options.MaxClientFileReadBytes, ct).ConfigureAwait(false);
+        int? line = parameters.TryGetProperty("line", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var li) && li >= 1 ? li : null;
+        int? limit = parameters.TryGetProperty("limit", out var lm) && lm.ValueKind == JsonValueKind.Number && lm.TryGetInt32(out var lmi) && lmi >= 0 ? lmi : null;
         if (line is not null || limit is not null)
         {
             var lines = text.Split('\n');
@@ -912,6 +1101,13 @@ public sealed class AntigravityProviderAdapter : INoeProviderAdapter, IAsyncDisp
         }
 
         return new JsonObject { ["content"] = text };
+    }
+
+    /// <summary>Per-turn closure flag; guards the steer reservation against the terminal decision.</summary>
+    private sealed class TurnFence
+    {
+        public readonly Lock Gate = new();
+        public bool Closed;
     }
 
     private sealed record HandshakeOutcome(ProbeStatus Status, ProviderGeneration? Generation, ProviderCapabilities Capabilities, InitializeInfo? Init)

@@ -1,16 +1,18 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Noe.Provider.Antigravity.Protocol;
 
 namespace Noe.Provider.Antigravity.Transport;
 
 /// <summary>
 /// OS-process <see cref="IAntigravityAcpTransport"/> for <c>agy acp</c>: <see cref="ProcessStartInfo.ArgumentList"/>
 /// (no shell), an environment rebuilt from scratch (ambient variables cleared), per-instance state directories created
-/// with owner-only permissions, UTF-8 NDJSON over stdin/stdout, bounded stderr capture, and
-/// <c>SIGTERM</c> → <c>SIGKILL</c> shutdown.
+/// with owner-only permissions, UTF-8 NDJSON over stdin/stdout with a bounded line reader, bounded stderr capture, and
+/// <c>SIGTERM</c> → <c>SIGKILL</c> shutdown of <c>agy</c> and every descendant (language server, MCP servers).
 /// </summary>
 public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
 {
@@ -22,16 +24,21 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Lock _stderrLock = new();
+    private readonly Lock _lifecycleLock = new();
     private readonly StringBuilder _stderr = new();
     private readonly TaskCompletionSource<int> _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _stderrDrainTask;
+    private readonly BoundedLineReader _stdout;
     private int _closed;
+    private Task? _closeTask;
+    private Task? _disposeTask;
 
     private ProcessAntigravityAcpTransport(Process process, TimeSpan shutdownGracePeriod, TimeProvider timeProvider)
     {
         _process = process;
         _shutdownGracePeriod = shutdownGracePeriod;
         _timeProvider = timeProvider;
+        _stdout = new BoundedLineReader(process.StandardOutput, AntigravityAcpConnection.MaxLineChars);
         _process.Exited += OnProcessExited;
         _stderrDrainTask = DrainStderrAsync();
         if (_process.HasExited)
@@ -116,6 +123,10 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         }
     }
 
+    /// <summary>
+    /// Reads LF/CRLF-delimited lines. A line longer than <see cref="AntigravityAcpConnection.MaxLineChars"/> fails with
+    /// <see cref="AntigravityProtocolException"/> as soon as the bound is crossed: nothing past the bound is buffered.
+    /// </summary>
     public async IAsyncEnumerable<string> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -123,7 +134,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
             string? line;
             try
             {
-                line = await _process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
+                line = await _stdout.ReadLineAsync(ct).ConfigureAwait(false);
             }
             catch (IOException)
             {
@@ -142,10 +153,33 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         }
     }
 
-    public async Task CloseAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Closes stdin, sends <c>SIGTERM</c>, waits the grace period, then kills the whole tree. Descendants are
+    /// snapshotted before shutdown starts so the language server and MCP children are killed even when <c>agy</c>
+    /// itself exits gracefully and they are reparented. Every caller awaits the same shutdown.
+    /// </summary>
+    public Task CloseAsync(CancellationToken ct = default)
     {
-        if (Interlocked.Exchange(ref _closed, 1) != 0)
-            return;
+        Task closeTask;
+        lock (_lifecycleLock)
+            closeTask = _closeTask ??= CloseCoreAsync(ct);
+        return closeTask;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Task disposeTask;
+        lock (_lifecycleLock)
+            disposeTask = _disposeTask ??= DisposeCoreAsync();
+        return new ValueTask(disposeTask);
+    }
+
+    private async Task CloseCoreAsync(CancellationToken ct)
+    {
+        Interlocked.Exchange(ref _closed, 1);
+
+        // Snapshot before closing stdin: agy may exit on EOF and orphan its children immediately.
+        IReadOnlyList<ProcessIdentity> descendants = _exitTcs.Task.IsCompleted ? [] : ProcessTree.CaptureDescendants(_process);
 
         try
         {
@@ -169,9 +203,11 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
                 }
                 catch (TimeoutException)
                 {
+                    // Escalate to SIGKILL below.
                 }
                 catch (OperationCanceledException)
                 {
+                    // Escalate to SIGKILL below so no child leaks.
                 }
             }
         }
@@ -185,8 +221,12 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
             }
             catch (TimeoutException)
             {
+                // Best-effort wait after SIGKILL.
             }
         }
+
+        // agy is gone (or was killed with its live tree); anything it started that is still running is an orphan.
+        ProcessTree.KillSurvivors(descendants);
 
         try
         {
@@ -197,7 +237,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         }
     }
 
-    public async ValueTask DisposeAsync()
+    private async Task DisposeCoreAsync()
     {
         await CloseAsync(CancellationToken.None).ConfigureAwait(false);
         _process.Exited -= OnProcessExited;
@@ -216,24 +256,23 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
+    /// <summary>Captures stderr in fixed-size chunks up to the bound; the remainder is read and dropped.</summary>
     private async Task DrainStderrAsync()
     {
+        var buffer = new char[4096];
         try
         {
-            while (await _process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (true)
             {
+                var read = await _process.StandardError.ReadAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+
                 lock (_stderrLock)
                 {
                     var remaining = MaxCapturedStderrChars - _stderr.Length;
-                    if (remaining <= 1)
-                        continue;
-                    if (_stderr.Length > 0)
-                    {
-                        _stderr.Append('\n');
-                        remaining--;
-                    }
-
-                    _stderr.Append(line.AsSpan(0, Math.Min(line.Length, remaining)));
+                    if (remaining > 0)
+                        _stderr.Append(buffer.AsSpan(0, Math.Min(read, remaining)));
                 }
             }
         }
@@ -266,10 +305,14 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         {
             if (process.HasExited)
                 return;
-            if ((OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) && PosixKill(process.Id, isKill ? 9 : 15) == 0)
-                return;
             if (isKill)
+            {
                 process.Kill(entireProcessTree: true);
+                return;
+            }
+
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                _ = PosixKill(process.Id, 15);
         }
         catch (InvalidOperationException)
         {
@@ -281,6 +324,257 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int PosixKill(int pid, int sig);
+
+    /// <summary>
+    /// Line reader over a <see cref="TextReader"/> that never holds more than <c>maxLineChars</c> characters of one
+    /// line (plus one read buffer): an oversize line fails closed instead of growing an unbounded string.
+    /// </summary>
+    private sealed class BoundedLineReader(TextReader reader, int maxLineChars)
+    {
+        private readonly char[] _buffer = new char[8192];
+        private readonly StringBuilder _line = new();
+        private int _pos;
+        private int _length;
+        private bool _skipNextLf;
+        private bool _eof;
+
+        public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
+        {
+            _line.Clear();
+            while (true)
+            {
+                if (_pos >= _length)
+                {
+                    if (_eof)
+                        return _line.Length > 0 ? Take() : null;
+
+                    _pos = 0;
+                    _length = await reader.ReadAsync(_buffer.AsMemory(), ct).ConfigureAwait(false);
+                    if (_length == 0)
+                    {
+                        _eof = true;
+                        return _line.Length > 0 ? Take() : null;
+                    }
+                }
+
+                if (_skipNextLf)
+                {
+                    _skipNextLf = false;
+                    if (_buffer[_pos] == '\n')
+                    {
+                        _pos++;
+                        continue;
+                    }
+                }
+
+                var span = _buffer.AsSpan(_pos, _length - _pos);
+                var newline = span.IndexOfAny('\r', '\n');
+                var segment = newline >= 0 ? span[..newline] : span;
+                if ((long)_line.Length + segment.Length > maxLineChars)
+                    throw new AntigravityProtocolException($"ACP line exceeds {maxLineChars} characters.");
+                _line.Append(segment);
+
+                if (newline < 0)
+                {
+                    _pos = _length;
+                    continue;
+                }
+
+                _pos += newline + 1;
+                if (span[newline] == '\r')
+                {
+                    if (_pos < _length)
+                    {
+                        if (_buffer[_pos] == '\n')
+                            _pos++;
+                    }
+                    else
+                    {
+                        _skipNextLf = true;
+                    }
+                }
+
+                return Take();
+            }
+        }
+
+        private string Take()
+        {
+            var line = _line.ToString();
+            _line.Clear();
+            return line;
+        }
+    }
+
+    /// <summary>
+    /// Descendant snapshot and orphan cleanup. <c>agy</c> is not a process-group leader (no shell wrapper), so a signal
+    /// to it never reaches its children, and once it exits they are reparented where <see cref="Process.Kill(bool)"/>
+    /// cannot find them. Each descendant is recorded with its start time so a recycled pid is never signalled.
+    /// </summary>
+    private static class ProcessTree
+    {
+        private const int MaxProcesses = 4096;
+
+        public static IReadOnlyList<ProcessIdentity> CaptureDescendants(Process root)
+        {
+            int rootPid;
+            try
+            {
+                if (root.HasExited)
+                    return [];
+                rootPid = root.Id;
+            }
+            catch (InvalidOperationException)
+            {
+                return [];
+            }
+
+            try
+            {
+                if (OperatingSystem.IsLinux())
+                    return CaptureLinux(rootPid);
+                if (OperatingSystem.IsMacOS())
+                    return CaptureMac(rootPid);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
+            {
+            }
+
+            return [];
+        }
+
+        public static void KillSurvivors(IReadOnlyList<ProcessIdentity> descendants)
+        {
+            foreach (var descendant in descendants)
+            {
+                if (!IsSameProcessAlive(descendant))
+                    continue;
+                try
+                {
+                    using var process = Process.GetProcessById(descendant.Pid);
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+                {
+                    // Exited (or became unreachable) between the identity check and the kill.
+                }
+            }
+        }
+
+        private static List<ProcessIdentity> CaptureLinux(int rootPid)
+        {
+            var children = new Dictionary<int, List<ProcessIdentity>>();
+            foreach (var directory in Directory.EnumerateDirectories("/proc"))
+            {
+                if (!int.TryParse(Path.GetFileName(directory), NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
+                    continue;
+                if (!TryReadLinuxStat(pid, out var parent, out var startTime, out var zombie) || zombie)
+                    continue;
+                if (!children.TryGetValue(parent, out var list))
+                    children[parent] = list = [];
+                list.Add(new ProcessIdentity(pid, startTime));
+            }
+
+            var result = new List<ProcessIdentity>();
+            var seen = new HashSet<int> { rootPid };
+            var queue = new Queue<int>();
+            queue.Enqueue(rootPid);
+            while (queue.Count > 0 && result.Count < MaxProcesses)
+            {
+                if (!children.TryGetValue(queue.Dequeue(), out var direct))
+                    continue;
+                foreach (var child in direct)
+                {
+                    if (!seen.Add(child.Pid))
+                        continue;
+                    result.Add(child);
+                    queue.Enqueue(child.Pid);
+                }
+            }
+
+            return result;
+        }
+
+        private static List<ProcessIdentity> CaptureMac(int rootPid)
+        {
+            var result = new List<ProcessIdentity>();
+            var seen = new HashSet<int> { rootPid };
+            var queue = new Queue<int>();
+            queue.Enqueue(rootPid);
+            var buffer = new int[1024];
+            while (queue.Count > 0 && result.Count < MaxProcesses)
+            {
+                Array.Clear(buffer);
+                if (ProcListChildPids(queue.Dequeue(), buffer, buffer.Length * sizeof(int)) <= 0)
+                    continue;
+                // The return value is a byte count on some releases and a pid count on others: read every non-zero slot.
+                foreach (var pid in buffer)
+                {
+                    if (pid <= 0 || !seen.Add(pid) || !TryGetStartTicks(pid, out var start))
+                        continue;
+                    result.Add(new ProcessIdentity(pid, start));
+                    queue.Enqueue(pid);
+                }
+            }
+
+            return result;
+        }
+
+        private static bool IsSameProcessAlive(ProcessIdentity identity)
+        {
+            if (OperatingSystem.IsLinux())
+                return TryReadLinuxStat(identity.Pid, out _, out var start, out var zombie) && !zombie && start == identity.StartTime;
+            return TryGetStartTicks(identity.Pid, out var ticks) && ticks == identity.StartTime;
+        }
+
+        /// <summary>Parses <c>/proc/[pid]/stat</c>: field 3 state, field 4 ppid, field 22 start time (clock ticks since boot).</summary>
+        private static bool TryReadLinuxStat(int pid, out int parent, out long startTime, out bool zombie)
+        {
+            parent = 0;
+            startTime = 0;
+            zombie = false;
+            string text;
+            try
+            {
+                text = File.ReadAllText($"/proc/{pid.ToString(CultureInfo.InvariantCulture)}/stat");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+
+            // comm (field 2) is parenthesised and may itself contain spaces or ')'.
+            var close = text.LastIndexOf(')');
+            if (close < 0 || close + 2 >= text.Length)
+                return false;
+            var fields = text[(close + 2)..].Split(' ');
+            if (fields.Length < 20)
+                return false;
+            zombie = fields[0] is "Z" or "X";
+            return int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out parent)
+                && long.TryParse(fields[19], NumberStyles.None, CultureInfo.InvariantCulture, out startTime);
+        }
+
+        private static bool TryGetStartTicks(int pid, out long ticks)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                ticks = process.StartTime.ToUniversalTime().Ticks;
+                return !process.HasExited;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+            {
+                ticks = 0;
+                return false;
+            }
+        }
+
+        [DllImport("libproc", EntryPoint = "proc_listchildpids")]
+        private static extern int ProcListChildPids(int ppid, [Out] int[] buffer, int bufferSize);
+    }
+
+    private readonly record struct ProcessIdentity(int Pid, long StartTime);
 }
 
 /// <summary>Default OS-process factory for <see cref="ProcessAntigravityAcpTransport"/>.</summary>

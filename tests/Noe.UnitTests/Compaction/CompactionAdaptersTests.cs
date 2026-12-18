@@ -75,6 +75,8 @@ public sealed class CompactionAdaptersTests
         public long CompactionGeneration { get; set; }
         public TaskCompletionSource? Preparing { get; set; }
         public TaskCompletionSource? Adopting { get; set; }
+        public Action? BeforePublish { get; set; }
+        public bool SkipPublish { get; set; }
         public int Adoptions { get; private set; }
         public AgentCompactionSnapshot CaptureCompactionSnapshot() =>
             new Snapshot(State.Session, CompactionGeneration, State.SnapshotMessages());
@@ -87,18 +89,21 @@ public sealed class CompactionAdaptersTests
         }
 
         public async Task<AgentAdoptionResult> TryAdoptCompaction(AgentCompactionPreparation prepared,
-            CancellationToken ct)
+            AgentCompactionPublisher publisher, CancellationToken ct)
         {
             Adoptions++;
             if (Adopting != null) await Adopting.Task.WaitAsync(ct);
             var snapshot = Assert.IsType<Snapshot>(prepared.Snapshot);
-            var live = State.SnapshotMessages();
+            var live = publisher.Snapshot(out var cursor);
             if (snapshot.Generation != CompactionGeneration || live.Count < snapshot.MessageCount ||
                 !snapshot.Prefix.Zip(live).All(pair => ReferenceEquals(pair.First, pair.Second)))
                 return new(AgentAdoptionStatus.Stale, CompactionGeneration);
 
+            BeforePublish?.Invoke();
             var cut = snapshot.MessageCount - prepared.KeptMessageCount;
-            State.ReplaceMessages([new(DirectApiRole.System, "summary"), .. live.Skip(cut)], 250);
+            if (!SkipPublish && !publisher.TryPublish(cursor,
+                    current => [new(DirectApiRole.System, "summary"), .. current.Skip(cut)], 250))
+                return new(AgentAdoptionStatus.Stale, CompactionGeneration);
             return new(AgentAdoptionStatus.Adopted, ++CompactionGeneration, live.Count - snapshot.MessageCount, 900, 250);
         }
     }
@@ -243,6 +248,74 @@ public sealed class CompactionAdaptersTests
             agent.State.SnapshotMessages().Select(m => m.Content));
     }
 
+    [Fact]
+    public async Task Direct_adoption_never_overwrites_a_message_that_lands_after_validation()
+    {
+        var agent = new Agent();
+        using var adapter = await DirectAsync(agent);
+        var bridge = new DirectApiSpeculativeCompactionBridge(adapter);
+        var state = agent.State;
+        var session = state.Session;
+        var handle = (await bridge.PrepareAsync(session, Request, None)).Value;
+        // A steer lands after the session validated its snapshot but before it publishes.
+        agent.BeforePublish = () => state.AddMessage(new(DirectApiRole.User, "steer"));
+
+        var outcome = await bridge.AdoptAsync(session, handle, Intent(handle), None);
+
+        Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
+        Assert.Equal("StaleCursor", outcome.Reason);
+        Assert.Equal(["one", "two", "keep", "steer"], state.SnapshotMessages().Select(m => m.Content));
+        Assert.Equal(0, agent.CompactionGeneration);
+    }
+
+    [Fact]
+    public async Task Direct_adopted_without_an_atomic_publish_is_refused()
+    {
+        var agent = new Agent { SkipPublish = true };
+        using var adapter = await DirectAsync(agent);
+        var bridge = new DirectApiSpeculativeCompactionBridge(adapter);
+        var session = agent.State.Session;
+        var handle = (await bridge.PrepareAsync(session, Request, None)).Value;
+
+        var outcome = await bridge.AdoptAsync(session, handle, Intent(handle), None);
+
+        Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
+        Assert.Equal(["one", "two", "keep"], agent.State.SnapshotMessages().Select(m => m.Content));
+    }
+
+    [Fact]
+    public void DirectApiSessionState_TryReplaceMessages_is_a_compare_and_swap_on_cursor_and_owner()
+    {
+        var owner = new ProviderSession(new("direct"), ProviderGeneration.DirectApi("1.0.0"), ThreadId.New(),
+            OwnerEpoch.New(), ProviderThreadId.New(), null, DateTimeOffset.UnixEpoch);
+        var state = new DirectApiSessionState(owner);
+        state.AddMessage(new(DirectApiRole.User, "a"));
+        state.AddMessage(new(DirectApiRole.Assistant, "b"));
+        var snapshot = state.SnapshotMessages(out var cursor);
+        Assert.Equal(2, cursor);
+        Assert.Equal(2, snapshot.Count);
+
+        // A concurrent message moved the cursor: nothing is written and the message survives.
+        state.AddMessage(new(DirectApiRole.User, "steer"));
+        var calls = 0;
+        Assert.False(state.TryReplaceMessages(cursor, _ => { calls++; return [new(DirectApiRole.System, "summary")]; }));
+        Assert.Equal(0, calls);
+        Assert.Equal(["a", "b", "steer"], state.SnapshotMessages().Select(m => m.Content));
+
+        // A newer owner epoch fences the old adopter even at the current cursor.
+        Assert.False(state.TryReplaceMessages(state.Cursor, _ => [], expectedOwner: owner with { OwnerEpoch = owner.OwnerEpoch.Next() }));
+        // The rewrite may decline.
+        Assert.False(state.TryReplaceMessages(state.Cursor, _ => null));
+        Assert.Equal(3, state.Cursor);
+
+        // Success rewrites exactly the messages the cursor names and advances the cursor.
+        Assert.True(state.TryReplaceMessages(state.Cursor,
+            current => [new(DirectApiRole.System, "summary"), .. current.Skip(2)], 42, owner));
+        Assert.Equal(["summary", "steer"], state.SnapshotMessages().Select(m => m.Content));
+        Assert.Equal(4, state.Cursor);
+        Assert.Equal(42, state.LastInputTokens);
+    }
+
     private sealed class CodexClient(CodexAsyncCompactionSchema schema) : ICodexAsyncCompactionClient
     {
         public List<CodexCompactionNotification> Items { get; } = [];
@@ -349,6 +422,7 @@ public sealed class CompactionAdaptersTests
         public TaskCompletionSource Delivered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Consuming { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public PiPreparedCompactionPayload? Payload { get; private set; }
+        public void Emit(string line) => _stream.Writer.TryWrite(line);
 
         public ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
         {
@@ -380,7 +454,7 @@ public sealed class CompactionAdaptersTests
                     Assert.StartsWith(PiPreparedCompactionSupport.PreparedCompactionCommandPrefix, message);
                     Payload = PiPreparedCompactionPayload.FromBase64(message[PiPreparedCompactionSupport.PreparedCompactionCommandPrefix.Length..]);
                     Delivered.SetResult();
-                    if (reply != "silent")
+                    if (reply is not ("silent" or "slow"))
                         _stream.Writer.TryWrite(reply == "unhandled"
                             ? """{"type":"response","id":"noe-0","command":"prompt","success":true,"data":{"disposition":"ignored"}}"""
                             : """{"type":"response","id":"noe-0","command":"prompt","success":true,"data":{"disposition":"handled"}}""");
@@ -388,12 +462,13 @@ public sealed class CompactionAdaptersTests
                 case ("noe-1", "compact"):
                     _stream.Writer.TryWrite("""{"type":"response","id":"noe-1","command":"compact","success":true}""");
                     Consuming.SetResult();
-                    if (reply != "no-end")
+                    if (reply is not ("no-end" or "slow"))
                         _stream.Writer.TryWrite(reply switch
                         {
                             "mismatch" => end.Replace("prepared", "different"),
                             "wrong-cut" => end.Replace("\"b\"", "\"a\""),
                             "missing" => """{"type":"compaction_end","aborted":false}""",
+                            "aborted" => """{"type":"compaction_end","aborted":true}""",
                             _ => end
                         });
                     break;
@@ -414,8 +489,13 @@ public sealed class CompactionAdaptersTests
         public ValueTask DisposeAsync() => new(CloseAsync());
     }
 
-    private sealed class PiFixture(string reply, FakeTimeProvider clock) : IPiRpcTransportFactory, IAsyncDisposable
+    private sealed class PiFixture(string reply, FakeTimeProvider clock, bool observed = true)
+        : IPiRpcTransportFactory, IAsyncDisposable
     {
+        public const string End = """
+            {"type":"compaction_end","aborted":false,"result":{"summary":"prepared","firstKeptEntryId":"b","tokensBefore":900,"estimatedTokensAfter":250}}
+            """;
+
         private readonly PiProviderOptions _options = new() { QueryStateOnOpen = false };
         public Transport Live { get; } = new("noe-", reply);
         public Transport Helper { get; } = new("noe-h-", "success");
@@ -429,7 +509,7 @@ public sealed class CompactionAdaptersTests
             var cli = Substitute.For<IPiCliVersionRunner>();
             cli.GetVersionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<CancellationToken>()).Returns(new PiVersionCommandResult(true, 0, "pi 1.4.0", ""));
-            var transport = new PiCompactionTransportFactory(this);
+            IPiRpcTransportFactory transport = observed ? new PiCompactionTransportFactory(this) : this;
             Adapter = new(_options, transport, cli, clock);
             Assert.Equal(ProbeStatus.Ready, (await Adapter.ProbeAsync(None)).Status);
             var session = await Adapter.OpenSessionAsync(Open("/pi/live"), None);
@@ -452,6 +532,7 @@ public sealed class CompactionAdaptersTests
     [Theory]
     [InlineData("success", true)]
     [InlineData("unhandled", false)]
+    [InlineData("aborted", false)]
     [InlineData("mismatch", false)]
     [InlineData("wrong-cut", false)]
     [InlineData("missing", false)]
@@ -471,8 +552,82 @@ public sealed class CompactionAdaptersTests
         Assert.Equal("b", pi.Live.Payload.LeafId);
         Assert.Equal("/pi/live", pi.Live.Payload.SessionFile);
         var row = await _store.GetAsync(CompactionAdoptionRecord.Key(handle.SourceSessionId, handle.CopySessionId), None);
-        Assert.Equal(success ? CompactionAdoptionStatus.Completed : CompactionAdoptionStatus.Aborted, row!.State);
+        // Before compact (unhandled) or a Pi-confirmed abort is certainly not swapped: rolled back. After compact an
+        // unverified acknowledgement is uncertain: K01 resolves it from the native pointer instead (no pointer here).
+        var expected = success ? CompactionAdoptionStatus.Completed
+            : reply is "unhandled" or "aborted" ? CompactionAdoptionStatus.Aborted : CompactionAdoptionStatus.FallbackNative;
+        Assert.Equal(expected, row!.State);
+        Assert.Equal(expected == CompactionAdoptionStatus.Aborted, row.Intent!.State == CompactionAdoptionState.RolledBack);
         Assert.False(pi.Live.IsClosed);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("mismatch")]
+    [InlineData("wrong-cut")]
+    public async Task Pi_unverified_acknowledgement_after_compact_is_uncertain_not_rejected(string reply)
+    {
+        await using var pi = new PiFixture(reply, _clock);
+        await pi.StartAsync();
+        var session = pi.Session;
+        var handle = (await pi.Coordinator.PrepareAsync(session, Request, None)).Value;
+
+        var error = await Assert.ThrowsAsync<CompactionOutcomeUncertainException>(() =>
+            pi.Coordinator.AdoptAsync(session, handle, Intent(handle), None));
+
+        Assert.IsNotAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(["prompt", "compact"], pi.Live.Commands);
+    }
+
+    [Fact]
+    public async Task Pi_reject_is_reserved_for_failures_before_compact_is_sent()
+    {
+        await using var pi = new PiFixture("unhandled", _clock);
+        await pi.StartAsync();
+        var session = pi.Session;
+        var handle = (await pi.Coordinator.PrepareAsync(session, Request, None)).Value;
+
+        var outcome = await pi.Coordinator.AdoptAsync(session, handle, Intent(handle), None);
+
+        Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
+        Assert.Equal(["prompt"], pi.Live.Commands);
+    }
+
+    [Fact]
+    public async Task Pi_outer_deadline_covers_every_bounded_step_not_just_one()
+    {
+        // Each step stays inside its own 30 s E08 bound, but the whole adoption takes 40 s.
+        await using var pi = new PiFixture("slow", _clock);
+        await pi.StartAsync();
+        var session = pi.Session;
+        var handle = (await pi.Coordinator.PrepareAsync(session, Request, None)).Value;
+
+        var adoption = pi.Coordinator.AdoptAsync(session, handle, Intent(handle), None);
+        await pi.Live.Delivered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        pi.Live.Emit("""{"type":"response","id":"noe-0","command":"prompt","success":true,"data":{"disposition":"handled"}}""");
+        await pi.Live.Consuming.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        pi.Live.Emit(PiFixture.End);
+
+        var outcome = await adoption.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        Assert.Equal(handle.CutIndex, outcome.ContextBoundaryOrdinal);
+    }
+
+    [Fact]
+    public async Task Pi_without_the_observed_transport_exposes_no_prepared_compaction()
+    {
+        await using var observed = new PiFixture("success", _clock);
+        await observed.StartAsync();
+        Assert.NotNull(observed.Adapter.PreparedCompaction);
+        Assert.Same(observed.Coordinator, observed.Coordinator.AsProvider().PreparedCompaction);
+
+        await using var unobserved = new PiFixture("success", _clock, observed: false);
+        await unobserved.StartAsync();
+        Assert.NotNull(unobserved.Adapter.PreparedCompaction);
+        // K01 must see no support (not a support that always fails CapabilityNotSupported and cools down).
+        Assert.Null(unobserved.Coordinator.AsProvider().PreparedCompaction);
     }
 
     [Theory]
@@ -521,7 +676,11 @@ public sealed class CompactionAdaptersTests
         else
         {
             _clock.Advance(TimeSpan.FromMinutes(1));
-            Assert.Equal(CompactionOutcomeKind.Failed, (await task.WaitAsync(TimeSpan.FromSeconds(5))).Kind);
+            if (reply == "no-end")
+                // compact was sent: a missing compaction_end may hide a committed swap.
+                await Assert.ThrowsAsync<CompactionOutcomeUncertainException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
+            else
+                Assert.Equal(CompactionOutcomeKind.Failed, (await task.WaitAsync(TimeSpan.FromSeconds(5))).Kind);
         }
         Assert.Equal(PreparedCompactionValidity.NotReady,
             await pi.Adapter.PreparedCompaction!.CheckValidityAsync(handle, 2, session.OwnerEpoch, None));
@@ -545,6 +704,34 @@ public sealed class CompactionAdaptersTests
         var bridge = sp.GetRequiredService<DirectApiSpeculativeCompactionBridge>();
         Assert.Same(bridge, bridge.AsProvider().PreparedCompaction);
         Assert.Null(sp.GetRequiredService<PiCompactionCoordinator>().AsProvider().PreparedCompaction);
+    }
+
+    [Fact]
+    public async Task Registration_after_AddNoePiProvider_still_wraps_the_E08_transport_once()
+    {
+        var services = new ServiceCollection()
+            .AddNoePiProvider()
+            .AddNoeCompactionAdapters()
+            .AddNoeCompactionAdapters();
+        Assert.Single(services, d => d.ServiceType == typeof(IPiRpcTransportFactory));
+        await using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+        var factory = Assert.IsType<PiCompactionTransportFactory>(sp.GetRequiredService<IPiRpcTransportFactory>());
+        Assert.IsType<ProcessPiRpcTransportFactory>(factory.Inner);
+        Assert.Same(factory, sp.GetRequiredService<IPiRpcTransportFactory>());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Registration_wraps_a_custom_transport_factory_in_either_order(bool customFirst)
+    {
+        var custom = Substitute.For<IPiRpcTransportFactory>();
+        var services = new ServiceCollection();
+        if (customFirst) services.AddSingleton(custom).AddNoePiProvider().AddNoeCompactionAdapters();
+        else services.AddNoeCompactionAdapters().AddNoePiProvider().AddSingleton(custom).AddNoeCompactionAdapters();
+        await using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+        var factory = Assert.IsType<PiCompactionTransportFactory>(sp.GetRequiredService<IPiRpcTransportFactory>());
+        Assert.Same(custom, factory.Inner);
     }
 
     [Fact]

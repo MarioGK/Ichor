@@ -12,19 +12,39 @@ namespace Noe.Compaction.Adapters;
 
 /// <summary>
 /// K01 preparation runs only on the E08 --fork helper. The live extension is contacted solely
-/// for adoption, after K01 has committed the intent and revalidated the source.
+/// for adoption, after K01 has committed the intent and revalidated the source. Once <c>compact</c>
+/// has been sent to the live extension, any unconfirmed result is reported as
+/// <see cref="CompactionOutcomeUncertainException"/> so K01 resolves it from the native pointer
+/// instead of rolling the intent back.
 /// </summary>
 public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, ICompactionSessionSource? sessions = null,
     TimeProvider? clock = null, PiProviderOptions? options = null, IPiRpcTransportFactory? transport = null)
     : IPreparedCompactionSupport
 {
+    /// <summary>
+    /// E08 bounds every RPC step (helper get_entries, compact and its compaction_end, get_state; live
+    /// prompt, compact and its compaction_end) with RpcResponseTimeout. The overall flow therefore gets
+    /// one step budget per sequential wait, so the outer deadline never pre-empts a step that is still
+    /// inside its own bound.
+    /// </summary>
+    internal const int MaxSequentialRpcSteps = 4;
+
     private readonly ConcurrentDictionary<PreparedCompactionHandle, CompactionContext> _ready = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly TimeSpan _timeout = options?.RpcResponseTimeout ?? TimeSpan.FromSeconds(30);
+    private readonly TimeSpan _timeout = (options?.RpcResponseTimeout ?? TimeSpan.FromSeconds(30)) * MaxSequentialRpcSteps;
 
     /// <summary>Register this view of the Pi adapter with K01's provider registry.</summary>
     public INoeProviderAdapter AsProvider() =>
-        new CompactionProvider(adapter ?? throw new InvalidOperationException("Pi is not configured."), this);
+        new CompactionProvider(adapter ?? throw new InvalidOperationException("Pi is not configured."), this, IsAvailable);
+
+    /// <summary>
+    /// Provider-level availability: the observed transport is installed and the adapter currently exposes
+    /// prepared compaction at a supporting version. When false, K01 sees no prepared-compaction support
+    /// instead of preparing, failing CapabilityNotSupported and cooling down forever.
+    /// </summary>
+    private bool IsAvailable() =>
+        transport is PiCompactionTransportFactory && adapter?.PreparedCompaction is PiPreparedCompactionSupport &&
+        adapter.Generation.IsAtLeast(PiProviderAdapter.ForkAndPreparedCompactionMinimumVersion);
 
     private PiPreparedCompactionSupport? Support(ProviderSession session) =>
         transport is PiCompactionTransportFactory && adapter?.InstanceId == session.InstanceId && adapter.Generation == session.Generation &&
@@ -101,6 +121,7 @@ public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, I
         if (!_ready.TryRemove(handle, out _)) return CompactionProvider.Reject("Pi copy already claimed.");
         using var deadline = new CancellationTokenSource(_timeout, _clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        var receipt = new PiCompactionReceipt();
         try
         {
             // E08 correlates disposition=handled by RPC id and then waits for compaction_end.
@@ -108,11 +129,20 @@ public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, I
             // original payload and verify the returned cut and consumption against that digest.
             var payload = support.TryGetPayload(handle.CopySessionId)!;
             var observer = (PiCompactionTransportFactory)transport!;
-            var (outcome, end) = await observer.ObserveAsync(payload,
+            var outcome = await observer.ObserveAsync(payload, receipt,
                 () => support.AdoptAsync(session, handle, intent, linked.Token));
-            if (outcome.Kind != CompactionOutcomeKind.Compacted) return outcome;
+            var end = receipt.End;
+            if (outcome.Kind != CompactionOutcomeKind.Compacted)
+            {
+                // Nothing consumed yet (no compact sent) or Pi itself reported the abort: certainly not swapped.
+                if (!receipt.CompactDispatched || end is { Aborted: true }) return outcome;
+                throw new CompactionOutcomeUncertainException(
+                    $"Pi compact was sent but its outcome is unconfirmed ({outcome.Reason ?? outcome.Kind.ToString()}).");
+            }
+
+            // From here Pi reported a compaction: anything short of a verified acknowledgement is uncertain.
             if (end is not { Aborted: false, WillRetry: false, Summary: not null, FirstKeptEntryId: not null })
-                return CompactionProvider.Reject("Missing Pi consumption acknowledgement.");
+                throw new CompactionOutcomeUncertainException("Missing Pi consumption acknowledgement after compact.");
             var consumed = payload with
             {
                 Summary = end.Summary,
@@ -122,11 +152,14 @@ public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, I
             };
             if (outcome.ContextBoundaryOrdinal != handle.CutIndex || Sha256Digest.Compute(consumed.ToJson()) != handle.CopyDigest ||
                 Support(session) != support || !SameSource(source, await sessions.GetCurrentAsync(session.ThreadId, ct)))
-                return CompactionProvider.Reject("Mismatched Pi compaction acknowledgement.");
+                throw new CompactionOutcomeUncertainException("Mismatched Pi compaction acknowledgement.");
             return outcome;
         }
         catch (Exception e) when (IsTransportFailure(e, ct))
         {
+            if (receipt.CompactDispatched)
+                throw new CompactionOutcomeUncertainException(
+                    "Pi extension timed out or disconnected after compact was sent. Resolve from the native pointer.", e);
             return CompactionProvider.Reject("Pi extension timed out or disconnected. Do not retry this copy.");
         }
         finally
