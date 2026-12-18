@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Noe.Contracts.Agents;
+using Noe.Git.Worktrees;
 using Noe.Primitives;
 
 namespace Noe.Agents.Stacks;
@@ -39,8 +40,9 @@ internal sealed record OrderedMergeBatch(Guid BatchId, ImmutableArray<TaskFolder
 }
 
 /// <summary>
-/// Persisted alongside the public descriptor. Provisioned is null while ownership is
-/// unconfirmed, false for descriptor-only registrations and true after lease handoff.
+/// Persisted alongside the public descriptor. Provisioned is null while ownership is unconfirmed or after
+/// another holder superseded a grant, false for descriptor-only registrations (or worktrees disowned after
+/// reconciliation) and true after lease handoff.
 /// </summary>
 public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisioned)
 {
@@ -48,7 +50,15 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
         ImmutableDictionary<ProjectId, TaskRepoMergeProgress>.Empty;
     // Changes on every write, including claim updates within the same clock tick.
     public Guid Version { get; internal init; } = Guid.NewGuid();
-    internal Guid? ReleaseId { get; init; }
+    /// <summary>The release in progress. An operator names it to recover a claim left by a crashed release.</summary>
+    public Guid? ReleaseId { get; internal init; }
+    /// <summary>When another release may reclaim the claim. Null on older claims, which only explicit recovery clears.</summary>
+    public DateTimeOffset? ReleaseExpiresAtUtc { get; internal init; }
+    /// <summary>
+    /// The folder's current worktree grants by canonical path. A release, even after a restart, restores these
+    /// instead of cleaning up by path, and treats any later grant or removal on a path as a lost worktree.
+    /// </summary>
+    internal ImmutableDictionary<string, WorktreeMutationLease> Grants { get; init; } = NoGrants;
     public bool ReconciliationRequired { get; init; }
     internal OrderedMergeBatch? OrderedBatch { get; init; }
     internal bool InvalidProgress { get; init; }
@@ -79,11 +89,44 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
     internal static NoeError UnconfirmedMerge => new(NoeErrorCode.ValidationFailed,
         "A matching confirmed merge outcome is required to mark a PR merged.");
 
+    internal static readonly ImmutableDictionary<string, WorktreeMutationLease> NoGrants =
+        ImmutableDictionary.Create<string, WorktreeMutationLease>(StringComparer.Ordinal);
+
+    // Grants carry the canonical path their manager keyed them by.
+    internal static ImmutableDictionary<string, WorktreeMutationLease> ToGrants(IEnumerable<WorktreeMutationLease> leases) =>
+        NoGrants.SetItems(leases.Select(l => KeyValuePair.Create(l.WorktreePath, l)));
+
+    /// <summary>
+    /// Why the record must outlive a release. Deleting it would erase the only evidence of a merge that may
+    /// still land: an unconfirmed receipt, a pending or claimed submission, an unfinished batch or a queued PR.
+    /// </summary>
+    internal NoeError? ReleaseBlocker(DateTimeOffset now)
+    {
+        string? reason = null;
+        if (HasUnconfirmedMerges)
+            reason = "A merged repository has no matching confirmed merge receipt.";
+        else if (ReconciliationRequired)
+            reason = "The merge results need reconciliation.";
+        else if (OrderedBatch is { } batch && (batch.PendingSubmission is not null || (batch.Claim is { } claim &&
+            (claim.ExpiresAtUtc > now || !claim.PendingSubmissionRecorded))))
+            reason = "An ordered merge submission is in flight or unconfirmed.";
+        else if (ActiveBatchId is not null || (OrderedBatch is { } open && (open.OriginalMembers.IsDefault ||
+            open.OriginalMembers.Any(m => !m.IsMerged && !Folder.Repositories.Any(r => r.IsMerged && SamePr(m, r))))))
+            reason = "A merge batch is unfinished.";
+        else if (Progress.Values.Any(p => p.Outcome?.Status == MergeStatus.EnqueuedInMergeQueue))
+            reason = "A PR is waiting in the merge queue.";
+        return reason is null ? null :
+            new(NoeErrorCode.Conflict, $"{reason} Finish or reconcile the merge before releasing the task folder.");
+    }
+
     internal NoeError? ValidateUpdate(StoredTaskFolder next)
     {
         if (ReferenceEquals(next, this))
             return null;
-        if (ReleaseId is not null && next != (this with { ReleaseId = null, Provisioned = next.Provisioned }))
+        // During a release, only the claimant's bookkeeping may change: the grants that replaced the
+        // folder's readers for removal, or the claim cleared together with the resulting ownership.
+        if (ReleaseId is not null && next != (this with { Grants = next.Grants }) &&
+            next != (this with { ReleaseId = null, ReleaseExpiresAtUtc = null, Provisioned = next.Provisioned }))
             return new(NoeErrorCode.Conflict, "Task folder release is in progress.");
         if (next.Folder.WorkItemId != Folder.WorkItemId)
             return new(NoeErrorCode.ValidationFailed, "TaskFolder update cannot alter WorkItemId.");
@@ -149,6 +192,22 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
         };
     }
 
+    /// <summary>Clears a claim of the reviewed version that has expired, or that the operator names.</summary>
+    internal StoredTaskFolder RecoverReleaseClaim(Guid expectedVersion, Guid? expectedReleaseId, DateTimeOffset now) =>
+        ReleaseId is { } claim && Version == expectedVersion &&
+        (expectedReleaseId is { } named ? named == claim : ReleaseExpiresAtUtc <= now)
+            ? this with { Version = Guid.NewGuid(), ReleaseId = null, ReleaseExpiresAtUtc = null }
+            : this;
+
+    /// <summary>
+    /// Only after the worktrees were reconciled externally: the folder stops owning them, so a release deletes
+    /// the descriptor alone. Never while a release or any merge evidence is outstanding.
+    /// </summary>
+    internal StoredTaskFolder Disown(Guid expectedVersion, DateTimeOffset now) =>
+        Provisioned is null && Version == expectedVersion && ReleaseId is null && ReleaseBlocker(now) is null
+            ? this with { Version = Guid.NewGuid(), Provisioned = false, Grants = NoGrants }
+            : this;
+
     internal StoredTaskFolder WithFolder(TaskFolderDescriptor updated)
     {
         updated = Snapshot(updated);
@@ -179,6 +238,18 @@ public interface ITaskFolderStore
     Task<StoredTaskFolder?> UpdateRecordAsync(WorkItemId workItemId, Func<StoredTaskFolder, StoredTaskFolder> mutate, CancellationToken ct);
     /// <summary>Only after explicitly reconciling the external results for the reviewed record version.</summary>
     Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct) =>
+        Task.FromResult(false);
+    /// <summary>
+    /// Clears the release claim of the reviewed record version when it has expired at <paramref name="now"/>, or when
+    /// <paramref name="expectedReleaseId"/> names it. Claims persisted without an expiry need the explicit name.
+    /// </summary>
+    Task<bool> TryRecoverReleaseClaimAsync(WorkItemId workItemId, Guid expectedVersion, Guid? expectedReleaseId,
+        DateTimeOffset now, CancellationToken ct) => Task.FromResult(false);
+    /// <summary>
+    /// Only after reconciling unconfirmed worktree ownership externally: marks the reviewed record as owning no
+    /// worktrees. Refused during a release and while any merge evidence is outstanding.
+    /// </summary>
+    Task<bool> TryDisownWorktreesAsync(WorkItemId workItemId, Guid expectedVersion, DateTimeOffset now, CancellationToken ct) =>
         Task.FromResult(false);
     Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct);
     Task<IReadOnlyList<TaskFolderDescriptor>> ListByWorkspaceAsync(WorkspaceId workspaceId, CancellationToken ct);
@@ -303,14 +374,24 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         }
     }
 
-    public Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct)
+    public Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct) =>
+        ReplaceAsync(workItemId, record => record.ClearReconciliation(expectedVersion), ct);
+
+    public Task<bool> TryRecoverReleaseClaimAsync(WorkItemId workItemId, Guid expectedVersion, Guid? expectedReleaseId,
+        DateTimeOffset now, CancellationToken ct) =>
+        ReplaceAsync(workItemId, record => record.RecoverReleaseClaim(expectedVersion, expectedReleaseId, now), ct);
+
+    public Task<bool> TryDisownWorktreesAsync(WorkItemId workItemId, Guid expectedVersion, DateTimeOffset now, CancellationToken ct) =>
+        ReplaceAsync(workItemId, record => record.Disown(expectedVersion, now), ct);
+
+    private Task<bool> ReplaceAsync(WorkItemId workItemId, Func<StoredTaskFolder, StoredTaskFolder> change, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!_byWorkItem.TryGetValue(workItemId, out var existing))
                 return Task.FromResult(false);
-            var updated = existing.ClearReconciliation(expectedVersion);
+            var updated = change(existing);
             _byWorkItem[workItemId] = updated;
             return Task.FromResult(!ReferenceEquals(existing, updated));
         }
@@ -327,8 +408,10 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            // A claimed release was checked for merge evidence, and nothing can add any while it holds the claim.
             return Task.FromResult(_byWorkItem.TryGetValue(workItemId, out var record) &&
                 record.Provisioned is not null && record.ReleaseId == releaseId &&
+                (releaseId is not null || record.ReleaseBlocker(DateTimeOffset.MinValue) is null) &&
                 _byWorkItem.Remove(workItemId));
         }
     }
@@ -453,16 +536,26 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         return UpdateRecordCoreAsync(workItemId, record => record.ApplyUpdate(mutate), ct);
     }
 
-    public async Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct)
+    public Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct) =>
+        ReplaceAsync(workItemId, record => record.ClearReconciliation(expectedVersion), ct);
+
+    public Task<bool> TryRecoverReleaseClaimAsync(WorkItemId workItemId, Guid expectedVersion, Guid? expectedReleaseId,
+        DateTimeOffset now, CancellationToken ct) =>
+        ReplaceAsync(workItemId, record => record.RecoverReleaseClaim(expectedVersion, expectedReleaseId, now), ct);
+
+    public Task<bool> TryDisownWorktreesAsync(WorkItemId workItemId, Guid expectedVersion, DateTimeOffset now, CancellationToken ct) =>
+        ReplaceAsync(workItemId, record => record.Disown(expectedVersion, now), ct);
+
+    private async Task<bool> ReplaceAsync(WorkItemId workItemId, Func<StoredTaskFolder, StoredTaskFolder> change, CancellationToken ct)
     {
-        var cleared = false;
+        var changed = false;
         await UpdateRecordCoreAsync(workItemId, record =>
         {
-            var updated = record.ClearReconciliation(expectedVersion);
-            cleared = !ReferenceEquals(updated, record);
+            var updated = change(record);
+            changed = !ReferenceEquals(updated, record);
             return updated;
         }, ct).ConfigureAwait(false);
-        return cleared;
+        return changed;
     }
 
     private async Task<StoredTaskFolder?> UpdateRecordCoreAsync(
@@ -547,7 +640,25 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         try
         {
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
+            await using var tx = conn.BeginTransaction(deferred: false);
+            if (releaseId is null)
+            {
+                // A direct delete has no claim that checked for merge evidence. Check it here.
+                await using var select = conn.CreateCommand();
+                select.Transaction = tx;
+                select.CommandText = """
+                    SELECT work_item_id, workspace_id, sandbox_id, folder_path, merge_policy,
+                           combined_lease_id, repositories_json, created_at_ms, updated_at_ms
+                    FROM task_folders
+                    WHERE work_item_id = $id;
+                    """;
+                select.Parameters.AddWithValue("$id", workItemId.Value);
+                await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                if (await reader.ReadAsync(ct).ConfigureAwait(false) && ReadRecord(reader).ReleaseBlocker(DateTimeOffset.MinValue) is not null)
+                    return false;
+            }
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             // Check ownership in the delete itself, including direct store calls.
             cmd.CommandText = """
                 DELETE FROM task_folders WHERE work_item_id = $id
@@ -560,7 +671,9 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 """;
             cmd.Parameters.AddWithValue("$id", workItemId.Value);
             cmd.Parameters.AddWithValue("$releaseId", (object?)releaseId?.ToString() ?? DBNull.Value);
-            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+            var deleted = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return deleted;
         }
         finally
         {
@@ -630,6 +743,11 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 node["recordVersion"] = record.Version;
             if (repositories.Count == 0 && record.ReleaseId is { } releaseId)
                 node["releaseId"] = releaseId;
+            if (repositories.Count == 0 && record.ReleaseExpiresAtUtc is { } releaseExpiresAt)
+                node["releaseExpiresAtUtc"] = releaseExpiresAt;
+            if (repositories.Count == 0 && !record.Grants.IsEmpty)
+                node["leaseGrants"] = JsonSerializer.SerializeToNode(
+                    record.Grants.OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Value).ToArray(), JsonOptions);
             if (repositories.Count == 0 && record.OrderedBatch is { } batch)
                 node["orderedBatch"] = JsonSerializer.SerializeToNode(batch, JsonOptions);
             if (repositories.Count == 0 && record.ReconciliationRequired)
@@ -656,6 +774,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         OrderedMergeBatch? orderedBatch = null;
         var version = Guid.Empty;
         Guid? releaseId = null;
+        DateTimeOffset? releaseExpiresAt = null;
+        var grants = StoredTaskFolder.NoGrants;
         var reconciliationRequired = false;
         var invalidProgress = false;
         bool? provisioned = null;
@@ -682,6 +802,12 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                     else
                         invalidProgress = true;
                 }
+                // A malformed expiry leaves the claim to explicit recovery.
+                if (repos.Count == 1 && node.TryGetProperty("releaseExpiresAtUtc", out var expires) &&
+                    expires.ValueKind == JsonValueKind.String && expires.TryGetDateTimeOffset(out var expiresAt))
+                    releaseExpiresAt = expiresAt;
+                if (repos.Count == 1 && node.TryGetProperty("leaseGrants", out var leases))
+                    grants = ReadGrants(leases);
                 if (node.TryGetProperty("reconciliationRequired", out var required))
                     reconciliationRequired |= required.ValueKind != JsonValueKind.False;
                 if (node.TryGetProperty("orderedBatch", out var batch))
@@ -711,11 +837,31 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         {
             Version = version,
             ReleaseId = releaseId,
+            ReleaseExpiresAtUtc = releaseExpiresAt,
+            Grants = grants,
             Progress = progress.ToImmutable(),
             OrderedBatch = orderedBatch,
             ReconciliationRequired = reconciliationRequired,
             InvalidProgress = invalidProgress
         };
+    }
+
+    // An unreadable grant proves nothing, so the folder falls back to the live record of each entry's lease ID.
+    private static ImmutableDictionary<string, WorktreeMutationLease> ReadGrants(JsonElement leases)
+    {
+        try
+        {
+            var grants = leases.Deserialize<WorktreeMutationLease[]>(JsonOptions);
+            return grants is null || grants.Any(g => g is null || string.IsNullOrWhiteSpace(g.LeaseId) ||
+                    string.IsNullOrWhiteSpace(g.WorktreePath) || !Path.IsPathFullyQualified(g.WorktreePath) ||
+                    string.IsNullOrEmpty(g.ThreadId.Value) || g.Ttl <= TimeSpan.Zero)
+                ? StoredTaskFolder.NoGrants
+                : StoredTaskFolder.ToGrants(grants);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException)
+        {
+            return StoredTaskFolder.NoGrants;
+        }
     }
 
     private static TaskRepoMergeProgress ReadProgress(JsonElement merge)

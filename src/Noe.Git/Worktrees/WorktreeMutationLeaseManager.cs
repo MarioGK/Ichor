@@ -93,7 +93,7 @@ public sealed class WorktreeMutationLeaseManager
     /// </summary>
     public Task<WorktreeLeaseGroup> CompleteProvisioningAsync(WorktreeLeaseGroup writes,
         IReadOnlyDictionary<string, LeaseId> folderLeaseIds, LeaseMode mode, CancellationToken cancellationToken = default) =>
-        CompleteProvisioningAsync(writes, folderLeaseIds, mode, null, cancellationToken);
+        ExchangeAsync(writes, folderLeaseIds, LeaseMode.Write, mode, null, cancellationToken);
 
     /// <summary>
     /// Holds the exchanged grants across ownership confirmation. Invoke the supplied
@@ -102,16 +102,174 @@ public sealed class WorktreeMutationLeaseManager
     public Task<WorktreeLeaseGroup> CompleteProvisioningAsync(WorktreeLeaseGroup writes,
         IReadOnlyDictionary<string, LeaseId> folderLeaseIds, LeaseMode mode,
         Func<Action, Task>? confirmOwnership, CancellationToken cancellationToken) =>
+        ExchangeAsync(writes, folderLeaseIds, LeaseMode.Write, mode,
+            confirmOwnership is null ? null : (_, validate) => confirmOwnership(validate), cancellationToken);
+
+    /// <summary>
+    /// As above, and passes the exchanged grants to the callback so they can be persisted with the
+    /// confirmation. A later holder can then prove that no grant superseded them.
+    /// </summary>
+    public Task<WorktreeLeaseGroup> CompleteProvisioningAsync(WorktreeLeaseGroup writes,
+        IReadOnlyDictionary<string, LeaseId> folderLeaseIds, LeaseMode mode,
+        Func<IReadOnlyList<WorktreeMutationLease>, Action, Task> confirmOwnership, CancellationToken cancellationToken) =>
         ExchangeAsync(writes, folderLeaseIds, LeaseMode.Write, mode, confirmOwnership, cancellationToken);
 
-    /// <summary>Exchange the folder's sole reader on each path for a fenced cleanup writer.</summary>
-    public Task<WorktreeLeaseGroup> UpgradeForRemovalAsync(WorktreeLeaseGroup readers, CancellationToken cancellationToken) =>
-        ExchangeAsync(readers, readers.Leases.ToDictionary(l => l.WorktreePath, _ => LeaseId.New()),
-            LeaseMode.Read, LeaseMode.Write, null, cancellationToken);
+    /// <summary>
+    /// Exchanges the folder's sole reader on each path for a fenced cleanup writer. Every path is pinned
+    /// before the first exchange, so another live holder on any path leaves all of the readers in place.
+    /// </summary>
+    public async Task<WorktreeLeaseGroup> UpgradeForRemovalAsync(WorktreeLeaseGroup readers, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(readers);
+        var pinned = new List<WorktreeMutationLease>(readers.Leases.Count);
+        var writers = new List<WorktreeMutationLease>(readers.Leases.Count);
+        try
+        {
+            foreach (var reader in readers.Leases)
+            {
+                await PinAsync(reader, LeaseMode.Read, exclusive: true, cancellationToken);
+                pinned.Add(reader);
+            }
+            // Nothing else can change a pinned path. Finish every exchange even if the caller cancels.
+            foreach (var reader in pinned)
+                writers.Add(await ExchangePinnedAsync(reader));
+            return new WorktreeLeaseGroup(this, writers);
+        }
+        catch
+        {
+            for (var i = writers.Count - 1; i >= 0; i--)
+            {
+                try { await ReleaseAsync(writers[i], CancellationToken.None); }
+                catch (Exception) { /* Best effort. Preserve the upgrade failure. */ }
+            }
+            foreach (var reader in pinned.Skip(writers.Count))
+                await UnpinAsync(reader);
+            throw;
+        }
+    }
+
+    private async Task<WorktreeMutationLease> ExchangePinnedAsync(WorktreeMutationLease reader)
+    {
+        while (true)
+        {
+            var state = await _store.GetAsync(reader.WorktreePath, CancellationToken.None);
+            var current = state.Leases.FirstOrDefault(l => l.LeaseId == reader.LeaseId);
+            // The pin keeps the reader recorded even if its TTL lapses before the exchange.
+            if (state.MutationLeaseId != reader.LeaseId || state.RemovalInProgress || current is null ||
+                current.FenceToken != reader.FenceToken || current.ThreadId != reader.ThreadId ||
+                current.OwnerEpoch != reader.OwnerEpoch)
+                throw Failure(WorktreeLeaseFailure.Conflict, reader.LeaseId, reader.WorktreePath);
+            var now = _time.GetUtcNow();
+            var writer = current with
+            {
+                LeaseId = LeaseId.New().Value, Mode = LeaseMode.Write, FenceToken = state.LastFenceToken + 1,
+                AcquiredAt = now, ExpiresAt = now + current.Ttl
+            };
+            if (await CommitAsync(state with { MutationLeaseId = null }, writer.FenceToken, [writer], CancellationToken.None))
+                return writer;
+        }
+    }
+
+    private async Task UnpinAsync(WorktreeMutationLease lease)
+    {
+        while (true)
+        {
+            var state = await _store.GetAsync(lease.WorktreePath, CancellationToken.None);
+            if (state.MutationLeaseId != lease.LeaseId ||
+                await CommitAsync(state with { MutationLeaseId = null }, state.LastFenceToken, state.Leases, CancellationToken.None))
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Re-establishes a holder's grants after a lapsed TTL, a restart or an interrupted cleanup. A grant still
+    /// recorded on its path is renewed in place. A grant reclaimed after it expired is restored only while no later
+    /// grant or removal has been recorded on its path. Grants restored before a failure stay held.
+    /// </summary>
+    /// <exception cref="WorktreeLeaseException">
+    /// <see cref="WorktreeLeaseFailure.Conflict"/> while another holder or a reservation blocks a path, or
+    /// <see cref="WorktreeLeaseFailure.NotFound"/> or <see cref="WorktreeLeaseFailure.StaleOwnerEpoch"/> once a
+    /// grant was superseded.
+    /// </exception>
+    public async Task<WorktreeLeaseGroup> RestoreAsync(IEnumerable<WorktreeMutationLease> grants,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(grants);
+        var ordered = grants.Select(g => g with { WorktreePath = WorktreePath.Canonicalize(g.WorktreePath) })
+            .OrderBy(g => g.WorktreePath, StringComparer.Ordinal).ToArray();
+        if (ordered.Length == 0)
+            throw new ArgumentException("At least one grant is required.", nameof(grants));
+        for (var i = 1; i < ordered.Length; i++)
+            if (ordered[i].WorktreePath == ordered[i - 1].WorktreePath)
+                throw new ArgumentException($"Duplicate grant for '{ordered[i].WorktreePath}'.", nameof(grants));
+
+        var restored = new List<WorktreeMutationLease>(ordered.Length);
+        foreach (var grant in ordered)
+        {
+            while (true)
+            {
+                var state = await _store.GetAsync(grant.WorktreePath, cancellationToken);
+                var now = _time.GetUtcNow();
+                if (CheckRestorable(state, grant, now) is { } failure)
+                    throw Failure(failure, grant.LeaseId, grant.WorktreePath);
+                var current = state.Leases.FirstOrDefault(l => l.LeaseId == grant.LeaseId) ?? grant;
+                var renewed = current with { ExpiresAt = now + current.Ttl };
+                var leases = state.Leases.Where(l => l.LeaseId != grant.LeaseId && !l.IsExpiredAt(now)).Append(renewed);
+                if (!await CommitAsync(state, state.LastFenceToken, leases, cancellationToken))
+                    continue;
+                restored.Add(renewed);
+                break;
+            }
+        }
+        return new WorktreeLeaseGroup(this, restored);
+    }
+
+    /// <summary>
+    /// Null while <paramref name="grant"/> is held or <see cref="RestoreAsync"/> can restore it.
+    /// <see cref="WorktreeLeaseFailure.Conflict"/> while another holder or a reservation blocks it, and
+    /// <see cref="WorktreeLeaseFailure.NotFound"/> or <see cref="WorktreeLeaseFailure.StaleOwnerEpoch"/> once a later
+    /// grant or removal on its path superseded it.
+    /// </summary>
+    public async Task<WorktreeLeaseFailure?> CheckOwnershipAsync(WorktreeMutationLease grant,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        var path = WorktreePath.Canonicalize(grant.WorktreePath);
+        var state = await _store.GetAsync(path, cancellationToken);
+        return CheckRestorable(state, grant with { WorktreePath = path }, _time.GetUtcNow());
+    }
+
+    /// <summary>The lease recorded under <paramref name="leaseId"/>, including one that expired but was not yet reclaimed.</summary>
+    public async Task<WorktreeMutationLease?> FindLeaseAsync(string worktreePath, string leaseId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(leaseId);
+        var state = await _store.GetAsync(WorktreePath.Canonicalize(worktreePath), cancellationToken);
+        return state.Leases.FirstOrDefault(l => l.LeaseId == leaseId);
+    }
+
+    private static WorktreeLeaseFailure? CheckRestorable(WorktreeLeaseState state, WorktreeMutationLease grant,
+        DateTimeOffset now)
+    {
+        if (state.HighestEpochs.GetValueOrDefault(grant.ThreadId) > grant.OwnerEpoch)
+            return WorktreeLeaseFailure.StaleOwnerEpoch;
+        // Every grant and removal advances the path's fence token. Without a later fence, a reclaimed grant
+        // had no successor. With one, it cannot be told apart from a takeover that has since left.
+        var current = state.Leases.FirstOrDefault(l => l.LeaseId == grant.LeaseId);
+        if (current is null
+                ? state.LastFenceToken != grant.FenceToken
+                : current.FenceToken != grant.FenceToken || current.ThreadId != grant.ThreadId ||
+                  current.OwnerEpoch != grant.OwnerEpoch || current.Mode != grant.Mode)
+            return WorktreeLeaseFailure.NotFound;
+        if (state.Reserved || state.Leases.Any(l => l.LeaseId != grant.LeaseId && !l.IsExpiredAt(now) &&
+            (grant.Mode == LeaseMode.Write || l.Mode == LeaseMode.Write)))
+            return WorktreeLeaseFailure.Conflict;
+        return null;
+    }
 
     private async Task<WorktreeLeaseGroup> ExchangeAsync(WorktreeLeaseGroup originals,
         IReadOnlyDictionary<string, LeaseId> folderLeaseIds, LeaseMode required, LeaseMode mode,
-        Func<Action, Task>? confirmOwnership, CancellationToken cancellationToken)
+        Func<IReadOnlyList<WorktreeMutationLease>, Action, Task>? confirmOwnership, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(originals);
         ArgumentNullException.ThrowIfNull(folderLeaseIds);
@@ -161,7 +319,7 @@ public sealed class WorktreeMutationLeaseManager
     }
 
     private async Task ConfirmGrantsAsync(List<WorktreeMutationLease> granted, LeaseMode mode,
-        Func<Action, Task>? confirmOwnership, CancellationToken token)
+        Func<IReadOnlyList<WorktreeMutationLease>, Action, Task>? confirmOwnership, CancellationToken token)
     {
         // Pin each validated snapshot by CAS in acquisition order. No other manager
         // can renew, revoke or reclaim an earlier grant while we check later paths.
@@ -169,14 +327,7 @@ public sealed class WorktreeMutationLeaseManager
         try
         {
             foreach (var lease in granted)
-            {
-                var state = await _store.GetAsync(lease.WorktreePath, token);
-                RequireGrant(state, lease, mode, _time.GetUtcNow());
-                if (state.Reserved || !await CommitAsync(state with { MutationLeaseId = lease.LeaseId },
-                    state.LastFenceToken, state.Leases, token))
-                    throw Failure(WorktreeLeaseFailure.Conflict, lease.LeaseId, lease.WorktreePath);
-                pinned.Add(state);
-            }
+                pinned.Add(await PinAsync(lease, mode, exclusive: false, token));
 
             void Validate()
             {
@@ -187,11 +338,32 @@ public sealed class WorktreeMutationLeaseManager
 
             Validate();
             if (confirmOwnership is not null)
-                await confirmOwnership(Validate);
+                await confirmOwnership(granted.AsReadOnly(), Validate);
         }
         finally
         {
             await Task.WhenAll(pinned.Select(state => ClearReservationAsync(state.WorktreePath, removed: false)));
+        }
+    }
+
+    // Readers can join or leave a shared path between our read and the pin. That is no conflict
+    // while the grant still holds, so retry a bounded number of times before giving up.
+    private const int PinAttempts = 16;
+
+    private async Task<WorktreeLeaseState> PinAsync(WorktreeMutationLease lease, LeaseMode mode, bool exclusive,
+        CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var state = await _store.GetAsync(lease.WorktreePath, token);
+            var now = _time.GetUtcNow();
+            RequireGrant(state, lease, mode, now);
+            if (state.Reserved || (exclusive && state.Leases.Any(l => l.LeaseId != lease.LeaseId && !l.IsExpiredAt(now))))
+                throw Failure(WorktreeLeaseFailure.Conflict, lease.LeaseId, lease.WorktreePath);
+            if (await CommitAsync(state with { MutationLeaseId = lease.LeaseId }, state.LastFenceToken, state.Leases, token))
+                return state;
+            if (attempt == PinAttempts)
+                throw Failure(WorktreeLeaseFailure.Conflict, lease.LeaseId, lease.WorktreePath);
         }
     }
 
