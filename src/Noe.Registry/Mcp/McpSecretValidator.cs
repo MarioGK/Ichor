@@ -11,18 +11,30 @@ public static class McpRedactionHelper
 {
     public const string RedactedMarker = "[redacted]";
 
-    private static readonly string[] SecretFlagNames =
+    private static readonly string[] LongSecretFlagNames =
     [
         "--token", "--api-key", "--apikey", "--secret", "--password", "--pass",
-        "--auth", "--authorization", "--access-token", "--bearer", "--key",
+        "--auth", "--authorization", "--access-token", "--bearer", "--key"
+    ];
+
+    private static readonly string[] ShortSecretFlagNames =
+    [
         "-p", "-t"
     ];
 
     public static bool IsSecretFlag(string arg)
     {
-        foreach (var flag in SecretFlagNames)
+        foreach (var flag in LongSecretFlagNames)
         {
             if (arg.Equals(flag, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        foreach (var flag in ShortSecretFlagNames)
+        {
+            if (arg.Equals(flag, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -666,7 +678,9 @@ public static partial class McpSecretValidator
                 request.Name,
                 "command"));
         }
-        else if (request.Command.IndexOfAny(ShellMetaCharacters) >= 0 || request.Command.Contains("$(", StringComparison.Ordinal))
+        else if (request.Command.IndexOfAny(ShellMetaCharacters) >= 0 ||
+                 request.Command.Contains("$(", StringComparison.Ordinal) ||
+                 ContainsControlOrCrlf(request.Command))
         {
             diagnostics.Add(new McpDiagnostic(
                 "invalid_command",
@@ -722,7 +736,10 @@ public static partial class McpSecretValidator
             if (!string.IsNullOrEmpty(uri.Fragment))
             {
                 var fragment = uri.Fragment.TrimStart('#');
-                if (!string.IsNullOrEmpty(fragment) && (LooksLikeRawCredential(fragment) || HasSensitiveQueryParameter(fragment)))
+                if (!string.IsNullOrEmpty(fragment) &&
+                    (LooksLikeRawCredential(fragment) ||
+                     LooksLikeRawCredential(SafeUnescape(fragment)) ||
+                     HasSensitiveQueryParameter(fragment)))
                 {
                     diagnostics.Add(new McpDiagnostic(
                         "plaintext_credential_detected",
@@ -736,13 +753,15 @@ public static partial class McpSecretValidator
 
     private static bool TryExtractHeaderFlagValue(string arg, out string value)
     {
-        if (arg.StartsWith("--header=", StringComparison.OrdinalIgnoreCase))
+        if (arg.StartsWith("--header=", StringComparison.OrdinalIgnoreCase) ||
+            arg.StartsWith("--header:", StringComparison.OrdinalIgnoreCase))
         {
             value = arg["--header=".Length..];
             return true;
         }
 
-        if (arg.StartsWith("-H=", StringComparison.Ordinal))
+        if (arg.StartsWith("-H=", StringComparison.Ordinal) ||
+            arg.StartsWith("-H:", StringComparison.Ordinal))
         {
             value = arg[3..];
             return true;
@@ -827,19 +846,43 @@ public static partial class McpSecretValidator
             int eq = pair.IndexOf('=');
             if (eq <= 0)
             {
+                var rawSolo = (eq == 0 ? pair[1..] : pair).Replace('+', ' ');
+                if (LooksLikeRawCredential(SafeUnescape(rawSolo)))
+                {
+                    return true;
+                }
+
                 continue;
             }
 
             var rawKey = pair[..eq].Replace('+', ' ');
             var rawVal = pair[(eq + 1)..].Replace('+', ' ');
-            var key = Uri.UnescapeDataString(rawKey);
-            var val = Uri.UnescapeDataString(rawVal);
-            if (McpRedactionHelper.IsSensitiveKey(key) && !string.IsNullOrEmpty(val))
+            var key = SafeUnescape(rawKey);
+            var val = SafeUnescape(rawVal);
+            if ((McpRedactionHelper.IsSensitiveKey(key) && !string.IsNullOrEmpty(val)) ||
+                LooksLikeRawCredential(val))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static string SafeUnescape(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        try
+        {
+            return Uri.UnescapeDataString(value);
+        }
+        catch (UriFormatException)
+        {
+            return value;
+        }
     }
 }

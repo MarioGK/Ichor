@@ -260,6 +260,18 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
                 continue;
             }
 
+            if (arg.StartsWith("--header:", StringComparison.OrdinalIgnoreCase))
+            {
+                redacted[i] = $"{arg[.."--header:".Length]}{McpRedactionHelper.RedactHeaderArgument(arg["--header:".Length..])}";
+                continue;
+            }
+
+            if (arg.StartsWith("-H:", StringComparison.Ordinal))
+            {
+                redacted[i] = $"-H:{McpRedactionHelper.RedactHeaderArgument(arg[3..])}";
+                continue;
+            }
+
             if (arg.Length > 2 && arg.StartsWith("-H", StringComparison.Ordinal) && arg[2] != '=')
             {
                 redacted[i] = $"-H{McpRedactionHelper.RedactHeaderArgument(arg[2..])}";

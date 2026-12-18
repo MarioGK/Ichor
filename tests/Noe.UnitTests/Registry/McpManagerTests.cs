@@ -1588,6 +1588,174 @@ public sealed class McpManagerTests : IDisposable
         Assert.Single(result.Value.Servers);
     }
 
+    // -------------------------------------------------------------------------
+    // 10. Regression Tests (R-REMCP3: FX-MCP4)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void Validate_And_Redact_HandlesColonDelimitedHeaderFlags()
+    {
+        string[][] rejected =
+        [
+            ["-H:Authorization: Bearer opaque123456"],
+            ["--header:Authorization: Bearer opaque123456"],
+            ["--HEADER:Authorization: Bearer opaque123456"],
+            ["-H:X-Api-Key: opaque123456"],
+            ["--header:Cookie: session=opaque123456"]
+        ];
+
+        foreach (var args in rejected)
+        {
+            var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+            {
+                Name = "cli-colon-reject",
+                Transport = McpTransportKind.Stdio,
+                Command = "my-mcp",
+                Args = args
+            });
+            Assert.NotEmpty(diags);
+        }
+
+        string[][] allowed =
+        [
+            ["-H:Authorization: Bearer ${secret:mcp/tok}"],
+            ["--header:Authorization: Bearer ${secret:mcp/tok}"],
+            ["-H:Accept: application/json"],
+            ["--header:Accept: application/json"]
+        ];
+
+        foreach (var args in allowed)
+        {
+            var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+            {
+                Name = "cli-colon-allow",
+                Transport = McpTransportKind.Stdio,
+                Command = "my-mcp",
+                Args = args
+            });
+            Assert.Empty(diags);
+        }
+
+        var redacted = StandaloneMcpUpstreamAdapter.Default.RedactArguments(
+        [
+            "-H:Authorization: Bearer opaque123456",
+            "--header:Authorization: Bearer opaque123456",
+            "--HEADER:Cookie: session=opaque123456",
+            "-H:Accept: application/json",
+            "--header:Accept: application/json"
+        ]);
+        Assert.Equal("-H:Authorization: [redacted]", redacted[0]);
+        Assert.Equal("--header:Authorization: [redacted]", redacted[1]);
+        Assert.Equal("--HEADER:Cookie: [redacted]", redacted[2]);
+        Assert.Equal("-H:Accept: application/json", redacted[3]);
+        Assert.Equal("--header:Accept: application/json", redacted[4]);
+    }
+
+    [Fact]
+    public void Validate_And_Redact_ShortSecretFlagsAreCaseSensitive()
+    {
+        string[][] allowed =
+        [
+            ["-P", "8080"],
+            ["-T", "30"],
+            ["-P=8080"],
+            ["-T=30"],
+            ["-P8080"],
+            ["-T30"]
+        ];
+
+        foreach (var args in allowed)
+        {
+            var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+            {
+                Name = "cli-upper-short-ok",
+                Transport = McpTransportKind.Stdio,
+                Command = "my-mcp",
+                Args = args
+            });
+            Assert.Empty(diags);
+        }
+
+        string[][] rejected =
+        [
+            ["-p", "opaque123456"],
+            ["-t", "opaque123456"],
+            ["--TOKEN", "opaque123456"],
+            ["--Api-Key=opaque123456"]
+        ];
+
+        foreach (var args in rejected)
+        {
+            var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+            {
+                Name = "cli-secret-flag-reject",
+                Transport = McpTransportKind.Stdio,
+                Command = "my-mcp",
+                Args = args
+            });
+            Assert.NotEmpty(diags);
+        }
+
+        var redacted = StandaloneMcpUpstreamAdapter.Default.RedactArguments(
+            ["-P", "8080", "-T", "30", "-P=8080", "-T=30", "-p", "secret1", "--TOKEN", "tok1"]);
+        Assert.Equal(["-P", "8080", "-T", "30", "-P=8080", "-T=30", "-p", "[redacted]", "--TOKEN", "[redacted]"], redacted);
+    }
+
+    [Theory]
+    [InlineData("https://mcp.example.com/api?v=Bearer%20opaque123")]
+    [InlineData("https://mcp.example.com/api?v=ghp%5F1234567890")]
+    [InlineData("https://mcp.example.com/api?v=Bearer+opaque123")]
+    [InlineData("https://mcp.example.com/api?Bearer%20opaque123")]
+    [InlineData("https://mcp.example.com/api#Bearer%20opaque123")]
+    [InlineData("https://mcp.example.com/api#ghp%5F1234567890")]
+    [InlineData("https://mcp.example.com/api?v=Bearer%20opaque123%ZZ")]
+    public void Validate_RejectsPercentEncodedCredentialsInQueryAndFragment(string url)
+    {
+        var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "encoded-url-cred",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = url
+        });
+
+        Assert.Contains(diags, d => d.Code == "plaintext_credential_detected" && d.Field == "url");
+    }
+
+    [Theory]
+    [InlineData("https://mcp.example.com/api?v=100%ZZ")]
+    [InlineData("https://mcp.example.com/api?pct=50%")]
+    [InlineData("https://mcp.example.com/api#100%ZZ")]
+    [InlineData("https://mcp.example.com/api#50%")]
+    public void Validate_HandlesInvalidPercentEscapesWithoutThrowing(string url)
+    {
+        var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "invalid-pct-ok",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = url
+        });
+
+        Assert.Empty(diags);
+    }
+
+    [Theory]
+    [InlineData("my-mcp\targ")]
+    [InlineData("my-mcp\u001Barg")]
+    [InlineData("my-mcp\farg")]
+    [InlineData("my-mcp\varg")]
+    [InlineData("my-mcp\u007Farg")]
+    public void Validate_RejectsControlCharactersInStdioCommand(string command)
+    {
+        var diags = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "ctrl-cmd",
+            Transport = McpTransportKind.Stdio,
+            Command = command
+        });
+
+        Assert.Contains(diags, d => d.Code == "invalid_command" && d.Field == "command");
+    }
+
     private sealed class InterceptingGrantStore(IMcpStore inner) : IMcpStore
     {
         public Func<Task>? OnUpsertGrant { get; set; }
