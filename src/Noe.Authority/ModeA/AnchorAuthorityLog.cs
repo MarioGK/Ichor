@@ -1,0 +1,227 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.Extensions.Hosting;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
+using Noe.Contracts.Mesh;
+using Noe.Contracts.Queues;
+using Noe.Data.Writers;
+using Noe.Primitives;
+
+namespace Noe.Authority.ModeA;
+
+/// <summary>Resolve remote roles from trusted membership. Unknown peers are ineligible.
+/// Both callbacks borrow the caller's FULL write unit and must not re-enter the writer.</summary>
+public sealed record ModeAOptions(
+    PeerId LocalPeerId, NodeRole LocalRole, PeerId InitialAnchor, Func<PeerId, NodeRole?> ResolvePeerRole,
+    Func<IWriteUnit, CommittedCommand, ValueTask>? CoCommit = null,
+    Func<IWriteUnit, CommittedCommand, ValueTask>? OnForcedRecovery = null)
+{
+    internal NodeRole? RoleOf(PeerId peer) => peer == LocalPeerId ? LocalRole : ResolvePeerRole(peer);
+}
+
+public sealed partial class AnchorAuthorityLog(
+    ISqliteWriteExecutor writer, ICommitNotifier notifier, SqliteReadConnectionPool readers,
+    TimeProvider timeProvider, ModeAOptions options) : IAuthorityLog, IHostedService
+{
+    private const string Transfer = "authority.transfer";
+    private const string Recover = "authority.recover";
+    private static readonly TopicSet LogTopics = TopicSet.From(ModeAStore.LogTopic);
+    private readonly SemaphoreSlim _changes = new(1, 1);
+    private volatile ModeAState? _state;
+    private long _observed;
+
+    public AuthorityMode Mode => AuthorityMode.AnchorAuthoritative;
+    public AuthorityTerm CurrentTerm => _state?.Term ?? default;
+    public PeerId HolderPeerId => _state?.Holder ?? default;
+    public AuthorityTerm HighestObservedEpoch => new(Math.Max(_state?.Highest.Value ?? 0, Volatile.Read(ref _observed)));
+    public string? QuarantineReason => _state?.QuarantineReason;
+    public bool IsQuarantined => QuarantineReason is not null;
+    public bool IsAuthority => _state is { } state && CanWrite(state);
+
+    private long Now => timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+    private PeerId Local => options.LocalPeerId;
+    private bool Eligible(PeerId peer) => peer != default &&
+        options.RoleOf(peer) is NodeRole.Anchor or NodeRole.Desktop or NodeRole.Worker;
+
+    private bool CanWrite(ModeAState state) => state.QuarantineReason is null && state.Holder == Local &&
+        Eligible(Local) && state.Term == state.Highest && state.Term.Value >= Volatile.Read(ref _observed);
+
+    /// <summary>Check inside the same writer transaction that transitions an effect to dispatched.</summary>
+    public bool CanDispatch(IWriteUnit unit, AuthorityTerm effectTerm)
+    {
+        var state = ModeAStore.ReadState(unit, Local);
+        return state.Term == effectTerm && CanWrite(state);
+    }
+
+    Task IHostedService.StartAsync(CancellationToken cancellationToken) => InitializeAsync(cancellationToken).AsTask();
+    Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async ValueTask InitializeAsync(CancellationToken ct = default)
+    {
+        if (_state is not null)
+            return;
+
+        await _changes.WaitAsync(ct);
+        try
+        {
+            if (_state is not null)
+                return;
+            if (Local == default || !Enum.IsDefined(options.LocalRole) || options.ResolvePeerRole is null)
+                throw new InvalidOperationException("Mode A requires a local identity, role and peer role resolver.");
+
+            _state = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(ModeAStore.Initialize(unit, options, Now)), ct);
+        }
+        finally
+        {
+            _changes.Release();
+        }
+    }
+
+    // Serialize publication of term snapshots AFTER commit. Ordinary submissions can still group
+    // commit and always read the writer's transactional state, even within the same batch.
+    private async ValueTask<T> ChangeAsync<T>(
+        Func<IWriteUnit, ModeAState, ValueTask<T>> change, CancellationToken ct)
+    {
+        await InitializeAsync(ct);
+        await _changes.WaitAsync(ct);
+        try
+        {
+            var receipt = await writer.ExecuteAsync(async (unit, _) =>
+            {
+                T result = await change(unit, ModeAStore.ReadState(unit, Local));
+                return (Result: result, State: ModeAStore.ReadState(unit, Local));
+            }, ct);
+            _state = receipt.State;
+            return receipt.Result;
+        }
+        finally
+        {
+            _changes.Release();
+        }
+    }
+
+    public ValueTask<CommandResult> SubmitAsync(AuthoritativeCommand command, CancellationToken ct = default) =>
+        SubmitAsync(command, allowQueue: true, ct: ct);
+
+    public async ValueTask<CommandResult> SubmitAsync(AuthoritativeCommand command, bool allowQueue,
+        UserId? actor = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        await InitializeAsync(ct);
+        var id = command.CommandId;
+        CommandResult Reject(NoeErrorCode code, string message) => new(id, CommandStatus.Rejected, error: new(code, message));
+
+        if (command.Kind is Transfer or Recover)
+            return Reject(NoeErrorCode.PolicyDenied, "Authority changes require the verified operator path.");
+        if (actor == default(UserId))
+            return Reject(NoeErrorCode.ValidationFailed, "Invalid actor identity.");
+
+        return await writer.ExecuteAsync(async (unit, _) =>
+        {
+            var state = ModeAStore.ReadState(unit, Local);
+            if (state.QuarantineReason is not null)
+                return Reject(NoeErrorCode.AuthorityUnavailable, "The restored peer is quarantined.");
+
+            var existing = ModeAStore.Find(unit, id);
+            if (existing is not null && existing.Command.PayloadDigest != command.PayloadDigest)
+                return Reject(NoeErrorCode.IdempotencyConflict, "This command ID already identifies another payload.");
+            if (!Valid(command))
+                return Reject(NoeErrorCode.ValidationFailed, "Invalid command or payload digest.");
+
+            // A replicated receipt wins over a conflicting local draft after a transfer.
+            if (existing is not null && CanWrite(state))
+                return new CommandResult(id, CommandStatus.Committed, existing);
+
+            var pending = ModeAStore.PendingDigest(unit, id);
+            if (pending is not null && pending != command.PayloadDigest)
+                return Reject(NoeErrorCode.IdempotencyConflict, "This command ID is queued with another payload.");
+            if (!CanWrite(state))
+            {
+                if (!allowQueue)
+                    return Reject(NoeErrorCode.AuthorityUnavailable, "The local peer does not hold authority.");
+                if (pending is null)
+                    ModeAStore.Enqueue(unit, command, actor, Now);
+                return new CommandResult(id, CommandStatus.PendingAuthority);
+            }
+
+            var entry = new CommittedCommand(checked(ModeAStore.LastIndex(unit) + 1), state.Term, Local,
+                command with { Payload = command.Payload.Clone() }, Now);
+            ModeAStore.Append(unit, entry);
+            if (options.CoCommit is not null)
+                await options.CoCommit(unit, entry);
+            return new CommandResult(id, CommandStatus.Committed, entry);
+        }, ct);
+    }
+
+    private static bool Valid(AuthoritativeCommand command) =>
+        command.CommandId != default && !string.IsNullOrWhiteSpace(command.Kind) &&
+        (command.Ownership is not { } owner || (owner.ThreadId != default && owner.OwnerPeerId != default)) &&
+        command.Payload.ValueKind != JsonValueKind.Undefined &&
+        command.PayloadDigest == Sha256Digest.Compute(command.Payload.GetRawText());
+
+    public async IAsyncEnumerable<CommittedCommand> FollowAsync(long afterIndex,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(afterIndex);
+        await InitializeAsync(ct);
+        // Notifier sequences are process-local, independent of the persisted log index. Keep the
+        // last wake across reads so publication between the empty read and WaitAsync cannot be lost.
+        long sequence = 0;
+        while (true)
+        {
+            List<CommittedCommand> page;
+            await using (var db = await readers.OpenAsync(ct))
+                page = ModeAStore.Replay(db, afterIndex);
+            if (page.Count == 0)
+                sequence = await notifier.WaitAsync(LogTopics, sequence, ct);
+            foreach (var entry in page)
+            {
+                ct.ThrowIfCancellationRequested();
+                afterIndex = entry.Index;
+                yield return entry;
+            }
+        }
+    }
+
+    /// <summary>Forward outside SQLite. A lost acknowledgement leaves the original ID for retry.
+    /// Omit the forwarder to drain locally after transfer or recovery.</summary>
+    public async ValueTask<int> DrainPendingAuthorityAsync(
+        Func<AuthoritativeCommand, UserId?, CancellationToken, ValueTask<CommandResult>>? forwarder = null,
+        CancellationToken ct = default)
+    {
+        await InitializeAsync(ct);
+        int drained = 0;
+        long after = 0;
+        while (!IsQuarantined)
+        {
+            List<ModeAStore.Pending> page;
+            await using (var db = await readers.OpenAsync(ct))
+                page = ModeAStore.ReadPending(db, after);
+            if (page.Count == 0)
+                break;
+            foreach (var item in page)
+            {
+                ct.ThrowIfCancellationRequested();
+                bool local = IsAuthority;
+                if (IsQuarantined || (!local && forwarder is null))
+                    return drained;
+                after = item.RowId;
+                var result = local
+                    ? await SubmitAsync(item.Command, allowQueue: false, item.Actor, ct)
+                    : await forwarder!(item.Command, item.Actor, ct);
+                if (!local && result.Commit is { } remote && remote.Term > HighestObservedEpoch)
+                    await ObserveHigherTermAsync(remote.Term);
+                bool confirmed = result.Commit is { } commit && result.CommandId == item.Command.CommandId &&
+                    commit.Command.PayloadDigest == item.Command.PayloadDigest && Valid(commit.Command);
+                string? error = confirmed ? null : result.Error?.Message ?? "Awaiting matching authority receipt.";
+                int changed = await writer.ExecuteAsync((unit, _) =>
+                    ValueTask.FromResult(ModeAStore.FinishPending(unit, item.Command, error)), ct);
+                if (confirmed)
+                    drained += changed;
+            }
+        }
+        return drained;
+    }
+}
