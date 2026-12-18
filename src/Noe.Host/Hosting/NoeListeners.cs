@@ -70,17 +70,32 @@ public static class NoeListeners
     }
 
     /// <summary>The listener that accepted this request (<see cref="NoeListenerKind.PrivateUi"/> outside Kestrel, e.g. TestServer).</summary>
-    public static NoeListenerKind GetNoeListener(this HttpContext context)
+    /// <remarks>
+    /// Security decisions must use <see cref="TryGetNoeListener"/>: this convenience overload cannot tell an untagged
+    /// connection from the private listener.
+    /// </remarks>
+    public static NoeListenerKind GetNoeListener(this HttpContext context) => context.TryGetNoeListener() ?? NoeListenerKind.PrivateUi;
+
+    /// <summary>
+    /// The Noe listener that accepted this request, or <see langword="null"/> when the connection was not tagged by
+    /// <see cref="TagConnections"/>: a request outside Kestrel (e.g. TestServer) or one on a listener Noe did not
+    /// configure. An untagged connection is never trusted as private.
+    /// </summary>
+    public static NoeListenerKind? TryGetNoeListener(this HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var items = context.Features.Get<IConnectionItemsFeature>()?.Items;
-        if (items is not null && items.TryGetValue(ListenerItemKey, out var value) && value is NoeListenerKind kind)
-        {
-            return kind;
-        }
-
-        return NoeListenerKind.PrivateUi;
+        return items is not null && items.TryGetValue(ListenerItemKey, out var value) && value is NoeListenerKind kind
+            ? kind
+            : null;
     }
+
+    /// <summary>
+    /// A real server connection (it carries connection items) that no Noe listener tagged: a listener added outside
+    /// <see cref="Describe"/>, e.g. through <c>Kestrel:Endpoints</c> or hosting URLs.
+    /// </summary>
+    internal static bool IsUntaggedServerConnection(HttpContext context) =>
+        context.Features.Get<IConnectionItemsFeature>() is not null && context.TryGetNoeListener() is null;
 
     /// <summary>Tags every connection accepted by <paramref name="listenOptions"/> with <paramref name="kind"/>.</summary>
     internal static void TagConnections(ListenOptions listenOptions, NoeListenerKind kind) =>
@@ -92,8 +107,9 @@ public static class NoeListeners
 
     /// <summary>
     /// Enforces listener separation: the public listener serves only <c>/hooks/*</c> (and <c>/s/*</c> when
-    /// <c>share.public_route</c> is on) with the webhook body cap; the private listeners never serve <c>/hooks/*</c>.
-    /// Everything else is a plain 404, so the public listener reveals nothing about the UI.
+    /// <c>share.public_route</c> is on) with the webhook body cap; the private listeners never serve <c>/hooks/*</c>;
+    /// a server connection no Noe listener tagged serves nothing. Everything else is a plain 404, so the public
+    /// listener reveals nothing about the UI.
     /// </summary>
     internal static RequestDelegate ScopeMiddleware(RequestDelegate next, NoeConfig config, IReadOnlyList<NoeListenerDescriptor> listeners)
     {
@@ -103,6 +119,13 @@ public static class NoeListeners
 
         return context =>
         {
+            // Every Noe listener tags its connections; anything else reached Kestrel some other way and serves nothing.
+            if (IsUntaggedServerConnection(context))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return Task.CompletedTask;
+            }
+
             var path = context.Request.Path;
             if (context.GetNoeListener() == NoeListenerKind.PublicWebhook)
             {

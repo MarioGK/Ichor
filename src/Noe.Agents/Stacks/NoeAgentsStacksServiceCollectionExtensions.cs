@@ -57,7 +57,8 @@ public static class NoeAgentsStacksServiceCollectionExtensions
                 sp.GetService<WorktreeMutationLeaseManager>(),
                 sp.GetService<IMergeExecutor>(),
                 sp.GetRequiredService<TimeProvider>(),
-                sp.GetRequiredService<TaskFolderServiceOptions>()));
+                sp.GetRequiredService<TaskFolderServiceOptions>(),
+                sp.GetService<CloneLockRegistry>()));
         services.TryAddSingleton<ITaskFolderService>(static sp => sp.GetRequiredService<TaskFolderService>());
 
         return services;

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -8,6 +10,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Policy;
@@ -231,8 +234,43 @@ public sealed partial class HostWiringTests : IDisposable
     }
 
     [Fact]
-    public void MapSurface_OutsideKestrel_IsPrivate() =>
-        Assert.Equal(NoeRequestSurface.Private, NoeServerRunner.MapSurface(new DefaultHttpContext()));
+    public void MapSurface_UntaggedConnection_IsPublic()
+    {
+        // No connection items at all (outside Kestrel) and a server connection no Noe listener tagged.
+        var outside = new DefaultHttpContext();
+        var untagged = new DefaultHttpContext();
+        untagged.Features.Set<IConnectionItemsFeature>(new ConnectionItems());
+
+        foreach (var context in (HttpContext[])[outside, untagged])
+        {
+            Assert.Null(context.TryGetNoeListener());
+            Assert.Equal(NoeRequestSurface.Public, NoeServerRunner.MapSurface(context));
+        }
+
+        // The convenience overload keeps its documented fallback for non-security callers.
+        Assert.Equal(NoeListenerKind.PrivateUi, outside.GetNoeListener());
+
+        var tagged = new DefaultHttpContext();
+        var items = new ConnectionItems();
+        items.Items[typeof(NoeListenerKind)] = NoeListenerKind.Loopback;
+        tagged.Features.Set<IConnectionItemsFeature>(items);
+        Assert.Equal(NoeListenerKind.Loopback, tagged.TryGetNoeListener());
+    }
+
+    [Fact]
+    public async Task ScopeMiddleware_UntaggedServerConnection_ServesNothing()
+    {
+        var config = NoeServerRunner.CreateDemoConfig("127.0.0.1", 0, Path.Combine(_root, "scope-untagged"));
+        await using var app = NoeServerRunner.BuildDemoApplication(config);
+        var pipeline = ((IApplicationBuilder)app).Build();
+
+        var untagged = new DefaultHttpContext { RequestServices = app.Services };
+        untagged.Features.Set<IConnectionItemsFeature>(new ConnectionItems());
+        untagged.Request.Method = HttpMethods.Get;
+        untagged.Request.Path = NoeHostBuilder.LivenessPath;
+        await pipeline(untagged);
+        Assert.Equal(StatusCodes.Status404NotFound, untagged.Response.StatusCode);
+    }
 
     // ---- demo host ----------------------------------------------------------------------------------
 
@@ -307,6 +345,93 @@ public sealed partial class HostWiringTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("rogue-endpoint", new[] { "--Kestrel:Endpoints:Rogue:Url=http://127.0.0.1:0" })]
+    [InlineData("rogue-urls", new[] { "--urls=http://127.0.0.1:0", "--preferHostingUrls=true" })]
+    public async Task Host_IgnoresKestrelEndpointsAndHostingUrls_FromArguments(string name, string[] args)
+    {
+        var config = NoeServerRunner.CreateDemoConfig("127.0.0.1", 0, Path.Combine(_root, name));
+        await using var app = NoeServerRunner.BuildDemoApplication(config, args);
+
+        await app.StartAsync(Ct);
+        try
+        {
+            // Only the one Noe listener from noe.toml is bound; the rogue endpoint and hosting URLs never are.
+            var address = Assert.Single(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+            using var http = new HttpClient { BaseAddress = new Uri(address) };
+            using var response = await http.GetAsync("/settings", Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task Host_PinsContentRootToTheInstallDirectory_AndDefaultsToProduction()
+    {
+        var config = NoeServerRunner.CreateDemoConfig("127.0.0.1", 0, Path.Combine(_root, "content-root"));
+        await using var app = NoeServerRunner.BuildDemoApplication(config);
+
+        Assert.Equal(Environments.Production, app.Environment.EnvironmentName);
+        Assert.Equal(
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+            Path.TrimEndingDirectorySeparator(app.Environment.ContentRootPath));
+
+        await using var development = NoeServerRunner.BuildDemoApplication(
+            NoeServerRunner.CreateDemoConfig("127.0.0.1", 0, Path.Combine(_root, "content-root-dev")), ["--environment", "Development"]);
+        Assert.Equal(Environments.Development, development.Environment.EnvironmentName);
+    }
+
+    [Fact]
+    public async Task Host_KeepsKestrelDefaultCertificate_FromConfiguration()
+    {
+        // web.certificate.source = "kestrel-default" still reads Kestrel:Certificates:Default; only endpoints are dropped.
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=noe-host-wiring", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        var pfx = Path.Combine(_root, "kestrel-default.pfx");
+        await File.WriteAllBytesAsync(pfx, certificate.Export(X509ContentType.Pfx, "pw"), Ct);
+
+        var config = NoeServerRunner.CreateDemoConfig("127.0.0.1", 0, Path.Combine(_root, "kestrel-default"));
+        config.Web.PrivateListen = "https://127.0.0.1:0";
+        Assert.Equal(NoeCertificateSource.KestrelDefault, config.Web.Certificate.Source);
+        await using var app = NoeHostBuilder.CreateWebApplication(
+            [$"--Kestrel:Certificates:Default:Path={pfx}", "--Kestrel:Certificates:Default:Password=pw"], config);
+
+        await app.StartAsync(Ct);
+        try
+        {
+            var address = Assert.Single(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+            string? served = null;
+            using var handler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = (_, cert, _, _) =>
+                {
+                    served = cert?.Thumbprint;
+                    return true;
+                },
+            };
+            using var http = new HttpClient(handler);
+            using var response = await http.GetAsync(new Uri(new Uri(address), NoeHostBuilder.LivenessPath), Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(certificate.Thumbprint, served);
+        }
+        finally
+        {
+            await app.StopAsync(Ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(new string[0], "Production")]
+    [InlineData(new[] { "--environment", "Development" }, "Development")]
+    [InlineData(new[] { "--environment=Staging" }, "Staging")]
+    [InlineData(new[] { "--urls=http://127.0.0.1:0" }, "Production")]
+    public void ResolveEnvironmentName_IsProductionUnlessTheCallerAsks(string[] args, string expected) =>
+        Assert.Equal(expected, NoeHostBuilder.ResolveEnvironmentName(args));
+
     // ---- production host ------------------------------------------------------------------------------
 
     [Fact]
@@ -350,7 +475,8 @@ public sealed partial class HostWiringTests : IDisposable
             Assert.False(services.GetRequiredService<IOptions<NoeWebOptions>>().Value.AllowAnonymousLocalViewer);
             Assert.False(services.GetRequiredService<NoeDiagnosticsOptions>().AllowAnonymousLocalAdmin);
 
-            Assert.IsType<VaultServiceSecretRedactor>(services.GetRequiredService<ISecretRedactor>());
+            Assert.IsType<UnconfiguredSecretRedactor>(services.GetRequiredService<ISecretRedactor>());
+            Assert.Null(services.GetService<IVaultService>());
             Assert.IsType<SqliteEventStreamPositionAdapter>(services.GetRequiredService<INoeStreamPosition>());
             Assert.IsType<SqliteEventStream>(services.GetRequiredService<Noe.Abstractions.Queues.IEventStream>());
             Assert.Same(services.GetRequiredService<CloneLockRegistry>(), services.GetRequiredService<CloneLockRegistry>());
@@ -427,7 +553,7 @@ public sealed partial class HostWiringTests : IDisposable
         Assert.Null(app.Services.GetService<GitHubWebhookIngress>());
         Assert.Null(app.Services.GetService<IFreezeStateProvider>());
         Assert.Null(app.Services.GetService<Agent37ClientOptions>());
-        Assert.IsType<VaultServiceSecretRedactor>(app.Services.GetRequiredService<ISecretRedactor>());
+        Assert.IsType<UnconfiguredSecretRedactor>(app.Services.GetRequiredService<ISecretRedactor>());
         var managed = app.Services.GetRequiredKeyedService<Noe.Abstractions.Sandboxes.ISandboxProvider>("managed");
         Assert.IsType<UnconfiguredSandboxProvider>(managed);
         await Assert.ThrowsAsync<InvalidOperationException>(() => managed.GetAsync(SandboxExternalId.New(), Ct));
@@ -450,6 +576,77 @@ public sealed partial class HostWiringTests : IDisposable
         {
             await app.StopAsync(Ct);
         }
+    }
+
+    [Fact]
+    public async Task Production_RegistersNoEphemeralVault_AndFailsClosed()
+    {
+        var config = ProductionConfig(Path.Combine(_root, "vault-node"), gitHub: false);
+        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(config, static _ => null, null, Ct);
+        var services = app.Services;
+
+        // No in-memory store under a random per-process key: secret.set / rotate / delete answer Unavailable instead of
+        // reporting "stored" and losing the value on restart.
+        var isService = services.GetRequiredService<IServiceProviderIsService>();
+        foreach (var type in (Type[])[typeof(IVaultService), typeof(VaultService), typeof(IVaultStore), typeof(InMemoryVaultStore), typeof(VaultKeyRing)])
+        {
+            Assert.False(isService.IsService(type), $"{type.Name} must not be registered in production");
+        }
+
+        // Share snapshots refuse to freeze; the redactor never passes content through unredacted.
+        var redactor = Assert.IsType<UnconfiguredSecretRedactor>(services.GetRequiredService<ISecretRedactor>());
+        Assert.False(redactor.IsConfigured);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => redactor.RedactAsync("sk_live_value", Ct).AsTask());
+        Assert.Equal(UnconfiguredSecretRedactor.Message, refused.Message);
+        Assert.False(services.GetRequiredService<ShareSnapshotFreezer>().CanFreeze);
+    }
+
+    [Theory]
+    [InlineData("*", true)]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("[::]", true)]
+    [InlineData("[::ffff:0.0.0.0]", true)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("[::1]", false)]
+    [InlineData("192.168.1.10", false)]
+    [InlineData("localhost", false)]
+    public void ListenEndpoint_IsAnyAddress_CoversEveryWildcardBind(string host, bool expected)
+    {
+        var endpoint = NoeListenEndpoint.Parse($"http://{host}:8443");
+        Assert.Equal(expected, endpoint.IsAnyAddress);
+    }
+
+    [Fact]
+    public async Task Production_WildcardBinds_NeverEnterTheHostAllowLists_AndWarnWhenEmpty()
+    {
+        var config = ProductionConfig(Path.Combine(_root, "wildcard-node"), gitHub: false,
+            privateListen: "http://0.0.0.0:18555", publicListen: "http://[::]:18556");
+
+        var warnings = NoeServerRunner.GetHostAllowListWarnings(config);
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains(warnings, w => w.Contains("web.private_hostname", StringComparison.Ordinal) && w.Contains("421", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Contains("web.public_hostname", StringComparison.Ordinal) && w.Contains("421", StringComparison.Ordinal));
+
+        await using (var app = await NoeServerRunner.CreateProductionApplicationAsync(config, static _ => null, null, Ct))
+        {
+            var guards = app.Services.GetRequiredService<HostOriginCsrfGuard>().Options;
+            Assert.DoesNotContain(guards.AllowedHosts, h => h.StartsWith("0.0.0.0", StringComparison.Ordinal) || h.StartsWith("[::]", StringComparison.Ordinal));
+            Assert.Empty(guards.PublicHosts);
+        }
+
+        config.Web.PrivateHostname = "noe.internal.example";
+        config.Web.PublicHostname = "hooks.example";
+        Assert.Empty(NoeServerRunner.GetHostAllowListWarnings(config));
+        await using (var named = await NoeServerRunner.CreateProductionApplicationAsync(config, static _ => null, null, Ct))
+        {
+            var guards = named.Services.GetRequiredService<HostOriginCsrfGuard>().Options;
+            Assert.Contains("noe.internal.example", guards.AllowedHosts);
+            Assert.Equal("hooks.example", Assert.Single(guards.PublicHosts));
+            Assert.DoesNotContain(guards.AllowedHosts, h => h.StartsWith("0.0.0.0", StringComparison.Ordinal) || h.StartsWith("[::]", StringComparison.Ordinal));
+        }
+
+        // A specific address is still allowed (as host:port); loopback binds keep their loopback names.
+        Assert.Empty(NoeServerRunner.GetHostAllowListWarnings(ProductionConfig(Path.Combine(_root, "loopback-node"), gitHub: false)));
     }
 
     [Fact]
@@ -574,7 +771,8 @@ public sealed partial class HostWiringTests : IDisposable
 
     // ---- helpers --------------------------------------------------------------------------------------
 
-    private NoeConfig ProductionConfig(string home, bool gitHub)
+    private NoeConfig ProductionConfig(string home, bool gitHub, string privateListen = "http://127.0.0.1:0",
+        string publicListen = "http://127.0.0.1:0")
     {
         var github = gitHub ? "[github]\napp_id = 12345\nwebhook_secret = \"github-webhook\"\n" : string.Empty;
         var result = new NoeConfigLoader(static _ => null, Path.Combine(_root, "home")).Parse($"""
@@ -584,8 +782,8 @@ public sealed partial class HostWiringTests : IDisposable
             data_dir = "{home.Replace("\\", "\\\\", StringComparison.Ordinal)}"
             shutdown_timeout_seconds = 5
             [web]
-            private_listen = "http://127.0.0.1:0"
-            public_listen = "http://127.0.0.1:0"
+            private_listen = "{privateListen}"
+            public_listen = "{publicListen}"
             [telemetry]
             enabled = false
             {github}
@@ -662,5 +860,147 @@ public sealed partial class HostWiringTests : IDisposable
     private sealed class ConnectionItems : IConnectionItemsFeature
     {
         public IDictionary<object, object?> Items { get; set; } = new Dictionary<object, object?>();
+    }
+}
+
+[CollectionDefinition("Host process environment", DisableParallelization = true)]
+public sealed class HostProcessEnvironmentCollection;
+
+public sealed partial class HostWiringTests
+{
+    /// <summary>
+    /// FX-HOST-WIRE2: ambient process state (environment variables, the working directory) never reconfigures the host.
+    /// These mutate process-wide state, so they run outside the parallel phase.
+    /// </summary>
+    [Collection("Host process environment")]
+    public sealed class ProcessEnvironment : IDisposable
+    {
+        private readonly string _root = Directory.CreateTempSubdirectory("noe-host-env-").FullName;
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        [Fact]
+        public async Task DevelopmentEnvironmentVariables_NeverSelectDevelopment_OrTheDeveloperExceptionPage()
+        {
+            using var _ = new EnvironmentScope(("ASPNETCORE_ENVIRONMENT", "Development"), ("DOTNET_ENVIRONMENT", "Development"));
+            await using var app = NoeServerRunner.BuildDemoApplication(DemoConfig("env-dev"));
+            Assert.Equal(Environments.Production, app.Environment.EnvironmentName);
+
+            const string marker = "host-wiring-exception-detail-7731";
+            app.MapGet("/_test/throw", (RequestDelegate)(static _ => throw new InvalidOperationException(marker)));
+            await app.StartAsync(Ct);
+            try
+            {
+                using var http = new HttpClient { BaseAddress = new Uri(Address(app)) };
+                using var response = await http.GetAsync("/_test/throw", Ct);
+                Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+                Assert.DoesNotContain(marker, await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            }
+            finally
+            {
+                await app.StopAsync(Ct);
+            }
+        }
+
+        [Fact]
+        public async Task KestrelEndpointAndHostingUrlVariables_NeverAddAListener()
+        {
+            using var _ = new EnvironmentScope(
+                ("Kestrel__Endpoints__Rogue__Url", "http://127.0.0.1:0"),
+                ("ASPNETCORE_URLS", "http://127.0.0.1:0"),
+                ("ASPNETCORE_PREFERHOSTINGURLS", "true"));
+            await using var app = NoeServerRunner.BuildDemoApplication(DemoConfig("env-kestrel"));
+
+            await app.StartAsync(Ct);
+            try
+            {
+                var address = Assert.Single(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+                using var http = new HttpClient { BaseAddress = new Uri(address) };
+                using var response = await http.GetAsync("/settings", Ct);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(Ct);
+            }
+        }
+
+        [Fact]
+        public async Task StaticAssets_AreServed_WhenStartedFromAnEmptyWorkingDirectory()
+        {
+            var original = Directory.GetCurrentDirectory();
+            var empty = Directory.CreateDirectory(Path.Combine(_root, "empty-cwd")).FullName;
+            Directory.SetCurrentDirectory(empty);
+            try
+            {
+                await using var app = NoeServerRunner.BuildDemoApplication(DemoConfig("cwd"));
+                Assert.Equal(Environments.Production, app.Environment.EnvironmentName);
+                Assert.Equal(
+                    Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+                    Path.TrimEndingDirectorySeparator(app.Environment.ContentRootPath));
+
+                await app.StartAsync(Ct);
+                try
+                {
+                    using var http = new HttpClient { BaseAddress = new Uri(Address(app)) };
+                    Assert.Contains("/css/noe.css", await http.GetStringAsync("/", Ct), StringComparison.Ordinal);
+                    foreach (var asset in (string[])["/css/noe.css", "/css/tokens.css", "/js/noe.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
+                    {
+                        using var response = await http.GetAsync(asset, Ct);
+                        Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {asset} -> {(int)response.StatusCode}");
+                    }
+
+                    using var css = await http.GetAsync("/css/noe.css", Ct);
+                    Assert.Equal("text/css", css.Content.Headers.ContentType?.MediaType);
+                }
+                finally
+                {
+                    await app.StopAsync(Ct);
+                }
+
+                Assert.Empty(Directory.EnumerateFileSystemEntries(empty));
+            }
+            finally
+            {
+                Directory.SetCurrentDirectory(original);
+            }
+        }
+
+        private NoeConfig DemoConfig(string name) => NoeServerRunner.CreateDemoConfig("127.0.0.1", 0, Path.Combine(_root, name));
+
+        private static string Address(WebApplication app) =>
+            Assert.Single(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+
+        /// <summary>Sets process environment variables and restores the previous values on dispose.</summary>
+        private sealed class EnvironmentScope : IDisposable
+        {
+            private readonly List<(string Name, string? Value)> _previous = [];
+
+            public EnvironmentScope(params (string Name, string? Value)[] variables)
+            {
+                foreach (var (name, value) in variables)
+                {
+                    _previous.Add((name, Environment.GetEnvironmentVariable(name)));
+                    Environment.SetEnvironmentVariable(name, value);
+                }
+            }
+
+            public void Dispose()
+            {
+                foreach (var (name, value) in _previous)
+                {
+                    Environment.SetEnvironmentVariable(name, value);
+                }
+            }
+        }
     }
 }

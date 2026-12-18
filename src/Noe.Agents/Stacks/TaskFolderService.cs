@@ -25,6 +25,7 @@ public sealed class TaskFolderService : ITaskFolderService
     private readonly IMergeExecutor? _mergeExecutor;
     private readonly TimeProvider _timeProvider;
     private readonly TaskFolderServiceOptions _options;
+    private readonly CloneLockRegistry _cloneLocks;
 
     private readonly ConcurrentDictionary<WorkItemId, WorktreeLeaseGroup> _activeLeases = new();
 
@@ -37,7 +38,8 @@ public sealed class TaskFolderService : ITaskFolderService
         WorktreeMutationLeaseManager? leaseManager = null,
         IMergeExecutor? mergeExecutor = null,
         TimeProvider? timeProvider = null,
-        TaskFolderServiceOptions? options = null)
+        TaskFolderServiceOptions? options = null,
+        CloneLockRegistry? cloneLocks = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _gitFolders = gitFolders;
@@ -45,6 +47,8 @@ public sealed class TaskFolderService : ITaskFolderService
         _mergeExecutor = mergeExecutor;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _options = options ?? new TaskFolderServiceOptions();
+        // Share the host's clone/worktree locks so cleanup never races a concurrent git operation on the same clone.
+        _cloneLocks = cloneLocks ?? new CloneLockRegistry();
     }
 
     public Task<TaskFolderDescriptor?> GetFolderAsync(WorkItemId workItemId, CancellationToken ct) =>
@@ -532,7 +536,7 @@ public sealed class TaskFolderService : ITaskFolderService
         RecordedGrants grants, CancellationToken ct)
     {
         var folder = record.Folder;
-        var manager = new GitWorktreeManager(new GitProcessRunner(), leases: _leaseManager);
+        var manager = new GitWorktreeManager(new GitProcessRunner(), _cloneLocks, _leaseManager);
         var targets = new List<(string Path, WorktreeMutationLease Grant)>();
         foreach (var repo in folder.Repositories)
         {
@@ -1323,7 +1327,7 @@ public sealed class TaskFolderService : ITaskFolderService
         var errors = new List<string>();
         // CreateAsync returned the exact worktrees this attempt added. Never enumerate
         // the task root for removal targets, as it may contain unrelated work.
-        var worktrees = new GitWorktreeManager(new GitProcessRunner(), leases: _leaseManager);
+        var worktrees = new GitWorktreeManager(new GitProcessRunner(), _cloneLocks, _leaseManager);
         foreach (var (worktree, write) in created.Reverse())
         {
             try

@@ -32,6 +32,34 @@ public sealed record NoeListenEndpoint(string Scheme, string Host, int Port)
     /// <summary>The bind address when <see cref="HostKind"/> is <see cref="NoeListenHostKind.Address"/>.</summary>
     public IPAddress? Address => HostKind == NoeListenHostKind.Address ? IPAddress.Parse(Host.Trim('[', ']')) : null;
 
+    /// <summary>
+    /// The endpoint binds every interface: <c>*</c>, <c>0.0.0.0</c> or <c>[::]</c> (an IPv4-mapped <c>[::ffff:0.0.0.0]</c>
+    /// included). Such a host is a bind address, never a name a client sends in <c>Host</c>, so it never belongs in a
+    /// Host allow-list.
+    /// </summary>
+    public bool IsAnyAddress
+    {
+        get
+        {
+            if (HostKind == NoeListenHostKind.AnyIp)
+            {
+                return true;
+            }
+
+            if (HostKind != NoeListenHostKind.Address || !IPAddress.TryParse(Host.Trim('[', ']'), out var address))
+            {
+                return false;
+            }
+
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+
+            return address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
+        }
+    }
+
     public NoeListenEndpoint WithPort(int port) => this with { Port = port };
 
     public override string ToString() => $"{Scheme}://{Host}:{Port.ToString(CultureInfo.InvariantCulture)}";

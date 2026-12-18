@@ -85,7 +85,7 @@ public sealed record NoeNodeIdentity(PeerId PeerId, PeerIncarnationId Incarnatio
 /// <c>noe.toml</c> and no credentials; the production node initializes <c>noe.db</c> and <c>noe-stream.db</c> before the
 /// host starts and wires the durable SQLite-backed modules.
 /// </summary>
-public sealed class NoeServerRunner : INoeServerRunner
+public sealed partial class NoeServerRunner : INoeServerRunner
 {
     /// <summary>Default <c>--demo</c> port (the desktop loopback port).</summary>
     public const int DefaultDemoPort = NoeWebConfig.DefaultDesktopLoopbackPort;
@@ -116,12 +116,13 @@ public sealed class NoeServerRunner : INoeServerRunner
     /// <summary>
     /// Maps the Kestrel listener that accepted the request to the guard/share surface. The public webhook listener is
     /// <see cref="NoeRequestSurface.Public"/>, the desktop loopback listener <see cref="NoeRequestSurface.Loopback"/>, the
-    /// private UI listener <see cref="NoeRequestSurface.Private"/>; anything unknown is treated as public.
+    /// private UI listener <see cref="NoeRequestSurface.Private"/>; an untagged connection (no Noe listener accepted it)
+    /// and anything unknown are treated as public.
     /// </summary>
     public static NoeRequestSurface MapSurface(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.GetNoeListener() switch
+        return context.TryGetNoeListener() switch
         {
             NoeListenerKind.PublicWebhook => NoeRequestSurface.Public,
             NoeListenerKind.Loopback => NoeRequestSurface.Loopback,
@@ -395,6 +396,11 @@ public sealed class NoeServerRunner : INoeServerRunner
         var app = NoeHostBuilder.CreateWebApplication(args ?? [], config, services =>
             AddProductionServices(services, config, paths, identity, gitHubEnabled, agent37ApiKey));
 
+        foreach (var warning in GetHostAllowListWarnings(config))
+        {
+            LogHostAllowListWarning(app.Logger, warning);
+        }
+
         MapPipeline(app, mapGitHubWebhook: gitHubEnabled);
         return app;
     }
@@ -455,10 +461,12 @@ public sealed class NoeServerRunner : INoeServerRunner
         services.AddNoeBackupRestore();
         services.AddNoeLedger();
 
-        // Policy, secrets, identity.
+        // Policy, secrets, identity. No vault is registered: AddNoeVaultService() alone is an in-memory store under a
+        // random per-process key, so a production node would report secrets "stored" and lose them on restart, and
+        // there is no persisted, wrapped vault key ring yet. Without IVaultService, secret.set / rotate / delete and
+        // secret-request fulfilment answer Unavailable, and share snapshots refuse to freeze (fail closed).
         services.AddNoePolicy();
-        services.AddNoeVaultService();
-        services.TryAddSingleton<ISecretRedactor, VaultServiceSecretRedactor>();
+        services.TryAddSingleton<ISecretRedactor>(UnconfiguredSecretRedactor.Instance);
         services.AddNoeShareSnapshots();
         services.AddNoeIdentitySessions(configureGuards: guards => ConfigureProductionGuards(guards, config));
         services.AddNoeIdentityJsonStore(Path.Combine(root, "identity.json"));
@@ -565,7 +573,7 @@ public sealed class NoeServerRunner : INoeServerRunner
                     ingress.MaxBodyBytes = Math.Min(config.GitHub.WebhookMaxBodyBytes, GitHubIngressOptions.DefaultMaxBodyBytes);
                     ingress.AppId = config.GitHub.AppId;
                     ingress.RequirePublicListener = !string.IsNullOrEmpty(config.Web.PublicListen);
-                    ingress.IsPublicListener = static context => context.GetNoeListener() == NoeListenerKind.PublicWebhook;
+                    ingress.IsPublicListener = static context => context.TryGetNoeListener() == NoeListenerKind.PublicWebhook;
 
                     // No App private key source is wired yet, so a startup pass could only fail against the API.
                     ingress.ReconcileOnStartup = false;
@@ -700,12 +708,17 @@ public sealed class NoeServerRunner : INoeServerRunner
         return true;
     }
 
+    /// <summary>
+    /// Fills the production Host allow-lists: the configured hostnames plus each listener's own bind host. A wildcard
+    /// bind address (<c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) is never added: it is not a name a legitimate client sends,
+    /// and some browsers route <c>0.0.0.0</c> to the local machine, so allowing it would reopen DNS rebinding.
+    /// </summary>
     private static void ConfigureProductionGuards(NoeHostGuardOptions guards, NoeConfig config)
     {
         var web = config.Web;
         var privateEndpoint = NoeListenEndpoint.Parse(web.PrivateListen);
         AddHost(guards.AllowedHosts, web.PrivateHostname);
-        if (privateEndpoint.HostKind != NoeListenHostKind.AnyIp)
+        if (!privateEndpoint.IsAnyAddress)
         {
             if (IsLoopbackListenHost(privateEndpoint.Host))
             {
@@ -726,7 +739,7 @@ public sealed class NoeServerRunner : INoeServerRunner
         {
             AddHost(guards.PublicHosts, web.PublicHostname);
             var publicEndpoint = NoeListenEndpoint.Parse(web.PublicListen);
-            if (publicEndpoint.HostKind != NoeListenHostKind.AnyIp)
+            if (!publicEndpoint.IsAnyAddress)
             {
                 AddHost(guards.PublicHosts, publicEndpoint.Host, publicEndpoint.Port);
             }
@@ -755,6 +768,42 @@ public sealed class NoeServerRunner : INoeServerRunner
             hosts.Add(entry);
         }
     }
+
+    /// <summary>
+    /// Startup warnings for listeners whose Host allow-list is empty: a wildcard bind (<c>*</c>, <c>0.0.0.0</c>,
+    /// <c>[::]</c>) contributes no allowed host, so without <c>web.private_hostname</c> / <c>web.public_hostname</c>
+    /// every request to that listener (health probes aside) is answered <c>421 Misdirected Request</c>.
+    /// </summary>
+    public static IReadOnlyList<string> GetHostAllowListWarnings(NoeConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var web = config.Web;
+        var warnings = new List<string>(2);
+
+        var privateEndpoint = NoeListenEndpoint.Parse(web.PrivateListen);
+        if (privateEndpoint.IsAnyAddress && string.IsNullOrWhiteSpace(web.PrivateHostname))
+        {
+            warnings.Add($"web.private_listen = \"{web.PrivateListen}\" binds every interface but web.private_hostname is not set: "
+                + "the private listener's Host allow-list is empty, so every UI request to it answers 421 Misdirected Request. "
+                + "Set web.private_hostname to the name clients use (a wildcard bind address is never an allowed Host).");
+        }
+
+        if (!string.IsNullOrEmpty(web.PublicListen))
+        {
+            var publicEndpoint = NoeListenEndpoint.Parse(web.PublicListen);
+            if (publicEndpoint.IsAnyAddress && string.IsNullOrWhiteSpace(web.PublicHostname))
+            {
+                warnings.Add($"web.public_listen = \"{web.PublicListen}\" binds every interface but web.public_hostname is not set: "
+                    + "the public listener's Host allow-list is empty, so every webhook delivery to it answers 421 Misdirected Request. "
+                    + "Set web.public_hostname to the name webhook senders use (a wildcard bind address is never an allowed Host).");
+            }
+        }
+
+        return warnings;
+    }
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "{Warning}")]
+    private static partial void LogHostAllowListWarning(ILogger logger, string warning);
 
     private static NodeRole ToNodeRole(NoeNodeRole role) => role switch
     {

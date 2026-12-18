@@ -62,7 +62,17 @@ public static class NoeHostBuilder
         {
             Args = args,
             ApplicationName = typeof(NoeHostBuilder).Assembly.GetName().Name,
+            EnvironmentName = ResolveEnvironmentName(args),
+            ContentRootPath = AppContext.BaseDirectory,
+            WebRootPath = ResolveWebRootPath(),
         });
+
+        // Noe's listeners come only from noe.toml (see ConfigureKestrel). Hosting URLs (ASPNETCORE_URLS, --urls,
+        // HTTP_PORTS/HTTPS_PORTS) must never replace them, even with preferHostingUrls set in the environment.
+        builder.WebHost.UseSetting(WebHostDefaults.PreferHostingUrlsKey, "false");
+        builder.WebHost.UseSetting(WebHostDefaults.ServerUrlsKey, string.Empty);
+        builder.WebHost.UseSetting(WebHostDefaults.HttpPortsKey, string.Empty);
+        builder.WebHost.UseSetting(WebHostDefaults.HttpsPortsKey, string.Empty);
 
         var services = builder.Services;
         services.AddSingleton(config);
@@ -71,7 +81,7 @@ public static class NoeHostBuilder
         services.AddHostedService<NoeLifecycleService>();
         services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(config.Node.ShutdownTimeoutSeconds));
 
-        builder.WebHost.ConfigureKestrel(kestrel => ConfigureKestrel(kestrel, config, listeners));
+        builder.WebHost.ConfigureKestrel((context, kestrel) => ConfigureKestrel(kestrel, context.Configuration, config, listeners));
 
         services.AddResponseCompression(options =>
         {
@@ -104,8 +114,42 @@ public static class NoeHostBuilder
         return app;
     }
 
-    private static void ConfigureKestrel(KestrelServerOptions kestrel, NoeConfig config, IReadOnlyList<NoeListenerDescriptor> listeners)
+    /// <summary>
+    /// The hosting environment: <see cref="Environments.Production"/> unless the caller's own <paramref name="args"/>
+    /// name one with <c>--environment</c>. <c>ASPNETCORE_ENVIRONMENT</c> / <c>DOTNET_ENVIRONMENT</c> are ignored, so a
+    /// stray variable can never turn on the developer exception page (which echoes headers and cookies) on a node.
+    /// <c>noe up</c> never forwards its own command line here, so only an embedding caller can opt in.
+    /// </summary>
+    public static string ResolveEnvironmentName(IReadOnlyList<string> args)
     {
+        ArgumentNullException.ThrowIfNull(args);
+        if (args.Count == 0)
+        {
+            return Environments.Production;
+        }
+
+        var requested = new ConfigurationBuilder().AddCommandLine([.. args]).Build()[HostDefaults.EnvironmentKey];
+        return string.IsNullOrWhiteSpace(requested) ? Environments.Production : requested.Trim();
+    }
+
+    /// <summary>
+    /// The published <c>wwwroot</c> next to the executable, or <see langword="null"/> in a build output, where the static
+    /// web assets runtime manifest maps the assets instead. The content root is always <see cref="AppContext.BaseDirectory"/>,
+    /// so neither depends on the directory <c>noe</c> was started from.
+    /// </summary>
+    internal static string? ResolveWebRootPath()
+    {
+        var published = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        return Directory.Exists(published) ? published : null;
+    }
+
+    private static void ConfigureKestrel(KestrelServerOptions kestrel, IConfiguration configuration, NoeConfig config,
+        IReadOnlyList<NoeListenerDescriptor> listeners)
+    {
+        // The default builder bound Kestrel's loader to the whole "Kestrel" section (with reload), so Kestrel:Endpoints
+        // from appsettings, environment variables or arguments would add listeners Noe never tagged. Keep only
+        // Kestrel:Certificates (web.certificate.source = "kestrel-default") and never reload.
+        kestrel.Configure(KestrelCertificatesOnly(configuration.GetSection("Kestrel")), reloadOnChange: false);
         kestrel.AddServerHeader = false;
         kestrel.Limits.MaxRequestBodySize = config.Web.MaxRequestBodyBytes;
 
@@ -135,6 +179,15 @@ public static class NoeHostBuilder
                     break;
             }
         }
+    }
+
+    private static IConfiguration KestrelCertificatesOnly(IConfigurationSection kestrelSection)
+    {
+        const string certificates = "Certificates";
+        var values = kestrelSection.GetSection(certificates).AsEnumerable(makePathsRelative: true)
+            .Where(static pair => pair.Value is not null)
+            .Select(static pair => new KeyValuePair<string, string?>($"{certificates}:{pair.Key}", pair.Value));
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
     private static void UseHttps(ListenOptions options, NoeCertificateConfig certificate, IServiceProvider services)

@@ -78,6 +78,22 @@ public sealed class VaultServiceSecretRedactor : ISecretRedactor
 }
 
 /// <summary>
+/// The share-snapshot redactor of a node without a vault. It is not <see cref="ISecretRedactor.IsConfigured"/>, so
+/// <see cref="ShareSnapshotFreezer"/> refuses to freeze, and it throws if anything calls it anyway: content is never
+/// published unredacted (unlike <see cref="NoOpSecretRedactor"/>, which returns its input).
+/// </summary>
+public sealed class UnconfiguredSecretRedactor : ISecretRedactor
+{
+    public const string Message = "Vault is not configured; refusing to freeze unredacted share snapshot.";
+
+    public static UnconfiguredSecretRedactor Instance { get; } = new();
+
+    public bool IsConfigured => false;
+
+    public ValueTask<string> RedactAsync(string input, CancellationToken ct) => throw new InvalidOperationException(Message);
+}
+
+/// <summary>
 /// Exposes <see cref="ClaudeCompactionBridge"/> to the Claude Code provider through
 /// <see cref="IClaudeTranscriptCompactionSeam"/>, with the exact CLI-version allowlist the bridge was built with.
 /// </summary>
