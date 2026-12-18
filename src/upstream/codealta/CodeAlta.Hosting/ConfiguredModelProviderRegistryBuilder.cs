@@ -1,7 +1,7 @@
 using CodeAlta.Agent;
 using CodeAlta.Agent.Anthropic;
 using CodeAlta.Agent.Claude;
-using CodeAlta.Agent.Copilot;
+// NOE: C08c removed Copilot provider registration.
 using CodeAlta.Agent.Xai;
 using CodeAlta.Agent.GoogleGenAI;
 using CodeAlta.Agent.Mistral;
@@ -26,7 +26,7 @@ namespace CodeAlta.Hosting;
 /// metadata service, which must outlive runtimes using it. Each registration batch shares one
 /// Codex subscription concurrency limiter; a standalone registration has its own limiter.
 /// Each registration gives the runtimes it creates one HTTP client (<see cref="ProviderHttpClients"/>), and for
-/// GitHub Copilot and xAI one credential manager, which the sessions of the provider share.
+/// xAI one credential manager, which the sessions of the provider share.
 /// Configured credential environment variables and shipped provider-defaults content can be read
 /// while building registrations. Concrete authentication remains in the provider packages.
 /// </remarks>
@@ -45,6 +45,7 @@ public static class ConfiguredModelProviderRegistryBuilder
     /// <returns>Successfully composed descriptors in configuration-store order.</returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="ArgumentException">The state-root path is blank or a provider value is invalid.</exception>
+    /// <exception cref="NotSupportedException">A configured provider uses the excluded <c>copilot</c> or <c>copilot-sdk</c> provider type.</exception>
     /// <remarks>Configuration loading, definition conversion and registry replacement exceptions propagate; updates are not transactional.</remarks>
     public static IReadOnlyList<ModelProviderDescriptor> RegisterConfiguredProviders(
         ModelProviderRegistry modelProviderRegistry,
@@ -62,6 +63,7 @@ public static class ConfiguredModelProviderRegistryBuilder
     /// <returns>Successfully composed descriptors in configuration-store order; unsupported or missing-credential definitions are skipped.</returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="ArgumentException">The state-root path is blank or a provider value is invalid.</exception>
+    /// <exception cref="NotSupportedException">A configured provider uses the excluded <c>copilot</c> or <c>copilot-sdk</c> provider type.</exception>
     /// <remarks>Configuration loading, definition conversion and registry replacement exceptions propagate; updates are not transactional.</remarks>
     public static IReadOnlyList<ModelProviderDescriptor> RegisterConfiguredProviders(
         ModelProviderRegistry modelProviderRegistry,
@@ -82,6 +84,7 @@ public static class ConfiguredModelProviderRegistryBuilder
     /// <returns>Successfully composed descriptors: the built-in ones in configuration-store order, then the ones of plugins.</returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="ArgumentException">The state-root path is blank or a provider value is invalid.</exception>
+    /// <exception cref="NotSupportedException">A configured provider uses the excluded <c>copilot</c> or <c>copilot-sdk</c> provider type.</exception>
     public static IReadOnlyList<ModelProviderDescriptor> RegisterConfiguredProviders(
         ModelProviderRegistry modelProviderRegistry,
         CodeAltaConfigStore configStore,
@@ -134,6 +137,7 @@ public static class ConfiguredModelProviderRegistryBuilder
     /// <returns>Successfully composed descriptors in enumeration order.</returns>
     /// <exception cref="ArgumentNullException">A required argument or an enumerated definition is null.</exception>
     /// <exception cref="ArgumentException">The state-root path is blank or a provider value is invalid.</exception>
+    /// <exception cref="NotSupportedException">A configured provider uses the excluded <c>copilot</c> or <c>copilot-sdk</c> provider type.</exception>
     /// <remarks>Enumeration, definition conversion and registry replacement exceptions propagate; updates are not transactional.</remarks>
     public static IReadOnlyList<ModelProviderDescriptor> RegisterOrReplaceConfiguredProviders(
         ModelProviderRegistry modelProviderRegistry,
@@ -151,6 +155,7 @@ public static class ConfiguredModelProviderRegistryBuilder
     /// <returns>Successfully composed descriptors in enumeration order; unsupported or missing-credential definitions are skipped.</returns>
     /// <exception cref="ArgumentNullException">A required argument or an enumerated definition is null.</exception>
     /// <exception cref="ArgumentException">The state-root path is blank or a provider value is invalid.</exception>
+    /// <exception cref="NotSupportedException">A configured provider uses the excluded <c>copilot</c> or <c>copilot-sdk</c> provider type.</exception>
     /// <remarks>Enumeration, definition conversion and registry replacement exceptions propagate; updates are not transactional.</remarks>
     public static IReadOnlyList<ModelProviderDescriptor> RegisterOrReplaceConfiguredProviders(
         ModelProviderRegistry modelProviderRegistry,
@@ -214,6 +219,7 @@ public static class ConfiguredModelProviderRegistryBuilder
     /// <returns>Whether the provider type, credential settings and auth-source settings permit composing a registration. This is not readiness or full configuration validation.</returns>
     /// <exception cref="ArgumentNullException">The definition or state-root path is null.</exception>
     /// <exception cref="ArgumentException">The state-root path is blank or a provider value is invalid.</exception>
+    /// <exception cref="NotSupportedException">A configured provider uses the excluded <c>copilot</c> or <c>copilot-sdk</c> provider type.</exception>
     /// <remarks>Definition conversion exceptions propagate. No authentication, provider probe or metadata refresh is performed.</remarks>
     public static bool TryCreateProviderRegistration(
         CodeAltaProviderDocument definition,
@@ -293,8 +299,11 @@ public static class ConfiguredModelProviderRegistryBuilder
                 return TryCreateAzureOpenAIProvider(definition, stateRootPath, modelCatalog, out descriptor, out createRuntime, issued);
             case "codex":
                 return TryCreateCodexSubscriptionProvider(definition, stateRootPath, modelCatalog, codexSubscriptionConcurrencyLimiter, out descriptor, out createRuntime, issued);
-            case "copilot":
-                return TryCreateCopilotDirectProvider(definition, stateRootPath, modelCatalog, out descriptor, out createRuntime, issued);
+            // NOE: C08c — GitHub Copilot is excluded from Noe; fail explicitly rather than silently skipping.
+            case string providerType when string.Equals(providerType, "copilot", StringComparison.OrdinalIgnoreCase)
+                                       || string.Equals(providerType, "copilot-sdk", StringComparison.OrdinalIgnoreCase):
+                throw new NotSupportedException(
+                    $"Provider type '{definition.ProviderType}' (key '{definition.ProviderKey}') is not supported: GitHub Copilot is excluded from Noe.");
             case "xai":
                 return TryCreateXaiProvider(definition, stateRootPath, modelCatalog, application, out descriptor, out createRuntime, issued);
             case "anthropic":
@@ -678,88 +687,7 @@ public static class ConfiguredModelProviderRegistryBuilder
         return true;
     }
 
-    private static bool TryCreateCopilotDirectProvider(
-        CodeAltaProviderDocument definition,
-        string stateRootPath,
-        ModelsDevCatalogService? modelCatalog,
-        out ModelProviderDescriptor descriptor,
-        out Func<IModelProviderRuntime> createRuntime,
-        ProviderSecretAccess? issued = null)
-    {
-        var authSource = NormalizeText(definition.AuthSource) ?? CopilotDirectAuthSources.GitHubDeviceFlow;
-        var githubTokenEnv = NormalizeText(definition.GitHubTokenEnv);
-        var copilotTokenEnv = NormalizeText(definition.CopilotTokenEnv);
-        if (authSource == CopilotDirectAuthSources.GitHubTokenEnvironment &&
-            (githubTokenEnv is null || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(githubTokenEnv))))
-        {
-            LogInfo(
-                $"Skipping provider provider={definition.ProviderKey} type={definition.ProviderType} displayName={FormatDisplayName(definition.DisplayName)} reason=missing-github-token-env");
-            descriptor = null!;
-            createRuntime = null!;
-            return false;
-        }
-
-        if (authSource == CopilotDirectAuthSources.CopilotTokenEnvironment &&
-            (copilotTokenEnv is null || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(copilotTokenEnv))))
-        {
-            LogInfo(
-                $"Skipping provider provider={definition.ProviderKey} type={definition.ProviderType} displayName={FormatDisplayName(definition.DisplayName)} reason=missing-copilot-token-env");
-            descriptor = null!;
-            createRuntime = null!;
-            return false;
-        }
-
-        var providerId = new ModelProviderId(definition.ProviderKey);
-        var displayName = ResolveProviderDisplayName(definition);
-        var baseUri = ParseUri(definition.ApiUrl);
-        var providerOptions = new CopilotDirectProviderOptions
-        {
-            ProviderKey = definition.ProviderKey,
-            DisplayName = displayName,
-            BaseUri = baseUri,
-            IsDefault = true,
-            Profile = CreateCopilotDirectProfile(definition.Profile),
-            Compaction = CreateCompactionSettings(definition.Compaction),
-            Auth = new CopilotDirectAuthOptions
-            {
-                AuthSource = authSource,
-                EnterpriseDomain = NormalizeText(definition.GitHubEnterpriseUrl),
-                GitHubTokenEnvironmentVariable = githubTokenEnv,
-                CopilotTokenEnvironmentVariable = copilotTokenEnv,
-            },
-            ModelDiscovery = NormalizeText(definition.ModelDiscovery) ?? CopilotDirectModelDiscoveryModes.EndpointWithStaticFallback,
-            EnableModelPolicies = definition.EnableModelPolicies == true,
-            IncludePreviewModels = definition.IncludePreviewModels == true,
-            ModelsDevProviderId = ResolveModelsDevProviderId(
-                definition.ModelsDevProviderId,
-                definition.ProviderKey,
-                baseUri,
-                "github-copilot",
-                modelCatalog),
-            SingleModelId = NormalizeText(definition.SingleModelId),
-            ModelsIncludeRegex = NormalizeText(definition.ModelsIncludeRegex),
-            ModelOverrides = CreateModelOverrides(definition.ModelOverrides),
-            ModelCatalog = modelCatalog,
-            ProtocolTraceEnabled = definition.ProtocolTrace == true,
-            // As the runtime sets it: the shared credential manager reads its cache under this root.
-            StateRootPath = stateRootPath,
-        };
-        providerOptions.SharedServices = new CopilotDirectProviderServices(providerOptions, ProviderHttpClients.CreatePerSessionReplacement());
-
-        var options = new CopilotDirectModelProviderRuntimeOptions
-        {
-            ProviderIdOverride = providerId,
-            DisplayNameOverride = displayName,
-            StateRootPath = stateRootPath,
-            Providers = { providerOptions },
-        };
-
-        descriptor = CreateProviderDescriptor(definition, displayName, baseUri);
-        createRuntime = () => new CopilotDirectModelProviderRuntime(options);
-        LogInfo(
-            $"Registered model provider key={providerId.Value} type={definition.ProviderType} displayName={displayName} apiUrl={FormatUri(baseUri)} authSource={providerOptions.Auth.AuthSource} modelDiscovery={providerOptions.ModelDiscovery}");
-        return true;
-    }
+    // NOE: C08c removed TryCreateCopilotDirectProvider (GitHub Copilot is excluded from Noe).
 
     private static bool TryCreateXaiProvider(
         CodeAltaProviderDocument definition,
@@ -1431,21 +1359,7 @@ public static class ConfiguredModelProviderRegistryBuilder
         return document is null ? profile : ApplyProfileOverrides(profile, document);
     }
 
-    private static AgentProviderProfile CreateCopilotDirectProfile(CodeAltaProviderProfileDocument? document)
-    {
-        var profile = new AgentProviderProfile
-        {
-            SupportsDeveloperRole = true,
-            SupportsStore = false,
-            SupportsReasoningEffort = true,
-            StreamsUsage = true,
-            MaxTokensFieldName = "max_completion_tokens",
-            ReasoningFieldNames = ["reasoning_text", "reasoning_content", "reasoning"],
-            ReasoningInputFieldName = "reasoning_opaque",
-        };
-
-        return document is null ? profile : ApplyProfileOverrides(profile, document);
-    }
+    // NOE: C08c removed CreateCopilotDirectProfile (GitHub Copilot is excluded from Noe).
 
     private static AgentProviderProfile? CreateAnthropicProfile(CodeAltaProviderProfileDocument? document)
     {
@@ -1591,7 +1505,7 @@ public static class ConfiguredModelProviderRegistryBuilder
         var normalized = NormalizeText(value)?.ToLowerInvariant();
         return normalized switch
         {
-            "copilot" => "github-copilot",
+            // NOE: C08c removed copilot -> github-copilot mapping.
             "gemini" => "google",
             _ => normalized,
         };
