@@ -1,0 +1,338 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Queues;
+using Noe.Authority.ModeB;
+using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
+using Noe.Contracts.Queues;
+using Noe.Data.Writers;
+using Noe.Ledger;
+using Noe.Primitives;
+
+namespace Noe.UnitTests.Authority;
+
+public sealed class ModeBRaftAuthorityTests
+{
+    [Fact]
+    public void Membership_requires_three_or_five_distinct_voters_and_never_allows_sandboxes()
+    {
+        var voters = Enumerable.Range(1, 5).Select(i => new QuorumVoter(PeerId.New(),
+            new IPEndPoint(IPAddress.Loopback, 8000 + i), NodeRole.Worker, i != 3)).ToArray();
+        var options = new QuorumAuthorityOptions(voters[0].PeerId, voters, "voter");
+        options.Validate();
+        (options with { Voters = voters[..3] }).Validate();
+        foreach (int count in new[] { 0, 1, 2, 4 })
+            Assert.Throws<ArgumentException>(() => (options with { Voters = voters[..count] }).Validate());
+
+        foreach (var invalid in new[]
+        {
+            voters[2] with { Role = NodeRole.Sandbox },
+            voters[2] with { PeerId = voters[0].PeerId },
+            voters[2] with { EndPoint = voters[1].EndPoint }
+        })
+            Assert.Throws<ArgumentException>(() => (options with { Voters = [voters[0], voters[1], invalid] }).Validate());
+        Assert.Throws<ArgumentException>(() => (options with { LocalPeerId = PeerId.New() }).Validate());
+    }
+
+    [Fact]
+    public async Task Majority_applies_once_streams_replay_and_live_and_refuses_minority_operations()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster();
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var term = leader.Log.CurrentTerm;
+        Assert.Equal(AuthorityMode.Quorum, leader.Log.Mode);
+        Assert.True(await leader.Log.EnsureReadIndexAsync(term, ct));
+        Assert.False(await leader.Log.EnsureReadIndexAsync(new AuthorityTerm(term.Value - 1), ct));
+
+        var first = Command(1);
+        var one = await CommitAsync(leader, first, ct);
+        foreach (var voter in cluster.Voters)
+        {
+            await voter.AssertAppliedAsync(one, 0, ct);
+            Assert.Equal(leader.Log.LocalPeerId, voter.Log.LeaderPeerId);
+            if (voter == leader)
+                continue;
+            Assert.False(await voter.Log.EnsureReadIndexAsync(term, ct));
+            Assert.Equal(CommandStatus.PendingAuthority, (await voter.Log.SubmitAsync(first, ct)).Status);
+        }
+
+        var witness = cluster.Voters[2];
+        Assert.False(witness.Log.IsAuthority);
+        await using var stream = witness.Log.FollowAsync(0, ct).GetAsyncEnumerator();
+        Assert.True(await stream.MoveNextAsync());
+        AssertSameCommit(one, stream.Current);
+        var next = stream.MoveNextAsync().AsTask();
+        Assert.False(next.IsCompleted);
+        var retry = await leader.Log.SubmitAsync(first, ct);
+        Assert.Equal(one, retry.Commit);
+        var conflict = await leader.Log.SubmitAsync(Command(2) with { CommandId = first.CommandId }, ct);
+        Assert.Equal(CommandStatus.Rejected, conflict.Status);
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, conflict.Error?.Code);
+
+        var second = Command(2);
+        var simultaneous = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(_ => leader.Log.SubmitAsync(second, ct).AsTask()));
+        var two = Assert.IsType<CommittedCommand>(simultaneous[0].Commit);
+        Assert.All(simultaneous, result => Assert.Equal(two, result.Commit));
+        Assert.Equal(one.Index + 1, two.Index);
+        Assert.True(await next);
+        AssertSameCommit(two, stream.Current);
+        foreach (var voter in cluster.Voters)
+            await voter.AssertAppliedAsync(two, one.Index, ct);
+
+        leader.Log.IsQuarantined = true;
+        Assert.False(leader.Log.IsAuthority);
+        Assert.False(await leader.Log.EnsureReadIndexAsync(term, ct));
+        Assert.Equal(CommandStatus.PendingAuthority, (await leader.Log.SubmitAsync(first, ct)).Status);
+        leader.Log.IsQuarantined = false;
+        Assert.True(leader.Log.IsAuthority);
+
+        var waiting = stream.MoveNextAsync().AsTask();
+        await Task.WhenAll(cluster.Voters.Where(v => v != leader).Select(v => v.Log.StopAsync(ct)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        // Exercise the last leader immediately, before its local leadership token necessarily expires.
+        using var minority = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        minority.CancelAfter(TimeSpan.FromSeconds(3));
+        Assert.Equal(CommandStatus.PendingAuthority, (await leader.Log.SubmitAsync(Command(3), minority.Token)).Status);
+        Assert.False(await leader.Log.EnsureReadIndexAsync(term, minority.Token));
+        Assert.Equal(CommandStatus.PendingAuthority, (await leader.Log.SubmitAsync(first, minority.Token)).Status);
+        Assert.False(minority.IsCancellationRequested);
+        var unpublished = leader.Notifier.WaitAsync(AuthorityTopics, two.Index, minority.Token).AsTask();
+        Assert.False(unpublished.IsCompleted);
+        minority.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unpublished);
+    }
+
+    [Fact]
+    public async Task Witness_elects_successor_and_resumed_old_leader_cannot_dispatch_a_paused_intent()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster(snapshotInterval: 2);
+        await cluster.StartAsync(ct);
+        var old = await cluster.ElectAsync(ct);
+        var oldTerm = old.Log.CurrentTerm;
+        var first = await CommitAsync(old, Command(1), ct);
+        foreach (var voter in cluster.Voters)
+            await voter.AssertAppliedAsync(first, 0, ct);
+
+        var intent = new EffectIntent(IntentKey.New(), "merge", ProjectId.New(), "{}", "paused");
+        var paused = await old.Ledger.PlanAsync(intent, ct);
+        Assert.Equal(oldTerm, paused.PlannedTerm);
+        await old.DisposeAsync();
+
+        var successor = await cluster.ElectAsync(ct);
+        Assert.NotSame(old, successor);
+        Assert.NotSame(cluster.Voters[2], successor);
+        var newTerm = successor.Log.CurrentTerm;
+        Assert.True(newTerm > oldTerm);
+        Assert.True(await successor.Log.EnsureReadIndexAsync(newTerm, ct));
+        Assert.False(await successor.Log.EnsureReadIndexAsync(oldTerm, ct));
+        var second = await CommitAsync(successor, Command(2), ct);
+        await cluster.Voters[2].AssertAppliedAsync(second, first.Index, ct);
+        AssertSameCommit(first, (await successor.Log.SubmitAsync(first.Command, ct)).Commit!);
+        // Finalize a snapshot beyond the stopped node's last entry, then leave a WAL tail.
+        var third = await CommitAsync(successor, Command(3), ct);
+        await cluster.Voters[2].AssertAppliedAsync(third, second.Index, ct);
+
+        var current = await successor.Ledger.PlanAsync(intent, ct);
+        var dispatched = await successor.Ledger.MarkDispatchedAsync(current.EffectId, newTerm, ct);
+        Assert.Equal(EffectState.Dispatched, dispatched.EffectState);
+
+        // Resume the old dispatch with the original WAL, ledger, effect ID and captured term.
+        var resumed = await cluster.RestartAsync(old, ct);
+        await resumed.AssertAppliedAsync(first, 0, ct);
+        await resumed.AssertAppliedAsync(second, first.Index, ct);
+        await resumed.AssertAppliedAsync(third, second.Index, ct);
+        Assert.Equal(newTerm, resumed.Log.CurrentTerm);
+        Assert.Equal(successor.Log.LocalPeerId, resumed.Log.LeaderPeerId);
+        Assert.False(resumed.Log.IsAuthority);
+        Assert.False(await resumed.Log.EnsureReadIndexAsync(oldTerm, ct));
+        Assert.False(await resumed.Log.EnsureReadIndexAsync(newTerm, ct));
+        await Assert.ThrowsAsync<StaleAuthorityTermException>(() =>
+            resumed.Ledger.MarkDispatchedAsync(paused.EffectId, oldTerm, ct).AsTask());
+        Assert.Equal(EffectState.Planned, (await resumed.Sqlite.GetEffectAsync(paused.EffectId, ct)).EffectState);
+    }
+
+    [Fact]
+    public async Task Snapshot_plus_WAL_tail_preserve_order_and_dedupe_after_cold_restart()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster(snapshotInterval: 2);
+        await cluster.StartAsync(ct);
+        var original = await cluster.ElectAsync(ct);
+        var commits = new List<CommittedCommand>();
+        for (int i = 1; i <= 3; i++)
+        {
+            // Cross a snapshot chunk boundary and retain the exact submitted JSON bytes.
+            var command = Command(i);
+            if (i == 1)
+            {
+                string raw = $$"""{"text": "{{new string('x', 70000)}}", "symbol": "<"}""";
+                command = command with { Payload = JsonElement.Parse(raw), PayloadDigest = Sha256Digest.Compute(raw) };
+            }
+            var commit = await CommitAsync(original, command, ct);
+            foreach (var voter in cluster.Voters)
+                await voter.AssertAppliedAsync(commit, commits.LastOrDefault()?.Index ?? 0, ct);
+            commits.Add(commit);
+        }
+
+        await Task.WhenAll(cluster.Voters.Select(v => v.DisposeAsync().AsTask()));
+        foreach (var voter in cluster.Voters)
+            Assert.NotEmpty(Directory.GetFiles(Path.Combine(voter.Options.WalDirectory, "snapshots"), "*-*"));
+        var changed = original.Options with { LocalPeerId = cluster.Voters[2].Options.LocalPeerId };
+        await using (var wrong = new QuorumAuthorityLog(changed))
+            await Assert.ThrowsAsync<InvalidDataException>(() => wrong.StartAsync(ct));
+
+        await Task.WhenAll(cluster.Voters.ToArray().Select(v => cluster.RestartAsync(v, ct)));
+        foreach (var voter in cluster.Voters)
+        {
+            await using var reader = voter.Log.FollowAsync(0, ct).GetAsyncEnumerator();
+            foreach (var commit in commits)
+            {
+                Assert.True(await reader.MoveNextAsync());
+                AssertSameCommit(commit, reader.Current);
+            }
+        }
+        var leader = await cluster.ElectAsync(ct);
+        Assert.True(leader.Log.CurrentTerm > commits[^1].Term);
+        foreach (var commit in commits)
+            AssertSameCommit(commit, (await leader.Log.SubmitAsync(commit.Command, ct)).Commit!);
+        var conflict = await leader.Log.SubmitAsync(Command(9) with { CommandId = commits[0].Command.CommandId }, ct);
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, conflict.Error?.Code);
+        var next = await CommitAsync(leader, Command(4), ct);
+        Assert.True(next.Index > commits[^1].Index);
+    }
+
+    private static readonly TopicSet AuthorityTopics = TopicSet.From(new TopicKey("authority:log"));
+
+    private static AuthoritativeCommand Command(int number)
+    {
+        var payload = JsonSerializer.SerializeToElement(new { number });
+        return new(CommandId.New(), "test", Sha256Digest.Compute(payload.GetRawText()), payload,
+            new ThreadOwnership(ThreadId.New(), PeerId.New(), OwnerEpoch.New()));
+    }
+
+    private static async Task<CommittedCommand> CommitAsync(Voter leader, AuthoritativeCommand command, CancellationToken ct)
+    {
+        var result = await leader.Log.SubmitAsync(command, ct);
+        Assert.Equal(CommandStatus.Committed, result.Status);
+        var commit = Assert.IsType<CommittedCommand>(result.Commit);
+        Assert.Equal(leader.Log.CurrentTerm, commit.Term);
+        Assert.Equal(leader.Log.LocalPeerId, commit.AuthorityPeerId);
+        Assert.True(commit.CommittedAtMs > 0);
+        Assert.Equal(command.CommandId, commit.Command.CommandId);
+        Assert.Equal(command.Payload.GetRawText(), commit.Command.Payload.GetRawText());
+        Assert.Equal(command.Ownership, commit.Command.Ownership);
+        return commit;
+    }
+
+    private static void AssertSameCommit(CommittedCommand expected, CommittedCommand actual)
+    {
+        Assert.Equal(expected.Command.Payload.GetRawText(), actual.Command.Payload.GetRawText());
+        Assert.Equal(expected.Command, actual.Command with { Payload = expected.Command.Payload });
+        Assert.Equal(expected.Index, actual.Index);
+        Assert.Equal(expected.Term, actual.Term);
+        Assert.Equal(expected.AuthorityPeerId, actual.AuthorityPeerId);
+        Assert.Equal(expected.CommittedAtMs, actual.CommittedAtMs);
+    }
+
+    private sealed class Voter(QuorumAuthorityOptions options) : IAsyncDisposable
+    {
+        private readonly ServiceProvider _services = new ServiceCollection()
+            .AddNoeSqliteWriters(options.WalDirectory).AddNoeLedger().AddNoeAuthorityModeB(options).BuildServiceProvider();
+        public QuorumAuthorityOptions Options => options;
+        public QuorumAuthorityLog Log => _services.GetRequiredService<QuorumAuthorityLog>();
+        public ICommitNotifier Notifier => _services.GetRequiredService<ICommitNotifier>();
+        public IExecutionLedger Ledger => _services.GetRequiredService<IExecutionLedger>();
+        public SqliteExecutionLedger Sqlite => _services.GetRequiredService<SqliteExecutionLedger>();
+        public bool Stopped { get; private set; }
+
+        public async Task StartAsync(CancellationToken ct)
+        {
+            foreach (var service in _services.GetServices<IHostedService>())
+                await service.StartAsync(ct);
+            Assert.Same(Log, _services.GetRequiredService<IAuthorityLog>());
+        }
+
+        public async Task AssertAppliedAsync(CommittedCommand expected, long afterIndex, CancellationToken ct)
+        {
+            Assert.True(await Notifier.WaitAsync(AuthorityTopics, afterIndex, ct) >= expected.Index);
+            await using var reader = Log.FollowAsync(afterIndex, ct).GetAsyncEnumerator();
+            Assert.True(await reader.MoveNextAsync());
+            AssertSameCommit(expected, reader.Current);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Stopped = true;
+            return _services.DisposeAsync();
+        }
+    }
+
+    private sealed class Cluster : IAsyncDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("noe-mode-b-");
+        public Voter[] Voters { get; }
+
+        public Cluster(int snapshotInterval = 1024)
+        {
+            using var first = new TcpListener(IPAddress.Loopback, 0);
+            using var second = new TcpListener(IPAddress.Loopback, 0);
+            using var witness = new TcpListener(IPAddress.Loopback, 0);
+            first.Start();
+            second.Start();
+            witness.Start();
+            QuorumVoter[] peers =
+            [
+                new(new("anchor"), (IPEndPoint)first.LocalEndpoint, NodeRole.Anchor, true),
+                new(new("desktop"), (IPEndPoint)second.LocalEndpoint, NodeRole.Desktop, true),
+                new(new("witness"), (IPEndPoint)witness.LocalEndpoint, NodeRole.Worker, false)
+            ];
+            Voters = peers.Select(p => new Voter(new QuorumAuthorityOptions(p.PeerId, peers,
+                Path.Combine(_root.FullName, p.PeerId.Value))
+            {
+                LowerElectionTimeoutMs = 250, UpperElectionTimeoutMs = 500,
+                OperationTimeout = TimeSpan.FromSeconds(2), SnapshotInterval = snapshotInterval
+            })).ToArray();
+        }
+
+        public Task StartAsync(CancellationToken ct) => Task.WhenAll(Voters.Select(v => v.StartAsync(ct)));
+
+        public async Task<Voter> ElectAsync(CancellationToken ct)
+        {
+            while (!Voters.Any(v => !v.Stopped && v.Log.IsAuthority))
+                await Task.Delay(10, ct);
+            return Assert.Single(Voters, v => !v.Stopped && v.Log.IsAuthority);
+        }
+
+        public async Task<Voter> RestartAsync(Voter old, CancellationToken ct)
+        {
+            var replacement = new Voter(old.Options);
+            Voters[Array.IndexOf(Voters, old)] = replacement;
+            await replacement.StartAsync(ct);
+            return replacement;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await Task.WhenAll(Voters.Select(v => v.DisposeAsync().AsTask()));
+            }
+            finally
+            {
+                _root.Delete(recursive: true);
+            }
+        }
+    }
+}
