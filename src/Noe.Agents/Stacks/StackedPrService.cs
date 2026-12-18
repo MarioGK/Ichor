@@ -159,13 +159,9 @@ public sealed class StackedPrService : IStackedPrService
                 return existing;
             }
 
-            // Bottom-up merge invariant: NEVER allow merging node k while any ancestor 1..k-1 is unmerged.
-            var unmergedParent = ordered.Take(targetIndex).FirstOrDefault(n => !n.IsMerged);
-            if (unmergedParent is not null)
+            if (AncestorBlockReason(ordered, targetIndex) is { } reason)
             {
-                error = new NoeError(
-                    NoeErrorCode.Conflict,
-                    $"Cannot merge stack node {target.Position}/{ordered.Length} (PR #{target.PrNumber}) while parent node {unmergedParent.Position}/{ordered.Length} (PR #{unmergedParent.PrNumber}) is still unmerged.");
+                error = new NoeError(NoeErrorCode.Conflict, reason);
                 return existing;
             }
 
@@ -520,13 +516,11 @@ public sealed class StackedPrService : IStackedPrService
                 IsEligibleToMerge: false, MergeStatus.Merged, "PR is already merged.");
         }
 
-        var unmergedParent = ordered.Take(index).FirstOrDefault(n => !n.IsMerged);
-        if (unmergedParent is not null)
+        if (AncestorBlockReason(ordered, index) is { } reason)
         {
             return new StackNodeMergeEligibility(
                 node.Position, ordered.Length, node.PrNumber, chip,
-                IsEligibleToMerge: false, MergeStatus.BlockedByPolicy,
-                $"Parent stack node {unmergedParent.Position}/{ordered.Length} (PR #{unmergedParent.PrNumber}) must merge first.");
+                IsEligibleToMerge: false, MergeStatus.BlockedByPolicy, reason);
         }
 
         if (!string.Equals(node.BaseBranchName, stack.RootBaseBranch, StringComparison.Ordinal))
@@ -950,6 +944,18 @@ public sealed class StackedPrService : IStackedPrService
         return false;
     }
 
+    private static string? AncestorBlockReason(PrStackNode[] ordered, int index)
+    {
+        foreach (var parent in ordered.Take(index))
+        {
+            if (!parent.IsMerged)
+                return $"Parent stack node {parent.Position}/{ordered.Length} (PR #{parent.PrNumber}) must merge first.";
+            if (!MergeConfirmation.IsCommit(parent.MergeCommitSha))
+                return $"Parent stack node {parent.Position}/{ordered.Length} (PR #{parent.PrNumber}) has no confirmed merge commit.";
+        }
+        return null;
+    }
+
     private static MergeStatus? ComputeDefaultMergeStatus(PrStackDescriptor stack, PrStackNode node)
     {
         if (node.IsMerged)
@@ -957,7 +963,7 @@ public sealed class StackedPrService : IStackedPrService
 
         var ordered = stack.Nodes.OrderBy(n => n.Position).ToArray();
         var index = Array.FindIndex(ordered, n => n.PrNumber == node.PrNumber);
-        if (index > 0 && ordered.Take(index).Any(n => !n.IsMerged))
+        if (AncestorBlockReason(ordered, index) is not null)
             return MergeStatus.BlockedByPolicy;
 
         if (!string.Equals(node.BaseBranchName, stack.RootBaseBranch, StringComparison.Ordinal))

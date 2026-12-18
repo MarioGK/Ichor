@@ -605,6 +605,31 @@ public sealed class FanOutOrchestrationTests
     }
 
     [Fact]
+    public async Task FanOutDispatcher_CancelledAttemptOverCostCapTripsBudget()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        using var stop = new CancellationTokenSource();
+        var runner = new DelegateBranchRunner((_, _) =>
+        {
+            stop.Cancel();
+            return Task.FromResult(new BranchRunResult("late", OutputPort: "pr_ready", CostUsd: 0.08m));
+        });
+        var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), FlashRouter.CreateDefault(time),
+            new WorktreeMutationLeaseManager(timeProvider: time), runner,
+            new FanOutDispatcherOptions { MaxTotalCostUsd = 0.05m }, timeProvider: time);
+        var request = SingleWriter(time);
+
+        var result = await dispatcher.DispatchDetailedAsync(request, ct: stop.Token);
+        var snapshot = dispatcher.GetBatchSnapshot(request.RequestId)!;
+        Assert.True(snapshot.BudgetExceeded);
+        Assert.Equal(0.08m, snapshot.CostUsd);
+        Assert.Equal(1, snapshot.Cancelled);
+        Assert.Equal(0, snapshot.Done);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(NoeErrorCode.BudgetExceeded, result.Error.Code);
+    }
+
+    [Fact]
     public async Task FanOutDispatcher_RenewsWriterAcrossTtl_AndCancelsOnRevocation()
     {
         var time = new FakeTimeProvider(OffPeakUtc);
