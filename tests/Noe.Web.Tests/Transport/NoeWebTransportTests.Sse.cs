@@ -105,7 +105,7 @@ public sealed partial class NoeWebTransportTests
         for (int i = 1; i <= 3; i++)
             host.Events.Append(Ws);
 
-        using SseClient sse = await host.OpenAsync("/sse/app?cid=tab-fresh&rev=0");
+        using SseClient sse = await host.OpenAsync("/sse/app?cid=tab-fresh");
         await sse.ReadUntilContainsAsync("\"_hb\":");
         await SseTestHost.WaitUntilAsync(() => host.Events.WaitingSubscribers == 1, "the subscriber is at the head");
         await SseTestHost.WaitUntilAsync(() => host.Connections.Get("tab-fresh")?.CursorSeq == 3, "the cursor skipped to the head");
@@ -153,9 +153,9 @@ public sealed partial class NoeWebTransportTests
         using SseClient sse = await host.OpenAsync("/sse/app?cid=tab-lag", lastEventId: "0");
         string text = await sse.ReadUntilContainsAsync("_resync");
 
-        // Two full batches (8 events) are written before the lag limit trips; the rest is skipped and morphed.
-        Assert.Contains("id: 8\n", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("id: 9\n", text, StringComparison.Ordinal);
+        // Batch 1 (4 events <= MaxLagEvents 6) is written; batch 2 (4+4=8 > 6) trips lag BEFORE writing and morphs at head.
+        Assert.Contains("id: 4\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("id: 5\n", text, StringComparison.Ordinal);
         Assert.Contains("id: 20\ndata: signals {\"_resync\":true}", text, StringComparison.Ordinal);
     }
 

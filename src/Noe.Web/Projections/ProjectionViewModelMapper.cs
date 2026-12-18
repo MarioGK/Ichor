@@ -273,9 +273,35 @@ public static class ProjectionViewModelMapper
         int? triageTotal = null)
     {
         ArgumentNullException.ThrowIfNull(item);
+        var id = Uri.EscapeDataString(item.RequestId.Value);
+        var mappedKind = ToNeedsYouKind(item.Kind);
+        var isActionable = item.State is NeedsYouState.Open or NeedsYouState.Claimed;
+
+        // Approvals post directly to /approve (no answer body needed); review/escalation items that post to /answer
+        // use Decision form rendering so NoeNeedsYouCard collects text via its <form> input instead of posting empty.
+        var cardKind = mappedKind is NoeNeedsYouKind.Review or NoeNeedsYouKind.Escalation
+            ? NoeNeedsYouKind.Decision
+            : mappedKind;
+
+        string? answerActionUrl = !isActionable
+            ? null
+            : mappedKind switch
+            {
+                NoeNeedsYouKind.Approval => $"/cmd/needs-you/{id}/approve",
+                NoeNeedsYouKind.SecretRequest => $"/cmd/secrets/request-fulfill?requestId={id}",
+                _ => $"/cmd/needs-you/{id}/answer"
+            };
+
+        var placeholder = mappedKind switch
+        {
+            NoeNeedsYouKind.Review => "Write review notes or policy decision...",
+            NoeNeedsYouKind.Escalation => "Write escalation response...",
+            _ => "Write a decision or approval note..."
+        };
+
         return new NoeNeedsYouModel(
             Id: item.RequestId.Value,
-            Kind: ToNeedsYouKind(item.Kind),
+            Kind: cardKind,
             State: ToNeedsYouState(item.State),
             Title: item.Title,
             Summary: item.Summary,
@@ -284,11 +310,11 @@ public static class ProjectionViewModelMapper
             IsUrgent: item.Urgent,
             ClaimantLabel: meta?.ClaimantLabel ?? item.ClaimedByUserId?.Value,
             ClaimantInitials: meta?.ClaimantInitials,
-            ClaimActionUrl: item.State == NeedsYouState.Open ? $"/cmd/needs-you/{item.RequestId.Value}/claim" : null,
-            ReleaseActionUrl: item.State == NeedsYouState.Claimed ? $"/cmd/needs-you/{item.RequestId.Value}/release" : null,
-            AnswerActionUrl: item.State is NeedsYouState.Open or NeedsYouState.Claimed ? $"/cmd/needs-you/{item.RequestId.Value}/answer" : null,
-            DismissActionUrl: item.State is NeedsYouState.Open or NeedsYouState.Claimed ? $"/cmd/needs-you/{item.RequestId.Value}/dismiss" : null,
-            AnswerPlaceholder: "Write a decision or approval note...",
+            ClaimActionUrl: item.State == NeedsYouState.Open ? $"/cmd/needs-you/{id}/claim" : null,
+            ReleaseActionUrl: item.State == NeedsYouState.Claimed ? $"/cmd/needs-you/{id}/release" : null,
+            AnswerActionUrl: answerActionUrl,
+            DismissActionUrl: isActionable ? $"/cmd/needs-you/{id}/dismiss" : null,
+            AnswerPlaceholder: placeholder,
             CreatedLabel: item.CreatedAt.ToString("HH:mm", CultureInfo.InvariantCulture),
             ContextHref: item.ThreadId is { } tid ? $"/p/{item.ProjectSlug}/t/{tid.Value}" : $"/p/{item.ProjectSlug}",
             ContextFragUrl: item.ThreadId is { } ftid ? $"/frag/p/{item.ProjectSlug}/t/{ftid.Value}" : $"/frag/p/{item.ProjectSlug}",

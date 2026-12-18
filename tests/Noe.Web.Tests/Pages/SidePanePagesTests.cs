@@ -89,7 +89,8 @@ public sealed partial class SidePanePagesTests
 
         foreach (var candidate in SidePaneTabs.All)
         {
-            Assert.Contains($"@get('/frag/p/noe/pane/{candidate.Id}')", html, StringComparison.Ordinal);
+            Assert.Contains($"@get('/frag/p/noe/pane/{candidate.Id}?threadId=thr-noe-bot')", html, StringComparison.Ordinal);
+            Assert.Contains($"href=\"/p/noe/pane/{candidate.Id}?threadId=thr-noe-bot\"", html, StringComparison.Ordinal);
         }
 
         Assert.DoesNotContain("blazor.web.js", html, StringComparison.OrdinalIgnoreCase);

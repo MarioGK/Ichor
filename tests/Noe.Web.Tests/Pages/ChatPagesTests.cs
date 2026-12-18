@@ -93,7 +93,7 @@ public sealed partial class ChatPagesTests
         Assert.Contains("terrascale-core", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/needs-you/req-noe-auth-freeze/claim')", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/needs-you/req-noe-protected-path/release')", decoded, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/needs-you/req-noe-protected-path/answer')", decoded, StringComparison.Ordinal);
+        Assert.Contains("@post('/cmd/needs-you/req-noe-protected-path/approve')", decoded, StringComparison.Ordinal);
 
         var emptyHtml = await RazorTestHarness.RenderAsync<NeedsYouDrawerFragment>(new Dictionary<string, object?>
         {
@@ -180,7 +180,7 @@ public sealed partial class ChatPagesTests
         Assert.Contains("@get('/frag/p/noe/pane/diffs?threadId=thr-noe-bot')", decoded, StringComparison.Ordinal);
         Assert.Contains("@get('/frag/p/noe/pane/drive?threadId=thr-noe-bot')", decoded, StringComparison.Ordinal);
         Assert.Contains("@get('/frag/p/noe/pane/terminal?threadId=thr-noe-bot')", decoded, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/share/create')", decoded, StringComparison.Ordinal);
+        Assert.Contains("@post('/cmd/share/create?threadId=thr-noe-bot&project=noe')", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/threads/thr-noe-bot/settle')", decoded, StringComparison.Ordinal);
         Assert.Contains("Wake sandbox", decoded, StringComparison.Ordinal);
         Assert.Contains("/cmd/sandboxes/sbx-us-01/wake", decoded, StringComparison.Ordinal);
@@ -253,7 +253,8 @@ public sealed partial class ChatPagesTests
         Assert.Contains("Back to Noe", decoded, StringComparison.Ordinal);
         Assert.Contains("Hand back", decoded, StringComparison.Ordinal);
         Assert.Contains("Human takeover active", decoded, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/threads/thr-noe-settled-01/takeover')", decoded, StringComparison.Ordinal);
+        Assert.Contains("@post('/cmd/threads/thr-noe-settled-01/handback')", decoded, StringComparison.Ordinal);
+        Assert.DoesNotContain("@post('/cmd/threads/thr-noe-settled-01/takeover')", decoded, StringComparison.Ordinal);
     }
 
     [Fact]

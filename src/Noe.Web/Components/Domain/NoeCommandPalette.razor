@@ -44,7 +44,32 @@
                         var postAction = NoeDisplayHelpers.BuildDatastarAction("post", item.ActionUrl);
                         var itemClass = NoeDisplayHelpers.JoinClasses("noe-palette__item", item.IsActive ? "is-active" : null);
 
-                        if (safeHref is not null)
+                        if (postAction.Length > 0)
+                        {
+                            <button id="pal-@item.Id"
+                                    type="button"
+                                    class="@itemClass"
+                                    role="option"
+                                    aria-selected="@(item.IsActive ? "true" : "false")"
+                                    data-kbd-item
+                                    data-kbd-active="@(item.IsActive ? string.Empty : null)"
+                                    data-on:click="@postAction">
+                                @if (!string.IsNullOrWhiteSpace(item.Icon))
+                                {
+                                    <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
+                                }
+                                <span class="noe-palette__title">@item.Title</span>
+                                @if (!string.IsNullOrWhiteSpace(item.Hint))
+                                {
+                                    <span class="noe-palette__hint">@item.Hint</span>
+                                }
+                                @if (item.ShortcutKeys is { Count: > 0 })
+                                {
+                                    <NoeKbd Keys="@item.ShortcutKeys" />
+                                }
+                            </button>
+                        }
+                        else if (safeHref is not null)
                         {
                             <a id="pal-@item.Id"
                                class="@itemClass"
@@ -80,7 +105,7 @@
                                     aria-selected="@(item.IsActive ? "true" : "false")"
                                     data-kbd-item
                                     data-kbd-active="@(item.IsActive ? string.Empty : null)"
-                                    data-on:click="@(postAction.Length > 0 ? postAction : (getAction.Length > 0 ? getAction : null))">
+                                    data-on:click="@(getAction.Length > 0 ? getAction : null)">
                                 @if (!string.IsNullOrWhiteSpace(item.Icon))
                                 {
                                     <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />

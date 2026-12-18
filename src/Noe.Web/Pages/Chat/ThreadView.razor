@@ -43,7 +43,7 @@
                 <button type="button"
                         class="noe-btn noe-btn--ghost noe-btn--sm"
                         style="height:24px;"
-                        data-on:click="@NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{Uri.EscapeDataString(Chat.ThreadId.Value)}/takeover")">
+                        data-on:click="@NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{Uri.EscapeDataString(Chat.ThreadId.Value)}/{(ViewerHasTakenOver ? "handback" : "takeover")}")">
                     <NoeIcon Name="@(ViewerHasTakenOver ? "undo-2" : "lock")" Size="NoeSize.Xs" />
                     <span>@(ViewerHasTakenOver ? "Hand back to bot" : "Take over thread")</span>
                 </button>

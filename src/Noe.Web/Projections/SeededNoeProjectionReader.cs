@@ -17,6 +17,12 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
     public const string TerrascaleAccentCyan = "#22d3ee";
     public const string EdgeProxyAccentMint = "#2ee59d";
 
+    public const int MaxMessagesPerThread = 500;
+    public const int MaxLogsPerThread = 500;
+    public const int MaxShareSnapshots = 64;
+    public const int MaxAuditEntries = 1000;
+    public const string UncertainEffectsTileKey = "uncertain-effects";
+
     private readonly Lock _gate = new();
     private readonly TimeProvider _timeProvider;
     private readonly DateTimeOffset _baseTime;
@@ -46,7 +52,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
     private readonly SeededTerminalSession _terminal;
     private readonly List<SeededPreviewEnvironment> _previews;
     private readonly List<SeededSubagentDetail> _subagents;
-    private readonly List<SeededThreadLogEntry> _threadLogs;
+    private readonly Dictionary<(ProjectId ProjectId, ThreadId ThreadId), List<SeededThreadLogEntry>> _threadLogsByScope;
     private readonly List<SeededSecretMetadata> _secrets;
     private readonly List<SeededMcpServerItem> _mcpServers;
     private readonly List<SeededSkillItem> _skills;
@@ -62,6 +68,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
     private readonly List<PresenceMember> _presence;
     private readonly List<CommandPaletteItem> _paletteItems;
     private readonly Dictionary<ShareSnapshotId, ShareSnapshotProjection> _shareSnapshots;
+    private readonly Queue<ShareSnapshotId> _shareSnapshotOrder;
     private readonly List<string> _defaultProtectedPaths;
 
     public SeededNoeProjectionReader(TimeProvider? timeProvider = null)
@@ -556,14 +563,17 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             new("agt-04", "ReplayGapGuard", NoeSpecialistRole.Qa, "DeepSeek-V4.1-Flash-1214", ThreadStatus.Working, 14_320, 0.007m, "Running retention-floor test matrix")
         ];
 
-        _threadLogs =
-        [
-            new(101, "user.message", "Human prompt submitted via Steer", _baseTime.AddMinutes(-14)),
-            new(102, "swarm.spawn", "Spawned 18 flash subagents across coding & qa", _baseTime.AddMinutes(-13)),
-            new(103, "check.pass", "dotnet build: 0 warnings, 0 errors", _baseTime.AddMinutes(-4)),
-            new(104, "check.pass", "dotnet test: 247/247 passed", _baseTime.AddMinutes(-2)),
-            new(105, "pow.verified", "Round 3 verified; merge-tree clean", _baseTime.AddMinutes(-1))
-        ];
+        _threadLogsByScope = new Dictionary<(ProjectId ProjectId, ThreadId ThreadId), List<SeededThreadLogEntry>>
+        {
+            [(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot)] =
+            [
+                new(101, "user.message", "Human prompt submitted via Steer", _baseTime.AddMinutes(-14)),
+                new(102, "swarm.spawn", "Spawned 18 flash subagents across coding & qa", _baseTime.AddMinutes(-13)),
+                new(103, "check.pass", "dotnet build: 0 warnings, 0 errors", _baseTime.AddMinutes(-4)),
+                new(104, "check.pass", "dotnet test: 247/247 passed", _baseTime.AddMinutes(-2)),
+                new(105, "pow.verified", "Round 3 verified; merge-tree clean", _baseTime.AddMinutes(-1))
+            ]
+        };
 
         var h1 = new HandlerId("hdl-default-pr-flow");
         var h1v = new HandlerVersionId("hv-default-pr-flow-4");
@@ -731,6 +741,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 _baseTime.AddDays(7),
                 Revoked: false)
         };
+        _shareSnapshotOrder = new Queue<ShareSnapshotId>([SeededIds.DemoShareSnapshot]);
     }
 
     public long CurrentRevision
@@ -787,13 +798,20 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 return ValueTask.FromResult<ChatPageProjection?>(null);
             }
 
-            var filtered = beforeSeq is { } cutoff
-                ? thread.Blocks.Where(b => b.Seq < cutoff).ToList()
-                : thread.Blocks.ToList();
-            if (limit > 0 && filtered.Count > limit)
+            // Slice directly before copying so paging stays O(limit) with no intermediate full-history copy.
+            int endExclusive = thread.Blocks.Count;
+            if (beforeSeq is { } cutoff)
             {
-                filtered = filtered.Skip(filtered.Count - limit).ToList();
+                while (endExclusive > 0 && thread.Blocks[endExclusive - 1].Seq >= cutoff)
+                    endExclusive--;
             }
+
+            int effectiveLimit = limit > 0 ? limit : endExclusive;
+            int start = Math.Max(0, endExclusive - effectiveLimit);
+            int count = endExclusive - start;
+            var filtered = new List<MessageBlockProjection>(count);
+            for (int i = start; i < endExclusive; i++)
+                filtered.Add(thread.Blocks[i]);
 
             var lastSeq = thread.Blocks.Count > 0 ? thread.Blocks[^1].Seq : 0;
             var sidePane = new SidePaneProjection(
@@ -820,7 +838,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 sidePane,
                 lastSeq,
                 _revision,
-                thread.HasMoreHistory || (beforeSeq is not null && filtered.Count < thread.Blocks.Count));
+                thread.HasMoreHistory || start > 0);
 
             return ValueTask.FromResult<ChatPageProjection?>(projection);
         }
@@ -1037,9 +1055,18 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
     {
         lock (_gate)
         {
+            SeededThreadLogEntry[] logs = [];
+            if (_threads.TryGetValue(threadId, out var thread)
+                && _threadLogsByScope.TryGetValue((thread.ProjectId, threadId), out var scopedLogs))
+            {
+                logs = scopedLogs
+                    .Where(static entry => !string.Equals(entry.Kind, "chat.aside", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+            }
+
             return new SeededSidePaneDetail(
                 threadId,
-                [.. _threadLogs],
+                logs,
                 [.. _subagents],
                 [.. _diffFiles.Select(f => f with { Findings = [.. f.Findings] })],
                 _terminal,
@@ -1047,6 +1074,70 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 [.. _libraryPages],
                 [.. _pullRequests],
                 [.. _previews]);
+        }
+    }
+
+    /// <summary>Returns side-pane detail strictly scoped to <c>(projectId, threadId)</c>, excluding aside excerpts.</summary>
+    public SeededSidePaneDetail GetSidePaneDetail(ProjectId projectId, ThreadId threadId)
+    {
+        lock (_gate)
+        {
+            SeededThreadLogEntry[] logs = [];
+            if (_threads.TryGetValue(threadId, out var thread)
+                && thread.ProjectId == projectId
+                && _threadLogsByScope.TryGetValue((projectId, threadId), out var scopedLogs))
+            {
+                logs = scopedLogs
+                    .Where(static entry => !string.Equals(entry.Kind, "chat.aside", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+            }
+
+            return new SeededSidePaneDetail(
+                threadId,
+                logs,
+                [.. _subagents],
+                [.. _diffFiles.Select(f => f with { Findings = [.. f.Findings] })],
+                _terminal,
+                [.. _driveDocs],
+                [.. _libraryPages],
+                [.. _pullRequests],
+                [.. _previews]);
+        }
+    }
+
+    /// <summary>Returns a thread's transcript strictly scoped to <c>(projectId, threadId)</c> with viewer-aware aside filtering.</summary>
+    public IReadOnlyList<MessageBlockProjection> GetThreadTranscript(
+        ProjectId projectId,
+        ThreadId threadId,
+        UserId? viewerId = null,
+        bool includeAsides = false,
+        int limit = MaxMessagesPerThread)
+    {
+        lock (_gate)
+        {
+            if (!_threads.TryGetValue(threadId, out var thread) || thread.ProjectId != projectId)
+                return [];
+
+            bool canSeeAsides = includeAsides;
+            if (canSeeAsides && viewerId is { } uid)
+            {
+                SeededWorkspaceMember? member = _members.FirstOrDefault(m => m.UserId == uid);
+                canSeeAsides = member is not null && member.Role != WorkspaceRole.Viewer;
+            }
+
+            int max = Math.Clamp(limit, 1, MaxMessagesPerThread);
+            var matched = new List<MessageBlockProjection>(Math.Min(max, thread.Blocks.Count));
+            for (int i = thread.Blocks.Count - 1; i >= 0 && matched.Count < max; i--)
+            {
+                MessageBlockProjection block = thread.Blocks[i];
+                if (block.IsAside && !canSeeAsides)
+                    continue;
+
+                matched.Add(block);
+            }
+
+            matched.Reverse();
+            return matched;
         }
     }
 
@@ -1163,7 +1254,32 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 DeliveryState: isAside ? "Aside" : "Sent",
                 AuthorInitials: NoeDisplayHelpers.GetInitials(authorLabel));
 
-            _threadLogs.Add(new SeededThreadLogEntry(seq, isAside ? "chat.aside" : "chat.message", $"{authorLabel}: {Truncate(contentMarkdown, 48)}", block.CreatedAt));
+            if (thread.Blocks.Count > MaxMessagesPerThread)
+            {
+                int overflow = thread.Blocks.Count - MaxMessagesPerThread;
+                for (int i = 0; i < overflow; i++)
+                    thread.MessageMeta.Remove(thread.Blocks[i].BlockId);
+
+                thread.Blocks.RemoveRange(0, overflow);
+                if (!thread.HasMoreHistory)
+                    _threads[threadId] = thread with { HasMoreHistory = true };
+            }
+
+            // Never leak private/aside messages into thread execution logs; scope logs strictly to (projectId, threadId).
+            if (!isAside)
+            {
+                var scopeKey = (projectId, threadId);
+                if (!_threadLogsByScope.TryGetValue(scopeKey, out var scopedLogs))
+                {
+                    scopedLogs = [];
+                    _threadLogsByScope[scopeKey] = scopedLogs;
+                }
+
+                scopedLogs.Add(new SeededThreadLogEntry(seq, "chat.message", $"{authorLabel}: {Truncate(contentMarkdown, 48)}", block.CreatedAt));
+                if (scopedLogs.Count > MaxLogsPerThread)
+                    scopedLogs.RemoveRange(0, scopedLogs.Count - MaxLogsPerThread);
+            }
+
             return block;
         }
     }
@@ -1301,8 +1417,57 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 summary,
                 entry.Meta with { AnswerText = answerText });
 
-            _auditEntries.Add(new AuditEntryProjection(
+            AppendAuditUnsafe(new AuditEntryProjection(
                 $"aud-{rev}", SeededIds.Workspace, actor, null, "needs_you.answer", requestId.Value, "Answered", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
+
+            updated = summary;
+            return true;
+        }
+    }
+
+    /// <summary>Dismisses a needs-you request, recording <see cref="NeedsYouState.Dismissed"/> instead of answer text.</summary>
+    public bool DismissNeedsYou(
+        RequestId requestId,
+        UserId actor,
+        out NeedsYouSummary? updated,
+        out string? error)
+    {
+        lock (_gate)
+        {
+            updated = null;
+            error = null;
+            if (!_needsYou.TryGetValue(requestId, out var entry))
+            {
+                error = $"Needs-you request '{requestId.Value}' was not found.";
+                return false;
+            }
+
+            if (entry.Summary.State == NeedsYouState.Claimed && entry.Summary.ClaimedByUserId != actor)
+            {
+                error = $"Request is claimed by '{entry.Meta.ClaimantLabel ?? entry.Summary.ClaimedByUserId?.Value}'.";
+                updated = entry.Summary;
+                return false;
+            }
+
+            if (entry.Summary.State is NeedsYouState.Answered or NeedsYouState.Dismissed or NeedsYouState.Expired)
+            {
+                error = $"Request is already {entry.Summary.State}.";
+                updated = entry.Summary;
+                return false;
+            }
+
+            var rev = ++_revision;
+            var summary = entry.Summary with
+            {
+                State = NeedsYouState.Dismissed,
+                ClaimedByUserId = actor,
+                Revision = rev
+            };
+
+            _needsYou[requestId] = new NeedsYouStateEntry(summary, entry.Meta);
+
+            AppendAuditUnsafe(new AuditEntryProjection(
+                $"aud-{rev}", SeededIds.Workspace, actor, null, "needs_you.dismiss", requestId.Value, "Dismissed", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
 
             updated = summary;
             return true;
@@ -1360,25 +1525,56 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 return false;
             }
 
-            var rev = ++_revision;
-            var current = _sandboxes[index];
-            var now = _timeProvider.GetUtcNow();
-            var nextState = current.State == SandboxState.Running ? SandboxState.Sleeping : SandboxState.Running;
-            var next = current with
+            var nextState = _sandboxes[index].State == SandboxState.Running ? SandboxState.Sleeping : SandboxState.Running;
+            return SetSandboxStateUnsafe(index, nextState, out updated);
+        }
+    }
+
+    /// <summary>Sets a sandbox explicitly to <paramref name="targetState"/> (idempotent and lock-protected).</summary>
+    public bool SetSandboxState(SandboxId sandboxId, SandboxState targetState) =>
+        SetSandboxState(sandboxId, targetState, out _);
+
+    /// <summary>Sets a sandbox explicitly to <paramref name="targetState"/> (idempotent and lock-protected).</summary>
+    public bool SetSandboxState(SandboxId sandboxId, SandboxState targetState, out SandboxSummaryProjection? updated)
+    {
+        lock (_gate)
+        {
+            updated = null;
+            var index = _sandboxes.FindIndex(s => s.SandboxId == sandboxId);
+            if (index < 0)
             {
-                State = nextState,
-                Readiness = nextState == SandboxState.Running ? GuestReadinessStage.ExecutionReady : GuestReadinessStage.StateSynchronized,
-                SleepScheduledAt = nextState == SandboxState.Sleeping ? now : null,
-                UpdatedAt = now
-            };
-            _sandboxes[index] = next;
+                return false;
+            }
 
-            _auditEntries.Add(new AuditEntryProjection(
-                $"aud-{rev}", SeededIds.Workspace, SeededIds.UserMario, null, nextState == SandboxState.Sleeping ? "sandbox.sleep" : "sandbox.wake", sandboxId.Value, nextState.ToString(), new AuthorityTerm(14), now));
+            return SetSandboxStateUnsafe(index, targetState, out updated);
+        }
+    }
 
-            updated = next;
+    private bool SetSandboxStateUnsafe(int index, SandboxState targetState, out SandboxSummaryProjection updated)
+    {
+        var current = _sandboxes[index];
+        if (current.State == targetState)
+        {
+            updated = current;
             return true;
         }
+
+        var rev = ++_revision;
+        var now = _timeProvider.GetUtcNow();
+        var next = current with
+        {
+            State = targetState,
+            Readiness = targetState == SandboxState.Running ? GuestReadinessStage.ExecutionReady : GuestReadinessStage.StateSynchronized,
+            SleepScheduledAt = targetState == SandboxState.Sleeping ? now : null,
+            UpdatedAt = now
+        };
+        _sandboxes[index] = next;
+
+        AppendAuditUnsafe(new AuditEntryProjection(
+            $"aud-{rev}", SeededIds.Workspace, SeededIds.UserMario, null, targetState == SandboxState.Sleeping ? "sandbox.sleep" : "sandbox.wake", current.SandboxId.Value, targetState.ToString(), new AuthorityTerm(14), now));
+
+        updated = next;
+        return true;
     }
 
     public SeededShareLinkMetadata CreateShareLink(
@@ -1408,9 +1604,20 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 Revoked: false);
 
             _shareLinks.Add(meta);
-            var blocks = _threads.TryGetValue(threadId, out var thread)
-                ? thread.Blocks.Where(static b => !b.IsAside).ToArray()
-                : [];
+            MessageBlockProjection[] blocks = [];
+            if (_threads.TryGetValue(threadId, out var thread) && thread.ProjectId == projectId)
+            {
+                var nonAside = new List<MessageBlockProjection>(Math.Min(MaxMessagesPerThread, thread.Blocks.Count));
+                for (int i = thread.Blocks.Count - 1; i >= 0 && nonAside.Count < MaxMessagesPerThread; i--)
+                {
+                    if (!thread.Blocks[i].IsAside)
+                        nonAside.Add(thread.Blocks[i]);
+                }
+
+                nonAside.Reverse();
+                blocks = [.. nonAside];
+            }
+
             _shareSnapshots[id] = new ShareSnapshotProjection(
                 id,
                 SeededIds.Workspace,
@@ -1421,8 +1628,18 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 now,
                 expiresAt,
                 Revoked: false);
+            _shareSnapshotOrder.Enqueue(id);
 
-            _auditEntries.Add(new AuditEntryProjection(
+            // Enforce bounded share snapshot storage with FIFO eviction.
+            while (_shareSnapshots.Count > MaxShareSnapshots && _shareSnapshotOrder.TryDequeue(out var oldestId))
+            {
+                _shareSnapshots.Remove(oldestId);
+                int linkIndex = _shareLinks.FindIndex(s => s.SnapshotId == oldestId);
+                if (linkIndex >= 0)
+                    _shareLinks.RemoveAt(linkIndex);
+            }
+
+            AppendAuditUnsafe(new AuditEntryProjection(
                 $"aud-{rev}", SeededIds.Workspace, createdBy, null, "share.create", id.Value, "Issued", new AuthorityTerm(14), now));
 
             return meta;
@@ -1464,12 +1681,25 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
         }
     }
 
-    public bool ReconcileTile(string tileKey, out RecoverabilityTileProjection? updated)
+    public bool ReconcileTile(string tileKey, out RecoverabilityTileProjection? updated) =>
+        ReconcileRecoverability(tileKey, out updated);
+
+    /// <summary>
+    /// Reconciles uncertain external effects. When <paramref name="tileKey"/> is null or empty, reconciles ONLY
+    /// <c>uncertain-effects</c>; never overwrites backups, deletion eligibility, or other non-reconcilable tiles.
+    /// </summary>
+    public bool ReconcileRecoverability(string? tileKey, out RecoverabilityTileProjection? updated)
     {
         lock (_gate)
         {
             updated = null;
-            var index = _recoverabilityTiles.FindIndex(t => string.Equals(t.Key, tileKey, StringComparison.OrdinalIgnoreCase));
+            string effectiveKey = string.IsNullOrWhiteSpace(tileKey) ? UncertainEffectsTileKey : tileKey.Trim();
+            if (!string.Equals(effectiveKey, UncertainEffectsTileKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var index = _recoverabilityTiles.FindIndex(t => string.Equals(t.Key, effectiveKey, StringComparison.OrdinalIgnoreCase));
             if (index < 0)
             {
                 return false;
@@ -1488,12 +1718,19 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             };
             _recoverabilityTiles[index] = next;
 
-            _auditEntries.Add(new AuditEntryProjection(
-                $"aud-{rev}", SeededIds.Workspace, SeededIds.UserMario, "ledger-reconciler", "effects.reconcile", tileKey, "Reconciled", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
+            AppendAuditUnsafe(new AuditEntryProjection(
+                $"aud-{rev}", SeededIds.Workspace, SeededIds.UserMario, "ledger-reconciler", "effects.reconcile", effectiveKey, "Reconciled", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
 
             updated = next;
             return true;
         }
+    }
+
+    private void AppendAuditUnsafe(AuditEntryProjection entry)
+    {
+        _auditEntries.Add(entry);
+        if (_auditEntries.Count > MaxAuditEntries)
+            _auditEntries.RemoveRange(0, _auditEntries.Count - MaxAuditEntries);
     }
 
     private SidebarProjection BuildSidebarUnsafe()
