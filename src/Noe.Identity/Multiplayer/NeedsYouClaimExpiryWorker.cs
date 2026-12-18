@@ -64,20 +64,46 @@ public sealed class NeedsYouClaimExpiryWorker : BackgroundService
             return;
         }
 
-        try
+        TimeProvider timeProvider = _serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+
+        while (!stoppingToken.IsCancellationRequested)
         {
-            await foreach (QueueLease lease in queue.ConsumeAsync(
-                NeedsYouClaimDeadline.Queue,
-                QueueLane.Default,
-                DefaultConsumeOptions,
-                stoppingToken).ConfigureAwait(false))
+            try
             {
-                await ProcessLeaseAsync(queue, multiplayer, logger, lease, stoppingToken).ConfigureAwait(false);
+                await foreach (QueueLease lease in queue.ConsumeAsync(
+                    NeedsYouClaimDeadline.Queue,
+                    QueueLane.Default,
+                    DefaultConsumeOptions,
+                    stoppingToken).ConfigureAwait(false))
+                {
+                    await ProcessLeaseAsync(queue, multiplayer, logger, lease, stoppingToken).ConfigureAwait(false);
+                }
+
+                // ConsumeAsync ended normally; exit cleanly without spinning.
+                return;
             }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            // Clean shutdown.
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // Clean shutdown.
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "Transient failure in needs-you-claim-expiry consume loop ({ExceptionType}); retrying after {RetryDelay}.",
+                    ex.GetType().Name,
+                    TransientRetryDelay);
+
+                try
+                {
+                    await Task.Delay(TransientRetryDelay, timeProvider, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    // Clean shutdown during retry backoff.
+                    return;
+                }
+            }
         }
     }
 

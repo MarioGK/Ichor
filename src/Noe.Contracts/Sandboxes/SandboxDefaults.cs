@@ -77,12 +77,26 @@ public static class SandboxDefaults
         if (string.Equals(normalized, "/health", StringComparison.OrdinalIgnoreCase))
             return false;
 
+        if (!IsSafeNormalizedPath(pathOnly))
+            return false;
+
         string candidateUri = queryOrFragment >= 0 ? $"{collapsedPath}{path[queryOrFragment..]}" : collapsedPath;
         if (!Uri.TryCreate($"https://localhost{candidateUri}", UriKind.Absolute, out Uri? parsed))
             return false;
 
+        if (!string.Equals(parsed.AbsolutePath, pathOnly, StringComparison.Ordinal) &&
+            !IsSafeNormalizedPath(parsed.AbsolutePath))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsSafeNormalizedPath(string rawPath)
+    {
         const int MaxUnescapePasses = 16;
-        string unescaped = parsed.AbsolutePath;
+        string unescaped = rawPath;
         bool stabilized = false;
         for (int pass = 0; pass < MaxUnescapePasses; pass++)
         {

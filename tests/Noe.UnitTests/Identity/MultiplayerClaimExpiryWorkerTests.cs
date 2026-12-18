@@ -328,6 +328,52 @@ public sealed class MultiplayerClaimExpiryWorkerTests
         Assert.True(worker.ExecuteTask is null || worker.ExecuteTask.IsCompletedSuccessfully);
     }
 
+    [Fact]
+    public async Task ConsumeLoopRetriesAfterTransientExceptionWithBackoffAndExitsCleanlyOnCompletion()
+    {
+        var clock = new TimerTrackingFakeTimeProvider(BaseTime.AddMinutes(10));
+        var queue = new ChannelTestQueue();
+        queue.FailNextConsumeWith(new IOException("transient consume stream failure"));
+
+        var store = Substitute.For<IMultiplayerStore>();
+        var requestId = RequestId.New();
+        DateTimeOffset expiry = BaseTime.AddMinutes(5);
+        DateTimeOffset expectedNowAfterBackoff = BaseTime.AddMinutes(10).AddSeconds(5);
+        store.TryReopenExpiredClaimAsync(
+                requestId, 2, expiry, expectedNowAfterBackoff, Arg.Any<AuthorityTerm>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(true));
+
+        queue.PushLease(CreateLease(301, new NeedsYouClaimDeadline(requestId, 2, expiry)));
+        queue.Complete();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddSingleton<IMultiplayerStore>(store);
+        services.AddSingleton<INoeQueue>(queue);
+        services.AddNoeMultiplayer();
+
+        await using ServiceProvider sp = services.BuildServiceProvider();
+        var worker = Assert.Single(sp.GetServices<IHostedService>().OfType<NeedsYouClaimExpiryWorker>());
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await worker.StartAsync(cts.Token);
+
+        // Wait until the worker catches the first ConsumeAsync failure and enters retry backoff delay.
+        await clock.TimerCreated.WaitAsync(cts.Token);
+        Assert.Equal(1, queue.ConsumeAttempts);
+
+        // Advance past TransientRetryDelay (5s) to trigger the second ConsumeAsync attempt.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await worker.ExecuteTask!.WaitAsync(cts.Token);
+        await worker.StopAsync(cts.Token);
+
+        Assert.Equal(2, queue.ConsumeAttempts);
+        Assert.Equal([301L], queue.AckedLeaseIds);
+        Assert.Empty(queue.Nacks);
+        await store.Received(1).TryReopenExpiredClaimAsync(
+            requestId, 2, expiry, clock.GetUtcNow(), Arg.Any<AuthorityTerm>(), Arg.Any<CancellationToken>());
+    }
+
     private static QueueLease CreateLease(long id, NeedsYouClaimDeadline payload) =>
         CreateRawLease(id, JsonSerializer.Serialize(payload, NoeJsonConventions.Options));
 
@@ -344,18 +390,35 @@ public sealed class MultiplayerClaimExpiryWorkerTests
         LeaseOwner: "test-worker",
         LeaseExpiresAt: BaseTime.AddMinutes(1));
 
+    private sealed class TimerTrackingFakeTimeProvider(DateTimeOffset startDateTime) : FakeTimeProvider(startDateTime)
+    {
+        private readonly TaskCompletionSource _timerCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task TimerCreated => _timerCreated.Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            _timerCreated.TrySetResult();
+            return timer;
+        }
+    }
+
     private sealed class ChannelTestQueue : INoeQueue
     {
         private readonly Channel<QueueLease> _channel = Channel.CreateUnbounded<QueueLease>();
         private readonly TaskCompletionSource _consumeStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Exception? _nextConsumeFailure;
+        private int _consumeAttempts;
 
         public QueueName? ConsumedQueue { get; private set; }
         public QueueLane? ConsumedLane { get; private set; }
         public bool ConsumeCalled { get; private set; }
+        public int ConsumeAttempts => Volatile.Read(ref _consumeAttempts);
         public Task ConsumeStarted => _consumeStarted.Task;
         public List<long> AckedLeaseIds { get; } = [];
         public List<(long LeaseId, QueueFailure Failure)> Nacks { get; } = [];
 
+        public void FailNextConsumeWith(Exception exception) => _nextConsumeFailure = exception;
         public void PushLease(QueueLease lease) => Assert.True(_channel.Writer.TryWrite(lease));
         public void Complete() => _channel.Writer.TryComplete();
 
@@ -378,10 +441,17 @@ public sealed class MultiplayerClaimExpiryWorkerTests
             ConsumeOptions options,
             [EnumeratorCancellation] CancellationToken ct)
         {
+            Interlocked.Increment(ref _consumeAttempts);
             ConsumeCalled = true;
             ConsumedQueue = queue;
             ConsumedLane = lane;
             _consumeStarted.TrySetResult();
+
+            Exception? failure = Interlocked.Exchange(ref _nextConsumeFailure, null);
+            if (failure is not null)
+            {
+                throw failure;
+            }
 
             await foreach (QueueLease lease in _channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
