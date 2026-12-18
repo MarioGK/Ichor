@@ -60,6 +60,15 @@ public sealed record EventRunRequest
 
     /// <summary>The run's recorded clock; <c>Date.now()</c> and <c>new Date()</c> return it. Defaults to the event time.</summary>
     public DateTimeOffset? Clock { get; init; }
+
+    /// <summary>Optional handler version identifier pinned for the entire run (RMERGE-H9).</summary>
+    public string? HandlerVersion { get; init; }
+
+    /// <summary>Optional capability manifest digest pinned for the entire run (RMERGE-H9).</summary>
+    public string? ManifestDigest { get; init; }
+
+    /// <summary>Optional effective policy digest pinned for the entire run (RMERGE-H9).</summary>
+    public string? PolicyDigest { get; init; }
 }
 
 /// <summary>One <c>on(type, [options], callback)</c> registration.</summary>

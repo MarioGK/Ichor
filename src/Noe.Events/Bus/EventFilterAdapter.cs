@@ -199,6 +199,22 @@ internal static class EventFilterAdapter
         return $"{subscriptionId}|{key.ProjectId}|{prPart}|{headPart}|{key.EventFamily}";
     }
 
+    public static string FormatBucketKey(string subscriptionId, long generation, CoalescingBucketKey key)
+    {
+        if (generation <= 0)
+        {
+            return FormatBucketKey(subscriptionId, key);
+        }
+
+        var prPart = key.PrNumber.HasValue
+            ? key.PrNumber.Value.ToString(CultureInfo.InvariantCulture)
+            : "-";
+        var headPart = string.IsNullOrWhiteSpace(key.HeadSha) ? "-" : key.HeadSha;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{subscriptionId}#g{generation}|{key.ProjectId}|{prPart}|{headPart}|{key.EventFamily}");
+    }
+
     private static void WritePayloadElement(Utf8JsonWriter writer, string? payloadJson)
     {
         if (string.IsNullOrWhiteSpace(payloadJson))

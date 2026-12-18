@@ -54,6 +54,7 @@ public sealed class LedgerCallStore : ICallStore
     private readonly List<ScriptCallIdentity> _order = [];
     private readonly HashSet<LedgerCallIdentity> _begunHere = [];
     private readonly List<LedgerDivergence> _divergences = [];
+    private PinnedRunVersion? _pinnedRun;
 
     public LedgerCallStore(
         IExecutionLedger ledger,
@@ -208,6 +209,59 @@ public sealed class LedgerCallStore : ICallStore
                 : [];
             return ValueTask.FromResult(list);
         }
+    }
+
+    public async ValueTask<PinnedRunVersion> GetOrPinRunAsync(PinnedRunVersion header, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        if (_reader is not null)
+        {
+            var recorded = await _reader.ListByRunAsync(_runId, cancellationToken).ConfigureAwait(false);
+            if (recorded.Count > 0)
+            {
+                var first = recorded[0].Validation;
+                var pinned = new PinnedRunVersion(
+                    header.HandlerRunId,
+                    first.ScriptDigest.Value,
+                    header.HandlerVersion,
+                    first.ManifestDigest.Value,
+                    first.PolicyDigest.Value);
+                lock (_gate)
+                {
+                    _pinnedRun ??= pinned;
+                    return _pinnedRun;
+                }
+            }
+        }
+
+        lock (_gate)
+        {
+            _pinnedRun ??= header;
+            return _pinnedRun;
+        }
+    }
+
+    public async ValueTask<bool> TryCompleteWaitingAsync(
+        ScriptCallIdentity identity,
+        string? resultJson,
+        long completedAtMs,
+        CancellationToken cancellationToken = default)
+    {
+        CallRecord updated;
+        lock (_gate)
+        {
+            if (!_records.TryGetValue(identity, out var existing) || existing.State != CallState.Waiting)
+            {
+                return false;
+            }
+
+            updated = existing with { State = CallState.Done, ResultJson = resultJson, CompletedAtMs = completedAtMs };
+            _records[identity] = updated;
+        }
+
+        var ledgerIdentity = LedgerIdentity(_runId, updated.StepKey, updated.ItemKey);
+        await _ledger.CompleteCallAsync(ledgerIdentity, new CallResult(CallResultEnvelope.Ok(resultJson)), cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private async ValueTask<CallRecord> ResumeInFlightAsync(CallRecord record, LedgerCallIdentity identity, CancellationToken cancellationToken)

@@ -32,12 +32,18 @@ public sealed class NoeEventRuntime
 
     private readonly IEventHostBridge _bridge;
     private readonly DurableCallLedger _ledger;
+    private readonly Func<WaitSubscriptionSpec, CancellationToken, ValueTask>? _onWaitSuspended;
 
-    public NoeEventRuntime(IEventHostBridge bridge, DurableCallLedger ledger, EventRuntimeLimits? limits = null)
+    public NoeEventRuntime(
+        IEventHostBridge bridge,
+        DurableCallLedger ledger,
+        EventRuntimeLimits? limits = null,
+        Func<WaitSubscriptionSpec, CancellationToken, ValueTask>? onWaitSuspended = null)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
         Limits = limits ?? EventRuntimeLimits.Default;
+        _onWaitSuspended = onWaitSuspended;
     }
 
     public EventRuntimeLimits Limits { get; }
@@ -74,6 +80,7 @@ public sealed class NoeEventRuntime
         Exception? error = null;
         try
         {
+            await run.EnsureSessionPinnedAsync(cts.Token).ConfigureAwait(false);
             var internals = run.Load();
             var registrations = ReadRegistrations(internals);
             if (request.HandlerIndex < 0 || request.HandlerIndex >= registrations.Count
@@ -121,7 +128,7 @@ public sealed class NoeEventRuntime
         private readonly CallSession? _session;
         private readonly Lock _gate = new();
         private readonly List<HostCallTrace> _calls = [];
-        private readonly List<Task> _pending = [];
+        private readonly List<PendingCall> _pending = [];
         private readonly Stopwatch _wall = Stopwatch.StartNew();
         private readonly long _clockMs;
         private bool _executing;
@@ -144,7 +151,15 @@ public sealed class NoeEventRuntime
             _clockMs = clock.ToUnixTimeMilliseconds();
             if (request is not null)
             {
-                _session = runtime._ledger.OpenSession(request.HandlerRunId, script.ScriptSha256, request.Attempt);
+                var handlerVersion = request.HandlerVersion ?? $"{script.Meta.Name}@{script.Meta.Version}";
+                var manifestDigest = request.ManifestDigest ?? Hashing.Sha256Hex(Hashing.CanonicalJson(script.Meta.Raw));
+                _session = runtime._ledger.OpenSession(
+                    request.HandlerRunId,
+                    script.ScriptSha256,
+                    request.Attempt,
+                    handlerVersion,
+                    manifestDigest,
+                    request.PolicyDigest);
                 cts.CancelAfter(_limits.MaxWallTime);
             }
 
@@ -164,6 +179,9 @@ public sealed class NoeEventRuntime
             ThrowIfFatal();
             return internals;
         }
+
+        public ValueTask EnsureSessionPinnedAsync(CancellationToken cancellationToken) =>
+            _session is null ? ValueTask.CompletedTask : _session.EnsurePinnedAsync(cancellationToken);
 
         public void BeginExecution() => _executing = true;
 
@@ -192,7 +210,7 @@ public sealed class NoeEventRuntime
             {
                 null => HandlerRunStatus.Completed,
                 SuspendForWaitException => HandlerRunStatus.Suspended,
-                ReplayDivergenceException or CallInterruptedException => HandlerRunStatus.Interrupted,
+                ReplayDivergenceException or CallInterruptedException or DrainTimeoutException => HandlerRunStatus.Interrupted,
                 OperationCanceledException => HandlerRunStatus.Cancelled,
                 _ => HandlerRunStatus.Failed,
             };
@@ -291,24 +309,52 @@ public sealed class NoeEventRuntime
 
         /// <summary>
         /// Wait (bounded by <see cref="EventRuntimeLimits.DrainTimeout"/>) for host calls still in flight after the script
-        /// ended or failed, so their outcomes are recorded before the run reports; the run token is already cancelled
-        /// on a fatal error, which well-behaved bridges observe.
+        /// ended or failed, so their outcomes are recorded before the run reports. If calls remain in flight past
+        /// <see cref="EventRuntimeLimits.DrainTimeout"/>, cancels the linked run token and records
+        /// <see cref="DrainTimeoutException"/> so the run reports <see cref="HandlerRunStatus.Interrupted"/> rather than
+        /// <see cref="HandlerRunStatus.Completed"/> (RMERGE-M8).
         /// </summary>
         public async Task DrainAsync()
         {
-            Task[] pending;
+            PendingCall[] pending;
             lock (_gate)
             {
                 pending = [.. _pending];
             }
 
+            if (pending.Length == 0)
+            {
+                return;
+            }
+
+            var tasks = new Task[pending.Length];
+            for (var i = 0; i < pending.Length; i++)
+            {
+                tasks[i] = pending[i].Task;
+            }
+
             try
             {
-                await Task.WhenAll(pending).WaitAsync(_limits.DrainTimeout).ConfigureAwait(false);
+                await Task.WhenAll(tasks).WaitAsync(_limits.DrainTimeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException timeoutEx)
+            {
+                var outstanding = pending
+                    .Where(static p => !p.Task.IsCompleted)
+                    .Select(static p => p.Label)
+                    .ToArray();
+                if (outstanding.Length == 0)
+                {
+                    outstanding = pending.Select(static p => p.Label).ToArray();
+                }
+
+                // Set DrainTimeoutException as fatal BEFORE cancelling _cts so cooperative bridges throwing
+                // OperationCanceledException cannot overwrite the reconciliation-required outcome with Cancelled.
+                SetFatal(new DrainTimeoutException(_limits.DrainTimeout, outstanding.Length, outstanding, timeoutEx));
             }
             catch (Exception)
             {
-                // Outcomes are in the ledger (or the calls stay started for crash recovery).
+                // All pending tasks completed (faulted/cancelled); their outcomes or fatal errors are already recorded.
             }
         }
 
@@ -316,10 +362,12 @@ public sealed class NoeEventRuntime
         {
             try
             {
-                var dispatch = DispatchAsync(path, json);
+                var pendingCall = new PendingCall(path);
+                var dispatch = DispatchAsync(path, json, pendingCall);
+                pendingCall.Task = dispatch;
                 lock (_gate)
                 {
-                    _pending.Add(dispatch);
+                    _pending.Add(pendingCall);
                 }
 
                 return await dispatch.ConfigureAwait(false);
@@ -337,7 +385,7 @@ public sealed class NoeEventRuntime
             }
         }
 
-        private async Task<string> DispatchAsync(string path, string? json)
+        private async Task<string> DispatchAsync(string path, string? json, PendingCall pendingCall)
         {
             var count = Interlocked.Increment(ref _hostCalls);
             if (count > _limits.MaxHostCalls)
@@ -357,6 +405,7 @@ public sealed class NoeEventRuntime
 
             var stepKey = options["stepKey"] is JsonValue s && s.TryGetValue<string>(out var sk) && sk.Length is > 0 and <= 200 ? sk
                 : throw new FacadeCallException(path, "requires a 'stepKey' string (1–200 characters)");
+            pendingCall.StepKey = stepKey;
             string? itemKey = null;
             if (options["itemKey"] is { } itemNode)
             {
@@ -396,6 +445,11 @@ public sealed class NoeEventRuntime
             {
                 var spec = WaitSpec(ticket.Identity, stepKey, itemKey, arguments);
                 await _session.SuspendAsync(ticket, spec, _cts.Token).ConfigureAwait(false);
+                if (_runtime._onWaitSuspended is not null)
+                {
+                    await _runtime._onWaitSuspended(spec, _cts.Token).ConfigureAwait(false);
+                }
+
                 throw new SuspendForWaitException(spec);
             }
 
@@ -526,6 +580,17 @@ public sealed class NoeEventRuntime
             protected override void Exit(Engine engine, object? token)
             {
             }
+        }
+
+        private sealed class PendingCall(string operation)
+        {
+            public string Operation { get; } = operation;
+
+            public string? StepKey { get; set; }
+
+            public Task Task { get; set; } = Task.CompletedTask;
+
+            public string Label => string.IsNullOrEmpty(StepKey) ? Operation : $"{Operation}:{StepKey}";
         }
     }
 

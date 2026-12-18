@@ -5,22 +5,61 @@ namespace Noe.Events.Replay;
 
 /// <summary>
 /// A replayed call has the identity of a recorded call but a different <see cref="StoredValidation"/> (operation,
-/// arguments or script changed). The run is interrupted and no second side effect is produced (ReplayMismatchError).
+/// arguments or script changed), or the run's pinned version header diverged on replay. The run is interrupted and no
+/// second side effect is produced (ReplayMismatchError).
 /// </summary>
-public sealed class ReplayDivergenceException(CallIdentity identity, string stepKey, string? itemKey, StoredValidation stored, StoredValidation replayed)
-    : NoeEventsException($"ReplayMismatchError: step '{stepKey}'{(itemKey is null ? string.Empty : $" item '{itemKey}'")} diverged from its recorded call ({string.Join(", ", stored.Differences(replayed))} changed).")
+public sealed class ReplayDivergenceException : NoeEventsException
 {
-    public CallIdentity Identity { get; } = identity;
+    public ReplayDivergenceException(CallIdentity identity, string stepKey, string? itemKey, StoredValidation stored, StoredValidation replayed)
+        : this(identity, stepKey, itemKey, stored, replayed, stored.Differences(replayed))
+    {
+    }
 
-    public string StepKey { get; } = stepKey;
+    public ReplayDivergenceException(
+        CallIdentity identity,
+        string stepKey,
+        string? itemKey,
+        StoredValidation stored,
+        StoredValidation replayed,
+        IReadOnlyList<string> changedFields)
+        : base($"ReplayMismatchError: step '{stepKey}'{(itemKey is null ? string.Empty : $" item '{itemKey}'")} diverged from its recorded call ({string.Join(", ", changedFields)} changed).")
+    {
+        Identity = identity;
+        StepKey = stepKey;
+        ItemKey = itemKey;
+        Stored = stored;
+        Replayed = replayed;
+        ChangedFields = changedFields;
+    }
 
-    public string? ItemKey { get; } = itemKey;
+    public ReplayDivergenceException(PinnedRunVersion pinned, PinnedRunVersion current)
+        : base($"ReplayMismatchError: handler run '{pinned.HandlerRunId}' diverged from its pinned version ({string.Join(", ", pinned.Differences(current))} changed) before dispatching any host call.")
+    {
+        Identity = default;
+        StepKey = string.Empty;
+        ItemKey = null;
+        Stored = new StoredValidation("run.header", pinned.HandlerVersion ?? string.Empty, pinned.ScriptDigest);
+        Replayed = new StoredValidation("run.header", current.HandlerVersion ?? string.Empty, current.ScriptDigest);
+        ChangedFields = pinned.Differences(current);
+        PinnedRun = pinned;
+        CurrentRun = current;
+    }
 
-    public StoredValidation Stored { get; } = stored;
+    public CallIdentity Identity { get; }
 
-    public StoredValidation Replayed { get; } = replayed;
+    public string StepKey { get; }
 
-    public IReadOnlyList<string> ChangedFields { get; } = stored.Differences(replayed);
+    public string? ItemKey { get; }
+
+    public StoredValidation Stored { get; }
+
+    public StoredValidation Replayed { get; }
+
+    public IReadOnlyList<string> ChangedFields { get; }
+
+    public PinnedRunVersion? PinnedRun { get; }
+
+    public PinnedRunVersion? CurrentRun { get; }
 }
 
 /// <summary>Two live calls of one execution share a <c>stepKey</c>/<c>itemKey</c> (DuplicateStepKeyError).</summary>

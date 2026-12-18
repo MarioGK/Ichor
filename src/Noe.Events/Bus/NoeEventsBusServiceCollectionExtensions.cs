@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Events;
 using Noe.Abstractions.Queues;
 using Noe.Events.Breakers;
+using Noe.Events.Execution;
 using Noe.Events.Filtering;
 
 namespace Noe.Events.Bus;
@@ -39,7 +40,8 @@ public static class NoeEventsBusServiceCollectionExtensions
 
         services.TryAddSingleton(sp => new WaitForRegistry(
             sp.GetRequiredService<INoeQueue>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<IWaitSubscriptionStore>()));
 
         services.TryAddSingleton(sp => new EventRouter(
             sp.GetRequiredService<INoeQueue>(),
@@ -80,6 +82,10 @@ public static class NoeEventsBusServiceCollectionExtensions
 
         services.Replace(ServiceDescriptor.Singleton<IRoutingDecisionStore>(sp =>
             new SqliteRoutingDecisionStore(
+                sp.GetRequiredService<ISqliteWriteExecutor>())));
+
+        services.Replace(ServiceDescriptor.Singleton<IWaitSubscriptionStore>(sp =>
+            new SqliteWaitSubscriptionStore(
                 sp.GetRequiredService<ISqliteWriteExecutor>())));
 
         return services;

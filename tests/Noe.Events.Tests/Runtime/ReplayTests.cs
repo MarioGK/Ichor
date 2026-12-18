@@ -313,4 +313,164 @@ on("custom.release.candidate", async (ctx) => {
             Assert.Equal("Release abcdef1 approved by owner.", call.Arguments["text"]!.GetValue<string>());
         }
     }
+
+    [Fact]
+    public async Task Replay_ScriptDigestChangeWithNewFirstStep_FailsImmediatelyBeforeDispatch()
+    {
+        const string bodyV1 = """
+on("custom.deploy", async () => {
+  await bot.postSummary({ text: "v1-step", stepKey: "step-a" });
+});
+""";
+        const string bodyV2WithNewFirstStep = """
+on("custom.deploy", async () => {
+  await github.label({ prNumber: 1, label: "new-first", stepKey: "brand-new-first-step" });
+  await bot.postSummary({ text: "v1-step", stepKey: "step-a" });
+});
+""";
+        var scriptV1 = EventScriptCompiler.Compile(Kit.Script(bodyV1, "\"bot.postSummary\", \"github.label\"", "on, bot, github"));
+        var scriptV2 = EventScriptCompiler.Compile(Kit.Script(bodyV2WithNewFirstStep, "\"bot.postSummary\", \"github.label\"", "on, bot, github"));
+        var store = new InMemoryCallStore();
+        var evt = Kit.Event("custom.deploy", []);
+
+        var (runtime1, bridge1, _) = Kit.Create(store);
+        Kit.AssertCompleted(await runtime1.RunAsync(scriptV1, evt, handlerRunId: "run-h9", attempt: 1));
+        Assert.Single(bridge1.Calls);
+
+        // Attempt 2 runs a modified script that introduces a NEW first step before any recorded step.
+        // The pinned run header must reject replay BEFORE dispatching or recording that new first step (RMERGE-H9).
+        var (runtime2, bridge2, _) = Kit.Create(store);
+        var replayed = await runtime2.RunAsync(scriptV2, evt, handlerRunId: "run-h9", attempt: 2);
+
+        Assert.Equal(HandlerRunStatus.Interrupted, replayed.Status);
+        Assert.True(replayed.NeedsYou);
+        var divergence = Assert.IsType<ReplayDivergenceException>(replayed.Error);
+        Assert.Contains(nameof(PinnedRunVersion.ScriptDigest), divergence.ChangedFields);
+        Assert.Empty(bridge2.Calls);
+        Assert.Empty(replayed.Calls);
+        var persistedCalls = await store.ListByRunAsync("run-h9");
+        Assert.Single(persistedCalls);
+        Assert.Equal("step-a", persistedCalls[0].StepKey);
+    }
+
+    [Theory]
+    [InlineData("script-v2", "ver-1", "man-1", "pol-1", nameof(PinnedRunVersion.ScriptDigest))]
+    [InlineData("script-v1", "ver-2", "man-1", "pol-1", nameof(PinnedRunVersion.HandlerVersion))]
+    [InlineData("script-v1", "ver-1", "man-2", "pol-1", nameof(PinnedRunVersion.ManifestDigest))]
+    [InlineData("script-v1", "ver-1", "man-1", "pol-2", nameof(PinnedRunVersion.PolicyDigest))]
+    public async Task OpenSessionAsync_RejectsPinnedRunHeaderDriftBeforeAnyCall(
+        string scriptDigest,
+        string handlerVersion,
+        string manifestDigest,
+        string policyDigest,
+        string expectedField)
+    {
+        var store = new InMemoryCallStore();
+        var ledger = new DurableCallLedger(store);
+
+        await ledger.OpenSessionAsync("run-pin", "script-v1", attempt: 1, "ver-1", "man-1", "pol-1");
+
+        var ex = await Assert.ThrowsAsync<ReplayDivergenceException>(async () =>
+            await ledger.OpenSessionAsync("run-pin", scriptDigest, attempt: 2, handlerVersion, manifestDigest, policyDigest));
+
+        Assert.Equal([expectedField], ex.ChangedFields);
+        Assert.Empty(await store.ListByRunAsync("run-pin"));
+    }
+
+    [Fact]
+    public async Task ResolveWaitAsync_ConcurrentCompletions_ExactlyOneWinsWithoutOverwriting()
+    {
+        const string body = """
+on("custom.wait", async () => {
+  await events.waitFor({ type: "custom.done", timeoutSeconds: 600, stepKey: "wait-race" });
+});
+""";
+        var script = EventScriptCompiler.Compile(Kit.Script(body, "\"events.waitFor\"", "on, events"));
+        var store = new InMemoryCallStore();
+        var (runtime, _, ledger) = Kit.Create(store);
+
+        var suspended = await runtime.RunAsync(script, Kit.Event("custom.wait", []), handlerRunId: "run-m6");
+        Assert.Equal(HandlerRunStatus.Suspended, suspended.Status);
+        var waitSpec = suspended.Wait!;
+
+        const int racers = 32;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, racers).Select(async i =>
+        {
+            await gate.Task;
+            var payload = new JsonObject { ["timedOut"] = false, ["winner"] = i };
+            var won = await ledger.ResolveWaitAsync("run-m6", waitSpec.StepKey, waitSpec.ItemKey, payload);
+            return (Index: i, Won: won, ExpectedJson: Hashing.CanonicalJson(payload));
+        }).ToArray();
+
+        gate.SetResult();
+        var outcomes = await Task.WhenAll(tasks);
+
+        var winner = Assert.Single(outcomes, static o => o.Won);
+        Assert.Equal(racers - 1, outcomes.Count(static o => !o.Won));
+
+        var record = await store.GetAsync(waitSpec.Identity);
+        Assert.NotNull(record);
+        Assert.Equal(CallState.Done, record!.State);
+        Assert.Equal(winner.ExpectedJson, record.ResultJson);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DrainAsync_Timeout_CancelsBridgeAndReturnsInterruptedWithStartedRecordRetained(bool observeCancellation)
+    {
+        const string body = """
+on("custom.fire", async () => {
+  bot.postSummary({ text: "background-call", stepKey: "bg-call" });
+});
+""";
+        var script = EventScriptCompiler.Compile(Kit.Script(body, "\"bot.postSummary\"", "on, bot"));
+        var store = new InMemoryCallStore();
+        var limits = new EventRuntimeLimits { DrainTimeout = TimeSpan.FromMilliseconds(80) };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bridgeCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocker = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var bridge = new CancellableBridge(async (_, ct) =>
+        {
+            using var reg = ct.Register(() => bridgeCancelled.TrySetResult());
+            started.TrySetResult();
+            if (observeCancellation)
+            {
+                await blocker.Task.WaitAsync(ct);
+            }
+            else
+            {
+                await blocker.Task;
+            }
+
+            return new JsonObject { ["ok"] = true };
+        });
+
+        var runtime = new NoeEventRuntime(bridge, new DurableCallLedger(store), limits);
+        var result = await runtime.RunAsync(script, Kit.Event("custom.fire", []), handlerRunId: "run-m8");
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await bridgeCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(HandlerRunStatus.Interrupted, result.Status);
+        Assert.True(result.NeedsYou);
+        var drainEx = Assert.IsType<DrainTimeoutException>(result.Error);
+        Assert.Equal(1, drainEx.OutstandingCallCount);
+        Assert.Contains("bot.postSummary:bg-call", drainEx.OutstandingStepKeys);
+
+        var records = await store.ListByRunAsync("run-m8");
+        var record = Assert.Single(records);
+        Assert.Equal("bg-call", record.StepKey);
+        Assert.Equal(CallState.Started, record.State);
+
+        blocker.TrySetCanceled();
+    }
+
+    private sealed class CancellableBridge(Func<HostCall, CancellationToken, Task<JsonNode?>> handler) : IEventHostBridge
+    {
+        public async ValueTask<JsonNode?> InvokeAsync(HostCall call, CancellationToken cancellationToken) =>
+            await handler(call, cancellationToken).ConfigureAwait(false);
+    }
 }

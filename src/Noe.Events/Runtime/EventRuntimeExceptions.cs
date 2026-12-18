@@ -43,3 +43,24 @@ public sealed class ResourceLimitExceededException(string limit, string message,
     /// <summary>The limit name, e.g. <c>MaxHostCalls</c>, <c>MaxCpuTime</c>, <c>MemoryPerSlice</c>.</summary>
     public string Limit { get; } = limit;
 }
+
+/// <summary>
+/// One or more in-flight host calls did not finish within <see cref="EventRuntimeLimits.DrainTimeout"/> after the
+/// handler callback finished (RMERGE-M8). Outstanding calls remain <c>Started</c> in the durable ledger and require
+/// reconciliation rather than reporting <see cref="HandlerRunStatus.Completed"/>.
+/// </summary>
+public sealed class DrainTimeoutException(
+    TimeSpan drainTimeout,
+    int outstandingCallCount,
+    IReadOnlyList<string> outstandingStepKeys,
+    Exception? inner = null)
+    : NoeEventsException(
+        $"DrainTimedOut: {outstandingCallCount} host call(s) ({string.Join(", ", outstandingStepKeys)}) remained in flight after drain timeout ({drainTimeout}); reconciliation required.",
+        inner)
+{
+    public TimeSpan DrainTimeout { get; } = drainTimeout;
+
+    public int OutstandingCallCount { get; } = outstandingCallCount;
+
+    public IReadOnlyList<string> OutstandingStepKeys { get; } = outstandingStepKeys;
+}

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Text.Json;
 using Noe.Abstractions.Queues;
+using Noe.Contracts.Events;
 using Noe.Events.Breakers;
 using Noe.Events.Coalescing;
 using Noe.Primitives;
@@ -18,6 +19,16 @@ public interface ICoalescingBucketStore
     ValueTask SaveAsync(PersistedCoalescingBucket bucket, CancellationToken ct = default);
 
     ValueTask DeleteAsync(string subscriptionId, CoalescingBucketKey key, CancellationToken ct = default);
+
+    /// <summary>
+    /// Marks a persisted bucket flushed/deleted by its exact storage key (supporting generation-scoped keys).
+    /// </summary>
+    ValueTask DeleteByKeyAsync(
+        string bucketKeyString,
+        string subscriptionId,
+        CoalescingBucketKey key,
+        CancellationToken ct = default) =>
+        DeleteAsync(subscriptionId, key, ct);
 
     ValueTask<PersistedCoalescingBucket?> GetAsync(string subscriptionId, CoalescingBucketKey key, CancellationToken ct = default);
 
@@ -61,7 +72,9 @@ public sealed class InMemoryCoalescingBucketStore : ICoalescingBucketStore
     public ValueTask SaveAsync(PersistedCoalescingBucket bucket, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(bucket);
-        var key = EventFilterAdapter.FormatBucketKey(bucket.SubscriptionId, bucket.Snapshot.Key);
+        var key = !string.IsNullOrWhiteSpace(bucket.BucketKeyString)
+            ? bucket.BucketKeyString
+            : EventFilterAdapter.FormatBucketKey(bucket.SubscriptionId, bucket.Snapshot.Key);
         _buckets[key] = bucket;
         return ValueTask.CompletedTask;
     }
@@ -72,6 +85,20 @@ public sealed class InMemoryCoalescingBucketStore : ICoalescingBucketStore
         var storageKey = EventFilterAdapter.FormatBucketKey(subscriptionId, key);
         _buckets.TryRemove(storageKey, out _);
         return ValueTask.CompletedTask;
+    }
+
+    public ValueTask DeleteByKeyAsync(
+        string bucketKeyString,
+        string subscriptionId,
+        CoalescingBucketKey key,
+        CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(bucketKeyString) && _buckets.TryRemove(bucketKeyString, out _))
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        return DeleteAsync(subscriptionId, key, ct);
     }
 
     public ValueTask<PersistedCoalescingBucket?> GetAsync(
@@ -113,7 +140,10 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
     {
         ArgumentNullException.ThrowIfNull(bucket);
 
-        var storageKey = EventFilterAdapter.FormatBucketKey(bucket.SubscriptionId, bucket.Snapshot.Key);
+        var storageKey = !string.IsNullOrWhiteSpace(bucket.BucketKeyString)
+            ? bucket.BucketKeyString
+            : EventFilterAdapter.FormatBucketKey(bucket.SubscriptionId, bucket.Snapshot.Key);
+        var stateText = bucket.State == CoalescingBucketState.Dispatching ? "dispatching" : "open";
         var payloadJson = JsonSerializer.Serialize(
             new SerializedBucketPayload(
                 bucket.SubscriptionId,
@@ -122,7 +152,9 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
                 bucket.Snapshot.NextFlushAt.ToUnixTimeMilliseconds(),
                 bucket.Snapshot.ClampedByMaxDeadline,
                 bucket.ScheduledFlushIdempotencyKey,
-                bucket.Snapshot.Events),
+                bucket.Snapshot.Events,
+                bucket.Envelopes,
+                bucket.Generation),
             NoeJsonConventions.Options);
 
         return _writeExecutor.ExecuteAsync<bool>(
@@ -138,13 +170,13 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
                     )
                     VALUES (
                       @bucketKey, @projectId, @prNumber, @headSha, @eventFamily,
-                      @eventCount, @eventIdsJson, 'open', @firstAtMs, @lastAtMs,
+                      @eventCount, @eventIdsJson, @state, @firstAtMs, @lastAtMs,
                       @maxFlushAtMs, NULL, NULL
                     )
                     ON CONFLICT (bucket_key) DO UPDATE SET
                       event_count = excluded.event_count,
                       event_ids_json = excluded.event_ids_json,
-                      state = 'open',
+                      state = excluded.state,
                       first_at_ms = excluded.first_at_ms,
                       last_at_ms = excluded.last_at_ms,
                       max_flush_at_ms = excluded.max_flush_at_ms,
@@ -159,6 +191,7 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
                 AddParameter(cmd, "@eventFamily", bucket.Snapshot.Key.EventFamily);
                 AddParameter(cmd, "@eventCount", bucket.Snapshot.Events.Count);
                 AddParameter(cmd, "@eventIdsJson", payloadJson);
+                AddParameter(cmd, "@state", stateText);
                 AddParameter(cmd, "@firstAtMs", bucket.Snapshot.FirstEventAt.ToUnixTimeMilliseconds());
                 AddParameter(cmd, "@lastAtMs", bucket.Snapshot.LastEventAt.ToUnixTimeMilliseconds());
                 AddParameter(cmd, "@maxFlushAtMs", bucket.Snapshot.MaxFlushAt.ToUnixTimeMilliseconds());
@@ -173,6 +206,23 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subscriptionId);
         var storageKey = EventFilterAdapter.FormatBucketKey(subscriptionId, key);
+        return DeleteByKeyCoreAsync(storageKey, ct);
+    }
+
+    public ValueTask DeleteByKeyAsync(
+        string bucketKeyString,
+        string subscriptionId,
+        CoalescingBucketKey key,
+        CancellationToken ct = default)
+    {
+        var storageKey = !string.IsNullOrWhiteSpace(bucketKeyString)
+            ? bucketKeyString
+            : EventFilterAdapter.FormatBucketKey(subscriptionId, key);
+        return DeleteByKeyCoreAsync(storageKey, ct);
+    }
+
+    private ValueTask DeleteByKeyCoreAsync(string storageKey, CancellationToken ct)
+    {
         var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
         return _writeExecutor.ExecuteAsync<bool>(
@@ -210,9 +260,9 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
                 cmd.Transaction = unit.Transaction;
                 cmd.CommandText = """
                     SELECT bucket_key, project_id, pr_number, head_sha, event_family,
-                           event_ids_json, first_at_ms, last_at_ms, max_flush_at_ms
+                           event_ids_json, state, first_at_ms, last_at_ms, max_flush_at_ms
                     FROM coalescing_buckets
-                    WHERE bucket_key = @bucketKey AND state = 'open';
+                    WHERE bucket_key = @bucketKey AND state IN ('open', 'dispatching');
                     """;
                 AddParameter(cmd, "@bucketKey", storageKey);
 
@@ -236,9 +286,9 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
                 cmd.Transaction = unit.Transaction;
                 cmd.CommandText = """
                     SELECT bucket_key, project_id, pr_number, head_sha, event_family,
-                           event_ids_json, first_at_ms, last_at_ms, max_flush_at_ms
+                           event_ids_json, state, first_at_ms, last_at_ms, max_flush_at_ms
                     FROM coalescing_buckets
-                    WHERE state = 'open'
+                    WHERE state IN ('open', 'dispatching')
                     ORDER BY first_at_ms ASC, bucket_key ASC;
                     """;
 
@@ -266,9 +316,10 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
         string? headSha = reader.IsDBNull(3) ? null : reader.GetString(3);
         var eventFamily = reader.GetString(4);
         var payloadJson = reader.GetString(5);
-        var firstAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(6));
-        var lastAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(7));
-        var maxFlushAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(8));
+        var stateStr = reader.GetString(6);
+        var firstAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(7));
+        var lastAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(8));
+        var maxFlushAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(9));
 
         var payload = JsonSerializer.Deserialize<SerializedBucketPayload>(payloadJson, NoeJsonConventions.Options);
         if (payload is null || payload.Events.Count == 0)
@@ -287,13 +338,20 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
             payload.ClampedByMaxDeadline,
             payload.Events);
 
+        var parsedState = string.Equals(stateStr, "dispatching", StringComparison.OrdinalIgnoreCase)
+            ? CoalescingBucketState.Dispatching
+            : CoalescingBucketState.Open;
+
         return new PersistedCoalescingBucket(
             payload.SubscriptionId,
             new HandlerId(payload.HandlerId),
             new HandlerVersionId(payload.VersionId),
             bucketKeyStr,
             snapshot,
-            payload.ScheduledFlushIdempotencyKey);
+            payload.ScheduledFlushIdempotencyKey,
+            payload.Envelopes,
+            parsedState,
+            payload.Generation);
     }
 
     private static void AddParameter(DbCommand command, string name, object value)
@@ -311,7 +369,9 @@ public sealed class SqliteCoalescingBucketStore : ICoalescingBucketStore
         long NextFlushAtMs,
         bool ClampedByMaxDeadline,
         string? ScheduledFlushIdempotencyKey,
-        IReadOnlyList<CoalesceableEvent> Events);
+        IReadOnlyList<CoalesceableEvent> Events,
+        IReadOnlyList<NoeEventEnvelope>? Envelopes = null,
+        long Generation = 0);
 }
 
 /// <summary>

@@ -427,6 +427,9 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             Event = evt,
             Attempt = attempt,
             Clock = DateTimeOffset.FromUnixTimeMilliseconds(run.ClockMs),
+            HandlerVersion = run.VersionId.Value,
+            ManifestDigest = manifestDigest.Value,
+            PolicyDigest = policyDigest.Value,
         }, ct).ConfigureAwait(false);
 
         return await CompleteAttemptAsync(run, result, store, ct).ConfigureAwait(false);
@@ -505,6 +508,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         {
             ReplayDivergenceException => "ReplayMismatch",
             CallInterruptedException => "UncertainEffect",
+            DrainTimeoutException => "DrainTimedOut",
             HandlerVersionDriftException => "HandlerVersionDrift",
             HandlerPolicyDeniedException denied => denied.Code,
             CapabilityDeniedException => "CapabilityDenied",
@@ -580,11 +584,19 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         ArgumentNullException.ThrowIfNull(envelope);
         var evt = EventDocuments.ToRuntime(envelope);
         var resolved = new List<string>();
+        var now = NowMs;
         foreach (var subscription in await _waits.ListWaitingAsync(envelope.EventType, ct).ConfigureAwait(false))
         {
             if (subscription.ProjectId != envelope.ProjectId
                 || !EventDocuments.Evaluate(subscription.Predicate, evt, subscription.WaitKey).Matched)
             {
+                continue;
+            }
+
+            if (now >= subscription.TimeoutAtMs)
+            {
+                // Expired wait cannot match a late event; resolve consistently as timed out (RMERGE-M5).
+                await ResolveWaitAsync(subscription, WaitSubscriptionState.TimedOut, TimedOutResult, null, ct).ConfigureAwait(false);
                 continue;
             }
 
@@ -677,6 +689,12 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
 
         if (subscription.State == WaitSubscriptionState.Waiting)
         {
+            if (NowMs < subscription.TimeoutAtMs)
+            {
+                // Reject premature timeout delivery; leave the lease to retry at its deadline (RMERGE-M5).
+                return HandlerLeaseOutcome.Retrying;
+            }
+
             return await ResolveWaitAsync(subscription, WaitSubscriptionState.TimedOut, TimedOutResult, null, ct).ConfigureAwait(false)
                 ? HandlerLeaseOutcome.WaitResolved
                 : HandlerLeaseOutcome.Ignored;

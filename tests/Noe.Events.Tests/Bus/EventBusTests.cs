@@ -11,7 +11,11 @@ using Noe.Data.Writers;
 using Noe.Events.Breakers;
 using Noe.Events.Bus;
 using Noe.Events.Coalescing;
+using Noe.Events.Execution;
 using Noe.Events.Filtering;
+using Noe.Events.Replay;
+using Noe.Events.Runtime;
+using Noe.Events.Tests.Runtime;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 using Noe.Queues.Engine;
@@ -748,6 +752,418 @@ public sealed class EventBusTests : IAsyncLifetime
         Assert.NotNull(provider.GetRequiredService<IBotContextBuffer>());
     }
 
+    [Fact]
+    public async Task WaitForRegistry_DurableRestartRecovery_SurvivesRestartForTimeoutAndEventMatch()
+    {
+        await new DurableEventsSchemaInitializer(_writeExecutor).InitializeAsync();
+        var waitStore = new SqliteWaitSubscriptionStore(_writeExecutor);
+
+        // Instance 1 registers a wait via NoeEventRuntime's durable suspend hook into WaitForRegistry backed by SQLite.
+        var (_, _, waitRegistry1, _, _, _) = CreateBus(waitStore: waitStore);
+        var runIdTimeout = new HandlerRunId("run-h10-timeout");
+        var runIdMatch = new HandlerRunId("run-h10-match");
+
+        const string waitScriptSource = """
+import { on, events } from "@noe/events";
+
+export const meta = { name: "h10-wait", version: 1, capabilities: ["events.waitFor"] };
+
+on("custom.start", async () => {
+  await events.waitFor({
+    type: "custom.approval",
+    filter: { "/payload/ticket": "T-10" },
+    timeoutSeconds: 180,
+    stepKey: "wait-t10",
+  });
+});
+""";
+        var script = EventScriptCompiler.Compile(waitScriptSource);
+        var callStore = new InMemoryCallStore();
+        var runtime = new NoeEventRuntime(
+            new RecordingBridge(),
+            new DurableCallLedger(callStore, _time),
+            onWaitSuspended: async (spec, ct) =>
+            {
+                var filters = new List<EventFilter>();
+                if (spec.Filter is not null)
+                {
+                    foreach (var (pointer, node) in spec.Filter)
+                    {
+                        filters.Add(new EventFilter(pointer, node is null ? "null" : node.ToJsonString()));
+                    }
+                }
+
+                await waitRegistry1.RegisterWaitAsync(
+                    new HandlerRunId(spec.HandlerRunId),
+                    _projectId,
+                    new WaitForSpec(
+                        WaitKey: spec.StepKey,
+                        EventType: spec.EventType,
+                        Filters: filters,
+                        Timeout: TimeSpan.FromSeconds(spec.TimeoutSeconds),
+                        ExpiresAt: DateTimeOffset.FromUnixTimeMilliseconds(spec.DeadlineAtMs),
+                        StepKey: spec.StepKey,
+                        ItemKey: spec.ItemKey),
+                    ct);
+            });
+
+        var suspended = await runtime.ExecuteAsync(script, new EventRunRequest
+        {
+            HandlerRunId = runIdTimeout.Value,
+            HandlerIndex = 0,
+            Event = new EventEnvelope("evt-start-1", "custom.start", _time.GetUtcNow().ToUnixTimeMilliseconds(), []),
+            Clock = _time.GetUtcNow(),
+        });
+        Assert.Equal(HandlerRunStatus.Suspended, suspended.Status);
+
+        await waitRegistry1.RegisterWaitAsync(
+            runIdMatch,
+            _projectId,
+            new WaitForSpec(
+                WaitKey: "wait-match",
+                EventType: "custom.signal",
+                Filters: [new EventFilter("/payload/id", "\"sig-1\"")],
+                Timeout: TimeSpan.FromMinutes(10),
+                ExpiresAt: StartTime + TimeSpan.FromMinutes(10),
+                StepKey: "wait-match"));
+
+        // Simulate full process restart: brand-new bus & WaitForRegistry with empty in-memory dictionary, same SQLite store.
+        var (bus2, _, waitRegistry2, _, _, _) = CreateBus(waitStore: waitStore);
+        Assert.Equal(0, waitRegistry2.ActiveWaitCount);
+
+        // 1. Timeout lease survives restart and fires cleanly by hydrating from durable storage (RMERGE-H10).
+        _time.Advance(TimeSpan.FromSeconds(180));
+        var timeoutLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var timeoutLease = Assert.Single(timeoutLeases);
+
+        var timeoutResolution = await waitRegistry2.HandleTimeoutLeaseAsync(timeoutLease);
+        Assert.NotNull(timeoutResolution);
+        Assert.True(timeoutResolution!.TimedOut);
+        Assert.True(timeoutResolution.ResumeEnqueued);
+        Assert.Equal(WaitSubscriptionStatus.TimedOut, timeoutResolution.Registration.Status);
+
+        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var timeoutResume = Assert.Single(resumeLeases);
+        var timeoutResumePayload = JsonSerializer.Deserialize<WaitResumePayload>(timeoutResume.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.Equal(runIdTimeout, timeoutResumePayload.HandlerRunId);
+        Assert.True(timeoutResumePayload.TimedOut);
+        await _queue.AckAsync(timeoutResume, CancellationToken.None);
+
+        // 2. Matching event after restart resolves persisted wait from durable storage and cancels its timeout.
+        var matchingSignal = CreateEnvelope("custom.signal", """{"id":"sig-1"}""");
+        await bus2.PublishAsync(matchingSignal);
+
+        var matchReg = await waitRegistry2.GetRegistrationAsync(runIdMatch, "wait-match");
+        Assert.NotNull(matchReg);
+        Assert.Equal(WaitSubscriptionStatus.Matched, matchReg!.Status);
+        Assert.Equal(matchingSignal.EventId, matchReg.MatchedEventId);
+
+        var matchResumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var matchResume = Assert.Single(matchResumeLeases);
+        var matchResumePayload = JsonSerializer.Deserialize<WaitResumePayload>(matchResume.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.Equal(runIdMatch, matchResumePayload.HandlerRunId);
+        Assert.False(matchResumePayload.TimedOut);
+        Assert.Equal(matchingSignal.EventId, matchResumePayload.MatchedEventId);
+        await _queue.AckAsync(matchResume, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Coalescing_EnqueueFailure_LeavesBucketRecoverableInDispatchingStateAndDispatchesOnRetryAndRestart()
+    {
+        var sqliteBucketStore = new SqliteCoalescingBucketStore(_writeExecutor, _time);
+        var failingQueue = new FailNextHandlerRunEnqueueQueue(_queue);
+
+        var rule = new CoalesceRule(
+            EventFamily: "pr.retry",
+            QuietWindow: TimeSpan.FromSeconds(10),
+            MaxDelay: TimeSpan.FromSeconds(30),
+            TerminalEventTypes: ["pr.merged"]);
+
+        var sub = new EventSubscription(
+            "sub-h11",
+            new HandlerId("handler-h11"),
+            new HandlerVersionId("ver-h11"),
+            _projectId,
+            ["pr.edited"],
+            Routing: EventRouting.React,
+            CoalesceRule: rule);
+
+        var (bus1, router1, _, _, _, _) = CreateBus(queueOverride: failingQueue, bucketStore: sqliteBucketStore);
+        bus1.RegisterSubscription(sub);
+
+        var e1 = CreateEnvelope("pr.edited", """{"prNumber":11,"headSha":"sha-h11"}""");
+        var e2 = CreateEnvelope("pr.edited", """{"prNumber":11,"headSha":"sha-h11"}""");
+        await bus1.PublishAsync(e1);
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await bus1.PublishAsync(e2);
+
+        // Fail the next HandlerRuns enqueue during flush (RMERGE-H11).
+        _time.Advance(TimeSpan.FromSeconds(10));
+        failingQueue.FailNextHandlerRunEnqueue = true;
+
+        var flushLeases = await _queue.DequeueAsync(EventBusQueues.CoalesceFlushes, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var flushLease = Assert.Single(flushLeases);
+
+        await Assert.ThrowsAsync<IOException>(async () => await router1.HandleCoalesceFlushLeaseAsync(flushLease));
+
+        // Bucket MUST still be recoverable in Dispatching state in SQLite, with both full envelopes preserved, and no handler run enqueued yet.
+        var persistedAfterFailure = Assert.Single(await sqliteBucketStore.ListOpenAsync());
+        Assert.Equal(CoalescingBucketState.Dispatching, persistedAfterFailure.State);
+        Assert.Equal(2, persistedAfterFailure.Snapshot.Events.Count);
+        Assert.NotNull(persistedAfterFailure.Envelopes);
+        Assert.Equal(2, persistedAfterFailure.Envelopes!.Count);
+        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Default, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+
+        // Simulate restart from the failed Dispatching state: router2 recovers and dispatches the batch cleanly.
+        var (_, router2, _, _, _, _) = CreateBus(bucketStore: sqliteBucketStore);
+        router2.RegisterSubscription(sub);
+
+        Assert.Equal(1, await router2.RestorePersistedBucketsAsync());
+        var recoveredBatches = await router2.DrainDueBucketsAsync();
+        var recoveredBatch = Assert.Single(recoveredBatches);
+        Assert.Equal([e1.EventId.Value, e2.EventId.Value], recoveredBatch.Events.Select(static e => e.EventId).ToArray());
+
+        // Now bucket is marked flushed and HandlerRuns received the batch once.
+        Assert.Empty(await sqliteBucketStore.ListOpenAsync());
+        var runLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Default, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var runLease = Assert.Single(runLeases);
+        var payload = JsonSerializer.Deserialize<HandlerDispatchPayload>(runLease.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.Equal([e1.EventId, e2.EventId], payload.EventIds);
+        await _queue.AckAsync(runLease, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Coalescing_UpdatedSubscription_UsesNewHandlerVersionAndTimingAndRetiresPreviousGeneration()
+    {
+        var (bus, router, _, _, _, _) = CreateBus();
+
+        var h1 = new HandlerId("handler-v1");
+        var v1 = new HandlerVersionId("ver-1");
+        var h2 = new HandlerId("handler-v2");
+        var v2 = new HandlerVersionId("ver-2");
+
+        bus.RegisterSubscription(new EventSubscription(
+            "sub-upgrade",
+            h1,
+            v1,
+            _projectId,
+            ["pr.edited"],
+            Routing: EventRouting.React,
+            CoalesceRule: new CoalesceRule("pr.upgrade", QuietWindow: TimeSpan.FromSeconds(20), MaxDelay: TimeSpan.FromSeconds(60), TerminalEventTypes: ["pr.merged"])));
+
+        // Buffer e1 under generation 1 (v1, QuietWindow 20s).
+        var e1 = CreateEnvelope("pr.edited", """{"prNumber":12,"headSha":"sha-12"}""");
+        Assert.True((await bus.PublishAsync(e1)).Coalesced);
+
+        // Update the SAME SubscriptionId to generation 2 (h2 / v2, QuietWindow 5s) (RMERGE-H12).
+        bus.RegisterSubscription(new EventSubscription(
+            "sub-upgrade",
+            h2,
+            v2,
+            _projectId,
+            ["pr.edited"],
+            Routing: EventRouting.React,
+            CoalesceRule: new CoalesceRule("pr.upgrade", QuietWindow: TimeSpan.FromSeconds(5), MaxDelay: TimeSpan.FromSeconds(30), TerminalEventTypes: ["pr.merged"])));
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var e2 = CreateEnvelope("pr.edited", """{"prNumber":12,"headSha":"sha-12"}""");
+        Assert.True((await bus.PublishAsync(e2)).Coalesced);
+
+        // Advance 5s: v2's new 5s quiet window is due (v1's 20s quiet window is NOT due yet).
+        _time.Advance(TimeSpan.FromSeconds(5));
+        var flushLeases = await _queue.DequeueAsync(EventBusQueues.CoalesceFlushes, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var v2FlushLease = Assert.Single(flushLeases);
+
+        var v2Batches = await router.HandleCoalesceFlushLeaseAsync(v2FlushLease);
+        Assert.Single(v2Batches);
+
+        var runLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Default, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var v2Run = Assert.Single(runLeases);
+        var v2Payload = JsonSerializer.Deserialize<HandlerDispatchPayload>(v2Run.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.Equal(h2, v2Payload.HandlerId);
+        Assert.Equal(v2, v2Payload.VersionId);
+        Assert.Equal([e2.EventId], v2Payload.EventIds);
+        await _queue.AckAsync(v2Run, CancellationToken.None);
+
+        // Explicitly drain retired generation-1 bucket without losing e1.
+        var retiredBatches = await router.DrainRetiredBucketsAsync("sub-upgrade");
+        Assert.Single(retiredBatches);
+
+        var retiredRuns = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Default, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var v1Run = Assert.Single(retiredRuns);
+        var v1Payload = JsonSerializer.Deserialize<HandlerDispatchPayload>(v1Run.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.Equal(h1, v1Payload.HandlerId);
+        Assert.Equal(v1, v1Payload.VersionId);
+        Assert.Equal([e1.EventId], v1Payload.EventIds);
+        await _queue.AckAsync(v1Run, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task WaitForRegistry_RejectsPrematureTimeoutAndResolvesLateEventAfterDeadlineAsTimedOut()
+    {
+        var (bus, _, waitRegistry, _, _, _) = CreateBus();
+
+        var runId = new HandlerRunId("run-m5");
+        var expiresAt = StartTime + TimeSpan.FromMinutes(3);
+        var spec = new WaitForSpec(
+            WaitKey: "wait-deadline",
+            EventType: "checks.completed",
+            Filters: [new EventFilter("/payload/prNumber", "55")],
+            Timeout: TimeSpan.FromMinutes(3),
+            ExpiresAt: expiresAt,
+            StepKey: "wait-deadline");
+
+        await waitRegistry.RegisterWaitAsync(runId, _projectId, spec);
+
+        // 1. Premature timeout delivery before ExpiresAt MUST be rejected (RMERGE-M5).
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Null(await waitRegistry.HandleTimeoutAsync(runId, spec.WaitKey));
+        Assert.Equal(WaitSubscriptionStatus.Waiting, waitRegistry.GetRegistration(runId, spec.WaitKey)!.Status);
+
+        // Premature lease delivery MUST Nack instead of Acking/dropping the wait.
+        var prematurePayload = new WaitTimeoutPayload(
+            WaitForRegistry.TimeoutLaneName,
+            runId,
+            _projectId,
+            spec.WaitKey,
+            spec.EventType,
+            expiresAt,
+            spec.StepKey);
+        await _queue.EnqueueAsync(
+            EventBusQueues.HandlerRuns,
+            new EnqueueRequest
+            {
+                PayloadJson = JsonSerializer.Serialize(prematurePayload, NoeJsonConventions.Options),
+                Lane = QueueLane.Housekeeping,
+                IdempotencyKey = "premature-test-lease",
+            },
+            CancellationToken.None);
+        var prematureLease = Assert.Single(await _queue.DequeueAsync(
+            EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Null(await waitRegistry.HandleTimeoutLeaseAsync(prematureLease));
+        Assert.Equal(WaitSubscriptionStatus.Waiting, waitRegistry.GetRegistration(runId, spec.WaitKey)!.Status);
+
+        // 2. Matching event arrives AT/AFTER ExpiresAt while timeout worker is delayed -> MUST resolve as TimedOut, NOT Matched (RMERGE-M5).
+        _time.Advance(TimeSpan.FromMinutes(2)); // now == expiresAt
+        var lateEvent = CreateEnvelope("checks.completed", """{"prNumber":55,"conclusion":"success"}""");
+        await bus.PublishAsync(lateEvent);
+
+        var registration = waitRegistry.GetRegistration(runId, spec.WaitKey)!;
+        Assert.Equal(WaitSubscriptionStatus.TimedOut, registration.Status);
+        Assert.Null(registration.MatchedEventId);
+
+        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var resumeLease = Assert.Single(resumeLeases);
+        var resumePayload = JsonSerializer.Deserialize<WaitResumePayload>(resumeLease.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.True(resumePayload.TimedOut);
+        Assert.Null(resumePayload.MatchedEvent);
+        Assert.Null(resumePayload.MatchedEventId);
+        await _queue.AckAsync(resumeLease, CancellationToken.None);
+
+        // Delayed timeout worker firing later is a clean no-op.
+        Assert.Null(await waitRegistry.HandleTimeoutAsync(runId, spec.WaitKey));
+    }
+
+    [Fact]
+    public async Task RestartRecovery_RestoredCoalescedBatchPreservesOriginalEnvelopeContext()
+    {
+        var sqliteBucketStore = new SqliteCoalescingBucketStore(_writeExecutor, _time);
+
+        var rule = new CoalesceRule(
+            EventFamily: "pr.context",
+            QuietWindow: TimeSpan.FromSeconds(10),
+            MaxDelay: TimeSpan.FromSeconds(30),
+            TerminalEventTypes: ["pr.merged"]);
+
+        var sub = new EventSubscription(
+            "sub-m7",
+            new HandlerId("handler-m7"),
+            new HandlerVersionId("ver-m7"),
+            _projectId,
+            ["pr.edited"],
+            Routing: EventRouting.React,
+            CoalesceRule: rule);
+
+        var (bus1, _, _, _, _, _) = CreateBus(bucketStore: sqliteBucketStore);
+        bus1.RegisterSubscription(sub);
+
+        var customWorkspace = new WorkspaceId("ws-original-99");
+        var t0 = StartTime;
+        var e1 = new NoeEventEnvelope(
+            EventId: EventId.New(),
+            EventType: "pr.edited",
+            ProjectId: _projectId,
+            WorkspaceId: customWorkspace,
+            Source: "github-webhook-app",
+            OccurredAt: t0,
+            CorrelationId: "corr-orig-001",
+            CausationId: "cause-orig-001",
+            PayloadJson: """{"prNumber":77,"headSha":"sha-m7","seq":1}""",
+            Routing: EventRouting.React,
+            OriginEffectId: null,
+            CausationDepth: 3,
+            IsTerminal: false);
+
+        await bus1.PublishAsync(e1);
+
+        _time.Advance(TimeSpan.FromSeconds(6));
+        var t1 = _time.GetUtcNow();
+        var e2 = new NoeEventEnvelope(
+            EventId: EventId.New(),
+            EventType: "pr.edited",
+            ProjectId: _projectId,
+            WorkspaceId: customWorkspace,
+            Source: "github-webhook-app",
+            OccurredAt: t1,
+            CorrelationId: "corr-orig-002",
+            CausationId: "cause-orig-002",
+            PayloadJson: """{"prNumber":77,"headSha":"sha-m7","seq":2}""",
+            Routing: EventRouting.React,
+            OriginEffectId: null,
+            CausationDepth: 4,
+            IsTerminal: false);
+
+        await bus1.PublishAsync(e2);
+
+        // Simulate restart with a brand new EventRouter & NoeEventBus backed by SQLite (RMERGE-M7).
+        var (_, router2, _, _, _, _) = CreateBus(bucketStore: sqliteBucketStore);
+        router2.RegisterSubscription(sub);
+
+        Assert.Equal(1, await router2.RestorePersistedBucketsAsync());
+
+        _time.Advance(TimeSpan.FromSeconds(10));
+        var flushed = await router2.DrainDueBucketsAsync();
+        Assert.Single(flushed);
+
+        var runLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Default, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var runLease = Assert.Single(runLeases);
+        var payload = JsonSerializer.Deserialize<HandlerDispatchPayload>(runLease.PayloadJson, NoeJsonConventions.Options)!;
+        Assert.Equal(2, payload.Events.Count);
+
+        var restored1 = payload.Events[0];
+        var restored2 = payload.Events[1];
+
+        Assert.Equal(e1.EventId, restored1.EventId);
+        Assert.Equal(customWorkspace, restored1.WorkspaceId);
+        Assert.NotEqual(new WorkspaceId("restored"), restored1.WorkspaceId);
+        Assert.Equal("github-webhook-app", restored1.Source);
+        Assert.Equal(t0, restored1.OccurredAt);
+        Assert.Equal("corr-orig-001", restored1.CorrelationId);
+        Assert.Equal("cause-orig-001", restored1.CausationId);
+        Assert.Equal(3, restored1.CausationDepth);
+        Assert.Equal(_projectId, restored1.ProjectId);
+        Assert.Equal(e1.PayloadJson, restored1.PayloadJson);
+
+        Assert.Equal(e2.EventId, restored2.EventId);
+        Assert.Equal(customWorkspace, restored2.WorkspaceId);
+        Assert.Equal(t1, restored2.OccurredAt);
+        Assert.Equal("corr-orig-002", restored2.CorrelationId);
+        Assert.Equal("cause-orig-002", restored2.CausationId);
+        Assert.Equal(4, restored2.CausationDepth);
+        Assert.Equal(e2.PayloadJson, restored2.PayloadJson);
+        await _queue.AckAsync(runLease, CancellationToken.None);
+    }
+
     private (
         NoeEventBus Bus,
         EventRouter Router,
@@ -758,8 +1174,11 @@ public sealed class EventBusTests : IAsyncLifetime
         CreateBus(
             IEventStream? eventStream = null,
             ICoalescingBucketStore? bucketStore = null,
-            IRoutingDecisionStore? decisionStore = null)
+            IRoutingDecisionStore? decisionStore = null,
+            IWaitSubscriptionStore? waitStore = null,
+            INoeQueue? queueOverride = null)
     {
+        var activeQueue = queueOverride ?? _queue;
         var resolvedBucketStore = bucketStore ?? new InMemoryCoalescingBucketStore();
         var resolvedDecisionStore = decisionStore ?? new InMemoryRoutingDecisionStore();
         var contextBuffer = new InMemoryBotContextBuffer();
@@ -768,7 +1187,7 @@ public sealed class EventBusTests : IAsyncLifetime
         var breaker = new HandlerCircuitBreaker(timeProvider: _time);
 
         var router = new EventRouter(
-            _queue,
+            activeQueue,
             suppressor,
             filterEngine,
             breaker,
@@ -777,9 +1196,49 @@ public sealed class EventBusTests : IAsyncLifetime
             contextBuffer,
             _time);
 
-        var waitRegistry = new WaitForRegistry(_queue, _time);
-        var bus = new NoeEventBus(_queue, router, waitRegistry, eventStream, _time);
+        var waitRegistry = new WaitForRegistry(activeQueue, _time, waitStore);
+        var bus = new NoeEventBus(activeQueue, router, waitRegistry, eventStream, _time);
         return (bus, router, waitRegistry, resolvedBucketStore, resolvedDecisionStore, contextBuffer);
+    }
+
+    private sealed class FailNextHandlerRunEnqueueQueue(INoeQueue inner) : INoeQueue
+    {
+        public bool FailNextHandlerRunEnqueue { get; set; }
+
+        public ValueTask<EnqueueResult> EnqueueAsync(QueueName queue, EnqueueRequest request, CancellationToken ct)
+        {
+            if (FailNextHandlerRunEnqueue && queue == EventBusQueues.HandlerRuns)
+            {
+                FailNextHandlerRunEnqueue = false;
+                throw new IOException("Simulated handler_runs enqueue failure.");
+            }
+
+            return inner.EnqueueAsync(queue, request, ct);
+        }
+
+        public ValueTask<IReadOnlyList<EnqueueResult>> EnqueueBatchAsync(QueueName queue, IReadOnlyList<EnqueueRequest> batch, CancellationToken ct) =>
+            inner.EnqueueBatchAsync(queue, batch, ct);
+
+        public void Enqueue(IWriteUnit unit, QueueName queue, EnqueueRequest request) =>
+            inner.Enqueue(unit, queue, request);
+
+        public ValueTask<IReadOnlyList<QueueLease>> DequeueAsync(QueueName queue, QueueLane lane, int max, TimeSpan visibility, CancellationToken ct) =>
+            inner.DequeueAsync(queue, lane, max, visibility, ct);
+
+        public IAsyncEnumerable<QueueLease> ConsumeAsync(QueueName queue, QueueLane lane, ConsumeOptions options, CancellationToken ct) =>
+            inner.ConsumeAsync(queue, lane, options, ct);
+
+        public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct) =>
+            inner.AckAsync(lease, ct);
+
+        public ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct) =>
+            inner.NackAsync(lease, failure, ct);
+
+        public ValueTask<bool> ExtendAsync(QueueLease lease, TimeSpan visibility, CancellationToken ct) =>
+            inner.ExtendAsync(lease, visibility, ct);
+
+        public ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct) =>
+            inner.CancelByKeyAsync(queue, idempotencyKey, ct);
     }
 
     private NoeEventEnvelope CreateEnvelope(

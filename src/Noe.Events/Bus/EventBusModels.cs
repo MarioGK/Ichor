@@ -154,6 +154,17 @@ public sealed record HandlerDispatchPayload(
     DateTimeOffset DispatchedAt = default);
 
 /// <summary>
+/// Persistence lifecycle state of a coalescing bucket (RMERGE-H11).
+/// <see cref="Dispatching"/> preserves buckets across enqueue failures or crashes until handler dispatch succeeds.
+/// </summary>
+public enum CoalescingBucketState
+{
+    Open = 0,
+    Dispatching = 1,
+    Flushed = 2,
+}
+
+/// <summary>
 /// One-shot delayed flush queue payload scheduled in <see cref="EventBusQueues.CoalesceFlushes"/>
 /// with <c>visible_at_ms = ScheduledFlushAt</c> (zero polling).
 /// </summary>
@@ -165,12 +176,14 @@ public sealed record CoalesceFlushSchedulePayload(
     CoalescingBucketKey BucketKey,
     DateTimeOffset ScheduledFlushAt,
     DateTimeOffset MaxFlushAt,
-    int EventCount);
+    int EventCount,
+    long Generation = 0,
+    string? CoalescerKey = null);
 
 /// <summary>
 /// Persisted coalescing bucket state stored behind <see cref="ICoalescingBucketStore"/>
 /// so restarts restore <see cref="CoalescingBucketSnapshot.MaxFlushAt"/> via
-/// <see cref="DeadlineBoundedCoalescer.RestoreBucket"/>.
+/// <see cref="DeadlineBoundedCoalescer.RestoreBucket"/> and preserve full original <see cref="NoeEventEnvelope"/> context.
 /// </summary>
 public sealed record PersistedCoalescingBucket(
     string SubscriptionId,
@@ -178,7 +191,10 @@ public sealed record PersistedCoalescingBucket(
     HandlerVersionId VersionId,
     string BucketKeyString,
     CoalescingBucketSnapshot Snapshot,
-    string? ScheduledFlushIdempotencyKey = null);
+    string? ScheduledFlushIdempotencyKey = null,
+    IReadOnlyList<NoeEventEnvelope>? Envelopes = null,
+    CoalescingBucketState State = CoalescingBucketState.Open,
+    long Generation = 0);
 
 /// <summary>
 /// Queue payload enqueued to <see cref="EventBusQueues.HandlerRuns"/> (<c>resume</c> lane semantics)
