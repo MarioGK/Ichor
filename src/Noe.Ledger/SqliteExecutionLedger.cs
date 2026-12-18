@@ -17,12 +17,13 @@ public sealed partial class SqliteExecutionLedger(
     ISqliteWriteExecutor writer,
     IEnumerable<IEffectReconciler> reconcilers,
     TimeProvider timeProvider,
-    Func<AuthorityTerm> currentTerm) : IExecutionLedger
+    Func<AuthorityTerm> currentTerm,
+    Func<IWriteUnit, AuthorityTerm, bool>? canDispatch = null) : IExecutionLedger
 {
     internal EffectReconcilerRegistry Reconcilers { get; } = new(reconcilers);
 
     private const string EffectColumns = """
-        effect_id, intent_key, effect_kind, state, planned_term, dispatched_term, attempts, receipt_json,
+        effect_id, intent_key, effect_kind, effect_state, planned_term, dispatched_term, attempts, receipt_json,
         failure_reason, created_at_ms, updated_at_ms, project_id, payload_json, correlation_id
         """;
 
@@ -50,20 +51,22 @@ public sealed partial class SqliteExecutionLedger(
         {
             if (reader.Read())
             {
-                if (reader.GetString(2) != intent.EffectKind || reader.GetString(14) != digest.Value)
+                string storedDigest = reader.IsDBNull(14)
+                    ? Sha256Digest.Compute(reader.GetString(12)).Value : reader.GetString(14);
+                if (reader.GetString(2) != intent.EffectKind || storedDigest != digest.Value)
                     throw new EffectIntentConflictException(intent.IntentKey);
                 return ReadEffect(reader);
             }
         }
 
         using var insert = unit.Command($"""
-            INSERT INTO effects (effect_id, intent_key, effect_kind, project_id, state, planned_term,
+            INSERT INTO effects (effect_id, intent_key, effect_kind, project_id, effect_state, planned_term, attempts,
                 payload_json, payload_digest, correlation_id, external_idempotency_key, created_at_ms, updated_at_ms)
-            VALUES ($id, $key, $kind, $project, 'planned', $term, $payload, $digest, $correlation, $key, $now, $now)
+            VALUES ($id, $key, $kind, $project, 'planned', $term, 0, $payload, $digest, $correlation, $key, $now, $now)
             RETURNING {EffectColumns}
             """, ("$id", EffectId.New().Value), ("$key", intent.IntentKey.Value), ("$kind", intent.EffectKind),
-            ("$project", intent.ProjectId == default ? null : intent.ProjectId.Value), ("$term", currentTerm().Value),
-            ("$payload", intent.PayloadJson), ("$digest", digest.Value), ("$correlation", intent.CorrelationId), ("$now", NowMs));
+            ("$project", intent.ProjectId == default ? "" : intent.ProjectId.Value), ("$term", currentTerm().Value),
+            ("$payload", intent.PayloadJson), ("$digest", digest.Value), ("$correlation", intent.CorrelationId ?? ""), ("$now", NowMs));
         return ReadOne(insert);
     }
 
@@ -76,7 +79,7 @@ public sealed partial class SqliteExecutionLedger(
         var snapshot = await ExecuteAsync(unit =>
         {
             using var query = unit.Command($"""
-                SELECT {EffectColumns} FROM effects WHERE state IN ('planned','dispatched','outcome_unknown')
+                SELECT {EffectColumns} FROM effects WHERE effect_state IN ('planned','dispatched','outcome_unknown')
                 ORDER BY updated_at_ms, effect_id
                 """);
             using var reader = query.ExecuteReader();
@@ -99,19 +102,20 @@ public sealed partial class SqliteExecutionLedger(
         ExecuteAsync(unit =>
         {
             var effect = GetEffect(unit, id);
-            // Sample under the writer lock. A former leader may have paused while waiting for it.
-            if (term != currentTerm() || term < effect.PlannedTerm || term < effect.DispatchedTerm)
+            // Earlier writes in the same batch can change the holder before its cached term is published.
+            if (term < effect.PlannedTerm || term < effect.DispatchedTerm ||
+                !(canDispatch?.Invoke(unit, term) ?? (term == currentTerm())))
                 throw new StaleAuthorityTermException(id, term);
             if (effect.EffectState != EffectState.Planned)
                 throw InvalidTransition(effect, "dispatch");
 
             long now = NowMs;
             using var command = unit.Command($"""
-                UPDATE effects SET state = 'dispatched', dispatched_term = $term, attempts = attempts + 1,
+                UPDATE effects SET effect_state = 'dispatched', dispatched_term = $term, attempts = attempts + 1,
                     updated_at_ms = $now WHERE effect_id = $id RETURNING {EffectColumns}
                 """, ("$term", term.Value), ("$now", now), ("$id", id.Value));
             var dispatched = ReadOne(command);
-            AppendAttempt(unit, id, "dispatched", now, null);
+            StartAttempt(unit, dispatched, term, now);
             return dispatched;
         }, ct);
 
@@ -126,7 +130,7 @@ public sealed partial class SqliteExecutionLedger(
         ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.OutcomeUnknown, reason: reason), ct);
 
     private EffectRecord Transition(IWriteUnit unit, EffectRecord effect, EffectState target,
-        ExternalReceipt? receipt = null, EffectFailure? failure = null, string? reason = null, long? reconciliationStart = null)
+        ExternalReceipt? receipt = null, EffectFailure? failure = null, string? reason = null)
     {
         string state = target switch
         {
@@ -148,14 +152,11 @@ public sealed partial class SqliteExecutionLedger(
         }
 
         long now = NowMs;
-        if (effect.EffectState != EffectState.Planned)
-        {
-            long started = effect.EffectState == EffectState.Dispatched ? effect.UpdatedAt.ToUnixTimeMilliseconds() : reconciliationStart ?? now;
-            AppendAttempt(unit, effect.EffectId, state, started, now, reason,
-                receipt?.ResponseCode ?? failure?.ResponseCode, receipt?.ResponseDigest ?? failure?.ResponseDigest);
-        }
+        SettleAttempt(unit, effect, state, now, reason,
+            receipt?.ResponseCode ?? failure?.ResponseCode, receipt?.ResponseDigest ?? failure?.ResponseDigest);
         using var update = unit.Command($"""
-            UPDATE effects SET state = $state, receipt_json = $receipt, failure_reason = $reason,
+            UPDATE effects SET effect_state = $state, receipt_json = $receipt, failure_reason = $reason,
+                confirmed_at_ms = CASE WHEN $state = 'confirmed' THEN $now END,
                 updated_at_ms = $now WHERE effect_id = $id RETURNING {EffectColumns}
             """, ("$state", state), ("$receipt", receipt?.ReceiptJson), ("$reason", reason),
             ("$now", now), ("$id", effect.EffectId.Value));
@@ -191,5 +192,6 @@ public sealed partial class SqliteExecutionLedger(
         new AuthorityTerm(row.GetInt64(4)), row.IsDBNull(5) ? null : new AuthorityTerm(row.GetInt64(5)),
         row.GetInt32(6), row.IsDBNull(7) ? null : row.GetString(7), row.IsDBNull(8) ? null : row.GetString(8),
         DateTimeOffset.FromUnixTimeMilliseconds(row.GetInt64(9)), DateTimeOffset.FromUnixTimeMilliseconds(row.GetInt64(10)),
-        row.IsDBNull(11) ? default : new ProjectId(row.GetString(11)), row.GetString(12), row.IsDBNull(13) ? "" : row.GetString(13));
+        row.IsDBNull(11) || row.GetString(11).Length == 0 ? default : new ProjectId(row.GetString(11)),
+        row.GetString(12), row.IsDBNull(13) ? "" : row.GetString(13));
 }

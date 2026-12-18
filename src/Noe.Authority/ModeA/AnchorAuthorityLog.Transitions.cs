@@ -17,13 +17,14 @@ public sealed partial class AnchorAuthorityLog
             if (!CanWrite(state) || request.ExpectedTerm != state.Term || request.CurrentAnchor != Local)
                 return Deny(NoeErrorCode.StaleTerm, "The expected anchor no longer holds this term.");
 
-            long last = ModeAStore.LastIndex(unit);
+            long last = state.LastIndex;
             if (!targetReachable || targetAckedLogIndex != last)
                 return Deny(NoeErrorCode.AuthorityUnavailable, "The target must acknowledge the full log before transfer.");
 
             var entry = ControlEntry(Transfer, request, last, state.Term);
             ModeAStore.Append(unit, entry);
-            ModeAStore.StartTerm(unit, request.NextTerm, request.Target, Transfer, entry.CommittedAtMs);
+            ModeAStore.StartTerm(unit, request.NextTerm, request.Target, "transfer", entry.CommittedAtMs);
+            ModeAStore.SetAppliedIndex(unit, entry.Index);
             return ValueTask.FromResult(NoeResult<CommittedCommand>.Success(entry));
         }, ct);
 
@@ -41,12 +42,20 @@ public sealed partial class AnchorAuthorityLog
                 return NoeResult<CommittedCommand>.Failure(NoeErrorCode.StaleTerm,
                     "Recovery requires the latest observed epoch and previous anchor.");
 
-            var entry = ControlEntry(Recover, request, ModeAStore.LastIndex(unit), state.Highest.Next());
-            ModeAStore.StartTerm(unit, entry.Term, Local, Recover, entry.CommittedAtMs);
-            ModeAStore.Quarantine(unit, null);
+            bool hasEffects = ModeAStore.HasEffects(unit);
+            if (!state.ProjectionsReady || (hasEffects && options.OnForcedRecovery is null))
+                return NoeResult<CommittedCommand>.Failure(NoeErrorCode.AuthorityUnavailable,
+                    "Recovery requires current projections and a ledger recovery callback when effects exist.");
+
+            var entry = ControlEntry(Recover, request, state.LastIndex, state.Highest.Next());
             ModeAStore.Append(unit, entry);
+            ModeAStore.StartTerm(unit, entry.Term, Local, "recover", entry.CommittedAtMs);
             if (options.OnForcedRecovery is not null)
                 await options.OnForcedRecovery(unit, entry);
+            if (hasEffects)
+                ModeAStore.VerifyRecovery(unit);
+            ModeAStore.SetAppliedIndex(unit, entry.Index);
+            ModeAStore.Quarantine(unit, null);
             return NoeResult<CommittedCommand>.Success(entry);
         }, ct);
 
@@ -75,9 +84,9 @@ public sealed partial class AnchorAuthorityLog
         CancellationToken ct = default) =>
         ChangeAsync((unit, state) =>
         {
-            if (holder == Local || holder != state.Holder || !Eligible(holder) || term != state.Term ||
+            if (!state.ProjectionsReady || holder == Local || holder != state.Holder || !Eligible(holder) || term != state.Term ||
                 term != state.Highest || term.Value < Volatile.Read(ref _observed) ||
-                remoteLastIndex != ModeAStore.LastIndex(unit))
+                remoteLastIndex != state.LastIndex)
                 return ValueTask.FromResult(false);
             ModeAStore.Quarantine(unit, null);
             return ValueTask.FromResult(true);

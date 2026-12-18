@@ -15,7 +15,8 @@ internal sealed class NoeRaftAuditTrail : IAsyncDisposable
         => (_membership, State, Log) = (membership, state, log);
 
     internal static async Task<NoeRaftAuditTrail> OpenAsync(
-        QuorumAuthorityOptions options, ICommitNotifier? notifier, CancellationToken ct)
+        QuorumAuthorityOptions options, ICommitNotifier? notifier, ISqliteWriteExecutor? writer,
+        IAuthorityEntryProjectionHook? projection, CancellationToken ct)
     {
         var directory = Directory.CreateDirectory(options.WalDirectory);
         var membership = new FileStream(Path.Combine(directory.FullName, "membership.json"),
@@ -49,7 +50,8 @@ internal sealed class NoeRaftAuditTrail : IAsyncDisposable
                     throw new InvalidDataException("WAL voter configuration mismatch.");
             }
 
-            state = new NoeRaftStateMachine(directory.CreateSubdirectory("snapshots"), options.SnapshotInterval, notifier);
+            state = new NoeRaftStateMachine(directory.CreateSubdirectory("snapshots"), options.SnapshotInterval,
+                notifier, writer, projection);
             // DotNext computes the replay start index in the WAL constructor.
             await state.RestoreAsync(ct);
             var log = new WriteAheadLog(new() { Location = directory.FullName }, state);

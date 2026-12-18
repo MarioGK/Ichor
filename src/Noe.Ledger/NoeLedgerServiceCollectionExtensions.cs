@@ -8,7 +8,8 @@ namespace Noe.Ledger;
 
 public static class NoeLedgerServiceCollectionExtensions
 {
-    /// <summary>Register after the noe.db writer. The term provider must consult the current committed authority.</summary>
+    /// <summary>Register after the noe.db writer. The term provider stamps plans and fences standalone dispatch.
+    /// Authority registrations supply a dispatch guard that reads the current writer transaction.</summary>
     public static IServiceCollection AddNoeLedger(this IServiceCollection services, Func<AuthorityTerm>? currentTerm = null)
     {
         services.TryAddSingleton(TimeProvider.System);

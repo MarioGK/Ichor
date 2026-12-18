@@ -7,6 +7,8 @@ using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
+using Noe.Data;
+using Noe.Data.Writers;
 using Noe.Primitives;
 
 namespace Noe.Authority.ModeB;
@@ -26,12 +28,23 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
     private readonly CancellationTokenSource _shutdown = new();
     private readonly CancellationToken _stopping;
     private volatile Node? _node;
+    private readonly ISqliteWriteExecutor? _writer;
+    private readonly IAuthorityEntryProjectionHook? _projection;
+    private readonly string _dataDirectory;
     private volatile bool _quarantined;
+    private volatile bool _databaseQuarantined;
     private long _lastTerm;
 
-    public QuorumAuthorityLog(QuorumAuthorityOptions options, ICommitNotifier? notifier = null, TimeProvider? time = null)
+    public QuorumAuthorityLog(QuorumAuthorityOptions options, ICommitNotifier? notifier = null, TimeProvider? time = null,
+        ISqliteWriteExecutor? writer = null, NoeDataPaths? paths = null, IAuthorityEntryProjectionHook? projection = null)
     {
         _options = options.Freeze();
+        _writer = writer;
+        _projection = projection;
+        if (projection is not null && writer is null)
+            throw new ArgumentException("Authority projection requires a SQLite writer.", nameof(writer));
+        _dataDirectory = paths?.DataDirectory ?? (writer is MainSqliteWriterActor actor
+            ? Path.GetDirectoryName(actor.DatabasePath)! : _options.WalDirectory);
         _local = _options.Voters.Single(v => v.PeerId == _options.LocalPeerId);
         _peers = _options.Voters.ToDictionary(v => (EndPoint)v.EndPoint, v => v.PeerId);
         _notifier = notifier;
@@ -47,17 +60,46 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
     public PeerId? LeaderPeerId => _node?.Cluster.Leader is { } leader && _peers.TryGetValue(leader.EndPoint, out var id)
         ? id : null;
 
+    /// <summary>The manual switch cannot clear a restore quarantine. A voter started in
+    /// quarantine stays in Raft standby until restarted with all fences cleared.</summary>
     public bool IsQuarantined
     {
-        get => _quarantined;
-        set => _quarantined = value;
+        get => _databaseQuarantined || _quarantined;
+        set
+        {
+            string marker = Path.Combine(_dataDirectory, AuthorityQuarantine.ManualMarker);
+            if (value)
+            {
+                _quarantined = true;
+                Directory.CreateDirectory(_dataDirectory);
+                using var file = File.Open(marker, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+                file.Flush(flushToDisk: true);
+            }
+            else
+            {
+                File.Delete(marker);
+                _quarantined = AuthorityQuarantine.ReadMarker(_dataDirectory);
+            }
+        }
     }
+
+    public long AppliedProjectionIndex => _node?.Trail.State.AppliedProjectionIndex ?? 0;
+    public Exception? ProjectionFailure => _node?.Trail.State.ProjectionFailure;
+    public bool ProjectionsReady => _node?.Trail.State.ProjectionsReady == true;
+
+    public ValueTask CatchUpProjectionsAsync(CancellationToken ct = default) =>
+        (_node ?? throw new InvalidOperationException("Start the voter before projecting its log."))
+            .Trail.State.CatchUpProjectionsAsync(ct);
+
+    internal bool CanDispatch(IWriteUnit unit, AuthorityTerm term) =>
+        _node is { } node && Ticket(node)?.Term == term.Value && !AuthorityQuarantine.ReadDatabase(unit);
 
     public bool IsAuthority => _node is { } node && Ticket(node) is not null;
 
     private LeadershipTicket? Ticket(Node node)
     {
-        if (!_local.CoordinatorEligible || _local.Role == NodeRole.Sandbox || IsQuarantined || _stopping.IsCancellationRequested)
+        if (!_local.CoordinatorEligible || _local.Role == NodeRole.Sandbox || IsQuarantined ||
+            !node.Trail.State.ProjectionsReady || _stopping.IsCancellationRequested)
             return null;
 
         var members = node.Cluster.Members;
@@ -76,7 +118,12 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
             if (_node is not null)
                 return;
 
-            var trail = await NoeRaftAuditTrail.OpenAsync(_options, _notifier, cancellationToken);
+            _databaseQuarantined = _writer is null
+                ? AuthorityQuarantine.ReadDatabase(_dataDirectory)
+                : await _writer.ExecuteAsync((unit, _) =>
+                    ValueTask.FromResult(AuthorityQuarantine.ReadDatabase(unit)), cancellationToken);
+            _quarantined = AuthorityQuarantine.ReadMarker(_dataDirectory);
+            var trail = await NoeRaftAuditTrail.OpenAsync(_options, _notifier, _writer, _projection, cancellationToken);
             RaftCluster? cluster = null;
             try
             {
@@ -84,7 +131,7 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
                 {
                     AuditTrail = trail.Log,
                     ColdStart = false,
-                    Standby = !_local.CoordinatorEligible,
+                    Standby = !_local.CoordinatorEligible || IsQuarantined,
                     ElectionTimeoutBoundaries = new()
                     {
                         LowerValue = _options.LowerElectionTimeoutMs,
@@ -156,6 +203,10 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
         if (id == default || command.PayloadDigest == default || string.IsNullOrWhiteSpace(command.Kind)
             || command.Payload.ValueKind == JsonValueKind.Undefined)
             return new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.ValidationFailed, "Invalid command."));
+
+        if (command.Kind == "xfer.commit" && _projection is null)
+            return new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.AuthorityUnavailable,
+                "Ownership commit requires an authority projection hook."));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping);
         timeout.CancelAfter(_options.OperationTimeout);

@@ -5,45 +5,61 @@ public static class LedgerSchemaSql
     public const string Create = """
         CREATE TABLE IF NOT EXISTS effects (
             effect_id TEXT PRIMARY KEY,
-            intent_key TEXT NOT NULL UNIQUE,
+            intent_key TEXT NOT NULL,
             effect_kind TEXT NOT NULL,
-            project_id TEXT,
-            state TEXT NOT NULL CHECK (state IN ('planned','dispatched','confirmed','failed','outcome_unknown')),
+            project_id TEXT NOT NULL,
+            effect_state TEXT NOT NULL,
             planned_term INTEGER NOT NULL,
             dispatched_term INTEGER,
-            attempts INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL,
             payload_json TEXT NOT NULL,
-            payload_digest TEXT NOT NULL,
+            correlation_id TEXT NOT NULL,
             receipt_json TEXT,
             failure_reason TEXT,
-            correlation_id TEXT,
-            external_idempotency_key TEXT,
             created_at_ms INTEGER NOT NULL,
-            updated_at_ms INTEGER NOT NULL
+            updated_at_ms INTEGER NOT NULL,
+            confirmed_at_ms INTEGER,
+            payload_digest TEXT,
+            external_idempotency_key TEXT
         ) STRICT;
-        CREATE INDEX IF NOT EXISTS ix_effects_unsettled ON effects(state, updated_at_ms);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_effects_intent_key ON effects(intent_key);
+        CREATE INDEX IF NOT EXISTS ix_effects_project_kind ON effects(project_id, effect_kind);
+        CREATE INDEX IF NOT EXISTS ix_effects_state_updated ON effects(effect_state, updated_at_ms);
 
         CREATE TABLE IF NOT EXISTS effect_attempts (
-            attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            effect_id TEXT NOT NULL REFERENCES effects(effect_id),
-            attempt_no INTEGER NOT NULL,
-            term INTEGER NOT NULL,
-            started_at_ms INTEGER NOT NULL,
-            finished_at_ms INTEGER,
+            attempt_id TEXT PRIMARY KEY,
+            effect_id TEXT NOT NULL,
+            attempt_number INTEGER NOT NULL,
+            authority_term INTEGER NOT NULL,
+            request_digest TEXT NOT NULL,
+            response_code INTEGER,
+            response_digest TEXT,
             outcome TEXT NOT NULL,
-            detail TEXT
+            error_message TEXT,
+            started_at_ms INTEGER NOT NULL,
+            completed_at_ms INTEGER
         ) STRICT;
-        CREATE INDEX IF NOT EXISTS ix_effect_attempts_effect ON effect_attempts(effect_id, attempt_no);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_effect_attempts_effect_number ON effect_attempts(effect_id, attempt_number);
 
         CREATE TABLE IF NOT EXISTS inbox_receipts (
             source TEXT NOT NULL,
             delivery_id TEXT NOT NULL,
+            webhook_id TEXT NOT NULL DEFAULT '',
+            event_name TEXT NOT NULL DEFAULT '',
             payload_digest TEXT NOT NULL,
-            status TEXT NOT NULL,
+            payload_ref TEXT,
+            content_length INTEGER NOT NULL DEFAULT 0,
+            signature_verified INTEGER NOT NULL DEFAULT 0,
+            event_id TEXT,
+            origin_effect_id TEXT,
+            authority_term INTEGER NOT NULL DEFAULT 0,
             received_at_ms INTEGER NOT NULL,
-            expires_at_ms INTEGER NOT NULL,
+            status TEXT,
+            expires_at_ms INTEGER,
             PRIMARY KEY (source, delivery_id)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ix_inbox_receipts_received_at ON inbox_receipts(received_at_ms);
+        CREATE INDEX IF NOT EXISTS ix_inbox_receipts_webhook_id ON inbox_receipts(webhook_id);
 
         CREATE TABLE IF NOT EXISTS handler_calls (
             call_identity TEXT PRIMARY KEY,

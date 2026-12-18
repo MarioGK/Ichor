@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using System.Text.Json;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
@@ -7,7 +8,11 @@ using Noe.Primitives.Serialization;
 
 namespace Noe.Authority.ModeA;
 
-internal sealed record ModeAState(AuthorityTerm Term, PeerId Holder, AuthorityTerm Highest, string? QuarantineReason);
+internal sealed record ModeAState(AuthorityTerm Term, PeerId Holder, AuthorityTerm Highest, string? QuarantineReason,
+    long AppliedProjectionIndex, long LastIndex)
+{
+    internal bool ProjectionsReady => AppliedProjectionIndex == LastIndex;
+}
 
 internal static class ModeAStore
 {
@@ -41,12 +46,34 @@ internal static class ModeAStore
             ON CONFLICT(key) DO UPDATE SET value = excluded.value
             """, ("$key", key), ("$value", value));
 
+    // Installing an intermediate historical term must never lower the live fence.
     internal static void SetHighest(IWriteUnit unit, AuthorityTerm epoch) =>
-        Set(unit, "highest_observed_epoch", epoch.ToString());
+        Execute(unit, """
+            INSERT INTO authority_local_state(key, value) VALUES ('highest_observed_epoch', $epoch)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(value AS INTEGER) < $epoch
+            """, ("$epoch", epoch.Value));
+
+    internal static void SetAppliedIndex(IWriteUnit unit, long index) =>
+        Set(unit, "applied_projection_index", index.ToString(CultureInfo.InvariantCulture));
+
+    internal static bool HasEffects(IWriteUnit unit)
+    {
+        using var query = Command(unit.Connection, unit.Transaction,
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='effects'");
+        return query.ExecuteScalar() is 1L;
+    }
+
+    internal static void VerifyRecovery(IWriteUnit unit)
+    {
+        using var query = Command(unit.Connection, unit.Transaction,
+            "SELECT 1 FROM effects WHERE effect_state IN ('planned','dispatched') LIMIT 1");
+        if (query.ExecuteScalar() is 1L)
+            throw new InvalidOperationException("Ledger recovery left active effects.");
+    }
 
     internal static void Quarantine(IWriteUnit unit, string? reason)
     {
-        Set(unit, "quarantined", reason is null ? "0" : "1");
+        Set(unit, "quarantined", reason is null ? "false" : "true");
         Set(unit, "quarantine_reason", reason ?? "");
     }
 
@@ -60,7 +87,8 @@ internal static class ModeAStore
         {
             using var existing = Command(unit.Connection, unit.Transaction, """
                 SELECT EXISTS(SELECT 1 FROM authority_terms) OR EXISTS(SELECT 1 FROM authority_log)
-                    OR EXISTS(SELECT 1 FROM authority_local_state)
+                    OR EXISTS(SELECT 1 FROM authority_local_state
+                        WHERE key NOT IN ('quarantined','quarantine_reason','peer_incarnation'))
                 """);
             if (existing.ExecuteScalar() is 1L)
                 throw new InvalidDataException("Authority data has no local peer identity.");
@@ -70,7 +98,9 @@ internal static class ModeAStore
             if (options.InitialAnchor == default || options.RoleOf(options.InitialAnchor) != NodeRole.Anchor)
                 throw new InvalidOperationException("Mode A must bootstrap with a known anchor.");
             StartTerm(unit, AuthorityTerm.New(), options.InitialAnchor, "bootstrap", now);
-            Quarantine(unit, null);
+            SetAppliedIndex(unit, 0);
+            if (!AuthorityQuarantine.ReadDatabase(unit))
+                Quarantine(unit, null);
             Set(unit, "local_peer_id", local.Value);
         }
         else if (previous != local.Value)
@@ -78,17 +108,21 @@ internal static class ModeAStore
             Quarantine(unit, "Local peer identity changed after restore.");
             Set(unit, "local_peer_id", local.Value);
         }
+        if (AuthorityQuarantine.ReadMarker(Path.GetDirectoryName(unit.Connection.DataSource)))
+            Quarantine(unit, AuthorityQuarantine.RestoreReason);
         return ReadState(unit, local);
     }
 
     internal static ModeAState ReadState(IWriteUnit unit, PeerId local)
     {
         using var command = Command(unit.Connection, unit.Transaction, """
-            SELECT term_epoch, holder_peer_id,
+            SELECT term, authority_peer_id,
                 (SELECT value FROM authority_local_state WHERE key = 'highest_observed_epoch'),
                 (SELECT value FROM authority_local_state WHERE key = 'quarantined'),
-                (SELECT value FROM authority_local_state WHERE key = 'quarantine_reason')
-            FROM authority_terms WHERE ended_at_ms IS NULL AND mode = 'anchor'
+                (SELECT value FROM authority_local_state WHERE key = 'quarantine_reason'),
+                coalesce((SELECT value FROM authority_local_state WHERE key = 'applied_projection_index'), '0'),
+                (SELECT coalesce(max(log_index), 0) FROM authority_log)
+            FROM authority_terms WHERE ended_at_ms IS NULL AND mode = 'anchor_authoritative'
                 AND (SELECT value FROM authority_local_state WHERE key = 'local_peer_id') = $local
             """, ("$local", local.Value));
         using var row = command.ExecuteReader();
@@ -98,62 +132,81 @@ internal static class ModeAStore
         var highest = AuthorityTerm.Parse(row.GetString(2));
         if (highest < term)
             throw new InvalidDataException("Authority epoch regressed.");
-        return new(term, new(row.GetString(1)), highest, row.GetString(3) == "0" ? null : row.GetString(4));
+        string? reason = AuthorityQuarantine.IsClear(row.GetString(3)) ? null :
+            row.IsDBNull(4) || row.GetString(4).Length == 0 ? AuthorityQuarantine.RestoreReason : row.GetString(4);
+        long applied = long.Parse(row.GetString(5), CultureInfo.InvariantCulture);
+        long last = row.GetInt64(6);
+        var state = new ModeAState(term, new(row.GetString(1)), highest, reason, applied, last);
+        if (applied < 0 || applied > last || row.Read())
+            throw new InvalidDataException("Invalid projection cursor or multiple open authority terms.");
+        return state;
     }
 
     internal static void StartTerm(IWriteUnit unit, AuthorityTerm epoch, PeerId holder, string reason, long now)
     {
         Execute(unit, """
             UPDATE authority_terms SET ended_at_ms = $now WHERE ended_at_ms IS NULL;
-            INSERT INTO authority_terms(term_epoch, holder_peer_id, mode, reason, started_at_ms)
-            VALUES ($epoch, $holder, 'anchor', $reason, $now);
-            """, ("$now", now), ("$epoch", epoch.Value), ("$holder", holder.Value), ("$reason", reason));
+            INSERT INTO authority_terms(term, authority_peer_id, mode, start_log_index, reason, started_at_ms)
+            VALUES ($epoch, $holder, 'anchor_authoritative', $index, $reason, $now);
+            """, ("$now", now), ("$epoch", epoch.Value), ("$holder", holder.Value),
+            ("$index", LastIndex(unit)), ("$reason", reason));
         SetHighest(unit, epoch);
     }
 
-    internal static long LastIndex(IWriteUnit unit)
+    private static long LastIndex(IWriteUnit unit)
     {
         using var command = Command(unit.Connection, unit.Transaction,
             "SELECT coalesce(max(log_index), 0) FROM authority_log");
         return (long)command.ExecuteScalar()!;
     }
 
-    // The contract hashes Payload.GetRawText(). Keep those bytes intact alongside optional thread
-    // ownership, including whitespace and number formatting that a JSON round trip could change.
-    private static string Encode(AuthoritativeCommand command) =>
+    // Pending drafts have no ownership columns. Preserve the exact payload bytes in their envelope.
+    private static string EncodePending(AuthoritativeCommand command) =>
         $$"""{"payload":{{command.Payload.GetRawText()}},"ownership":{{JsonSerializer.Serialize(command.Ownership, NoeJsonConventions.Options)}}}""";
 
-    private static AuthoritativeCommand ReadCommand(DbDataReader row)
+    private static AuthoritativeCommand ReadPendingCommand(DbDataReader row)
     {
-        var body = JsonElement.Parse(row.GetString(3), new() { MaxDepth = 65 }); // payload plus envelope
-        var payload = body.GetProperty("payload");
+        var body = JsonElement.Parse(row.GetString(3), new() { MaxDepth = 65 });
+        return ReadCommand(row, body.GetProperty("payload"),
+            body.GetProperty("ownership").Deserialize<ThreadOwnership>(NoeJsonConventions.Options));
+    }
+
+    private static AuthoritativeCommand ReadCommand(DbDataReader row, JsonElement payload, ThreadOwnership? ownership)
+    {
         var digest = new Sha256Digest(row.GetString(2));
         if (digest != Sha256Digest.Compute(payload.GetRawText()))
             throw new InvalidDataException("Stored authority payload does not match its digest.");
-        return new(new(row.GetString(0)), row.GetString(1), digest, payload,
-            body.GetProperty("ownership").Deserialize<ThreadOwnership>(NoeJsonConventions.Options));
+        return new(new(row.GetString(0)), row.GetString(1), digest, payload, ownership);
     }
 
     internal static void Append(IWriteUnit unit, CommittedCommand entry)
     {
         var command = entry.Command;
         Execute(unit, """
-            INSERT INTO authority_log(log_index, term_epoch, holder_peer_id, command_id, kind,
-                payload_digest, payload_json, committed_at_ms)
-            VALUES ($index, $term, $holder, $id, $kind, $digest, $json, $time)
+            INSERT INTO authority_log(log_index, term, authority_peer_id, command_id, kind,
+                payload_digest, payload_json, owner_thread_id, owner_peer_id, owner_epoch, committed_at_ms)
+            VALUES ($index, $term, $holder, $id, $kind, $digest, $json, $thread, $peer, $epoch, $time)
             """, ("$index", entry.Index), ("$term", entry.Term.Value), ("$holder", entry.AuthorityPeerId.Value),
             ("$id", command.CommandId.Value), ("$kind", command.Kind), ("$digest", command.PayloadDigest.Value),
-            ("$json", Encode(command)), ("$time", entry.CommittedAtMs));
+            ("$json", command.Payload.GetRawText()), ("$thread", command.Ownership?.ThreadId.Value),
+            ("$peer", command.Ownership?.OwnerPeerId.Value), ("$epoch", command.Ownership?.OwnerEpoch.Value),
+            ("$time", entry.CommittedAtMs));
         unit.RegisterPostCommitTopic(LogTopic);
     }
 
     private const string SelectLog = """
-        SELECT command_id, kind, payload_digest, payload_json, log_index, term_epoch, holder_peer_id, committed_at_ms
+        SELECT command_id, kind, payload_digest, payload_json, log_index, term, authority_peer_id, committed_at_ms,
+            owner_thread_id, owner_peer_id, owner_epoch
         FROM authority_log
         """;
 
-    private static CommittedCommand ReadEntry(DbDataReader row) =>
-        new(row.GetInt64(4), new(row.GetInt64(5)), new(row.GetString(6)), ReadCommand(row), row.GetInt64(7));
+    private static CommittedCommand ReadEntry(DbDataReader row)
+    {
+        ThreadOwnership? owner = row.IsDBNull(8) && row.IsDBNull(9) && row.IsDBNull(10)
+            ? null : new(new(row.GetString(8)), new(row.GetString(9)), new(row.GetInt64(10)));
+        var command = ReadCommand(row, JsonElement.Parse(row.GetString(3)), owner);
+        return new(row.GetInt64(4), new(row.GetInt64(5)), new(row.GetString(6)), command, row.GetInt64(7));
+    }
 
     internal static CommittedCommand? Find(IWriteUnit unit, CommandId id)
     {
@@ -162,9 +215,9 @@ internal static class ModeAStore
         return row.Read() ? ReadEntry(row) : null;
     }
 
-    internal static List<CommittedCommand> Replay(DbConnection db, long after)
+    internal static List<CommittedCommand> Replay(DbConnection db, long after, DbTransaction? transaction = null)
     {
-        using var command = Command(db, null, SelectLog + " WHERE log_index > $after ORDER BY log_index LIMIT 128",
+        using var command = Command(db, transaction, SelectLog + " WHERE log_index > $after ORDER BY log_index LIMIT 128",
             ("$after", after));
         using var rows = command.ExecuteReader();
         List<CommittedCommand> entries = [];
@@ -186,7 +239,7 @@ internal static class ModeAStore
                 actor_user_id, state, created_at_ms)
             VALUES ($id, $kind, $digest, $json, $actor, 'pending_authority', $now)
             """, ("$id", command.CommandId.Value), ("$kind", command.Kind), ("$digest", command.PayloadDigest.Value),
-            ("$json", Encode(command)), ("$actor", actor?.Value), ("$now", now));
+            ("$json", EncodePending(command)), ("$actor", actor?.Value), ("$now", now));
 
     internal sealed record Pending(long RowId, AuthoritativeCommand Command, UserId? Actor);
 
@@ -200,7 +253,7 @@ internal static class ModeAStore
         using var rows = command.ExecuteReader();
         List<Pending> pending = [];
         while (rows.Read())
-            pending.Add(new(rows.GetInt64(4), ReadCommand(rows), rows.IsDBNull(5) ? null : new UserId(rows.GetString(5))));
+            pending.Add(new(rows.GetInt64(4), ReadPendingCommand(rows), rows.IsDBNull(5) ? null : new UserId(rows.GetString(5))));
         return pending;
     }
 

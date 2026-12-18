@@ -15,12 +15,37 @@ namespace Noe.Authority.ModeB;
 /// The WAL supplies the canonical index and term. A snapshot retains the ordered application
 /// history so compaction never invalidates a FollowAsync cursor or forgets a command ID.
 /// </summary>
-internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotInterval, ICommitNotifier? notifier)
+internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotInterval, ICommitNotifier? notifier,
+    ISqliteWriteExecutor? writer, IAuthorityEntryProjectionHook? projection)
     : SimpleStateMachine(snapshots)
 {
     private static readonly TopicKey Topic = new("authority:log");
     private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _projectionGate = new(1, 1);
     private List<CommittedCommand> _history = [];
+    private int _projectedCount;
+    private bool _installing;
+
+    internal long AppliedProjectionIndex
+    {
+        get
+        {
+            lock (_gate)
+                return _projectedCount == 0 ? 0 : _history[_projectedCount - 1].Index;
+        }
+    }
+
+    internal bool ProjectionsReady
+    {
+        get
+        {
+            lock (_gate)
+                return !_installing && _projectedCount == _history.Count;
+        }
+    }
+
+    internal Exception? ProjectionFailure { get; private set; }
+
     private Dictionary<CommandId, CommittedCommand> _byId = [];
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -63,19 +88,77 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
             ?? throw new InvalidDataException("Invalid Raft command.");
         var commit = new CommittedCommand(entry.Index, new AuthorityTerm(entry.Term),
             proposal.HolderPeerId, proposal.Command, proposal.CommittedAtMs);
+        return ApplyCommandAsync(commit, token);
+    }
+
+    private async ValueTask<bool> ApplyCommandAsync(CommittedCommand commit, CancellationToken token)
+    {
         bool snapshot;
         lock (_gate)
         {
             // A canceled write can still commit after its caller has retried on another leader.
             // The first committed entry wins, including when a retry has a conflicting digest.
             if (!_byId.TryAdd(commit.Command.CommandId, commit))
-                return ValueTask.FromResult(false);
+                return false;
             _history.Add(commit);
             snapshot = _history.Count % snapshotInterval == 0;
-            Signal();
         }
+        await ProjectCommittedAsync(token);
+        lock (_gate)
+            Signal();
         notifier?.Publish([Topic], commit.Index);
-        return ValueTask.FromResult(snapshot);
+        return snapshot;
+    }
+
+    private async ValueTask ProjectCommittedAsync(CancellationToken token)
+    {
+        try
+        {
+            await CatchUpProjectionsAsync(token);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            // A local projection fault cannot undo a quorum commit. Retain the log and
+            // withhold authority until a successful retry of the missing prefix.
+            ProjectionFailure = error;
+        }
+    }
+
+    internal async ValueTask CatchUpProjectionsAsync(CancellationToken ct)
+    {
+        await _projectionGate.WaitAsync(ct);
+        try
+        {
+            while (true)
+            {
+                CommittedCommand entry;
+                lock (_gate)
+                {
+                    if (_projectedCount == _history.Count)
+                        break;
+                    entry = _history[_projectedCount];
+                }
+                if (projection is not null)
+                {
+                    await writer!.ExecuteAsync(async (unit, token) =>
+                    {
+                        await projection.ApplyAsync(unit, entry, token);
+                        return true;
+                    }, ct);
+                }
+                else if (entry.Command.Kind == "xfer.commit")
+                {
+                    throw new InvalidOperationException("Ownership replay requires an authority projection hook.");
+                }
+                lock (_gate)
+                    _projectedCount++;
+            }
+            ProjectionFailure = null;
+        }
+        finally
+        {
+            _projectionGate.Release();
+        }
     }
 
     private void Signal()
@@ -91,7 +174,9 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
         // Stream the array in chunks instead of allocating a second copy of the entire log.
         var buffer = new ArrayBufferWriter<byte>();
         using var json = new Utf8JsonWriter(buffer);
-        json.WriteStartArray();
+        json.WriteStartObject();
+        json.WriteNumber("applied_projection_index", AppliedProjectionIndex);
+        json.WriteStartArray("history");
         foreach (var commit in _history)
         {
             JsonSerializer.Serialize(json, commit, StorageJson);
@@ -103,15 +188,28 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
             }
         }
         json.WriteEndArray();
+        json.WriteEndObject();
         json.Flush();
         await writer.WriteAsync(buffer.WrittenMemory, null, token);
     }
 
+    private sealed record Snapshot(
+        [property: JsonPropertyName("applied_projection_index")] long AppliedProjectionIndex,
+        List<CommittedCommand> History);
+
     protected override async ValueTask RestoreAsync(FileInfo snapshotFile, CancellationToken token)
     {
+        lock (_gate)
+            _installing = true;
         await using var stream = snapshotFile.OpenRead();
-        var history = await JsonSerializer.DeserializeAsync<List<CommittedCommand>>(
-            stream, StorageJson, token) ?? throw new InvalidDataException("Empty authority snapshot.");
+        // Earlier WALs persisted only the array of commands.
+        bool legacy = stream.ReadByte() == '[';
+        stream.Position = 0;
+        var snapshot = legacy
+            ? new Snapshot(0, await JsonSerializer.DeserializeAsync<List<CommittedCommand>>(stream, StorageJson, token)
+                ?? throw new InvalidDataException("Empty authority snapshot."))
+            : await JsonSerializer.DeserializeAsync<Snapshot>(stream, StorageJson, token);
+        var history = snapshot?.History ?? throw new InvalidDataException("Empty authority snapshot.");
         var byId = new Dictionary<CommandId, CommittedCommand>(history.Count);
         long latest = 0;
         foreach (var commit in history)
@@ -121,10 +219,29 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
             latest = commit.Index;
         }
 
+        if (snapshot.AppliedProjectionIndex != 0 && !history.Any(e => e.Index == snapshot.AppliedProjectionIndex))
+            throw new InvalidDataException("Projection index is not in the snapshot.");
+
+        await _projectionGate.WaitAsync(token);
+        try
+        {
+            lock (_gate)
+            {
+                _history = history;
+                _byId = byId;
+                // A remote snapshot's cursor never proves that this node's SQLite projections
+                // exist. Reapply by command ID, including after a cold local restore.
+                _projectedCount = 0;
+            }
+        }
+        finally
+        {
+            _projectionGate.Release();
+        }
+        await ProjectCommittedAsync(token);
         lock (_gate)
         {
-            _history = history;
-            _byId = byId;
+            _installing = false;
             Signal();
         }
         if (latest > 0)

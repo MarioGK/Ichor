@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Policy;
 using Noe.Ledger;
 using Noe.Primitives;
@@ -16,6 +17,8 @@ public static class NoeAuthorityModeBServiceCollectionExtensions
         services.AddSingleton(options.Freeze());
         services.AddSingleton<QuorumAuthorityLog>();
         services.AddSingleton<IAuthorityLog>(sp => sp.GetRequiredService<QuorumAuthorityLog>());
+        services.AddSingleton<Func<IWriteUnit, AuthorityTerm, bool>>(sp =>
+            (unit, term) => sp.GetRequiredService<QuorumAuthorityLog>().CanDispatch(unit, term));
         services.AddHostedService(sp => sp.GetRequiredService<QuorumAuthorityLog>());
 
         // AddNoeLedger uses TryAdd for the interface, so either registration order works.
