@@ -1,0 +1,140 @@
+@namespace Noe.Web.Layout
+@using System.Globalization
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components
+@using Noe.Web.Rendering
+@using Noe.Web.Sse
+@*
+    NoeShell: the static-SSR document shell (plan §18.4). No interactive render modes, no Blazor client script:
+    Datastar 1.0.5 + noe.js drive everything over one multiplexed /sse/app stream per tab.
+
+    #noe-sse uses ONE URL for data-init and data-on:noe-reconnect__window (F01: Datastar's
+    requestCancellation "auto" keys in-flight requests by exact URL string, so a watchdog reconnect then aborts the
+    stale stream client-side). The noe-nav sink sits on its own element so /frag/* fetches never look like the SSE
+    stream to the watchdog (which filters datastar-fetch events by detail.el.id === "noe-sse").
+*@
+<!DOCTYPE html>
+<html lang="@Lang" data-theme="@EffectiveTheme">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="@ThemeColor" />
+    <title>@Title</title>
+    <link rel="stylesheet" href="@Asset("css/tokens.css")" />
+    <link rel="stylesheet" href="@Asset("css/noe.css")" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="@Asset("icons/icon.svg")" />
+    <script type="module" src="@Asset("js/datastar-1.0.5.js")"></script>
+    <script type="module" src="@Asset("js/noe.js")"></script>
+    @HeadContent
+</head>
+<body data-signals="@EffectiveSignalsJson" data-workspace="@WorkspaceSlug">
+    <a class="noe-skip-link" href="#main">Skip to content</a>
+    <div class="noe-connection-bar" aria-hidden="true"></div>
+    <div class="noe-connection-bar__label" role="status" aria-live="polite"
+         data-on:noe-connection__window="$_conn = evt.detail"
+         data-text="$_conn === 'offline' ? 'Offline' : 'Reconnecting…'">Reconnecting…</div>
+    <div id="noe-sse" hidden
+         data-cid="@EffectiveCid"
+         data-rev="@RevText"
+         data-init="@SseAction"
+         data-on:noe-reconnect__window="@SseAction"></div>
+    <div id="noe-nav" hidden data-on:noe-nav__window="@@get(evt.detail.frag)"></div>
+    <span hidden data-effect="$_hb; window.noeBeat && window.noeBeat()"></span>
+    <span hidden data-effect="$_resync && !window.__noeResyncing && (window.__noeResyncing = true, location.reload())"></span>
+    @if (SidebarContent is not null)
+    {
+        <div class="noe-shell">
+            @SidebarContent
+            <main id="main" class="noe-main" tabindex="-1">@BodyContent</main>
+        </div>
+    }
+    else
+    {
+        <main id="main" class="noe-main" tabindex="-1">@BodyContent</main>
+    }
+    <aside id="pane" popover="manual" aria-label="Side pane">@PaneContent</aside>
+    @ComposerContent
+    @OverlayContent
+</body>
+</html>
+
+@code {
+    private string _cid = string.Empty;
+
+    /// <summary><c>oled</c> (default) or <c>light</c>; anything else falls back to <c>oled</c>.</summary>
+    [Parameter] public string Theme { get; set; } = "oled";
+
+    [Parameter] public string Title { get; set; } = "Noe";
+
+    [Parameter] public string Lang { get; set; } = "en";
+
+    /// <summary>The tab connection id. Invalid or missing ids are replaced with a fresh UUIDv7.</summary>
+    [Parameter] public string? Cid { get; set; }
+
+    /// <summary>The stream position this page was rendered at (used only when the server has no cursor for the tab).</summary>
+    [Parameter] public long Rev { get; set; }
+
+    /// <summary>Emitted as <c>data-workspace</c> on <c>&lt;body&gt;</c> (draft keys in noe-drafts.js).</summary>
+    [Parameter] public string? WorkspaceSlug { get; set; }
+
+    /// <summary>Initial Datastar signals. Defaults to the shell's local signals (<c>_hb</c>, <c>_theme</c>, <c>_conn</c>, <c>_resync</c>).</summary>
+    [Parameter] public string? SignalsJson { get; set; }
+
+    /// <summary>Maps a <c>wwwroot</c>-relative asset path to its URL. Defaults to the endpoint's static-asset
+    /// collection (fingerprinted under <c>MapStaticAssets</c>, identity in a standalone <c>HtmlRenderer</c>).</summary>
+    [Parameter] public Func<string, string>? AssetResolver { get; set; }
+
+    [Parameter] public RenderFragment? HeadContent { get; set; }
+    [Parameter] public RenderFragment? SidebarContent { get; set; }
+    [Parameter] public RenderFragment? BodyContent { get; set; }
+    [Parameter] public RenderFragment? PaneContent { get; set; }
+    [Parameter] public RenderFragment? ComposerContent { get; set; }
+    [Parameter] public RenderFragment? OverlayContent { get; set; }
+
+    /// <summary>The connection id actually rendered.</summary>
+    public string EffectiveCid => _cid;
+
+    private string EffectiveTheme => Theme is "light" ? "light" : "oled";
+
+    private string ThemeColor => EffectiveTheme == "light" ? "#ffffff" : "#000000";
+
+    private string RevText => Math.Max(0, Rev).ToString(CultureInfo.InvariantCulture);
+
+    private string SseAction => $"@get('{NoeConnectionIds.AppStreamUrl(_cid, Rev)}')";
+
+    private string EffectiveSignalsJson => SignalsJson ?? DefaultSignals(EffectiveTheme);
+
+    protected override void OnParametersSet()
+    {
+        if (NoeConnectionIds.IsValid(Cid))
+            _cid = Cid;
+        else if (!NoeConnectionIds.IsValid(_cid))
+            _cid = NoeConnectionIds.New();
+    }
+
+    private string Asset(string path)
+    {
+        if (AssetResolver is { } resolve)
+            return resolve(path);
+
+        string url = Assets[path];
+        return url.StartsWith('/') || url.Contains("://", StringComparison.Ordinal) ? url : "/" + url;
+    }
+
+    private static string DefaultSignals(string theme)
+    {
+        using var buffer = new PooledByteBufferWriter(128);
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteNumber("_hb", 0);
+            json.WriteString("_theme", theme);
+            json.WriteString("_conn", "live");
+            json.WriteBoolean("_resync", false);
+            json.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+}
