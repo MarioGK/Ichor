@@ -1,0 +1,1168 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Noe.Abstractions.Providers;
+using Noe.Abstractions.Queues;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Agents;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Queues;
+using Noe.Execution.Events;
+using Noe.Primitives;
+using NSubstitute;
+
+namespace Noe.UnitTests.Execution;
+
+public sealed class EventSinkTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+    private static readonly ProviderInstanceId Instance = new("claude-main");
+    private static readonly ProviderGeneration Generation = ProviderGeneration.ClaudeCode("2.1.0");
+
+    // -------------------------------------------------------------------------
+    // ExecutionEventSink: ownership fencing and sequence de-duplication
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task StaleOwnerEpoch_ProviderEventRejected_WithoutSideEffects()
+    {
+        var h = new SinkHarness();
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+        var session = h.Session(threadId, new OwnerEpoch(2));
+
+        // Event stamped with an older epoch than its session.
+        var mismatched = Text(session, runId, 0, "hello\n\n") with { OwnerEpoch = new OwnerEpoch(1) };
+        var rejected = await h.Sink.IngestAsync(session, mismatched, CancellationToken.None);
+        Assert.False(rejected.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, rejected.Error!.Code);
+
+        // Ownership moved to epoch 3: the epoch-2 session is fenced even for self-consistent events.
+        h.Epochs.Advance(threadId, new OwnerEpoch(3));
+        var fenced = await h.Sink.IngestAsync(session, Text(session, runId, 1, "late\n\n"), CancellationToken.None);
+        Assert.False(fenced.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, fenced.Error!.Code);
+
+        Assert.Equal(0, h.Journal.Writes);
+        Assert.Empty(h.Stream.Appends);
+        Assert.Equal(0, h.Attempts.Count);
+        Assert.Equal(2, h.Sink.Counters.StaleEpochRejected);
+
+        // The current owner's session is accepted.
+        var current = h.Session(threadId, new OwnerEpoch(3));
+        var accepted = await h.Sink.IngestAsync(current, Text(current, runId, 0, "fresh\n\n"), CancellationToken.None);
+        Assert.True(accepted.IsSuccess);
+        Assert.Equal(1, h.Journal.Writes);
+    }
+
+    [Fact]
+    public async Task NonMonotonicOrDuplicateSequence_IsRejectedCleanly_AndNewAttemptOpensFreshWindow()
+    {
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        h.Focus.Focused.Add(session.ThreadId);
+        var runId = RunId.New();
+
+        var first = await h.Sink.IngestAsync(session, Text(session, runId, 1, "a"), CancellationToken.None);
+        var duplicate = await h.Sink.IngestAsync(session, Text(session, runId, 1, "a"), CancellationToken.None);
+        var older = await h.Sink.IngestAsync(session, Text(session, runId, 0, "z"), CancellationToken.None);
+        var gap = await h.Sink.IngestAsync(session, Text(session, runId, 5, "b"), CancellationToken.None);
+
+        Assert.True(first.IsSuccess);
+        Assert.True(gap.IsSuccess);
+        Assert.True(gap.Value > first.Value);
+        Assert.Equal(NoeErrorCode.Conflict, duplicate.Error!.Code);
+        Assert.Equal(NoeErrorCode.Conflict, older.Error!.Code);
+        Assert.Equal(2, h.Sink.Counters.DuplicatesRejected);
+        Assert.Equal(2, h.Sink.Counters.Ingested);
+        // Only the two accepted deltas reached the stream; the rejected ones had no side effects.
+        Assert.Equal(["a", "b"], h.Stream.Payloads(ExecutionStreamKinds.TokenDelta).Select(p => p.GetProperty("text").GetString()));
+
+        // A retry is recorded as a new attempt: adapters restart sequences, so the window resets.
+        var latest = await h.Attempts.GetLatestAsync(runId, CancellationToken.None);
+        Assert.NotNull(latest);
+        await h.Sink.RecordAttemptAsync(latest.Attempt with { Status = RunStatus.Failed, EndedAt = T0, EndReason = RunAttemptEndReason.Failed }, CancellationToken.None);
+        var retry = NewAttempt(runId, session, attemptNumber: 2, RunStatus.Queued);
+        await h.Sink.RecordAttemptAsync(retry, CancellationToken.None);
+
+        var restarted = await h.Sink.IngestAsync(session, Text(session, runId, 0, "c"), CancellationToken.None);
+        Assert.True(restarted.IsSuccess);
+        var running = await h.Attempts.GetAsync(retry.AttemptId, CancellationToken.None);
+        Assert.Equal(RunStatus.Running, running!.Attempt.Status);
+    }
+
+    // -------------------------------------------------------------------------
+    // ExecutionEventSink: block-boundary journaling (§5.9)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task HundredTinyTextDeltas_ProduceNoJournalWrites_UntilBlankLineBoundary()
+    {
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+
+        for (int i = 0; i < 100; i++)
+            Assert.True((await h.Sink.IngestAsync(session, Text(session, runId, i, "x"), CancellationToken.None)).IsSuccess);
+        Assert.Equal(0, h.Journal.Writes);
+
+        await h.Sink.IngestAsync(session, Text(session, runId, 100, "\n\nnext"), CancellationToken.None);
+
+        Assert.Equal(1, h.Journal.Writes);
+        var frame = Assert.Single(h.Journal.Frames);
+        Assert.Equal(JournalFrameKind.TextBlock, frame.Kind);
+        using var body = JsonDocument.Parse(frame.BodyJson);
+        Assert.Equal(new string('x', 100) + "\n\n", body.RootElement.GetProperty("text").GetString());
+        Assert.True(body.RootElement.GetProperty("final").GetBoolean());
+
+        var final = Assert.Single(h.Stream.Payloads(ExecutionStreamKinds.BlockFinal));
+        Assert.Equal(new string('x', 100) + "\n\n", final.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task LongBlock_IsJournaledAtMostEveryFiveSeconds_AndJournalIsLossless()
+    {
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+        var sent = new StringBuilder();
+        long seq = 0;
+
+        async Task Send(string text)
+        {
+            sent.Append(text);
+            Assert.True((await h.Sink.IngestAsync(session, Text(session, runId, seq++, text), CancellationToken.None)).IsSuccess);
+        }
+
+        for (int i = 0; i < 100; i++)
+            await Send("tok ");
+        h.Time.Advance(TimeSpan.FromSeconds(4.9));
+        await Send("more ");
+        Assert.Equal(0, h.Journal.Writes);
+        Assert.Equal(0, await h.Sink.FlushDueAsync());
+
+        // 5 s after the first un-journaled delta: the background flush writes one partial frame with no new event.
+        h.Time.Advance(TimeSpan.FromMilliseconds(100));
+        Assert.Equal(1, await h.Sink.FlushDueAsync());
+        Assert.Equal(1, h.Journal.Writes);
+        Assert.False(BodyOf(h.Journal.Frames[0]).GetProperty("final").GetBoolean());
+
+        // The next 5 s window is flushed on ingest when the aged block receives another delta.
+        await Send("again ");
+        h.Time.Advance(TimeSpan.FromSeconds(5));
+        await Send("tail");
+        Assert.Equal(2, h.Journal.Writes);
+
+        // Turn end closes the block (continuation frame) and journals the turn frame in the same grouped write.
+        await h.Sink.IngestAsync(session, Completed(session, runId, seq++), CancellationToken.None);
+        Assert.Equal(3, h.Journal.Writes);
+        Assert.Equal([JournalFrameKind.TextBlock, JournalFrameKind.TurnCompleted], h.Journal.Batches[^1].Select(f => f.Kind));
+
+        string journaled = string.Concat(h.Journal.Frames
+            .Where(f => f.Kind == JournalFrameKind.TextBlock)
+            .Select(f => BodyOf(f).GetProperty("text").GetString()));
+        Assert.Equal(sent.ToString(), journaled);
+        // block.final carries the whole block even though parts were journaled early.
+        Assert.Equal(sent.ToString(), Assert.Single(h.Stream.Payloads(ExecutionStreamKinds.BlockFinal)).GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task TurnCompleted_FlushesTinyDeltas_InOneGroupedWrite()
+    {
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+
+        for (int i = 0; i < 100; i++)
+            await h.Sink.IngestAsync(session, Text(session, runId, i, "y"), CancellationToken.None);
+        Assert.Equal(0, h.Journal.Writes);
+
+        await h.Sink.IngestAsync(session, Completed(session, runId, 100), CancellationToken.None);
+
+        Assert.Equal(1, h.Journal.Writes);
+        Assert.Equal([JournalFrameKind.TextBlock, JournalFrameKind.TurnCompleted], h.Journal.Frames.Select(f => f.Kind));
+        Assert.Equal(new string('y', 100), BodyOf(h.Journal.Frames[0]).GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task FencedCodeBlocks_Headings_AndToolCalls_AreBlockBoundaries()
+    {
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+        long seq = 0;
+
+        // A blank line inside an open fence is not a boundary.
+        await h.Sink.IngestAsync(session, Text(session, runId, seq++, "```cs\nvar a = 1;\n\nvar b = 2;\n"), CancellationToken.None);
+        Assert.Equal(0, h.Journal.Writes);
+        await h.Sink.IngestAsync(session, Text(session, runId, seq++, "```\n"), CancellationToken.None);
+        Assert.Equal(1, h.Journal.Writes);
+        Assert.Equal("```cs\nvar a = 1;\n\nvar b = 2;\n```\n", BodyOf(h.Journal.Frames[^1]).GetProperty("text").GetString());
+
+        // A heading line closes the paragraph before it and is a block of its own.
+        await h.Sink.IngestAsync(session, Text(session, runId, seq++, "intro line\n## Plan\n"), CancellationToken.None);
+        Assert.Equal(2, h.Journal.Writes);
+        Assert.Equal(["intro line\n", "## Plan\n"], h.Journal.Batches[^1].Select(f => BodyOf(f).GetProperty("text").GetString()));
+
+        // A tool call closes the open paragraph, then journals the tool frame.
+        await h.Sink.IngestAsync(session, Text(session, runId, seq++, "running tests"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, ToolStarted(session, runId, seq++, "call-1"), CancellationToken.None);
+        Assert.Equal(3, h.Journal.Writes);
+        Assert.Equal([JournalFrameKind.TextBlock, JournalFrameKind.ToolCallStarted], h.Journal.Batches[^1].Select(f => f.Kind));
+        Assert.Equal(4, h.Stream.Payloads(ExecutionStreamKinds.BlockFinal).Count);
+    }
+
+    // -------------------------------------------------------------------------
+    // ExecutionEventSink: demand-driven stream publishing (§5.8, §18.6)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task UnfocusedThread_EmitsZeroTokenDeltas_OnlyThrottledStatus_AndAlwaysStructuralEvents()
+    {
+        var h = new SinkHarness();
+        var threadId = ThreadId.New();
+        var session = h.Session(threadId, new OwnerEpoch(1));
+        var runId = RunId.New();
+        long seq = 0;
+
+        for (int i = 0; i < 100; i++)
+        {
+            await h.Sink.IngestAsync(session, Text(session, runId, seq++, "w"), CancellationToken.None);
+            h.Time.Advance(TimeSpan.FromMilliseconds(10));
+        }
+
+        Assert.Empty(h.Stream.Payloads(ExecutionStreamKinds.TokenDelta));
+        // 100 deltas over 1 s at the default 500 ms cadence: status at t=0 ms and t=500 ms only.
+        Assert.Equal(2, h.Stream.Payloads(ExecutionStreamKinds.Status).Count);
+        Assert.Equal(100, h.Sink.Counters.TokenDeltasSuppressed);
+
+        await h.Sink.IngestAsync(session, ToolStarted(session, runId, seq++, "call-1"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, ToolCompleted(session, runId, seq++, "call-1"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, Compaction(session, runId, seq++), CancellationToken.None);
+        await h.Sink.IngestAsync(session, Subagent(session, runId, seq++, "qa"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, Completed(session, runId, seq++), CancellationToken.None);
+
+        var kinds = h.Stream.Appends.Select(a => a.Kind).ToHashSet();
+        Assert.Contains(ExecutionStreamKinds.BlockFinal, kinds);
+        Assert.Contains(ExecutionStreamKinds.ToolStarted, kinds);
+        Assert.Contains(ExecutionStreamKinds.ToolCompleted, kinds);
+        Assert.Contains(ExecutionStreamKinds.CompactionTriggered, kinds);
+        Assert.Contains(ExecutionStreamKinds.SubagentSpawned, kinds);
+        Assert.Contains(ExecutionStreamKinds.TurnCompleted, kinds);
+        Assert.All(h.Stream.Appends, a => Assert.Equal($"thread:{threadId.Value}", a.Topic.Value));
+        Assert.All(h.Stream.Appends, a => Assert.Equal(threadId, a.ThreadId));
+    }
+
+    [Fact]
+    public async Task FocusedThread_EmitsTokenDeltas_AndFailuresAlwaysPublished()
+    {
+        var h = new SinkHarness();
+        var threadId = ThreadId.New();
+        h.Focus.Focused.Add(threadId);
+        var workspace = new WorkspaceId("ws-1");
+        var project = new ProjectId("proj-1");
+        h.Scopes.Register(threadId, new ThreadStreamScope(workspace, project));
+        var session = h.Session(threadId, new OwnerEpoch(1));
+        var runId = RunId.New();
+
+        for (int i = 0; i < 10; i++)
+            await h.Sink.IngestAsync(session, Reasoning(session, runId, i, $"r{i}"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, Failed(session, runId, 10, ProviderFailureKind.RateLimited, "429 from upstream", retryable: true), CancellationToken.None);
+
+        var deltas = h.Stream.Payloads(ExecutionStreamKinds.TokenDelta);
+        Assert.Equal(10, deltas.Count);
+        Assert.All(deltas, d => Assert.Equal("reasoning", d.GetProperty("channel").GetString()));
+        Assert.Empty(h.Stream.Payloads(ExecutionStreamKinds.Status));
+        Assert.Single(h.Stream.Payloads(ExecutionStreamKinds.TurnFailed));
+        Assert.All(h.Stream.Appends, a => Assert.Equal(workspace, a.WorkspaceId));
+        Assert.All(h.Stream.Appends, a => Assert.Equal(project, a.ProjectId));
+    }
+
+    [Fact]
+    public async Task RunAttemptLifecycle_QueuedRunningCompleted_AndFailedWithFaultKind()
+    {
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+        var queued = NewAttempt(runId, session, attemptNumber: 1, RunStatus.Queued);
+        await h.Sink.RecordAttemptAsync(queued, CancellationToken.None);
+
+        h.Time.Advance(TimeSpan.FromSeconds(1));
+        await h.Sink.IngestAsync(session, Text(session, runId, 0, "hi"), CancellationToken.None);
+        Assert.Equal(RunStatus.Running, (await h.Attempts.GetAsync(queued.AttemptId, CancellationToken.None))!.Attempt.Status);
+
+        var usage = new TokenUsage(Input: 100, Output: 40, CacheRead: 300, CacheWrite: 0, Reasoning: 5, CostUsd: 0.012m);
+        await h.Sink.IngestAsync(session, Usage(session, runId, 1, usage with { Output = 10 }), CancellationToken.None);
+        await h.Sink.IngestAsync(session, ToolStarted(session, runId, 2, "c1"), CancellationToken.None);
+        h.Time.Advance(TimeSpan.FromSeconds(2));
+        await h.Sink.IngestAsync(session, Completed(session, runId, 3, usage), CancellationToken.None);
+
+        var done = (await h.Attempts.GetAsync(queued.AttemptId, CancellationToken.None))!;
+        Assert.Equal(RunStatus.Completed, done.Attempt.Status);
+        Assert.Equal(RunAttemptEndReason.Completed, done.Attempt.EndReason);
+        Assert.Equal(T0 + TimeSpan.FromSeconds(3), done.Attempt.EndedAt);
+        Assert.Equal(usage, done.Attempt.Usage);
+        Assert.Equal(1, done.ToolCallCount);
+
+        var fact = Assert.Single(await h.Facts.QueryAsync(RunFactQuery.All, CancellationToken.None));
+        Assert.Equal(2000, fact.Fact.DurationMs);
+        Assert.Equal(RunStatus.Completed, fact.Fact.Status);
+        Assert.Equal(HarnessParity.ClaudeCode, fact.Fact.Parity);
+
+        // A failed run without a prior Queued record gets attempt #1 and an environment fault.
+        var failedRun = RunId.New();
+        await h.Sink.IngestAsync(session, Failed(session, failedRun, 0, ProviderFailureKind.Transport, "socket reset", retryable: true), CancellationToken.None);
+        var failed = (await h.Attempts.GetLatestAsync(failedRun, CancellationToken.None))!;
+        Assert.Equal(1, failed.Attempt.AttemptNumber);
+        Assert.Equal(RunStatus.Failed, failed.Attempt.Status);
+        Assert.Equal(FaultKind.Environment, failed.Fault);
+        Assert.Equal(ProviderFailureKind.Transport, failed.FailureKind);
+    }
+
+    // -------------------------------------------------------------------------
+    // FourLaneOutbox
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task FourLaneOutbox_RoutesToFourLanes_WithPerThreadOrderingKeys_AndProcessStamp()
+    {
+        var o = new OutboxHarness();
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+
+        Assert.Equal(64, o.Outbox.Options.Turns.HardCap);
+        Assert.Equal(1, o.Outbox.Options.Turns.ReservedForeground);
+
+        foreach (var lane in FourLaneOutbox.Lanes)
+        {
+            var receipt = await o.Outbox.EnqueueAsync(o.Request(lane, threadId, new OwnerEpoch(4), runId, foreground: lane == QueueLane.Turns), CancellationToken.None);
+            Assert.True(receipt.IsSuccess);
+            Assert.Equal($"thread:{threadId.Value}:{OutboxEnvelope.LaneName(lane)}", receipt.Value.OrderingKey);
+            Assert.Equal(FourLaneOutbox.DefaultIdempotencyKey(receipt.Value.EffectId), receipt.Value.IdempotencyKey);
+        }
+
+        var items = o.Queue.Snapshot();
+        Assert.Equal(4, items.Count);
+        Assert.All(items, i => Assert.Equal(FourLaneOutbox.QueueName, i.Queue));
+        Assert.Equal(FourLaneOutbox.Lanes, items.Select(i => i.Lane));
+        Assert.All(items, i => Assert.StartsWith($"thread:{threadId.Value}:", i.Request.OrderingKey, StringComparison.Ordinal));
+        foreach (var item in items)
+        {
+            Assert.True(OutboxEnvelope.TryParse(item.Request.PayloadJson, out var envelope));
+            Assert.Equal(o.Incarnation.Id, envelope.ProcessIncarnation);
+            Assert.Equal(threadId, envelope.ThreadId);
+            Assert.Equal(new OwnerEpoch(4), envelope.OwnerEpoch);
+            Assert.Equal(runId, envelope.RunId);
+            Assert.Equal(item.Lane, envelope.Lane);
+        }
+        Assert.Equal(10, items.Single(i => i.Lane == QueueLane.Turns).Request.Priority);
+
+        // Not a lane of the effects outbox, unknown effect type, stale epoch: all refused at enqueue.
+        Assert.Equal(NoeErrorCode.ValidationFailed, (await o.Outbox.EnqueueAsync(o.Request(QueueLane.Default, threadId, new OwnerEpoch(4)), CancellationToken.None)).Error!.Code);
+        Assert.Equal(NoeErrorCode.ValidationFailed, (await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, threadId, new OwnerEpoch(4)) with { EffectType = "nope" }, CancellationToken.None)).Error!.Code);
+        Assert.Equal(NoeErrorCode.StaleEpoch, (await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, threadId, new OwnerEpoch(3)), CancellationToken.None)).Error!.Code);
+    }
+
+    [Fact]
+    public async Task ControlLane_IsIndependentOf_SaturatedHousekeeping_ForTheSameThread()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var housekeepingActive = 0;
+        var o = new OutboxHarness(housekeeping: async (_, ct) =>
+        {
+            Interlocked.Increment(ref housekeepingActive);
+            try
+            {
+                await release.Task.WaitAsync(ct);
+                return OutboxEffectResult.Success;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref housekeepingActive);
+            }
+        });
+
+        using var stop = new CancellationTokenSource();
+        var workers = new[] { QueueLane.Control, QueueLane.Housekeeping }.Select(lane => o.Outbox.CreateWorker(lane).RunAsync(stop.Token)).ToArray();
+        try
+        {
+            var busyThread = ThreadId.New();
+            for (int i = 0; i < 6; i++)
+                await o.Outbox.EnqueueAsync(o.Request(QueueLane.Housekeeping, busyThread, OwnerEpoch.New()), CancellationToken.None);
+            for (int i = 0; i < 12; i++)
+                await o.Outbox.EnqueueAsync(o.Request(QueueLane.Housekeeping, ThreadId.New(), OwnerEpoch.New()), CancellationToken.None);
+
+            // Housekeeping saturates at its hard cap of 8.
+            await WaitUntilAsync(() => Volatile.Read(ref housekeepingActive) == 8, "housekeeping saturated");
+            Assert.Equal(8, o.Outbox.GetLaneSnapshot(QueueLane.Housekeeping).ActiveBackground);
+
+            // A control effect for the very thread whose housekeeping backlog is stuck still dispatches immediately.
+            await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, busyThread, OwnerEpoch.New()), CancellationToken.None);
+            await WaitUntilAsync(() => o.Outbox.GetLaneSnapshot(QueueLane.Control).Acked == 1, "control acked while housekeeping saturated");
+            Assert.Equal(8, Volatile.Read(ref housekeepingActive));
+
+            release.SetResult();
+            await WaitUntilAsync(() => o.Outbox.GetLaneSnapshot(QueueLane.Housekeeping).Acked == 18, "housekeeping drained");
+            Assert.Single(o.Handler(QueueLane.Control).Dispatched);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [Fact]
+    public async Task TurnsLane_ReservesLastPermitForForegroundTurns()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = new FourLaneOutboxOptions { Turns = new OutboxLaneLimits(1, 2, TimeSpan.FromSeconds(10), ReservedForeground: 1) };
+        var o = new OutboxHarness(options, turns: async (ctx, ct) =>
+        {
+            if (!ctx.Foreground)
+                await release.Task.WaitAsync(ct);
+            return OutboxEffectResult.Success;
+        });
+
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Turns, ThreadId.New(), OwnerEpoch.New()), CancellationToken.None);
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Turns, ThreadId.New(), OwnerEpoch.New()), CancellationToken.None);
+        var background = await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Turns, 2, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var bg1 = o.Outbox.ProcessLeaseAsync(background[0], CancellationToken.None).AsTask();
+        var bg2 = o.Outbox.ProcessLeaseAsync(background[1], CancellationToken.None).AsTask();
+        await WaitUntilAsync(() => o.Outbox.GetLaneSnapshot(QueueLane.Turns) is { ActiveBackground: 1, WaitingForPermit: 1 }, "one background turn running, one waiting");
+
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Turns, ThreadId.New(), OwnerEpoch.New(), foreground: true), CancellationToken.None);
+        var foreground = Assert.Single(await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(OutboxDispatchOutcome.Acked, await o.Outbox.ProcessLeaseAsync(foreground, CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+
+        release.SetResult();
+        Assert.Equal([OutboxDispatchOutcome.Acked, OutboxDispatchOutcome.Acked], await Task.WhenAll(bg1, bg2).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task RetireStaleIncarnationsAsync_RetiresPreviousProcessItems_WithoutDispatching()
+    {
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var attempts = new InMemoryRunAttemptStore();
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+        var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("native"), null, T0);
+        await attempts.UpsertAsync(new RunAttemptRecord(NewAttempt(runId, session, 1, RunStatus.Running)), CancellationToken.None);
+
+        // The crashed process enqueued effects in three lanes.
+        var crashed = new OutboxHarness(queue: queue, time: time);
+        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Control, threadId, new OwnerEpoch(1)), CancellationToken.None);
+        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId), CancellationToken.None);
+        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Housekeeping, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+
+        // The restarted process (new incarnation) enqueues one fresh effect before its sweep.
+        var restarted = new OutboxHarness(queue: queue, time: time, attempts: attempts);
+        Assert.NotEqual(crashed.Incarnation.Id, restarted.Incarnation.Id);
+        await restarted.Outbox.EnqueueAsync(restarted.Request(QueueLane.Titles, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+
+        var report = await restarted.Outbox.RetireStaleIncarnationsAsync(CancellationToken.None);
+
+        Assert.Equal(3, report.Retired);
+        Assert.Equal(1, report.Released);
+        Assert.Equal(0, restarted.TotalDispatched);
+        var items = queue.Snapshot();
+        Assert.Equal(3, items.Count(i => i.Status == QueueStatus.Dead && i.LastFailure?.Code == FourLaneOutbox.RetiredStaleIncarnationCode));
+        Assert.Equal(QueueStatus.Ready, items.Single(i => i.Lane == QueueLane.Titles).Status);
+
+        var retirements = restarted.Outbox.Retirements.Snapshot();
+        Assert.Equal(3, retirements.Count);
+        Assert.All(retirements, r => Assert.Equal(OutboxRetirementReason.StaleIncarnation, r.Reason));
+        Assert.All(retirements, r => Assert.Equal(crashed.Incarnation.Id, r.ProcessIncarnation));
+
+        // The interrupted turn is recorded as retired on restart (eligible for one gated continue), never replayed.
+        var attempt = (await attempts.GetLatestAsync(runId, CancellationToken.None))!;
+        Assert.Equal(RunStatus.Interrupted, attempt.Attempt.Status);
+        Assert.Equal(RunAttemptEndReason.RetiredOnRestart, attempt.Attempt.EndReason);
+
+        // The lane workers fence the same way: a stale-incarnation lease reaching ProcessLeaseAsync is retired too.
+        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Control, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+        var stale = Assert.Single(await queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Control, 8, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(OutboxDispatchOutcome.Retired, await restarted.Outbox.ProcessLeaseAsync(stale, CancellationToken.None));
+        Assert.Equal(0, restarted.TotalDispatched);
+    }
+
+    [Fact]
+    public async Task RetireStaleEpochAsync_RetiresOlderEpochItems_AndCancelsInFlight_WithoutDispatching()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var o = new OutboxHarness(turns: async (_, ct) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return OutboxEffectResult.Success;
+        });
+        var moved = ThreadId.New();
+        var kept = ThreadId.New();
+
+        // One turn of the moving thread is already in flight.
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Turns, moved, new OwnerEpoch(1)), CancellationToken.None);
+        var inFlightLease = Assert.Single(await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        var inFlight = o.Outbox.ProcessLeaseAsync(inFlightLease, CancellationToken.None).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, moved, new OwnerEpoch(1)), CancellationToken.None);
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Titles, moved, new OwnerEpoch(1)), CancellationToken.None);
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, kept, new OwnerEpoch(1)), CancellationToken.None);
+
+        var report = await o.Outbox.RetireStaleEpochAsync(moved, new OwnerEpoch(2), CancellationToken.None);
+
+        Assert.Equal(2, report.Retired);
+        Assert.Equal(1, report.InFlightCancelled);
+        Assert.Equal(OutboxDispatchOutcome.Retired, await inFlight.WaitAsync(TimeSpan.FromSeconds(5)));
+        var retirements = o.Outbox.Retirements.Snapshot();
+        Assert.Equal(3, retirements.Count);
+        Assert.All(retirements, r => Assert.Equal(OutboxRetirementReason.StaleEpoch, r.Reason));
+        Assert.Single(retirements, r => r.WasInFlight);
+
+        // Only the other thread's effect is still dispatchable; the retired ones are never handed to a handler.
+        foreach (var lane in FourLaneOutbox.Lanes)
+        {
+            foreach (var lease in await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, lane, 8, TimeSpan.FromSeconds(30), CancellationToken.None))
+                Assert.Equal(OutboxDispatchOutcome.Acked, await o.Outbox.ProcessLeaseAsync(lease, CancellationToken.None));
+        }
+        var dispatchedControl = Assert.Single(o.Handler(QueueLane.Control).Dispatched);
+        Assert.Equal(kept, dispatchedControl.ThreadId);
+        Assert.Empty(o.Handler(QueueLane.Titles).Dispatched);
+
+        // The old owner can no longer enqueue for the moved thread.
+        var late = await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, moved, new OwnerEpoch(1)), CancellationToken.None);
+        Assert.Equal(NoeErrorCode.StaleEpoch, late.Error!.Code);
+    }
+
+    [Fact]
+    public async Task HandlerFailures_NackRetryable_DeadLetterNonRetryable_AndUnknownEffectTypes()
+    {
+        int calls = 0;
+        var o = new OutboxHarness(control: (_, _) => Interlocked.Increment(ref calls) switch
+        {
+            1 => throw new TimeoutException("provider slow"),
+            2 => ValueTask.FromResult(OutboxEffectResult.Fail(OutboxFailureClass.InvalidPayload, "bad args")),
+            _ => ValueTask.FromResult(OutboxEffectResult.Success),
+        });
+
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Control, ThreadId.New(), OwnerEpoch.New()), CancellationToken.None);
+        var lease = Assert.Single(await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Control, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(OutboxDispatchOutcome.Requeued, await o.Outbox.ProcessLeaseAsync(lease, CancellationToken.None));
+        var requeued = o.Queue.Snapshot().Single();
+        Assert.Equal(QueueStatus.Ready, requeued.Status);
+        Assert.Equal("timeout", requeued.LastFailure!.Code);
+        Assert.False(requeued.LastFailure.Permanent);
+        Assert.DoesNotContain("provider slow", requeued.LastFailure.Reason, StringComparison.Ordinal);
+
+        lease = Assert.Single(await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Control, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(OutboxDispatchOutcome.DeadLettered, await o.Outbox.ProcessLeaseAsync(lease, CancellationToken.None));
+        Assert.Equal(QueueStatus.Dead, o.Queue.Snapshot().Single().Status);
+        Assert.Equal("invalid_payload", o.Queue.Snapshot().Single().LastFailure!.Code);
+
+        // An effect type nobody handles any more (enqueued by a build that had a handler) is dead-lettered, not retried.
+        var legacy = new OutboxHarness(queue: o.Queue, incarnation: o.Incarnation, extraEffectType: "legacy.effect");
+        await legacy.Outbox.EnqueueAsync(legacy.Request(QueueLane.Housekeeping, ThreadId.New(), OwnerEpoch.New()) with { EffectType = "legacy.effect" }, CancellationToken.None);
+        lease = Assert.Single(await o.Queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(OutboxDispatchOutcome.DeadLettered, await o.Outbox.ProcessLeaseAsync(lease, CancellationToken.None));
+        Assert.Equal("unknown_effect_type", o.Queue.Snapshot().Last().LastFailure!.Code);
+
+        Assert.Equal(OutboxFailureClass.RateLimited, OutboxFailureClassifier.Classify(new HttpRequestException("x", null, System.Net.HttpStatusCode.TooManyRequests)));
+        Assert.Equal(OutboxFailureClass.Permanent, OutboxFailureClassifier.Classify(new HttpRequestException("x", null, System.Net.HttpStatusCode.Forbidden)));
+        Assert.Equal(OutboxFailureClass.Transient, OutboxFailureClassifier.Classify(new IOException("x")));
+        Assert.Throws<ArgumentException>(() => OutboxEffectResult.Retry(OutboxFailureClass.Permanent, "no"));
+    }
+
+    // -------------------------------------------------------------------------
+    // RunFactRecorder: PII-free telemetry and analytics aggregation (§23.2, U14)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task RunFactRecorder_RecordsAccurateDailyAndPerDimensionAggregates()
+    {
+        var store = new InMemoryRunFactStore();
+        var recorder = new RunFactRecorder(store);
+        var day1 = T0;
+        var day2 = T0.AddDays(1);
+
+        await recorder.RecordAsync(Fact("flash", ModelTier.Flash, day1, RunStatus.Completed, new TokenUsage(100, 50, 300, 100, 0, 0.010m), 1_000, "flash-default", 3, SpecialistRole.Coding), CancellationToken.None);
+        await recorder.RecordAsync(Fact("flash", ModelTier.Flash, day1.AddHours(2), RunStatus.Failed, new TokenUsage(200, 20, 0, 0, 0, 0.005m), 3_000, "flash-default", 3, SpecialistRole.Coding, FaultKind.Environment), CancellationToken.None);
+        await recorder.RecordAsync(Fact("opus-5-5", ModelTier.Frontier, day2, RunStatus.Completed, new TokenUsage(400, 100, 500, 100, 50, 0.250m), 10_000, "frontier", 1, SpecialistRole.Review), CancellationToken.None);
+        var duplicate = await store.QueryAsync(RunFactQuery.All, CancellationToken.None);
+        Assert.False(await recorder.RecordAsync(duplicate[0], CancellationToken.None));
+
+        var all = await store.QueryAsync(RunFactQuery.All, CancellationToken.None);
+        Assert.Equal(3, all.Count);
+        Assert.Equal(3, recorder.Recorded);
+
+        var daily = RunFactAggregations.DailyRollups(all);
+        Assert.Equal([DateOnly.FromDateTime(day1.UtcDateTime), DateOnly.FromDateTime(day2.UtcDateTime)], daily.Select(d => d.Day));
+        var first = daily[0].Totals;
+        Assert.Equal(2, first.Runs);
+        Assert.Equal(1, first.Completed);
+        Assert.Equal(1, first.Failed);
+        Assert.Equal(300, first.InputTokens);
+        Assert.Equal(70, first.OutputTokens);
+        Assert.Equal(0.015m, first.CostUsd);
+        Assert.Equal(300d / (300 + 300 + 100), first.CacheHitRatio, precision: 6);
+        Assert.Equal(2_000d, first.AverageDurationMs);
+        Assert.Equal(3_000, first.P95DurationMs);
+
+        var byModel = RunFactAggregations.Breakdown(all, RunFactDimension.Model);
+        Assert.Equal(["opus-5-5", "flash"], byModel.Select(r => r.Key));
+        Assert.Equal(0.250m, byModel[0].Totals.CostUsd);
+        Assert.Equal(["frontier@v1", "flash-default@v3"], RunFactAggregations.Breakdown(all, RunFactDimension.Profile).Select(r => r.Key));
+        var bySpecialist = RunFactAggregations.Breakdown(all, RunFactDimension.Specialist);
+        Assert.Equal(2, bySpecialist.Single(r => r.Key == nameof(SpecialistRole.Coding)).Totals.Runs);
+        Assert.Equal(["Frontier", "Flash"], RunFactAggregations.Breakdown(all, RunFactDimension.Tier).Select(r => r.Key));
+
+        var windowed = await store.QueryAsync(new RunFactQuery(From: day2), CancellationToken.None);
+        Assert.Equal("opus-5-5", Assert.Single(windowed).Fact.ModelId);
+    }
+
+    [Fact]
+    public async Task RunFactRecorder_ContainsZeroPromptOrPiiFields_AndStripsFreeText()
+    {
+        // Schema: the only free-form strings are identifier tokens; nothing is named like content or identity.
+        string[] forbidden = ["prompt", "message", "text", "content", "email", "user", "path", "filename", "argument", "secret", "password", "stack", "summary", "body", "payload", "error"];
+        var properties = typeof(RunFactRecord).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Concat(typeof(RunFact).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            .ToList();
+        Assert.All(properties, p => Assert.DoesNotContain(forbidden, f => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(["GenerationVersion", "ModelId", "ProfileId"],
+            properties.Where(p => p.PropertyType == typeof(string)).Select(p => p.Name).Order(StringComparer.Ordinal));
+
+        // Sanitizer: identity, credential and free-text values never reach the store.
+        var store = new InMemoryRunFactStore();
+        var recorder = new RunFactRecorder(store);
+        var dirty = Fact("alice@example.com", ModelTier.Standard, T0, RunStatus.Completed, new TokenUsage(-5, 1, 0, 0, 0, -1m), -10, "my profile name", -2, null);
+        dirty = dirty with { Fact = dirty.Fact with { GenerationVersion = "sk-ant-api03-secretvalue" } };
+        Assert.True(await recorder.RecordAsync(dirty, CancellationToken.None));
+        var stored = Assert.Single(await store.QueryAsync(RunFactQuery.All, CancellationToken.None));
+        Assert.Equal(RunFactSanitizer.Stripped, stored.Fact.ModelId);
+        Assert.Equal(RunFactSanitizer.Stripped, stored.Fact.GenerationVersion);
+        Assert.Equal(RunFactSanitizer.Stripped, stored.ProfileId);
+        Assert.Equal(0, stored.Fact.Usage.Input);
+        Assert.Equal(0m, stored.Fact.Usage.CostUsd);
+        Assert.Equal(0, stored.Fact.DurationMs);
+        Assert.Equal(0, stored.ProfileVersion);
+        Assert.True(recorder.StrippedFields >= 7);
+        Assert.DoesNotContain("alice", stored.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        // The store asserts the guarantee even when the recorder is bypassed.
+        var raw = Fact("model with spaces", ModelTier.Flash, T0, RunStatus.Completed, TokenUsage.Zero, 1, null, null, null);
+        await Assert.ThrowsAsync<RunFactPiiViolationException>(async () => await store.AppendAsync(raw, CancellationToken.None));
+
+        // End to end: prompt text, tool arguments and raw failure messages stay out of run_facts.
+        var h = new SinkHarness();
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+        h.Sink.DescribeRun(new RunDescriptor(runId, session.ThreadId, "claude-opus-5-5", ModelTier.Frontier, new ModelProfileRef("frontier", 2), SpecialistRole.Qa, Foreground: true));
+        await h.Sink.IngestAsync(session, Text(session, runId, 0, "SECRET PROMPT for bob@corp.example"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, ToolStarted(session, runId, 1, "t1", "read_file", "{\"path\":\"/home/bob/.ssh/id_rsa\"}"), CancellationToken.None);
+        await h.Sink.IngestAsync(session, Failed(session, runId, 2, ProviderFailureKind.Protocol, "at Foo.Bar() in /home/bob/src/x.cs:line 4", retryable: false), CancellationToken.None);
+
+        var fact = Assert.Single(await h.Facts.QueryAsync(RunFactQuery.All, CancellationToken.None));
+        string text = fact.ToString();
+        foreach (string leaked in new[] { "SECRET", "PROMPT", "bob", "id_rsa", "Foo.Bar", "/home" })
+            Assert.DoesNotContain(leaked, text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("claude-opus-5-5", fact.Fact.ModelId);
+        Assert.Equal("frontier", fact.ProfileId);
+        Assert.Equal(SpecialistRole.Qa, fact.Specialist);
+        Assert.Equal(FaultKind.Environment, fact.Fault);
+        Assert.Equal(1, fact.Fact.ToolCallCount);
+        Assert.True(fact.Fact.Foreground);
+    }
+
+    [Fact]
+    public void AddNoeExecutionEvents_ResolvesSinkOutbox_AndFocusChecker()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<INoeQueue>(new FakeQueue(TimeProvider.System));
+        services.AddNoeExecutionEvents(o => o.HostOutboxWorkers = false);
+        using (var provider = services.BuildServiceProvider())
+        {
+            Assert.IsType<ExecutionEventSink>(provider.GetRequiredService<IExecutionEventSink>());
+            Assert.Same(provider.GetRequiredService<FourLaneOutbox>(), provider.GetRequiredService<IOutboxEffectEnqueuer>());
+            Assert.Same(AlwaysFocusedThreadFocusChecker.Instance, provider.GetRequiredService<IThreadFocusChecker>());
+            Assert.NotEqual(Guid.Empty, provider.GetRequiredService<ProcessIncarnation>().Id);
+        }
+
+        var withConnections = new ServiceCollection();
+        var connections = Substitute.For<ITopicConnectionManager>();
+        var focused = ThreadId.New();
+        connections.HasThreadFocus(focused).Returns(true);
+        withConnections.AddSingleton(connections);
+        withConnections.AddNoeExecutionEvents();
+        using var provider2 = withConnections.BuildServiceProvider();
+        var checker = provider2.GetRequiredService<IThreadFocusChecker>();
+        Assert.IsType<TopicConnectionThreadFocusChecker>(checker);
+        Assert.True(checker.HasFocusedViewer(focused));
+        Assert.False(checker.HasFocusedViewer(ThreadId.New()));
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private static ProviderEvent.TextDelta Text(ProviderSession s, RunId runId, long seq, string text) =>
+        new(text, null)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.ReasoningDelta Reasoning(ProviderSession s, RunId runId, long seq, string text) =>
+        new(text)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.ToolCallStarted ToolStarted(ProviderSession s, RunId runId, long seq, string callId, string toolName = "bash", string? argumentsJson = "{\"cmd\":\"dotnet test\"}") =>
+        new(callId, toolName, argumentsJson, null)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.ToolCallCompleted ToolCompleted(ProviderSession s, RunId runId, long seq, string callId) =>
+        new(callId, ToolCallOutcome.Succeeded, "ok")
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.UsageUpdated Usage(ProviderSession s, RunId runId, long seq, TokenUsage usage) =>
+        new(usage, 400, 200_000)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.CompactionTriggered Compaction(ProviderSession s, RunId runId, long seq) =>
+        new(CompactionMode.Native, CompactionTrigger.Threshold, 90_000)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.SubagentSpawned Subagent(ProviderSession s, RunId runId, long seq, string name) =>
+        new(new ProviderThreadId("child-1"), null, name)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.TurnCompleted Completed(ProviderSession s, RunId runId, long seq, TokenUsage? usage = null) =>
+        new(usage ?? new TokenUsage(10, 5, 0, 0, 0, 0.001m), TurnStopReason.EndTurn)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static ProviderEvent.TurnFailed Failed(ProviderSession s, RunId runId, long seq, ProviderFailureKind failure, string message, bool retryable) =>
+        new(failure, message, retryable)
+        {
+            InstanceId = s.InstanceId,
+            ThreadId = s.ThreadId,
+            OwnerEpoch = s.OwnerEpoch,
+            RunId = runId,
+            Sequence = seq,
+            OccurredAt = T0,
+        };
+
+    private static RunAttempt NewAttempt(RunId runId, ProviderSession session, int attemptNumber, RunStatus status) =>
+        new(RunAttemptId.New(), runId, session.ThreadId, session.OwnerEpoch, attemptNumber, session.InstanceId, session.Generation, status,
+            IsGatedContinuation: false, TokenUsage.Zero, T0, null, null);
+
+    private static RunFactRecord Fact(string model, ModelTier tier, DateTimeOffset at, RunStatus status, TokenUsage usage, long durationMs,
+        string? profile, int? profileVersion, SpecialistRole? specialist, FaultKind? fault = null) =>
+        new(new RunFact(RunId.New(), RunAttemptId.New(), ProviderKind.ClaudeCode, HarnessParity.ClaudeCode, "2.1.0", model, tier, status, usage,
+                durationMs, ToolCallCount: 2, CompactionCount: 0, Foreground: false, at),
+            ThreadId.New(), new ProjectId("proj-a"), profile, profileVersion, specialist, fault);
+
+    private static JsonElement BodyOf(JournalFrameDraft frame) => JsonDocument.Parse(frame.BodyJson).RootElement.Clone();
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string what, int timeoutMs = 10_000)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (clock.ElapsedMilliseconds > timeoutMs)
+                Assert.Fail($"Timed out waiting for: {what}");
+            await Task.Delay(5);
+        }
+    }
+
+    private sealed class SinkHarness
+    {
+        public SinkHarness()
+        {
+            Sink = new ExecutionEventSink(Attempts, new RunFactRecorder(Facts), Epochs, Focus, Stream, Journal, Scopes,
+                new ExecutionEventsOptions { BackgroundFlushInterval = null }, Time);
+        }
+
+        public FakeTimeProvider Time { get; } = new(T0);
+        public RecordingStream Stream { get; } = new();
+        public RecordingJournal Journal { get; } = new();
+        public FocusSet Focus { get; } = new();
+        public InMemoryThreadStreamScopeRegistry Scopes { get; } = new();
+        public InMemoryRunAttemptStore Attempts { get; } = new();
+        public InMemoryRunFactStore Facts { get; } = new();
+        public OwnerEpochTracker Epochs { get; } = new();
+        public ExecutionEventSink Sink { get; }
+
+        public ProviderSession Session(ThreadId threadId, OwnerEpoch epoch) =>
+            new(Instance, Generation, threadId, epoch, new ProviderThreadId("native-1"), null, T0);
+    }
+
+    private sealed class OutboxHarness
+    {
+        private readonly Dictionary<QueueLane, RecordingHandler> _handlers = [];
+
+        public OutboxHarness(
+            FourLaneOutboxOptions? options = null,
+            Func<OutboxEffectContext, CancellationToken, ValueTask<OutboxEffectResult>>? control = null,
+            Func<OutboxEffectContext, CancellationToken, ValueTask<OutboxEffectResult>>? turns = null,
+            Func<OutboxEffectContext, CancellationToken, ValueTask<OutboxEffectResult>>? housekeeping = null,
+            FakeQueue? queue = null,
+            FakeTimeProvider? time = null,
+            IRunAttemptStore? attempts = null,
+            ProcessIncarnation? incarnation = null,
+            string? extraEffectType = null)
+        {
+            Time = time ?? new FakeTimeProvider(T0);
+            Queue = queue ?? new FakeQueue(Time);
+            Incarnation = incarnation ?? ProcessIncarnation.Boot(TimeProvider.System);
+            _handlers[QueueLane.Control] = new RecordingHandler("control.test", control);
+            _handlers[QueueLane.Turns] = new RecordingHandler("turn.test", turns);
+            _handlers[QueueLane.Titles] = new RecordingHandler("title.test", null);
+            _handlers[QueueLane.Housekeeping] = new RecordingHandler("housekeeping.test", housekeeping);
+            var registry = new OutboxEffectHandlerRegistry(_handlers.Values);
+            if (extraEffectType is not null)
+                registry.Register(new RecordingHandler(extraEffectType, null));
+            Outbox = new FourLaneOutbox(Queue, registry, Incarnation, Epochs, options, null, attempts, Time);
+        }
+
+        public FakeTimeProvider Time { get; }
+        public FakeQueue Queue { get; }
+        public ProcessIncarnation Incarnation { get; }
+        public OwnerEpochTracker Epochs { get; } = new();
+        public FourLaneOutbox Outbox { get; }
+        public int TotalDispatched => _handlers.Values.Sum(h => h.Dispatched.Count);
+
+        public RecordingHandler Handler(QueueLane lane) => _handlers[lane];
+
+        public OutboxEffectRequest Request(QueueLane lane, ThreadId threadId, OwnerEpoch epoch, RunId? runId = null, bool foreground = false) => new()
+        {
+            EffectType = _handlers.GetValueOrDefault(lane)?.EffectType ?? "control.test",
+            Lane = lane,
+            ThreadId = threadId,
+            OwnerEpoch = epoch,
+            RunId = runId,
+            Foreground = foreground,
+            PayloadJson = "{\"n\":1}",
+        };
+    }
+
+    private sealed class RecordingHandler(string effectType, Func<OutboxEffectContext, CancellationToken, ValueTask<OutboxEffectResult>>? body)
+        : IOutboxEffectHandler
+    {
+        public ConcurrentQueue<OutboxEffectContext> Dispatched { get; } = new();
+        public string EffectType => effectType;
+
+        public ValueTask<OutboxEffectResult> HandleAsync(OutboxEffectContext context, CancellationToken ct)
+        {
+            Dispatched.Enqueue(context);
+            return body is null ? ValueTask.FromResult(OutboxEffectResult.Success) : body(context, ct);
+        }
+    }
+
+    private sealed class FocusSet : IThreadFocusChecker
+    {
+        public ConcurrentBag<ThreadId> Focused { get; } = [];
+        public bool HasFocusedViewer(ThreadId threadId) => Focused.Contains(threadId);
+    }
+
+    private sealed class RecordingJournal : IJournalFrameAppender
+    {
+        private readonly Lock _gate = new();
+        private readonly List<IReadOnlyList<JournalFrameDraft>> _batches = [];
+        private long _seq;
+
+        public int Writes
+        {
+            get
+            {
+                lock (_gate)
+                    return _batches.Count;
+            }
+        }
+
+        public IReadOnlyList<IReadOnlyList<JournalFrameDraft>> Batches
+        {
+            get
+            {
+                lock (_gate)
+                    return [.. _batches];
+            }
+        }
+
+        public IReadOnlyList<JournalFrameDraft> Frames => [.. Batches.SelectMany(b => b)];
+
+        public ValueTask<long> AppendAsync(IReadOnlyList<JournalFrameDraft> frames, CancellationToken ct)
+        {
+            lock (_gate)
+            {
+                _batches.Add([.. frames]);
+                _seq += frames.Count;
+                return ValueTask.FromResult(_seq);
+            }
+        }
+    }
+
+    private sealed class RecordingStream : IEventStream
+    {
+        private readonly ConcurrentQueue<StreamAppend> _appends = new();
+        private long _seq;
+
+        public IReadOnlyList<StreamAppend> Appends => [.. _appends];
+        public long RetentionFloor => 0;
+
+        public IReadOnlyList<JsonElement> Payloads(string kind) =>
+            [.. _appends.Where(a => a.Kind == kind).Select(a => JsonDocument.Parse(a.PayloadJson).RootElement.Clone())];
+
+        public void Append(IStreamWriteUnit unit, StreamAppend append) => _appends.Enqueue(append);
+
+        public ValueTask<long> AppendAsync(StreamAppend append, CancellationToken ct)
+        {
+            _appends.Enqueue(append);
+            return ValueTask.FromResult(Interlocked.Increment(ref _seq));
+        }
+
+        public IAsyncEnumerable<StreamBatch> SubscribeAsync(StreamSubscription subscription, long afterSeq, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>In-memory queue with the §5.5 semantics: lane-aware, priority then FIFO, queue-wide ordering groups.</summary>
+    private sealed class FakeQueue(TimeProvider time) : INoeQueue
+    {
+        private readonly Lock _gate = new();
+        private readonly List<Item> _items = [];
+        private long _nextId;
+        private long _nextToken;
+        private TaskCompletionSource _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public sealed class Item
+        {
+            public required long Id { get; init; }
+            public required QueueName Queue { get; init; }
+            public required QueueLane Lane { get; init; }
+            public required EnqueueRequest Request { get; init; }
+            public QueueStatus Status { get; set; } = QueueStatus.Ready;
+            public int Attempts { get; set; }
+            public DateTimeOffset VisibleAt { get; set; }
+            public long LeaseToken { get; set; }
+            public QueueFailure? LastFailure { get; set; }
+        }
+
+        public IReadOnlyList<Item> Snapshot()
+        {
+            lock (_gate)
+                return [.. _items];
+        }
+
+        public ValueTask<EnqueueResult> EnqueueAsync(QueueName queue, EnqueueRequest request, CancellationToken ct) =>
+            ValueTask.FromResult(EnqueueCore(queue, request));
+
+        public ValueTask<IReadOnlyList<EnqueueResult>> EnqueueBatchAsync(QueueName queue, IReadOnlyList<EnqueueRequest> batch, CancellationToken ct) =>
+            ValueTask.FromResult<IReadOnlyList<EnqueueResult>>([.. batch.Select(r => EnqueueCore(queue, r))]);
+
+        public void Enqueue(IWriteUnit unit, QueueName queue, EnqueueRequest request) => EnqueueCore(queue, request);
+
+        public ValueTask<IReadOnlyList<QueueLease>> DequeueAsync(QueueName queue, QueueLane lane, int max, TimeSpan visibility, CancellationToken ct)
+        {
+            lock (_gate)
+                return ValueTask.FromResult<IReadOnlyList<QueueLease>>(DequeueLocked(queue, lane, max, visibility, "test"));
+        }
+
+        public async IAsyncEnumerable<QueueLease> ConsumeAsync(QueueName queue, QueueLane lane, ConsumeOptions options,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                IReadOnlyList<QueueLease> leases;
+                Task signal;
+                lock (_gate)
+                {
+                    signal = _signal.Task;
+                    leases = DequeueLocked(queue, lane, options.MaxBatch, options.VisibilityTimeout, options.OwnerId ?? "consumer");
+                }
+
+                foreach (var lease in leases)
+                    yield return lease;
+                if (leases.Count == 0)
+                    await signal.WaitAsync(ct);
+            }
+        }
+
+        public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct)
+        {
+            lock (_gate)
+            {
+                var item = Leased(lease);
+                if (item is null)
+                    return ValueTask.FromResult(false);
+                item.Status = QueueStatus.Completed;
+                SignalLocked();
+                return ValueTask.FromResult(true);
+            }
+        }
+
+        public ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct)
+        {
+            lock (_gate)
+            {
+                var item = Leased(lease);
+                if (item is null)
+                    return ValueTask.FromResult(NackOutcome.LeaseLost);
+                item.LastFailure = failure;
+                if (failure.Permanent || item.Attempts >= item.Request.MaxAttempts)
+                {
+                    item.Status = QueueStatus.Dead;
+                    SignalLocked();
+                    return ValueTask.FromResult(NackOutcome.DeadLettered);
+                }
+                item.Status = QueueStatus.Ready;
+                item.VisibleAt = time.GetUtcNow() + (failure.RetryAfter ?? TimeSpan.Zero);
+                SignalLocked();
+                return ValueTask.FromResult(NackOutcome.Requeued);
+            }
+        }
+
+        public ValueTask<bool> ExtendAsync(QueueLease lease, TimeSpan visibility, CancellationToken ct)
+        {
+            lock (_gate)
+                return ValueTask.FromResult(Leased(lease) is not null);
+        }
+
+        public ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct)
+        {
+            lock (_gate)
+            {
+                var item = _items.FirstOrDefault(i => i.Queue == queue && i.Request.IdempotencyKey == idempotencyKey && i.Status == QueueStatus.Ready);
+                if (item is null)
+                    return ValueTask.FromResult(false);
+                item.Status = QueueStatus.Cancelled;
+                SignalLocked();
+                return ValueTask.FromResult(true);
+            }
+        }
+
+        private EnqueueResult EnqueueCore(QueueName queue, EnqueueRequest request)
+        {
+            var digest = Sha256Digest.Compute(request.PayloadJson);
+            lock (_gate)
+            {
+                if (request.IdempotencyKey is { } key && _items.FirstOrDefault(i => i.Queue == queue && i.Request.IdempotencyKey == key) is { } existing)
+                {
+                    var status = existing.Request.PayloadJson == request.PayloadJson ? EnqueueStatus.Deduplicated : EnqueueStatus.IdempotencyConflict;
+                    return new EnqueueResult(existing.Id, existing.Id, queue, existing.Lane, digest, status);
+                }
+
+                var item = new Item { Id = ++_nextId, Queue = queue, Lane = request.Lane, Request = request, VisibleAt = request.NotBefore ?? time.GetUtcNow() };
+                _items.Add(item);
+                SignalLocked();
+                return new EnqueueResult(item.Id, item.Id, queue, item.Lane, digest, EnqueueStatus.Enqueued);
+            }
+        }
+
+        private List<QueueLease> DequeueLocked(QueueName queue, QueueLane lane, int max, TimeSpan visibility, string owner)
+        {
+            var now = time.GetUtcNow();
+            var leasedKeys = _items
+                .Where(i => i.Queue == queue && i.Status == QueueStatus.Leased && i.Request.OrderingKey is not null)
+                .Select(i => i.Request.OrderingKey!)
+                .ToHashSet(StringComparer.Ordinal);
+            var result = new List<QueueLease>();
+            var candidates = _items
+                .Where(i => i.Queue == queue && i.Lane == lane && i.Status == QueueStatus.Ready && i.VisibleAt <= now)
+                .OrderByDescending(i => i.Request.Priority)
+                .ThenBy(i => i.Id)
+                .ToList();
+            foreach (var item in candidates)
+            {
+                if (result.Count >= max)
+                    break;
+                if (item.Request.OrderingKey is { } key)
+                {
+                    // Queue-wide group head (any lane), at most one item in flight per ordering key.
+                    if (leasedKeys.Contains(key))
+                        continue;
+                    long head = _items
+                        .Where(i => i.Queue == queue && i.Request.OrderingKey == key && i.Status is QueueStatus.Ready or QueueStatus.Leased)
+                        .Min(i => i.Id);
+                    if (head != item.Id)
+                        continue;
+                    leasedKeys.Add(key);
+                }
+
+                item.Status = QueueStatus.Leased;
+                item.Attempts++;
+                item.LeaseToken = ++_nextToken;
+                result.Add(new QueueLease(item.Id, item.Id, queue, lane, item.Request.PayloadJson, Sha256Digest.Compute(item.Request.PayloadJson),
+                    item.Attempts, item.Request.MaxAttempts, item.LeaseToken, owner, now + visibility, item.Request.OrderingKey,
+                    item.Request.IdempotencyKey, item.Request.AuthorityTerm, CorrelationId: item.Request.CorrelationId));
+            }
+            return result;
+        }
+
+        private Item? Leased(QueueLease lease) =>
+            _items.FirstOrDefault(i => i.Id == lease.Id && i.Status == QueueStatus.Leased && i.LeaseToken == lease.LeaseToken);
+
+        private void SignalLocked()
+        {
+            _signal.TrySetResult();
+            _signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+}

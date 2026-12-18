@@ -1,0 +1,197 @@
+using System.Collections.Concurrent;
+using Noe.Contracts.Providers;
+using Noe.Primitives;
+
+namespace Noe.Execution.Events;
+
+/// <summary>A stored run attempt plus the failure classification the <see cref="RunAttempt"/> contract does not carry.</summary>
+public sealed record RunAttemptRecord(
+    RunAttempt Attempt,
+    FaultKind? Fault = null,
+    ProviderFailureKind? FailureKind = null,
+    int ToolCallCount = 0,
+    int CompactionCount = 0)
+{
+    public bool IsTerminal => RunAttemptLifecycle.IsTerminal(Attempt.Status);
+}
+
+public enum RunAttemptUpsertOutcome
+{
+    Inserted,
+    Updated,
+    Unchanged,
+
+    /// <summary>The stored attempt is terminal; terminal attempts are immutable.</summary>
+    RejectedTerminal,
+
+    /// <summary>The status change is not a legal lifecycle transition.</summary>
+    RejectedInvalidTransition,
+
+    /// <summary>The attempt's identity (run, thread, number) conflicts with the stored attempt.</summary>
+    RejectedConflict,
+}
+
+/// <summary>
+/// Run attempt persistence. The default is <see cref="InMemoryRunAttemptStore"/>; a SQLite-backed store (D-packets)
+/// replaces it by registering its own <see cref="IRunAttemptStore"/> before <c>AddNoeExecutionEvents</c>.
+/// </summary>
+public interface IRunAttemptStore
+{
+    ValueTask<RunAttemptUpsertOutcome> UpsertAsync(RunAttemptRecord record, CancellationToken ct);
+    ValueTask<RunAttemptRecord?> GetAsync(RunAttemptId attemptId, CancellationToken ct);
+
+    /// <summary>The attempt with the highest attempt number for the run.</summary>
+    ValueTask<RunAttemptRecord?> GetLatestAsync(RunId runId, CancellationToken ct);
+
+    ValueTask<IReadOnlyList<RunAttemptRecord>> ListByRunAsync(RunId runId, CancellationToken ct);
+
+    /// <summary>Non-terminal attempts, optionally of one thread.</summary>
+    ValueTask<IReadOnlyList<RunAttemptRecord>> ListActiveAsync(ThreadId? threadId, CancellationToken ct);
+}
+
+/// <summary>Lifecycle rules: <c>Queued → Running → Completed | Failed | Interrupted | Cancelled</c>.</summary>
+public static class RunAttemptLifecycle
+{
+    public static bool IsTerminal(RunStatus status) =>
+        status is RunStatus.Completed or RunStatus.Failed or RunStatus.Interrupted or RunStatus.Cancelled;
+
+    public static bool CanTransition(RunStatus from, RunStatus to) => from switch
+    {
+        RunStatus.Queued => to is RunStatus.Queued or RunStatus.Running or RunStatus.Failed or RunStatus.Interrupted or RunStatus.Cancelled,
+        RunStatus.Running => to is RunStatus.Running or RunStatus.Completed or RunStatus.Failed or RunStatus.Interrupted or RunStatus.Cancelled,
+        _ => from == to,
+    };
+
+    /// <summary>Classifies a provider failure for analytics: harness/transport problems are environment faults.</summary>
+    public static FaultKind? FaultOf(ProviderFailureKind failure) => failure switch
+    {
+        ProviderFailureKind.Cancelled => null,
+        ProviderFailureKind.ContextOverflow => FaultKind.Work,
+        _ => FaultKind.Environment,
+    };
+
+    public static RunStatus StatusOf(ProviderEvent.TurnCompleted completed) =>
+        completed.StopReason == TurnStopReason.Interrupted ? RunStatus.Interrupted : RunStatus.Completed;
+
+    public static RunAttemptEndReason EndReasonOf(RunStatus status) => status switch
+    {
+        RunStatus.Completed => RunAttemptEndReason.Completed,
+        RunStatus.Interrupted => RunAttemptEndReason.Interrupted,
+        RunStatus.Cancelled => RunAttemptEndReason.Cancelled,
+        _ => RunAttemptEndReason.Failed,
+    };
+}
+
+/// <summary>Thread-safe in-memory <see cref="IRunAttemptStore"/>.</summary>
+public sealed class InMemoryRunAttemptStore : IRunAttemptStore
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<RunAttemptId, RunAttemptRecord> _attempts = [];
+    private readonly Dictionary<RunId, List<RunAttemptId>> _byRun = [];
+
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+                return _attempts.Count;
+        }
+    }
+
+    public ValueTask<RunAttemptUpsertOutcome> UpsertAsync(RunAttemptRecord record, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ct.ThrowIfCancellationRequested();
+        var attempt = record.Attempt;
+        if (string.IsNullOrEmpty(attempt.AttemptId.Value) || string.IsNullOrEmpty(attempt.RunId.Value))
+            throw new ArgumentException("RunAttempt must carry an attempt id and a run id.", nameof(record));
+        ArgumentOutOfRangeException.ThrowIfLessThan(attempt.AttemptNumber, 1, nameof(record));
+
+        lock (_gate)
+        {
+            if (!_attempts.TryGetValue(attempt.AttemptId, out var existing))
+            {
+                _attempts[attempt.AttemptId] = record;
+                if (!_byRun.TryGetValue(attempt.RunId, out var ids))
+                    _byRun[attempt.RunId] = ids = [];
+                ids.Add(attempt.AttemptId);
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.Inserted);
+            }
+
+            var stored = existing.Attempt;
+            if (stored.RunId != attempt.RunId || stored.ThreadId != attempt.ThreadId || stored.AttemptNumber != attempt.AttemptNumber)
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedConflict);
+            if (existing == record)
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.Unchanged);
+            if (existing.IsTerminal)
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedTerminal);
+            if (!RunAttemptLifecycle.CanTransition(stored.Status, attempt.Status))
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedInvalidTransition);
+
+            _attempts[attempt.AttemptId] = record;
+            return ValueTask.FromResult(RunAttemptUpsertOutcome.Updated);
+        }
+    }
+
+    public ValueTask<RunAttemptRecord?> GetAsync(RunAttemptId attemptId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+            return ValueTask.FromResult(_attempts.GetValueOrDefault(attemptId));
+    }
+
+    public ValueTask<RunAttemptRecord?> GetLatestAsync(RunId runId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_byRun.TryGetValue(runId, out var ids) || ids.Count == 0)
+                return ValueTask.FromResult<RunAttemptRecord?>(null);
+            RunAttemptRecord? latest = null;
+            foreach (var id in ids)
+            {
+                var candidate = _attempts[id];
+                if (latest is null || candidate.Attempt.AttemptNumber > latest.Attempt.AttemptNumber)
+                    latest = candidate;
+            }
+            return ValueTask.FromResult(latest);
+        }
+    }
+
+    public ValueTask<IReadOnlyList<RunAttemptRecord>> ListByRunAsync(RunId runId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            IReadOnlyList<RunAttemptRecord> result = _byRun.TryGetValue(runId, out var ids)
+                ? [.. ids.Select(id => _attempts[id]).OrderBy(static r => r.Attempt.AttemptNumber)]
+                : [];
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    public ValueTask<IReadOnlyList<RunAttemptRecord>> ListActiveAsync(ThreadId? threadId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            IReadOnlyList<RunAttemptRecord> result =
+            [
+                .. _attempts.Values
+                    .Where(r => !r.IsTerminal && (threadId is null || r.Attempt.ThreadId == threadId.Value))
+                    .OrderBy(static r => r.Attempt.StartedAt),
+            ];
+            return ValueTask.FromResult(result);
+        }
+    }
+}
+
+/// <summary>Descriptive, PII-free metadata about a run, registered by the kernel before the first turn event.</summary>
+public sealed record RunDescriptor(
+    RunId RunId,
+    ThreadId ThreadId,
+    string ModelId,
+    ModelTier Tier,
+    ModelProfileRef? Profile = null,
+    Contracts.Agents.SpecialistRole? Specialist = null,
+    bool Foreground = false);
