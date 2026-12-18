@@ -104,6 +104,13 @@ public static class SessionExecutionPolicy
     public static SessionExecutionOptions BuildOptions(
         SessionExecutionRequest request, IReadOnlyList<AgentToolDefinition>? tools,
         AgentPermissionRequestHandler onPermissionRequest, AgentUserInputRequestHandler? onUserInputRequest, string? permissionMode, AgentSessionOptions? sessionOptions, string? memoryMode)
+        => BuildOptions(request, tools, onPermissionRequest, onUserInputRequest, permissionMode, sessionOptions, memoryMode, sandbox: null);
+
+    // NOE: Carry the initial headless choice through to session creation.
+    internal static SessionExecutionOptions BuildOptions(
+        SessionExecutionRequest request, IReadOnlyList<AgentToolDefinition>? tools,
+        AgentPermissionRequestHandler onPermissionRequest, AgentUserInputRequestHandler? onUserInputRequest, string? permissionMode,
+        AgentSessionOptions? sessionOptions, string? memoryMode, string? sandbox)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(onPermissionRequest);
@@ -117,6 +124,7 @@ public static class SessionExecutionPolicy
             Model = request.Model,
             ReasoningEffort = request.ReasoningEffort,
             PermissionMode = permissionMode,
+            Sandbox = sandbox,
             MemoryMode = memoryMode,
             AgentPromptId = request.AgentPromptId,
             SessionKind = request.SessionKind,

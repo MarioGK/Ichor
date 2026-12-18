@@ -54,6 +54,9 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parentSessionId);
         ArgumentNullException.ThrowIfNull(request);
+        // NOE: Refuse the profile before looking up worktrees, parents or remote machines.
+        if (SandboxProfiles.IsRequested(request.Sandbox))
+            return new(null, false, "refused", null, SandboxProfiles.Unsupported, SessionUsageTotals.None, TimeSpan.Zero);
         var clock = Stopwatch.StartNew();
         var state = _runs.GetOrAdd(request.RunId, static _ => new RunState());
         await state.AtWork.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -79,6 +82,9 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parentSessionId);
         ArgumentNullException.ThrowIfNull(request);
+        // NOE: Refuse the profile before looking up worktrees, parents or remote machines.
+        if (SandboxProfiles.IsRequested(request.Sandbox))
+            return new(null, false, "refused", null, SandboxProfiles.Unsupported, SessionUsageTotals.None, TimeSpan.Zero);
         if (request.Machine is not null)
             return new CodeModeAgentResult(null, false, "refused", null, "session() keeps sessions of this machine: start a session of another machine with agent(prompt, { machine }).",
                 SessionUsageTotals.None, TimeSpan.Zero);
@@ -171,8 +177,9 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
         if (request.BudgetTokens is { } budget && Interlocked.Read(ref state.SpentTokens) is var spent && spent >= budget)
             return Refused($"The budget of this script is spent: its sessions used {spent:N0} tokens of {budget:N0}.");
         if (request.Schema is { } asked && StructuredAnswer.Inspect(asked) is { Count: > 0 } problems) return Refused(SchemaRefusal(problems));
-        if (request.Sandbox is { } sandbox && await RefuseSandboxAsync(parentSessionId, sandbox, cancellationToken).ConfigureAwait(false) is { } sandboxRefusal)
-            return Refused(sandboxRefusal);
+        // NOE: Scripts cannot override their parent's sandbox or the child's configured scopes.
+        if (await runtime.TryGetSessionSandboxAsync(parentSessionId, cancellationToken).ConfigureAwait(false) is not { IsSandboxed: false })
+            return Refused(SandboxProfiles.Unsupported);
         if (await RefuseWiderToolsAsync(parent, request.AgentPromptId, cancellationToken).ConfigureAwait(false) is { } toolRefusal) return Refused(toolRefusal);
 
         ModelTier? tier = null;
@@ -206,9 +213,10 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
             if (project is null) return Refused("A worktree is a checkout of a project: the session that runs the script has none. Leave `worktree` out.");
             if (request.WorktreeBase is { } baseReference && !GitWorktreeService.IsReferenceName(baseReference))
                 return Refused($"'{baseReference}' is not a name of a branch or a commit: `base` is the one the worktree starts from.");
-            // The files are the session's to write: a session without the shell, or in a sandbox, has git run none of its hooks.
-            var withoutHooks = (await runtime.GetDisabledToolsAsync(parentSessionId, cancellationToken).ConfigureAwait(false)).Contains(PromptToolConditions.ShellCommand)
-                || (await runtime.GetSessionSandboxAsync(parentSessionId, cancellationToken).ConfigureAwait(false)).IsSandboxed;
+            // NOE: Check again before invoking git in case policy changed during model resolution.
+            var withoutHooks = (await runtime.GetDisabledToolsAsync(parentSessionId, cancellationToken).ConfigureAwait(false)).Contains(PromptToolConditions.ShellCommand);
+            if ((await runtime.GetSessionSandboxAsync(parentSessionId, cancellationToken).ConfigureAwait(false)).IsSandboxed)
+                return Refused(SandboxProfiles.Unsupported);
             worktree = await _worktrees.Value.CreateAsync(project, request.WorktreeBase, progress: null, withoutHooks, cancellationToken).ConfigureAwait(false);
             if (!worktree.Succeeded)
                 return Refused($"The worktree could not be created ({worktree.Status}){(worktree.Message is { Length: > 0 } why ? ": " + why : ".")}");
@@ -258,15 +266,9 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
         if (request.Worktree || request.Tier is not null)
             return Refused("Where a session of another machine works, and its tiers, are that machine's: leave `worktree` and `tier` out with `machine`.");
         if (request.Schema is { } asked && StructuredAnswer.Inspect(asked) is { Count: > 0 } problems) return Refused(SchemaRefusal(problems));
-        if (request.Sandbox is { } sandboxAsked && await RefuseSandboxAsync(parentSessionId, sandboxAsked, cancellationToken).ConfigureAwait(false) is { } sandboxRefusal)
-            return Refused(sandboxRefusal);
-        // The fleet is never a way out of a sandbox: the child is at least as confined as the script's session, by its own
-        // sandbox, or by the one asked when it has none, as this computer resolves it; a profile without the fleet starts nothing.
+        // NOE: A remote child cannot substitute for an unavailable local sandbox.
         var floor = await runtime.GetFleetFloorAsync(parentSessionId, cancellationToken).ConfigureAwait(false);
         if (floor.Refusal is { } fleetRefusal) return Refused(fleetRefusal);
-        var (sandbox, confinement) = floor.IsSandboxed ? (floor.Sandbox, floor.Confinement)
-            : (request.Sandbox, request.Sandbox is { } askedSandbox ? runtime.ResolveSandboxConfinement(askedSandbox) : null);
-        if (sandbox is not null && confinement is null) return Refused($"This computer has no sandbox profile '{sandbox}' that can be used: leave `sandbox` out, or name one of its profiles.");
         var disabled = (await runtime.GetDisabledToolsAsync(parentSessionId, cancellationToken).ConfigureAwait(false))
             .Union(runtime.GetDisabledToolPatterns(parentSessionId), StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
         string? provider = null, model = null;
@@ -291,8 +293,6 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
             AgentPromptId = request.AgentPromptId,
             DisabledTools = disabled,
             PermissionMode = floor.PermissionMode,
-            Sandbox = sandbox,
-            Confinement = confinement,
             SubSessions = request.SubSessions,
             ForScript = true,
         }, cancellationToken).ConfigureAwait(false);
@@ -365,7 +365,6 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
             Reasoning = request.Effort ?? (request.ModelRef is null && tier is null ? parent.ReasoningEffort : null),
             AgentPromptId = request.AgentPromptId,
             Title = request.Title,
-            Sandbox = request.Sandbox,
             SessionOptions = request.SubSessions ? null : new AgentSessionOptions { SubSessions = false },
             DisabledToolPatterns = runtime.GetDisabledToolPatterns(parentSessionId),
             ParentSessionId = parentSessionId,
@@ -432,20 +431,6 @@ public sealed class CodeModeAgents : ICodeModeAgents, IAsyncDisposable
         });
         return new CodeModeAgentResult(session.SessionId, run.Status == HeadlessRunStatus.Completed, status, run.FinalMessage,
             run.Status == HeadlessRunStatus.Completed ? null : run.FailureMessage ?? $"The session ended: {status}.", run.Usage, clock.Elapsed) { Value = value };
-    }
-
-    // The sandbox a script asks for its session, under the rules of the model's own `alta session create --sandbox`: a
-    // session started by the script of a sandboxed session has that sandbox and no other, and a script turns a sandbox on,
-    // never off. Null when the choice stands.
-    private async Task<string?> RefuseSandboxAsync(string parentSessionId, string asked, CancellationToken cancellationToken)
-    {
-        var own = await _host.RuntimeService.GetSessionSandboxAsync(parentSessionId, cancellationToken).ConfigureAwait(false);
-        if (own.IsSandboxed)
-            return $"The session that runs the script is sandboxed (profile '{own.Choice.Profile}'): the sessions it starts have its sandbox, and the script chooses no other. Leave `sandbox` out.";
-        var wanted = asked.Trim();
-        return wanted.Equals(CodeAlta.Sandbox.SandboxProfiles.Off, StringComparison.OrdinalIgnoreCase) || wanted.Equals(OwnedSessionCommandService.ScopeSandbox, StringComparison.OrdinalIgnoreCase)
-            ? "A script turns a sandbox on, never off: the user chooses where sessions run without one. Leave `sandbox` out, or name a profile."
-            : null;
     }
 
     private static string SchemaRefusal(IReadOnlyList<string> problems)

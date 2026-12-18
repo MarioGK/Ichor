@@ -153,7 +153,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
                 ? new(_runtimeInstanceId, entry.Attachment, entry.ProviderId)
                 : null,
         };
-        Jobs = new SessionJobService(DeliverJobResultAsync);
+        // NOE: Direct job requests must pass the same check as GetJobStarterAsync.
+        Jobs = new SessionJobService(DeliverJobResultAsync) { RefuseStart = RefuseJobStart };
         _sessionViewCatalog.JournalStore.StateAppended += OnSessionStateAppended;
         instructionTemplateProvider.SessionToolPatterns = GetDisabledToolPatterns;
         instructionTemplateProvider.CodeModeOf = (sessionId, providerKey, modelId) => ScriptRuns?.CodeModeOf(sessionId, providerKey, modelId) ?? "off";
@@ -546,9 +547,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
     private ManagedPolicy _appliedPolicy = ManagedPolicy.None;
 
     // A policy that changes the modes narrows the attached sessions at once, as a change of their mode by the user would:
-    // their provider is told, and a run whose provider cannot take a narrower mode during it is stopped. A policy that now
-    // requires the sandbox stops the run of a session it sandboxes and releases its attachment, so that the provider,
-    // which may run its own tools in a process started outside the sandbox, starts again inside it at the next send.
+    // their provider is told, and a run whose provider cannot take a narrower mode during it is stopped.
+    // NOE: A new sandbox requirement stops attached providers, including those that run their own tools.
     private void OnManagedPolicyChanged(ManagedPolicy policy)
     {
         var before = Interlocked.Exchange(ref _appliedPolicy, policy);
@@ -558,9 +558,9 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         if (!modes && !confine) return;
         foreach (var entry in _entries.Values)
         {
-            if (entry.IsTerminated || entry.Attachment.IsRetiring || !HasOwnedCommandDefaults(entry)) continue;
+            if (entry.IsTerminated || entry.Attachment.IsRetiring) continue;
             var own = NormalizeOptionalText(entry.PermissionMode);
-            if (modes)
+            if (modes && HasOwnedCommandDefaults(entry))
             {
                 // A mode the session ran in that the policy now refuses stops its run when the provider cannot take another one at once.
                 var refused = policy.Refuses(own) || own is null && policy.Refuses(RawConfiguredPermissionMode(entry.ProviderKey));
@@ -590,13 +590,14 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
     {
         try
         {
-            if ((await GetSessionSandboxAsync(sessionId, CancellationToken.None).ConfigureAwait(false)).Choice.Source != CodeAlta.Sandbox.SandboxScope.Organization) return;
+            // NOE: Mandatory confinement blocks every local attachment regardless of its original scope.
+            if (!_managedPolicies.Current.SandboxRequired) return;
             await AbortAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
             await DetachRuntimeSessionAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or SessionInUseException or IOException)
         {
-            // The session went away or closes: its next attachment runs in the sandbox.
+            // The session went away or closes: its next attachment must satisfy the policy.
         }
     }
 
@@ -1797,6 +1798,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         ThrowIfStoppingChildren(parentSessionId, createdBy?.NoParent == true ? null : createdBy?.SourceSessionId);
         ArgumentNullException.ThrowIfNull(options);
         ValidateDiscoveryPaths(null, options);
+        // NOE: Refuse a requested profile before reserving an ID or persisting a project.
+        var sandbox = await CreatedSandboxAsync(options.Sandbox, createdBy, cancellationToken).ConfigureAwait(false);
         var creationPrompt = await ResolveCreationPromptAsync(null, options, spaceId, cancellationToken).ConfigureAwait(false);
         // A session without sub-sessions creates none; the options of a child are never wider than its creator's.
         var sessionOptions = await GetCreatedSessionOptionsAsync(options.SessionOptions, createdBy?.SourceSessionId, cancellationToken).ConfigureAwait(false);
@@ -1825,8 +1828,7 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
             ModelId = options.Model,
             ReasoningEffort = options.ReasoningEffort,
             PermissionMode = NormalizeOptionalText(options.PermissionMode),
-            Sandbox = await CreatedSandboxAsync(options.Sandbox, createdBy, options.ProviderKey ?? options.ProviderId.Value, options.Model, null, spaceId,
-                cancellationToken).ConfigureAwait(false),
+            Sandbox = sandbox,
             MemoryMode = NormalizeCreatedMemoryMode(options.MemoryMode),
             SessionKind = NormalizeOptionalText(options.SessionKind)?.ToLowerInvariant(),
             AgentPromptId = creationPrompt,
@@ -1993,6 +1995,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         using var projectCreation = ClaimProjectCreation(project);
 
         ValidateDiscoveryPaths(null, options, project);
+        // NOE: Refuse a requested profile before reserving an ID or persisting a project.
+        var sandbox = await CreatedSandboxAsync(options.Sandbox, createdBy, cancellationToken).ConfigureAwait(false);
         var creationPrompt = await ResolveCreationPromptAsync(project, options, spaceId, cancellationToken).ConfigureAwait(false);
         // A session without sub-sessions creates none; the options of a child are never wider than its creator's.
         var sessionOptions = await GetCreatedSessionOptionsAsync(options.SessionOptions, createdBy?.SourceSessionId, cancellationToken).ConfigureAwait(false);
@@ -2041,8 +2045,7 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
             ModelId = options.Model,
             ReasoningEffort = options.ReasoningEffort,
             PermissionMode = NormalizeOptionalText(options.PermissionMode),
-            Sandbox = await CreatedSandboxAsync(options.Sandbox, createdBy, options.ProviderKey ?? options.ProviderId.Value, options.Model, project.Id, spaceId,
-                cancellationToken).ConfigureAwait(false),
+            Sandbox = sandbox,
             MemoryMode = NormalizeCreatedMemoryMode(options.MemoryMode),
             SessionKind = NormalizeOptionalText(options.SessionKind)?.ToLowerInvariant(),
             AgentPromptId = creationPrompt,
@@ -2170,6 +2173,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
     {
         actorCancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_forwarding.IsClosed, this);
+        // NOE: Even a reused attachment must reject an explicit sandbox request.
+        SandboxProfiles.RequireOff(options.Sandbox);
         if (_transitions.TryGetValue(session.SessionId, out var transition))
             return new CoordinatorPreparation(null, transition);
         _entries.TryGetValue(session.SessionId, out var existing);
@@ -2224,7 +2229,9 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         var project = await ResolveProjectAsync(session, actorCancellationToken).ConfigureAwait(false);
         ValidateDiscoveryPaths(session, options, project);
         session.AgentPromptId = prompt;
-        var scratchpad = await InstructionScratchpadAsync(session, options, actorCancellationToken).ConfigureAwait(false);
+        // NOE: No sandbox scratchpad is available. Only unrestricted sessions can attach.
+        await EnsureUnrestrictedSessionAsync(session, options, actorCancellationToken).ConfigureAwait(false);
+        const string? scratchpad = null;
         var providerKey = options.ProviderKey ?? session.ResolvedProviderKey;
         var built = await _instructionTemplateProvider.BuildCoordinatorInstructionsAsync(session, project, options.Model, prompt, scratchpad, providerKey, actorCancellationToken).ConfigureAwait(false);
         // A session with no attachment is attached with these very instructions, unless what they read changes meanwhile.
@@ -2362,7 +2369,9 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         // The preparation built them a moment ago, for a session that had no attachment: they are built again only
         // when what they were built from changed since (a worktree that is gone, another project or model).
         AgentInstructionBundle instructions;
-        var scratchpad = await InstructionScratchpadAsync(session, options, cancellationToken).ConfigureAwait(false);
+        // NOE: No sandbox scratchpad is available. Only unrestricted sessions can attach.
+        await EnsureUnrestrictedSessionAsync(session, options, cancellationToken).ConfigureAwait(false);
+        const string? scratchpad = null;
         var providerKey = options.ProviderKey ?? session.ResolvedProviderKey;
         if (prepared is not null && prepared.Matches(session, project, options.Model, effectiveAgentPromptId, scratchpad))
         {
@@ -2411,10 +2420,9 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
             // Nobody is asked for a session nobody is in front of, and a session another one started takes the answers of that one.
             var secretAttachment = await SecretAttachmentOfAsync(session, cancellationToken).ConfigureAwait(false);
             using var secretWait = _secretWaits.Begin(session.SessionId);
-            // The variables its sandbox profile sets are read with it: a secret of theirs that asks before use is asked for in the same prompt.
-            var sandboxVariables = await SandboxVariablesAtAttachmentAsync(session.SessionId, cancellationToken).ConfigureAwait(false);
+            // NOE: Never read sandbox profile secrets.
             identity = await Identities.ResolveForAttachmentAsync(session.SpaceId, session.ProjectRef, session.SessionId, session.ParentSessionId,
-                secretAttachment, sandboxVariables, secretWait.Token, cancellationToken).ConfigureAwait(false);
+                secretAttachment, secretWait.Token, cancellationToken).ConfigureAwait(false);
         }
 
         if (identity.SecretProblems.Count > 0 && !_disposed && !string.IsNullOrWhiteSpace(session.SessionId))
@@ -2482,10 +2490,11 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         var savedLocalState = startNewSession ? null : await ReadLatestLocalStateAsync(session.SessionId, session.CreatedAt, cancellationToken).ConfigureAwait(false);
         // The persisted role wins over a descriptor a caller may have kept across a promotion or unlink.
         if (savedLocalState is not null) session.SideForkOpened = savedLocalState.SideForkOpened;
-        var policyAtAttach = _managedPolicies.Current;
+        // NOE: A new requirement may have arrived while the attachment was resolving credentials.
+        if (_managedPolicies.Current.SandboxRequired) throw new NotSupportedException(SandboxProfiles.Unsupported);
         var permissionMode = Governed(NormalizeOptionalText(startNewSession ? session.PermissionMode : savedLocalState?.PermissionMode), options.ProviderKey ?? session.ResolvedProviderKey);
         // So is the sandbox chosen for the session; its scopes are read again at each command.
-        var ownSandbox = NormalizeOptionalText(startNewSession ? session.Sandbox : savedLocalState?.Sandbox);
+        var ownSandbox = NormalizeOptionalText(startNewSession ? session.Sandbox : savedLocalState?.Sandbox ?? session.Sandbox);
         // A session does not leave its sandbox by changing model, as by changing provider: when its new model would not
         // sandbox it, the profile it runs with now becomes its own choice.
         string? keptSandbox = null;
@@ -2495,6 +2504,7 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
             ownSandbox = keptSandbox = keptProfile;
         }
 
+        SandboxProfiles.RequireOff(ownSandbox);
         var ownTitleMode = AgentSessionTitles.ParseMode(startNewSession ? session.TitleMode : savedLocalState?.TitleMode);
         var titleMode = ownTitleMode ?? _configStore.LoadGlobalSessionTitleMode();
         var hookScope = await CreateHookScopeAsync(session, project, options.WorkingDirectory, cancellationToken).ConfigureAwait(false);
@@ -2562,8 +2572,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
                 ? (id, token) => plugins.CreatePluginToolWrapperAsync(hookScope with { SessionId = id }, providerProviderId, options.Model, token)
                 : null,
             ProviderBoundary = providerBoundary,
-            // Where its built-in tools run: in the worker of its sandbox while it is sandboxed, read at each call.
-            BuiltInToolRouter = CreateSandboxToolRouter(session.SessionId, options.ProviderKey ?? session.ResolvedProviderKey, options.ProjectRoots, worktree ?? options.WorkingDirectory, processEnvironment),
+            // NOE: Check admission and every tool call before permitting host execution.
+            BuiltInToolRouter = CreateSandboxToolRouter(session.SessionId),
             OnPermissionRequest = options.OnPermissionRequest,
             OnUserInputRequest = options.OnUserInputRequest,
             OnConversationHeld = AskWhenConversationHeld ? ConversationHolds.Handler : null,
@@ -2758,7 +2768,7 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         // A policy that arrived while the session attached, before it was published, did not see it: it applies now.
         if (!string.Equals(ProviderPermissionMode(permissionMode, entry.ProviderKey), sessionOptions.PermissionMode, StringComparison.Ordinal))
             _ = NarrowAttachedPermissionModeAsync(session.SessionId, permissionMode, abortIfNotApplied: true);
-        if (_managedPolicies.Current.SandboxRequired && !policyAtAttach.SandboxRequired) _ = ConfineAttachedSessionAsync(session.SessionId);
+        if (_managedPolicies.Current.SandboxRequired) _ = ConfineAttachedSessionAsync(session.SessionId);
 
         return sessionHandleId;
         }
@@ -2956,7 +2966,7 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
                 }
 
                 // And what its sandbox allows, the same way: when it differs from what the agent was told.
-                var sandboxNote = await SandboxNoteForAsync(candidate, execution.Token).ConfigureAwait(false);
+                var sandboxNote = await SandboxNoteForAsync(candidate, sendOptions.ModelOverride, execution.Token).ConfigureAwait(false);
                 if (sandboxNote is { } sandboxTold)
                 {
                     sendOptions = sendOptions.WithInput(new AgentInput([.. sendOptions.Input.Items, new AgentInputItem.HostContext("sandbox", sandboxTold.Text)]));
@@ -5303,9 +5313,8 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
         _sessionViewCatalog.JournalStore.StateAppended -= OnSessionStateAppended;
         // The commands of the jobs are ended first: none tells its end to a session that is closing.
         var jobs = Jobs.DisposeAsync().AsTask();
-        // Then the sandboxes, with what their workers run.
-        var sandboxes = Task.Run(async () => { await jobs.ConfigureAwait(false); await DisposeSandboxWorkersAsync().ConfigureAwait(false); });
-        return new ValueTask(Task.WhenAll(jobs, sandboxes, _forwarding.CloseAsync(
+        // NOE: This runtime owns no sandbox workers.
+        return new ValueTask(Task.WhenAll(jobs, _forwarding.CloseAsync(
             () => Task.WhenAll(Permissions.DisposeAsync().AsTask(), ConversationHolds.DisposeAsync().AsTask()),
             async () =>
             {
@@ -5373,7 +5382,10 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
             throw new InvalidOperationException("Cannot steer a session without an active coordinator session.");
         }
 
-        await Task.CompletedTask.ConfigureAwait(false);
+        // NOE: Steering cannot bypass a profile requested after the run began.
+        SandboxProfiles.RequireOff(options.Sandbox);
+        if (await SandboxRefusalAsync(session.SessionId, cancellationToken).ConfigureAwait(false) is { } refusal)
+            throw new NotSupportedException(refusal);
         if (!_entries.TryGetValue(session.SessionId, out var entry) || entry.IsTerminated)
         {
             throw new InvalidOperationException(
@@ -6412,7 +6424,10 @@ public sealed partial class SessionRuntimeService : IAsyncDisposable
             ProviderKey = parent.ResolvedProviderKey,
             WorkingDirectory = parent.WorkingDirectory,
             ProjectRoots = [],
-            OnPermissionRequest = static (_, _) => Task.FromResult(new AgentPermissionDecision(AgentPermissionDecisionKind.AllowOnce)),
+            // NOE: An automatic parent delivery cannot approve an outside command.
+            OnPermissionRequest = static (request, _) => Task.FromResult(request is AgentCommandPermissionRequest { OutsideSandbox: true }
+                ? AgentPermissionDecision.DeniedByPolicy(SandboxProfiles.Unsupported)
+                : new AgentPermissionDecision(AgentPermissionDecisionKind.AllowOnce)),
             OnUserInputRequest = static (_, _) => Task.FromResult(new AgentUserInputResponse(new Dictionary<string, string>(StringComparer.Ordinal))),
         };
 

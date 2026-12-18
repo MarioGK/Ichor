@@ -170,6 +170,8 @@ public sealed partial class SessionPermissionService : IAsyncDisposable
     private async Task<AgentPermissionDecision> HandleOwnedDefaultAsync(AgentPermissionRequest request, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested || Volatile.Read(ref _disposeStarted) != 0) return new(AgentPermissionDecisionKind.Cancel);
+        // NOE: No approval mode may authorize a command outside a sandbox.
+        if (IsOutsideSandbox(request)) return AgentPermissionDecision.DeniedByPolicy(SandboxProfiles.Unsupported);
         if (Trusted) return OnlyTheUserAllows(request) ? AgentPermissionDecision.DeniedUnattended(OnlyTheUserReason(request)) : new(AgentPermissionDecisionKind.AllowOnce);
         if (SessionPolicy is not { } policyOf || string.IsNullOrWhiteSpace(request.SessionId))
             return _autoApproveOwnedPermissions() && !AlwaysAsks(request) ? new(AgentPermissionDecisionKind.AllowOnce) : NotAsked(request);
@@ -223,6 +225,8 @@ public sealed partial class SessionPermissionService : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentNullException.ThrowIfNull(request);
         if (cancellationToken.IsCancellationRequested || Volatile.Read(ref _disposeStarted) != 0) return new(AgentPermissionDecisionKind.Cancel);
+        // NOE: No approval mode may authorize a command outside a sandbox.
+        if (IsOutsideSandbox(request)) return AgentPermissionDecision.DeniedByPolicy(SandboxProfiles.Unsupported);
         if (Trusted) return OnlyTheUserAllows(request) ? AgentPermissionDecision.DeniedUnattended(OnlyTheUserReason(request)) : new(AgentPermissionDecisionKind.AllowOnce);
         if (SessionReviewTarget?.Invoke(sessionId) is not { } target) return AgentPermissionDecision.DeniedUnattended(SessionNotOpenReason);
         request = request with { SessionId = sessionId, ProviderId = target.ProviderId };
@@ -248,14 +252,13 @@ public sealed partial class SessionPermissionService : IAsyncDisposable
     // The denial of a request that nobody is asked about: one that only the user approves has no user to approve it,
     // another is denied by the permission mode that does not approve it.
     private static AgentPermissionDecision NotAsked(AgentPermissionRequest request)
-        => AlwaysAsks(request)
-            ? AgentPermissionDecision.DeniedUnattended("only the user can approve this request, and this run does not ask the user")
+        // NOE: Includes sends without an owned permission execution.
+        => IsOutsideSandbox(request) ? AgentPermissionDecision.DeniedByPolicy(SandboxProfiles.Unsupported)
+            : AlwaysAsks(request) ? AgentPermissionDecision.DeniedUnattended("only the user can approve this request, and this run does not ask the user")
             : AgentPermissionDecision.DeniedByPolicy("the permission mode of this session does not approve it, and this run does not ask the user");
 
     private static string OnlyTheUserReason(AgentPermissionRequest request)
         => request.RequiresUserDecision ? "the provider requires approval by a user, and this run has no user"
-            : IsOutsideSandbox(request)
-            ? "only the user can let a command run outside the sandbox of the session, and this run has no user"
             : request is AgentCredentialPermissionRequest { Action: AgentCredentialPermissionRequest.SignInAction }
             ? "only the user can let a session sign in to a website with their sign-in, and this run has no user"
             : request is AgentCredentialPermissionRequest
@@ -464,6 +467,8 @@ public sealed partial class SessionPermissionService : IAsyncDisposable
     internal async Task<AgentPermissionDecision> HandleOwnedCommandAsync(OwnedPermissionExecution execution,
         AgentPermissionRequest request, CancellationToken cancellationToken)
     {
+        // NOE: Reject direct provider requests before review or any permission grant.
+        if (IsOutsideSandbox(request)) return AgentPermissionDecision.DeniedByPolicy(SandboxProfiles.Unsupported);
         // The request of a script waits its turn among the questions of its run before it is shown (an execution that has
         // closed hands the request over below, to one that takes the turn).
         IDisposable? wait = null;
@@ -839,6 +844,11 @@ public sealed partial class SessionPermissionService : IAsyncDisposable
             if (_stopped || cancellationToken.IsCancellationRequested)
             {
                 completion.SetResult(new(AgentPermissionDecisionKind.Cancel));
+            }
+            // NOE: A trusted callback cannot bypass the outside-command refusal.
+            else if (IsOutsideSandbox(request))
+            {
+                completion.SetResult(AgentPermissionDecision.DeniedByPolicy(SandboxProfiles.Unsupported));
             }
             else if (autoApprove && !AlwaysAsks(request))
             {

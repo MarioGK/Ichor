@@ -168,8 +168,8 @@ internal sealed partial class SessionFallbackCoordinator
         // Only a provider of the space of the session is approved for it.
         if (!notice.Scope.IsProviderAvailable(target.ProviderKey)) return false;
         if (!IsUsable(target, states)) return false;
-        // A sandboxed session goes on only where its sandbox holds its tools.
-        return !notice.Sandboxed || SandboxedProviders.RunsInSandbox(_commands.SelectionProvider?.Invoke(new ModelProviderId(target.ProviderKey))?.ProviderType);
+        // NOE: No fallback provider can satisfy a local sandbox requirement.
+        return !notice.Sandboxed;
     }
 
     private bool IsExhausted(string providerKey, DateTimeOffset now)

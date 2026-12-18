@@ -517,8 +517,16 @@ public sealed partial class OwnedSessionCommandService : IAsyncDisposable
     public Task<SessionViewDescriptor> CreateDraftSessionAsync(ProjectDescriptor? project, ModelProviderDescriptor provider, string? title,
         AltaActorProvenance? createdBy, string? worktreeDirectory, string? spaceId, string? permissionMode, string? sessionId, string? parentSessionId,
         AgentSessionOptions? sessionOptions, string? agentPromptId, string? sessionKind, string? memoryMode)
+        => CreateDraftSessionAsync(project, provider, title, createdBy, worktreeDirectory, spaceId, permissionMode, sessionId, parentSessionId,
+            sessionOptions, agentPromptId, sessionKind, memoryMode, sandbox: null);
+
+    // NOE: Apply an explicit headless off choice before the first attachment checks inherited profiles.
+    internal Task<SessionViewDescriptor> CreateDraftSessionAsync(ProjectDescriptor? project, ModelProviderDescriptor provider, string? title,
+        AltaActorProvenance? createdBy, string? worktreeDirectory, string? spaceId, string? permissionMode, string? sessionId, string? parentSessionId,
+        AgentSessionOptions? sessionOptions, string? agentPromptId, string? sessionKind, string? memoryMode, string? sandbox)
     {
         ArgumentNullException.ThrowIfNull(provider);
+        SandboxProfiles.RequireOff(sandbox);
         if (!provider.IsEnabled) throw new ArgumentException("An enabled provider is required.", nameof(provider));
         if (worktreeDirectory is not null && (project is null || !Path.IsPathFullyQualified(worktreeDirectory)))
             throw new ArgumentException("A worktree is the absolute folder of a project session.", nameof(worktreeDirectory));
@@ -539,7 +547,7 @@ public sealed partial class OwnedSessionCommandService : IAsyncDisposable
         var policy = SessionExecutionPolicy.CapturePreferred(provider.ProviderId, directory,
             project is null ? [] : [directory], project, provider.DefaultModelId, provider.DefaultReasoningEffort, resolvedPrompt, sessionKind);
         var options = SessionExecutionPolicy.BuildOptions(policy, ToolsFor(null, project, worktreeDirectory ?? directory, provider.ProviderId.Value, provider.DefaultModelId, sessionOptions),
-            _runtime.Permissions.OwnedDefaultPermissionHandler, _runtime.Permissions.OwnedDefaultUserInputHandler, permissionMode, AgentSessionOptions.Stored(sessionOptions), normalizedMemoryMode);
+            _runtime.Permissions.OwnedDefaultPermissionHandler, _runtime.Permissions.OwnedDefaultUserInputHandler, permissionMode, AgentSessionOptions.Stored(sessionOptions), normalizedMemoryMode, sandbox);
         return Plugins is null ? Create(options) : CreateWithPluginsAsync(Plugins, options);
 
         Task<SessionViewDescriptor> Create(SessionExecutionOptions options)

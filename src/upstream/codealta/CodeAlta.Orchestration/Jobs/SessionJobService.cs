@@ -76,6 +76,9 @@ public sealed class SessionJobService : IAsyncDisposable
     /// <summary>Gets or sets what starts a command. Tests of a host that creates the jobs itself replace it.</summary>
     internal ShellCommandStarter Starter { get; set; }
 
+    // NOE: A runtime checks the actual session at launch, even when a caller supplies a starter.
+    internal Func<string, SessionJobStart?>? RefuseStart { get; init; }
+
     /// <summary>
     /// Gets or sets when the jobs must have ended: the end of a headless run that has a time limit, after which nobody
     /// reads their result. A job started before it is given at most the time left, less a margin to read its result and
@@ -113,6 +116,7 @@ public sealed class SessionJobService : IAsyncDisposable
         if (request.Command.Length > MaxCommandCharacters) throw new ArgumentException("The command line is too long.", nameof(request));
         if (request.Timeout is { } timeout && (timeout <= TimeSpan.Zero || timeout > MaxTimeout)) throw new ArgumentException("The timeout is not a time a job can be given.", nameof(request));
         if (!Directory.Exists(request.Folder)) return new("no_folder", null);
+        if (RefuseStart?.Invoke(request.SessionId) is { } refusal) return refusal;
         // A job of a run that has a deadline tells its end before the run ends, so that its session reads it.
         request = request with { Timeout = CapToDeadline(request.Timeout) };
 

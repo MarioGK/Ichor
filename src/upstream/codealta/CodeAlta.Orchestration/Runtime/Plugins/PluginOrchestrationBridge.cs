@@ -246,14 +246,10 @@ public sealed partial class PluginOrchestrationBridge
         ArgumentNullException.ThrowIfNull(executionOptions);
         ArgumentNullException.ThrowIfNull(input);
 
+        // NOE: Refuse the run before invoking any plugin hooks or tools on the host.
+        SandboxProfiles.RequireOff(executionOptions.Sandbox);
         var scope = interactive ? options! : MarkHeadless(options);
         var (effectiveOptions, sandboxServers) = await ResolveAccessAsync(scope, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(executionOptions.Sandbox) && sandboxServers is null
-            && !string.Equals(executionOptions.Sandbox.Trim(), CodeAlta.Sandbox.SandboxProfiles.Off, StringComparison.OrdinalIgnoreCase))
-        {
-            effectiveOptions = effectiveOptions with { UnrestrictedSession = false };
-            sandboxServers = [];
-        }
 
         // Recreate plugin tools from admitted registrations, never carry forward an old run's wrappers.
         var existing = HostTools(executionOptions.Tools);

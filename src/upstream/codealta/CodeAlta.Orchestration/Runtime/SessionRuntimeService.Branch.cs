@@ -172,8 +172,10 @@ public sealed partial class SessionRuntimeService
         if (target.Hidden) target.TitleSource = source.TitleSource;
         target.CreatedBy = request.CreatedBy;
         target.Options = forkOptions;
-        // A sandboxed session forks only into its sandbox, whatever the source had.
-        target.Sandbox = await GetCreatedSessionSandboxAsync(request.CreatedBy?.SourceSessionId, cancellationToken).ConfigureAwait(false) ?? target.Sandbox;
+        // NOE: Neither the source nor the creator can lose a sandbox requirement through a fork.
+        if (await SandboxRefusalAsync(source.SessionId, cancellationToken).ConfigureAwait(false) is not null
+            || await GetCreatedSessionSandboxAsync(request.CreatedBy?.SourceSessionId, cancellationToken).ConfigureAwait(false) is not null)
+            return new(SandboxProfiles.CapabilityNotSupported);
         target.WorktreeDirectory = request.LeaveWorktree ? null : NormalizeOptionalText(request.WorktreeDirectory) ?? source.WorktreeDirectory;
         // Nor more tools than its source and the session that forks it.
         InheritForkToolPatterns(target.SessionId, source.SessionId, target.ParentSessionId, request.CreatedBy?.SourceSessionId);

@@ -114,12 +114,11 @@ public sealed partial class SessionRuntimeService
 
         var sandbox = string.IsNullOrWhiteSpace(session.SessionId)
             ? default
-            : await GetSessionSandboxAsync(session.SessionId, cancellationToken).ConfigureAwait(false);
+            : await TryGetSessionSandboxAsync(session.SessionId, cancellationToken).ConfigureAwait(false);
         var isSandboxed = sandbox?.IsSandboxed == true;
         if (!isSandboxed)
         {
-            // Draft or newly-created sessions are not attached yet, so GetSessionSandboxAsync returns None;
-            // resolve effective sandbox directly from the descriptor + Space/config defaults (matching InstructionScratchpadAsync).
+            // NOE: Drafts have no attachment yet. Resolve their descriptor and scope settings directly.
             var ownSandbox = NormalizeOptionalText(localState?.Sandbox ?? session.Sandbox);
             var draftProvider = NormalizeOptionalText(session.ResolvedProviderKey) ?? NormalizeOptionalText(session.ProviderId);
             var resolvedSandbox = await ResolveSandboxAsync(ownSandbox, draftProvider, session.ModelId, session.ProjectRef, session.SpaceId, cancellationToken).ConfigureAwait(false);
