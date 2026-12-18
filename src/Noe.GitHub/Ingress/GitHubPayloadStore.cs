@@ -22,24 +22,42 @@ public sealed class GitHubPayloadStore
         _root = GitHubIngressOptions.RequirePrivatePayloadDirectory(options.PayloadDirectory);
         PayloadRetention = options.PayloadRetention > TimeSpan.Zero ? options.PayloadRetention : TimeSpan.FromDays(7);
         StagingDirectory = Path.Combine(_root, "staging");
+        // A symlinked root would have its target chmod-ed below and every payload written through it (R-RET15A L10).
         CreatePrivateDirectory(_root);
+        CreatePrivateDirectory(StagingDirectory);
+        CreatePrivateDirectory(Path.Combine(_root, "sha256"));
     }
 
     internal TimeSpan PayloadRetention { get; }
 
-    private static void CreatePrivateDirectory(string path)
+    /// <summary>
+    /// Creates <paramref name="path"/> owner-only (0700 on Unix) or tightens an existing directory to that mode. A
+    /// symbolic link or reparse point is refused before any mode change, since chmod follows links (R-RET15A L10).
+    /// </summary>
+    internal static void CreatePrivateDirectory(string path)
     {
+        RejectLink(path);
         if (OperatingSystem.IsWindows())
         {
             Directory.CreateDirectory(path);
+            RejectLink(path);
             return;
         }
 
         const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         Directory.CreateDirectory(path, OwnerOnly);
+        // A link swapped in after the first check must not redirect the chmod.
+        RejectLink(path);
         // CreateDirectory leaves an existing directory's mode alone; tighten it too.
         if (File.GetUnixFileMode(path) != OwnerOnly)
             File.SetUnixFileMode(path, OwnerOnly);
+    }
+
+    private static void RejectLink(string path)
+    {
+        var info = new DirectoryInfo(path);
+        if (info.LinkTarget is not null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
+            throw new InvalidOperationException($"GitHub payload directory '{path}' must not be a symbolic link or reparse point.");
     }
 
     public string StagingDirectory { get; }
@@ -124,7 +142,8 @@ public sealed class GitHubPayloadStore
     {
         ArgumentNullException.ThrowIfNull(body);
         var target = PathFor(body.Digest);
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        CreatePrivateDirectory(Path.Combine(_root, "sha256"));
+        CreatePrivateDirectory(Path.GetDirectoryName(target)!);
         // An existing file is trusted only if it still hashes to its address; a tampered one is replaced.
         bool replaceTampered = false;
         if (File.Exists(target))

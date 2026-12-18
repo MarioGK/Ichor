@@ -10,8 +10,9 @@ namespace Noe.Secrets.Masking;
 
 /// <summary>
 /// Use one instance per ordered stream. Flush only at end of stream. Every secret of at least
-/// <see cref="MinEncodedFormLength"/> characters is also masked in its JSON-escaped, base64, base64url and
-/// URL-encoded forms, so a tool that re-encodes a value cannot smuggle it past the mask.
+/// <see cref="MinEncodedFormLength"/> characters is also masked in its JSON-escaped (including <c>\/</c> and
+/// lowercase <c>\u00xx</c>), base64, base64url and URL-encoded (upper- and lowercase <c>%XX</c>) forms, so a tool
+/// that re-encodes a value cannot smuggle it past the mask.
 /// </summary>
 public sealed class StreamingSecretMasker
 {
@@ -38,18 +39,21 @@ public sealed class StreamingSecretMasker
         if (secret.Length < MinEncodedFormLength)
             return [secret];
 
-        var forms = new List<string>(8) { secret };
+        var forms = new List<string>(24) { secret };
         var bytes = Encoding.UTF8.GetBytes(secret);
         try
         {
-            forms.Add(JsonEncodedText.Encode(secret).Value);
-            forms.Add(JsonEncodedText.Encode(secret, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).Value);
+            AddJsonForms(forms, secret);
             var base64 = Convert.ToBase64String(bytes);
             forms.Add(base64);
             forms.Add(base64.TrimEnd('='));
             forms.Add(Base64Url.EncodeToString(bytes));
-            forms.Add(Uri.EscapeDataString(secret));
-            forms.Add(WebUtility.UrlEncode(secret));
+            foreach (var percent in (ReadOnlySpan<string>)[Uri.EscapeDataString(secret), WebUtility.UrlEncode(secret)])
+            {
+                forms.Add(percent);
+                // Many encoders emit lowercase hex (%2f); only the escape digits change case (R-RET15A M4).
+                forms.Add(LowercasePercentHex(percent));
+            }
         }
         finally
         {
@@ -57,6 +61,73 @@ public sealed class StreamingSecretMasker
         }
 
         return forms.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>
+    /// JSON spellings of <paramref name="secret"/> across common encoders (R-RET15A M4): System.Text.Json's default
+    /// (escapes <c>+ &lt; &gt; &amp; '</c> and non-ASCII) and relaxed escaping, an HTML-safe profile that escapes only
+    /// <c>&lt; &gt; &amp;</c> (as Go does), each with upper- and lowercase <c>\uXXXX</c> hex and with <c>/</c> left raw or
+    /// written as <c>\/</c> (as PHP and others do).
+    /// </summary>
+    private static void AddJsonForms(List<string> forms, string secret)
+    {
+        var relaxed = JsonEncodedText.Encode(secret, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).Value;
+        // Relaxed output never contains these characters inside an escape sequence, so a plain replace is exact.
+        var htmlSafe = relaxed.Replace("<", "\\u003C", StringComparison.Ordinal)
+            .Replace(">", "\\u003E", StringComparison.Ordinal)
+            .Replace("&", "\\u0026", StringComparison.Ordinal);
+        foreach (var json in (ReadOnlySpan<string>)[JsonEncodedText.Encode(secret).Value, relaxed, htmlSafe])
+        {
+            foreach (var cased in (ReadOnlySpan<string>)[json, LowercaseJsonUnicodeHex(json)])
+            {
+                forms.Add(cased);
+                // '/' is never part of an escape sequence in these outputs.
+                forms.Add(cased.Replace("/", "\\/", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    /// <summary>Lowercases the hex digits of every <c>%XX</c> escape and leaves every other character exact.</summary>
+    private static string LowercasePercentHex(string encoded)
+    {
+        var chars = encoded.ToCharArray();
+        for (var i = 0; i + 2 < chars.Length; i++)
+        {
+            if (chars[i] == '%' && char.IsAsciiHexDigit(chars[i + 1]) && char.IsAsciiHexDigit(chars[i + 2]))
+            {
+                chars[i + 1] = char.ToLowerInvariant(chars[i + 1]);
+                chars[i + 2] = char.ToLowerInvariant(chars[i + 2]);
+                i += 2;
+            }
+        }
+
+        return new string(chars);
+    }
+
+    /// <summary>
+    /// Lowercases the hex digits of every <c>\uXXXX</c> escape. Other escapes such as <c>\\</c> are skipped whole, so
+    /// an escaped backslash followed by literal text is never mistaken for a unicode escape.
+    /// </summary>
+    private static string LowercaseJsonUnicodeHex(string json)
+    {
+        var chars = json.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (chars[i] != '\\' || i + 1 >= chars.Length)
+                continue;
+            if (chars[i + 1] == 'u' && i + 5 < chars.Length)
+            {
+                for (var j = i + 2; j <= i + 5; j++)
+                    chars[j] = char.ToLowerInvariant(chars[j]);
+                i += 5;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        return new string(chars);
     }
 
     public string ProcessChunk(ReadOnlySpan<char> chunk) => Process(chunk, false);

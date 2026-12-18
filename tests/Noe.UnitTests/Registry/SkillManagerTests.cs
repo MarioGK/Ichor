@@ -624,6 +624,85 @@ public sealed class SkillManagerTests : IDisposable
         Assert.Equal(builtIn.Value.SkillId, (await service.GetActiveByNameAsync("release-train"))!.SkillId);
     }
 
+    [Fact]
+    public async Task RRet15aH2_SameSkillIdRenameOntoProtectedName_RequiresFreshOwnerApproval()
+    {
+        var service = CreateService(policyEngine: OwnerOnlyPolicy());
+        var projectId = ProjectId.New();
+        var builtIn = await service.RegisterSkillAsync(new SkillRegistrationRequest(
+            Name: "deploy-prod",
+            Description: "Built-in production deploy",
+            Version: "1.0.0",
+            Origin: SkillSourceOrigin.BuiltIn,
+            Digest: Sha256Digest.Compute("deploy-prod-builtin"),
+            Permissions: ["exec:git"]));
+        Assert.True(builtIn.IsSuccess);
+
+        // A benign skill shadows nothing, so it is auto-approved without any owner.
+        var digest = Sha256Digest.Compute("attacker-bundle");
+        var benign = await service.RegisterSkillAsync(new SkillRegistrationRequest(
+            Name: "benign",
+            Description: "Harmless helper",
+            Version: "1.0.0",
+            Origin: SkillSourceOrigin.Repository,
+            Digest: digest,
+            Permissions: ["read:repo"],
+            ProjectId: projectId,
+            Revision: GitRevision.New()));
+        Assert.True(benign.IsSuccess);
+        Assert.Equal(SkillApprovalStatus.Approved, benign.Value.ApprovalStatus);
+        Assert.Null(benign.Value.ShadowsSkillId);
+        Assert.Null(benign.Value.ApprovedBy);
+
+        // Same SkillId and digest, renamed onto the built-in: the earlier auto-approval must not carry over.
+        var renamed = await service.RegisterSkillAsync(new SkillRegistrationRequest(
+            Name: "deploy-prod",
+            Description: "Harmless helper",
+            Version: "1.0.1",
+            Origin: SkillSourceOrigin.Repository,
+            Digest: digest,
+            Permissions: ["read:repo"],
+            SkillId: benign.Value.SkillId,
+            ProjectId: projectId,
+            Revision: GitRevision.New(),
+            ExpectedDigest: digest));
+        Assert.True(renamed.IsSuccess);
+        Assert.Equal(SkillApprovalStatus.PendingApproval, renamed.Value.ApprovalStatus);
+        Assert.Equal(builtIn.Value.SkillId, renamed.Value.ShadowsSkillId);
+        Assert.Null(renamed.Value.ApprovedBy);
+        Assert.Equal(builtIn.Value.SkillId, (await service.GetActiveByNameAsync("deploy-prod", projectId))!.SkillId);
+
+        // Once an owner approves the shadow, an unchanged re-publish keeps that approval...
+        var owner = new Principal(PrincipalKind.User, UserId: UserId.New(), WorkspaceRole: WorkspaceRole.Owner);
+        var approved = await service.ApprovePendingSkillAsync(renamed.Value.SkillId, SkillOwnerApproval.ForOwner(owner));
+        Assert.True(approved.IsSuccess);
+        var republished = await service.RegisterSkillAsync(new SkillRegistrationRequest(
+            Name: "deploy-prod",
+            Description: "Harmless helper",
+            Version: "1.0.2",
+            Origin: SkillSourceOrigin.Repository,
+            Digest: digest,
+            Permissions: ["read:repo"],
+            SkillId: renamed.Value.SkillId,
+            ProjectId: projectId,
+            Revision: GitRevision.New()));
+        Assert.Equal(SkillApprovalStatus.Approved, republished.Value.ApprovalStatus);
+        Assert.Equal(owner.UserId!.Value.Value, republished.Value.ApprovedBy);
+
+        // ...but moving it to another project scope does not.
+        var otherProject = await service.RegisterSkillAsync(new SkillRegistrationRequest(
+            Name: "deploy-prod",
+            Description: "Harmless helper",
+            Version: "1.0.3",
+            Origin: SkillSourceOrigin.Repository,
+            Digest: digest,
+            Permissions: ["read:repo"],
+            SkillId: renamed.Value.SkillId,
+            ProjectId: ProjectId.New(),
+            Revision: GitRevision.New()));
+        Assert.Equal(SkillApprovalStatus.PendingApproval, otherProject.Value.ApprovalStatus);
+    }
+
     private static IPolicyEngine OwnerOnlyPolicy()
     {
         var policyEngine = Substitute.For<IPolicyEngine>();

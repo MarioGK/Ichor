@@ -750,9 +750,17 @@ public sealed class SkillRegistryService : ISkillRegistry
 
             if (shadowedTarget is not null)
             {
+                // An owner approval carries over only to the exact shadowing it approved: same name, same shadowed
+                // skill, same project scope and digest, and an approval an owner actually recorded. A skill that was
+                // auto-approved while it shadowed nothing cannot keep its SkillId and digest and be renamed onto a
+                // protected skill without fresh owner approval (R-RET15A H2).
                 var isSameApprovedDigest = existingById is not null
                     && existingById.ApprovalStatus == SkillApprovalStatus.Approved
-                    && existingById.Digest == request.Digest;
+                    && existingById.ApprovedBy is not null
+                    && existingById.Digest == request.Digest
+                    && existingById.Name.Equals(request.Name, StringComparison.OrdinalIgnoreCase)
+                    && existingById.ShadowsSkillId == shadowedTarget.SkillId
+                    && existingById.ProjectId == request.ProjectId;
 
                 if (isSameApprovedDigest && request.OwnerApproval is null && preverifiedApproval is null)
                 {

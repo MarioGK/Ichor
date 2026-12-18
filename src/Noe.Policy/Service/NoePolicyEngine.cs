@@ -14,7 +14,12 @@ namespace Noe.Policy.Service;
 /// </summary>
 public sealed class NoePolicyEngine : IPolicyEngine
 {
-    private static readonly ImmutableHashSet<string> StepUpCapabilities = new HashSet<string>(StringComparer.Ordinal)
+    /// <summary>
+    /// Matched case-insensitively against both the full capability key and its base name (the part before any
+    /// <c>:qualifier</c>), so <c>Secret.Reveal</c> or <c>secret.reveal:db_password</c> still require step-up. Use
+    /// <see cref="IsStepUpCapability"/> rather than reading this set directly (R-REAUDITLAST H1).
+    /// </summary>
+    private static readonly ImmutableHashSet<string> StepUpCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "authority.recover",
         "authority.transfer",
@@ -26,7 +31,16 @@ public sealed class NoePolicyEngine : IPolicyEngine
         "policy.edit",
         "ledger.resolve",
         "member.role.set",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
+    }.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Instance-wide capability prefixes: the authority term and the peer fleet (R-RET15A M3).</summary>
+    private static readonly ImmutableArray<string> InstanceLevelPrefixes = ["authority.", "peer."];
+
+    /// <summary>Instance-wide capabilities, matched like <see cref="StepUpCapabilities"/> (R-RET15A M3).</summary>
+    private static readonly ImmutableHashSet<string> InstanceLevelExact = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "secret.rotate",
+    }.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly ImmutableHashSet<string> CollaboratorDeniedPrefixes = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -598,13 +612,27 @@ public sealed class NoePolicyEngine : IPolicyEngine
             return new Decision(false, "User principal is missing WorkspaceRole.");
         }
 
+        // A workspace role means nothing without its workspace: a role carried by a principal resolved for no
+        // workspace grants nothing, even on resources that name none (R-RET15A M3).
+        if (!principal.IsInstanceAdmin && (principal.WorkspaceId is not { } principalWorkspace || principalWorkspace == default))
+        {
+            return new Decision(false, $"User principal has WorkspaceRole '{role}' but no workspace, so it cannot exercise '{capKey}'.");
+        }
+
         // A workspace role means nothing outside its workspace. Only an instance administrator crosses workspaces.
         if (resource.WorkspaceId is { } resourceWorkspace && !principal.IsInWorkspace(resourceWorkspace))
         {
             return new Decision(false, $"User principal is not scoped to workspace '{resourceWorkspace.Value}' for '{capKey}'.");
         }
 
-        if (StepUpCapabilities.Contains(capKey))
+        // Instance-level operations on a resource that belongs to no workspace (the authority term, the peer fleet,
+        // vault key rotation, instance credentials) are not any workspace owner's to perform (R-RET15A M3).
+        if (resource.WorkspaceId is null && !principal.IsInstanceAdmin && IsInstanceLevelCapability(capKey))
+        {
+            return new Decision(false, $"Only an instance administrator may exercise instance-level '{capKey}'.");
+        }
+
+        if (IsStepUpCapability(capKey))
         {
             if (role != WorkspaceRole.Owner)
             {
@@ -631,9 +659,40 @@ public sealed class NoePolicyEngine : IPolicyEngine
         };
     }
 
+    /// <summary>
+    /// Capabilities that act on the whole instance rather than one workspace: everything under
+    /// <see cref="InstanceLevelPrefixes"/>, the exact keys in <see cref="InstanceLevelExact"/>, and the instance
+    /// admin credentials (vault master key, GitHub App key, Agent37 and NetBird admin keys).
+    /// </summary>
+    private static bool IsInstanceLevelCapability(string capKey) =>
+        InstanceLevelExact.Contains(capKey.Trim())
+        || InstanceLevelExact.Contains(CapabilityBaseName(capKey))
+        || InstanceLevelPrefixes.Any(p => capKey.TrimStart().StartsWith(p, StringComparison.OrdinalIgnoreCase))
+        || (TryMapAdminCredentialKind(capKey, out var kind) && kind != CredentialKind.AssignedProjectProviderGrant);
+
+    /// <summary>
+    /// The capability name without its <c>:qualifier</c> and surrounding whitespace. Deny-side checks (step-up,
+    /// instance-level, admin credentials, role deny prefixes) match it case-insensitively so qualifying or re-casing a
+    /// privileged capability cannot slip past them; allow-side lists keep exact matching and so fail closed.
+    /// </summary>
+    private static string CapabilityBaseName(string capKey)
+    {
+        var separator = capKey.IndexOf(':', StringComparison.Ordinal);
+        return (separator < 0 ? capKey : capKey[..separator]).Trim();
+    }
+
+    private static bool IsStepUpCapability(string capKey) =>
+        StepUpCapabilities.Contains(capKey.Trim()) || StepUpCapabilities.Contains(CapabilityBaseName(capKey));
+
+    private static bool StartsWithAny(ImmutableHashSet<string> prefixes, string capKey)
+    {
+        var trimmed = capKey.TrimStart();
+        return prefixes.Any(p => trimmed.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static Decision AuthorizeCollaborator(string capKey)
     {
-        if (CollaboratorDeniedPrefixes.Any(p => capKey.StartsWith(p, StringComparison.Ordinal)))
+        if (StartsWithAny(CollaboratorDeniedPrefixes, capKey))
         {
             return new Decision(false, $"Collaborators cannot exercise '{capKey}'.");
         }
@@ -649,7 +708,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
 
     private static Decision AuthorizeViewer(string capKey)
     {
-        if (ViewerDeniedPrefixes.Any(p => capKey.StartsWith(p, StringComparison.Ordinal)))
+        if (StartsWithAny(ViewerDeniedPrefixes, capKey))
         {
             return new Decision(false, $"Viewers cannot exercise '{capKey}'.");
         }
@@ -679,7 +738,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
             return new Decision(guard.IsAllowed, guard.Reason);
         }
 
-        if (StepUpCapabilities.Contains(capKey))
+        if (IsStepUpCapability(capKey))
         {
             if (trustLevel != PeerTrustLevel.TrustedAdmin)
             {
@@ -712,7 +771,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
 
     private static Decision AuthorizeSystem(string capKey)
     {
-        if (StepUpCapabilities.Contains(capKey))
+        if (IsStepUpCapability(capKey))
         {
             return new Decision(
                 Allowed: false,
@@ -730,7 +789,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
             return new Decision(false, "Specialist principal requires a RunId.");
         }
 
-        if (StepUpCapabilities.Contains(capKey) || TryMapAdminCredentialKind(capKey, out _))
+        if (IsStepUpCapability(capKey) || TryMapAdminCredentialKind(capKey, out _))
         {
             return new Decision(false, $"Specialist cannot exercise privileged capability '{capKey}'.");
         }
@@ -762,7 +821,8 @@ public sealed class NoePolicyEngine : IPolicyEngine
 
     private static bool TryMapAdminCredentialKind(string capKey, out CredentialKind kind)
     {
-        switch (capKey)
+        // Qualified or re-cased spellings map like the bare name (R-REAUDITLAST H1).
+        switch (CapabilityBaseName(capKey).ToLowerInvariant())
         {
             case "credential.vault":
             case "credential.vault_key":

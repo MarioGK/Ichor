@@ -190,7 +190,8 @@ internal static class GitHubWebhookBodySpooler
 
     internal static (FileStream Stream, string Path) CreateStagingFile(string stagingDirectory)
     {
-        Directory.CreateDirectory(stagingDirectory);
+        // Owner-only and never a symlink, like the payload root it lives in (R-RET15A L10).
+        GitHubPayloadStore.CreatePrivateDirectory(stagingDirectory);
         var path = Path.Combine(stagingDirectory, $"{Guid.NewGuid():N}{GitHubPayloadStore.StagingSuffix}");
         var options = new FileStreamOptions
         {

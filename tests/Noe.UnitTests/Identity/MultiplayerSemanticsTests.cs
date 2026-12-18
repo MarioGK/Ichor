@@ -841,6 +841,158 @@ public sealed class MultiplayerSemanticsTests
         Assert.NotNull(ownerApprove.Value.DecidedAt);
     }
 
+    [Fact]
+    public async Task RRet15aH1_DriveLearning_ForeignWorkspaceOwner_CannotDecideProposal()
+    {
+        var (service, store, _, _, _) = CreateInMemoryHarness();
+        var workspaceB = WorkspaceId.New();
+        var projectId = ProjectId.New();
+        Principal ownerA = Owner();
+        Principal collabA = Collaborator();
+        Principal ownerB = Owner(workspaceId: workspaceB);
+        await service.SetWorkspaceMemberCountAsync(Workspace, 2);
+
+        var proposal = await service.SubmitLearningProposalAsync(collabA, Workspace, projectId, "BOT.md", 1, "+Prefer small PRs.");
+        Assert.True(proposal.IsSuccess);
+        Assert.Equal(LearningProposalState.Open, proposal.Value.State);
+        string proposalId = proposal.Value.ProposalId;
+        Assert.Equal(Workspace, (await store.GetLearningProposalAsync(proposalId, CancellationToken.None))!.WorkspaceId);
+
+        // Workspace B's owner neither approves nor rejects, in their own workspace or by naming workspace A.
+        foreach (bool approve in new[] { true, false })
+        {
+            var inOwnWorkspace = await service.DecideLearningProposalAsync(ownerB, proposalId, approve, workspaceB);
+            Assert.Equal(NoeErrorCode.PolicyDenied, inOwnWorkspace.Error!.Code);
+            var namingA = await service.DecideLearningProposalAsync(ownerB, proposalId, approve, Workspace);
+            Assert.Equal(NoeErrorCode.PolicyDenied, namingA.Error!.Code);
+            var viaInterface = await service.DecideLearningAsync(ownerB, proposalId, approve, CancellationToken.None);
+            Assert.Equal(NoeErrorCode.PolicyDenied, viaInterface.Error!.Code);
+        }
+
+        // Workspace A's owner cannot decide it under another workspace either.
+        var mismatched = await service.DecideLearningProposalAsync(ownerA with { IsInstanceAdmin = false }, proposalId, true, workspaceB);
+        Assert.Equal(NoeErrorCode.PolicyDenied, mismatched.Error!.Code);
+
+        Assert.Equal(LearningProposalState.Open, (await store.GetLearningProposalAsync(proposalId, CancellationToken.None))!.Proposal.State);
+
+        var decided = await service.DecideLearningAsync(ownerA, proposalId, approve: false, CancellationToken.None);
+        Assert.True(decided.IsSuccess);
+        Assert.Equal(LearningProposalState.Rejected, decided.Value.State);
+        Assert.Equal(ownerA.UserId, decided.Value.DecidedBy);
+    }
+
+    [Fact]
+    public async Task RRet15aH1_DriveLearning_LegacyUnboundProposal_OnlyInstanceAdminDecides()
+    {
+        var (service, store, _, _, _) = CreateInMemoryHarness();
+        var projectId = ProjectId.New();
+        var legacy = new DriveLearningProposal(
+            ProposalId: Guid.CreateVersion7().ToString("D"),
+            ProjectId: projectId,
+            Path: "TEAM.md",
+            BaseVersion: 3,
+            Patch: "+Legacy learning.",
+            ProposedByUserId: UserId.New(),
+            SourceThreadId: null,
+            State: LearningProposalState.Open);
+        await store.InsertLearningProposalAsync(new LearningProposalRecord(legacy, BaseTime), CancellationToken.None);
+
+        Principal ownerA = Owner();
+        Principal ownerB = Owner(workspaceId: WorkspaceId.New());
+        foreach (Principal owner in new[] { ownerA, ownerB })
+        {
+            var denied = await service.DecideLearningAsync(owner, legacy.ProposalId, approve: true, CancellationToken.None);
+            Assert.Equal(NoeErrorCode.PolicyDenied, denied.Error!.Code);
+        }
+
+        Assert.Equal(LearningProposalState.Open, (await store.GetLearningProposalAsync(legacy.ProposalId, CancellationToken.None))!.Proposal.State);
+
+        Principal admin = Owner() with { IsInstanceAdmin = true };
+        var approved = await service.DecideLearningAsync(admin, legacy.ProposalId, approve: true, CancellationToken.None);
+        Assert.True(approved.IsSuccess);
+        Assert.Equal(LearningProposalState.Approved, approved.Value.State);
+
+        var missing = await service.DecideLearningAsync(ownerA, "no-such-proposal", approve: true, CancellationToken.None);
+        Assert.Equal(NoeErrorCode.NotFound, missing.Error!.Code);
+    }
+
+    [Fact]
+    public async Task RRet15aH1_SqliteStore_PersistsProposalWorkspace_AndMigratesLegacyTable()
+    {
+        await using (SqliteHarness harness = await SqliteHarness.CreateAsync())
+        {
+            var workspaceB = WorkspaceId.New();
+            var projectId = ProjectId.New();
+            await harness.Service.SetWorkspaceMemberCountAsync(Workspace, 2);
+            var proposal = await harness.Service.SubmitLearningProposalAsync(Collaborator(), Workspace, projectId, "BOT.md", 1, "+Pin tools.");
+            Assert.True(proposal.IsSuccess);
+
+            LearningProposalRecord? stored = await harness.Store.GetLearningProposalAsync(proposal.Value.ProposalId, CancellationToken.None);
+            Assert.Equal(Workspace, stored!.WorkspaceId);
+            Assert.Equal(Workspace, Assert.Single(await harness.Store.ListLearningProposalsAsync(projectId, CancellationToken.None)).WorkspaceId);
+
+            var foreign = await harness.Service.DecideLearningProposalAsync(Owner(workspaceId: workspaceB), proposal.Value.ProposalId, true, workspaceB);
+            Assert.Equal(NoeErrorCode.PolicyDenied, foreign.Error!.Code);
+            Assert.True((await harness.Service.DecideLearningProposalAsync(Owner(), proposal.Value.ProposalId, true, Workspace)).IsSuccess);
+        }
+
+        // A database created before the workspace binding gains the column, and its rows read back as unbound.
+        string tempDir = Path.Combine(Path.GetTempPath(), "noe-t15b-" + Guid.CreateVersion7().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string legacyId = Guid.CreateVersion7().ToString("D");
+        try
+        {
+            await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                await connection.OpenAsync();
+                await using SqliteCommand create = connection.CreateCommand();
+                create.CommandText = """
+                    CREATE TABLE drive_learning_proposals (
+                      proposal_id TEXT NOT NULL PRIMARY KEY, project_id TEXT NOT NULL, path TEXT NOT NULL,
+                      base_version INTEGER NOT NULL, patch TEXT NOT NULL, proposed_by_user_id TEXT NOT NULL,
+                      source_thread_id TEXT, state TEXT NOT NULL, decided_by TEXT, decided_at_ms INTEGER,
+                      created_at_ms INTEGER NOT NULL);
+                    INSERT INTO drive_learning_proposals VALUES ($id, 'project-legacy', 'BOT.md', 1, '+x', 'user-legacy', NULL, 'open', NULL, NULL, 0);
+                    """;
+                create.Parameters.AddWithValue("$id", legacyId);
+                await create.ExecuteNonQueryAsync();
+            }
+
+            SqliteConnection.ClearAllPools();
+            var writer = new MainSqliteWriterActor(dbPath, new CommitNotifier());
+            try
+            {
+                var store = new SqliteMultiplayerStore(writer, dbPath);
+                await store.InitializeAsync();
+                await store.InitializeAsync(); // idempotent
+                LearningProposalRecord? legacy = await store.GetLearningProposalAsync(legacyId, CancellationToken.None);
+                Assert.NotNull(legacy);
+                Assert.Equal(default, legacy.WorkspaceId);
+
+                var service = new MultiplayerService(new MultiplayerOptions(), store);
+                var denied = await service.DecideLearningProposalAsync(Owner(), legacyId, approve: true, Workspace);
+                Assert.Equal(NoeErrorCode.PolicyDenied, denied.Error!.Code);
+            }
+            finally
+            {
+                await writer.DisposeAsync();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Ignore transient cleanup lock on test teardown.
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Audit log filtering & JSONL export + DI registration
     // -------------------------------------------------------------------------

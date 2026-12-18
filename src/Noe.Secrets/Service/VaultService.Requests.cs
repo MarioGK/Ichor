@@ -62,7 +62,8 @@ public sealed partial class VaultService
     public async ValueTask<NoeResult<SecretRequestBinding>> BindSecretRequestAsync(
         Principal actor, RequestId request, long expectedVersion, ReadOnlyMemory<byte> value, CancellationToken ct)
     {
-        if (!UiClaimant(actor) || value.IsEmpty)
+        // A claimant's workspace role is re-verified like every other vault entry point (R-RET15A L7).
+        if (!UiClaimant(actor) || value.IsEmpty || !await MembershipConfirmed(actor, ct))
             return Denied<SecretRequestBinding>();
 
         Request pending;
@@ -148,7 +149,9 @@ public sealed partial class VaultService
         if (request.Hash is { } hash)
         {
             _answers.Remove(hash);
-            _masks.Remove(AnswerIdentity(hash));
+            // A consumed or expired answer can still surface in buffered output: keep masking it for the grace
+            // period like any retired vault value instead of forgetting it at once (R-RET15A L9).
+            RetireMask(AnswerIdentity(hash));
         }
     }
 }

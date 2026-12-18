@@ -373,6 +373,14 @@ public sealed class SsrfOutboundGuard
                 return true;
             }
 
+            // Local-use NAT64 64:ff9b:1::/48 (RFC 8215): the operator picks the prefix length and the IPv4 pool behind it,
+            // so no decoding of the embedded address is trustworthy. Block the whole prefix (R-RET15A L8).
+            if (bytes[..6].SequenceEqual(LocalUseNat64Prefix))
+            {
+                reason = SsrfRejectionReason.Ipv4MappedBlockedAddress;
+                return true;
+            }
+
             // Translation and tunnelling prefixes carry an IPv4 destination (T15-L4).
             foreach (var embedded in EmbeddedIPv4Candidates(bytes))
             {
@@ -434,30 +442,22 @@ public sealed class SsrfOutboundGuard
         return trimmed.TrimEnd('.').ToLowerInvariant();
     }
 
+    /// <summary>The RFC 8215 local-use NAT64 prefix <c>64:ff9b:1::/48</c>, blocked outright.</summary>
+    private static ReadOnlySpan<byte> LocalUseNat64Prefix => [0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01];
+
     /// <summary>
-    /// IPv4 destinations embedded by NAT64 (<c>64:ff9b::/96</c>, RFC 6052; local-use <c>64:ff9b:1::/48</c>, RFC 8215)
-    /// and 6to4 (<c>2002::/16</c>, RFC 3056). A local-use prefix may be any RFC 6052 length from /48 to /96, so every
-    /// layout it permits is checked.
+    /// IPv4 destinations embedded by well-known NAT64 (<c>64:ff9b::/96</c>, RFC 6052) and 6to4 (<c>2002::/16</c>,
+    /// RFC 3056). The local-use NAT64 prefix is blocked before this runs, so it needs no decoding here.
     /// </summary>
     private static List<IPAddress> EmbeddedIPv4Candidates(ReadOnlySpan<byte> bytes)
     {
-        var candidates = new List<IPAddress>(4);
+        var candidates = new List<IPAddress>(2);
 
         // Well-known NAT64 prefix 64:ff9b::/96.
         ReadOnlySpan<byte> wellKnown = [0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0];
         if (bytes[..12].SequenceEqual(wellKnown))
         {
             candidates.Add(new IPAddress(bytes[12..16]));
-        }
-
-        // Local-use NAT64 prefix 64:ff9b:1::/48. Bits 64-71 (byte 8) are the reserved "u" octet.
-        ReadOnlySpan<byte> localUse = [0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01];
-        if (bytes[..6].SequenceEqual(localUse))
-        {
-            candidates.Add(new IPAddress([bytes[6], bytes[7], bytes[9], bytes[10]]));   // /48
-            candidates.Add(new IPAddress([bytes[7], bytes[9], bytes[10], bytes[11]]));  // /56
-            candidates.Add(new IPAddress(bytes[9..13]));                                 // /64
-            candidates.Add(new IPAddress(bytes[12..16]));                                // /96
         }
 
         // 6to4 2002:V4ADDR::/48.
