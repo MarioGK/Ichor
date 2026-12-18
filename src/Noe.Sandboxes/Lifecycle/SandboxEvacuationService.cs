@@ -1,0 +1,272 @@
+using System.Text.Json;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Sandboxes;
+using Noe.Data.Entities;
+using Noe.Primitives;
+using Noe.Sandboxes.Agent37;
+using static Noe.Sandboxes.Lifecycle.EvacuationChecks;
+
+namespace Noe.Sandboxes.Lifecycle;
+
+public sealed partial class SandboxEvacuationService(
+    SandboxLifecycleStore store, ISandboxEvacuationInventory inventory, Func<SandboxLifecycleArbiter> arbiter,
+    Func<ISandboxProvider> provider, Func<IExecutionLedger> ledger, IMeshProvider mesh)
+    : ISandboxEvacuationService, IDeletionReceiptVerifier
+{
+    private static NoeResult<T> Refuse<T>(string reason) =>
+        NoeResult<T>.Failure(NoeErrorCode.EvacuationIncomplete, reason);
+
+    private static EvacuationManifest Compose(SandboxTransaction box, SandboxInventory data,
+        IReadOnlyList<EvacuationExclusion> exclusions, DateTimeOffset created)
+    {
+        var threads = data.Threads.OrderBy(t => t.ThreadId).Select(t => t.Entry(exclusions)).ToArray();
+        var scratch = data.ScratchDirectories.Where(path => !exclusions.Any(e => e.ItemPathOrRef == $"scratch/{path}"))
+            .Order(StringComparer.Ordinal).ToArray();
+        var manifest = new EvacuationManifest(box.Id, box.ExternalId, box.Generation, new(box.Row.OwnerEpoch),
+            threads, scratch, data.RetainedArtifactDigests.Order().ToArray(), exclusions, default, created);
+        return manifest with { ManifestDigest = ManifestDigest(manifest) };
+    }
+
+    private static EvacuationManifest Persist(SandboxTransaction box, EvacuationManifest m)
+    {
+        var id = m.ManifestDigest.Value;
+        if (box.Db.Set<EvacuationManifestEntity>().Find(id) is null)
+            box.Db.Add(new EvacuationManifestEntity
+            {
+                ManifestId = id, ManifestDigest = id, SandboxId = box.Id.Value, ExternalId = box.ExternalId.Value,
+                SandboxGeneration = box.Generation.Value, OwnerEpoch = box.Row.OwnerEpoch,
+                ThreadsJson = JsonSerializer.Serialize(m.Threads),
+                ScratchDirectoriesJson = JsonSerializer.Serialize(m.ScratchDirectories),
+                RetainedArtifactDigestsJson = JsonSerializer.Serialize(m.RetainedArtifactDigests),
+                UserApprovedExclusionsJson = JsonSerializer.Serialize(m.UserApprovedExclusions),
+                HasUnresolvedGaps = m.HasUnresolvedCheckpointGaps, AllMandatoryAccountedFor = m.AllMandatoryItemsAccountedFor,
+                AuthorityTerm = box.Term.Value, CreatedAtMs = m.CreatedAtUtc.ToUnixTimeMilliseconds()
+            });
+        box.Control.ManifestId = id;
+        box.Control.AckId = null;
+        return m;
+    }
+
+    private static EvacuationEvidence? Evidence(LifecycleDb db, string? id)
+    {
+        if (id is null || db.Set<TransferEvidence>().Find(id) is not { } row ||
+            db.Set<EvacuationAckEntity>().Find(id) is not { } summary ||
+            Sha256Digest.Compute(row.EvidenceJson).Value != id)
+            return null;
+        var proof = JsonSerializer.Deserialize<EvacuationEvidence>(row.EvidenceJson);
+        if (proof is null)
+            return null;
+        var ack = proof.Ack;
+        return summary.ManifestId == ack.ManifestDigest.Value && summary.ManifestDigest == ack.ManifestDigest.Value &&
+            summary.SandboxId == ack.SandboxId.Value && summary.SandboxGeneration == ack.SandboxGeneration.Value &&
+            summary.AuthorityTerm == ack.AuthorityTerm.Value && summary.ReplicatedToPeerId == ack.ReplicatedToPeerId.Value &&
+            summary.AcknowledgedAtMs == ack.AcknowledgedAtUtc.ToUnixTimeMilliseconds() &&
+            summary.AllTransfersCertain == ack.AllTransfersCertain && summary.AnchorReachable == ack.AnchorReachable &&
+            summary.AcknowledgedThreadsJson == JsonSerializer.Serialize(ack.AcknowledgedThreads) ? proof : null;
+    }
+
+    private NoeResult<EvacuationManifest> Current(SandboxTransaction box, bool rebuild = false)
+    {
+        var data = inventory.Read(box.Db.Unit, box.Id, box.Generation);
+        if (data is null || data.Threads.DistinctBy(t => t.ThreadId).Count() != data.Threads.Count ||
+            data.Threads.Any(t => t.ThreadId == default || t.ProjectId == default || t.CommittedByteEnd < 0 ||
+                t.LastFrameSha256 == default || t.AttachmentDigests.Contains(default)))
+            return Refuse<EvacuationManifest>("Missing or incomplete sandbox thread inventory.");
+
+        if (box.Control.ManifestId is { } id)
+        {
+            var row = box.Db.Set<EvacuationManifestEntity>().Find(id);
+            if (row is null || row.ManifestDigest != id || !Sha256Digest.TryParse(id, out var digest))
+                return Refuse<EvacuationManifest>("Missing or damaged persisted evacuation manifest.");
+            var saved = new EvacuationManifest(new(row.SandboxId), new(row.ExternalId), new(row.SandboxGeneration),
+                new(row.OwnerEpoch), JsonSerializer.Deserialize<EvacuationThreadEntry[]>(row.ThreadsJson)!,
+                JsonSerializer.Deserialize<string[]>(row.ScratchDirectoriesJson)!,
+                JsonSerializer.Deserialize<Sha256Digest[]>(row.RetainedArtifactDigestsJson)!,
+                JsonSerializer.Deserialize<EvacuationExclusion[]>(row.UserApprovedExclusionsJson)!,
+                digest, DateTimeOffset.FromUnixTimeMilliseconds(row.CreatedAtMs));
+            if (ManifestDigest(saved) != saved.ManifestDigest)
+                return Refuse<EvacuationManifest>("Persisted evacuation manifest digest mismatch.");
+
+            var live = Compose(box, data, saved.UserApprovedExclusions, saved.CreatedAtUtc);
+            if (live.ManifestDigest == saved.ManifestDigest)
+            {
+                var evidence = Evidence(box.Db, box.Control.AckId);
+                if (evidence is not null && Evaluate(box, live, evidence).Eligible)
+                    live = live with { Threads = live.Threads.Select(t => t with { Status = EvacuationItemStatus.Replicated }).ToArray() };
+                return NoeResult<EvacuationManifest>.Success(live);
+            }
+        }
+        if (!rebuild || box.State is SandboxState.Deleting or SandboxState.Deleted)
+            return Refuse<EvacuationManifest>("Sandbox inventory or generation changed. Rebuild the evacuation manifest.");
+        return NoeResult<EvacuationManifest>.Success(Persist(box, Compose(box, data, [], box.Now)));
+    }
+
+    public ValueTask<NoeResult<EvacuationManifest>> BuildManifestAsync(SandboxId sandboxId, CancellationToken ct) =>
+        store.WithSandbox(sandboxId, box => Current(box, rebuild: true), ct);
+
+    public ValueTask<NoeResult<EvacuationManifest>> RecordExclusionAsync(SandboxId sandboxId,
+        JournalGeneration generation, EvacuationExclusion exclusion, CancellationToken ct) =>
+        store.WithSandbox(sandboxId, box =>
+        {
+            var result = Current(box);
+            if (!result.IsSuccess)
+                return result;
+            var m = result.Value;
+            if (generation != box.Generation || box.State is SandboxState.Deleting or SandboxState.Deleted ||
+                exclusion.ApprovedByUserId == default || string.IsNullOrWhiteSpace(exclusion.Reason) ||
+                string.IsNullOrWhiteSpace(exclusion.AuditEntryId) || exclusion.ApprovedAtUtc == default ||
+                exclusion.ApprovedAtUtc.ToUnixTimeMilliseconds() > box.NowMs ||
+                m.UserApprovedExclusions.Any(x => x.AuditEntryId == exclusion.AuditEntryId))
+                return Refuse<EvacuationManifest>("Current generation and explicit audited user approval required.");
+
+            var references = m.Threads.SelectMany(t => (t.CheckpointGaps ?? []).Select(g => HostedThread.GapRef(t.ThreadId, g)))
+                .Concat(m.ScratchDirectories.Select(path => $"scratch/{path}"));
+            if (!references.Contains(exclusion.ItemPathOrRef))
+                return Refuse<EvacuationManifest>("Exclusion must identify one unresolved thread gap or scratch directory.");
+            var data = inventory.Read(box.Db.Unit, sandboxId, generation)!;
+            var revised = Compose(box, data, [.. m.UserApprovedExclusions, exclusion], box.Now);
+            return NoeResult<EvacuationManifest>.Success(Persist(box, revised));
+        }, ct);
+
+    public ValueTask<NoeResult<EvacuationAck>> RecordAckAsync(EvacuationEvidence evidence, CancellationToken ct = default) =>
+        store.WithSandbox(evidence.Ack.SandboxId, box =>
+        {
+            var result = Current(box);
+            if (!result.IsSuccess)
+                return Refuse<EvacuationAck>(result.Error.Message);
+            if (Mismatch(result.Value, evidence, box.Term) is { } mismatch)
+                return Refuse<EvacuationAck>(mismatch);
+            if (box.State is SandboxState.Deleting or SandboxState.Deleted)
+                return Refuse<EvacuationAck>("Deletion already in progress.");
+            var ack = evidence.Ack;
+            var id = Digest(evidence).Value;
+            if (box.Db.Set<EvacuationAckEntity>().Find(id) is null)
+            {
+                box.Db.Add(new TransferEvidence { AckId = id, EvidenceJson = JsonSerializer.Serialize(evidence) });
+                box.Db.Add(new EvacuationAckEntity
+                {
+                    AckId = id, ManifestId = ack.ManifestDigest.Value, SandboxId = ack.SandboxId.Value,
+                    SandboxGeneration = ack.SandboxGeneration.Value, ManifestDigest = ack.ManifestDigest.Value,
+                    ReplicatedToPeerId = ack.ReplicatedToPeerId.Value, AuthorityTerm = ack.AuthorityTerm.Value,
+                    AnchorReachable = ack.AnchorReachable, AllTransfersCertain = ack.AllTransfersCertain,
+                    AcknowledgedThreadsJson = JsonSerializer.Serialize(ack.AcknowledgedThreads),
+                    AcknowledgedAtMs = ack.AcknowledgedAtUtc.ToUnixTimeMilliseconds()
+                });
+            }
+            box.Control.AckId = id;
+            return NoeResult<EvacuationAck>.Success(ack);
+        }, ct);
+
+    public ValueTask<DeletionEligibility> EvaluateDeletionEligibilityAsync(SandboxId sandboxId, CancellationToken ct = default) =>
+        store.WithSandbox(sandboxId, box =>
+        {
+            var previous = Evidence(box.Db, box.Control.AckId);
+            var result = Current(box, rebuild: true);
+            if (!result.IsSuccess)
+                return new DeletionEligibility([result.Error.Message]);
+            if (previous is null || box.Control.AckId is not null)
+                return Evaluate(box, result.Value, previous);
+            var generations = previous.Threads.ToDictionary(t => t.ThreadId, t => t.JournalGeneration);
+            var changed = result.Value.Threads.Where(t => generations.TryGetValue(t.ThreadId, out var g) &&
+                g != t.JournalGeneration).Select(t => $"Thread {t.ThreadId}: journal generation changed. New acknowledgement required.");
+            return new DeletionEligibility([.. changed, .. Evaluate(box, result.Value, null).BlockingReasons]);
+        }, ct);
+
+    private static NoeResult<EvacuationAck> Verify(SandboxTransaction box, EvacuationManifest live, AuthorityTerm term)
+    {
+        var proof = Evidence(box.Db, box.Control.AckId);
+        var check = Evaluate(box, live, proof);
+        if (!check.Eligible)
+            return Refuse<EvacuationAck>(string.Join(" ", check.BlockingReasons));
+        if (term != box.Term || proof is null || !proof.Ack.IsCompleteFor(live))
+            return Refuse<EvacuationAck>("Incomplete acknowledgement or stale authority.");
+        return NoeResult<EvacuationAck>.Success(proof.Ack);
+    }
+
+    public ValueTask<NoeResult<EvacuationAck>> VerifyEvacuationAsync(EvacuationManifest manifest,
+        AuthorityTerm term, CancellationToken ct) => store.WithSandbox(manifest.SandboxId, box =>
+    {
+        var result = Current(box);
+        return result.IsSuccess && Matches(manifest, result.Value)
+            ? Verify(box, result.Value, term) : Refuse<EvacuationAck>("Stale or tampered manifest.");
+    }, ct);
+
+    private static DeletionReceiptId ReceiptId(DeletionReceipt receipt, string proofId) =>
+        new(Digest(new { receipt.SandboxId, receipt.ExternalId, receipt.SandboxGeneration, receipt.EvacuationManifestDigest,
+            receipt.VerificationAck, receipt.AuthorityTerm, receipt.IssuedAtUtc, receipt.IssuedBy, proofId }).Value);
+
+    private static DeletionReceipt? ReadReceipt(LifecycleDb db, DeletionReceiptEntity? row)
+    {
+        if (row is null || Evidence(db, row.VerificationAckId) is not { } proof ||
+            !Sha256Digest.TryParse(row.EvacuationManifestDigest, out var digest) ||
+            !SandboxExternalId.TryParse(row.ExternalId, out var externalId))
+            return null;
+        var receipt = new DeletionReceipt(new(row.ReceiptId), new(row.SandboxId), externalId,
+            new(row.SandboxGeneration), digest, proof.Ack, new(row.AuthorityTerm),
+            DateTimeOffset.FromUnixTimeMilliseconds(row.IssuedAtMs), row.NetBirdPeerCleanupScheduled, row.IssuedBy);
+        return receipt.ReceiptId == ReceiptId(receipt, row.VerificationAckId) &&
+            row.EvacuationManifestId == row.EvacuationManifestDigest ? receipt : null;
+    }
+
+    private NoeResult<DeletionReceipt> Issue(SandboxTransaction box, EvacuationManifest m, EvacuationAck ack)
+    {
+        var verified = Verify(box, m, ack.AuthorityTerm);
+        if (!verified.IsSuccess)
+            return Refuse<DeletionReceipt>(verified.Error.Message);
+        if (Digest(verified.Value) != Digest(ack))
+            return Refuse<DeletionReceipt>("Unrecorded or altered anchor acknowledgement.");
+        var existing = box.Db.Set<DeletionReceiptEntity>().SingleOrDefault(r => r.SandboxId == box.Row.SandboxId &&
+            r.SandboxGeneration == box.Row.Generation);
+        if (existing is not null)
+            return ReadReceipt(box.Db, existing) is { } old && existing.VerificationAckId == box.Control.AckId &&
+                old.ValidateFor(m).IsSuccess ? NoeResult<DeletionReceipt>.Success(old) :
+                Refuse<DeletionReceipt>("Stored receipt is invalid or belongs to another evacuation.");
+        var receipt = new DeletionReceipt(default, box.Id, box.ExternalId, box.Generation, m.ManifestDigest,
+            verified.Value, box.Term, box.Now, IssuedBy: "noe-lifecycle");
+        receipt = receipt with { ReceiptId = ReceiptId(receipt, box.Control.AckId!) };
+        box.Db.Add(new DeletionReceiptEntity
+        {
+            ReceiptId = receipt.ReceiptId.Value, SandboxId = box.Id.Value, ExternalId = box.ExternalId.Value,
+            SandboxGeneration = box.Generation.Value, EvacuationManifestId = m.ManifestDigest.Value,
+            EvacuationManifestDigest = m.ManifestDigest.Value, VerificationAckId = box.Control.AckId!,
+            AuthorityTerm = box.Term.Value, IssuedAtMs = box.NowMs, IssuedBy = receipt.IssuedBy
+        });
+        return receipt.ValidateFor(m);
+    }
+
+    public ValueTask<NoeResult<DeletionReceipt>> IssueDeletionReceiptAsync(EvacuationManifest manifest,
+        EvacuationAck ack, CancellationToken ct) => store.WithSandbox(manifest.SandboxId, box =>
+    {
+        var current = Current(box);
+        return current.IsSuccess && Matches(manifest, current.Value) ? Issue(box, current.Value, ack)
+            : Refuse<DeletionReceipt>("Stale or tampered manifest.");
+    }, ct);
+
+    public ValueTask<DeletionReceipt?> GetDeletionReceiptAsync(DeletionReceiptId receiptId, CancellationToken ct) =>
+        store.Write(db => ReadReceipt(db, db.Set<DeletionReceiptEntity>().Find(receiptId.Value)), ct);
+
+    public Task<bool> IsVerifiedAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
+        store.Write(db =>
+        {
+            var row = db.Set<DeletionReceiptEntity>().Find(receiptId.Value);
+            if (ReadReceipt(db, row) is not { } receipt || receipt.ExternalId != id)
+                return false;
+            if (db.Set<SandboxEntity>().Find(receipt.SandboxId.Value) is not { } sandbox ||
+                sandbox.Generation != receipt.SandboxGeneration.Value || sandbox.ExternalId != id.Value ||
+                db.Set<LifecycleControl>().Find(sandbox.SandboxId)?.OwnerEpoch != sandbox.OwnerEpoch)
+                return false;
+            var box = store.Load(db, receipt.SandboxId);
+            if (box.State is not (SandboxState.Sleeping or SandboxState.Deleting) ||
+                box.Control.AckId != row!.VerificationAckId || box.Term != receipt.AuthorityTerm)
+                return false;
+            var current = Current(box);
+            return current.IsSuccess && receipt.ValidateFor(current.Value).IsSuccess &&
+                Verify(box, current.Value, receipt.AuthorityTerm).IsSuccess;
+        }, ct).AsTask();
+
+    public async ValueTask<bool> VerifyAsync(DeletionReceipt receipt, CancellationToken ct = default) =>
+        await GetDeletionReceiptAsync(receipt.ReceiptId, ct) is { } stored && Digest(stored) == Digest(receipt) &&
+        await IsVerifiedAsync(receipt.ExternalId, receipt.ReceiptId, ct);
+}

@@ -1,0 +1,256 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Policy;
+using Noe.Contracts.Sandboxes;
+using Noe.Data.Entities;
+using Noe.Ledger;
+using Noe.Primitives;
+using Noe.Sandboxes.Agent37;
+
+namespace Noe.Sandboxes.Lifecycle;
+
+internal sealed record SandboxDelete(SandboxExternalId ExternalId, DeletionReceiptId ReceiptId);
+internal sealed record PeerDelete(string NetBirdPeerId, SandboxId SandboxId, JournalGeneration Generation);
+
+public sealed class SandboxDeleteReconciler(ISandboxProvider provider) : IEffectReconciler
+{
+    public string EffectKind => "sbx-delete";
+
+    public async ValueTask<ReconcileResult> ReconcileAsync(EffectRecord record, CancellationToken ct)
+    {
+        var target = JsonSerializer.Deserialize<SandboxDelete>(record.PayloadJson)!;
+        try
+        {
+            if (await provider.GetAsync(target.ExternalId, ct) is not null)
+                return new(ReconcileOutcome.Retryable);
+        }
+        catch (Exception ex) when (IsNotFound(ex)) { }
+        return new(ReconcileOutcome.Confirmed, new("""{"sandbox":"absent"}""", 404));
+    }
+
+    internal static bool IsNotFound(Exception ex) =>
+        ex is Agent37ApiException { StatusCode: HttpStatusCode.NotFound } or HttpRequestException { StatusCode: HttpStatusCode.NotFound };
+}
+
+public sealed class NetBirdPeerDeleteReconciler(IMeshProvider mesh) : IEffectReconciler
+{
+    public string EffectKind => "nb-delete";
+
+    public async ValueTask<ReconcileResult> ReconcileAsync(EffectRecord record, CancellationToken ct)
+    {
+        var target = JsonSerializer.Deserialize<PeerDelete>(record.PayloadJson)!;
+        var peers = await mesh.ListPeersAsync(ct);
+        return peers.Any(p => p.Identity.ExternalPeerId == target.NetBirdPeerId)
+            ? new(ReconcileOutcome.Retryable)
+            : new(ReconcileOutcome.Confirmed, new("""{"peer":"absent"}"""));
+    }
+}
+
+public sealed partial class SandboxEvacuationService
+{
+    private sealed record DeletePlan(DeletionReceipt Receipt, EffectIntent Sandbox, EffectIntent? Peer);
+    private readonly ConcurrentDictionary<SandboxId, SemaphoreSlim> _deleteGates = new();
+    private SemaphoreSlim DeleteGate(SandboxId id) => _deleteGates.GetOrAdd(id, _ => new(1, 1));
+
+    public ValueTask<NoeResult<DeletionReceipt>> EvacuateAndDeleteAsync(SandboxId sandboxId, AuthorityTerm term,
+        CancellationToken ct) => DeleteWithEvacuationAsync(sandboxId, term, ct);
+
+    public async ValueTask<NoeResult<DeletionReceipt>> DeleteWithEvacuationAsync(SandboxId sandboxId,
+        AuthorityTerm term, CancellationToken ct = default)
+    {
+        var gate = DeleteGate(sandboxId);
+        await gate.WaitAsync(ct);
+        try { return await DeleteCore(sandboxId, term, ct); }
+        finally { gate.Release(); }
+    }
+
+    private async ValueTask<NoeResult<DeletionReceipt>> DeleteCore(SandboxId sandboxId, AuthorityTerm term, CancellationToken ct)
+    {
+        var status = await store.GetStatusAsync(sandboxId, ct);
+        var execution = ledger();
+        LifecycleHold? hold = null;
+        if (status.State == SandboxState.Sleeping)
+        {
+            var acquired = await arbiter().AcquireHoldAsync(
+                new(sandboxId, HoldKind.Evacuation, "evacuation", term, Reason: "Verified deletion"), status.OwnerEpoch, ct);
+            if (!acquired.IsSuccess)
+                return NoeResult<DeletionReceipt>.Failure(acquired.Error);
+            hold = acquired.Value;
+        }
+        try
+        {
+            var prepared = await store.WithSandbox(sandboxId, box => Prepare(box, term, hold, execution), ct);
+            if (!prepared.IsSuccess)
+                return Refuse<DeletionReceipt>(prepared.Error.Message);
+            var plan = prepared.Value;
+            var effect = await execution.PlanAsync(plan.Sandbox, ct);
+            var peer = plan.Peer is null ? null : await execution.PlanAsync(plan.Peer, ct);
+            var receipt = plan.Receipt;
+            if (effect.EffectState != EffectState.Confirmed)
+            {
+                if (!await IsVerifiedAsync(receipt.ExternalId, receipt.ReceiptId, ct))
+                    return Refuse<DeletionReceipt>("Receipt failed verification immediately before dispatch.");
+                if (!await Dispatch(execution, effect, term,
+                    token => provider().DeleteAsync(receipt.ExternalId, receipt.ReceiptId, token), ct))
+                    return Refuse<DeletionReceipt>("Sandbox deletion is unconfirmed. Reconciliation required.");
+            }
+
+            await store.WithSandbox(sandboxId, box =>
+            {
+                if (box.Generation != receipt.SandboxGeneration || box.ExternalId != receipt.ExternalId || box.Term != term)
+                    throw new InvalidOperationException("Sandbox generation or authority changed after deletion.");
+                if (box.State == SandboxState.Deleting)
+                {
+                    box.Transition(SandboxState.Deleted);
+                    box.Row.DeletedAtMs = box.NowMs;
+                    box.Db.Set<DeletionReceiptEntity>().Find(receipt.ReceiptId.Value)!.ConfirmedDeletedAtMs = box.NowMs;
+                    // Cover a crash after the VM was confirmed but before the peer call. The immediate
+                    // attempt retires this timer on success. Otherwise the queue owns retry/backoff.
+                    if (peer is not null)
+                        box.SetDeadline(new(box.Id, box.Generation, "peer", box.Now.AddMinutes(1).ToUnixTimeMilliseconds()));
+                }
+                return true;
+            }, CancellationToken.None);
+
+            if (peer is not null)
+                await DeletePeer(peer, term, ct);
+            return NoeResult<DeletionReceipt>.Success(receipt);
+        }
+        finally
+        {
+            if (hold is not null)
+                await arbiter().ReleaseHoldAsync(hold.HoldId, CancellationToken.None);
+        }
+    }
+
+    private NoeResult<DeletePlan> Prepare(SandboxTransaction box, AuthorityTerm term, LifecycleHold? hold,
+        IExecutionLedger execution)
+    {
+        if (term != box.Term)
+            return Refuse<DeletePlan>("Stale deletion authority.");
+        DeletionReceipt receipt;
+        if (box.State == SandboxState.Sleeping && hold is not null && box.Holds.Any(h => h.HoldId == hold.HoldId.Value))
+        {
+            var manifest = Current(box);
+            if (!manifest.IsSuccess)
+                return Refuse<DeletePlan>(manifest.Error.Message);
+            var ack = Verify(box, manifest.Value, term);
+            if (!ack.IsSuccess)
+                return Refuse<DeletePlan>(ack.Error.Message);
+            var issued = Issue(box, manifest.Value, ack.Value);
+            if (!issued.IsSuccess)
+                return Refuse<DeletePlan>(issued.Error.Message);
+            receipt = issued.Value;
+            box.Transition(SandboxState.Deleting);
+        }
+        else if (box.State is SandboxState.Deleting or SandboxState.Deleted)
+        {
+            var existing = box.Db.Set<DeletionReceiptEntity>().SingleOrDefault(r =>
+                r.SandboxId == box.Row.SandboxId && r.SandboxGeneration == box.Row.Generation);
+            if (ReadReceipt(box.Db, existing) is not { } previous || previous.ExternalId != box.ExternalId)
+                return Refuse<DeletePlan>("No verified receipt for deletion recovery.");
+            receipt = previous;
+        }
+        else
+            return Refuse<DeletePlan>("Deletion requires a sleeping sandbox and an evacuation lease.");
+
+        var key = $"sbx-delete:{box.Id}:{box.Generation}";
+        var sandbox = new EffectIntent(new(key), "sbx-delete", default,
+            JsonSerializer.Serialize(new SandboxDelete(box.ExternalId, receipt.ReceiptId)), key);
+        var peer = PeerIntent(box);
+        // With the production ledger the receipt, Deleting transition and BOTH durable intents
+        // share a commit. Recovery can always find the peer even after the VM has vanished.
+        if (execution is SqliteExecutionLedger sqlite)
+        {
+            sqlite.Plan(box.Db.Unit, sandbox);
+            if (peer is not null)
+                sqlite.Plan(box.Db.Unit, peer);
+        }
+        if (peer is not null)
+        {
+            box.Db.Set<DeletionReceiptEntity>().Find(receipt.ReceiptId.Value)!.NetBirdPeerCleanupScheduled = true;
+            receipt = receipt with { NetBirdPeerCleanupScheduled = true };
+        }
+        return NoeResult<DeletePlan>.Success(new(receipt, sandbox, peer));
+    }
+
+    private static EffectIntent? PeerIntent(SandboxTransaction box) => box.Control.NetBirdPeerId is { } peerId
+        ? new EffectIntent(new($"nb-delete:{peerId}"), "nb-delete", default,
+            JsonSerializer.Serialize(new PeerDelete(peerId, box.Id, box.Generation)), $"sbx-delete:{box.Id}:{box.Generation}")
+        : null;
+
+    /// <summary>Resume an unsettled ledger entry without accessing the guest or repeating sandbox deletion.</summary>
+    public ValueTask<bool> RetryNetBirdPeerDeleteAsync(EffectRecord record, AuthorityTerm term, CancellationToken ct)
+    {
+        if (record.EffectKind != "nb-delete")
+            return ValueTask.FromResult(false);
+        var target = JsonSerializer.Deserialize<PeerDelete>(record.PayloadJson)!;
+        return RetryPeer(target.SandboxId, term, ct, record);
+    }
+
+    internal async ValueTask<bool> RetryPeer(SandboxId id, AuthorityTerm term, CancellationToken ct, EffectRecord? prior = null)
+    {
+        var gate = DeleteGate(id);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var intent = await store.WithSandbox(id, box =>
+                box.Term == term && box.State == SandboxState.Deleted ? PeerIntent(box) : null, ct);
+            if (intent is null || prior is not null && prior.IntentKey != intent.IntentKey)
+                return false;
+            var record = await ledger().PlanAsync(intent, ct);
+            return (prior is null || prior.EffectId == record.EffectId) && await DeletePeer(record, term, ct);
+        }
+        finally { gate.Release(); }
+    }
+
+    private async ValueTask<bool> DeletePeer(EffectRecord record, AuthorityTerm term, CancellationToken ct)
+    {
+        var target = JsonSerializer.Deserialize<PeerDelete>(record.PayloadJson)!;
+        if (!await Dispatch(ledger(), record, term, token => mesh.DeletePeerAsync(target.NetBirdPeerId, token), ct))
+            return false;
+        return await store.WithSandbox(target.SandboxId, box =>
+        {
+            if (box.Generation == target.Generation && box.Control.DeadlineAction == "peer")
+                box.SetDeadline(null);
+            return true;
+        }, CancellationToken.None);
+    }
+
+    private static async ValueTask<bool> Dispatch(IExecutionLedger ledger, EffectRecord effect, AuthorityTerm term,
+        Func<CancellationToken, Task> delete, CancellationToken ct)
+    {
+        if (effect.EffectState == EffectState.Confirmed)
+            return true;
+        if (effect.EffectState == EffectState.Planned)
+            effect = await ledger.MarkDispatchedAsync(effect.EffectId, term, ct);
+        else if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
+        {
+            var result = await ledger.ReconcileAsync(effect.EffectId, ct);
+            if (result.Outcome != ReconcileOutcome.Retryable || effect.DispatchedTerm != term)
+                return result.Outcome == ReconcileOutcome.Confirmed;
+            // Retry only a previously dispatched idempotent DELETE, after GET proves it still exists.
+            effect = effect with { EffectState = EffectState.OutcomeUnknown };
+        }
+        else
+            return false;
+
+        int? response = null;
+        try { await delete(ct); }
+        catch (Exception ex) when (SandboxDeleteReconciler.IsNotFound(ex)) { response = 404; }
+        catch (Exception ex)
+        {
+            if (effect.EffectState == EffectState.Dispatched)
+                await ledger.MarkOutcomeUnknownAsync(effect.EffectId, $"Unconfirmed DELETE ({ex.GetType().Name}).", CancellationToken.None);
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+                throw;
+            return false;
+        }
+        await ledger.ConfirmAsync(effect.EffectId, new("""{"deleted":true}""", response), CancellationToken.None);
+        return true;
+    }
+}
