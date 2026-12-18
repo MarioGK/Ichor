@@ -61,17 +61,13 @@ public class DirectorySync
             if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
                 throw new ArgumentException("Directory is outside the configured sync boundary.", nameof(directory));
         }
-        // A user's profile already exists independently of the workspace.
-        // Ordinary Windows accounts often cannot flush its parent or the drive root.
+        // A Windows profile exists independently of the workspace. Elsewhere,
+        // without an explicit durable boundary even the volume root must flush
+        // because its immediate child may have just been created.
         var boundary = _stopAtDirectory ?? (windows ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : null);
         for (var current = target; current != null; current = current.Parent)
         {
-            try { SyncDirectory(current.FullName); }
-            catch (IOException e) when (windows && _stopAtDirectory == null && current != target &&
-                current.Parent == null && e.InnerException is Win32Exception { NativeErrorCode: 5 }) // ERROR_ACCESS_DENIED
-            {
-                return;
-            }
+            SyncDirectory(current.FullName);
             if (string.Equals(Path.TrimEndingDirectorySeparator(current.FullName), boundary, comparison)) return;
         }
     }

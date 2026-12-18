@@ -17,7 +17,9 @@ public sealed record FrozenWorkspace(string Repository, JournalGeneration Genera
 
 /// <summary>Host integration for the admission gate and K01 cancellation. Freeze must
 /// compare the current owner and reject running children unless carried as branches.
-/// Drain waits for active turns, child branches, checkpoints and journal writers.</summary>
+/// Drain waits for active turns, child branches, checkpoints and journal writers.
+/// Unfreeze must release only the named transfer, including when a freeze was
+/// interrupted before SourceFrozen was persisted, and tolerate an absent freeze.</summary>
 public interface ITransferSourceRuntime
 {
     ValueTask<NoeResult<bool>> FreezeAdmissionAsync(TransferFence fence, CancellationToken ct);
@@ -34,6 +36,7 @@ public sealed class TransferSpool(string root, DirectorySync? sync = null)
 {
     private readonly string _root = Path.GetFullPath(root);
     private readonly DirectorySync _sync = sync ?? DirectorySync.Default;
+    internal DirectorySync Sync => _sync;
 
     public string PackagePath(TransferId id) => Resolve("packages", id);
     public string DestinationPath(TransferId id) => Resolve("destinations", id);
@@ -47,14 +50,25 @@ public sealed class TransferSpool(string root, DirectorySync? sync = null)
 
     internal static void Reset(string path)
     {
-        Delete(path);
+        if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
         else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
-    internal static void Delete(string path)
+    internal void DeletePackage(TransferId id) => Delete(PackagePath(id), _sync);
+
+    internal static void Delete(string path, DirectorySync? sync = null)
     {
-        if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        var parent = Path.GetDirectoryName(path)!;
+        try { Directory.Delete(path, recursive: true); }
+        catch (DirectoryNotFoundException) when (!Directory.Exists(path))
+        {
+            // A request can be cancelled before its staging area ever existed.
+            try { _ = File.GetAttributes(parent); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }
+        }
+        // A retry may see the deletion before the parent entry was durable.
+        (sync ?? DirectorySync.Default).SyncDirectory(parent);
     }
 
     // Git completes its own tree flush on export/import. Seal the journal and CAS
@@ -225,7 +239,7 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
         await fence.RequireCleanupAsync(ct);
         await runtime.UnfreezeAsync(fence, ct);
         await fence.RequireCleanupAsync(ct);
-        TransferSpool.Delete(spool.PackagePath(fence.TransferId));
+        spool.DeletePackage(fence.TransferId);
     }
 
     public async ValueTask RetireAsync(TransferFence fence, CancellationToken ct)
@@ -235,6 +249,6 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
         await fence.RequireCurrentAsync(ct);
         await runtime.RetireAsync(fence, ct);
         await fence.RequireCurrentAsync(ct);
-        TransferSpool.Delete(spool.PackagePath(committed.TransferId));
+        spool.DeletePackage(committed.TransferId);
     }
 }

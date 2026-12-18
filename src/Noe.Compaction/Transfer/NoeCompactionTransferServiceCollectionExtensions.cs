@@ -6,6 +6,7 @@ using Noe.Abstractions.Queues;
 using Noe.Authority;
 using Noe.Authority.ModeA;
 using Noe.Contracts.Mesh;
+using Noe.Data;
 using Noe.Git.Runner;
 using Noe.Git.Transfer;
 using Noe.Git.Worktrees;
@@ -17,8 +18,11 @@ public sealed class SqliteTransferAuthorityProjectionHook(ModeAOptions? modeA = 
     public ValueTask ApplyAsync(IWriteUnit unit, CommittedCommand entry, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // Mode A also calls the hook for local submissions when no CoCommit was supplied.
-        if (modeA is { CoCommit: null } && modeA.LocalPeerId == entry.AuthorityPeerId)
+        if (entry.Command.Kind != TransferSnapshot.CommandKind) return ValueTask.CompletedTask;
+        // Historical repair also visits our own commits. Only a new local
+        // submission needs proof of a live dispatch reservation.
+        if (modeA is { CoCommit: null } && modeA.LocalPeerId == entry.AuthorityPeerId &&
+            !SqliteTransferStore.IsAppliedModeAEntry(unit, entry))
             return SqliteTransferStore.CoCommitAsync(unit, entry);
         SqliteTransferStore.ApplyCommittedTransferProjection(unit, entry);
         return ValueTask.CompletedTask;
@@ -29,7 +33,9 @@ public static class NoeCompactionTransferServiceCollectionExtensions
 {
     /// <summary>Register alongside authority, ledger and journals. For Mode A pass
     /// SqliteTransferStore.CoCommitAsync as the log's CoCommit callback. Supply the host
-    /// runtimes and spool for local workspaces, or register remote agents before calling.</summary>
+    /// runtimes and spool for local workspaces, or register remote agents before calling.
+    /// For a spool under the provisioned Noe data directory, flush through that
+    /// durable directory. Other layouts can register a bounded DirectorySync.</summary>
     public static IServiceCollection AddNoeThreadTransfer(this IServiceCollection services,
         string? spoolDirectory = null, bool inMemory = false)
     {
@@ -46,10 +52,12 @@ public static class NoeCompactionTransferServiceCollectionExtensions
             services.TryAddSingleton<ITransferStore, SqliteTransferStore>();
             services.TryAddSingleton<IAuthorityEntryProjectionHook, SqliteTransferAuthorityProjectionHook>();
             if (spoolDirectory != null)
-                services.TryAddSingleton(sp => new TransferSpool(spoolDirectory, sp.GetService<DirectorySync>()));
+                services.TryAddSingleton(sp => new TransferSpool(spoolDirectory, SpoolSync(sp, spoolDirectory)));
             services.TryAddSingleton<GitProcessRunner>();
-            services.TryAddSingleton<GitTransferPackageExporter>();
-            services.TryAddSingleton<GitTransferPackageImporter>();
+            services.TryAddSingleton(sp => new GitTransferPackageExporter(sp.GetRequiredService<GitProcessRunner>(),
+                sp.GetService<TransferSpool>()?.Sync ?? sp.GetService<DirectorySync>()));
+            services.TryAddSingleton(sp => new GitTransferPackageImporter(sp.GetRequiredService<GitProcessRunner>(),
+                sp.GetService<TransferSpool>()?.Sync ?? sp.GetService<DirectorySync>()));
             services.TryAddSingleton<CloneLockRegistry>();
             services.TryAddSingleton<WorktreeMutationLeaseManager>();
             services.TryAddSingleton<ITransferSourceAgent, WorkspaceTransferSourceAgent>();
@@ -59,5 +67,18 @@ public static class NoeCompactionTransferServiceCollectionExtensions
         services.TryAddSingleton<ThreadTransferOrchestrator>();
         services.TryAddSingleton<IThreadTransferService>(sp => sp.GetRequiredService<ThreadTransferOrchestrator>());
         return services;
+    }
+
+    private static DirectorySync SpoolSync(IServiceProvider services, string spoolDirectory)
+    {
+        if (services.GetService<DirectorySync>() is { } configured) return configured;
+        if (services.GetService<NoeDataPaths>() is { } paths && Directory.Exists(paths.DataDirectory))
+        {
+            var relative = Path.GetRelativePath(paths.DataDirectory, spoolDirectory);
+            if (!Path.IsPathRooted(relative) && relative != ".." &&
+                !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                return new DirectorySync(stopAtDirectory: paths.DataDirectory);
+        }
+        return DirectorySync.Default;
     }
 }
