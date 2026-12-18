@@ -1,0 +1,114 @@
+@namespace Noe.Web.Pages.Chat
+@* Pure Static SSR rich Proof-of-Work summary card (Packet U04). Enforces strict Facts vs Claims separation. *@
+
+<div class="noe-pow-wrapper"
+     data-pow-id="@Pow.PowId.Value"
+     data-verification-state="@Pow.State.ToString().ToLowerInvariant()"
+     style="display:flex;flex-direction:column;gap:var(--noe-space-2);"
+     @attributes="AdditionalAttributes">
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+        @if (Detail is { StackTotal: > 1 })
+        {
+            <NoeStackChip Position="@Detail.StackIndex"
+                          Total="@Detail.StackTotal"
+                          AccentHex="@AccentHex" />
+        }
+        <NoeBadge Variant="@(Pow.PassedChecks == Pow.TotalChecks ? NoeBadgeVariant.Verified : NoeBadgeVariant.Failed)"
+                  Mono="true"
+                  Text="@($"{Pow.PassedChecks.ToString(CultureInfo.InvariantCulture)}/{Pow.TotalChecks.ToString(CultureInfo.InvariantCulture)} checks")" />
+        @if (Pow.OpenFindings > 0)
+        {
+            <NoeBadge Variant="@(Pow.CriticalFindings > 0 ? NoeBadgeVariant.Failed : NoeBadgeVariant.Waiting)"
+                      Text="@($"{Pow.OpenFindings.ToString(CultureInfo.InvariantCulture)} {(Pow.OpenFindings == 1 ? "finding" : "findings")}")" />
+        }
+        @if (Pow.ProtectedPathsTouched)
+        {
+            <NoeBadge Variant="NoeBadgeVariant.Waiting"
+                      Icon="shield"
+                      Text="Protected path" />
+        }
+        @if (Pow.MergeEligible && !ReadOnly)
+        {
+            <NoeBadge Variant="NoeBadgeVariant.Verified"
+                      Icon="git-merge"
+                      Text="Merge eligible" />
+        }
+    </div>
+
+    <NoePowCard Model="@PowModel" />
+
+    @if (FactsList.Count > 0)
+    {
+        <div role="region"
+             aria-label="Check exit codes"
+             style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-1);">
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+                <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);text-transform:uppercase;letter-spacing:0.04em;">Facts exit codes</span>
+                @foreach (var check in FactsList)
+                {
+                    <span class="@NoeDisplayHelpers.JoinClasses("noe-badge noe-badge--mono", ExitBadgeClass(check.Outcome))">
+                        @check.Name · @ExitCodeLabel(check.Outcome)
+                    </span>
+                }
+            </div>
+
+            @if (!ReadOnly && OpenDiffAction.Length > 0)
+            {
+                <button type="button"
+                        class="noe-btn noe-btn--ghost noe-btn--sm"
+                        popovertarget="pane"
+                        aria-controls="pane"
+                        data-on:click="@OpenDiffAction">
+                    <NoeIcon Name="file-code" Size="NoeSize.Xs" />
+                    <span>Open diff</span>
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PowSummary Pow { get; set; } = default!;
+    [Parameter] public SeededPowDetail? Detail { get; set; }
+    [Parameter] public string? ProjectSlug { get; set; }
+    [Parameter] public string? AccentHex { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string? DiffFragUrl => ReadOnly
+        ? null
+        : !string.IsNullOrWhiteSpace(ProjectSlug)
+            ? $"/frag/p/{ProjectSlug}/pane/diffs?round={Uri.EscapeDataString(Pow.PowId.Value)}"
+            : $"/frag/diff/{Uri.EscapeDataString(Pow.PowId.Value)}";
+
+    private string? MergeActionUrl => ReadOnly || !Pow.MergeEligible
+        ? null
+        : $"/cmd/prs/{Pow.PrNumber.ToString(CultureInfo.InvariantCulture)}/merge";
+
+    private string OpenDiffAction => NoeDisplayHelpers.BuildDatastarAction("get", DiffFragUrl);
+
+    private NoePowModel PowModel => ProjectionViewModelMapper.ToPowModel(Pow, Detail, DiffFragUrl, MergeActionUrl) with
+    {
+        DiffFragUrl = DiffFragUrl,
+        MergeActionUrl = MergeActionUrl,
+        PrUrl = ReadOnly ? null : Detail?.PrUrl
+    };
+
+    private IReadOnlyList<NoeCheckResult> FactsList => PowModel.Facts;
+
+    private static string ExitCodeLabel(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "exit 0",
+        NoeCheckOutcome.Failed => "exit 1",
+        NoeCheckOutcome.Running => "running",
+        _ => "skipped"
+    };
+
+    private static string ExitBadgeClass(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "noe-badge--verified",
+        NoeCheckOutcome.Failed => "noe-badge--failed",
+        NoeCheckOutcome.Running => "noe-badge--working",
+        _ => "noe-badge--outline"
+    };
+}

@@ -1,0 +1,337 @@
+@namespace Noe.Web.Pages.Chat
+@* Pure Static SSR Home overview view (Packets U02/U03). Calm OLED entry surface with Capy-style breathing room. *@
+
+<div class="noe-page" data-view="home" @attributes="AdditionalAttributes">
+    <div class="noe-page__inner" style="max-width:960px;gap:var(--noe-space-8);">
+        <header class="noe-page__header" style="align-items:flex-end;padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
+            <div style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);">
+                <div style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                    <NoeStatusDot Status="@(Shell.AuthorityHealthy ? NoeBotStatus.Working : NoeBotStatus.Waiting)" Size="NoeSize.Sm" Decorative="true" />
+                    <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);letter-spacing:0.04em;text-transform:uppercase;">@Shell.WorkspaceName</span>
+                </div>
+                <h1 class="noe-page__title" style="font-size:var(--noe-text-2xl);font-weight:600;letter-spacing:-0.03em;">@Greeting</h1>
+                <p class="noe-page__subtitle">@SummaryLine</p>
+            </div>
+
+            <div class="noe-page__actions">
+                <button type="button"
+                        class="@NoeDisplayHelpers.JoinClasses("noe-btn noe-btn--sm", Shell.OpenNeedsYouCount > 0 ? "noe-btn--secondary" : "noe-btn--ghost")"
+                        style="@(Shell.OpenNeedsYouCount > 0 ? "border-color:color-mix(in oklab, var(--noe-needs-you) 44%, transparent);" : null)"
+                        popovertarget="needs-you-drawer"
+                        aria-controls="needs-you-drawer"
+                        data-on:click="@@get('/frag/needs-you')">
+                    <NoeStatusDot NeedsYou="@(Shell.OpenNeedsYouCount > 0)" Status="NoeBotStatus.Idle" Size="NoeSize.Sm" Decorative="true" />
+                    <span>Needs you</span>
+                    <span class="noe-mono" style="color:@(Shell.OpenNeedsYouCount > 0 ? "var(--noe-needs-you)" : "var(--noe-text-muted)");">@Shell.OpenNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
+                </button>
+                <button type="button"
+                        class="noe-btn noe-btn--ghost noe-btn--sm"
+                        aria-label="Open command palette"
+                        data-on:click="window.noeKbd?.openPalette()">
+                    <NoeIcon Name="search" Size="NoeSize.Sm" />
+                    <NoeKbd Key="⌘K" />
+                </button>
+            </div>
+        </header>
+
+        @if (OpenItems.Count > 0)
+        {
+            <section aria-label="Needs you triage strip"
+                     style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+                    <h2 class="noe-section__title" style="display:inline-flex;align-items:center;gap:var(--noe-space-1-5);color:var(--noe-text);">
+                        <NoeStatusDot NeedsYou="true" Size="NoeSize.Sm" Decorative="true" />
+                        <span>Needs you</span>
+                    </h2>
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            popovertarget="needs-you-drawer"
+                            aria-controls="needs-you-drawer"
+                            data-on:click="@@get('/frag/needs-you')">
+                        Triage all (@OpenItems.Count.ToString(CultureInfo.InvariantCulture))
+                    </button>
+                </div>
+
+                <div style="border:1px solid var(--noe-border);border-radius:var(--noe-radius-md);background:var(--noe-surface-1);overflow:hidden;">
+                    @for (var i = 0; i < Math.Min(3, OpenItems.Count); i++)
+                    {
+                        var item = OpenItems[i];
+                        var borderTop = i > 0 ? "border-top:1px solid var(--noe-border);" : string.Empty;
+                        var projectAccent = Shell.Sidebar.Projects.FirstOrDefault(p => p.ProjectId == item.ProjectId)?.AccentColor;
+                        var meta = NeedsYouMeta is not null && NeedsYouMeta.TryGetValue(item.RequestId, out var m) ? m : null;
+                        var claimUrl = $"/cmd/needs-you/{item.RequestId.Value}/claim";
+                        var claimAction = NoeDisplayHelpers.BuildDatastarAction("post", claimUrl);
+                        <div style="@($"{borderTop}{NoeDisplayHelpers.BuildAccentStyle(projectAccent)};display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-3);padding:var(--noe-space-3) var(--noe-space-4);")">
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-3);min-width:0;">
+                                <span style="width:6px;height:6px;border-radius:var(--noe-radius-pill);background:var(--noe-accent);flex-shrink:0;" aria-hidden="true"></span>
+                                <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                                    <div style="display:flex;align-items:center;gap:var(--noe-space-2);min-width:0;">
+                                        <span class="noe-truncate" style="font-size:var(--noe-text-sm);font-weight:500;color:var(--noe-text);">@item.Title</span>
+                                        @if (item.Urgent)
+                                        {
+                                            <NoeBadge Variant="NoeBadgeVariant.Failed" Text="Urgent" />
+                                        }
+                                        <NoeBadge Outline="true" Mono="true" Text="@item.ProjectSlug" />
+                                    </div>
+                                    <span class="noe-muted noe-truncate" style="font-size:var(--noe-text-xs);">@item.Summary</span>
+                                </div>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-2);flex-shrink:0;">
+                                @if (item.State == NeedsYouState.Claimed)
+                                {
+                                    <NoeBadge Outline="true" Text="@($"Claimed · {meta?.ClaimantLabel ?? item.ClaimedByUserId?.Value ?? "team"}")" />
+                                }
+                                else
+                                {
+                                    <button type="button"
+                                            class="noe-btn noe-btn--secondary noe-btn--sm"
+                                            data-on:click="@claimAction">
+                                        Claim
+                                    </button>
+                                }
+                                <a class="noe-btn noe-btn--ghost noe-btn--sm"
+                                   href="@($"/p/{item.ProjectSlug}")"
+                                   data-nav=""
+                                   data-frag="@($"/frag/p/{item.ProjectSlug}")"
+                                   data-on:click__prevent="@NoeDisplayHelpers.BuildDatastarAction("get", $"/frag/p/{item.ProjectSlug}")">
+                                    Open
+                                </a>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (SwarmPulseItems.Count > 0)
+        {
+            <section aria-label="Active flash swarms" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                @foreach (var swarm in SwarmPulseItems)
+                {
+                    var threadKey = NoeDisplayHelpers.EscapeJsSingleQuoted(swarm.ParentThreadId.Value);
+                    var inspectUrl = $"/frag/threads/{swarm.ParentThreadId.Value}/subagents";
+                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-3);padding:var(--noe-space-2) var(--noe-space-4);border-radius:var(--noe-radius-md);border:1px solid color-mix(in oklab, var(--noe-swarm) 34%, var(--noe-border));background:color-mix(in oklab, var(--noe-swarm) 4%, var(--noe-surface-1));box-shadow:inset 2px 0 0 var(--noe-swarm);">
+                        <div style="display:flex;align-items:center;gap:var(--noe-space-2);min-width:0;">
+                            <span style="color:var(--noe-swarm);display:inline-flex;" aria-hidden="true">
+                                <NoeIcon Name="zap" Size="NoeSize.Sm" />
+                            </span>
+                            <span style="font-size:var(--noe-text-sm);font-weight:500;">Flash swarm · @swarm.SpecialistRole</span>
+                            <span class="noe-muted noe-mono" style="font-size:var(--noe-text-xs);">
+                                <span data-text="@($"$_swarm?.['{threadKey}']?.done ?? {swarm.Done.ToString(CultureInfo.InvariantCulture)}")">@swarm.Done.ToString(CultureInfo.InvariantCulture)</span>/@swarm.Total.ToString(CultureInfo.InvariantCulture) done
+                                ·
+                                <span data-text="@($"$_swarm?.['{threadKey}']?.running ?? {swarm.Running.ToString(CultureInfo.InvariantCulture)}")">@swarm.Running.ToString(CultureInfo.InvariantCulture)</span> running
+                            </span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                            <NoeCostChip AmountUsd="@swarm.EstimatedCostUsd" Tokens="@swarm.TokensUsed" />
+                            <button type="button"
+                                    class="noe-btn noe-btn--ghost noe-btn--sm"
+                                    popovertarget="pane"
+                                    data-on:click="@NoeDisplayHelpers.BuildDatastarAction("get", inspectUrl)">
+                                Inspect
+                            </button>
+                        </div>
+                    </div>
+                }
+            </section>
+        }
+        else if (Shell.Sidebar.Projects.Any(static p => p.ActiveSwarmCount > 0))
+        {
+            var totalSwarms = Shell.Sidebar.Projects.Sum(static p => p.ActiveSwarmCount);
+            <div style="display:flex;align-items:center;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-4);border-radius:var(--noe-radius-md);border:1px solid color-mix(in oklab, var(--noe-swarm) 30%, var(--noe-border));background:color-mix(in oklab, var(--noe-swarm) 4%, var(--noe-surface-1));box-shadow:inset 2px 0 0 var(--noe-swarm);font-size:var(--noe-text-xs);">
+                <span style="color:var(--noe-swarm);display:inline-flex;" aria-hidden="true"><NoeIcon Name="zap" Size="NoeSize.Sm" /></span>
+                <span>@totalSwarms.ToString(CultureInfo.InvariantCulture) active flash @(totalSwarms == 1 ? "swarm" : "swarms") running across workspace</span>
+            </div>
+        }
+
+        <section aria-label="Project Bots" style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+                <h2 class="noe-section__title" style="color:var(--noe-text);">Project Bots</h2>
+                <span class="noe-faint noe-mono" style="font-size:var(--noe-text-xs);">@Shell.Sidebar.Projects.Count.ToString(CultureInfo.InvariantCulture) active</span>
+            </div>
+
+            @if (Shell.Sidebar.Projects.Count == 0)
+            {
+                <NoeEmptyState Icon="bot"
+                               Title="No Project Bots yet"
+                               Body="Connect a repository to spin up your first Project Bot with specialists and isolated sandboxes."
+                               ActionLabel="Start onboarding"
+                               ActionHref="/onboarding"
+                               ActionFragUrl="/frag/onboarding" />
+            }
+            else
+            {
+                <div class="noe-grid noe-grid--cols-2" style="gap:var(--noe-space-3);">
+                    @foreach (var project in Shell.Sidebar.Projects)
+                    {
+                        var href = $"/p/{project.Slug}";
+                        var fragUrl = $"/frag/p/{project.Slug}";
+                        var getAction = NoeDisplayHelpers.BuildDatastarAction("get", fragUrl);
+                        var botStatus = ProjectionViewModelMapper.ToBotStatus(project.Status);
+                        var summary = LatestSummaryByProject is not null && LatestSummaryByProject.TryGetValue(project.ProjectId, out var s)
+                            ? s
+                            : project.AutoMergeFrozen
+                                ? "Auto-merge frozen pending policy review."
+                                : project.ActiveSwarmCount > 0
+                                    ? $"{project.ActiveSwarmCount.ToString(CultureInfo.InvariantCulture)} active flash swarm coordinating parallel tasks."
+                                    : project.OpenPrCount > 0
+                                        ? $"{project.OpenPrCount.ToString(CultureInfo.InvariantCulture)} open pull {(project.OpenPrCount == 1 ? "request" : "requests")} awaiting verification."
+                                        : "Quiet and ready for the next instruction.";
+                        var crewCount = CrewCountByProject is not null && CrewCountByProject.TryGetValue(project.ProjectId, out var cc) ? cc : 0;
+                        var stackLabel = StackLabelByProject is not null && StackLabelByProject.TryGetValue(project.ProjectId, out var sl) ? sl : null;
+                        var costUsd = CostUsdByProject is not null && CostUsdByProject.TryGetValue(project.ProjectId, out var cu) ? cu : (decimal?)null;
+                        var tokens = TokensByProject is not null && TokensByProject.TryGetValue(project.ProjectId, out var tk) ? tk : (long?)null;
+
+                        <a href="@href"
+                           data-nav=""
+                           data-frag="@fragUrl"
+                           data-on:click__prevent="@getAction"
+                           class="noe-card noe-card--interactive noe-card--accent"
+                           style="@($"{NoeDisplayHelpers.BuildAccentStyle(project.AccentColor)};box-shadow:inset 2px 0 0 var(--noe-accent);text-decoration:none;")">
+                            <div class="noe-card__body" style="gap:var(--noe-space-3);">
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-3);">
+                                    <div style="display:flex;align-items:center;gap:var(--noe-space-3);min-width:0;">
+                                        <span class="noe-bot-row__monogram" style="width:36px;height:36px;flex-shrink:0;" aria-hidden="true">
+                                            @NoeDisplayHelpers.GetInitials(project.Name)
+                                            <span class="noe-rail__status">
+                                                <NoeStatusDot Status="@botStatus" Size="NoeSize.Sm" Cutout="true" Decorative="true" />
+                                            </span>
+                                        </span>
+                                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                                            <span class="noe-truncate" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@project.Name</span>
+                                            <span class="noe-faint noe-mono" style="font-size:var(--noe-text-xs);">/@project.Slug</span>
+                                        </div>
+                                    </div>
+                                    <div style="display:inline-flex;align-items:center;gap:var(--noe-space-1-5);flex-shrink:0;">
+                                        @if (project.OpenNeedsYouCount > 0)
+                                        {
+                                            <NoeBadge Variant="NoeBadgeVariant.NeedsYou" Text="@($"{project.OpenNeedsYouCount.ToString(CultureInfo.InvariantCulture)} needs you")" />
+                                        }
+                                        else
+                                        {
+                                            <span class="noe-muted" style="font-size:var(--noe-text-xs);">@NoeDisplayHelpers.StatusLabel(botStatus)</span>
+                                        }
+                                    </div>
+                                </div>
+
+                                <p class="noe-muted" style="font-size:var(--noe-text-sm);line-height:var(--noe-leading);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">@summary</p>
+
+                                <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-2);padding-top:var(--noe-space-2);border-top:1px solid var(--noe-border);">
+                                    @if (crewCount > 0)
+                                    {
+                                        <span class="noe-muted" style="display:inline-flex;align-items:center;gap:4px;font-size:var(--noe-text-xs);">
+                                            <NoeIcon Name="users" Size="NoeSize.Xs" />
+                                            <span>@crewCount.ToString(CultureInfo.InvariantCulture) crew</span>
+                                        </span>
+                                    }
+                                    @if (TryParseStackLabel(stackLabel, out var pos, out var tot))
+                                    {
+                                        <NoeStackChip Position="@pos" Total="@tot" AccentHex="@project.AccentColor" />
+                                    }
+                                    else if (project.OpenPrCount > 0)
+                                    {
+                                        <NoeBadge Outline="true" Icon="git-pull-request" Text="@($"{project.OpenPrCount.ToString(CultureInfo.InvariantCulture)} PR")" />
+                                    }
+                                    @if (project.ActiveSwarmCount > 0)
+                                    {
+                                        <NoeBadge Variant="NoeBadgeVariant.Swarm" Icon="zap" Text="@($"{project.ActiveSwarmCount.ToString(CultureInfo.InvariantCulture)} swarm")" />
+                                    }
+                                    @if (costUsd is { } usd)
+                                    {
+                                        <span style="margin-left:auto;">
+                                            <NoeCostChip AmountUsd="@usd" Tokens="@tokens" />
+                                        </span>
+                                    }
+                                </div>
+                            </div>
+                        </a>
+                    }
+                </div>
+            }
+        </section>
+
+        <nav aria-label="Quick operations links"
+             style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-2);padding-top:var(--noe-space-4);border-top:1px solid var(--noe-border);">
+            <span class="noe-faint noe-mono" style="font-size:var(--noe-text-xs);margin-right:var(--noe-space-2);">Jump</span>
+            <a class="noe-btn noe-btn--ghost noe-btn--sm" href="/sandboxes" data-nav="" data-frag="/frag/sandboxes" data-on:click__prevent="@@get('/frag/sandboxes')">
+                <NoeIcon Name="server" Size="NoeSize.Xs" />
+                <span>Sandboxes &amp; Mesh</span>
+            </a>
+            <a class="noe-btn noe-btn--ghost noe-btn--sm" href="/events" data-nav="" data-frag="/frag/events" data-on:click__prevent="@@get('/frag/events')">
+                <NoeIcon Name="zap" Size="NoeSize.Xs" />
+                <span>Events</span>
+            </a>
+            <a class="noe-btn noe-btn--ghost noe-btn--sm" href="/sandboxes#recoverability" data-nav="" data-frag="/frag/sandboxes" data-on:click__prevent="@@get('/frag/sandboxes')">
+                <NoeIcon Name="shield" Size="NoeSize.Xs" />
+                <span>Recoverability</span>
+            </a>
+            <a class="noe-btn noe-btn--ghost noe-btn--sm" href="/analytics" data-nav="" data-frag="/frag/analytics" data-on:click__prevent="@@get('/frag/analytics')">
+                <NoeIcon Name="activity" Size="NoeSize.Xs" />
+                <span>Analytics</span>
+            </a>
+            <a class="noe-btn noe-btn--ghost noe-btn--sm" href="/settings" data-nav="" data-frag="/frag/settings" data-on:click__prevent="@@get('/frag/settings')">
+                <NoeIcon Name="settings" Size="NoeSize.Xs" />
+                <span>Settings</span>
+            </a>
+        </nav>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ShellProjection Shell { get; set; } = default!;
+    [Parameter] public ViewerContext? Viewer { get; set; }
+    [Parameter] public IReadOnlyList<SwarmSummary>? ActiveSwarms { get; set; }
+    [Parameter] public IReadOnlyDictionary<ProjectId, string>? LatestSummaryByProject { get; set; }
+    [Parameter] public IReadOnlyDictionary<ProjectId, int>? CrewCountByProject { get; set; }
+    [Parameter] public IReadOnlyDictionary<ProjectId, string>? StackLabelByProject { get; set; }
+    [Parameter] public IReadOnlyDictionary<ProjectId, decimal>? CostUsdByProject { get; set; }
+    [Parameter] public IReadOnlyDictionary<ProjectId, long>? TokensByProject { get; set; }
+    [Parameter] public IReadOnlyDictionary<RequestId, SeededNeedsYouMeta>? NeedsYouMeta { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string Greeting
+    {
+        get
+        {
+            if (Viewer is null || string.IsNullOrWhiteSpace(Viewer.DisplayName))
+            {
+                return Shell.WorkspaceName;
+            }
+
+            var first = Viewer.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+            return $"Welcome back, {first}";
+        }
+    }
+
+    private string SummaryLine =>
+        $"{Shell.Sidebar.Projects.Count.ToString(CultureInfo.InvariantCulture)} Project Bots · " +
+        $"{Shell.Sidebar.ActiveSandboxCount.ToString(CultureInfo.InvariantCulture)} awake, " +
+        $"{Shell.Sidebar.SleepingSandboxCount.ToString(CultureInfo.InvariantCulture)} sleeping sandboxes · " +
+        (Shell.AuthorityMode == AuthorityMode.AnchorAuthoritative ? "Anchor authoritative" : "Quorum mode");
+
+    private IReadOnlyList<NeedsYouSummary> OpenItems => Shell.Sidebar.NeedsYou
+        .Where(static n => n.State is NeedsYouState.Open or NeedsYouState.Claimed)
+        .OrderByDescending(static n => n.Urgent)
+        .ThenBy(static n => n.CreatedAt)
+        .ToArray();
+
+    private IReadOnlyList<SwarmSummary> SwarmPulseItems => ActiveSwarms is null
+        ? []
+        : ActiveSwarms.Where(static s => s.Running > 0).ToArray();
+
+    private static bool TryParseStackLabel(string? label, out int position, out int total)
+    {
+        position = 0;
+        total = 0;
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return false;
+        }
+
+        var parts = label.Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 2
+            && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out position)
+            && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out total)
+            && total > 0;
+    }
+}
