@@ -114,15 +114,17 @@ public sealed class ConfigSchemaDoctorProbe : INoeDoctorProbe
     }
 }
 
-/// <summary>Check 2: Runs read-only <c>PRAGMA integrity_check</c> on <c>noe.db</c> and optional <c>noe-stream.db</c>.</summary>
+/// <summary>Check 2: Runs read-only <c>PRAGMA quick_check</c> on <c>noe.db</c> and optional <c>noe-stream.db</c>.</summary>
 public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
 {
+    private const int SqliteInterruptErrorCode = 9;
+
     public string Id => DoctorCheckIds.SqliteIntegrity;
     public string Category => "storage";
     public string Title => "SQLite Database Integrity";
     public int Order => 2;
 
-    public ValueTask<DoctorCheckResult> RunAsync(DoctorCheckContext context, CancellationToken ct = default)
+    public async ValueTask<DoctorCheckResult> RunAsync(DoctorCheckContext context, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -133,7 +135,7 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
 
         if (!mainExists && !streamExists)
         {
-            return ValueTask.FromResult(new DoctorCheckResult(
+            return new DoctorCheckResult(
                 Id,
                 Category,
                 Title,
@@ -145,7 +147,7 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
                 {
                     ["mainDb"] = "absent",
                     ["streamDb"] = "absent",
-                }));
+                });
         }
 
         var details = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -153,7 +155,7 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
 
         if (mainExists)
         {
-            var (ok, message) = CheckDatabaseReadOnly(mainPath);
+            var (ok, message) = await CheckDatabaseReadOnlyAsync(mainPath, ct).ConfigureAwait(false);
             details["mainDb"] = ok ? "ok" : message;
             if (!ok)
             {
@@ -167,7 +169,7 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
 
         if (streamExists)
         {
-            var (ok, message) = CheckDatabaseReadOnly(streamPath);
+            var (ok, message) = await CheckDatabaseReadOnlyAsync(streamPath, ct).ConfigureAwait(false);
             details["streamDb"] = ok ? "ok" : message;
             if (!ok)
             {
@@ -181,7 +183,7 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
 
         if (failures.Count > 0)
         {
-            return ValueTask.FromResult(new DoctorCheckResult(
+            return new DoctorCheckResult(
                 Id,
                 Category,
                 Title,
@@ -189,45 +191,68 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
                 $"SQLite integrity check failed: {string.Join("; ", failures)}",
                 "Stop Noe and run 'noe restore --from <verified-backup> --target <empty-dir>' to recover cleanly.",
                 0,
-                details));
+                details);
         }
 
         var checkedList = mainExists && streamExists
             ? "noe.db and noe-stream.db"
             : mainExists ? "noe.db" : "noe-stream.db";
 
-        return ValueTask.FromResult(new DoctorCheckResult(
+        return new DoctorCheckResult(
             Id,
             Category,
             Title,
             DoctorCheckStatus.Pass,
-            $"Read-only PRAGMA integrity_check passed for {checkedList}.",
+            $"Read-only PRAGMA quick_check passed for {checkedList}.",
             null,
             0,
-            details));
+            details);
     }
 
-    private static (bool Ok, string Message) CheckDatabaseReadOnly(string path)
+    private static async ValueTask<(bool Ok, string Message)> CheckDatabaseReadOnlyAsync(string path, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         try
         {
+            var fullPath = Path.GetFullPath(path);
+            var hasSidecar = File.Exists(fullPath + "-wal") || File.Exists(fullPath + "-shm");
+            var dataSource = hasSidecar
+                ? fullPath
+                : $"{new Uri(fullPath).AbsoluteUri}?mode=ro&immutable=1";
+
             var cs = new SqliteConnectionStringBuilder
             {
-                DataSource = path,
+                DataSource = dataSource,
                 Mode = SqliteOpenMode.ReadOnly,
                 Pooling = false,
                 DefaultTimeout = 5,
             }.ToString();
 
-            using var conn = new SqliteConnection(cs);
-            conn.Open();
+            await using var conn = new SqliteConnection(cs);
+            await conn.OpenAsync(ct).ConfigureAwait(false);
 
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "PRAGMA integrity_check;";
+            using var interruptRegistration = ct.Register(static state =>
+            {
+                try
+                {
+                    var connection = (SqliteConnection)state!;
+                    if (connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+                    {
+                        SQLitePCL.raw.sqlite3_interrupt(handle);
+                    }
+                }
+                catch
+                {
+                    // Best-effort interrupt during cancellation.
+                }
+            }, conn);
+
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA quick_check;";
 
             var rows = new List<string>();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 rows.Add(reader.GetString(0));
             }
@@ -237,7 +262,15 @@ public sealed class SqliteIntegrityDoctorProbe : INoeDoctorProbe
                 return (true, "ok");
             }
 
-            return (false, rows.Count == 0 ? "empty integrity_check result" : string.Join("; ", rows));
+            return (false, rows.Count == 0 ? "empty quick_check result" : string.Join("; ", rows));
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteInterruptErrorCode && ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
@@ -413,6 +446,19 @@ public sealed class CertificatesTlsDoctorProbe : INoeDoctorProbe
 
         if (!string.IsNullOrWhiteSpace(web.Certificate.TokenSecret))
         {
+            if (!NoeConfigValidator.IsSecretReference(web.Certificate.TokenSecret))
+            {
+                return new DoctorCheckResult(
+                    Id,
+                    Category,
+                    Title,
+                    DoctorCheckStatus.Fail,
+                    "web.certificate.token_secret must be a vault reference name, never a literal API token.",
+                    "Move the ACME DNS-01 token into the Noe vault and reference it by secret name in noe.toml.",
+                    0,
+                    details);
+            }
+
             details["token_secret_ref"] = web.Certificate.TokenSecret;
         }
 
@@ -584,7 +630,7 @@ public sealed class NetBirdMeshDoctorProbe : INoeDoctorProbe
         {
             ["provider"] = NoeTomlNames.MeshProvider.Name(mesh.Provider),
             ["deployment"] = mode.ToString(),
-            ["managementUrl"] = mesh.ManagementUrl,
+            ["managementUrl"] = DoctorSecretRedactor.RedactText(mesh.ManagementUrl),
             ["sandboxTransport"] = NoeTomlNames.SandboxTransport.Name(mesh.SandboxTransport),
             ["requiresPrivateCapability"] = requiresPrivateProxy.ToString(),
         };
@@ -916,9 +962,9 @@ public sealed class GitHubBranchProtectionDoctorProbe : INoeDoctorProbe
                 Id,
                 Category,
                 Title,
-                DoctorCheckStatus.Skip,
-                "GitHub branch protection probe is not configured (offline mode).",
-                null,
+                DoctorCheckStatus.Warn,
+                "GitHub branch protection probe is not configured; cannot verify branch protection or App bypass posture.",
+                "Configure an IGitHubProtectionProbe or connect GitHub App credentials to verify branch protection rules.",
                 0);
         }
 
@@ -1261,7 +1307,7 @@ public sealed class GoldenImageStalenessDoctorProbe : INoeDoctorProbe
     {
         var fallbackBuiltAt = doc.BuiltAtUtc ?? doc.UpdatedAtUtc ?? doc.GeneratedAtUtc ?? DateTimeOffset.MinValue;
         var fallbackDigest = doc.PinnedDigest ?? doc.ImageDigest ?? doc.BaseDigest;
-        var fallbackCredFree = doc.CredentialFreeVerified ?? true;
+        var fallbackCredFree = doc.CredentialFreeVerified ?? false;
 
         var list = doc.Snapshots ?? doc.Images;
         if (list is { Count: > 0 })
@@ -1458,14 +1504,13 @@ public sealed class HarnessParityDoctorProbe : INoeDoctorProbe
             details[$"parity.{entry}"] = ProviderGeneration.ProtocolOf(entry);
         }
 
-        details["passingCount"] = requiredEntries.Count.ToString(CultureInfo.InvariantCulture);
         return new DoctorCheckResult(
             Id,
             Category,
             Title,
-            DoctorCheckStatus.Pass,
-            $"Verified all {requiredEntries.Count}/{requiredEntries.Count} canonical harness parity definitions ({string.Join(", ", requiredEntries)}).",
-            null,
+            DoctorCheckStatus.Skip,
+            $"Harness parity probe is not configured (cannot verify {requiredEntries.Count} day-1 entries).",
+            "Configure an IHarnessParityProbe or IProviderCapabilityRegistry to verify live harness parity.",
             0,
             details);
     }

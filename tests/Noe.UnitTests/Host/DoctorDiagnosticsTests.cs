@@ -1,7 +1,9 @@
 using System.Net;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Data.Sqlite;
@@ -10,6 +12,7 @@ using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Ui;
 using Noe.Data.Backup;
@@ -449,6 +452,10 @@ public sealed class DoctorDiagnosticsTests : IDisposable
         services.AddSingleton(config);
         services.AddSingleton(new NoePaths(dir));
         services.AddSingleton<IDoctorEnvironmentProbe>(new StubEnvironmentProbe(executables: ["netbird"]));
+        services.AddSingleton<IGitHubProtectionProbe>(new StubGitHubProtectionProbe(
+        [
+            new("org/repo", "main", IsProtected: true, RequiresStrictUpToDate: true, UsesMergeQueue: false, NoeAppInBypassList: false),
+        ]));
         services.AddNoeDiagnostics();
         // Calling AddNoeDiagnostics twice must remain idempotent via TryAddSingleton / TryAddEnumerable
         services.AddNoeDiagnostics();
@@ -765,6 +772,29 @@ public sealed class DoctorDiagnosticsTests : IDisposable
             services.AddNoeDiagnostics();
         });
 
+        app.Use(async (ctx, next) =>
+        {
+            if (ctx.Request.Headers.TryGetValue("X-Test-Role", out var roleHeader)
+                && !string.IsNullOrWhiteSpace(roleHeader.ToString()))
+            {
+                var roleValue = roleHeader.ToString();
+                if (Enum.TryParse<WorkspaceRole>(roleValue, ignoreCase: true, out var workspaceRole))
+                {
+                    ctx.User = NoeHttpContextUserBridge.CreateClaimsPrincipal(
+                        new Principal(PrincipalKind.User, UserId: UserId.New(), WorkspaceRole: workspaceRole));
+                }
+                else
+                {
+                    var identity = new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, "test-admin"), new Claim(ClaimTypes.Role, roleValue)],
+                        "TestAuth");
+                    ctx.User = new ClaimsPrincipal(identity);
+                }
+            }
+
+            await next();
+        });
+
         app.MapNoeDiagnosticsEndpoints();
         await app.StartAsync();
 
@@ -795,8 +825,29 @@ public sealed class DoctorDiagnosticsTests : IDisposable
             Assert.NotNull(privateAddress);
             Assert.NotNull(publicAddress);
 
-            // Private listener serves /api/diagnostics/recoverability with all 9 tiles
-            using var recResponse = await http.GetAsync(privateAddress + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            // RNEW4-L17: Unauthenticated requests fail closed (401 Unauthorized)
+            using var anonRec = await http.GetAsync(privateAddress + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonRec.StatusCode);
+            Assert.Equal("no-store", anonRec.Headers.CacheControl?.ToString());
+
+            using var anonDoc = await http.GetAsync(privateAddress + NoeDiagnosticsEndpoints.DoctorPath);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonDoc.StatusCode);
+
+            // RNEW4-L17: Viewer and Collaborator callers receive 403 Forbidden
+            using var viewerRecReq = new HttpRequestMessage(HttpMethod.Get, privateAddress + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            viewerRecReq.Headers.Add("X-Test-Role", "Viewer");
+            using var viewerRec = await http.SendAsync(viewerRecReq);
+            Assert.Equal(HttpStatusCode.Forbidden, viewerRec.StatusCode);
+
+            using var collabDocReq = new HttpRequestMessage(HttpMethod.Get, privateAddress + NoeDiagnosticsEndpoints.DoctorPath);
+            collabDocReq.Headers.Add("X-Test-Role", "Collaborator");
+            using var collabDoc = await http.SendAsync(collabDocReq);
+            Assert.Equal(HttpStatusCode.Forbidden, collabDoc.StatusCode);
+
+            // Owner serves /api/diagnostics/recoverability with all 9 tiles
+            using var recReq = new HttpRequestMessage(HttpMethod.Get, privateAddress + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            recReq.Headers.Add("X-Test-Role", "Owner");
+            using var recResponse = await http.SendAsync(recReq);
             Assert.Equal(HttpStatusCode.OK, recResponse.StatusCode);
             Assert.Equal("no-store", recResponse.Headers.CacheControl?.ToString());
             var recJson = await recResponse.Content.ReadAsStringAsync();
@@ -806,8 +857,10 @@ public sealed class DoctorDiagnosticsTests : IDisposable
             Assert.Equal(RecoverabilityTileKeys.All, recReport.Tiles.Select(t => t.Key).ToArray());
             Assert.Equal("diag-anchor", recReport.NodeName);
 
-            // Private listener serves /api/diagnostics/doctor with all 12 checks
-            using var docResponse = await http.GetAsync(privateAddress + NoeDiagnosticsEndpoints.DoctorPath);
+            // Admin claim serves /api/diagnostics/doctor with all 12 checks
+            using var docReq = new HttpRequestMessage(HttpMethod.Get, privateAddress + NoeDiagnosticsEndpoints.DoctorPath);
+            docReq.Headers.Add("X-Test-Role", "Admin");
+            using var docResponse = await http.SendAsync(docReq);
             Assert.Equal(HttpStatusCode.OK, docResponse.StatusCode);
             var docJson = await docResponse.Content.ReadAsStringAsync();
             var docReport = JsonSerializer.Deserialize(docJson, DiagnosticsJsonContext.Default.DoctorReport);
@@ -815,16 +868,479 @@ public sealed class DoctorDiagnosticsTests : IDisposable
             Assert.Equal(12, docReport.Checks.Count);
 
             // Public listener must NEVER serve /api/diagnostics/*
-            using var pubRec = await http.GetAsync(publicAddress + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            using var pubRecReq = new HttpRequestMessage(HttpMethod.Get, publicAddress + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            pubRecReq.Headers.Add("X-Test-Role", "Owner");
+            using var pubRec = await http.SendAsync(pubRecReq);
             Assert.Equal(HttpStatusCode.NotFound, pubRec.StatusCode);
 
-            using var pubDoc = await http.GetAsync(publicAddress + NoeDiagnosticsEndpoints.DoctorPath);
+            using var pubDocReq = new HttpRequestMessage(HttpMethod.Get, publicAddress + NoeDiagnosticsEndpoints.DoctorPath);
+            pubDocReq.Headers.Add("X-Test-Role", "Owner");
+            using var pubDoc = await http.SendAsync(pubDocReq);
             Assert.Equal(HttpStatusCode.NotFound, pubDoc.StatusCode);
         }
         finally
         {
             await app.StopAsync();
         }
+    }
+
+    [Fact]
+    public async Task Endpoints_AllowAnonymousLocalAdmin_AllowsLoopbackOnlyAndStillDeniesViewer()
+    {
+        var home = CreateSubDir("endpoints-anon-local");
+        var config = CreateMinimalConfig(home);
+        config.Web.PrivateListen = "http://127.0.0.1:0";
+        config.Web.PublicListen = null;
+        config.Web.LoopbackPort = 0;
+        config.Telemetry.Enabled = false;
+
+        await using var app = NoeHostBuilder.CreateWebApplication([], config, services =>
+        {
+            services.AddSingleton<TimeProvider>(new FakeTimeProvider(FixedNow));
+            services.AddSingleton<IDoctorEnvironmentProbe>(new StubEnvironmentProbe(executables: ["netbird"]));
+            services.AddNoeDiagnostics(opts => opts.AllowAnonymousLocalAdmin = true);
+        });
+
+        app.Use(async (ctx, next) =>
+        {
+            if (ctx.Request.Headers.TryGetValue("X-Test-Role", out var roleHeader)
+                && Enum.TryParse<WorkspaceRole>(roleHeader.ToString(), ignoreCase: true, out var role))
+            {
+                ctx.User = NoeHttpContextUserBridge.CreateClaimsPrincipal(
+                    new Principal(PrincipalKind.User, UserId: UserId.New(), WorkspaceRole: role));
+            }
+
+            await next();
+        });
+
+        app.MapNoeDiagnosticsEndpoints();
+        await app.StartAsync();
+
+        try
+        {
+            var address = Assert.Single(app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!.Addresses);
+
+            using var http = new HttpClient();
+
+            // Opt-in allows unauthenticated loopback
+            using var ok = await http.GetAsync(address + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+
+            // Authenticated Viewer must STILL be denied even when AllowAnonymousLocalAdmin is enabled
+            using var viewerReq = new HttpRequestMessage(HttpMethod.Get, address + NoeDiagnosticsEndpoints.RecoverabilityPath);
+            viewerReq.Headers.Add("X-Test-Role", "Viewer");
+            using var viewerRes = await http.SendAsync(viewerReq);
+            Assert.Equal(HttpStatusCode.Forbidden, viewerRes.StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Cli_StrictOptionParsing_ReturnsExitCode2_JsonErrors_AndRedactsSensitiveArgs()
+    {
+        var dir = CreateSubDir("cli-strict");
+        var time = new FakeTimeProvider(FixedNow);
+        var backupService = new BackupService(timeProvider: time);
+        var restoreService = new RestoreService(backupService, timeProvider: time);
+        var drillRunner = new RestoreDrillRunner(restoreService, timeProvider: time);
+
+        // Unknown flag with --json => exit 2, valid JSON error on stderr
+        var (unkFlagCode, _, unkFlagErr) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(dir), time,
+            ["doctor", "--bogus-flag", "--json"]);
+        Assert.Equal(2, unkFlagCode);
+        var unkFlagDto = JsonSerializer.Deserialize(unkFlagErr, DiagnosticsJsonContext.Default.CliErrorOutput);
+        Assert.NotNull(unkFlagDto);
+        Assert.Equal("usage.invalid", unkFlagDto.Code);
+
+        // Missing option value => exit 2
+        var (missingValCode, _, missingValErr) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(dir), time,
+            ["doctor", "--data-dir"]);
+        Assert.Equal(2, missingValCode);
+        Assert.NotEmpty(missingValErr);
+
+        // Unknown top-level command => exit 2
+        var (unkCmdCode, _, unkCmdErr) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(dir), time,
+            ["does-not-exist", "--json"]);
+        Assert.Equal(2, unkCmdCode);
+        Assert.NotNull(JsonSerializer.Deserialize(unkCmdErr, DiagnosticsJsonContext.Default.CliErrorOutput));
+
+        // Unknown backup subcommand => exit 2
+        var (unkSubCode, _, unkSubErr) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(dir), time,
+            ["backup", "nonexistent", "--json"]);
+        Assert.Equal(2, unkSubCode);
+        Assert.NotNull(JsonSerializer.Deserialize(unkSubErr, DiagnosticsJsonContext.Default.CliErrorOutput));
+
+        // Bare backup command with no subcommand => exit 2
+        var (bareBackupCode, _, bareBackupErr) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(dir), time,
+            ["backup"]);
+        Assert.Equal(2, bareBackupCode);
+        Assert.Contains("subcommand", bareBackupErr, StringComparison.OrdinalIgnoreCase);
+
+        // Sensitive argument value must be redacted in parse errors
+        const string leakedArgSecret = "super-sensitive-cli-token-XYZ";
+        var (secretFlagCode, _, secretFlagErr) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(dir), time,
+            ["doctor", "--token", leakedArgSecret, "--json"]);
+        Assert.Equal(2, secretFlagCode);
+        Assert.DoesNotContain(leakedArgSecret, secretFlagErr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Doctor_RefKeyRedaction_AndAcmeTokenSecretCheck()
+    {
+        // RNEW4-M18: redactor only skips *_ref when value is a valid vault secret reference
+        var rawLiteral = "CF_RAW_TOKEN+Secret==123";
+        var redacted = DoctorSecretRedactor.RedactDetails(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["token_secret_ref"] = rawLiteral,
+            ["admin_token_secret_ref"] = "vault-valid-ref-1",
+            ["gh_token_secret_ref"] = "ghp_1234567890abcdefghijklmnop",
+        });
+        Assert.Equal(DoctorSecretRedactor.RedactedPlaceholder, redacted!["token_secret_ref"]);
+        Assert.Equal("vault-valid-ref-1", redacted["admin_token_secret_ref"]);
+        Assert.Equal(DoctorSecretRedactor.RedactedPlaceholder, redacted["gh_token_secret_ref"]);
+        Assert.True(DoctorSecretRedactor.IsSensitiveDetailKey("token_secret_ref"));
+
+        // CertificatesTlsDoctorProbe must fail and never emit raw literal TokenSecret
+        var dir = CreateSubDir("acme-literal");
+        var config = CreateMinimalConfig(dir);
+        config.Web.PrivateListen = "https://127.0.0.1:8443";
+        config.Web.Certificate = new NoeCertificateConfig
+        {
+            Source = NoeCertificateSource.AcmeDns01,
+            Provider = "cloudflare",
+            TokenSecret = rawLiteral,
+        };
+
+        var doctor = new NoeDoctorService([new CertificatesTlsDoctorProbe()], timeProvider: new FakeTimeProvider(FixedNow));
+        var report = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir });
+        var json = JsonSerializer.Serialize(report, DiagnosticsJsonContext.Default.DoctorReport);
+        var check = Assert.Single(report.Checks);
+        Assert.Equal(DoctorCheckStatus.Fail, check.Status);
+        Assert.DoesNotContain(rawLiteral, json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Doctor_GoldenImageStaleness_MissingCredentialFreeVerified_FailsClosed()
+    {
+        // RNEW4-M19: record default is false
+        var defaultStatus = new GoldenImageSnapshotStatus("img", FixedNow, "sha256:0123456789abcdef");
+        Assert.False(defaultStatus.CredentialFreeVerified);
+
+        var dir = CreateSubDir("golden-missing-cred-flag");
+        var config = CreateMinimalConfig(dir);
+        var lockPath = Path.Combine(dir, GoldenImageStalenessDoctorProbe.DefaultLockFileName);
+        var docJson = """
+            {
+              "builtAtUtc": "2026-12-15T12:00:00Z",
+              "pinnedDigest": "sha256:9f41c8a2d1b0e7f3a1c2d4e5f6a7b8c9",
+              "baseTag": "base-unverified"
+            }
+            """;
+        await File.WriteAllTextAsync(lockPath, docJson);
+
+        var doctor = new NoeDoctorService([new GoldenImageStalenessDoctorProbe()], timeProvider: new FakeTimeProvider(FixedNow));
+        var report = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir });
+        var check = Assert.Single(report.Checks);
+        Assert.Equal(DoctorCheckStatus.Fail, check.Status);
+        Assert.Contains("credential-free", check.Summary, StringComparison.OrdinalIgnoreCase);
+
+        // Snapshot entry missing field also defaults to false even when top-level omits it
+        var snapshotsJson = """
+            {
+              "snapshots": [
+                {
+                  "name": "snap-1",
+                  "builtAtUtc": "2026-12-15T12:00:00Z",
+                  "pinnedDigest": "sha256:9f41c8a2d1b0e7f3a1c2d4e5f6a7b8c9"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(lockPath, snapshotsJson);
+        var snapReport = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir });
+        Assert.Equal(DoctorCheckStatus.Fail, Assert.Single(snapReport.Checks).Status);
+    }
+
+    [Fact]
+    public async Task RecoverabilityFactsService_NoFactsSource_EmitsHonestInfoUnknowns_AndHarnessParitySkips()
+    {
+        // RNEW4-M20
+        var dir = CreateSubDir("recoverability-no-source");
+        var config = CreateMinimalConfig(dir);
+        config.Sandboxes.Pools = [new NoeSandboxPoolConfig { Name = "default", DiskGb = 40 }];
+
+        var service = new RecoverabilityFactsService(
+            config: config,
+            paths: new NoePaths(dir),
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        var report = await service.GetFactsAsync();
+        Assert.Equal(9, report.Tiles.Count);
+        Assert.Equal(0, report.HealthyCount);
+
+        foreach (var key in new[]
+        {
+            RecoverabilityTileKeys.JournalAck,
+            RecoverabilityTileKeys.CheckpointGaps,
+            RecoverabilityTileKeys.DeletionEligibility,
+            RecoverabilityTileKeys.UncertainEffects,
+            RecoverabilityTileKeys.MeshSyncAge,
+            RecoverabilityTileKeys.Authority,
+            RecoverabilityTileKeys.ProviderImageCompat,
+            RecoverabilityTileKeys.Agent37NativeBackups,
+        })
+        {
+            var tile = report.Tiles.Single(t => t.Key == key);
+            Assert.Equal(TileHealth.Info, tile.Health);
+            Assert.Contains("Unknown", tile.Value, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Backups tile accurately warns when no backups exist
+        var backupsTile = report.Tiles.Single(t => t.Key == RecoverabilityTileKeys.BackupsDrills);
+        Assert.Equal(TileHealth.Warning, backupsTile.Health);
+
+        // HarnessParityDoctorProbe with no probe or registry returns Skip (never fake Pass)
+        var doctor = new NoeDoctorService([new HarnessParityDoctorProbe()], timeProvider: new FakeTimeProvider(FixedNow));
+        var docReport = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir });
+        var parityCheck = Assert.Single(docReport.Checks);
+        Assert.Equal(DoctorCheckStatus.Skip, parityCheck.Status);
+        Assert.False(parityCheck.Details?.ContainsKey("passingCount") ?? false);
+    }
+
+    [Fact]
+    public async Task Doctor_SqliteIntegrity_ImmutableWithoutSidecars_AndWithSidecars_AndCancellation()
+    {
+        // RNEW4-L13
+        var dir = CreateSubDir("sqlite-wal-immutable");
+        var dbPath = Path.Combine(dir, NoePaths.MainDatabaseFileName);
+        CreateRealSqliteDatabase(dbPath, includeEffectsTable: true);
+        SqliteConnection.ClearAllPools();
+
+        // Force clean checkpoint and remove any sidecars if still present
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString()))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            cmd.ExecuteNonQuery();
+        }
+
+        SqliteConnection.ClearAllPools();
+        if (File.Exists(dbPath + "-wal")) File.Delete(dbPath + "-wal");
+        if (File.Exists(dbPath + "-shm")) File.Delete(dbPath + "-shm");
+        Assert.False(File.Exists(dbPath + "-wal"));
+        Assert.False(File.Exists(dbPath + "-shm"));
+
+        var probe = new SqliteIntegrityDoctorProbe();
+        var ctx = new DoctorCheckContext(CreateMinimalConfig(dir), new NoePaths(dir), new FakeTimeProvider(FixedNow));
+        var result = await probe.RunAsync(ctx);
+        Assert.Equal(DoctorCheckStatus.Pass, result.Status);
+        Assert.Contains("quick_check", result.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(dbPath + "-wal"));
+        Assert.False(File.Exists(dbPath + "-shm"));
+
+        // WAL DB with an existing -wal sidecar must also pass cleanly
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString()))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO metadata (k, v) VALUES ('wal-pending', '1');";
+            cmd.ExecuteNonQuery();
+        }
+
+        var walResult = await probe.RunAsync(ctx);
+        Assert.Equal(DoctorCheckStatus.Pass, walResult.Status);
+
+        // Pre-cancelled token propagates OperationCanceledException
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await probe.RunAsync(ctx, cts.Token));
+    }
+
+    [Fact]
+    public async Task Doctor_SecretRedaction_RedactsUrlCredentialsAndConnectionStringKeys()
+    {
+        // RNEW4-L14
+        const string input =
+            "url=https://admin:superpass123@netbird.example/api " +
+            "Server=db;Pwd=sql-secret!;Password=other-secret;AccountKey=acctKey==;SharedAccessKey=sasKey==";
+        var redacted = DoctorSecretRedactor.RedactText(input);
+        Assert.DoesNotContain("superpass123", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("sql-secret!", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("other-secret", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("acctKey==", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("sasKey==", redacted, StringComparison.Ordinal);
+        Assert.Contains("https://admin:[REDACTED]@netbird.example/api", redacted, StringComparison.Ordinal);
+
+        // NetBirdMeshDoctorProbe managementUrl never leaks embedded password
+        var dir = CreateSubDir("netbird-url-redact");
+        var config = CreateMinimalConfig(dir);
+        config.Mesh.ManagementUrl = "https://admin:nb-secret-pw@netbird.example";
+        var doctor = new NoeDoctorService(
+            [new NetBirdMeshDoctorProbe(environmentProbe: new StubEnvironmentProbe(executables: ["netbird"]))],
+            timeProvider: new FakeTimeProvider(FixedNow));
+        var report = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir });
+        var json = JsonSerializer.Serialize(report, DiagnosticsJsonContext.Default.DoctorReport);
+        Assert.DoesNotContain("nb-secret-pw", json, StringComparison.Ordinal);
+        Assert.Contains("netbird.example", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Doctor_UnrequestedOperationCanceledException_FailsSingleProbeOnly()
+    {
+        // RNEW4-L15
+        var dir = CreateSubDir("probe-timeout");
+        var config = CreateMinimalConfig(dir);
+
+        var doctor = new NoeDoctorService(
+            [new CancelingProbe("probe-timeout", order: 1), new PassingProbe("probe-after", order: 2)],
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        // Uncancelled caller ct => timeout becomes Fail for that probe, second probe still executes
+        var report = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir });
+        Assert.Equal(2, report.Checks.Count);
+        Assert.Equal(DoctorCheckStatus.Fail, report.Checks[0].Status);
+        Assert.Equal(DoctorCheckStatus.Pass, report.Checks[1].Status);
+        Assert.Equal(DoctorCheckStatus.Fail, report.OverallStatus);
+
+        // Cancelled caller ct => rethrows OperationCanceledException
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = config, DataDir = dir }, cts.Token));
+    }
+
+    [Fact]
+    public async Task RecoverabilityFactsService_ListBackupsFailure_ReturnsCriticalTileWithRedactedMessage()
+    {
+        // RNEW4-L16: Symlinked <dataDir>/backups causes BackupService.ListBackupsAsync to throw BackupSecurityException
+        var dir = CreateSubDir("backups-list-error");
+        var symlinkTarget = CreateSubDir("backups-symlink-target");
+        Directory.CreateSymbolicLink(Path.Combine(dir, "backups"), symlinkTarget);
+
+        var service = new RecoverabilityFactsService(
+            config: CreateMinimalConfig(dir),
+            paths: new NoePaths(dir),
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        var report = await service.GetFactsAsync();
+        Assert.Equal(9, report.Tiles.Count);
+        var backupTile = report.Tiles.Single(t => t.Key == RecoverabilityTileKeys.BackupsDrills);
+        Assert.Equal(TileHealth.Critical, backupTile.Health);
+        Assert.Equal("Backup error", backupTile.Value);
+        Assert.Contains("Failed to list backups", backupTile.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RecoverabilityFactsService_RedactsBlockingReasonsAndAgent37DisabledDetail()
+    {
+        // RNEW4-L18
+        const string secret = "a37_leakedkeyvalue123456";
+        var dir = CreateSubDir("redact-blocking-a37");
+        var source = new StubRecoverabilityFactsSource(new RecoverabilityFactsSnapshot
+        {
+            DeletionEligibility = new(
+                BlockedCount: 1,
+                BlockingReasons: [$"blocked by token={secret}"]),
+            Agent37NativeBackups = new(
+                Enabled: false,
+                Detail: $"disabled with https://user:pwsecret@example.com key={secret}"),
+        });
+
+        var service = new RecoverabilityFactsService(
+            config: CreateMinimalConfig(dir),
+            paths: new NoePaths(dir),
+            factsSource: source,
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        var report = await service.GetFactsAsync();
+        var json = JsonSerializer.Serialize(report, DiagnosticsJsonContext.Default.RecoverabilityFactsReport);
+        Assert.DoesNotContain(secret, json, StringComparison.Ordinal);
+        Assert.DoesNotContain("pwsecret", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DiagnosticsCliCommands_ResolvePaths_HonorsDataDirFromNoeTomlWhenOmitted()
+    {
+        // RNEW4-L19
+        var fakeUserHome = CreateSubDir("fake-user-home");
+        var dotNoe = Path.Combine(fakeUserHome, NoePaths.DefaultHomeDirectoryName);
+        var configuredDataDir = CreateSubDir("configured-data-dir");
+        Directory.CreateDirectory(dotNoe);
+        await File.WriteAllTextAsync(
+            Path.Combine(dotNoe, NoePaths.ConfigFileName),
+            $"""
+            [node]
+            role = "anchor"
+            name = "toml-anchor"
+            data_dir = "{EscapeToml(configuredDataDir)}"
+            """);
+
+        var resolved = DiagnosticsCliCommands.ResolvePaths(
+            dataDir: null,
+            defaultPaths: null,
+            environment: static _ => null,
+            userHome: fakeUserHome);
+
+        Assert.Equal(Path.GetFullPath(configuredDataDir), resolved.Root);
+    }
+
+    [Fact]
+    public async Task DiagnosticsCliCommands_AtomicLastDrillWrite_AndGitHubUnconfiguredWarns()
+    {
+        // RNEW4-L20 (atomic write via real `noe drill` on a corrupt backup => records Passed=false, leaves no .tmp files)
+        var sourceDir = CreateSubDir("atomic-drill-source");
+        var backupRoot = CreateSubDir("atomic-drill");
+        CreateRealSqliteDatabase(Path.Combine(sourceDir, NoePaths.MainDatabaseFileName), includeEffectsTable: true);
+
+        var time = new FakeTimeProvider(FixedNow);
+        var backupService = new BackupService(timeProvider: time);
+        var restoreService = new RestoreService(backupService, timeProvider: time);
+        var drillRunner = new RestoreDrillRunner(restoreService, timeProvider: time);
+
+        var created = await backupService.CreateBackupAsync(new BackupCreateRequest
+        {
+            SourceDataDir = sourceDir,
+            DestinationDir = backupRoot,
+        });
+
+        // Corrupt a backed-up file so the drill fails deterministically
+        var dbCopy = Path.Combine(created.BackupDirectoryPath, NoePaths.MainDatabaseFileName);
+        await File.WriteAllBytesAsync(dbCopy, "corrupted-bytes"u8.ToArray());
+
+        var (drillCode, _, _) = await RunCliAsync(
+            backupService, restoreService, drillRunner, new NoePaths(sourceDir), time,
+            ["drill", "--dir", backupRoot, "--json"]);
+        Assert.Equal(1, drillCode);
+
+        var lastDrillPath = Path.Combine(backupRoot, LastDrillRecord.FileName);
+        Assert.True(File.Exists(lastDrillPath));
+        Assert.Empty(Directory.GetFiles(backupRoot, "*.tmp"));
+
+        var parsed = JsonSerializer.Deserialize(
+            await File.ReadAllBytesAsync(lastDrillPath),
+            DiagnosticsJsonContext.Default.LastDrillRecord);
+        Assert.NotNull(parsed);
+        Assert.False(parsed.Passed);
+        Assert.NotEmpty(parsed.DrillId);
+        Assert.NotNull(parsed.FailureReason);
+
+        // RNEW4-L20 (GitHub protection probe unconfigured => Warn, not Skip)
+        var dir = CreateSubDir("github-unconfigured");
+        var doctor = new NoeDoctorService([new GitHubBranchProtectionDoctorProbe()], timeProvider: new FakeTimeProvider(FixedNow));
+        var docReport = await doctor.RunAsync(new DoctorRunOptions { ConfigOverride = CreateMinimalConfig(dir), DataDir = dir });
+        var ghCheck = Assert.Single(docReport.Checks);
+        Assert.Equal(DoctorCheckStatus.Warn, ghCheck.Status);
     }
 
     private string CreateSubDir(string name)
@@ -991,6 +1507,28 @@ public sealed class DoctorDiagnosticsTests : IDisposable
     {
         public ValueTask<RecoverabilityFactsSnapshot> ReadSnapshotAsync(CancellationToken ct = default) =>
             ValueTask.FromResult(snapshot);
+    }
+
+    private sealed class CancelingProbe(string id, int order) : INoeDoctorProbe
+    {
+        public string Id => id;
+        public string Category => "test";
+        public string Title => "Canceling Probe";
+        public int Order => order;
+
+        public ValueTask<DoctorCheckResult> RunAsync(DoctorCheckContext context, CancellationToken ct = default) =>
+            ValueTask.FromException<DoctorCheckResult>(new OperationCanceledException("internal probe timeout"));
+    }
+
+    private sealed class PassingProbe(string id, int order) : INoeDoctorProbe
+    {
+        public string Id => id;
+        public string Category => "test";
+        public string Title => "Passing Probe";
+        public int Order => order;
+
+        public ValueTask<DoctorCheckResult> RunAsync(DoctorCheckContext context, CancellationToken ct = default) =>
+            ValueTask.FromResult(new DoctorCheckResult(Id, Category, Title, DoctorCheckStatus.Pass, "ok", null, 0));
     }
 
     private sealed class LeakyTestProbe(string ghToken, string openaiKey, string agent37Key, string bearerToken, string pemKey) : INoeDoctorProbe

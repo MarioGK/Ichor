@@ -67,7 +67,7 @@ public sealed class NoeDoctorService
                     result = result with { DurationMs = sw.ElapsedMilliseconds };
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
             }

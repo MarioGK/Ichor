@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Noe.Data.Backup;
+using Noe.Host.Cli.Core;
 using Noe.Host.Config;
 using XenoAtom.CommandLine;
 using Command = XenoAtom.CommandLine.Command;
@@ -144,7 +145,11 @@ public static class DiagnosticsCliCommands
 
                 return NoeDoctorService.ComputeExitCode(report, strict);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
             {
                 WriteCliError(stderr, json, "doctor.failed", DoctorSecretRedactor.RedactText(ex.Message));
                 return 1;
@@ -181,6 +186,11 @@ public static class DiagnosticsCliCommands
         command.Add(BuildBackupCreateSubcommand(backupService, stdout, stderr, defaultPaths, ct));
         command.Add(BuildBackupListSubcommand(backupService, stdout, stderr, defaultPaths, ct));
         command.Add(BuildBackupVerifySubcommand(backupService, stdout, stderr, ct));
+        command.Add((runCtx, _) =>
+        {
+            runCtx.Error.WriteLine("Specify a 'backup' subcommand. Run 'noe backup --help' for available subcommands.");
+            return ValueTask.FromResult(2);
+        });
 
         return command;
     }
@@ -663,14 +673,24 @@ public static class DiagnosticsCliCommands
         return command;
     }
 
-    private static NoePaths ResolvePaths(string? dataDir, NoePaths? defaultPaths)
+    public static NoePaths ResolvePaths(
+        string? dataDir,
+        NoePaths? defaultPaths,
+        Func<string, string?>? environment = null,
+        string? userHome = null)
     {
         if (!string.IsNullOrWhiteSpace(dataDir))
         {
             return new NoePaths(Path.GetFullPath(dataDir));
         }
 
-        return defaultPaths ?? new NoePaths(NoePaths.ResolveHome());
+        if (defaultPaths is not null)
+        {
+            return defaultPaths;
+        }
+
+        var loadResult = new NoeConfigLoader(environment, userHome).Load(configPath: null);
+        return NoePaths.FromConfig(loadResult.Config);
     }
 
     private static void WriteDoctorTextReport(TextWriter stdout, DoctorReport report, bool strict)
@@ -693,7 +713,7 @@ public static class DiagnosticsCliCommands
         }
     }
 
-    private static void WriteCliError(TextWriter stderr, bool json, string code, string message)
+    internal static void WriteCliError(TextWriter stderr, bool json, string code, string message)
     {
         if (json)
         {
@@ -706,13 +726,15 @@ public static class DiagnosticsCliCommands
         }
     }
 
-    private static async ValueTask TryRecordLastDrillAsync(string? backupRootDir, RestoreDrillReport report, CancellationToken ct)
+    internal static async ValueTask TryRecordLastDrillAsync(string? backupRootDir, RestoreDrillReport report, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(backupRootDir) || !Directory.Exists(backupRootDir))
         {
             return;
         }
 
+        var targetPath = Path.Combine(backupRootDir, LastDrillRecord.FileName);
+        string? tempPath = Path.Combine(backupRootDir, $".{LastDrillRecord.FileName}.{Guid.NewGuid():N}.tmp");
         try
         {
             var record = new LastDrillRecord(
@@ -727,13 +749,42 @@ public static class DiagnosticsCliCommands
                 report.MintedIncarnation?.Value,
                 report.FailureReason);
 
-            var path = Path.Combine(backupRootDir, LastDrillRecord.FileName);
-            var json = JsonSerializer.Serialize(record, DiagnosticsJsonContext.Default.LastDrillRecord);
-            await File.WriteAllTextAsync(path, json, Encoding.UTF8, ct).ConfigureAwait(false);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(record, DiagnosticsJsonContext.Default.LastDrillRecord);
+            await using (var fs = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 4096,
+                useAsync: true))
+            {
+                await fs.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await fs.FlushAsync(ct).ConfigureAwait(false);
+                fs.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, targetPath, overwrite: true);
+            tempPath = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Recording drill metadata is best-effort and must not fail a passing drill.
+        }
+        finally
+        {
+            if (tempPath is not null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
         }
     }
 }
@@ -774,7 +825,10 @@ public sealed class DiagnosticsCliRunner
 
     public CommandApp CreateApp(CancellationToken ct = default)
     {
-        var app = new CommandApp("noe", "Noe diagnostics, backup, restore, and drill commands.")
+        var app = new CommandApp(
+            "noe",
+            "Noe diagnostics, backup, restore, and drill commands.",
+            new CommandConfig { StrictOptionParsing = true })
         {
             new CommandUsage(),
             new HelpOption(),
@@ -784,6 +838,11 @@ public sealed class DiagnosticsCliRunner
         app.Add(DiagnosticsCliCommands.BuildBackupCommand(_backupService, _stdout, _stderr, _defaultPaths, ct));
         app.Add(DiagnosticsCliCommands.BuildRestoreCommand(_restoreService, _stdout, _stderr, ct));
         app.Add(DiagnosticsCliCommands.BuildDrillCommand(_drillRunner, _backupService, _stdout, _stderr, _defaultPaths, ct));
+        app.Add((runCtx, _) =>
+        {
+            runCtx.Error.WriteLine("Specify a command. Run 'noe --help' for available commands.");
+            return ValueTask.FromResult(2);
+        });
 
         return app;
     }
@@ -791,14 +850,70 @@ public sealed class DiagnosticsCliRunner
     public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(args);
-        var app = CreateApp(ct);
+        var json = HasJsonFlag(args);
+
+        var parseApp = CreateApp(ct);
+        var parseResult = parseApp.Parse(args, new CommandRunConfig { Out = TextWriter.Null, Error = TextWriter.Null });
+        if (parseResult.HasErrors)
+        {
+            IReadOnlyList<string> sanitizedErrors = CliParseErrorRedactor.SanitizeParseErrors(
+                parseResult.Errors.Select(e => e.Message),
+                args);
+            foreach (var message in sanitizedErrors)
+            {
+                DiagnosticsCliCommands.WriteCliError(_stderr, json, "usage.invalid", DoctorSecretRedactor.RedactText(message));
+            }
+
+            return 2;
+        }
+
         var config = new CommandRunConfig
         {
             Out = _stdout,
             Error = _stderr,
         };
 
-        return await app.RunAsync(args, config).ConfigureAwait(false);
+        if (parseResult.HelpRequested)
+        {
+            var helpApp = CreateApp(ct);
+            return await helpApp.RunAsync(args, config).ConfigureAwait(false);
+        }
+
+        if (args.Count == 0)
+        {
+            var helpApp = CreateApp(ct);
+            return await helpApp.RunAsync(["--help"], config).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var runApp = CreateApp(ct);
+            return await runApp.RunAsync(args, config).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            DiagnosticsCliCommands.WriteCliError(_stderr, json, "runtime.cancelled", "Command cancelled.");
+            return 1;
+        }
+        catch (CommandException ex)
+        {
+            var sanitized = CliParseErrorRedactor.SanitizeSingleMessage(ex.Message, args);
+            DiagnosticsCliCommands.WriteCliError(_stderr, json, "usage.invalid", DoctorSecretRedactor.RedactText(sanitized));
+            return 2;
+        }
+    }
+
+    private static bool HasJsonFlag(IReadOnlyList<string> args)
+    {
+        foreach (var arg in args)
+        {
+            if (string.Equals(arg, "--json", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public Task<int> RunAsync(string[] args, CancellationToken ct = default) =>
