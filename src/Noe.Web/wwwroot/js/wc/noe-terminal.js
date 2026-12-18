@@ -861,12 +861,16 @@ export class NoeTerminalElement extends HTMLElement {
 
     ws.binaryType = "arraybuffer";
     this._ws = ws;
+    let opened = false;
 
     ws.addEventListener("open", () => {
       if (this._ws !== ws) return;
+      opened = true;
       this._reconnectAttempts = 0;
       this._setStatus("connected", "connected");
-      this.resize(true);
+      if (!this.hasAttribute("readonly")) {
+        this.resize(true);
+      }
     });
 
     ws.addEventListener("message", (event) => {
@@ -887,7 +891,8 @@ export class NoeTerminalElement extends HTMLElement {
         return;
       }
 
-      if (AUTH_CLOSE_CODES.has(event.code)) {
+      const preOpenAuthReject = !opened && event.code === 1006;
+      if (AUTH_CLOSE_CODES.has(event.code) || preOpenAuthReject) {
         this._setStatus("error", "auth rejected", { code: event.code, reason: event.reason });
         this.dispatchEvent(
           new CustomEvent("noe-pty-ticket-request", {
@@ -992,6 +997,7 @@ export class NoeTerminalElement extends HTMLElement {
   }
 
   _sendResize(cols, rows, force = false) {
+    if (this.hasAttribute("readonly")) return;
     const c = Math.max(MIN_COLS, Math.min(MAX_COLS, Math.floor(cols || 0)));
     const r = Math.max(MIN_ROWS, Math.min(MAX_ROWS, Math.floor(rows || 0)));
     if (!force && c === this._lastCols && r === this._lastRows) return;
@@ -1023,9 +1029,12 @@ export class NoeTerminalElement extends HTMLElement {
           // Ignore fit errors when hidden.
         }
       }
-      this._sendResize(this._xterm.cols, this._xterm.rows, force);
+      if (!this.hasAttribute("readonly")) {
+        this._sendResize(this._xterm.cols, this._xterm.rows, force);
+      }
       return;
     }
+    if (this.hasAttribute("readonly")) return;
     const { cols, rows } = this._measureFallbackGrid();
     if (cols > 0 && rows > 0) {
       this._sendResize(cols, rows, force);

@@ -1,8 +1,14 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Mesh;
 using Noe.Contracts.Sandboxes;
 using Noe.Host.Cli.Domain;
+using Noe.Primitives;
+using Noe.Sandboxes.Agent37;
+using NSubstitute;
 using XenoAtom.CommandLine;
 using Command = XenoAtom.CommandLine.Command;
 
@@ -375,12 +381,21 @@ public sealed class CliDomainTests
         Assert.Equal("openai-api-key", doc.RootElement.GetProperty("name").GetString());
         Assert.False(doc.RootElement.TryGetProperty("value", out _));
 
-        // Reject --value argv flag!
+        // Reject --value argv flag AND never echo the secret value to stdout OR stderr!
         var bad = new Harness();
         var badExit = await bad.RunAsync("secret", "set", "openai-api-key", "--value", sentinelSecret);
         Assert.Equal(DomainCliExitCodes.InvalidArguments, badExit);
         Assert.Null(bad.Fakes.CapturedSecretUtf8);
-        Assert.DoesNotContain(sentinelSecret, bad.Stdout);
+        Assert.DoesNotContain(sentinelSecret, bad.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(sentinelSecret, bad.Stderr, StringComparison.Ordinal);
+
+        // Also reject --value=<secret> with --json and never echo the secret value!
+        var badEq = new Harness();
+        var badEqExit = await badEq.RunAsync("secret", "set", "openai-api-key", $"--value={sentinelSecret}", "--json");
+        Assert.Equal(DomainCliExitCodes.InvalidArguments, badEqExit);
+        Assert.Null(badEq.Fakes.CapturedSecretUtf8);
+        Assert.DoesNotContain(sentinelSecret, badEq.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(sentinelSecret, badEq.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -707,6 +722,208 @@ public sealed class CliDomainTests
         var unmountedRunner = new DomainCliRunner(new DomainCliContext(sp.GetRequiredService<DomainCliBackends>(), TextReader.Null, TextWriter.Null, unmountedErr));
         Assert.Equal(2, await unmountedRunner.RunAsync(["project", "list", "--json"]));
         Assert.Contains("service.not_configured", unmountedErr.ToString());
+    }
+
+    [Theory]
+    [InlineData("project")]
+    [InlineData("secret")]
+    [InlineData("sandbox")]
+    [InlineData("image")]
+    public async Task GroupWithoutSubcommand_ReturnsExitCode2_AndHelpReturnsZero(string group)
+    {
+        var h = new Harness();
+        Assert.Equal(DomainCliExitCodes.InvalidArguments, await h.RunAsync(group));
+        Assert.Contains(group, h.Stderr, StringComparison.Ordinal);
+
+        var hHelp = new Harness();
+        Assert.Equal(DomainCliExitCodes.Success, await hHelp.RunAsync(group, "--help"));
+        Assert.Contains("Usage:", hHelp.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DefaultSkillCliBackend_ApproveAsync_ReturnsNotConfiguredInsteadOfFalseOk()
+    {
+        var digest = new Sha256Digest(new string('a', 64));
+        var manifest = new SkillManifest(
+            new SkillId("sk_1"),
+            "custom-skill",
+            SkillOrigin.Repository,
+            digest,
+            [],
+            ProjectId: new ProjectId("prj_1"),
+            Revision: new GitRevision(new string('c', 40)));
+
+        var registry = Substitute.For<ISkillRegistry>();
+        registry.GetAsync(new SkillId("sk_1"), Arg.Any<CancellationToken>()).Returns(manifest);
+
+        var backend = new DefaultSkillCliBackend(registry);
+        var result = await backend.ApproveAsync(new SkillApproveRequest("sk_1", digest.Value), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("service.not_configured", result.Error!.Code);
+        Assert.Contains("ISkillRegistry.Approve", result.Error!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DefaultSandboxCliBackend_RoutesWakeSleepViaArbiter_ResolvesAuthorityTerm_AndUsesColonFreeIdempotencyKey()
+    {
+        var sandboxId = new SandboxId("sbx_123");
+        var externalId = new SandboxExternalId("a37abc123");
+        var provider = Substitute.For<ISandboxProvider>();
+        var arbiter = Substitute.For<ISandboxLifecycleArbiter>();
+        var evacuation = Substitute.For<ISandboxEvacuationService>();
+        var authorityLog = Substitute.For<IAuthorityLog>();
+        authorityLog.CurrentTerm.Returns(new AuthorityTerm(42));
+
+        // 1. Without arbiter, Wake/Sleep fail closed as NotConfigured and NEVER call provider directly!
+        var noArbiter = new DefaultSandboxCliBackend(provider: provider, evacuation: evacuation, authorityLog: authorityLog);
+        var wakeNoArbiter = await noArbiter.WakeAsync(sandboxId.Value, CancellationToken.None);
+        var sleepNoArbiter = await noArbiter.SleepAsync(sandboxId.Value, CancellationToken.None);
+        Assert.Equal("service.not_configured", wakeNoArbiter.Error!.Code);
+        Assert.Equal("service.not_configured", sleepNoArbiter.Error!.Code);
+        await provider.DidNotReceiveWithAnyArgs().StartAsync(default, default);
+        await provider.DidNotReceiveWithAnyArgs().SleepAsync(default, default);
+
+        // 2. Without authority term, Delete fails closed as NotConfigured instead of hardcoding term 1.
+        var noAuthority = new DefaultSandboxCliBackend(provider: provider, evacuation: evacuation, lifecycleArbiter: arbiter);
+        var delNoAuth = await noAuthority.DeleteAsync(sandboxId.Value, forceAfterEvacuation: true, CancellationToken.None);
+        Assert.Equal("service.not_configured", delNoAuth.Error!.Code);
+        await evacuation.DidNotReceiveWithAnyArgs().EvacuateAndDeleteAsync(default, default, default);
+
+        // 3. With arbiter + authorityLog, Wake/Sleep route through arbiter with term 42, and Delete passes term 42.
+        var manifestDigest = new Sha256Digest(new string('b', 64));
+        var ack = new EvacuationAck(
+            sandboxId,
+            new JournalGeneration(1),
+            manifestDigest,
+            new PeerId("peer_anchor"),
+            new AuthorityTerm(42),
+            AnchorReachable: true,
+            AllTransfersCertain: true,
+            AcknowledgedThreads: [],
+            AcknowledgedAtUtc: FixedNow);
+        arbiter.WakeAsync(sandboxId, new AuthorityTerm(42), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(NoeResult<WakeOutcome>.Success(new WakeOutcome(externalId, SandboxState.Sleeping, SandboxState.Running, true, true, TimeSpan.FromSeconds(1), FixedNow)));
+        arbiter.TryAtomicSleepAsync(sandboxId, new AuthorityTerm(42), Arg.Any<CancellationToken>())
+            .Returns(NoeResult<SleepOutcome>.Success(new SleepOutcome(sandboxId, externalId, true, SandboxState.Sleeping, new JournalGeneration(1), true, true, FixedNow)));
+        evacuation.EvacuateAndDeleteAsync(sandboxId, new AuthorityTerm(42), Arg.Any<CancellationToken>())
+            .Returns(NoeResult<DeletionReceipt>.Success(new DeletionReceipt(
+                new DeletionReceiptId("rcpt_99"),
+                sandboxId,
+                externalId,
+                new JournalGeneration(1),
+                manifestDigest,
+                ack,
+                new AuthorityTerm(42),
+                FixedNow)));
+
+        var wired = new DefaultSandboxCliBackend(
+            provider: provider,
+            evacuation: evacuation,
+            lifecycleArbiter: arbiter,
+            authorityLog: authorityLog);
+
+        var wakeOk = await wired.WakeAsync(sandboxId.Value, CancellationToken.None);
+        Assert.True(wakeOk.IsSuccess);
+        await arbiter.Received(1).WakeAsync(sandboxId, new AuthorityTerm(42), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        var sleepOk = await wired.SleepAsync(sandboxId.Value, CancellationToken.None);
+        Assert.True(sleepOk.IsSuccess);
+        await arbiter.Received(1).TryAtomicSleepAsync(sandboxId, new AuthorityTerm(42), Arg.Any<CancellationToken>());
+
+        var delOk = await wired.DeleteAsync(sandboxId.Value, forceAfterEvacuation: true, CancellationToken.None);
+        Assert.True(delOk.IsSuccess);
+        await evacuation.Received(1).EvacuateAndDeleteAsync(sandboxId, new AuthorityTerm(42), Arg.Any<CancellationToken>());
+
+        // 4. CreateAsync uses colon-free sbx-create-cli-... idempotency key matching Agent37IdValidator.
+        string? capturedKey = null;
+        provider.CreateAsync(Arg.Any<SandboxCreateRequest>(), Arg.Do<string>(k => capturedKey = k), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<SandboxCreateRequest>();
+                var info = new SandboxInfo(
+                    req.SandboxId,
+                    externalId,
+                    req.PoolName,
+                    req.RuntimeType,
+                    req.Region,
+                    req.Shape,
+                    req.DiskGb,
+                    SandboxState.Provisioning,
+                    StateVersion: 1,
+                    Generation: new JournalGeneration(1),
+                    OwnerEpoch: new OwnerEpoch(1),
+                    req.AutoSleep,
+                    req.IdleTimeoutSeconds,
+                    req.AutoWake,
+                    req.AutoDeleteSeconds,
+                    req.GuestPort,
+                    CreatedAtUtc: FixedNow,
+                    UpdatedAtUtc: FixedNow);
+                return SandboxCreateOutcome.Created(info, call.Arg<string>(), new Sha256Digest(new string('c', 64)), FixedNow);
+            });
+
+        var createOk = await wired.CreateAsync(new SandboxCreateCliRequest("default", 40), CancellationToken.None);
+        Assert.True(createOk.IsSuccess);
+        Assert.NotNull(capturedKey);
+        Assert.StartsWith("sbx-create-cli-", capturedKey, StringComparison.Ordinal);
+        Assert.DoesNotContain(':', capturedKey);
+        Assert.True(Agent37IdValidator.IsValidIdempotencyKey(capturedKey));
+    }
+
+    [Fact]
+    public async Task DefaultImageCliBackend_VerifyLockAsync_ValidatesJsonSchemaAndDigests()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "noe-lock-verify-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // 1. Corrupt JSON fails validation.
+            var corruptPath = Path.Combine(tempDir, "corrupt.lock.json");
+            await File.WriteAllTextAsync(corruptPath, "{ not valid json");
+            var corruptRes = await new DefaultImageCliBackend(lockFilePath: corruptPath).VerifyLockAsync(CancellationToken.None);
+            Assert.True(corruptRes.IsSuccess);
+            Assert.False(corruptRes.Value.Valid);
+            Assert.NotEmpty(corruptRes.Value.Issues);
+
+            // 2. Unpinned TO_PIN_IN_CI or malformed sha256 fails validation.
+            var unpinnedPath = Path.Combine(tempDir, "unpinned.lock.json");
+            await File.WriteAllTextAsync(unpinnedPath, """
+                {
+                  "manifestVersion": 1,
+                  "toolchains": {
+                    "dotnet": { "version": "11.0.100", "sha256": "TO_PIN_IN_CI" },
+                    "node": { "version": "24.0.0", "sha256": "not-hex" }
+                  }
+                }
+                """);
+            var unpinnedRes = await new DefaultImageCliBackend(lockFilePath: unpinnedPath).VerifyLockAsync(CancellationToken.None);
+            Assert.True(unpinnedRes.IsSuccess);
+            Assert.False(unpinnedRes.Value.Valid);
+            Assert.Contains(unpinnedRes.Value.Issues, i => i.Contains("TO_PIN_IN_CI", StringComparison.Ordinal));
+            Assert.Contains(unpinnedRes.Value.Issues, i => i.Contains("malformed", StringComparison.OrdinalIgnoreCase));
+
+            // 3. Valid pinned lockfile passes.
+            var validSha = new string('a', 64);
+            var validPath = Path.Combine(tempDir, "valid.lock.json");
+            await File.WriteAllTextAsync(validPath, $$"""
+                {
+                  "manifestVersion": 1,
+                  "toolchains": {
+                    "node": { "version": "24.24.0", "sha256": "{{validSha}}" }
+                  }
+                }
+                """);
+            var validRes = await new DefaultImageCliBackend(lockFilePath: validPath).VerifyLockAsync(CancellationToken.None);
+            Assert.True(validRes.IsSuccess);
+            Assert.True(validRes.Value.Valid);
+            Assert.Empty(validRes.Value.Issues);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     private static void CollectCommandNames(Command command, HashSet<string> names)

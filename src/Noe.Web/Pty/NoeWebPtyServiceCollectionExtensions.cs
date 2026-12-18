@@ -32,7 +32,7 @@ public static class NoeWebPtyServiceCollectionExtensions
 
     /// <summary>
     /// Registers PTY ticket services with <see cref="DemoReadOnlyPtySessionBridge"/> (deterministic ANSI OLED banner,
-    /// zero OS process execution, read-only).
+    /// zero OS process execution, anonymous loopback demo enabled, strictly read-only).
     /// </summary>
     public static IServiceCollection AddNoeDemoWebPty(
         this IServiceCollection services,
@@ -40,7 +40,39 @@ public static class NoeWebPtyServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddNoeWebPty(configure);
+        PtyTicketOptions? existing = null;
+        for (int i = services.Count - 1; i >= 0; i--)
+        {
+            if (services[i].ServiceType == typeof(PtyTicketOptions)
+                && services[i].ImplementationInstance is PtyTicketOptions instance)
+            {
+                existing = instance;
+                break;
+            }
+        }
+
+        if (existing is not null)
+        {
+            existing.AllowAnonymousLoopbackDemo = true;
+            existing.ForceReadOnly = true;
+            configure?.Invoke(existing);
+            existing.AllowAnonymousLoopbackDemo = true;
+            existing.ForceReadOnly = true;
+            existing.Validate();
+            services.AddNoeWebPty();
+        }
+        else
+        {
+            services.AddNoeWebPty(options =>
+            {
+                options.AllowAnonymousLoopbackDemo = true;
+                options.ForceReadOnly = true;
+                configure?.Invoke(options);
+                options.AllowAnonymousLoopbackDemo = true;
+                options.ForceReadOnly = true;
+            });
+        }
+
         services.Replace(ServiceDescriptor.Singleton<IPtySessionBridge, DemoReadOnlyPtySessionBridge>());
 
         return services;

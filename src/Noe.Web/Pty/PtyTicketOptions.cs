@@ -40,6 +40,12 @@ public sealed class PtyTicketOptions
     /// </summary>
     public bool AllowAnonymousLoopbackDemo { get; set; }
 
+    /// <summary>
+    /// When true, all issued PTY tickets are forced to <c>ReadOnly = true</c> regardless of caller role or request.
+    /// Enabled automatically by <see cref="NoeWebPtyServiceCollectionExtensions.AddNoeDemoWebPty"/>.
+    /// </summary>
+    public bool ForceReadOnly { get; set; }
+
     /// <summary>Claim carrying the workspace id on an authenticated <see cref="System.Security.Claims.ClaimsPrincipal"/>.</summary>
     public string WorkspaceClaimType { get; set; } = "noe:workspace";
 
@@ -307,8 +313,18 @@ public static class PtyOriginValidator
             return false;
         }
 
-        return string.Equals(host, "localhost", StringComparison.Ordinal)
-            || (IPAddress.TryParse(host, out IPAddress? ip) && IPAddress.IsLoopback(ip));
+        if (string.Equals(host, "localhost", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (IPAddress.TryParse(host, out IPAddress? ip))
+        {
+            IPAddress normalized = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+            return IPAddress.IsLoopback(normalized);
+        }
+
+        return false;
     }
 
     private static int EffectivePort(int? port, string scheme) =>

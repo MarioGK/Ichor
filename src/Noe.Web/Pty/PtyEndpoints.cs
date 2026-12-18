@@ -18,6 +18,7 @@ public static class PtyEndpoints
 {
     public const string IssueTicketRoute = "/cmd/pty/tickets";
     public const string WebSocketRoute = "/ws/pty/{sandboxId}/{ptyId}";
+    public const int MaxFragmentsPerMessage = 64;
 
     private const int DefaultReadChunkBytes = 4096;
 
@@ -152,17 +153,17 @@ public static class PtyEndpoints
             .TryRedeemAsync(rawTicket, sandboxId, ptyId, ct)
             .ConfigureAwait(false);
 
-        using WebSocket webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-
         if (!redeem.Succeeded || redeem.Record is null)
         {
-            await SafeCloseOutputAsync(
-                webSocket,
-                PtyWebSocketCloseCodes.Unauthorized,
+            await WritePreUpgradeErrorAsync(
+                context,
+                StatusCodes.Status401Unauthorized,
                 "Invalid or expired PTY ticket.",
                 ct).ConfigureAwait(false);
             return;
         }
+
+        using WebSocket webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
 
         PtyTicketRecord record = redeem.Record;
         IPtySession session;
@@ -322,6 +323,7 @@ public static class PtyEndpoints
         int chunkSize = Math.Min(DefaultReadChunkBytes, maxInboundMessageBytes);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
         MemoryStream? accumulator = null;
+        int fragmentCount = 0;
 
         try
         {
@@ -359,6 +361,13 @@ public static class PtyEndpoints
                     continue;
                 }
 
+                fragmentCount++;
+                if (fragmentCount > MaxFragmentsPerMessage)
+                {
+                    await RejectOversizedMessageAsync(webSocket, sendGate).ConfigureAwait(false);
+                    return;
+                }
+
                 accumulator ??= new MemoryStream(Math.Min(maxInboundMessageBytes, Math.Max(chunkSize * 2, result.Count)));
                 if (accumulator.Length + result.Count > maxInboundMessageBytes)
                 {
@@ -386,6 +395,7 @@ public static class PtyEndpoints
 
                     accumulator.Dispose();
                     accumulator = null;
+                    fragmentCount = 0;
                 }
             }
         }
@@ -420,7 +430,7 @@ public static class PtyEndpoints
         {
             if (string.Equals(control!.Type, "resize", StringComparison.Ordinal))
             {
-                if (control.Cols is int cols && control.Rows is int rows && PtyTerminalLimits.IsValid(cols, rows))
+                if (!readOnly && control.Cols is int cols && control.Rows is int rows && PtyTerminalLimits.IsValid(cols, rows))
                 {
                     await session.ResizeAsync(cols, rows, ct).ConfigureAwait(false);
                 }

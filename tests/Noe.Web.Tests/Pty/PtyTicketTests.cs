@@ -18,7 +18,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Noe.Abstractions.Policy;
+using Noe.Contracts.Policy;
+using Noe.Identity.Sessions;
 using Noe.Primitives;
+using Noe.Web.Middleware;
 using Noe.Web.Pty;
 
 namespace Noe.Web.Tests.Pty;
@@ -378,8 +382,118 @@ public sealed class PtyTicketTests
         anonRemote.Request.Host = new HostString("127.0.0.1", 5000);
         PtyAccessDecision remoteDenied = await demoAuthorizer.AuthorizeAsync(
             new PtyAccessRequest(anonRemote, "sb-demo", "pty-demo", RequestedReadOnly: false));
-        Assert.False(remoteDenied.Allowed);
-        Assert.Equal(StatusCodes.Status401Unauthorized, remoteDenied.FailureStatusCode);
+        // 7. IPv4-mapped IPv6 loopback (::ffff:127.0.0.1) is accepted for demo mode; non-loopback IPv4-mapped is denied.
+        var ipv4MappedLoopback = new DefaultHttpContext();
+        ipv4MappedLoopback.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:127.0.0.1");
+        ipv4MappedLoopback.Request.Host = new HostString("[::ffff:127.0.0.1]:5000");
+        PtyAccessDecision mappedAllowed = await demoAuthorizer.AuthorizeAsync(
+            new PtyAccessRequest(ipv4MappedLoopback, "sb-demo", "pty-demo", RequestedReadOnly: false));
+        Assert.True(mappedAllowed.Allowed);
+        Assert.True(mappedAllowed.ReadOnly);
+
+        var ipv4MappedRemote = new DefaultHttpContext();
+        ipv4MappedRemote.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:203.0.113.10");
+        ipv4MappedRemote.Request.Host = new HostString("127.0.0.1", 5000);
+        PtyAccessDecision mappedRemoteDenied = await demoAuthorizer.AuthorizeAsync(
+            new PtyAccessRequest(ipv4MappedRemote, "sb-demo", "pty-demo", RequestedReadOnly: false));
+        Assert.False(mappedRemoteDenied.Allowed);
+        Assert.Equal(StatusCodes.Status401Unauthorized, mappedRemoteDenied.FailureStatusCode);
+
+        // 8. HttpContext marked by NoeHostGuardsMiddleware as IsNoeAnonymousDemo is honored on loopback (always read-only).
+        var guardOptions = new NoeHostGuardOptions { AllowAnonymousLoopbackDemo = true };
+        guardOptions.AllowedHosts.Add("localhost:5000");
+        var guardMiddleware = new NoeHostGuardsMiddleware(
+            _ => Task.CompletedTask,
+            new HostOriginCsrfGuard(guardOptions),
+            new NoeHostGuardsMiddlewareOptions { ResolveSurface = _ => NoeRequestSurface.Loopback });
+
+        var guardDemoCtx = new DefaultHttpContext();
+        guardDemoCtx.Request.Method = "GET";
+        guardDemoCtx.Request.Path = "/";
+        guardDemoCtx.Request.Scheme = "http";
+        guardDemoCtx.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:127.0.0.1");
+        guardDemoCtx.Request.Host = new HostString("localhost", 5000);
+        await guardMiddleware.InvokeAsync(guardDemoCtx);
+        Assert.True(guardDemoCtx.IsNoeAnonymousDemo());
+
+        PtyAccessDecision guardDemoDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(guardDemoCtx, "sb-demo", "pty-demo", RequestedReadOnly: false));
+        Assert.True(guardDemoDecision.Allowed);
+        Assert.True(guardDemoDecision.ReadOnly);
+    }
+
+    [Fact]
+    public async Task DefaultPtyAccessAuthorizer_FailsClosedOnInvalidWorkspaceInHostPrincipal_AndResolvesRoleFromIdentityService()
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var identityStore = new InMemoryIdentityStore();
+        var identityOptions = new IdentitySessionOptions { PassphraseIterations = PassphraseVerifier.MinimumIterations };
+        var identityService = new IdentitySessionService(identityStore, Options.Create(identityOptions), clock);
+
+        var systemActor = new Principal(PrincipalKind.System);
+        var passphrase = "correct horse battery staple".AsMemory();
+        var ua = IdentityTokens.ComputeUserAgentDigest("PtyTest/1.0");
+
+        UserAccount alice = (await identityService.CreateUserAsync(systemActor, "Alice", "alice", passphrase, CancellationToken.None)).Value;
+        IssuedDeviceSession aliceSession = (await identityService.OpenSessionWithTokenAsync(alice.UserId, passphrase, "dev-a", ua, null, CancellationToken.None)).Value;
+        Principal aliceActor = IdentitySessionService.ToPrincipal(aliceSession.Session);
+
+        WorkspaceDescriptor ws = (await identityService.CreateWorkspaceAsync(aliceActor, "Main", "#14b8a6", CancellationToken.None)).Value;
+        IssuedInvite bobInvite = (await identityService.CreateInviteAsync(aliceActor, ws.WorkspaceId, WorkspaceRole.Viewer, TimeSpan.FromHours(1), CancellationToken.None)).Value;
+        UserAccount bob = (await identityService.AcceptInviteAsync(bobInvite.Token, "Bob", "bob", passphrase, CancellationToken.None)).Value;
+        IssuedDeviceSession bobSession = (await identityService.OpenSessionWithTokenAsync(bob.UserId, passphrase, "dev-b", ua, null, CancellationToken.None)).Value;
+
+        var guardOptions = new NoeHostGuardOptions();
+        guardOptions.AllowedHosts.Add("127.0.0.1:5000");
+        var guardMiddleware = new NoeHostGuardsMiddleware(
+            _ => Task.CompletedTask,
+            new HostOriginCsrfGuard(guardOptions),
+            new NoeHostGuardsMiddlewareOptions { ResolveSurface = _ => NoeRequestSurface.Loopback },
+            sessions: identityService);
+
+        async Task<DefaultHttpContext> RunHostGuardAsync(string sessionToken, string? workspaceClaim)
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = "/";
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString("127.0.0.1", 5000);
+            ctx.Request.Headers.UserAgent = "PtyTest/1.0";
+            ctx.Request.Headers.Cookie = $"noe_session={sessionToken}";
+            ctx.Connection.RemoteIpAddress = IPAddress.Loopback;
+            await guardMiddleware.InvokeAsync(ctx);
+            Assert.NotNull(ctx.GetNoePrincipal());
+            if (workspaceClaim is not null)
+            {
+                ctx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("noe:workspace", workspaceClaim)], "NoeSession"));
+            }
+
+            return ctx;
+        }
+
+        var authorizer = new DefaultPtyAccessAuthorizer(new PtyTicketOptions(), identityService);
+
+        // Invalid workspace claim on host principal MUST fail closed (not fall back to "local").
+        DefaultHttpContext badWsCtx = await RunHostGuardAsync(aliceSession.Token, "   ../bad workspace!  ");
+        PtyAccessDecision badWsDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(badWsCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.False(badWsDecision.Allowed);
+        Assert.Equal(StatusCodes.Status401Unauthorized, badWsDecision.FailureStatusCode);
+
+        // Host principal with WorkspaceRole = null resolves Collaborator membership -> ReadOnly = false.
+        DefaultHttpContext aliceCtx = await RunHostGuardAsync(aliceSession.Token, ws.WorkspaceId.Value);
+        PtyAccessDecision aliceDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(aliceCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.True(aliceDecision.Allowed);
+        Assert.False(aliceDecision.ReadOnly);
+        Assert.Equal(ws.WorkspaceId, aliceDecision.WorkspaceId);
+
+        // Viewer membership -> forced ReadOnly = true.
+        DefaultHttpContext bobCtx = await RunHostGuardAsync(bobSession.Token, ws.WorkspaceId.Value);
+        PtyAccessDecision bobDecision = await authorizer.AuthorizeAsync(
+            new PtyAccessRequest(bobCtx, "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.True(bobDecision.Allowed);
+        Assert.True(bobDecision.ReadOnly);
     }
 
     // -------------------------------------------------------------------------
@@ -445,6 +559,17 @@ public sealed class PtyTicketTests
 
         IPtySessionBridge demoBridge = demoProvider.GetRequiredService<IPtySessionBridge>();
         Assert.IsType<DemoReadOnlyPtySessionBridge>(demoBridge);
+
+        PtyTicketOptions demoOptions = demoProvider.GetRequiredService<PtyTicketOptions>();
+        Assert.True(demoOptions.AllowAnonymousLoopbackDemo);
+        Assert.True(demoOptions.ForceReadOnly);
+
+        // Even an Owner caller is forced to ReadOnly = true in demo mode.
+        IPtyAccessAuthorizer demoAuth = demoProvider.GetRequiredService<IPtyAccessAuthorizer>();
+        PtyAccessDecision ownerDemoDecision = await demoAuth.AuthorizeAsync(
+            new PtyAccessRequest(CreateAuthenticatedContext("user-owner", "ws-1", "Owner"), "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.True(ownerDemoDecision.Allowed);
+        Assert.True(ownerDemoDecision.ReadOnly);
     }
 
     // -------------------------------------------------------------------------
@@ -589,18 +714,19 @@ public sealed class PtyTicketTests
         await fakeSession.DisposedTask.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(1, fakeSession.DisposeCount);
 
-        // Reusing the same ticket is rejected with 4401 (in noe-terminal.js AUTH_CLOSE_CODES) and does not attach again.
-        using var replayWs = new ClientWebSocket();
-        replayWs.Options.SetRequestHeader("Origin", host.Origin);
-        await replayWs.ConnectAsync(host.BuildWsUri("sb-live", "pty-0", issued.Ticket), CancellationToken.None);
-        WebSocketReceiveResult closeFrame = await ReceiveCloseFrameAsync(replayWs);
-        Assert.Equal(WebSocketMessageType.Close, closeFrame.MessageType);
-        Assert.Equal(PtyWebSocketCloseCodes.Unauthorized, closeFrame.CloseStatus);
+        // Reusing the same ticket is rejected pre-upgrade with HTTP 401 and does not attach again.
+        WebSocketException replayEx = await Assert.ThrowsAsync<WebSocketException>(async () =>
+        {
+            using var replayWs = new ClientWebSocket();
+            replayWs.Options.SetRequestHeader("Origin", host.Origin);
+            await replayWs.ConnectAsync(host.BuildWsUri("sb-live", "pty-0", issued.Ticket), CancellationToken.None);
+        });
+        Assert.Contains("401", replayEx.Message, StringComparison.Ordinal);
         Assert.Equal(1, fakeBridge.AttachCount);
     }
 
     [Fact]
-    public async Task WebSocketEndpoint_BlocksWriteInputWhenReadOnly()
+    public async Task WebSocketEndpoint_BlocksWriteInputAndResizeWhenReadOnly()
     {
         var fakeSession = new FakePtySession();
         var fakeBridge = new FakePtySessionBridge(_ => fakeSession);
@@ -614,14 +740,11 @@ public sealed class PtyTicketTests
         ws.Options.SetRequestHeader("Origin", host.Origin);
         await ws.ConnectAsync(host.BuildWsUri("sb-ro", "pty-ro", issued.Ticket), CancellationToken.None);
 
-        // Send both text and binary input frames followed by a resize frame as a synchronization barrier.
+        // Send text input, binary input, and resize frames — ALL must be blocked for read-only viewers.
         await SendTextAsync(ws, "echo pwned\n");
         await ws.SendAsync(Encoding.UTF8.GetBytes("binary-input"), WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         await SendTextAsync(ws, """{"type":"resize","cols":100,"rows":30}""");
-
-        // Wait until the resize frame after the inputs has been processed.
-        (int cols, int rows) = await fakeSession.WaitForResizeAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal((100, 30), (cols, rows));
+        await SendTextAsync(ws, """{"type":"ping"}""");
 
         // Output still flows to the read-only viewer.
         fakeSession.EnqueueOutput("readonly-output-ok");
@@ -629,11 +752,13 @@ public sealed class PtyTicketTests
         Assert.Equal(WebSocketMessageType.Binary, msgType);
         Assert.Equal("readonly-output-ok", Encoding.UTF8.GetString(payload));
 
-        // Zero input writes reached the PTY session.
-        Assert.Empty(fakeSession.ReceivedInputs);
-
+        // Close cleanly so the input pump drains all preceding frames before teardown.
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
         await fakeSession.DisposedTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Zero input writes and zero resizes reached the PTY session.
+        Assert.Empty(fakeSession.ReceivedInputs);
+        Assert.Empty(fakeSession.ReceivedResizes);
     }
 
     [Fact]
@@ -666,19 +791,58 @@ public sealed class PtyTicketTests
     }
 
     [Fact]
-    public async Task WebSocketEndpoint_RejectsMalformedTicket_WithAuthCloseCode_Never500()
+    public async Task WebSocketEndpoint_RejectsMalformedTicket_PreUpgradeWith401_Never500()
     {
         var fakeBridge = new FakePtySessionBridge();
         await using var host = await PtyLoopbackHost.StartAsync(fakeBridge);
 
+        WebSocketException ex = await Assert.ThrowsAsync<WebSocketException>(async () =>
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.SetRequestHeader("Origin", host.Origin);
+            await ws.ConnectAsync(host.BuildWsUri("sb-1", "pty-1", "not+valid+base64url==="), CancellationToken.None);
+        });
+
+        Assert.Contains("401", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, fakeBridge.AttachCount);
+    }
+
+    [Fact]
+    public async Task WebSocketEndpoint_ExcessiveZeroByteContinuationFragments_RejectedWithMessageTooBig()
+    {
+        var fakeSession = new FakePtySession();
+        var fakeBridge = new FakePtySessionBridge(_ => fakeSession);
+        await using var host = await PtyLoopbackHost.StartAsync(fakeBridge);
+
+        PtyTicketIssueResponse issued = await host.IssueTicketAsync("user-collab", "ws-1", "Collaborator", "sb-frag-spin", "pty-spin", readOnly: false);
+
         using var ws = new ClientWebSocket();
         ws.Options.SetRequestHeader("Origin", host.Origin);
-        await ws.ConnectAsync(host.BuildWsUri("sb-1", "pty-1", "not+valid+base64url==="), CancellationToken.None);
+        await ws.ConnectAsync(host.BuildWsUri("sb-frag-spin", "pty-spin", issued.Ticket), CancellationToken.None);
+
+        // Send more than MaxFragmentsPerMessage (64) 0-byte continuation frames without EndOfMessage.
+        for (int i = 0; i <= PtyEndpoints.MaxFragmentsPerMessage; i++)
+        {
+            if (ws.State != WebSocketState.Open)
+            {
+                break;
+            }
+
+            try
+            {
+                await ws.SendAsync(ReadOnlyMemory<byte>.Empty, WebSocketMessageType.Text, endOfMessage: false, CancellationToken.None);
+            }
+            catch (WebSocketException)
+            {
+                break;
+            }
+        }
 
         WebSocketReceiveResult closeFrame = await ReceiveCloseFrameAsync(ws);
         Assert.Equal(WebSocketMessageType.Close, closeFrame.MessageType);
-        Assert.Equal(PtyWebSocketCloseCodes.Unauthorized, closeFrame.CloseStatus);
-        Assert.Equal(0, fakeBridge.AttachCount);
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, closeFrame.CloseStatus);
+        Assert.Empty(fakeSession.ReceivedInputs);
+        await fakeSession.DisposedTask.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -1018,6 +1182,7 @@ public sealed class PtyTicketTests
         private int _disposeCount;
 
         public ConcurrentQueue<string> ReceivedInputs { get; } = new();
+        public ConcurrentQueue<(int Cols, int Rows)> ReceivedResizes { get; } = new();
         public int DisposeCount => Volatile.Read(ref _disposeCount);
         public Task DisposedTask => _disposedTcs.Task;
 
@@ -1050,6 +1215,7 @@ public sealed class PtyTicketTests
         public ValueTask ResizeAsync(int cols, int rows, CancellationToken ct = default)
         {
             PtyTerminalLimits.ThrowIfInvalid(cols, rows);
+            ReceivedResizes.Enqueue((cols, rows));
             _resizes.Writer.TryWrite((cols, rows));
             return ValueTask.CompletedTask;
         }

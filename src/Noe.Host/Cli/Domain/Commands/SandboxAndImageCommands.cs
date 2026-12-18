@@ -315,7 +315,10 @@ public static partial class DomainCliCommandGroup
                 return WriteFailure(context, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.ImageLockVerifyResult);
+            {
+                WriteJson(context, result.Value, DomainCliJsonContext.Default.ImageLockVerifyResult);
+                return result.Value.Valid ? DomainCliExitCodes.Success : DomainCliExitCodes.Failure;
+            }
 
             context.Out.WriteLine($"{result.Value.LockPath}: valid={result.Value.Valid} — {result.Value.Message}");
             foreach (var issue in result.Value.Issues)

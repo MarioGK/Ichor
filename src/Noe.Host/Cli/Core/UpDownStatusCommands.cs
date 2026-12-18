@@ -303,7 +303,7 @@ internal static class UpDownStatusCommandBuilders
             ConfigPath = effectiveConfigPath,
             DataDir = config.Node.DataDir,
             Demo = demo,
-            Bind = effectiveBind,
+            Bind = normalizedBindHost,
             Port = port,
             PublicPort = publicPort,
             Role = parsedRole is { } finalRole ? NoeTomlNames.NodeRole.Name(finalRole) : null,
@@ -337,7 +337,7 @@ internal static class UpDownStatusCommandBuilders
 
         var paths = new NoePaths(services.Context.ResolveDataDir(dataDirArg));
         var pidFilePath = PidFileDaemonController.GetPidFilePath(paths);
-        var result = await services.DaemonController.StopAsync(pidFilePath, TimeSpan.FromSeconds(timeoutSeconds), cancellationToken);
+        var result = await services.DaemonController.StopAsync(paths, TimeSpan.FromSeconds(timeoutSeconds), cancellationToken);
 
         var dto = new DownOutput(
             Success: result.Success,
