@@ -154,32 +154,32 @@ public sealed class SpecialistRegistryService : ISpecialistRegistry
         ArgumentException.ThrowIfNullOrWhiteSpace(specialistKey);
         ArgumentNullException.ThrowIfNull(overrideMarkdown);
 
-        if (!_presets.TryGetValue(specialistKey, out var current))
-        {
-            return NoeResult<SpecialistContract>.Failure(
-                NoeErrorCode.NotFound,
-                $"Specialist '{specialistKey}' is not registered.");
-        }
-
-        var parsedOverride = _parser.ParseOverride(overrideMarkdown, scope, trustedApproval);
-        if (!parsedOverride.IsSuccess)
-        {
-            return FailFromPresetErrors<SpecialistContract>(parsedOverride.Errors);
-        }
-
-        var merged = _parser.Merge(current, parsedOverride.Value!);
-        if (!merged.IsSuccess)
-        {
-            return FailFromPresetErrors<SpecialistContract>(merged.Errors);
-        }
-
-        var contract = ToContract(merged.Value!);
         lock (_registryLock)
         {
+            if (!_presets.TryGetValue(specialistKey, out var current))
+            {
+                return NoeResult<SpecialistContract>.Failure(
+                    NoeErrorCode.NotFound,
+                    $"Specialist '{specialistKey}' is not registered.");
+            }
+
+            var parsedOverride = _parser.ParseOverride(overrideMarkdown, scope, trustedApproval);
+            if (!parsedOverride.IsSuccess)
+            {
+                return FailFromPresetErrors<SpecialistContract>(parsedOverride.Errors);
+            }
+
+            var merged = _parser.Merge(current, parsedOverride.Value!);
+            if (!merged.IsSuccess)
+            {
+                return FailFromPresetErrors<SpecialistContract>(merged.Errors);
+            }
+
+            var contract = ToContract(merged.Value!);
             _presets[specialistKey] = merged.Value!;
             _contracts[specialistKey] = contract;
+            return NoeResult<SpecialistContract>.Success(contract);
         }
-        return NoeResult<SpecialistContract>.Success(contract);
     }
 
     /// <summary>

@@ -102,8 +102,6 @@ public sealed class CheckpointRollbackService : ICheckpointService
     /// <summary>Removes cached state and metadata for <paramref name="threadId"/>.</summary>
     public void UnregisterThread(ThreadId threadId)
     {
-        _threadWorktrees.TryRemove(threadId, out _);
-        _threadEpochs.TryRemove(threadId, out _);
         lock (_turnGate)
         {
             _activeTurns.Remove(threadId);
@@ -111,6 +109,9 @@ public sealed class CheckpointRollbackService : ICheckpointService
 
         lock (_evictionGate)
         {
+            _threadWorktrees.TryRemove(threadId, out _);
+            _threadEpochs.TryRemove(threadId, out _);
+
             if (_threadNodes.Remove(threadId, out var threadNode))
                 _threadOrder.Remove(threadNode);
 
@@ -489,16 +490,14 @@ public sealed class CheckpointRollbackService : ICheckpointService
 
     private void RecordThreadState(ThreadId threadId, string worktreePath, long? epochValue)
     {
-        var isNew = _threadWorktrees.TryAdd(threadId, worktreePath);
-        if (!isNew)
-            _threadWorktrees[threadId] = worktreePath;
-
-        if (epochValue is { } epoch)
-            _threadEpochs.AddOrUpdate(threadId, epoch, (_, prev) => Math.Max(prev, epoch));
-
         var maxThreads = Math.Max(1, _options.MaxCachedThreads);
         lock (_evictionGate)
         {
+            _threadWorktrees[threadId] = worktreePath;
+
+            if (epochValue is { } epoch)
+                _threadEpochs.AddOrUpdate(threadId, epoch, (_, prev) => Math.Max(prev, epoch));
+
             if (_threadNodes.TryGetValue(threadId, out var existingNode))
             {
                 if (existingNode != _threadOrder.Last)
@@ -532,13 +531,11 @@ public sealed class CheckpointRollbackService : ICheckpointService
 
     private void RecordMetadata((ThreadId Thread, int Ordinal) key, CheckpointMeta meta)
     {
-        var isNew = _metadata.TryAdd(key, meta);
-        if (!isNew)
-            _metadata[key] = meta;
-
         var maxEntries = Math.Max(1, _options.MaxMetadataEntries);
         lock (_evictionGate)
         {
+            _metadata[key] = meta;
+
             if (_metadataNodes.TryGetValue(key, out var existingNode))
             {
                 if (existingNode != _metadataOrder.Last)

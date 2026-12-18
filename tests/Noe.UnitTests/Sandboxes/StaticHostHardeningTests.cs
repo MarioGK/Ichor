@@ -85,13 +85,45 @@ public sealed class StaticHostHardeningTests
     }
 
     [Fact]
-    public void InMemoryStaticHostRegistry_TrimsHostIdKeyOnRegister()
+    public async Task InMemoryStaticHostRegistry_TrimsHostIdKeyOnRegister()
     {
         var def = CreateDefinition("  padded-host  ", new Uri("https://padded.internal:18420"));
         var registry = new InMemoryStaticHostRegistry([def]);
 
-        Assert.NotNull(registry.GetByHostId("padded-host"));
+        var byHostId = registry.GetByHostId("padded-host");
+        Assert.NotNull(byHostId);
+        Assert.Equal("padded-host", byHostId.HostId);
         Assert.NotNull(registry.GetByHostId("  padded-host  "));
+
+        var externalId = def.ResolveExternalId();
+        var byExternalId = registry.GetByExternalId(externalId);
+        Assert.NotNull(byExternalId);
+        Assert.Equal("padded-host", byExternalId.HostId);
+
+        // StaticHostProvider.GetAsync and ListByMetadataAsync succeed without new SandboxId throwing.
+        var provider = new StaticHostProvider(registry, new HttpClient(new FakeHttpMessageHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)))), timeProvider: new FakeTimeProvider(FixedNow));
+
+        var info = await provider.GetAsync(externalId, CancellationToken.None);
+        Assert.NotNull(info);
+        Assert.Equal("padded-host", info.SandboxId.Value);
+
+        var listed = await provider.ListByMetadataAsync(new Dictionary<string, string>(), CancellationToken.None);
+        Assert.Single(listed);
+        Assert.Equal("padded-host", listed[0].SandboxId.Value);
+    }
+
+    [Fact]
+    public void StaticHostProviderOptions_Validate_RejectsDuplicateTrimmedHostIds()
+    {
+        var options = new StaticHostProviderOptions();
+        options.Hosts.Add(CreateDefinition("  dup-host  ", new Uri("https://one.internal:18420")));
+        options.Hosts.Add(CreateDefinition("dup-host", new Uri("https://two.internal:18420")));
+
+        var validation = options.Validate();
+        Assert.False(validation.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, validation.Error.Code);
+        Assert.Contains("Duplicate static host HostId", validation.Error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

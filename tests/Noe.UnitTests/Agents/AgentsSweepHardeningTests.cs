@@ -103,6 +103,108 @@ public sealed class AgentsSweepHardeningTests
         Assert.False(secondRelease.Value);
     }
 
+    [Fact]
+    public async Task WorktreeMutationLeaseAdapter_SameThreadHoldsTwoWorktrees_ReleasingFirstSucceeds()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var manager = new WorktreeMutationLeaseManager(timeProvider: time);
+        var adapter = new WorktreeMutationLeaseAdapter(manager, time);
+        var threadId = ThreadId.New();
+
+        var lease1 = await adapter.AcquireAsync(
+            new MutationLeaseRequest("wt-one", "bot-1", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: threadId),
+            CancellationToken.None);
+        Assert.True(lease1.IsSuccess, lease1.Error?.Message);
+
+        var lease2 = await adapter.AcquireAsync(
+            new MutationLeaseRequest("wt-two", "bot-1", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: threadId),
+            CancellationToken.None);
+        Assert.True(lease2.IsSuccess, lease2.Error?.Message);
+
+        // Acquiring L2 on W2 with a higher epoch must NOT evict L1's local record on W1.
+        var release1 = await adapter.ReleaseAsync(lease1.Value.LeaseId, lease1.Value.FenceToken, CancellationToken.None);
+        Assert.True(release1.IsSuccess, release1.Error?.Message);
+        Assert.True(release1.Value);
+
+        var release2 = await adapter.ReleaseAsync(lease2.Value.LeaseId, lease2.Value.FenceToken, CancellationToken.None);
+        Assert.True(release2.IsSuccess, release2.Error?.Message);
+        Assert.True(release2.Value);
+    }
+
+    [Fact]
+    public async Task WorktreeMutationLeaseAdapter_EvictedCounterUsesMonotonicFloor_AndProtectsActiveNullThreadHolder()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var store = new InMemoryMutationLeaseStore();
+        var manager = new WorktreeMutationLeaseManager(store, time);
+        var adapter = new WorktreeMutationLeaseAdapter(manager, time);
+
+        // 1. Thread A reaches explicit epoch 5 then releases (eligible for eviction).
+        var threadA = ThreadId.New();
+        var a1 = await adapter.AcquireAsync(
+            new MutationLeaseRequest("wt-floor-a", "bot-a", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: threadA),
+            new OwnerEpoch(5),
+            CancellationToken.None);
+        Assert.True(a1.IsSuccess, a1.Error?.Message);
+        Assert.True((await adapter.ReleaseAsync(a1.Value.LeaseId, a1.Value.FenceToken, CancellationToken.None)).Value);
+
+        // 2. Active null-ThreadId lease reaches explicit epoch 50 and stays active (must be protected from eviction).
+        var activeNull = await adapter.AcquireAsync(
+            new MutationLeaseRequest("wt-active-null", "active-holder", TimeSpan.FromHours(1), ForceTakeover: false, RequestId.New(), ThreadId: null),
+            new OwnerEpoch(50),
+            CancellationToken.None);
+        Assert.True(activeNull.IsSuccess, activeNull.Error?.Message);
+
+        // 3. Churn > 4096 distinct threads to trigger epoch-counter eviction (release each so _leaseRecords stays small).
+        for (var i = 0; i < 4098; i++)
+        {
+            var noise = await adapter.AcquireAsync(
+                new MutationLeaseRequest($"wt-noise-{i}", "noise", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: ThreadId.New()),
+                CancellationToken.None);
+            Assert.True(noise.IsSuccess, noise.Error?.Message);
+            Assert.True((await adapter.ReleaseAsync(noise.Value.LeaseId, noise.Value.FenceToken, CancellationToken.None)).Value);
+        }
+
+        // 4. Thread A acquires on a fresh worktree without explicit epoch -> must be >= 6 (never restarted at 1).
+        //    (Since activeNull was active with epoch 50, if activeNull was NOT evicted its floor stays 1 and threadA gets >= 6;
+        //     if threadA was evicted its floor is >= 5 so threadA gets >= 6 either way.)
+        var a2 = await adapter.AcquireAsync(
+            new MutationLeaseRequest("wt-floor-b", "bot-a", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: threadA),
+            CancellationToken.None);
+        Assert.True(a2.IsSuccess, a2.Error?.Message);
+        var activeA2 = await manager.GetActiveLeasesAsync(adapter.ResolveWorktreePath("wt-floor-b"));
+        Assert.Single(activeA2);
+        Assert.InRange(activeA2[0].OwnerEpoch, 6L, 49L);
+
+        // 5. Active null-ThreadId holder was protected from eviction, so its counter is still 50 -> next epoch on a new path is 51.
+        var activeNull2 = await adapter.AcquireAsync(
+            new MutationLeaseRequest("wt-active-null-2", "active-holder", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: null),
+            CancellationToken.None);
+        Assert.True(activeNull2.IsSuccess, activeNull2.Error?.Message);
+        var activeNullLease2 = await manager.GetActiveLeasesAsync(adapter.ResolveWorktreePath("wt-active-null-2"));
+        Assert.Single(activeNullLease2);
+        Assert.Equal(51L, activeNullLease2[0].OwnerEpoch);
+
+        // 6. Optional IMutationLeaseStore seeds epoch across adapter restart when thread is absent from cache.
+        var persistThread = ThreadId.New();
+        var persistAdapter1 = new WorktreeMutationLeaseAdapter(manager, time, store);
+        var p1 = await persistAdapter1.AcquireAsync(
+            new MutationLeaseRequest("wt-persist", "bot-p", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: persistThread),
+            new OwnerEpoch(7),
+            CancellationToken.None);
+        Assert.True(p1.IsSuccess, p1.Error?.Message);
+        Assert.True((await persistAdapter1.ReleaseAsync(p1.Value.LeaseId, p1.Value.FenceToken, CancellationToken.None)).Value);
+
+        var persistAdapter2 = new WorktreeMutationLeaseAdapter(manager, time, store);
+        var p2 = await persistAdapter2.AcquireAsync(
+            new MutationLeaseRequest("wt-persist", "bot-p", TimeSpan.FromMinutes(5), ForceTakeover: false, RequestId.New(), ThreadId: persistThread),
+            CancellationToken.None);
+        Assert.True(p2.IsSuccess, p2.Error?.Message);
+        var activeP2 = await manager.GetActiveLeasesAsync(persistAdapter2.ResolveWorktreePath("wt-persist"));
+        Assert.Single(activeP2);
+        Assert.Equal(8L, activeP2[0].OwnerEpoch);
+    }
+
     // -------------------------------------------------------------------------
     // M3 + M5: CheckpointRollbackService registration gate, post-lease active-turn recheck, eviction
     // -------------------------------------------------------------------------
@@ -243,6 +345,78 @@ public sealed class AgentsSweepHardeningTests
         Assert.False(duplicate.IsSuccess);
         Assert.Equal(NoeErrorCode.Conflict, duplicate.Error.Code);
         Assert.Contains(PresetErrorCodes.DuplicatePreset, duplicate.Error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SpecialistRegistryService_ApplyOverride_ConcurrentCallsDoNotLoseUpdates()
+    {
+        var registry = SpecialistRegistryService.CreateDefault(new FakeTimeProvider(OffPeakUtc));
+        const int workers = 24;
+        var barrier = new ManualResetEventSlim(false);
+
+        var tasks = Enumerable.Range(0, workers).Select(i => Task.Run(() =>
+        {
+            barrier.Wait();
+            var md = $"""
+                ---
+                outputs: [note_{i}]
+                ---
+                Append rule {i}.
+                """;
+            return registry.ApplyOverride("qa", md, OverrideScope.Project, trustedApproval: false);
+        })).ToArray();
+
+        barrier.Set();
+        var results = await Task.WhenAll(tasks);
+        Assert.All(results, r => Assert.True(r.IsSuccess, r.Error?.Message));
+
+        var preset = registry.GetPreset("qa");
+        Assert.NotNull(preset);
+        Assert.Equal(workers, preset.OverrideDigests.Count);
+        for (var i = 0; i < workers; i++)
+        {
+            Assert.Contains($"note_{i}", preset.Outputs);
+            Assert.Contains($"Append rule {i}.", preset.Prompt, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task CheckpointRollbackService_ConcurrentEvictionAndUnregister_RemainsConsistent()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"noe-ckpt-lru-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var git = new GitProcessRunner();
+            await RunGit(git, tempRoot, "init", "-b", "main");
+            await RunGit(git, tempRoot, "config", "user.email", "test@noe.invalid");
+            await RunGit(git, tempRoot, "config", "user.name", "Noe Test");
+            await File.WriteAllTextAsync(Path.Combine(tempRoot, "a.txt"), "hello\n");
+            await RunGit(git, tempRoot, "add", ".");
+            await RunGit(git, tempRoot, "commit", "-m", "init");
+
+            var leases = new WorktreeMutationLeaseManager();
+            var gitCheckpoints = new GitCheckpointManager(git, leases);
+            var service = new CheckpointRollbackService(
+                gitCheckpoints,
+                leases,
+                new CheckpointRollbackOptions { MaxCachedThreads = 4, MaxMetadataEntries = 4 });
+            service.RegisterWorktreePath("wt-lru", tempRoot);
+
+            var tasks = Enumerable.Range(0, 16).Select(i => Task.Run(async () =>
+            {
+                var threadId = new ThreadId($"thr-lru-{i}");
+                await service.ListForWorktreeAsync("wt-lru", threadId, CancellationToken.None);
+                service.UnregisterThread(threadId);
+                await service.ListForWorktreeAsync("wt-lru", threadId, CancellationToken.None);
+            })).ToArray();
+
+            await Task.WhenAll(tasks);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -498,6 +672,46 @@ public sealed class AgentsSweepHardeningTests
         var depthResult = await new WorkItemOrchestrator(depthRegistry, depthDispatcher, depthOptions, time).RunAsync(item, "Work");
         Assert.Equal(WorkItemOutcomeKind.EscalatedToNeedsYou, depthResult.Outcome);
         Assert.Equal(0, verifyDispatched);
+    }
+
+    [Fact]
+    public async Task WorkItemOrchestrator_ClampsCausationDepthToMaxAllowed_InsteadOfThrowing()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var options = new FanOutDispatcherOptions
+        {
+            MaxTotalCostUsd = 100m,
+            MaxCausationDepth = 20, // Exceeds FanOutRequest.MaxAllowedCausationDepth (8).
+            MaxReturns = new(StringComparer.OrdinalIgnoreCase)
+            {
+                [WorkItemOrchestrator.ReviewToCodingEdge] = 20,
+                [WorkItemOrchestrator.GatesToCodingEdge] = 20,
+                [WorkItemOrchestrator.QaToCodingEdge] = 20,
+            }
+        };
+
+        var (dispatcher, registry) = CreateDispatcher((ctx, _) =>
+        {
+            var port = ctx.Branch.Role switch
+            {
+                ContractRole.Pm => "ready",
+                ContractRole.Coding => "pr_ready",
+                ContractRole.Qa => "fail",
+                ContractRole.Review => "pass",
+                _ => "pass",
+            };
+            return Task.FromResult(new BranchRunResult("done", OutputPort: port, Summary: port));
+        }, options, time);
+
+        var item = new WorkItemDescriptor(
+            WorkItemId.New(), WorkspaceId.New(), ProjectId.New(), [], ThreadId.New(),
+            "Causation clamp test", "Ensure depth > 8 escalates cleanly", WorkItemState.Open, null, null, null, null,
+            OwnerEpoch.New(), OffPeakUtc, OffPeakUtc);
+
+        var result = await new WorkItemOrchestrator(registry, dispatcher, options, time).RunAsync(item, "Fix bug");
+        Assert.Equal(WorkItemOutcomeKind.EscalatedToNeedsYou, result.Outcome);
+        Assert.Equal(WorkItemState.NeedsYou, result.FinalState);
+        Assert.Contains($"exceeded {FanOutRequest.MaxAllowedCausationDepth}", result.Summary, StringComparison.Ordinal);
     }
 
     // -------------------------------------------------------------------------

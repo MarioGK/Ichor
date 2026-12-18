@@ -114,12 +114,13 @@ public sealed class WorkItemOrchestrator
         var qaContract = RequireSpecialist(ContractRole.Qa);
         var reviewContract = RequireSpecialist(ContractRole.Review);
         var codingPrompt = taskPrompt;
+        var maxCausationDepth = Math.Min(_options.MaxCausationDepth, FanOutRequest.MaxAllowedCausationDepth);
 
         while (true)
         {
-            if (causationDepth > _options.MaxCausationDepth)
+            if (causationDepth > maxCausationDepth)
             {
-                escalations.Add($"causationDepth exceeded {_options.MaxCausationDepth}.");
+                escalations.Add($"causationDepth exceeded {maxCausationDepth}.");
                 return new WorkItemRunResult(
                     workItem.WorkItemId, WorkItemOutcomeKind.EscalatedToNeedsYou, WorkItemState.NeedsYou,
                     escalations[^1], returnCounts, totalCost, totalTokens, escalations, lastBatch);
@@ -169,9 +170,9 @@ public sealed class WorkItemOrchestrator
             }
 
             // Concurrent read-only QA + Review fan_out (both acquire shared read leases).
-            if (causationDepth > _options.MaxCausationDepth)
+            if (causationDepth > maxCausationDepth)
             {
-                escalations.Add($"causationDepth exceeded {_options.MaxCausationDepth}.");
+                escalations.Add($"causationDepth exceeded {maxCausationDepth}.");
                 return new WorkItemRunResult(
                     workItem.WorkItemId, WorkItemOutcomeKind.EscalatedToNeedsYou, WorkItemState.NeedsYou,
                     escalations[^1], returnCounts, totalCost, totalTokens, escalations, lastBatch);
