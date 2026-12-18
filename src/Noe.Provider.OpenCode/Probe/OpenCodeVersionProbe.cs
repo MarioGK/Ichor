@@ -88,6 +88,13 @@ public sealed class OpenCodeVersionProbe : IDisposable
                 "The OpenCode server URL is not a valid http:// or https:// URL.");
         }
 
+        if (!string.IsNullOrEmpty(baseUri.UserInfo))
+        {
+            return OpenCodeProbeResult.Failed(
+                OpenCodeProbeStatus.InvalidUrl,
+                "The OpenCode server URL must not contain embedded credentials.");
+        }
+
         var timeout = options?.RequestTimeout ?? TimeSpan.FromSeconds(5);
         if (timeout <= TimeSpan.Zero)
         {

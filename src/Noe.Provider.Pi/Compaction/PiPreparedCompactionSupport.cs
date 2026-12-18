@@ -9,6 +9,14 @@ using Noe.Provider.Pi.Transport;
 
 namespace Noe.Provider.Pi.Compaction;
 
+internal enum PreparedCompactionRecordState
+{
+    Ready = 0,
+    Adopting = 1,
+    Consumed = 2,
+    Discarded = 3,
+}
+
 /// <summary>
 /// Internal record of a prepared compaction artifact created by a background <c>pi --mode rpc --fork</c> helper.
 /// </summary>
@@ -17,8 +25,7 @@ internal sealed record PreparedCompactionRecord(
     PiPreparedCompactionPayload Payload,
     string? HelperSessionFile,
     long LiveCompactionEpochAtPrepare,
-    bool IsConsumed,
-    bool IsDiscarded);
+    PreparedCompactionRecordState State);
 
 /// <summary>
 /// Speculative prepared compaction support for Pi (§14.2, T06):
@@ -239,8 +246,7 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
             Payload: payload,
             HelperSessionFile: helperState.SessionFile,
             LiveCompactionEpochAtPrepare: compactionEpochAtStart,
-            IsConsumed: false,
-            IsDiscarded: false);
+            State: PreparedCompactionRecordState.Ready);
 
         return NoeResult<PreparedCompactionHandle>.Success(handle);
     }
@@ -261,8 +267,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
         }
 
         if (!_records.TryGetValue(handle.CopySessionId, out var record)
-            || record.IsConsumed
-            || record.IsDiscarded)
+            || record.State != PreparedCompactionRecordState.Ready
+            || record.Handle != handle)
         {
             return Task.FromResult(PreparedCompactionValidity.NotReady);
         }
@@ -365,22 +371,69 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 Reason: $"Prepared compaction handle is no longer valid ({validity}).");
         }
 
-        if (!_records.TryGetValue(handle.CopySessionId, out var record)
-            || record.IsConsumed
-            || record.IsDiscarded)
+        PreparedCompactionRecord record;
+        PreparedCompactionRecord adoptingRecord;
+        while (true)
         {
-            return new CompactionOutcome(
-                CompactionOutcomeKind.Skipped,
-                TokensBefore: 0,
-                TokensAfter: 0,
-                ContextBoundaryOrdinal: null,
-                RetiredProviderThreadId: null,
-                Reason: "Prepared compaction handle is no longer ready or was already consumed/discarded.");
+            if (!_records.TryGetValue(handle.CopySessionId, out var existing))
+            {
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Skipped,
+                    TokensBefore: 0,
+                    TokensAfter: 0,
+                    ContextBoundaryOrdinal: null,
+                    RetiredProviderThreadId: null,
+                    Reason: "Prepared compaction handle is no longer ready or was already consumed/discarded.");
+            }
+
+            if (existing.Handle != handle)
+            {
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Failed,
+                    TokensBefore: 0,
+                    TokensAfter: 0,
+                    ContextBoundaryOrdinal: null,
+                    RetiredProviderThreadId: null,
+                    Reason: "Prepared compaction handle does not match the recorded prepared compaction handle.");
+            }
+
+            if (existing.State != PreparedCompactionRecordState.Ready)
+            {
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Skipped,
+                    TokensBefore: 0,
+                    TokensAfter: 0,
+                    ContextBoundaryOrdinal: null,
+                    RetiredProviderThreadId: null,
+                    Reason: "Prepared compaction handle is no longer ready or was already consumed/discarded.");
+            }
+
+            if (!string.IsNullOrEmpty(existing.Payload.SessionFile)
+                && !string.IsNullOrEmpty(liveSession.SessionFile)
+                && !string.Equals(existing.Payload.SessionFile, liveSession.SessionFile, StringComparison.Ordinal))
+            {
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Skipped,
+                    TokensBefore: existing.Payload.TokensBefore,
+                    TokensAfter: existing.Payload.TokensBefore,
+                    ContextBoundaryOrdinal: null,
+                    RetiredProviderThreadId: null,
+                    Reason: "Live session file changed since prepared compaction snapshot was created.");
+            }
+
+            var candidate = existing with { State = PreparedCompactionRecordState.Adopting };
+            if (_records.TryUpdate(handle.CopySessionId, candidate, existing))
+            {
+                record = existing;
+                adoptingRecord = candidate;
+                break;
+            }
         }
 
         // Prevent collision with any concurrent live compaction.
         if (liveSession.CompactionEpoch != record.LiveCompactionEpochAtPrepare || !liveSession.TryEnterCompaction())
         {
+            _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Ready }, adoptingRecord);
             return new CompactionOutcome(
                 CompactionOutcomeKind.Skipped,
                 TokensBefore: record.Payload.TokensBefore,
@@ -391,6 +444,7 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
         }
 
         var extensionHandled = false;
+        var finalizedState = false;
         try
         {
             // Deliver base64 PreparedCompaction to the live Pi extension and verify disposition=handled.
@@ -407,6 +461,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
             if (!IsExtensionHandledResponse(deliverResp))
             {
+                _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Ready }, adoptingRecord);
+                finalizedState = true;
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Failed,
                     TokensBefore: record.Payload.TokensBefore,
@@ -421,7 +477,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
             // Re-verify OwnerEpoch immediately before issuing compact.
             if (liveSession.Session.OwnerEpoch != session.OwnerEpoch)
             {
-                _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Discarded }, adoptingRecord);
+                finalizedState = true;
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Skipped,
                     TokensBefore: record.Payload.TokensBefore,
@@ -440,7 +497,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
             if (compactResp.Success != true)
             {
-                _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Discarded }, adoptingRecord);
+                finalizedState = true;
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Failed,
                     TokensBefore: record.Payload.TokensBefore,
@@ -467,7 +525,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested && waitTimeoutCts.IsCancellationRequested)
                 {
-                    _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                    _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Discarded }, adoptingRecord);
+                    finalizedState = true;
                     return new CompactionOutcome(
                         CompactionOutcomeKind.Failed,
                         TokensBefore: record.Payload.TokensBefore,
@@ -480,7 +539,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
             if (endEvent is null)
             {
-                _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Discarded }, adoptingRecord);
+                finalizedState = true;
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Failed,
                     TokensBefore: record.Payload.TokensBefore,
@@ -492,7 +552,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
             if (endEvent.Aborted)
             {
-                _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Discarded }, adoptingRecord);
+                finalizedState = true;
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Skipped,
                     TokensBefore: endEvent.TokensBefore,
@@ -502,7 +563,8 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                     Reason: "Pi live compaction was aborted.");
             }
 
-            _records[handle.CopySessionId] = record with { IsConsumed = true };
+            _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = PreparedCompactionRecordState.Consumed }, adoptingRecord);
+            finalizedState = true;
             liveSession.AdvanceCompactionEpoch();
 
             return new CompactionOutcome(
@@ -513,17 +575,16 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 RetiredProviderThreadId: null,
                 Reason: endEvent.Summary ?? record.Payload.Summary);
         }
-        catch
-        {
-            if (extensionHandled)
-            {
-                _records[handle.CopySessionId] = record with { IsDiscarded = true };
-            }
-
-            throw;
-        }
         finally
         {
+            if (!finalizedState)
+            {
+                var fallbackState = extensionHandled
+                    ? PreparedCompactionRecordState.Discarded
+                    : PreparedCompactionRecordState.Ready;
+                _records.TryUpdate(handle.CopySessionId, adoptingRecord with { State = fallbackState }, adoptingRecord);
+            }
+
             liveSession.ExitCompaction();
         }
     }
@@ -533,9 +594,17 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
         ArgumentNullException.ThrowIfNull(handle);
         ct.ThrowIfCancellationRequested();
 
-        if (_records.TryGetValue(handle.CopySessionId, out var existing))
+        while (_records.TryGetValue(handle.CopySessionId, out var existing))
         {
-            _records[handle.CopySessionId] = existing with { IsDiscarded = true };
+            if (existing.Handle != handle || existing.State != PreparedCompactionRecordState.Ready)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (_records.TryUpdate(handle.CopySessionId, existing with { State = PreparedCompactionRecordState.Discarded }, existing))
+            {
+                return Task.CompletedTask;
+            }
         }
 
         return Task.CompletedTask;

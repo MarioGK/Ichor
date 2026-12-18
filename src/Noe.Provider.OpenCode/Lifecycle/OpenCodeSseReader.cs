@@ -297,6 +297,7 @@ public sealed class OpenCodeSseReader : IDisposable
 {
     public const int MaxLineChars = 4 * 1024 * 1024;
     public const int MaxFrameDataChars = 8 * 1024 * 1024;
+    private static readonly long MaxRetryMilliseconds = TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond;
 
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -566,7 +567,9 @@ public sealed class OpenCodeSseReader : IDisposable
                 case "retry":
                     if (TryParseAsciiNonNegativeInt64(value, out var retryMs))
                     {
-                        var retrySpan = TimeSpan.FromMilliseconds(retryMs);
+                        var retrySpan = retryMs > MaxRetryMilliseconds
+                            ? TimeSpan.MaxValue
+                            : TimeSpan.FromTicks(retryMs * TimeSpan.TicksPerMillisecond);
                         frameRetry = retrySpan;
                         onRetryUpdated?.Invoke(retrySpan);
                     }

@@ -1031,27 +1031,42 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             usage = ParseUsageObject(obj);
         }
 
-        var inputSide = checked(usage.Input + usage.CacheRead + usage.CacheWrite);
+        var inputSide = SaturatingAdd(SaturatingAdd(usage.Input, usage.CacheRead), usage.CacheWrite);
         var usedContext = inputSide > 0 ? inputSide : (long?)null;
         return (usage, usedContext, contextWindow);
     }
 
     private static TokenUsage ParseUsageObject(JsonElement el)
     {
-        var input = GetOptionalInt64(el, "inputTokens") ?? GetOptionalInt64(el, "input_tokens") ?? 0;
-        var cached = GetOptionalInt64(el, "cachedInputTokens") ?? GetOptionalInt64(el, "cached_input_tokens") ?? 0;
-        var cacheWrite = GetOptionalInt64(el, "cacheWriteTokens") ?? GetOptionalInt64(el, "cache_creation_input_tokens") ?? 0;
-        var output = GetOptionalInt64(el, "outputTokens") ?? GetOptionalInt64(el, "output_tokens") ?? 0;
-        var reasoning = GetOptionalInt64(el, "reasoningOutputTokens") ?? GetOptionalInt64(el, "reasoning_output_tokens") ?? 0;
-        var cost = GetOptionalDecimal(el, "costUsd") ?? GetOptionalDecimal(el, "cost_usd") ?? 0m;
+        var input = Math.Max(0, GetOptionalInt64(el, "inputTokens") ?? GetOptionalInt64(el, "input_tokens") ?? 0);
+        var cached = Math.Max(0, GetOptionalInt64(el, "cachedInputTokens") ?? GetOptionalInt64(el, "cached_input_tokens") ?? 0);
+        var cacheWrite = Math.Max(0, GetOptionalInt64(el, "cacheWriteTokens") ?? GetOptionalInt64(el, "cache_creation_input_tokens") ?? 0);
+        var output = Math.Max(0, GetOptionalInt64(el, "outputTokens") ?? GetOptionalInt64(el, "output_tokens") ?? 0);
+        var reasoning = Math.Max(0, GetOptionalInt64(el, "reasoningOutputTokens") ?? GetOptionalInt64(el, "reasoning_output_tokens") ?? 0);
+        var cost = Math.Max(0m, GetOptionalDecimal(el, "costUsd") ?? GetOptionalDecimal(el, "cost_usd") ?? 0m);
 
         return new TokenUsage(
-            Input: Math.Max(0, input - cached),
-            Output: Math.Max(0, output - reasoning),
+            Input: input > cached ? input - cached : 0,
+            Output: output > reasoning ? output - reasoning : 0,
             CacheRead: cached,
             CacheWrite: cacheWrite,
             Reasoning: reasoning,
             CostUsd: cost);
+    }
+
+    private static long SaturatingAdd(long left, long right)
+    {
+        if (left <= 0)
+        {
+            return Math.Max(0, right);
+        }
+
+        if (right <= 0)
+        {
+            return left;
+        }
+
+        return left > long.MaxValue - right ? long.MaxValue : left + right;
     }
 
     private static ProviderFailureKind ClassifyFailure(string message)

@@ -234,8 +234,15 @@ public sealed class OpenCodeProbeTests
         Assert.Equal(OpenCodeProbeStatus.InvalidUrl, invalidUrl.Status);
         Assert.DoesNotContain(secret, invalidUrl.ErrorDetail ?? string.Empty);
 
-        var unreachable = await probe.ProbeServerAsync(
+        var embeddedCreds = await probe.ProbeServerAsync(
             $"http://user:{secret}@10.20.30.40:4096/?token={secret}",
+            new OpenCodeProbeOptions { ServerPassword = secret });
+        Assert.Equal(OpenCodeProbeStatus.InvalidUrl, embeddedCreds.Status);
+        Assert.DoesNotContain(secret, embeddedCreds.ErrorDetail ?? string.Empty);
+        Assert.DoesNotContain("10.20.30.40", embeddedCreds.ErrorDetail ?? string.Empty);
+
+        var unreachable = await probe.ProbeServerAsync(
+            $"http://10.20.30.40:4096/?token={secret}",
             new OpenCodeProbeOptions { ServerPassword = secret });
         Assert.Equal(OpenCodeProbeStatus.Unreachable, unreachable.Status);
         Assert.DoesNotContain(secret, unreachable.ErrorDetail ?? string.Empty);
@@ -756,6 +763,57 @@ public sealed class OpenCodeProbeTests
 
         await Assert.ThrowsAsync<OpenCodeSseProtocolException>(() =>
             reader.SubscribeAsync(new Uri("http://127.0.0.1:4096/api/event")));
+    }
+
+    [Fact]
+    public async Task Recheck_Low1_SseReader_ClampsExtremeRetryMillisecondsWithoutOverflow()
+    {
+        var payload =
+            "retry: 922337203685477\ndata: exact-max\n\n" +
+            "retry: 922337203685478\ndata: above-max\n\n" +
+            "retry: 9223372036854775807\ndata: long-max\n\n" +
+            "retry: 99999999999999999999\ndata: beyond-int64\n\n";
+
+        var handler = new FakeHttpMessageHandler(_ =>
+            CreateResponse(HttpStatusCode.OK, "text/event-stream; charset=utf-8", payload));
+
+        using var reader = new OpenCodeSseReader(handler);
+        await using var sub = await reader.SubscribeAsync(
+            new Uri("http://127.0.0.1:4096/api/event"),
+            new OpenCodeSseOptions { MaxReconnectDelay = TimeSpan.FromSeconds(5) });
+
+        var frames = new List<OpenCodeSseFrame>();
+        await foreach (var frame in sub.ReadFramesAsync())
+        {
+            frames.Add(frame);
+        }
+
+        Assert.Equal(4, frames.Count);
+        Assert.Equal(TimeSpan.FromTicks(922_337_203_685_477L * TimeSpan.TicksPerMillisecond), frames[0].Retry);
+        Assert.Equal(TimeSpan.MaxValue, frames[1].Retry);
+        Assert.Equal(TimeSpan.MaxValue, frames[2].Retry);
+        Assert.Null(frames[3].Retry);
+        Assert.Equal(TimeSpan.FromSeconds(5), sub.ReconnectDelay);
+    }
+
+    [Theory]
+    [InlineData("http://user:pass@127.0.0.1:4096")]
+    [InlineData("https://token@127.0.0.1:4096")]
+    public async Task Recheck_Low4_ProbeServer_DirectlyRejectsEmbeddedUserInfoWithoutHttpCall(string urlWithCreds)
+    {
+        var calls = 0;
+        var handler = new FakeHttpMessageHandler(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return CreateResponse(HttpStatusCode.OK, "application/json", """{"version":"2.3.1","pid":1}""");
+        });
+
+        using var probe = new OpenCodeVersionProbe(handler);
+        var result = await probe.ProbeServerAsync(urlWithCreds);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(OpenCodeProbeStatus.InvalidUrl, result.Status);
+        Assert.Equal(0, calls);
     }
 
     private static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, string body)
