@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Noe.Contracts.Mesh;
+using Noe.Data.Backup;
 using Noe.Primitives;
 
 namespace Noe.Data.Journals;
@@ -752,6 +753,15 @@ public sealed class ThreadJournalStore
                 // Step 1: Copy corrupt/partial tail verbatim to .quarantine and fsync BEFORE truncating main file.
                 await CopyTailToQuarantineAsync(journalPath, quarantinePath, lastValidByteEnd, quarantinedBytes, ct).ConfigureAwait(false);
 
+                // The quarantine shares the journal's directory. Persist its entry even
+                // on retry, when an earlier attempt may have failed at this barrier.
+                if (OperatingSystem.IsWindows())
+                    SyncParentDirectory(quarantinePath);
+                else
+                    BackupPathGuard.FlushDirectory(Path.GetDirectoryName(quarantinePath)!);
+                if (committedByteEnd == 0)
+                    SyncJournalAncestors(quarantinePath);
+
                 // Step 2: Truncate main journal file back to lastValidByteEnd and fsync.
                 JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, journalPath);
                 var truncateOptions = JournalPathGuard.CreateFileStreamOptions(
@@ -777,7 +787,7 @@ public sealed class ThreadJournalStore
                 if (!hadQuarantine)
                     FlushJournalToDisk(journalPath);
 
-                if (committedByteEnd == 0)
+                if (!hadQuarantine && committedByteEnd == 0)
                 {
                     SyncParentDirectory(journalPath);
                     SyncJournalAncestors(journalPath);

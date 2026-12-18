@@ -44,22 +44,53 @@ public sealed partial class PeerTransportAndReplicationTests
     [InlineData("epoch")]
     [InlineData("generation")]
     [InlineData("append")]
-    public async Task EmptyEvacuation_RechecksLocalSqliteOwnershipAndTipAfterQuery(string change)
+    public Task EmptyEvacuation_RechecksLocalSqliteOwnershipAndTipAfterQuery(string change) =>
+        CheckEvacuationFenceAsync(change, nonempty: false, changeAtReply: 1);
+
+    [Theory]
+    [InlineData("current", 1)]
+    [InlineData("frozen", 1)]
+    [InlineData("generation", 1)]
+    [InlineData("frozen", 2)]
+    [InlineData("generation", 2)]
+    [InlineData("epoch", 2)]
+    [InlineData("append", 2)]
+    public Task NonemptyEvacuation_RechecksSourceBeforeStreamingAndBeforeAck(string change, int changeAtReply) =>
+        CheckEvacuationFenceAsync(change, nonempty: true, changeAtReply);
+
+    private static EvacuationManifest ManifestFor(JournalReference? tip)
+    {
+        var thread = new EvacuationThreadEntry(Owner.ThreadId, new ProjectId("project"), false,
+            Generation, tip?.ByteEnd ?? 0, tip?.Sha256 ?? JournalFrame.GenesisPrevSha256, [], [], false,
+            Status: EvacuationItemStatus.Replicated);
+        return new EvacuationManifest(new SandboxId("sandbox"), new SandboxExternalId("sandbox"), Generation,
+            Owner.OwnerEpoch, [thread], [], [], [], Sha256Digest.Compute("manifest"), DateTimeOffset.UtcNow);
+    }
+
+    private async Task CheckEvacuationFenceAsync(string change, bool nonempty, int changeAtReply)
     {
         var storage = new JournalStorageOptions { DataDirectory = _tempRoot };
-        await using var writer = new MainSqliteWriterActor(Path.Combine(_tempRoot, "empty.db"), new CommitNotifier());
+        await using var writer = new MainSqliteWriterActor(Path.Combine(_tempRoot, "source.db"), new CommitNotifier());
         var refs = new SqliteJournalReferenceStore(writer);
         await refs.EnsureSchemaAsync();
         await ExecuteProjectionSqlAsync(writer, OwnerSchema);
         var store = new ThreadJournalStore(storage, refs);
+        var tip = nonempty ? (await store.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "0")).Reference : null;
         using var origin = new JournalAttachmentReplicator(Owner.OwnerPeerId, store, new AttachmentCasStore(storage),
             refs, ownershipResolver: Resolver, journalWriter: writer);
-        var (destination, cas, remoteRefs) = CreateNodeStorage("empty-remote");
+        var (destination, cas, remoteRefs) = CreateNodeStorage("remote");
         using var replica = new JournalAttachmentReplicator(Replica, destination, cas, remoteRefs, ownershipResolver: Resolver);
         var (outbound, inbound) = ConnectReplicators(origin, replica);
         var reply = inbound.Send;
+        int replies = 0;
         inbound.Send = async (envelope, ct) =>
         {
+            // The first reply carries the tip, the second carries the only chunk's ACK.
+            if (++replies != changeAtReply)
+            {
+                await reply(envelope, ct);
+                return;
+            }
             switch (change)
             {
                 case "frozen":
@@ -80,21 +111,68 @@ public sealed partial class PeerTransportAndReplicationTests
             }
             await reply(envelope, ct);
         };
-        var thread = new EvacuationThreadEntry(Owner.ThreadId, new ProjectId("project"), false,
-            Generation, 0, JournalFrame.GenesisPrevSha256, [], [], false);
-        var manifest = new EvacuationManifest(new SandboxId("sandbox"), new SandboxExternalId("sandbox"), Generation,
-            Owner.OwnerEpoch, [thread], [], [], [], Sha256Digest.Compute("manifest"), DateTimeOffset.UtcNow);
+        var manifest = ManifestFor(tip);
         var result = await origin.FlushAllForEvacuationAsync(Owner.OwnerPeerId, manifest, outbound);
         Assert.Equal(change == "current", result.IsComplete);
+        Assert.Equal(change == "current", result.EvacuationAck.IsCompleteFor(manifest));
         if (change == "current")
         {
-            Assert.Equal(0, Assert.Single(result.ThreadAcks).ByteLength);
+            Assert.Equal(tip?.ByteEnd ?? 0, Assert.Single(result.ThreadAcks).ByteLength);
             return;
         }
 
+        Assert.Equal(changeAtReply, replies);
+        Assert.Equal(changeAtReply == 1 ? null : tip, await remoteRefs.GetReferenceAsync(Owner.ThreadId, Generation));
         Assert.Empty(result.ThreadAcks);
         Assert.Equal(change is "append" or "generation" ? NoeErrorCode.Conflict : NoeErrorCode.StaleEpoch,
             result.ThreadErrors[Owner.ThreadId].Code);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("short")]
+    [InlineData("symlink")]
+    public async Task Evacuation_RejectsSqliteTipWithoutItsJournalBytes(string damage)
+    {
+        if (damage == "symlink" && OperatingSystem.IsWindows())
+            return;
+
+        var (source, cas, sourceRefs) = CreateNodeStorage("source");
+        var tip = (await source.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "1")).Reference;
+        using var origin = new JournalAttachmentReplicator(Owner.OwnerPeerId, source, cas, sourceRefs);
+        await using var writer = new MainSqliteWriterActor(Path.Combine(_tempRoot, "anchor.db"), new CommitNotifier());
+        var refs = new SqliteJournalReferenceStore(writer);
+        await refs.EnsureSchemaAsync();
+        await ExecuteProjectionSqlAsync(writer, OwnerSchema);
+        var storage = new JournalStorageOptions { DataDirectory = _tempRoot };
+        var destination = new ThreadJournalStore(storage, refs);
+        using var replica = new JournalAttachmentReplicator(Replica, destination, new AttachmentCasStore(storage),
+            refs, ownershipResolver: Resolver, journalWriter: writer);
+        var (outbound, _) = ConnectReplicators(origin, replica);
+        var manifest = ManifestFor(tip);
+        var first = await origin.FlushAllForEvacuationAsync(Owner.OwnerPeerId, manifest, outbound);
+        Assert.True(first.EvacuationAck.IsCompleteFor(manifest));
+
+        var path = destination.GetJournalPath(Owner.ThreadId, Generation);
+        if (damage == "short")
+        {
+            using var file = File.OpenWrite(path);
+            file.SetLength(tip.ByteEnd - 1);
+        }
+        else
+        {
+            File.Delete(path);
+            if (damage == "symlink")
+                File.CreateSymbolicLink(path, source.GetJournalPath(Owner.ThreadId, Generation));
+        }
+
+        var retry = await origin.FlushAllForEvacuationAsync(Owner.OwnerPeerId, manifest, outbound);
+        Assert.False(retry.IsComplete);
+        Assert.False(retry.EvacuationAck.IsCompleteFor(manifest));
+        Assert.Empty(retry.ThreadAcks);
+        Assert.Equal(NoeErrorCode.Conflict, retry.ThreadErrors[Owner.ThreadId].Code);
+        Assert.Equal(tip, await refs.GetReferenceAsync(Owner.ThreadId, Generation));
+        Assert.Null(await replica.GetCommittedReferenceAsync(Owner.ThreadId, Generation));
     }
 
     [Fact]

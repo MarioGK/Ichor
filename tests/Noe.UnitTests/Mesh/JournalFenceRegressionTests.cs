@@ -12,6 +12,47 @@ namespace Noe.UnitTests.Mesh;
 public sealed partial class PeerTransportAndReplicationTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FirstQuarantine_MustSyncDirectoryBeforeTruncatingJournal(bool denyDirectoryRead)
+    {
+        var (store, _, _) = CreateNodeStorage("first-quarantine");
+        var tip = await store.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "1");
+        var path = store.GetJournalPath(Owner.ThreadId, Generation);
+        var quarantine = store.GetQuarantinePath(Owner.ThreadId, Generation);
+        Assert.False(File.Exists(quarantine));
+        const string torn = "torn frame";
+        await File.AppendAllTextAsync(path, torn);
+        if (denyDirectoryRead)
+        {
+            if (!OperatingSystem.IsLinux() || Environment.UserName == "root")
+                return;
+
+            // Creating a named file needs write and search. Opening the directory to fsync needs read.
+            string directory = Path.GetDirectoryName(path)!;
+            var mode = File.GetUnixFileMode(directory);
+            var original = await File.ReadAllBytesAsync(path);
+            try
+            {
+                File.SetUnixFileMode(directory, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                await Assert.ThrowsAsync<IOException>(() => store.RecoverAsync(Owner.ThreadId, Generation).AsTask());
+            }
+            finally
+            {
+                File.SetUnixFileMode(directory, mode);
+            }
+            Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        }
+        else
+        {
+            var recovered = await store.RecoverAsync(Owner.ThreadId, Generation);
+            Assert.Equal(quarantine, recovered.QuarantinePath);
+            Assert.Equal(tip.Reference.ByteEnd, new FileInfo(path).Length);
+        }
+        Assert.Equal(torn, await File.ReadAllTextAsync(quarantine));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
