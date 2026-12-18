@@ -39,16 +39,21 @@ internal static class AuthorityQuarantine
         query.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='authority_local_state'";
         if (query.ExecuteScalar() is null)
             return false;
-        query.CommandText = "SELECT value FROM authority_local_state WHERE key='quarantined'";
-        return query.ExecuteScalar() is string flag && !IsClear(flag);
+        query.CommandText = "SELECT value FROM authority_local_state WHERE key IN ('quarantined','restore_quarantined')";
+        using var rows = query.ExecuteReader();
+        while (rows.Read())
+            if (!IsClear(rows.GetString(0)))
+                return true;
+        return false;
     }
 
-    internal static bool ReadMarker(string? directory)
+    internal static bool ReadMarker(string? directory) => !string.IsNullOrEmpty(directory) &&
+        (File.Exists(Path.Combine(directory, ManualMarker)) || ReadRestoreMarker(directory));
+
+    internal static bool ReadRestoreMarker(string? directory)
     {
         if (string.IsNullOrEmpty(directory))
             return false;
-        if (File.Exists(Path.Combine(directory, ManualMarker)))
-            return true;
         try
         {
             using var file = File.OpenRead(Path.Combine(directory, RestoreQuarantineState.QuarantineFileName));

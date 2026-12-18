@@ -17,26 +17,30 @@ public static class NoeAuthorityModeBServiceCollectionExtensions
         services.AddSingleton(options.Freeze());
         services.AddSingleton<QuorumAuthorityLog>();
         services.AddSingleton<IAuthorityLog>(sp => sp.GetRequiredService<QuorumAuthorityLog>());
+        services.AddSingleton<IAuthorityDispatchGuard>(sp => sp.GetRequiredService<QuorumAuthorityLog>());
+        services.AddSingleton<IAsyncAuthorityDispatchGuard>(sp => sp.GetRequiredService<QuorumAuthorityLog>());
         services.AddSingleton<Func<IWriteUnit, AuthorityTerm, bool>>(sp =>
             (unit, term) => sp.GetRequiredService<QuorumAuthorityLog>().CanDispatch(unit, term));
         services.AddHostedService(sp => sp.GetRequiredService<QuorumAuthorityLog>());
 
         // AddNoeLedger uses TryAdd for the interface, so either registration order works.
         services.Replace(ServiceDescriptor.Singleton<IExecutionLedger>(sp => new QuorumExecutionLedger(
-            sp.GetRequiredService<SqliteExecutionLedger>(), sp.GetRequiredService<QuorumAuthorityLog>())));
+            sp.GetRequiredService<SqliteExecutionLedger>())));
         return services;
     }
 
-    private sealed class QuorumExecutionLedger(IExecutionLedger ledger, QuorumAuthorityLog authority) : IExecutionLedger
+    private sealed class QuorumExecutionLedger(SqliteExecutionLedger ledger)
+        : IExecutionLedger, ITransactionalEffectPlanner, IDispatchRetryAuthorizer, IRunScopedCallLedger
     {
-        public async ValueTask<EffectRecord> MarkDispatchedAsync(EffectId id, AuthorityTerm term, CancellationToken ct)
-        {
-            // The SQLite writer also rechecks the local term inside the dispatch transaction.
-            if (!await authority.EnsureReadIndexAsync(term, ct))
-                throw new StaleAuthorityTermException(id, term);
-            return await ledger.MarkDispatchedAsync(id, term, ct);
-        }
-
+        // The concrete ledger owns both guards so every entry point does exactly one majority round.
+        public ValueTask<EffectRecord> MarkDispatchedAsync(EffectId id, AuthorityTerm term, CancellationToken ct)
+            => ledger.MarkDispatchedAsync(id, term, ct);
+        public ValueTask<EffectRecord> AuthorizeDispatchRetryAsync(EffectId effectId, AuthorityTerm term, CancellationToken ct)
+            => ledger.AuthorizeDispatchRetryAsync(effectId, term, ct);
+        public EffectRecord Plan(IWriteUnit unit, EffectIntent intent) => ledger.Plan(unit, intent);
+        public ValueTask<CallReplay> BeginCallAsync(HandlerRunId handlerRunId, string stepKey, string? itemKey,
+            StoredValidation validation, bool resumable, CancellationToken ct)
+            => ledger.BeginCallAsync(handlerRunId, stepKey, itemKey, validation, resumable, ct);
         public ValueTask<EffectRecord> PlanAsync(EffectIntent intent, CancellationToken ct)
             => ledger.PlanAsync(intent, ct);
         public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, CancellationToken ct)

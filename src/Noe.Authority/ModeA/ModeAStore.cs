@@ -3,18 +3,19 @@ using System.Globalization;
 using System.Text.Json;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
+using Noe.Data.Backup;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
 namespace Noe.Authority.ModeA;
 
 internal sealed record ModeAState(AuthorityTerm Term, PeerId Holder, AuthorityTerm Highest, string? QuarantineReason,
-    long AppliedProjectionIndex, long LastIndex)
+    long AppliedProjectionIndex, long LastIndex, bool RestoreQuarantined, string? Directory)
 {
     internal bool ProjectionsReady => AppliedProjectionIndex == LastIndex;
 }
 
-internal static class ModeAStore
+internal static partial class ModeAStore
 {
     internal static readonly TopicKey LogTopic = new("authority:log");
 
@@ -73,13 +74,37 @@ internal static class ModeAStore
 
     internal static void Quarantine(IWriteUnit unit, string? reason)
     {
+        // RestoreService can replace the compatibility keys in a backup. Keep the
+        // operator's ordinary quarantine independent of that replacement.
+        if (reason != AuthorityQuarantine.RestoreReason)
+            Set(unit, "authority_quarantine_reason", reason ?? "");
+        SetQuarantineStatus(unit, reason);
+    }
+
+    private static void SetQuarantineStatus(IWriteUnit unit, string? reason)
+    {
         Set(unit, "quarantined", reason is null ? "false" : "true");
         Set(unit, "quarantine_reason", reason ?? "");
+    }
+
+    internal static void ClearRestoreQuarantine(IWriteUnit unit, ModeAState state, string reason)
+    {
+        if (!string.IsNullOrEmpty(state.Directory))
+            File.Delete(Path.Combine(state.Directory, RestoreQuarantineState.QuarantineFileName));
+        Set(unit, "restore_clear_reason", reason);
+        Set(unit, "restore_quarantined", "false");
+        if (state.QuarantineReason == AuthorityQuarantine.RestoreReason)
+        {
+            using var ordinary = Command(unit.Connection, unit.Transaction,
+                "SELECT nullif(value, '') FROM authority_local_state WHERE key='authority_quarantine_reason'");
+            SetQuarantineStatus(unit, ordinary.ExecuteScalar() as string);
+        }
     }
 
     internal static ModeAState Initialize(IWriteUnit unit, ModeAOptions options, long now)
     {
         var local = options.LocalPeerId;
+        UpgradeStandaloneSchema(unit);
         Execute(unit, ModeAAuthoritySchemaSql.Create);
         using var peer = Command(unit.Connection, unit.Transaction,
             "SELECT value FROM authority_local_state WHERE key = 'local_peer_id'");
@@ -88,7 +113,7 @@ internal static class ModeAStore
             using var existing = Command(unit.Connection, unit.Transaction, """
                 SELECT EXISTS(SELECT 1 FROM authority_terms) OR EXISTS(SELECT 1 FROM authority_log)
                     OR EXISTS(SELECT 1 FROM authority_local_state
-                        WHERE key NOT IN ('quarantined','quarantine_reason','peer_incarnation'))
+                        WHERE key NOT IN ('quarantined','quarantine_reason','peer_incarnation','restore_quarantined'))
                 """);
             if (existing.ExecuteScalar() is 1L)
                 throw new InvalidDataException("Authority data has no local peer identity.");
@@ -99,17 +124,16 @@ internal static class ModeAStore
                 throw new InvalidOperationException("Mode A must bootstrap with a known anchor.");
             StartTerm(unit, AuthorityTerm.New(), options.InitialAnchor, "bootstrap", now);
             SetAppliedIndex(unit, 0);
-            if (!AuthorityQuarantine.ReadDatabase(unit))
-                Quarantine(unit, null);
+            Execute(unit, "INSERT OR IGNORE INTO authority_local_state VALUES ('quarantined','false')");
             Set(unit, "local_peer_id", local.Value);
         }
         else if (previous != local.Value)
         {
+            // Import the backup service's legacy flag before replacing the ordinary reason.
+            ReadState(unit, new PeerId(previous));
             Quarantine(unit, "Local peer identity changed after restore.");
             Set(unit, "local_peer_id", local.Value);
         }
-        if (AuthorityQuarantine.ReadMarker(Path.GetDirectoryName(unit.Connection.DataSource)))
-            Quarantine(unit, AuthorityQuarantine.RestoreReason);
         return ReadState(unit, local);
     }
 
@@ -121,7 +145,8 @@ internal static class ModeAStore
                 (SELECT value FROM authority_local_state WHERE key = 'quarantined'),
                 (SELECT value FROM authority_local_state WHERE key = 'quarantine_reason'),
                 coalesce((SELECT value FROM authority_local_state WHERE key = 'applied_projection_index'), '0'),
-                (SELECT coalesce(max(log_index), 0) FROM authority_log)
+                (SELECT coalesce(max(log_index), 0) FROM authority_log),
+                (SELECT value FROM authority_local_state WHERE key = 'restore_quarantined')
             FROM authority_terms WHERE ended_at_ms IS NULL AND mode = 'anchor_authoritative'
                 AND (SELECT value FROM authority_local_state WHERE key = 'local_peer_id') = $local
             """, ("$local", local.Value));
@@ -136,10 +161,26 @@ internal static class ModeAStore
             row.IsDBNull(4) || row.GetString(4).Length == 0 ? AuthorityQuarantine.RestoreReason : row.GetString(4);
         long applied = long.Parse(row.GetString(5), CultureInfo.InvariantCulture);
         long last = row.GetInt64(6);
-        var state = new ModeAState(term, new(row.GetString(1)), highest, reason, applied, last);
+        var holder = new PeerId(row.GetString(1));
+        bool restore = !row.IsDBNull(7) && !AuthorityQuarantine.IsClear(row.GetString(7));
         if (applied < 0 || applied > last || row.Read())
             throw new InvalidDataException("Invalid projection cursor or multiple open authority terms.");
-        return state;
+        row.Close();
+
+        // Import the backup service's original key pair or a newly arrived manifest.
+        // Once observed, removing the file alone cannot release the SQLite fence.
+        var directory = Path.GetDirectoryName(unit.Connection.DataSource);
+        if (!restore && (reason == AuthorityQuarantine.RestoreReason || AuthorityQuarantine.ReadRestoreMarker(directory)))
+        {
+            Set(unit, "restore_quarantined", "true");
+            restore = true;
+        }
+        if (restore && reason is null)
+        {
+            reason = AuthorityQuarantine.RestoreReason;
+            SetQuarantineStatus(unit, reason);
+        }
+        return new(term, holder, highest, reason, applied, last, restore, directory);
     }
 
     internal static void StartTerm(IWriteUnit unit, AuthorityTerm epoch, PeerId holder, string reason, long now)

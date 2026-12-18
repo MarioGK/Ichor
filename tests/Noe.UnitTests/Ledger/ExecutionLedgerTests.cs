@@ -13,7 +13,7 @@ using NSubstitute;
 
 namespace Noe.UnitTests.Ledger;
 
-public sealed class ExecutionLedgerTests : IAsyncLifetime
+public sealed partial class ExecutionLedgerTests : IAsyncLifetime
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("noe-ledger-");
     private readonly FakeTimeProvider _clock = new();

@@ -9,12 +9,14 @@ using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 using Noe.Data;
 using Noe.Data.Writers;
+using Noe.Ledger;
 using Noe.Primitives;
 
 namespace Noe.Authority.ModeB;
 
 /// <summary>One fixed-membership TCP voter. Reopen the same WAL with a new instance after shutdown.</summary>
-public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDisposable
+public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDisposable,
+    IAuthorityDispatchGuard, IAsyncAuthorityDispatchGuard
 {
     private sealed record Node(RaftCluster Cluster, NoeRaftAuditTrail Trail);
 
@@ -64,7 +66,7 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
     /// quarantine stays in Raft standby until restarted with all fences cleared.</summary>
     public bool IsQuarantined
     {
-        get => _databaseQuarantined || _quarantined;
+        get => _databaseQuarantined || _quarantined || AuthorityQuarantine.ReadMarker(_dataDirectory);
         set
         {
             string marker = Path.Combine(_dataDirectory, AuthorityQuarantine.ManualMarker);
@@ -91,7 +93,10 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
         (_node ?? throw new InvalidOperationException("Start the voter before projecting its log."))
             .Trail.State.CatchUpProjectionsAsync(ct);
 
-    internal bool CanDispatch(IWriteUnit unit, AuthorityTerm term) =>
+    ValueTask<bool> IAsyncAuthorityDispatchGuard.EnsureCanDispatchAsync(AuthorityTerm term, CancellationToken ct) =>
+        EnsureReadIndexAsync(term, ct);
+
+    public bool CanDispatch(IWriteUnit unit, AuthorityTerm term) =>
         _node is { } node && Ticket(node)?.Term == term.Value && !AuthorityQuarantine.ReadDatabase(unit);
 
     public bool IsAuthority => _node is { } node && Ticket(node) is not null;

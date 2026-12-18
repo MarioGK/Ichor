@@ -57,8 +57,14 @@ public sealed class ModeBRaftAuthorityTests
         Assert.True(await leader.Log.EnsureReadIndexAsync(term, ct));
         Assert.False(await leader.Log.EnsureReadIndexAsync(new AuthorityTerm(term.Value - 1), ct));
 
+        var other = new TopicKey("queue:other");
+        leader.Notifier.Publish([other], 100);
+        var wake = leader.Notifier.WaitAsync(TopicSet.From(other, new TopicKey("authority:log")), 100, ct);
         var first = Command(1);
         var one = await CommitAsync(leader, first, ct);
+        long firstSequence = await wake;
+        Assert.True(firstSequence > 100);
+        Assert.True(one.Index < 100);
         foreach (var voter in cluster.Voters)
         {
             await voter.AssertAppliedAsync(one, 0, ct);
@@ -88,6 +94,7 @@ public sealed class ModeBRaftAuthorityTests
         var two = Assert.IsType<CommittedCommand>(simultaneous[0].Commit);
         Assert.All(simultaneous, result => Assert.Equal(two, result.Commit));
         Assert.Equal(one.Index + 1, two.Index);
+        long secondSequence = await leader.Notifier.WaitAsync(AuthorityTopics, firstSequence, ct);
         Assert.True(await next);
         AssertSameCommit(two, stream.Current);
         foreach (var voter in cluster.Voters)
@@ -110,7 +117,7 @@ public sealed class ModeBRaftAuthorityTests
         Assert.False(await leader.Log.EnsureReadIndexAsync(term, minority.Token));
         Assert.Equal(CommandStatus.PendingAuthority, (await leader.Log.SubmitAsync(first, minority.Token)).Status);
         Assert.False(minority.IsCancellationRequested);
-        var unpublished = leader.Notifier.WaitAsync(AuthorityTopics, two.Index, minority.Token).AsTask();
+        var unpublished = leader.Notifier.WaitAsync(AuthorityTopics, secondSequence, minority.Token).AsTask();
         Assert.False(unpublished.IsCompleted);
         minority.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unpublished);
@@ -273,6 +280,54 @@ public sealed class ModeBRaftAuthorityTests
     }
 
     [Fact]
+    public async Task Concrete_dispatch_and_wrapped_retry_require_a_majority_even_with_a_valid_local_ticket()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        // Keep the local guard open to isolate the majority check from election timing.
+        await using var cluster = new Cluster(assumeLocalTicket: true);
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        var term = leader.Log.CurrentTerm;
+        var planner = Assert.IsAssignableFrom<ITransactionalEffectPlanner>(leader.Ledger);
+        var retries = Assert.IsAssignableFrom<IDispatchRetryAuthorizer>(leader.Ledger);
+        var calls = Assert.IsAssignableFrom<IRunScopedCallLedger>(leader.Ledger);
+        Assert.Same(planner, leader.Get<ITransactionalEffectPlanner>());
+        Assert.Same(retries, leader.Get<IDispatchRetryAuthorizer>());
+        Assert.Same(calls, leader.Get<IRunScopedCallLedger>());
+        Assert.Same(leader.Log, leader.Get<IAsyncAuthorityDispatchGuard>());
+        var plan = await leader.Writer.ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(planner.Plan(unit, new(IntentKey.New(), "delete", default, "{}", ""))), ct);
+        Assert.Equal(plan, await leader.Sqlite.GetEffectAsync(plan.EffectId, ct));
+        var run = HandlerRunId.New();
+        var validation = new StoredValidation("delete", Sha256Digest.New(), Sha256Digest.New(), Sha256Digest.New(), Sha256Digest.New());
+        var call = await calls.BeginCallAsync(run, "step", "item", validation, false, ct);
+        Assert.Equal(CallIdentity.Create(run, "step", "item"), call.Identity);
+        Assert.Equal(run.Value, await leader.Writer.ExecuteAsync((unit, _) =>
+        {
+            using var query = unit.Connection.CreateCommand();
+            query.Transaction = unit.Transaction;
+            query.CommandText = "SELECT handler_run_id FROM handler_calls";
+            return ValueTask.FromResult((string)query.ExecuteScalar()!);
+        }, ct));
+
+        await leader.Sqlite.MarkDispatchedAsync(plan.EffectId, term, ct);
+        await leader.Ledger.MarkOutcomeUnknownAsync(plan.EffectId, "timeout", ct);
+        var second = await retries.AuthorizeDispatchRetryAsync(plan.EffectId, term, ct);
+        Assert.Equal(2, second.Attempts);
+        var unknown = await leader.Ledger.MarkOutcomeUnknownAsync(plan.EffectId, "timeout", ct);
+        var paused = await leader.Ledger.PlanAsync(new(IntentKey.New(), "delete", default, "{}", ""), ct);
+
+        await Task.WhenAll(cluster.Voters.Where(v => v != leader).Select(v => v.Log.StopAsync(ct)));
+        await Assert.ThrowsAsync<StaleAuthorityTermException>(() =>
+            leader.Sqlite.MarkDispatchedAsync(paused.EffectId, term, ct).AsTask());
+        await Assert.ThrowsAsync<StaleAuthorityTermException>(() =>
+            retries.AuthorizeDispatchRetryAsync(plan.EffectId, term, ct).AsTask());
+        Assert.Equal(paused, await leader.Sqlite.GetEffectAsync(paused.EffectId, ct));
+        Assert.Equal(unknown, await leader.Sqlite.GetEffectAsync(plan.EffectId, ct));
+    }
+
+    [Fact]
     public async Task Failed_projection_fences_a_committed_raft_leader_until_catch_up()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
@@ -398,6 +453,18 @@ public sealed class ModeBRaftAuthorityTests
 
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => cluster.RestartAsync(target, ct));
         Assert.Contains("payload digest", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var notifier = new CommitNotifier();
+        notifier.Publish([new TopicKey("queue:other")], 100);
+        await using var state = new NoeRaftStateMachine(new FileInfo(snapshotPath).Directory!, 2, notifier, null, null);
+        await Assert.ThrowsAsync<InvalidDataException>(() => state.RestoreAsync(ct).AsTask());
+        Assert.True(state.ProjectionsReady);
+        Assert.Equal(100, notifier.CurrentSequence);
+        await File.WriteAllTextAsync(snapshotPath, originalJson, ct);
+        await state.RestoreAsync(ct);
+        Assert.True(state.ProjectionsReady);
+        Assert.Equal(101, await notifier.WaitAsync(AuthorityTopics, 100, ct));
+        Assert.Equal(commits[1].Index, state.AppliedProjectionIndex);
     }
 
     [Fact]
@@ -507,11 +574,21 @@ public sealed class ModeBRaftAuthorityTests
         }
     }
 
-    private sealed class Voter(QuorumAuthorityOptions options) : IAsyncDisposable
+    private sealed class Voter(QuorumAuthorityOptions options, bool assumeLocalTicket = false) : IAsyncDisposable
     {
-        private readonly ServiceProvider _services = new ServiceCollection()
-            .AddNoeSqliteWriters(options.WalDirectory).AddNoeLedger().AddNoeAuthorityModeB(options)
-            .AddSingleton<IAuthorityEntryProjectionHook, TestProjection>().BuildServiceProvider();
+        private readonly ServiceProvider _services = BuildProvider(options, assumeLocalTicket);
+
+        private static ServiceProvider BuildProvider(QuorumAuthorityOptions options, bool assumeLocalTicket)
+        {
+            var services = new ServiceCollection()
+                .AddNoeSqliteWriters(options.WalDirectory).AddNoeLedger().AddNoeAuthorityModeB(options)
+                .AddSingleton<IAuthorityEntryProjectionHook, TestProjection>();
+            if (assumeLocalTicket)
+                services.AddSingleton<Func<IWriteUnit, AuthorityTerm, bool>>((_, _) => true);
+            return services.BuildServiceProvider();
+        }
+
+        public T Get<T>() where T : notnull => _services.GetRequiredService<T>();
         public TestProjection Projection => (TestProjection)_services.GetRequiredService<IAuthorityEntryProjectionHook>();
         public ISqliteWriteExecutor Writer => _services.GetRequiredService<ISqliteWriteExecutor>();
         public QuorumAuthorityOptions Options => options;
@@ -530,7 +607,8 @@ public sealed class ModeBRaftAuthorityTests
 
         public async Task AssertAppliedAsync(CommittedCommand expected, long afterIndex, CancellationToken ct)
         {
-            Assert.True(await Notifier.WaitAsync(AuthorityTopics, afterIndex, ct) >= expected.Index);
+            // One snapshot publication can cover several historical entries.
+            Assert.True(await Notifier.WaitAsync(AuthorityTopics, 0, ct) > 0);
             await using var reader = Log.FollowAsync(afterIndex, ct).GetAsyncEnumerator();
             Assert.True(await reader.MoveNextAsync());
             AssertSameCommit(expected, reader.Current);
@@ -548,7 +626,7 @@ public sealed class ModeBRaftAuthorityTests
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("noe-mode-b-");
         public Voter[] Voters { get; }
 
-        public Cluster(int snapshotInterval = 1024)
+        public Cluster(int snapshotInterval = 1024, bool assumeLocalTicket = false)
         {
             using var first = new TcpListener(IPAddress.Loopback, 0);
             using var second = new TcpListener(IPAddress.Loopback, 0);
@@ -567,7 +645,7 @@ public sealed class ModeBRaftAuthorityTests
             {
                 LowerElectionTimeoutMs = 250, UpperElectionTimeoutMs = 500,
                 OperationTimeout = TimeSpan.FromSeconds(2), SnapshotInterval = snapshotInterval
-            })).ToArray();
+            }, assumeLocalTicket)).ToArray();
         }
 
         public Task StartAsync(CancellationToken ct) => Task.WhenAll(Voters.Select(v => v.StartAsync(ct)));

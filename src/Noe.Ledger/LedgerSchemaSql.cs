@@ -78,4 +78,38 @@ public static class LedgerSchemaSql
         ) STRICT;
         CREATE INDEX IF NOT EXISTS ix_handler_calls_run ON handler_calls(handler_run_id);
         """;
+
+    internal const string UpgradeEffects = """
+        ALTER TABLE effects RENAME COLUMN state TO effect_state;
+        ALTER TABLE effects ADD COLUMN confirmed_at_ms INTEGER;
+        UPDATE effects SET project_id = coalesce(project_id, ''), correlation_id = coalesce(correlation_id, ''),
+            confirmed_at_ms = CASE WHEN effect_state = 'confirmed' THEN updated_at_ms END;
+        DROP INDEX IF EXISTS ix_effects_unsettled;
+        """;
+
+    // The old immutable audit has multiple observations for each attempt. Keep it intact
+    // in legacy_effect_attempts and materialize one current row per dispatch number.
+    internal const string ImportAttempts = """
+        WITH observations AS (
+            SELECT *, min(started_at_ms) OVER attempt AS started,
+                max(attempt_id) OVER attempt AS latest,
+                CASE WHEN json_valid(detail) THEN detail END AS evidence
+            FROM legacy_effect_attempts
+            WINDOW attempt AS (PARTITION BY effect_id, attempt_no)
+        )
+        INSERT INTO effect_attempts (attempt_id, effect_id, attempt_number, authority_term, request_digest,
+            response_code, response_digest, outcome, error_message, started_at_ms, completed_at_ms)
+        SELECT CAST(a.attempt_id AS TEXT), a.effect_id, a.attempt_no, a.term, e.payload_digest,
+            json_extract(a.evidence, '$.responseCode'), json_extract(a.evidence, '$.responseDigest'), a.outcome,
+            CASE WHEN a.evidence IS NULL THEN a.detail ELSE json_extract(a.evidence, '$.reason') END,
+            a.started, a.finished_at_ms
+        FROM observations a JOIN effects e USING (effect_id)
+        WHERE a.attempt_id = a.latest;
+        """;
+
+    internal const string ImportInbox = """
+        INSERT INTO inbox_receipts (source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms)
+        SELECT source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms FROM legacy_inbox_receipts;
+        DROP TABLE legacy_inbox_receipts;
+        """;
 }

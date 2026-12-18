@@ -25,6 +25,9 @@ public static class NoeLedgerServiceCollectionExtensions
         services.TryAddSingleton<SqliteExecutionLedger>();
         services.TryAddSingleton(provider => provider.GetRequiredService<SqliteExecutionLedger>().Reconcilers);
         services.TryAddSingleton<IExecutionLedger>(provider => provider.GetRequiredService<SqliteExecutionLedger>());
+        services.TryAddSingleton(sp => (ITransactionalEffectPlanner)sp.GetRequiredService<IExecutionLedger>());
+        services.TryAddSingleton(sp => (IDispatchRetryAuthorizer)sp.GetRequiredService<IExecutionLedger>());
+        services.TryAddSingleton(sp => (IRunScopedCallLedger)sp.GetRequiredService<IExecutionLedger>());
         return services;
     }
 }
