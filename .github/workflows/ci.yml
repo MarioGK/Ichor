@@ -1,0 +1,16 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+      - run: dotnet restore Noe.slnx
+      - run: dotnet build Noe.slnx --configuration Release --no-restore
+      - run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build

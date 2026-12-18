@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
+    <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
+    <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
+    <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
+    <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
+    <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="SharpYaml" />
+    <PackageReference Include="Tomlyn" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+</Project>

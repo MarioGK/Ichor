@@ -424,3 +424,16 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Noe build artifacts
+artifacts/
+.noe-tmp/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+spikes/*/bin/
+spikes/*/obj/
+spikes/*/artifacts/

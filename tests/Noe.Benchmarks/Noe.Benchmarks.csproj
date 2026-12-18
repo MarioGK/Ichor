@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Noe.Host/Noe.Host.csproj" />
+    <ProjectReference Include="../../src/Noe.Queues/Noe.Queues.csproj" />
+    <ProjectReference Include="../../src/Noe.Web/Noe.Web.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+</Project>

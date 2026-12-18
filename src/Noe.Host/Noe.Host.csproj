@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>noe</AssemblyName>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
+    <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
+    <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
+    <ProjectReference Include="../Noe.Upstream.Extract/Noe.Upstream.Extract.csproj" />
+    <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
+    <ProjectReference Include="../Noe.Queues/Noe.Queues.csproj" />
+    <ProjectReference Include="../Noe.Ledger/Noe.Ledger.csproj" />
+    <ProjectReference Include="../Noe.Authority/Noe.Authority.csproj" />
+    <ProjectReference Include="../Noe.Git/Noe.Git.csproj" />
+    <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
+    <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
+    <ProjectReference Include="../Noe.Identity/Noe.Identity.csproj" />
+    <ProjectReference Include="../Noe.Mesh/Noe.Mesh.csproj" />
+    <ProjectReference Include="../Noe.Vpn/Noe.Vpn.csproj" />
+    <ProjectReference Include="../Noe.Registry/Noe.Registry.csproj" />
+    <ProjectReference Include="../Noe.Sandboxes/Noe.Sandboxes.csproj" />
+    <ProjectReference Include="../Noe.Execution/Noe.Execution.csproj" />
+    <ProjectReference Include="../Noe.Provider.OpenCode/Noe.Provider.OpenCode.csproj" />
+    <ProjectReference Include="../Noe.Provider.Antigravity/Noe.Provider.Antigravity.csproj" />
+    <ProjectReference Include="../Noe.Provider.Pi/Noe.Provider.Pi.csproj" />
+    <ProjectReference Include="../Noe.Providers/Noe.Providers.csproj" />
+    <ProjectReference Include="../Noe.Compaction/Noe.Compaction.csproj" />
+    <ProjectReference Include="../Noe.Agents/Noe.Agents.csproj" />
+    <ProjectReference Include="../Noe.Events/Noe.Events.csproj" />
+    <ProjectReference Include="../Noe.GitHub/Noe.GitHub.csproj" />
+    <ProjectReference Include="../Noe.Web/Noe.Web.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Tomlyn" />
+    <PackageReference Include="XenoAtom.CommandLine" />
+    <PackageReference Include="XenoAtom.CommandLine.Terminal" />
+    <PackageReference Include="XenoAtom.Logging" />
+    <PackageReference Include="XenoAtom.Logging.Terminal" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
+  </ItemGroup>
+</Project>

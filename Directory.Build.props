@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
+    <Features>$(Features);runtime-async=on</Features>
+    <Deterministic>true</Deterministic>
+    <Authors>Mario Gabriell Karaziaki</Authors>
+    <License>MIT</License>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>

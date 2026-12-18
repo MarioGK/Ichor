@@ -1,0 +1,24 @@
+# Exclusive single-owner file registry (prevents parallel merge collisions across 20-slot pool)
+[coordinator]
+paths = [
+  "Noe.slnx",
+  "Directory.Build.props",
+  "Directory.Packages.props",
+  "global.json",
+  "OWNERS.toml",
+  ".github/workflows/release.yml",
+  "src/Noe.Host/Program.cs",
+  "contracts/CHANGES.md",
+]
+
+[packets]
+D03 = ["src/Noe.Data/Migrations/**"]
+C01 = ["src/Noe.Primitives/Serialization/NoeJsonConventions.cs"]
+E09 = ["src/Noe.Providers/Registry/ProviderCapabilityRegistry.cs"]
+V02 = ["src/Noe.Events/Catalog/EventCatalog.cs"]
+U01a = ["src/Noe.Web/wwwroot/css/tokens.css"]
+U01b = ["src/Noe.Web/Components/_Imports.razor", "src/Noe.Web/Layout/NoeShell.razor", "src/Noe.Web/Endpoints/NoeWebEndpoints.cs"]
+S06 = ["docker/manifest/toolchain.lock.json", "docker/sandbox-default.Dockerfile"]
+T01 = ["tests/Noe.ReplayTests/Fixtures/FORMAT.md"]
+D05 = ["src/Noe.Queues/Sql/queue.sql"]
+D06 = ["src/Noe.Queues/Sql/stream.sql"]

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
+  </ItemGroup>
+</Project>
