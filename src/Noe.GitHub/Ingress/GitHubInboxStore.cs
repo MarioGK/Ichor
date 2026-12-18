@@ -281,15 +281,22 @@ public sealed class GitHubInboxStore
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(payloadStore);
-        var protectedDigests = await GetActivePayloadDigestsAsync(ct).ConfigureAwait(false);
+        if (retention <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(retention), retention, "Payload retention must be positive.");
+        var cutoffMs = ComputeCutoffMs(now, retention);
+        var protectedDigests = await GetActivePayloadDigestsAsync(cutoffMs, ct).ConfigureAwait(false);
         return payloadStore.PurgeExpiredPayloads(retention, now, protectedDigests);
     }
 
     /// <summary>
-    /// Payload digests referenced by deliveries still pending or in-flight in the <c>inbox</c> queue.
-    /// Fails safe by protecting all recorded delivery digests if the <c>queue_items</c> table does not yet exist.
+    /// Payload digests referenced by deliveries still pending or in-flight in the <c>inbox</c> queue or received
+    /// within the retention window. Fails safe by protecting all recorded delivery digests if the
+    /// <c>queue_items</c> table does not yet exist.
     /// </summary>
-    public async ValueTask<IReadOnlySet<string>> GetActivePayloadDigestsAsync(CancellationToken ct = default)
+    public ValueTask<IReadOnlySet<string>> GetActivePayloadDigestsAsync(CancellationToken ct = default) =>
+        GetActivePayloadDigestsAsync(ComputeCutoffMs(_timeProvider.GetUtcNow(), _payloadRetention), ct);
+
+    private async ValueTask<IReadOnlySet<string>> GetActivePayloadDigestsAsync(long cutoffMs, CancellationToken ct)
     {
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
         return await _writer.ExecuteAsync((unit, token) =>
@@ -310,7 +317,11 @@ public sealed class GitHubInboxStore
                       ON q.queue_name = $queue
                      AND q.idempotency_key = ($prefix || d.delivery_id)
                     WHERE q.status IN ('ready', 'leased')
-                    """, ("$queue", InboxQueue.Value), ("$prefix", Source + ":"))
+                    UNION
+                    SELECT DISTINCT payload_digest
+                    FROM github_inbox_deliveries
+                    WHERE received_at_ms >= $cutoff
+                    """, ("$queue", InboxQueue.Value), ("$prefix", Source + ":"), ("$cutoff", cutoffMs))
                 : Command(unit, "SELECT DISTINCT payload_digest FROM github_inbox_deliveries");
             using var reader = query.ExecuteReader();
             while (reader.Read())
@@ -318,6 +329,11 @@ public sealed class GitHubInboxStore
             return ValueTask.FromResult<IReadOnlySet<string>>(digests);
         }, ct).ConfigureAwait(false);
     }
+
+    private static long ComputeCutoffMs(DateTimeOffset now, TimeSpan retention) =>
+        retention > now - DateTimeOffset.MinValue
+            ? long.MinValue
+            : (now - retention).ToUnixTimeMilliseconds();
 
     /// <summary>
     /// The earliest delivery in <paramref name="window"/> with the same signed payload digest. The event name is
@@ -500,9 +516,9 @@ public sealed class GitHubIngressSchemaInitializer(GitHubInboxStore inbox, GitHu
         {
             payloads.SweepStagingDirectory(TimeSpan.FromHours(1), now);
         }
-        catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // Fresh startup may not have created the staging directory yet.
+            // Fresh startup may not have created the staging directory yet, or a file may be locked/inaccessible.
         }
 
         try
@@ -510,9 +526,9 @@ public sealed class GitHubIngressSchemaInitializer(GitHubInboxStore inbox, GitHu
             await inbox.PurgeExpiredPayloadsAsync(payloads, payloads.PayloadRetention, now, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // Fresh startup may not have created the payload store directory yet.
+            // Fresh startup may not have created the payload store directory yet, or a file may be locked/inaccessible.
         }
     }
 
