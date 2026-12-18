@@ -1,0 +1,770 @@
+using System.Text.Json.Nodes;
+using Noe.Abstractions.Events;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Queues;
+using Noe.Contracts.Events;
+using Noe.Contracts.Policy;
+using Noe.Contracts.Queues;
+using Noe.Events.Replay;
+using Noe.Events.Runtime;
+using Noe.Primitives;
+
+namespace Noe.Events.Execution;
+
+/// <summary>
+/// Durable <c>@noe/events</c> handler execution (packet V03, plan §16.4–§16.7, §6.4). Wraps V02's
+/// <see cref="NoeEventRuntime"/> with:
+/// <list type="bullet">
+/// <item>the D07 <see cref="IExecutionLedger"/> through <see cref="LedgerCallStore"/>, so completed calls replay after a
+/// crash with zero duplicate host calls and a changed replay is interrupted with zero second effect;</item>
+/// <item>handler version pinning: each run pins its <see cref="HandlerVersionId"/>, script, manifest and policy digests
+/// at start, so a new or updated handler version never mutates an in-flight or suspended run;</item>
+/// <item><see cref="IPolicyEngine.AuthorizeHandlerAsync"/> before every dispatched host call;</item>
+/// <item>the D05 <see cref="INoeQueue"/>: <c>handler_runs</c> items on the <c>run</c>/<c>resume</c> lanes ordered by
+/// <c>handler:{handlerId}:{subject}</c>, and one-shot <c>events.waitFor</c> deadline items;</item>
+/// <item>persistent <c>events.waitFor</c> subscriptions resumed by a matching event or by their timeout;</item>
+/// <item>the dry-run and read-only replay debugger (see <c>DurableHandlerExecutor.Debugger.cs</c>).</item>
+/// </list>
+/// </summary>
+public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
+{
+    private const int MaxErrorLength = 2000;
+    private const string TimedOutResult = """{"timedOut":true}""";
+
+    private readonly IExecutionLedger _ledger;
+    private readonly INoeQueue _queue;
+    private readonly IPolicyEngine _policy;
+    private readonly IHandlerRegistryStore _registry;
+    private readonly IHandlerRunStore _runs;
+    private readonly IWaitSubscriptionStore _waits;
+    private readonly IEventHostBridge _effects;
+    private readonly IHandlerPolicyDigestSource _policyDigests;
+    private readonly ILedgerCallReader? _callReader;
+    private readonly DurableEventsOptions _options;
+    private readonly TimeProvider _time;
+
+    public DurableHandlerExecutor(
+        IExecutionLedger ledger,
+        INoeQueue queue,
+        IPolicyEngine policy,
+        IHandlerRegistryStore registry,
+        IHandlerRunStore runs,
+        IWaitSubscriptionStore waits,
+        IEventHostBridge effects,
+        IHandlerPolicyDigestSource? policyDigests = null,
+        ILedgerCallReader? callReader = null,
+        DurableEventsOptions? options = null,
+        TimeProvider? timeProvider = null)
+    {
+        _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+        _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        _policy = policy ?? throw new ArgumentNullException(nameof(policy));
+        _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
+        _waits = waits ?? throw new ArgumentNullException(nameof(waits));
+        _effects = effects ?? throw new ArgumentNullException(nameof(effects));
+        _policyDigests = policyDigests ?? new ManifestPolicyDigestSource();
+        _callReader = callReader;
+        _options = options ?? new DurableEventsOptions();
+        _options.Validate();
+        _time = timeProvider ?? TimeProvider.System;
+    }
+
+    public IHandlerRegistryStore Registry => _registry;
+
+    public IHandlerRunStore Runs => _runs;
+
+    public IWaitSubscriptionStore Waits => _waits;
+
+    private long NowMs => _time.GetUtcNow().ToUnixTimeMilliseconds();
+
+    private AuthorityTerm CurrentTerm => _options.CurrentTerm?.Invoke() ?? default;
+
+    // ---- Handler registry ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Compile and register an immutable handler version. With <paramref name="activate"/> it becomes the handler's
+    /// active version (new events run on it; in-flight runs keep their pinned version); otherwise it stays
+    /// <see cref="EventHandlerStatus.ApprovalRequired"/> (inactive until approved).
+    /// </summary>
+    public async ValueTask<HandlerVersionRecord> PublishVersionAsync(
+        HandlerId handlerId,
+        ProjectId projectId,
+        string scriptSource,
+        bool activate = true,
+        HandlerVersionId? versionId = null,
+        EventHandlerSource source = EventHandlerSource.Repository,
+        CancellationToken ct = default)
+    {
+        var status = activate ? EventHandlerStatus.Active : EventHandlerStatus.ApprovalRequired;
+        var record = HandlerVersionRecord.FromScript(handlerId, versionId ?? HandlerVersionId.New(), projectId, scriptSource, status, _time.GetUtcNow(), source);
+        await _registry.RegisterVersionAsync(record, ct).ConfigureAwait(false);
+        if (activate)
+        {
+            await _registry.ActivateAsync(record.VersionId, ct).ConfigureAwait(false);
+        }
+
+        return await _registry.GetVersionAsync(record.VersionId, ct).ConfigureAwait(false) ?? record;
+    }
+
+    public async ValueTask<EventHandlerDescriptor?> GetHandlerAsync(HandlerVersionId versionId, CancellationToken ct = default) =>
+        (await _registry.GetVersionAsync(versionId, ct).ConfigureAwait(false))?.ToDescriptor();
+
+    /// <summary>One descriptor per handler of the project: its active version, else its latest version.</summary>
+    public async ValueTask<IReadOnlyList<EventHandlerDescriptor>> ListHandlersAsync(ProjectId projectId, CancellationToken ct = default)
+    {
+        var versions = await _registry.ListVersionsAsync(projectId, ct).ConfigureAwait(false);
+        var list = new List<EventHandlerDescriptor>();
+        foreach (var group in versions.GroupBy(static v => v.HandlerId))
+        {
+            var active = await _registry.GetActiveVersionAsync(group.Key, ct).ConfigureAwait(false);
+            list.Add((active ?? group.MaxBy(static v => v.Version)!).ToDescriptor());
+        }
+
+        return list;
+    }
+
+    public async ValueTask<EventHandlerRunRecord?> GetRunAsync(HandlerRunId runId, CancellationToken ct = default) =>
+        (await _runs.GetAsync(runId, ct).ConfigureAwait(false))?.ToRecord();
+
+    // ---- Scheduling ------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Admit <paramref name="envelope"/> for handler version <paramref name="versionId"/>: persist a <c>queued</c> run
+    /// and enqueue it on <c>handler_runs</c>/<c>run</c>. Returns the first run, or a non-persisted <c>Skipped</c> record
+    /// when no registration reacts to the event. Execution happens when the queue item is processed
+    /// (<see cref="ProcessPendingAsync"/> / <see cref="ProcessLeaseAsync"/>).
+    /// </summary>
+    public async ValueTask<EventHandlerRunRecord> RunAsync(HandlerVersionId versionId, NoeEventEnvelope envelope, CancellationToken ct = default)
+    {
+        var runs = await ScheduleAsync(versionId, envelope, null, ct).ConfigureAwait(false);
+        if (runs.Count > 0)
+        {
+            return runs[0];
+        }
+
+        var version = await _registry.GetVersionAsync(versionId, ct).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        return new EventHandlerRunRecord(
+            HandlerRunId.New(), version?.HandlerId ?? new HandlerId("unknown"), versionId, envelope.EventId, envelope.ProjectId,
+            EventHandlerRunStatus.Skipped, CurrentTerm, 0, 0, 0, 0, now, now, "NoMatchingRegistration",
+            $"No registration of handler version '{versionId.Value}' reacts to '{envelope.EventType}'.");
+    }
+
+    /// <summary>Admit an event for every matching registration of a handler version (one durable run each).</summary>
+    public async ValueTask<IReadOnlyList<EventHandlerRunRecord>> ScheduleAsync(
+        HandlerVersionId versionId, NoeEventEnvelope envelope, string? subject = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        var version = await _registry.GetVersionAsync(versionId, ct).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Unknown handler version '{versionId.Value}'.");
+        if (envelope.Routing == EventRouting.Ignore)
+        {
+            return [];
+        }
+
+        var evt = EventDocuments.ToRuntime(envelope);
+        var script = ExecutionScripts.Compile(version.ScriptSource);
+        var scriptDigest = ExecutionScripts.ScriptDigest(script);
+        if (scriptDigest != version.ScriptDigest)
+        {
+            throw new HandlerVersionDriftException(versionId, "ScriptDigest", version.ScriptDigest.Value, scriptDigest.Value);
+        }
+
+        var matched = Match(script, evt);
+        if (matched.Count == 0)
+        {
+            return [];
+        }
+
+        var subjectValue = subject ?? EventDocuments.Subject(evt);
+        var manifestDigest = ExecutionScripts.ManifestDigest(script.Meta);
+        var now = NowMs;
+        HandlerRunState NewRun(EventRegistration registration, Sha256Digest policyDigest)
+        {
+            var runId = HandlerRunId.New();
+            return new HandlerRunState
+            {
+                RunId = runId,
+                HandlerId = version.HandlerId,
+                VersionId = version.VersionId,
+                ProjectId = version.ProjectId,
+                EventId = envelope.EventId,
+                EventType = evt.Type,
+                EventJson = EventDocuments.Serialize(evt),
+                HandlerIndex = registration.Index,
+                Subject = subjectValue,
+                OrderingKey = HandlerRunQueue.OrderingKey(version.HandlerId, subjectValue),
+                Status = EventHandlerRunStatus.Queued,
+                ScriptDigest = scriptDigest,
+                ManifestDigest = manifestDigest,
+                PolicyDigest = policyDigest,
+                ClockMs = now,
+                Seed = ExecutionScripts.Seed(runId),
+                AuthorityTerm = CurrentTerm,
+                StartedAtMs = now,
+                UpdatedAtMs = now,
+            };
+        }
+
+        if (!version.IsRunnable)
+        {
+            // Visible, never queued: an inactive (unapproved, disabled) version blocks cleanly.
+            var code = HandlerPolicy.InactiveCode(version.Status);
+            var skipped = NewRun(matched[0], version.ManifestDigest) with
+            {
+                Status = EventHandlerRunStatus.Skipped,
+                ErrorCode = code,
+                ErrorMessage = $"{code}: handler version '{version.VersionId.Value}' is {version.Status}; no host call was made.",
+                CompletedAtMs = now,
+            };
+            await _runs.CreateAsync(skipped, ct).ConfigureAwait(false);
+            return [skipped.ToRecord()];
+        }
+
+        var policyDigest = await _policyDigests.GetPolicyDigestAsync(version, ct).ConfigureAwait(false);
+        var records = new List<EventHandlerRunRecord>(matched.Count);
+        foreach (var registration in matched)
+        {
+            var run = NewRun(registration, policyDigest);
+            await _runs.CreateAsync(run, ct).ConfigureAwait(false);
+            await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RunKey(run.RunId), null, null, ct).ConfigureAwait(false);
+            records.Add(run.ToRecord());
+        }
+
+        return records;
+    }
+
+    private static List<EventRegistration> Match(CompiledEventScript script, EventEnvelope evt)
+    {
+        var matched = new List<EventRegistration>();
+        foreach (var registration in ExecutionScripts.Register(script).For(evt.Type))
+        {
+            if (string.Equals(registration.Routing, "react", StringComparison.Ordinal)
+                && EventDocuments.Evaluate(registration.Filter, evt, "registration-" + registration.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)).Matched)
+            {
+                matched.Add(registration);
+            }
+        }
+
+        return matched;
+    }
+
+    private ValueTask<EnqueueResult> EnqueueAsync(HandlerRunState run, string lane, string idempotencyKey, string? waitId, DateTimeOffset? notBefore, CancellationToken ct)
+    {
+        var payload = new JsonObject
+        {
+            ["kind"] = lane,
+            ["lane"] = lane,
+            ["handlerRunId"] = run.RunId.Value,
+            ["handlerId"] = run.HandlerId.Value,
+            ["handlerVersionId"] = run.VersionId.Value,
+        };
+        if (waitId is not null)
+        {
+            payload["waitId"] = waitId;
+        }
+
+        return _queue.EnqueueAsync(HandlerRunQueue.Name, new EnqueueRequest
+        {
+            PayloadJson = Hashing.CanonicalJson(payload),
+            IdempotencyKey = idempotencyKey,
+            // Deadline items carry no ordering key: a pending timeout must never block its handler's FIFO.
+            OrderingKey = lane == HandlerRunQueue.WaitTimeoutLane ? null : run.OrderingKey,
+            Lane = HandlerRunQueue.Physical(lane),
+            NotBefore = notBefore,
+            MaxAttempts = _options.MaxQueueAttempts,
+            AuthorityTerm = run.AuthorityTerm,
+            CorrelationId = run.RunId.Value,
+        }, ct);
+    }
+
+    // ---- Queue processing ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Drain visible <c>handler_runs</c> items (wait timeouts, then resumes, then runs) one at a time, honoring the
+    /// per-ordering-key FIFO. Returns the number of items processed.
+    /// </summary>
+    public async ValueTask<int> ProcessPendingAsync(int maxItems = 256, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxItems, 1);
+        string[] lanes = [HandlerRunQueue.WaitTimeoutLane, HandlerRunQueue.ResumeLane, HandlerRunQueue.RunLane];
+        var processed = 0;
+        while (processed < maxItems)
+        {
+            var progressed = false;
+            foreach (var lane in lanes)
+            {
+                if (processed >= maxItems)
+                {
+                    break;
+                }
+
+                var leases = await _queue.DequeueAsync(HandlerRunQueue.Name, HandlerRunQueue.Physical(lane), 1, _options.LeaseVisibility, ct).ConfigureAwait(false);
+                foreach (var lease in leases)
+                {
+                    await ProcessLeaseAsync(lease, ct).ConfigureAwait(false);
+                    processed++;
+                    progressed = true;
+                }
+            }
+
+            if (!progressed)
+            {
+                break;
+            }
+        }
+
+        return processed;
+    }
+
+    /// <summary>Process one leased <c>handler_runs</c> item and acknowledge it (or release it for a retry).</summary>
+    public async ValueTask<HandlerLeaseOutcome> ProcessLeaseAsync(QueueLease lease, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        HandlerLeaseOutcome outcome;
+        string? retryReason = null;
+        try
+        {
+            var payload = JsonNode.Parse(lease.PayloadJson) as JsonObject ?? throw new InvalidDataException("A handler_runs item must be a JSON object.");
+            var kind = payload["kind"] is JsonValue k && k.TryGetValue<string>(out var text) ? text : null;
+            outcome = kind switch
+            {
+                HandlerRunQueue.RunLane => await ExecuteRunAsync(RunIdOf(payload), resume: false, ct).ConfigureAwait(false),
+                HandlerRunQueue.ResumeLane => await ExecuteRunAsync(RunIdOf(payload), resume: true, ct).ConfigureAwait(false),
+                HandlerRunQueue.WaitTimeoutLane => await FireWaitTimeoutAsync(payload["waitId"]?.GetValue<string>() ?? string.Empty, ct).ConfigureAwait(false),
+                _ => HandlerLeaseOutcome.Ignored,
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await _queue.NackAsync(lease, new QueueFailure("cancelled", "Cancelled", RetryAfter: TimeSpan.Zero), CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            outcome = HandlerLeaseOutcome.Retrying;
+            retryReason = Truncate(ex.GetType().Name + ": " + ex.Message);
+        }
+
+        if (outcome == HandlerLeaseOutcome.Retrying)
+        {
+            await _queue.NackAsync(lease, new QueueFailure(retryReason ?? "infrastructure fault; the retry replays recorded calls", "InfrastructureFault", RetryAfter: _options.RetryAfter), CancellationToken.None).ConfigureAwait(false);
+        }
+        else
+        {
+            await _queue.AckAsync(lease, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return outcome;
+    }
+
+    private static HandlerRunId RunIdOf(JsonObject payload) =>
+        new(payload["handlerRunId"]?.GetValue<string>() ?? throw new InvalidDataException("A handler_runs item needs a handlerRunId."));
+
+    private async ValueTask<HandlerLeaseOutcome> ExecuteRunAsync(HandlerRunId runId, bool resume, CancellationToken ct)
+    {
+        var run = await _runs.GetAsync(runId, ct).ConfigureAwait(false);
+        if (run is null || run.IsTerminal || (!resume && run.Status == EventHandlerRunStatus.Waiting))
+        {
+            return HandlerLeaseOutcome.Ignored;
+        }
+
+        var version = await _registry.GetVersionAsync(run.VersionId, ct).ConfigureAwait(false);
+        if (version is null)
+        {
+            return await FinishAsync(run, EventHandlerRunStatus.Interrupted, "HandlerMissing", $"Pinned handler version '{run.VersionId.Value}' no longer exists.", ct).ConfigureAwait(false);
+        }
+
+        // Version pinning: the run executes exactly the script and manifest it started with, or stops visibly.
+        CompiledEventScript script;
+        try
+        {
+            script = ExecutionScripts.Compile(version.ScriptSource);
+        }
+        catch (EventScriptCompileException ex)
+        {
+            var drift = new HandlerVersionDriftException(run.VersionId, "ScriptDigest", run.ScriptDigest.Value, Hashing.Sha256Hex(version.ScriptSource));
+            return await FinishAsync(run, EventHandlerRunStatus.Interrupted, "HandlerVersionDrift", drift.Message + " " + ex.Message, ct).ConfigureAwait(false);
+        }
+
+        var scriptDigest = ExecutionScripts.ScriptDigest(script);
+        if (scriptDigest != run.ScriptDigest)
+        {
+            var drift = new HandlerVersionDriftException(run.VersionId, "ScriptDigest", run.ScriptDigest.Value, scriptDigest.Value);
+            return await FinishAsync(run, EventHandlerRunStatus.Interrupted, "HandlerVersionDrift", drift.Message, ct).ConfigureAwait(false);
+        }
+
+        var manifestDigest = ExecutionScripts.ManifestDigest(script.Meta);
+        if (manifestDigest != run.ManifestDigest)
+        {
+            var drift = new HandlerVersionDriftException(run.VersionId, "ManifestDigest", run.ManifestDigest.Value, manifestDigest.Value);
+            return await FinishAsync(run, EventHandlerRunStatus.Interrupted, "HandlerVersionDrift", drift.Message, ct).ConfigureAwait(false);
+        }
+
+        if (!version.IsRunnable)
+        {
+            var code = HandlerPolicy.InactiveCode(version.Status);
+            return await FinishAsync(run, EventHandlerRunStatus.Failed, code, $"{code}: handler version '{version.VersionId.Value}' is {version.Status}; the run was stopped before its next host call.", ct).ConfigureAwait(false);
+        }
+
+        var policyDigest = await _policyDigests.GetPolicyDigestAsync(version, ct).ConfigureAwait(false);
+        var attempt = run.Attempt + 1;
+        run = run with { Status = EventHandlerRunStatus.Running, Attempt = attempt, ErrorCode = null, ErrorMessage = null, UpdatedAtMs = NowMs };
+        await _runs.UpdateAsync(run, ct).ConfigureAwait(false);
+
+        var current = run;
+        var store = new LedgerCallStore(_ledger, run.RunId, attempt, manifestDigest, policyDigest, _waits, _callReader,
+            (record, token) => SuspendAsync(current, record, token), _time);
+        var evt = EventDocuments.Deserialize(run.EventJson);
+        var baseRef = evt.Payload["baseRef"] is JsonValue b && b.TryGetValue<string>(out var reference) ? reference : null;
+        var bridge = new PolicyEnforcingBridge(run, _registry, _policy, _ledger, _queue, _effects, run.AuthorityTerm, baseRef);
+        var runtime = new NoeEventRuntime(bridge, new DurableCallLedger(store, _time), _options.Limits);
+        var result = await runtime.ExecuteAsync(script, new EventRunRequest
+        {
+            HandlerRunId = run.RunId.Value,
+            HandlerIndex = run.HandlerIndex,
+            Event = evt,
+            Attempt = attempt,
+            Clock = DateTimeOffset.FromUnixTimeMilliseconds(run.ClockMs),
+        }, ct).ConfigureAwait(false);
+
+        return await CompleteAttemptAsync(run, result, store, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask<HandlerLeaseOutcome> CompleteAttemptAsync(HandlerRunState run, HandlerRunResult result, LedgerCallStore store, CancellationToken ct)
+    {
+        var usage = result.Usage;
+        run = run with
+        {
+            HostCallsUsed = usage.HostCalls,
+            CpuMs = run.CpuMs + (long)usage.CpuTime.TotalMilliseconds,
+            WallMs = run.WallMs + (long)usage.WallTime.TotalMilliseconds,
+            ResponseBytes = usage.ResponseBytes,
+            UpdatedAtMs = NowMs,
+        };
+
+        switch (result.Status)
+        {
+            case HandlerRunStatus.Completed:
+                await _runs.UpdateAsync(run with { Status = EventHandlerRunStatus.Completed, CompletedAtMs = NowMs }, CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.Completed;
+
+            case HandlerRunStatus.Suspended:
+                // The wait subscription and its deadline item were persisted before the engine was disposed.
+                await _runs.UpdateAsync(run with { Status = EventHandlerRunStatus.Waiting }, CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.Waiting;
+
+            case HandlerRunStatus.Interrupted:
+            {
+                var (code, message) = Describe(result.Error, store.Divergences);
+                await _runs.UpdateAsync(run with { Status = EventHandlerRunStatus.Interrupted, ErrorCode = code, ErrorMessage = message, CompletedAtMs = NowMs }, CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.Interrupted;
+            }
+
+            default:
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    await _runs.UpdateAsync(run, CancellationToken.None).ConfigureAwait(false);
+                    throw new OperationCanceledException(ct);
+                }
+
+                if (IsInfrastructureFault(result.Error))
+                {
+                    // Not the script's fault: keep the run, release the item; the retry replays recorded calls.
+                    await _runs.UpdateAsync(run with { ErrorCode = "InfrastructureFault", ErrorMessage = Truncate(result.Error!.GetType().Name + ": " + result.Error.Message) }, CancellationToken.None).ConfigureAwait(false);
+                    return HandlerLeaseOutcome.Retrying;
+                }
+
+                var (code, message) = Describe(result.Error, store.Divergences);
+                await _runs.UpdateAsync(run with { Status = EventHandlerRunStatus.Failed, ErrorCode = code, ErrorMessage = message, CompletedAtMs = NowMs }, CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.Failed;
+            }
+        }
+    }
+
+    private async ValueTask<HandlerLeaseOutcome> FinishAsync(HandlerRunState run, EventHandlerRunStatus status, string code, string message, CancellationToken ct)
+    {
+        await _runs.UpdateAsync(run with { Status = status, ErrorCode = code, ErrorMessage = Truncate(message), CompletedAtMs = NowMs, UpdatedAtMs = NowMs }, ct).ConfigureAwait(false);
+        return status == EventHandlerRunStatus.Interrupted ? HandlerLeaseOutcome.Interrupted : HandlerLeaseOutcome.Failed;
+    }
+
+    /// <summary>Script and policy failures are terminal; anything else (I/O, a crashed bridge, …) is retried by replay.</summary>
+    private static bool IsInfrastructureFault(Exception? error) =>
+        error is not null and not (NoeEventsException or Jint.JintException or OperationCanceledException);
+
+    private static (string? Code, string? Message) Describe(Exception? error, IReadOnlyList<LedgerDivergence> divergences)
+    {
+        if (error is null)
+        {
+            return (null, null);
+        }
+
+        var code = error switch
+        {
+            ReplayDivergenceException => "ReplayMismatch",
+            CallInterruptedException => "UncertainEffect",
+            HandlerVersionDriftException => "HandlerVersionDrift",
+            HandlerPolicyDeniedException denied => denied.Code,
+            CapabilityDeniedException => "CapabilityDenied",
+            ReservedNamespaceException => "ReservedNamespace",
+            DuplicateStepKeyException => "DuplicateStepKey",
+            ResourceLimitExceededException limit => "ResourceLimit:" + limit.Limit,
+            RegistrationSideEffectException => "RegistrationPhase",
+            FacadeCallException => "FacadeCall",
+            EventScriptCompileException => "ScriptCompile",
+            Jint.JintException => "ScriptError",
+            _ => "Failed",
+        };
+        var message = error.Message;
+        if (error is ReplayDivergenceException divergence
+            && divergences.FirstOrDefault(d => d.StepKey == divergence.StepKey && d.ItemKey == divergence.ItemKey) is { } detail)
+        {
+            var item = detail.ItemKey is null ? string.Empty : $" item '{detail.ItemKey}'";
+            message = $"ReplayMismatchError: step '{detail.StepKey}'{item} diverged from its recorded call ({string.Join(", ", detail.ChangedFields)} changed); no second effect was produced.";
+        }
+
+        return (code, Truncate(message));
+    }
+
+    private static string Truncate(string text) => text.Length <= MaxErrorLength ? text : text[..MaxErrorLength];
+
+    // ---- Persistent waits ------------------------------------------------------------------------------------------
+
+    /// <summary>Called by <see cref="LedgerCallStore"/> when V02 suspends on <c>events.waitFor</c>: persist the wait.</summary>
+    private async ValueTask SuspendAsync(HandlerRunState run, CallRecord record, CancellationToken ct)
+    {
+        var spec = record.Wait ?? throw new InvalidOperationException("A waiting call needs its wait specification.");
+        var identity = LedgerCallStore.LedgerIdentity(run.RunId, spec.StepKey, spec.ItemKey);
+        var subscription = await _waits.AddAsync(new WaitSubscription
+        {
+            WaitId = Guid.CreateVersion7().ToString("D"),
+            WaitKey = WaitSubscription.KeyFor(identity),
+            HandlerRunId = run.RunId,
+            HandlerId = run.HandlerId,
+            ProjectId = run.ProjectId,
+            CallIdentity = identity,
+            StepKey = spec.StepKey,
+            ItemKey = spec.ItemKey,
+            EventType = spec.EventType,
+            Predicate = spec.Filter?.DeepClone() as JsonObject,
+            TimeoutSeconds = spec.TimeoutSeconds,
+            TimeoutAtMs = spec.DeadlineAtMs,
+            AuthorityTerm = run.AuthorityTerm,
+            CreatedAtMs = NowMs,
+        }, ct).ConfigureAwait(false);
+
+        if (subscription.State == WaitSubscriptionState.Waiting)
+        {
+            await ScheduleTimeoutAsync(run, subscription, ct).ConfigureAwait(false);
+        }
+        else if (subscription.IsResolved)
+        {
+            // Resolved before this attempt re-reached the call (external RegisterWaitAsync): settle and resume again.
+            await SettleResolvedWaitAsync(subscription, ct).ConfigureAwait(false);
+        }
+    }
+
+    private ValueTask<EnqueueResult> ScheduleTimeoutAsync(HandlerRunState run, WaitSubscription subscription, CancellationToken ct) =>
+        EnqueueAsync(run, HandlerRunQueue.WaitTimeoutLane, subscription.TimeoutIdempotencyKey, subscription.WaitId,
+            DateTimeOffset.FromUnixTimeMilliseconds(subscription.TimeoutAtMs), ct);
+
+    /// <summary>
+    /// Resolve every waiting <c>events.waitFor</c> of the event's project whose type and JSON-Pointer predicate match:
+    /// record the event as the wait's result, cancel its timeout item and enqueue <c>handler_runs</c>/<c>resume</c>.
+    /// Returns the resolved wait ids.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<string>> NotifyEventAsync(NoeEventEnvelope envelope, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        var evt = EventDocuments.ToRuntime(envelope);
+        var resolved = new List<string>();
+        foreach (var subscription in await _waits.ListWaitingAsync(envelope.EventType, ct).ConfigureAwait(false))
+        {
+            if (subscription.ProjectId != envelope.ProjectId
+                || !EventDocuments.Evaluate(subscription.Predicate, evt, subscription.WaitKey).Matched)
+            {
+                continue;
+            }
+
+            var result = Hashing.CanonicalJson(new JsonObject { ["timedOut"] = false, ["event"] = EventDocuments.ToJson(evt) });
+            if (await ResolveWaitAsync(subscription, WaitSubscriptionState.Matched, result, envelope.EventId.Value, ct).ConfigureAwait(false))
+            {
+                resolved.Add(subscription.WaitId);
+            }
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// Resolve the wait <paramref name="waitKey"/> (its <see cref="WaitSubscription.WaitKey"/> or its <c>stepKey</c>)
+    /// of run <paramref name="runId"/> with an event or the timeout, and enqueue the resume.
+    /// </summary>
+    public async ValueTask<EventHandlerRunRecord> ResumeWaitAsync(HandlerRunId runId, string waitKey, NoeEventEnvelope? matchedEvent, bool timedOut, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(waitKey);
+        var subscription = await _waits.GetByKeyAsync(waitKey, ct).ConfigureAwait(false)
+            ?? await _waits.GetByKeyAsync(WaitSubscription.KeyFor(LedgerCallStore.LedgerIdentity(runId, waitKey, null)), ct).ConfigureAwait(false);
+        if (subscription is null || subscription.HandlerRunId != runId)
+        {
+            throw new KeyNotFoundException($"Run '{runId.Value}' has no wait '{waitKey}'.");
+        }
+
+        if (timedOut)
+        {
+            await ResolveWaitAsync(subscription, WaitSubscriptionState.TimedOut, TimedOutResult, null, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            ArgumentNullException.ThrowIfNull(matchedEvent);
+            var evt = EventDocuments.ToRuntime(matchedEvent);
+            var result = Hashing.CanonicalJson(new JsonObject { ["timedOut"] = false, ["event"] = EventDocuments.ToJson(evt) });
+            await ResolveWaitAsync(subscription, WaitSubscriptionState.Matched, result, matchedEvent.EventId.Value, ct).ConfigureAwait(false);
+        }
+
+        return (await _runs.GetAsync(runId, ct).ConfigureAwait(false) ?? throw new KeyNotFoundException($"Unknown handler run '{runId.Value}'.")).ToRecord();
+    }
+
+    /// <summary>Persist a wait for a run from the contract <see cref="WaitForSpec"/> and schedule its deadline item.</summary>
+    public async ValueTask RegisterWaitAsync(HandlerRunId runId, WaitForSpec waitSpec, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(waitSpec);
+        var run = await _runs.GetAsync(runId, ct).ConfigureAwait(false) ?? throw new KeyNotFoundException($"Unknown handler run '{runId.Value}'.");
+        var stepKey = waitSpec.StepKey ?? waitSpec.WaitKey;
+        var identity = LedgerCallStore.LedgerIdentity(runId, stepKey, waitSpec.ItemKey);
+        JsonObject? predicate = null;
+        if (waitSpec.Filters.Count > 0)
+        {
+            predicate = [];
+            foreach (var filter in waitSpec.Filters)
+            {
+                predicate[filter.Pointer] = JsonNode.Parse(filter.ExpectedJson);
+            }
+        }
+
+        var subscription = await _waits.AddAsync(new WaitSubscription
+        {
+            WaitId = Guid.CreateVersion7().ToString("D"),
+            WaitKey = WaitSubscription.KeyFor(identity),
+            HandlerRunId = runId,
+            HandlerId = run.HandlerId,
+            ProjectId = run.ProjectId,
+            CallIdentity = identity,
+            StepKey = stepKey,
+            ItemKey = waitSpec.ItemKey,
+            EventType = waitSpec.EventType,
+            Predicate = predicate,
+            TimeoutSeconds = (long)Math.Ceiling(waitSpec.Timeout.TotalSeconds),
+            TimeoutAtMs = waitSpec.ExpiresAt.ToUnixTimeMilliseconds(),
+            AuthorityTerm = run.AuthorityTerm,
+            CreatedAtMs = NowMs,
+        }, ct).ConfigureAwait(false);
+        if (subscription.State == WaitSubscriptionState.Waiting)
+        {
+            await ScheduleTimeoutAsync(run, subscription, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask<HandlerLeaseOutcome> FireWaitTimeoutAsync(string waitId, CancellationToken ct)
+    {
+        var subscription = await _waits.GetAsync(waitId, ct).ConfigureAwait(false);
+        if (subscription is null)
+        {
+            return HandlerLeaseOutcome.Ignored;
+        }
+
+        if (subscription.State == WaitSubscriptionState.Waiting)
+        {
+            return await ResolveWaitAsync(subscription, WaitSubscriptionState.TimedOut, TimedOutResult, null, ct).ConfigureAwait(false)
+                ? HandlerLeaseOutcome.WaitResolved
+                : HandlerLeaseOutcome.Ignored;
+        }
+
+        if (subscription.IsResolved)
+        {
+            await SettleResolvedWaitAsync(subscription, ct).ConfigureAwait(false);
+        }
+
+        return HandlerLeaseOutcome.Ignored;
+    }
+
+    /// <summary>Compare-and-set the subscription, then settle it (ledger result, timeout cancel, resume).</summary>
+    private async ValueTask<bool> ResolveWaitAsync(WaitSubscription subscription, WaitSubscriptionState state, string resultJson, string? matchedEventId, CancellationToken ct)
+    {
+        var now = NowMs;
+        if (!await _waits.TryResolveAsync(subscription.WaitId, state, resultJson, matchedEventId, now, ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await SettleResolvedWaitAsync(subscription with { State = state, ResultJson = resultJson, MatchedEventId = matchedEventId, ResolvedAtMs = now }, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Idempotent: record the wait's result in the ledger, cancel its timeout, enqueue the resume.</summary>
+    private async ValueTask SettleResolvedWaitAsync(WaitSubscription subscription, CancellationToken ct)
+    {
+        try
+        {
+            await _ledger.CompleteCallAsync(subscription.CallIdentity, new CallResult(CallResultEnvelope.Ok(subscription.ResultJson)), ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            // No begun ledger call (a wait registered outside a script call): the resumed attempt settles it when it
+            // reaches the call (LedgerCallStore re-attaches and SuspendAsync finds the resolved subscription).
+        }
+
+        if (subscription.State == WaitSubscriptionState.Matched)
+        {
+            await _queue.CancelByKeyAsync(HandlerRunQueue.Name, subscription.TimeoutIdempotencyKey, ct).ConfigureAwait(false);
+        }
+
+        var run = await _runs.GetAsync(subscription.HandlerRunId, ct).ConfigureAwait(false);
+        if (run is { IsTerminal: false })
+        {
+            await EnqueueAsync(run, HandlerRunQueue.ResumeLane, HandlerRunQueue.ResumeKey(run.RunId, subscription.WaitId, run.Attempt), subscription.WaitId, null, ct).ConfigureAwait(false);
+        }
+    }
+
+    // ---- Recovery --------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Idempotent startup recovery: re-enqueue queued runs, re-arm the deadline item of every waiting subscription and
+    /// finish settling resolved waits whose run has not resumed. Returns the number of items touched.
+    /// </summary>
+    public async ValueTask<int> RecoverAsync(CancellationToken ct = default)
+    {
+        var touched = 0;
+        foreach (var run in await _runs.ListByStatusAsync(EventHandlerRunStatus.Queued, ct).ConfigureAwait(false))
+        {
+            await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RunKey(run.RunId), null, null, ct).ConfigureAwait(false);
+            touched++;
+        }
+
+        foreach (var subscription in await _waits.ListByStateAsync(WaitSubscriptionState.Waiting, ct).ConfigureAwait(false))
+        {
+            if (await _runs.GetAsync(subscription.HandlerRunId, ct).ConfigureAwait(false) is { IsTerminal: false } run)
+            {
+                await ScheduleTimeoutAsync(run, subscription, ct).ConfigureAwait(false);
+                touched++;
+            }
+        }
+
+        WaitSubscriptionState[] resolvedStates = [WaitSubscriptionState.Matched, WaitSubscriptionState.TimedOut];
+        foreach (var state in resolvedStates)
+        {
+            foreach (var subscription in await _waits.ListByStateAsync(state, ct).ConfigureAwait(false))
+            {
+                if (await _runs.GetAsync(subscription.HandlerRunId, ct).ConfigureAwait(false) is { Status: EventHandlerRunStatus.Waiting })
+                {
+                    await SettleResolvedWaitAsync(subscription, ct).ConfigureAwait(false);
+                    touched++;
+                }
+            }
+        }
+
+        return touched;
+    }
+}
