@@ -123,12 +123,16 @@ KNOWN_FILE_LICENSES: dict[str, dict[str, Any]] = {
 
 TEMP_PACKAGE_ADVISORIES: dict[str, tuple[str, str]] = {
     "Microsoft.Copilot.SDK": (
-        "temporary-until-C08c",
-        "Temporary upstream CodeAlta dependency; scheduled for removal in packet C08c.",
+        "unreferenced-pin",
+        "Not referenced by any project: packet C08c removed the CodeAlta.Agent.Copilot dependency "
+        "and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not "
+        "shipped; remove the pin and this entry together.",
     ),
     "Microsoft.Mxc.Sdk": (
-        "temporary-until-C08f",
-        "Temporary dependency for CodeAlta.Sandbox only; scheduled for removal in packet C08f.",
+        "unreferenced-pin",
+        "Not referenced by any project: packet C08f removed the CodeAlta.Sandbox dependency "
+        "and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not "
+        "shipped; remove the pin and this entry together.",
     ),
 }
 

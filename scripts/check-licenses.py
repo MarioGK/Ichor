@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Check docs/licenses-inventory.json for disallowed licenses in redistributables.
 
-Blocks GPL, AGPL, PolyForm, and SSPL licenses in any redistributed component.
+Blocks GPL, AGPL, PolyForm, SSPL, and noncommercial (CC-BY-NC) licenses in any
+redistributed component. Every redistributable entry must carry a license: either a
+declared SPDX field (licenseExpression, license, ...) or a resolvedLicense backed by
+licenseFile/licenseEvidence (NuGet packages that ship the license as a file).
 Uses Python 3.11+ standard library only (including tomllib).
 """
 
@@ -26,6 +29,8 @@ BLOCKED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("PolyForm", re.compile(r"\bPolyForm(?:[-_.\s][A-Za-z0-9._-]+)*\b", re.IGNORECASE)),
     ("SSPL", re.compile(r"\bSSPL(?:[-_.\s]?v?\d(?:\.\d)?)?\b", re.IGNORECASE)),
     ("SSPL", re.compile(r"\bServer\s+Side\s+Public\s+License\b", re.IGNORECASE)),
+    ("NonCommercial", re.compile(r"\bCC-BY(?:-SA)?-NC\b", re.IGNORECASE)),
+    ("NonCommercial", re.compile(r"\bNon-?Commercial\b", re.IGNORECASE)),
 ]
 
 NON_REDISTRIBUTABLE_VALUES = {
@@ -242,16 +247,55 @@ def _extract_name(entry: dict[str, Any], fallback: str) -> str:
     return fallback
 
 
-def _extract_licenses(entry: dict[str, Any]) -> list[str]:
-    for key in ("license", "spdx", "spdx_id", "spdxId", "licenseExpression", "licenses"):
-        if key not in entry:
-            continue
-        val = entry[key]
-        if isinstance(val, str):
-            return [val.strip()]
-        if isinstance(val, list):
-            return [str(x).strip() for x in val if x is not None]
+# Fields that carry a declared license (SPDX expression or free text). Every
+# populated field is checked, so a permissive expression cannot mask a blocked
+# resolved license (or vice versa).
+DECLARED_LICENSE_KEYS = ("license", "spdx", "spdx_id", "spdxId", "licenseExpression", "licenses")
+
+# License resolved from a bundled license file (NuGet <license type="file">),
+# as written by scripts/generate-notices.py. Only accepted alongside evidence.
+RESOLVED_LICENSE_KEY = "resolvedLicense"
+RESOLVED_EVIDENCE_KEYS = ("licenseFile", "licenseEvidence")
+
+
+def _string_values(val: Any) -> list[str]:
+    if isinstance(val, str):
+        return [val.strip()] if val.strip() else []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if x is not None and str(x).strip()]
     return []
+
+
+def _has_text(entry: dict[str, Any], key: str) -> bool:
+    val = entry.get(key)
+    return isinstance(val, str) and bool(val.strip())
+
+
+def _extract_licenses(entry: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Return (licenses_to_check, problems).
+
+    Collects every declared license field plus ``resolvedLicense``. A
+    ``resolvedLicense`` with no declared expression (license shipped as a file)
+    is accepted only when ``licenseFile`` or ``licenseEvidence`` records where
+    it came from.
+    """
+    licenses: list[str] = []
+    for key in DECLARED_LICENSE_KEYS:
+        for lic in _string_values(entry.get(key)):
+            if lic not in licenses:
+                licenses.append(lic)
+
+    problems: list[str] = []
+    resolved = _string_values(entry.get(RESOLVED_LICENSE_KEY))
+    if resolved and not licenses and not any(_has_text(entry, k) for k in RESOLVED_EVIDENCE_KEYS):
+        problems.append(
+            f"'{RESOLVED_LICENSE_KEY}' has no declared expression and no "
+            f"{'/'.join(RESOLVED_EVIDENCE_KEYS)} evidence"
+        )
+    for lic in resolved:
+        if lic not in licenses:
+            licenses.append(lic)
+    return licenses, problems
 
 
 def check_inventory(inventory_path: Path, require_inventory: bool = False) -> int:
@@ -291,8 +335,13 @@ def check_inventory(inventory_path: Path, require_inventory: bool = False) -> in
             continue
 
         redistributed_count += 1
-        licenses = _extract_licenses(entry)
-        if not licenses or all(not lic for lic in licenses):
+        if entry.get("disallowed") is True:
+            violations.append(f"{name} ({loc}): flagged disallowed=true in redistributable entry")
+
+        licenses, problems = _extract_licenses(entry)
+        for problem in problems:
+            violations.append(f"{name} ({loc}): {problem}")
+        if not licenses:
             violations.append(
                 f"{name} ({loc}): missing or empty license field in redistributable entry"
             )
