@@ -106,6 +106,61 @@ public sealed class SandboxBudgetTests
         Assert.Equal(24.96m, threeSandboxesTotal);
     }
 
+    [Theory]
+    // default (gVisor, 1x compute): $0.80/vCPU-mo + $0.70/GB-RAM-mo
+    [InlineData(SandboxPoolType.Default, "us", 2, 4, 4, "4.40", "4.72")]
+    [InlineData(SandboxPoolType.Default, "us", 4, 8, 6, "8.80", "9.28")]
+    [InlineData(SandboxPoolType.Default, "us", 4, 16, 12, "14.40", "15.36")]
+    [InlineData(SandboxPoolType.Default, "us", 4, 16, 40, "14.40", "17.60")]
+    [InlineData(SandboxPoolType.Default, "us", 4, 32, 24, "25.60", "27.52")]
+    [InlineData(SandboxPoolType.Default, "us", 4, 32, 40, "25.60", "28.80")]
+    // vm (KVM, 2.5x compute)
+    [InlineData(SandboxPoolType.Vm, "eu", 2, 4, 4, "11.00", "11.32")]
+    [InlineData(SandboxPoolType.Vm, "eu", 2, 8, 6, "18.00", "18.48")]
+    [InlineData(SandboxPoolType.Vm, "eu", 4, 8, 6, "22.00", "22.48")]
+    [InlineData(SandboxPoolType.Vm, "eu", 4, 16, 12, "36.00", "36.96")]
+    [InlineData(SandboxPoolType.Vm, "eu", 4, 32, 24, "64.00", "65.92")]
+    [InlineData(SandboxPoolType.Vm, "eu", 4, 32, 40, "64.00", "67.20")]
+    [InlineData(SandboxPoolType.Vm, "eu", 4, 32, 100, "64.00", "72.00")]
+    [InlineData(SandboxPoolType.Vm, "eu", 8, 32, 24, "72.00", "73.92")]
+    [InlineData(SandboxPoolType.Vm, "eu", 8, 64, 48, "128.00", "131.84")]
+    [InlineData(SandboxPoolType.Vm, "eu", 8, 64, 100, "128.00", "136.00")]
+    // performance (dedicated-core KVM, 4x compute)
+    [InlineData(SandboxPoolType.Performance, "eu", 2, 4, 4, "17.60", "17.92")]
+    [InlineData(SandboxPoolType.Performance, "eu", 4, 8, 6, "35.20", "35.68")]
+    [InlineData(SandboxPoolType.Performance, "eu", 4, 16, 12, "57.60", "58.56")]
+    [InlineData(SandboxPoolType.Performance, "eu", 4, 32, 24, "102.40", "104.32")]
+    [InlineData(SandboxPoolType.Performance, "eu", 8, 64, 48, "204.80", "208.64")]
+    [InlineData(SandboxPoolType.Performance, "eu", 8, 64, 100, "204.80", "212.80")]
+    public void ResolveMonthlyComputeRateAndEstimate_MatchesVerifiedAgent37PricingMatrix(
+        SandboxPoolType runtimeType,
+        string region,
+        int vcpus,
+        int memoryGb,
+        int diskGb,
+        string expectedComputeUsd,
+        string expectedTotalUsd)
+    {
+        var pool = new SandboxPoolConfig(
+            Name: $"{runtimeType}-{vcpus}x{memoryGb}",
+            RuntimeType: runtimeType,
+            Region: region,
+            Shape: new SandboxShape(vcpus, memoryGb),
+            DiskGb: diskGb);
+
+        decimal expectedCompute = decimal.Parse(expectedComputeUsd, System.Globalization.CultureInfo.InvariantCulture);
+        decimal expectedTotal = decimal.Parse(expectedTotalUsd, System.Globalization.CultureInfo.InvariantCulture);
+        decimal expectedDisk = Math.Round(diskGb * 0.08m, SandboxCostCalculator.MonthlyDecimalPlaces, MidpointRounding.AwayFromZero);
+
+        Assert.Equal(expectedCompute, SandboxCostCalculator.ResolveMonthlyComputeRateUsd(pool));
+
+        var estimate = SandboxCostCalculator.EstimateMonthlyCost(pool);
+        Assert.Equal(expectedCompute, estimate.ComputeUsd);
+        Assert.Equal(expectedDisk, estimate.DiskUsd);
+        Assert.Equal(0m, estimate.SnapshotUsd);
+        Assert.Equal(expectedTotal, estimate.TotalUsd);
+    }
+
     [Fact]
     public void BudgetSourceDirectory_ContainsNoLegacyZeroPointZeroNineRateAnywhere()
     {

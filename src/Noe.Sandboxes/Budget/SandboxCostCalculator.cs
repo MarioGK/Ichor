@@ -22,14 +22,17 @@ public static class SandboxCostCalculator
     public const int MonthlyDecimalPlaces = 4;
 
     private const decimal BytesPerGigabyte = 1_000_000_000m;
-    private const decimal BaseShapeVCpus = 4m;
-    private const decimal BaseShapeMemoryGb = 16m;
+    private const decimal BaseUsdPerVCpuMonth = 0.80m;
+    private const decimal BaseUsdPerRamGbMonth = 0.70m;
+    private const decimal DefaultComputeMultiplier = 1m;
     private const decimal VmBaseComputeMultiplier = 2.5m;
     private const decimal PerformanceBaseComputeMultiplier = 4m;
-    private const decimal VmLarge8x64MonthlyComputeUsd = 128.00m;
 
     /// <summary>
     /// Resolves the monthly compute-only USD rate for a pool profile (§10.2).
+    /// Matches Agent 37's verified linear base formula:
+    /// <c>($0.80 * vCPU + $0.70 * RAM GB) * runtimeMultiplier</c>
+    /// where <c>default = 1x</c>, <c>vm = 2.5x</c>, and <c>performance = 4x</c>.
     /// </summary>
     public static decimal ResolveMonthlyComputeRateUsd(SandboxPoolConfig pool)
     {
@@ -42,18 +45,17 @@ public static class SandboxCostCalculator
         }
 
         var shape = pool.Shape ?? throw new ArgumentException("SandboxPoolConfig.Shape is required.", nameof(pool));
-        decimal scaleFactor = Math.Max(shape.VCpus / BaseShapeVCpus, shape.MemoryGb / BaseShapeMemoryGb);
+        decimal baseCompute = (BaseUsdPerVCpuMonth * shape.VCpus) + (BaseUsdPerRamGbMonth * shape.MemoryGb);
 
-        decimal rate = pool.RuntimeType switch
+        decimal multiplier = pool.RuntimeType switch
         {
-            SandboxPoolType.Default => SandboxDefaults.DefaultPoolComputeUsdPerMonth * scaleFactor,
-            SandboxPoolType.Vm when shape.VCpus == 8 && shape.MemoryGb == 64 => VmLarge8x64MonthlyComputeUsd,
-            SandboxPoolType.Vm => SandboxDefaults.DefaultPoolComputeUsdPerMonth * VmBaseComputeMultiplier * scaleFactor,
-            SandboxPoolType.Performance => SandboxDefaults.DefaultPoolComputeUsdPerMonth * PerformanceBaseComputeMultiplier * scaleFactor,
-            _ => SandboxDefaults.DefaultPoolComputeUsdPerMonth * scaleFactor
+            SandboxPoolType.Default => DefaultComputeMultiplier,
+            SandboxPoolType.Vm => VmBaseComputeMultiplier,
+            SandboxPoolType.Performance => PerformanceBaseComputeMultiplier,
+            _ => DefaultComputeMultiplier
         };
 
-        return Math.Round(rate, MonthlyDecimalPlaces, MidpointRounding.AwayFromZero);
+        return Math.Round(baseCompute * multiplier, MonthlyDecimalPlaces, MidpointRounding.AwayFromZero);
     }
 
     /// <summary>

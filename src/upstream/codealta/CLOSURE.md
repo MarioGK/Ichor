@@ -89,4 +89,4 @@ Removed from the unchanged 37-project closure. File and line counts are the pre-
 - Built with root `Directory.Packages.props` (no `src/upstream/codealta/Directory.Packages.props` override) and `TreatWarningsAsErrors=true` from `src/upstream/codealta/Directory.Build.props`.
 - Command: `./scripts/build-token.sh dotnet build src/upstream/codealta/CodeAlta.Upstream.slnx -c Release -m:2 -nodeReuse:false --nologo`
 - Expected result: **0 Warning(s), 0 Error(s)**.
-- `Microsoft.Copilot.SDK` and `Microsoft.Mxc.Sdk` are no longer referenced by any project after the trim; only their `Directory.Packages.props` pins remain (see `docs/licenses-inventory.json` advisories).
+- `Microsoft.Copilot.SDK` and `Microsoft.Mxc.Sdk` are no longer referenced by any project after the trim; their unused `Directory.Packages.props` pins were removed in `FX-PKG`.
