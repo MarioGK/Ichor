@@ -29,14 +29,12 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         ProviderCapabilities.StreamRecovery |
         ProviderCapabilities.ParallelToolCalls;
 
-    private sealed class SessionRecord
-    {
-        public required ProviderThreadId ActiveSessionId { get; set; }
-        public required OwnerEpoch OwnerEpoch { get; set; }
-        public required string? WorkspacePath { get; set; }
-        public required string? ProviderId { get; set; }
-        public required string? ModelId { get; set; }
-    }
+    private sealed record SessionRecord(
+        ProviderThreadId ActiveSessionId,
+        OwnerEpoch OwnerEpoch,
+        string? WorkspacePath,
+        string? ProviderId,
+        string? ModelId);
 
     private readonly OpenCodeProviderOptions _options;
     private readonly string _baseUrl;
@@ -117,23 +115,35 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
     internal string? GetWorkspacePath(ThreadId threadId) =>
         _sessions.TryGetValue(threadId, out var record) ? record.WorkspacePath : null;
 
-    internal void RecordAdoptedSession(ThreadId threadId, ProviderThreadId newSessionId)
+    internal bool HasLiveSession(ThreadId threadId, OwnerEpoch expectedEpoch, ProviderThreadId expectedSourceId) =>
+        _sessions.TryGetValue(threadId, out var existing) &&
+        existing.OwnerEpoch == expectedEpoch &&
+        existing.ActiveSessionId == expectedSourceId;
+
+    internal bool TryRecordAdoptedSession(
+        ThreadId threadId,
+        OwnerEpoch expectedEpoch,
+        ProviderThreadId expectedSourceId,
+        ProviderThreadId newSessionId)
     {
-        _sessions.AddOrUpdate(
-            threadId,
-            _ => new SessionRecord
+        while (true)
+        {
+            if (!_sessions.TryGetValue(threadId, out var existing))
             {
-                ActiveSessionId = newSessionId,
-                OwnerEpoch = OwnerEpoch.New(),
-                WorkspacePath = null,
-                ProviderId = _options.DefaultProviderId,
-                ModelId = _options.DefaultModelId,
-            },
-            (_, existing) =>
+                return false;
+            }
+
+            if (existing.OwnerEpoch != expectedEpoch || existing.ActiveSessionId != expectedSourceId)
             {
-                existing.ActiveSessionId = newSessionId;
-                return existing;
-            });
+                return false;
+            }
+
+            var updated = existing with { ActiveSessionId = newSessionId };
+            if (_sessions.TryUpdate(threadId, updated, existing))
+            {
+                return true;
+            }
+        }
     }
 
     public async Task<ProbeResult> ProbeAsync(CancellationToken ct)
@@ -162,6 +172,13 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+        if (_sessions.TryGetValue(request.ThreadId, out var existingBefore) &&
+            request.OwnerEpoch < existingBefore.OwnerEpoch)
+        {
+            throw new InvalidOperationException(
+                $"Cannot open or resume OpenCode v1 session with stale OwnerEpoch {request.OwnerEpoch} (active: {existingBefore.OwnerEpoch}).");
+        }
+
         var workspacePath = string.IsNullOrWhiteSpace(request.WorkspacePath)
             ? _options.WorkingDirectory
             : request.WorkspacePath;
@@ -179,14 +196,33 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         }
 
         var nativeId = new ProviderThreadId(sessionInfo.Id);
-        _sessions[request.ThreadId] = new SessionRecord
+        var newRecord = new SessionRecord(
+            ActiveSessionId: nativeId,
+            OwnerEpoch: request.OwnerEpoch,
+            WorkspacePath: workspacePath,
+            ProviderId: _options.DefaultProviderId,
+            ModelId: _options.DefaultModelId);
+
+        while (true)
         {
-            ActiveSessionId = nativeId,
-            OwnerEpoch = request.OwnerEpoch,
-            WorkspacePath = workspacePath,
-            ProviderId = _options.DefaultProviderId,
-            ModelId = _options.DefaultModelId,
-        };
+            if (_sessions.TryGetValue(request.ThreadId, out var existing))
+            {
+                if (request.OwnerEpoch < existing.OwnerEpoch)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot open or resume OpenCode v1 session with stale OwnerEpoch {request.OwnerEpoch} (active: {existing.OwnerEpoch}).");
+                }
+
+                if (_sessions.TryUpdate(request.ThreadId, newRecord, existing))
+                {
+                    break;
+                }
+            }
+            else if (_sessions.TryAdd(request.ThreadId, newRecord))
+            {
+                break;
+            }
+        }
 
         return new ProviderSession(
             InstanceId: InstanceId,
@@ -235,33 +271,77 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         var emittedTextLengths = new Dictionary<string, int>(StringComparer.Ordinal);
         var emittedReasoningLengths = new Dictionary<string, int>(StringComparer.Ordinal);
         var emittedCompactionParts = new HashSet<string>(StringComparer.Ordinal);
+        var seenFrameIds = new HashSet<string>(StringComparer.Ordinal);
         var latestUsage = TokenUsage.Zero;
-        var sawFinishStop = false;
         var turnTerminated = false;
 
         string? lastEventId = null;
+        TimeSpan? lastRetryHint = null;
         var reconnectAttempts = 0;
         var pendingFrames = new Queue<OpenCodeSseFrame>();
 
         // 1. Subscribe to SSE BEFORE dispatching promptAsync (subscribe-before-dispatch, Astra H15).
-        var subscription = await _sseReader.SubscribeAsync(sseUri, sseOptions, ct).ConfigureAwait(false);
-        var enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
+        OpenCodeSseSubscription? subscription = await _sseReader.SubscribeAsync(sseUri, sseOptions, ct).ConfigureAwait(false);
+        IAsyncEnumerator<OpenCodeSseFrame>? enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
 
         try
         {
-            // Read initial server.connected before dispatching promptAsync.
-            if (await enumerator.MoveNextAsync().ConfigureAwait(false))
+            // Read initial server.connected before dispatching promptAsync; fail closed if stream is already dead.
+            bool hasInitialFrame;
+            Exception? initialStreamError = null;
+            var initialStalled = false;
+            try
             {
-                var first = enumerator.Current;
-                if (!string.IsNullOrEmpty(first.Id))
-                {
-                    lastEventId = first.Id;
-                }
+                hasInitialFrame = await enumerator.MoveNextAsync().ConfigureAwait(false);
+            }
+            catch (OpenCodeSseStallException ex)
+            {
+                hasInitialFrame = false;
+                initialStalled = true;
+                initialStreamError = ex;
+            }
+            catch (IOException ex) when (!ct.IsCancellationRequested)
+            {
+                hasInitialFrame = false;
+                initialStreamError = ex;
+            }
+            catch (HttpRequestException ex) when (!ct.IsCancellationRequested)
+            {
+                hasInitialFrame = false;
+                initialStreamError = ex;
+            }
 
-                if (!IsServerConnectedEvent(first))
+            if (!hasInitialFrame)
+            {
+                var failureKind = initialStalled ? ProviderFailureKind.StreamStalled : ProviderFailureKind.Transport;
+                var msg = initialStreamError?.Message ?? "OpenCode v1 SSE stream closed before dispatching prompt.";
+                yield return new ProviderEvent.TurnFailed(failureKind, Redact(msg), Retryable: true)
                 {
-                    pendingFrames.Enqueue(first);
-                }
+                    InstanceId = InstanceId,
+                    ThreadId = session.ThreadId,
+                    OwnerEpoch = session.OwnerEpoch,
+                    RunId = turn.RunId,
+                    Sequence = NextSeq(),
+                    OccurredAt = _timeProvider.GetUtcNow(),
+                };
+                yield break;
+            }
+
+            var first = enumerator.Current;
+            if (first.Retry is { } firstRetry)
+            {
+                lastRetryHint = firstRetry;
+            }
+
+            if (!string.IsNullOrEmpty(first.Id))
+            {
+                lastEventId = first.Id;
+                seenFrameIds.Add(first.Id);
+            }
+
+            if (!IsServerConnectedEvent(first))
+            {
+                pendingFrames.Enqueue(first);
             }
 
             // 2. Dispatch promptAsync AFTER SSE subscription is established.
@@ -287,7 +367,7 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                 {
                     frame = pendingFrames.Dequeue();
                 }
-                else
+                else if (enumerator is not null)
                 {
                     try
                     {
@@ -309,13 +389,26 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     {
                         disconnectError = ex;
                     }
+                    catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
+                    {
+                        disconnectError = ex;
+                    }
                 }
 
                 if (frame is not null)
                 {
+                    if (frame.Retry is { } retry)
+                    {
+                        lastRetryHint = retry;
+                    }
+
                     if (!string.IsNullOrEmpty(frame.Id))
                     {
                         lastEventId = frame.Id;
+                        if (!seenFrameIds.Add(frame.Id))
+                        {
+                            continue;
+                        }
                     }
 
                     foreach (var evt in ProcessSseFrame(
@@ -329,7 +422,6 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                                  emittedReasoningLengths,
                                  emittedCompactionParts,
                                  ref latestUsage,
-                                 ref sawFinishStop,
                                  ref turnTerminated,
                                  NextSeq))
                     {
@@ -344,26 +436,103 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     break;
                 }
 
-                // Stream closed or stalled before session.idle.
-                if (reconnectAttempts >= _options.SseMaxReconnectAttempts)
+                // Stream closed or stalled before explicit session.idle / session.status:idle.
+                if (enumerator is not null)
                 {
-                    if (sawFinishStop)
+                    await enumerator.DisposeAsync().ConfigureAwait(false);
+                    enumerator = null;
+                }
+
+                if (subscription is not null)
+                {
+                    await subscription.DisposeAsync().ConfigureAwait(false);
+                    subscription = null;
+                }
+
+                IReadOnlyList<OpenCodeV1Message>? caughtUpMessages = null;
+                var reconnected = false;
+
+                while (reconnectAttempts < _options.SseMaxReconnectAttempts)
+                {
+                    reconnectAttempts++;
+                    var delay = OpenCodeHttpHelpers.ComputeReconnectDelay(
+                        reconnectAttempts,
+                        _options.SseReconnectDelay,
+                        _options.SseMaxReconnectDelay,
+                        lastRetryHint);
+                    if (delay > TimeSpan.Zero)
                     {
-                        yield return new ProviderEvent.TurnCompleted(latestUsage, TurnStopReason.EndTurn)
-                        {
-                            InstanceId = InstanceId,
-                            ThreadId = session.ThreadId,
-                            OwnerEpoch = session.OwnerEpoch,
-                            RunId = turn.RunId,
-                            Sequence = NextSeq(),
-                            OccurredAt = _timeProvider.GetUtcNow(),
-                        };
-                        yield break;
+                        await Task.Delay(delay, _timeProvider, ct).ConfigureAwait(false);
                     }
 
+                    OpenCodeSseSubscription? candidateSub = null;
+                    IAsyncEnumerator<OpenCodeSseFrame>? candidateEnum = null;
+                    try
+                    {
+                        var reconnectOptions = sseOptions with { InitialLastEventId = lastEventId };
+                        candidateSub = await _sseReader.SubscribeAsync(sseUri, reconnectOptions, ct).ConfigureAwait(false);
+                        candidateEnum = candidateSub.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
+
+                        // Consume server.connected on the reconnected stream.
+                        if (await candidateEnum.MoveNextAsync().ConfigureAwait(false))
+                        {
+                            var reconnectedFrame = candidateEnum.Current;
+                            if (reconnectedFrame.Retry is { } recRetry)
+                            {
+                                lastRetryHint = recRetry;
+                            }
+
+                            var isDuplicate = false;
+                            if (!string.IsNullOrEmpty(reconnectedFrame.Id))
+                            {
+                                lastEventId = reconnectedFrame.Id;
+                                isDuplicate = !seenFrameIds.Add(reconnectedFrame.Id);
+                            }
+
+                            if (!isDuplicate && !IsServerConnectedEvent(reconnectedFrame))
+                            {
+                                pendingFrames.Enqueue(reconnectedFrame);
+                            }
+                        }
+
+                        // Message history catch-up after reconnect (v1_sse_stream_and_recovery.jsonl).
+                        caughtUpMessages = await _http.ListMessagesAsync(sessionId, workspacePath, ct).ConfigureAwait(false);
+                        subscription = candidateSub;
+                        enumerator = candidateEnum;
+                        candidateSub = null;
+                        candidateEnum = null;
+                        reconnected = true;
+                        break;
+                    }
+                    catch (OpenCodeSseStallException ex) when (!ct.IsCancellationRequested)
+                    {
+                        wasStalled = true;
+                        disconnectError = ex;
+                    }
+                    catch (Exception ex) when (ex is IOException or HttpRequestException or OpenCodeSseProtocolException or OpenCodeProtocolException or TimeoutException &&
+                                               !ct.IsCancellationRequested)
+                    {
+                        disconnectError = ex;
+                    }
+                    finally
+                    {
+                        if (candidateEnum is not null)
+                        {
+                            await candidateEnum.DisposeAsync().ConfigureAwait(false);
+                        }
+
+                        if (candidateSub is not null)
+                        {
+                            await candidateSub.DisposeAsync().ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                if (!reconnected)
+                {
                     var failureKind = wasStalled ? ProviderFailureKind.StreamStalled : ProviderFailureKind.Transport;
                     var message = disconnectError?.Message ?? "OpenCode v1 SSE stream ended unexpectedly before session.idle.";
-                    yield return new ProviderEvent.TurnFailed(failureKind, message, Retryable: true)
+                    yield return new ProviderEvent.TurnFailed(failureKind, Redact(message), Retryable: true)
                     {
                         InstanceId = InstanceId,
                         ThreadId = session.ThreadId,
@@ -375,59 +544,38 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     yield break;
                 }
 
-                // Dispose broken subscription, wait backoff, reconnect with Last-Event-ID, and run session.messages catch-up.
-                await enumerator.DisposeAsync().ConfigureAwait(false);
-                await subscription.DisposeAsync().ConfigureAwait(false);
-
-                reconnectAttempts++;
-                if (_options.SseReconnectDelay > TimeSpan.Zero)
+                if (caughtUpMessages is not null)
                 {
-                    await Task.Delay(_options.SseReconnectDelay, _timeProvider, ct).ConfigureAwait(false);
-                }
-
-                var reconnectOptions = sseOptions with { InitialLastEventId = lastEventId };
-                subscription = await _sseReader.SubscribeAsync(sseUri, reconnectOptions, ct).ConfigureAwait(false);
-                enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
-
-                // Consume server.connected on the reconnected stream.
-                if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-                {
-                    var reconnectedFrame = enumerator.Current;
-                    if (!string.IsNullOrEmpty(reconnectedFrame.Id))
+                    foreach (var evt in ReconcileMessages(
+                                 caughtUpMessages,
+                                 session,
+                                 turn,
+                                 userMessageId,
+                                 startedTools,
+                                 completedTools,
+                                 emittedTextLengths,
+                                 emittedReasoningLengths,
+                                 emittedCompactionParts,
+                                 ref latestUsage,
+                                 ref turnTerminated,
+                                 NextSeq))
                     {
-                        lastEventId = reconnectedFrame.Id;
+                        yield return Stamp(evt);
                     }
-
-                    if (!IsServerConnectedEvent(reconnectedFrame))
-                    {
-                        pendingFrames.Enqueue(reconnectedFrame);
-                    }
-                }
-
-                // Message history catch-up after reconnect (v1_sse_stream_and_recovery.jsonl).
-                var messages = await _http.ListMessagesAsync(sessionId, workspacePath, ct).ConfigureAwait(false);
-                foreach (var evt in ReconcileMessages(
-                             messages,
-                             session,
-                             turn,
-                             userMessageId,
-                             startedTools,
-                             completedTools,
-                             emittedTextLengths,
-                             emittedReasoningLengths,
-                             emittedCompactionParts,
-                             ref latestUsage,
-                             ref sawFinishStop,
-                             NextSeq))
-                {
-                    yield return Stamp(evt);
                 }
             }
         }
         finally
         {
-            await enumerator.DisposeAsync().ConfigureAwait(false);
-            await subscription.DisposeAsync().ConfigureAwait(false);
+            if (enumerator is not null)
+            {
+                await enumerator.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (subscription is not null)
+            {
+                await subscription.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
@@ -487,7 +635,9 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         var providerId = lastAssistant?.Info.ProviderId ?? _options.DefaultProviderId ?? "opencode";
         var modelId = lastAssistant?.Info.ModelId ?? _options.DefaultModelId ?? "default";
         var tokensBefore = lastAssistant is not null
-            ? (lastAssistant.Info.Tokens.Input > 0 ? lastAssistant.Info.Tokens.Input : lastAssistant.Info.Tokens.Total)
+            ? (OpenCodeHttpHelpers.ComputeContextTokens(lastAssistant.Info.Tokens) is var ctx && ctx > 0
+                ? ctx
+                : lastAssistant.Info.Tokens.Total)
             : 0;
 
         var ok = await _http.SummarizeAsync(sessionId, providerId, modelId, workspacePath, ct).ConfigureAwait(false);
@@ -573,7 +723,19 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         {
             throw new InvalidOperationException("ProviderSession generation does not match OpenCode v1.");
         }
+
+        if (!_sessions.TryGetValue(session.ThreadId, out var record))
+        {
+            throw new InvalidOperationException("No active OpenCode v1 session record exists for this thread.");
+        }
+
+        if (record.OwnerEpoch != session.OwnerEpoch || record.ActiveSessionId != session.NativeSessionId)
+        {
+            throw new InvalidOperationException("ProviderSession is stale or does not match the active OpenCode v1 session record.");
+        }
     }
+
+    private string Redact(string? text) => OpenCodeHttpHelpers.RedactSecrets(text, _serverPassword);
 
     private List<ProviderEvent> ProcessSseFrame(
         OpenCodeSseFrame frame,
@@ -586,7 +748,6 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         Dictionary<string, int> emittedReasoningLengths,
         HashSet<string> emittedCompactionParts,
         ref TokenUsage latestUsage,
-        ref bool sawFinishStop,
         ref bool turnTerminated,
         Func<long> nextSeq)
     {
@@ -603,27 +764,7 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         }
         catch (JsonException)
         {
-            results.Add(new ProviderEvent.RawDiagnostic("opencode-v1.sse.unreadable", frame.Data)
-            {
-                InstanceId = InstanceId,
-                ThreadId = session.ThreadId,
-                OwnerEpoch = session.OwnerEpoch,
-                RunId = turn.RunId,
-                Sequence = nextSeq(),
-                OccurredAt = _timeProvider.GetUtcNow(),
-            });
-            results.Add(new ProviderEvent.TurnFailed(
-                ProviderFailureKind.Protocol,
-                "Received malformed JSON on OpenCode v1 SSE stream.",
-                Retryable: false)
-            {
-                InstanceId = InstanceId,
-                ThreadId = session.ThreadId,
-                OwnerEpoch = session.OwnerEpoch,
-                RunId = turn.RunId,
-                Sequence = nextSeq(),
-                OccurredAt = _timeProvider.GetUtcNow(),
-            });
+            EmitProtocolFailure(results, session, turn, frame.Data, "Received malformed JSON on OpenCode v1 SSE stream.", nextSeq);
             turnTerminated = true;
             return results;
         }
@@ -633,12 +774,20 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
+                EmitProtocolFailure(results, session, turn, frame.Data, "Received non-object SSE event payload from OpenCode v1.", nextSeq);
+                turnTerminated = true;
                 return results;
             }
 
             var eventType = OpenCodeHttpHelpers.ReadString(root, "type");
-            if (string.IsNullOrWhiteSpace(eventType) ||
-                string.Equals(eventType, "server.connected", StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(eventType))
+            {
+                EmitProtocolFailure(results, session, turn, frame.Data, "Received OpenCode v1 SSE event missing required 'type' field.", nextSeq);
+                turnTerminated = true;
+                return results;
+            }
+
+            if (string.Equals(eventType, "server.connected", StringComparison.Ordinal))
             {
                 return results;
             }
@@ -659,11 +808,13 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
 
             if (!root.TryGetProperty("properties", out var props) || props.ValueKind != JsonValueKind.Object)
             {
+                EmitProtocolFailure(results, session, turn, frame.Data, "Received OpenCode v1 SSE event missing required 'properties' object.", nextSeq);
+                turnTerminated = true;
                 return results;
             }
 
             var eventSessionId = ExtractSessionId(props);
-            if (!string.IsNullOrWhiteSpace(eventSessionId) &&
+            if (string.IsNullOrWhiteSpace(eventSessionId) ||
                 !string.Equals(eventSessionId, expectedSessionId, StringComparison.Ordinal))
             {
                 return results;
@@ -675,6 +826,12 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     if (props.TryGetProperty("part", out var partEl) &&
                         OpenCodeV1HttpClient.TryParsePart(partEl, out var part))
                     {
+                        if (!string.IsNullOrWhiteSpace(part.SessionId) &&
+                            !string.Equals(part.SessionId, expectedSessionId, StringComparison.Ordinal))
+                        {
+                            return results;
+                        }
+
                         var explicitDelta = OpenCodeHttpHelpers.ReadString(props, "delta");
                         EmitEventsForPart(
                             part,
@@ -697,12 +854,21 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     if (props.TryGetProperty("info", out var infoEl) &&
                         OpenCodeV1HttpClient.TryParseMessageInfo(infoEl, out var info))
                     {
+                        if (!string.IsNullOrWhiteSpace(info.SessionId) &&
+                            !string.Equals(info.SessionId, expectedSessionId, StringComparison.Ordinal))
+                        {
+                            return results;
+                        }
+
                         if (string.Equals(info.Role, "assistant", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (info.Tokens.Total > 0 || info.CostUsd > 0)
+                            if ((info.Tokens.Total > 0 || info.CostUsd > 0) && info.Tokens != latestUsage)
                             {
                                 latestUsage = info.Tokens;
-                                results.Add(new ProviderEvent.UsageUpdated(info.Tokens, info.Tokens.Input, null)
+                                results.Add(new ProviderEvent.UsageUpdated(
+                                    info.Tokens,
+                                    OpenCodeHttpHelpers.ComputeContextTokens(info.Tokens),
+                                    null)
                                 {
                                     InstanceId = InstanceId,
                                     ThreadId = session.ThreadId,
@@ -713,16 +879,11 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                                 });
                             }
 
-                            if (!string.IsNullOrWhiteSpace(info.Finish))
-                            {
-                                sawFinishStop = true;
-                            }
-
                             if (!string.IsNullOrWhiteSpace(info.ErrorMessage))
                             {
                                 results.Add(new ProviderEvent.TurnFailed(
                                     ProviderFailureKind.Unknown,
-                                    info.ErrorMessage,
+                                    Redact(info.ErrorMessage),
                                     Retryable: false)
                                 {
                                     InstanceId = InstanceId,
@@ -746,7 +907,7 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                             : "OpenCode v1 session error.");
                     results.Add(new ProviderEvent.TurnFailed(
                         ProviderFailureKind.Unknown,
-                        errMessage,
+                        Redact(errMessage),
                         Retryable: false)
                     {
                         InstanceId = InstanceId,
@@ -791,7 +952,7 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     break;
 
                 default:
-                    results.Add(new ProviderEvent.RawDiagnostic("opencode-v1.sse", frame.Data)
+                    results.Add(new ProviderEvent.RawDiagnostic("opencode-v1.sse", Redact(frame.Data))
                     {
                         InstanceId = InstanceId,
                         ThreadId = session.ThreadId,
@@ -807,6 +968,38 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         return results;
     }
 
+    private void EmitProtocolFailure(
+        List<ProviderEvent> results,
+        ProviderSession session,
+        TurnRequest turn,
+        string payload,
+        string message,
+        Func<long> nextSeq)
+    {
+        var now = _timeProvider.GetUtcNow();
+        results.Add(new ProviderEvent.RawDiagnostic("opencode-v1.sse.unreadable", Redact(payload))
+        {
+            InstanceId = InstanceId,
+            ThreadId = session.ThreadId,
+            OwnerEpoch = session.OwnerEpoch,
+            RunId = turn.RunId,
+            Sequence = nextSeq(),
+            OccurredAt = now,
+        });
+        results.Add(new ProviderEvent.TurnFailed(
+            ProviderFailureKind.Protocol,
+            Redact(message),
+            Retryable: false)
+        {
+            InstanceId = InstanceId,
+            ThreadId = session.ThreadId,
+            OwnerEpoch = session.OwnerEpoch,
+            RunId = turn.RunId,
+            Sequence = nextSeq(),
+            OccurredAt = now,
+        });
+    }
+
     private List<ProviderEvent> ReconcileMessages(
         IReadOnlyList<OpenCodeV1Message> messages,
         ProviderSession session,
@@ -818,7 +1011,7 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         Dictionary<string, int> emittedReasoningLengths,
         HashSet<string> emittedCompactionParts,
         ref TokenUsage latestUsage,
-        ref bool sawFinishStop,
+        ref bool turnTerminated,
         Func<long> nextSeq)
     {
         var results = new List<ProviderEvent>();
@@ -829,16 +1022,18 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(message.Info.ParentId) &&
-                !string.Equals(message.Info.ParentId, userMessageId, StringComparison.Ordinal))
+            if (!string.Equals(message.Info.ParentId, userMessageId, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            if (message.Info.Tokens.Total > 0 || message.Info.CostUsd > 0)
+            if ((message.Info.Tokens.Total > 0 || message.Info.CostUsd > 0) && message.Info.Tokens != latestUsage)
             {
                 latestUsage = message.Info.Tokens;
-                results.Add(new ProviderEvent.UsageUpdated(message.Info.Tokens, message.Info.Tokens.Input, null)
+                results.Add(new ProviderEvent.UsageUpdated(
+                    message.Info.Tokens,
+                    OpenCodeHttpHelpers.ComputeContextTokens(message.Info.Tokens),
+                    null)
                 {
                     InstanceId = InstanceId,
                     ThreadId = session.ThreadId,
@@ -866,9 +1061,22 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                     results);
             }
 
-            if (!string.IsNullOrWhiteSpace(message.Info.Finish))
+            if (!string.IsNullOrWhiteSpace(message.Info.ErrorMessage))
             {
-                sawFinishStop = true;
+                results.Add(new ProviderEvent.TurnFailed(
+                    ProviderFailureKind.Unknown,
+                    Redact(message.Info.ErrorMessage),
+                    Retryable: false)
+                {
+                    InstanceId = InstanceId,
+                    ThreadId = session.ThreadId,
+                    OwnerEpoch = session.OwnerEpoch,
+                    RunId = turn.RunId,
+                    Sequence = nextSeq(),
+                    OccurredAt = _timeProvider.GetUtcNow(),
+                });
+                turnTerminated = true;
+                break;
             }
         }
 
@@ -994,10 +1202,11 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
                 var compKey = !string.IsNullOrWhiteSpace(part.Id) ? part.Id : part.MessageId;
                 if (emittedCompactionParts.Add(compKey))
                 {
+                    var contextTokens = OpenCodeHttpHelpers.ComputeContextTokens(latestUsage);
                     results.Add(new ProviderEvent.CompactionTriggered(
                         Mode: part.AutoCompaction ? CompactionMode.Native : CompactionMode.Manual,
                         Trigger: part.AutoCompaction ? CompactionTrigger.Threshold : CompactionTrigger.Manual,
-                        TokensBefore: latestUsage.Input > 0 ? latestUsage.Input : null)
+                        TokensBefore: contextTokens > 0 ? contextTokens : null)
                     {
                         InstanceId = InstanceId,
                         ThreadId = session.ThreadId,
@@ -1018,26 +1227,26 @@ public sealed class OpenCodeV1Adapter : INoeProviderAdapter, IAsyncDisposable
         string? fullText,
         Dictionary<string, int> emittedLengths)
     {
+        emittedLengths.TryGetValue(key, out var alreadyEmitted);
+
+        if (!string.IsNullOrEmpty(fullText))
+        {
+            if (fullText.Length <= alreadyEmitted)
+            {
+                return null;
+            }
+
+            emittedLengths[key] = fullText.Length;
+            return fullText[alreadyEmitted..];
+        }
+
         if (!string.IsNullOrEmpty(explicitDelta))
         {
-            emittedLengths.TryGetValue(key, out var prior);
-            emittedLengths[key] = prior + explicitDelta.Length;
+            emittedLengths[key] = alreadyEmitted + explicitDelta.Length;
             return explicitDelta;
         }
 
-        if (string.IsNullOrEmpty(fullText))
-        {
-            return null;
-        }
-
-        emittedLengths.TryGetValue(key, out var alreadyEmitted);
-        if (fullText.Length <= alreadyEmitted)
-        {
-            return null;
-        }
-
-        emittedLengths[key] = fullText.Length;
-        return fullText[alreadyEmitted..];
+        return null;
     }
 
     private static string? ExtractSessionId(JsonElement props)

@@ -120,7 +120,14 @@ internal sealed class OpenCodeV1HttpClient
     {
         var safeSessionId = OpenCodeHttpHelpers.ValidatePathSegment(sessionId, nameof(sessionId));
         var uri = OpenCodeHttpHelpers.BuildUri(_baseUri, $"/session/{safeSessionId}/message", BuildDirectoryQuery(workspacePath));
-        using var doc = await SendJsonAsync(HttpMethod.Get, uri, null, "v1.session.messages", allowEmpty: false, ct)
+        using var doc = await SendJsonAsync(
+                HttpMethod.Get,
+                uri,
+                null,
+                "v1.session.messages",
+                allowEmpty: false,
+                ct,
+                maxResponseBytes: OpenCodeHttpHelpers.MaxMessageListBodyBytes)
             .ConfigureAwait(false);
 
         var root = doc!.RootElement;
@@ -256,7 +263,8 @@ internal sealed class OpenCodeV1HttpClient
         JsonNode? payload,
         string operation,
         bool allowEmpty,
-        CancellationToken ct)
+        CancellationToken ct,
+        int maxResponseBytes = OpenCodeHttpHelpers.MaxControlBodyBytes)
     {
         using var request = new HttpRequestMessage(method, uri);
         OpenCodeHttpHelpers.ApplyStandardHeaders(request, _serverPassword);
@@ -268,22 +276,23 @@ internal sealed class OpenCodeV1HttpClient
         using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
-        HttpResponseMessage response;
         try
         {
-            response = await _httpClient
+            using var response = await _httpClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+                .ConfigureAwait(false);
+
+            return await OpenCodeHttpHelpers.ReadValidatedJsonAsync(
+                    response,
+                    operation,
+                    allowEmpty,
+                    linkedCts.Token,
+                    maxResponseBytes)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             throw new TimeoutException($"OpenCode v1 operation '{operation}' timed out after {_requestTimeout.TotalSeconds:F1}s.");
-        }
-
-        using (response)
-        {
-            return await OpenCodeHttpHelpers.ReadValidatedJsonAsync(response, operation, allowEmpty, linkedCts.Token)
-                .ConfigureAwait(false);
         }
     }
 
@@ -364,10 +373,10 @@ internal sealed class OpenCodeV1HttpClient
         var summary = OpenCodeHttpHelpers.ReadBool(infoElement, "summary");
         var providerId = OpenCodeHttpHelpers.ReadString(infoElement, "providerID");
         var modelId = OpenCodeHttpHelpers.ReadString(infoElement, "modelID");
-        var costUsd = OpenCodeHttpHelpers.ReadDecimal(infoElement, "cost");
+        var costUsd = Math.Max(0m, OpenCodeHttpHelpers.ReadDecimal(infoElement, "cost"));
 
         JsonElement? tokensEl = infoElement.TryGetProperty("tokens", out var t) ? t : null;
-        var tokens = OpenCodeHttpHelpers.ParseTokenUsage(tokensEl, costUsd);
+        var tokens = OpenCodeHttpHelpers.ParseTokenUsage(tokensEl, costUsd, inclusiveComponents: true);
 
         long? createdMs = null;
         long? completedMs = null;

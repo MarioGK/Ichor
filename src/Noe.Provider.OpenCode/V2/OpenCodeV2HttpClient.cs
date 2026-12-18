@@ -159,25 +159,23 @@ internal sealed class OpenCodeV2HttpClient
         using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
-        HttpResponseMessage response;
         try
         {
-            response = await _httpClient
+            using var response = await _httpClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
                 .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-        {
-            throw new TimeoutException($"OpenCode v2 operation 'v2.session.compact' timed out after {_requestTimeout.TotalSeconds:F1}s.");
-        }
 
-        using (response)
-        {
             OpenCodeHttpHelpers.EnsureNoRedirectOrHtmlTrap(response, "v2.session.compact");
 
             if (response.StatusCode == HttpStatusCode.Conflict)
             {
-                var body = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
+                var body = await OpenCodeHttpHelpers.ReadBoundedStringAsync(
+                        response.Content,
+                        OpenCodeHttpHelpers.MaxControlBodyBytes,
+                        "v2.session.compact",
+                        response.StatusCode,
+                        linkedCts.Token)
+                    .ConfigureAwait(false);
                 string? tag = null;
                 string? msg = null;
                 if (!string.IsNullOrWhiteSpace(body) &&
@@ -207,7 +205,8 @@ internal sealed class OpenCodeV2HttpClient
                 response,
                 "v2.session.compact",
                 allowEmptyOrNoContent: true,
-                linkedCts.Token).ConfigureAwait(false);
+                linkedCts.Token,
+                maxBytes: OpenCodeHttpHelpers.MaxControlBodyBytes).ConfigureAwait(false);
 
             string? messageId = null;
             if (doc is not null)
@@ -223,6 +222,10 @@ internal sealed class OpenCodeV2HttpClient
                 ErrorTag: null,
                 ErrorMessage: null);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            throw new TimeoutException($"OpenCode v2 operation 'v2.session.compact' timed out after {_requestTimeout.TotalSeconds:F1}s.");
+        }
     }
 
     public async Task<IReadOnlyList<OpenCodeV2Message>> ListMessagesAsync(
@@ -236,7 +239,14 @@ internal sealed class OpenCodeV2HttpClient
             $"/api/session/{safeSessionId}/message",
             [new KeyValuePair<string, string?>("order", order)]);
 
-        using var doc = await SendJsonAsync(HttpMethod.Get, uri, null, "v2.message.list", allowEmpty: false, ct)
+        using var doc = await SendJsonAsync(
+                HttpMethod.Get,
+                uri,
+                null,
+                "v2.message.list",
+                allowEmpty: false,
+                ct,
+                maxResponseBytes: OpenCodeHttpHelpers.MaxMessageListBodyBytes)
             .ConfigureAwait(false);
 
         var root = doc!.RootElement;
@@ -274,7 +284,8 @@ internal sealed class OpenCodeV2HttpClient
         JsonNode? payload,
         string operation,
         bool allowEmpty,
-        CancellationToken ct)
+        CancellationToken ct,
+        int maxResponseBytes = OpenCodeHttpHelpers.MaxControlBodyBytes)
     {
         using var request = new HttpRequestMessage(method, uri);
         OpenCodeHttpHelpers.ApplyStandardHeaders(request, _serverPassword);
@@ -286,22 +297,23 @@ internal sealed class OpenCodeV2HttpClient
         using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
-        HttpResponseMessage response;
         try
         {
-            response = await _httpClient
+            using var response = await _httpClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+                .ConfigureAwait(false);
+
+            return await OpenCodeHttpHelpers.ReadValidatedJsonAsync(
+                    response,
+                    operation,
+                    allowEmpty,
+                    linkedCts.Token,
+                    maxResponseBytes)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             throw new TimeoutException($"OpenCode v2 operation '{operation}' timed out after {_requestTimeout.TotalSeconds:F1}s.");
-        }
-
-        using (response)
-        {
-            return await OpenCodeHttpHelpers.ReadValidatedJsonAsync(response, operation, allowEmpty, linkedCts.Token)
-                .ConfigureAwait(false);
         }
     }
 
