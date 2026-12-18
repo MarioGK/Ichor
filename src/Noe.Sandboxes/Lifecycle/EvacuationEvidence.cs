@@ -76,7 +76,8 @@ internal static class EvacuationChecks
         if (ack.SandboxId != m.SandboxId || ack.SandboxGeneration != m.SandboxGeneration ||
             ack.ManifestDigest != m.ManifestDigest || ack.AuthorityTerm != box.Term ||
             ack.ReplicatedToPeerId == default || ack.ReplicatedToPeerId.Value == box.Row.MeshPeerId ||
-            box.ExpectedAnchorPeerId is { } expected && ack.ReplicatedToPeerId != expected)
+            box.ExpectedAnchorPeerId is not { } expected || string.IsNullOrWhiteSpace(expected.Value) ||
+            ack.ReplicatedToPeerId != expected)
             return "Acknowledgement does not match sandbox, generation, manifest digest, peer or authority term.";
         if (proof.Threads.DistinctBy(p => p.ThreadId).Count() != proof.Threads.Count ||
             !ack.AcknowledgedThreads.Order().SequenceEqual(proof.Threads.Select(p => p.ThreadId).Order()))
@@ -97,16 +98,19 @@ internal static class EvacuationChecks
     }
 
     public static DeletionEligibility Evaluate(SandboxTransaction box, EvacuationManifest m, EvacuationEvidence? evidence,
-        LeaseId? evacuationHoldId = null)
+        LeaseId? evacuationHoldId = null, bool evidenceOnly = false)
     {
         var reasons = new List<string>();
-        foreach (var hold in box.Holds.Where(h => h.HoldId != evacuationHoldId?.Value ||
-                     !h.Kind.Equals(nameof(HoldKind.Evacuation), StringComparison.OrdinalIgnoreCase)))
-            reasons.Add($"Active {hold.Kind} hold {hold.HoldId} ({hold.OwnerRef}).");
-        if (box.Reservations != 0)
-            reasons.Add("Active placement reservations remain.");
-        if (box.Row.MeshPeerId is not null && box.Control.NetBirdPeerId is null)
-            reasons.Add("Missing external NetBird identity for enrolled peer.");
+        if (!evidenceOnly)
+        {
+            foreach (var hold in box.Holds.Where(h => h.HoldId != evacuationHoldId?.Value ||
+                         !h.Kind.Equals(nameof(HoldKind.Evacuation), StringComparison.OrdinalIgnoreCase)))
+                reasons.Add($"Active {hold.Kind} hold {hold.HoldId} ({hold.OwnerRef}).");
+            if (box.Reservations != 0)
+                reasons.Add("Active placement reservations remain.");
+            if (box.Row.MeshPeerId is not null && box.Control.NetBirdPeerId is null)
+                reasons.Add("Missing external NetBird identity for enrolled peer.");
+        }
         if (evidence is null)
             reasons.Add("No durable anchor acknowledgement for this manifest.");
         else

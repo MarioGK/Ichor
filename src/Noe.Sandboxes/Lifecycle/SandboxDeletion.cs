@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Sandboxes;
@@ -10,18 +11,21 @@ using Noe.Data.Entities;
 using Noe.Ledger;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
+using Noe.Sandboxes.StaticHost;
 
 namespace Noe.Sandboxes.Lifecycle;
 
 internal sealed record SandboxDelete(SandboxExternalId ExternalId, DeletionReceiptId ReceiptId);
 internal sealed record PeerDelete(string NetBirdPeerId, SandboxId SandboxId, JournalGeneration Generation);
 
-public sealed class SandboxDeleteReconciler(ISandboxProvider provider) : IEffectReconciler
+public sealed class SandboxDeleteReconciler([FromKeyedServices("managed")] ISandboxProvider provider) : IEffectReconciler
 {
     public string EffectKind => "sbx-delete";
 
     public async ValueTask<ReconcileResult> ReconcileAsync(EffectRecord record, CancellationToken ct)
     {
+        if (provider is StaticHostProvider)
+            return new(ReconcileOutcome.StillUnknown);
         var target = JsonSerializer.Deserialize<SandboxDelete>(record.PayloadJson)!;
         try
         {
@@ -59,18 +63,25 @@ public sealed partial class SandboxEvacuationService
     public ValueTask<NoeResult<DeletionReceipt>> EvacuateAndDeleteAsync(SandboxId sandboxId, AuthorityTerm term,
         CancellationToken ct) => DeleteWithEvacuationAsync(sandboxId, term, ct);
 
-    public async ValueTask<NoeResult<DeletionReceipt>> DeleteWithEvacuationAsync(SandboxId sandboxId,
-        AuthorityTerm term, CancellationToken ct = default)
+    public ValueTask<NoeResult<DeletionReceipt>> DeleteWithEvacuationAsync(SandboxId sandboxId,
+        AuthorityTerm term, CancellationToken ct = default) =>
+        DeleteWithDeadlineAsync(sandboxId, term, null, ct);
+
+    internal async ValueTask<NoeResult<DeletionReceipt>> DeleteWithDeadlineAsync(SandboxId sandboxId,
+        AuthorityTerm term, SandboxDeadline? deadline, CancellationToken ct)
     {
         var gate = DeleteGate(sandboxId);
         await gate.WaitAsync(ct);
-        try { return await DeleteCore(sandboxId, term, ct); }
+        try { return await DeleteCore(sandboxId, term, deadline, ct); }
         finally { gate.Release(); }
     }
 
-    private async ValueTask<NoeResult<DeletionReceipt>> DeleteCore(SandboxId sandboxId, AuthorityTerm term, CancellationToken ct)
+    private async ValueTask<NoeResult<DeletionReceipt>> DeleteCore(SandboxId sandboxId, AuthorityTerm term,
+        SandboxDeadline? deadline, CancellationToken ct)
     {
         var status = await store.GetStatusAsync(sandboxId, ct);
+        if (provider() is StaticHostProvider)
+            return Refuse<DeletionReceipt>("Managed deletion requires a managed provider.");
         var execution = ledger();
         LifecycleHold? hold = null;
         if (status.State == SandboxState.Sleeping)
@@ -85,7 +96,7 @@ public sealed partial class SandboxEvacuationService
         }
         try
         {
-            var prepared = await store.WithSandbox(sandboxId, box => Prepare(box, term, hold, execution), ct);
+            var prepared = await store.WithSandbox(sandboxId, box => Prepare(box, term, hold, execution, deadline), ct);
             if (!prepared.IsSuccess)
                 return Refuse<DeletionReceipt>(prepared.Error.Message);
             hold = null; // The Deleting transaction consumed the lease.
@@ -93,7 +104,33 @@ public sealed partial class SandboxEvacuationService
             var effect = await execution.PlanAsync(plan.Sandbox, ct);
             var peer = plan.Peer is null ? null : await execution.PlanAsync(plan.Peer, ct);
             var receipt = plan.Receipt;
-            if (status.State == SandboxState.Deleting && effect.EffectState == EffectState.Planned)
+            if (status.State == SandboxState.Deleting && receipt.AuthorityTerm < term &&
+                effect.EffectState != EffectState.Confirmed)
+            {
+                // A new authority may confirm absence without new evidence. A still-present
+                // VM needs a fresh anchor acknowledgement, drill, receipt and dispatch.
+                SandboxInfo? present;
+                try { present = await provider().GetAsync(receipt.ExternalId, ct); }
+                catch (Exception ex) when (SandboxDeleteReconciler.IsNotFound(ex)) { present = null; }
+                if (present is null || present.State == SandboxState.Deleted)
+                {
+                    if (effect.EffectState == EffectState.Planned)
+                        await execution.MarkDispatchedAsync(effect.EffectId, term, ct);
+                    effect = await execution.ConfirmAsync(effect.EffectId, new("""{"sandbox":"absent"}""", 404), ct);
+                }
+                else
+                {
+                    var renewed = await store.WithSandbox(sandboxId, box =>
+                        Reauthorize(box, term, receipt, present, execution), ct);
+                    if (!renewed.IsSuccess)
+                        return Refuse<DeletionReceipt>(renewed.Error.Message);
+                    if (effect.EffectState != EffectState.Failed)
+                        await execution.FailAsync(effect.EffectId, new("Superseded after management confirmed presence."), ct);
+                    receipt = renewed.Value.Receipt;
+                    effect = await execution.PlanAsync(renewed.Value.Sandbox, ct);
+                }
+            }
+            else if (status.State == SandboxState.Deleting && effect.EffectState == EffectState.Planned)
             {
                 // A crash can precede even the first dispatch. Observe existence before deciding
                 // whether a destructive call is still needed, including after a term change.
@@ -105,13 +142,14 @@ public sealed partial class SandboxEvacuationService
                 }
             }
             if (!await Dispatch(execution, effect, term,
-                () => new ValueTask<bool>(IsVerifiedAsync(receipt.ExternalId, receipt.ReceiptId, ct)),
+                allowPlanned => store.Write(db => ValidReceipt(db, receipt.ExternalId, receipt.ReceiptId,
+                    dispatch: true, allowPlanned: allowPlanned) is not null, ct),
                 token => provider().DeleteAsync(receipt.ExternalId, receipt.ReceiptId, token), ct))
                 return Refuse<DeletionReceipt>("Sandbox deletion lacks current authorization or is unconfirmed. Reconciliation required.");
 
             await store.WithSandbox(sandboxId, box =>
             {
-                if (box.Generation != receipt.SandboxGeneration || box.ExternalId != receipt.ExternalId || box.Term != term)
+                if (box.Generation != receipt.SandboxGeneration || box.ExternalId != receipt.ExternalId || !box.Authoritative(term))
                     throw new InvalidOperationException("Sandbox generation or authority changed after deletion.");
                 if (box.State == SandboxState.Deleting)
                 {
@@ -138,16 +176,19 @@ public sealed partial class SandboxEvacuationService
     }
 
     private NoeResult<DeletePlan> Prepare(SandboxTransaction box, AuthorityTerm term, LifecycleHold? hold,
-        IExecutionLedger execution)
+        IExecutionLedger execution, SandboxDeadline? deadline)
     {
-        if (term != box.Term)
+        if (deadline is not null && (!box.Matches(deadline) ||
+            (deadline.Action == "delete" ? box.State != SandboxState.Sleeping : box.State != SandboxState.Deleting)))
+            return Refuse<DeletePlan>("Superseded deletion deadline.");
+        if (!box.Authoritative(term))
             return Refuse<DeletePlan>("Stale deletion authority.");
         DeletionReceipt receipt;
         if (box.State == SandboxState.Sleeping && hold is not null &&
             box.Holds.Find(h => h.HoldId == hold.HoldId.Value && h.AuthorityTerm == term.Value &&
                 SandboxTransaction.IsKind(h, HoldKind.Evacuation)) is { } lease)
         {
-            var manifest = Current(box, evacuationHoldId: hold.HoldId);
+            var manifest = Current(box, rebuild: deadline is not null, evacuationHoldId: hold.HoldId);
             if (!manifest.IsSuccess)
                 return Refuse<DeletePlan>(manifest.Error.Message);
             var ack = Verify(box, manifest.Value, term, hold.HoldId);
@@ -164,8 +205,7 @@ public sealed partial class SandboxEvacuationService
         }
         else if (box.State is SandboxState.Deleting or SandboxState.Deleted)
         {
-            var existing = box.Db.Set<DeletionReceiptEntity>().SingleOrDefault(r =>
-                r.SandboxId == box.Row.SandboxId && r.SandboxGeneration == box.Row.Generation);
+            var existing = ActiveReceipt(box);
             if (ReadReceipt(box.Db, existing) is not { } previous || previous.ExternalId != box.ExternalId)
                 return Refuse<DeletePlan>("No verified receipt for deletion recovery.");
             receipt = previous;
@@ -173,12 +213,45 @@ public sealed partial class SandboxEvacuationService
         else
             return Refuse<DeletePlan>("Deletion requires a sleeping sandbox and an evacuation lease.");
 
-        var key = $"sbx-delete:{box.Id}:{box.Generation}";
-        var sandbox = new EffectIntent(new(key), "sbx-delete", default,
+        return PlanDeletion(box, receipt, execution);
+    }
+
+    private NoeResult<DeletePlan> Reauthorize(SandboxTransaction box, AuthorityTerm term,
+        DeletionReceipt previous, SandboxInfo present, IExecutionLedger execution)
+    {
+        if (!box.Authoritative(term) || box.State != SandboxState.Deleting ||
+            box.Row.AuthorityTerm != previous.AuthorityTerm.Value || previous.AuthorityTerm >= term ||
+            ActiveReceipt(box)?.ReceiptId != previous.ReceiptId.Value ||
+            present.SandboxId != box.Id || present.ExternalId != box.ExternalId ||
+            present.Generation != box.Generation || present.State is SandboxState.Deleting or SandboxState.Deleted)
+            return Refuse<DeletePlan>("Management did not confirm the pending sandbox generation.");
+        var manifest = Current(box);
+        if (!manifest.IsSuccess)
+            return Refuse<DeletePlan>(manifest.Error.Message);
+        var ack = Verify(box, manifest.Value, term);
+        if (!ack.IsSuccess)
+            return Refuse<DeletePlan>(ack.Error.Message);
+        var issued = Issue(box, manifest.Value, ack.Value, reauthorizing: true);
+        if (!issued.IsSuccess)
+            return Refuse<DeletePlan>(issued.Error.Message);
+        box.Control.DeleteIntentKey = $"sbx-delete:{box.Id}:{box.Generation}:{term}";
+        box.Transition(SandboxState.Deleting);
+        return PlanDeletion(box, issued.Value, execution);
+    }
+
+    private static EffectIntent DeleteIntent(SandboxTransaction box, DeletionReceipt receipt)
+    {
+        var key = box.Control.DeleteIntentKey ?? $"sbx-delete:{box.Id}:{box.Generation}";
+        return new(new(key), "sbx-delete", default,
             JsonSerializer.Serialize(new SandboxDelete(box.ExternalId, receipt.ReceiptId)), key);
+    }
+
+    private static NoeResult<DeletePlan> PlanDeletion(SandboxTransaction box, DeletionReceipt receipt, IExecutionLedger execution)
+    {
+        var sandbox = DeleteIntent(box, receipt);
         var peer = PeerIntent(box);
-        // With the production ledger the receipt, Deleting transition and BOTH durable intents
-        // share a commit. Recovery can always find the peer even after the VM has vanished.
+        // The SQLite ledger shares the receipt and Deleting transaction. The quorum
+        // wrapper needs to expose this same write-unit planning operation.
         if (execution is SqliteExecutionLedger sqlite)
         {
             sqlite.Plan(box.Db.Unit, sandbox);
@@ -214,7 +287,7 @@ public sealed partial class SandboxEvacuationService
         try
         {
             var intent = await store.WithSandbox(id, box =>
-                box.Term == term && box.State == SandboxState.Deleted ? PeerIntent(box) : null, ct);
+                box.Authoritative(term) && box.State == SandboxState.Deleted ? PeerIntent(box) : null, ct);
             if (intent is null || prior is not null && prior.IntentKey != intent.IntentKey)
                 return false;
             var record = await ledger().PlanAsync(intent, ct);
@@ -227,8 +300,8 @@ public sealed partial class SandboxEvacuationService
     {
         var target = JsonSerializer.Deserialize<PeerDelete>(record.PayloadJson)!;
         if (!await Dispatch(ledger(), record, term,
-            () => store.WithSandbox(target.SandboxId, box =>
-                box.State == SandboxState.Deleted && box.Generation == target.Generation && box.Term == term &&
+            _ => store.WithSandbox(target.SandboxId, box =>
+                box.State == SandboxState.Deleted && box.Generation == target.Generation && box.Authoritative(term) &&
                 box.Control.NetBirdPeerId == target.NetBirdPeerId && DrillVerified(box), ct),
             token => mesh.DeletePeerAsync(target.NetBirdPeerId, token), ct))
             return false;
@@ -241,13 +314,13 @@ public sealed partial class SandboxEvacuationService
     }
 
     private static async ValueTask<bool> Dispatch(IExecutionLedger ledger, EffectRecord effect, AuthorityTerm term,
-        Func<ValueTask<bool>> authorized, Func<CancellationToken, Task> delete, CancellationToken ct)
+        Func<bool, ValueTask<bool>> authorized, Func<CancellationToken, Task> delete, CancellationToken ct)
     {
         if (effect.EffectState == EffectState.Confirmed)
             return true;
         if (effect.EffectState == EffectState.Planned)
         {
-            if (!await authorized())
+            if (!await authorized(true))
                 return false;
             effect = await ledger.MarkDispatchedAsync(effect.EffectId, term, ct);
         }
@@ -264,7 +337,7 @@ public sealed partial class SandboxEvacuationService
 
         // A lost response may be reconciled even if the drill expired. Only the actual
         // destructive call (including a retry after GET) requires live authorization.
-        if (!await authorized())
+        if (!await authorized(false))
             return false;
         int? response = null;
         try { await delete(ct); }

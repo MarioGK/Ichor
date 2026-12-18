@@ -5,6 +5,7 @@ using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
+using Noe.Sandboxes.Lifecycle;
 
 namespace Noe.Sandboxes.Bootstrap;
 
@@ -20,6 +21,8 @@ public sealed class SandboxBootstrapCoordinator
     private readonly Func<AuthorityTerm>? _currentTerm;
     private readonly bool _allowStandaloneStart;
     private readonly IBootstrapTokenStore _tokenStore;
+    private readonly SemaphoreSlim _cleanupGate = new(1, 1);
+    private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(15);
     private readonly IBootstrapEnvCleaner _envCleaner;
     private readonly ISandboxStateTracker _stateTracker;
     private readonly SandboxBootstrapOptions _options;
@@ -160,124 +163,83 @@ public sealed class SandboxBootstrapCoordinator
 
         byte[] presentedSha256 = BootstrapCrypto.ComputeSha256Bytes(token);
         BootstrapRedemptionResult redemption = await _tokenStore
-            .TryRedeemAsync(sandboxId, presentedSha256, nowUtc, expectedPeerId, expectedGeneration, ct)
+            .TryRedeemAsync(sandboxId, presentedSha256, nowUtc, expectedPeerId, expectedGeneration, ct, externalIdOverride)
             .ConfigureAwait(false);
 
-        if (!redemption.Succeeded || redemption.Record is null)
+        if (redemption.Record is not { } record ||
+            redemption.Status is not (BootstrapRedemptionStatus.Succeeded or BootstrapRedemptionStatus.AlreadyRedeemed))
         {
-            _logger.LogWarning(
-                "Rejected bootstrap token redemption for sandbox {SandboxId} with status {Status}.",
-                sandboxId.Value,
-                redemption.Status);
-
-            return new BootstrapCompletionResult(
-                Succeeded: false,
-                Status: redemption.Status,
-                SandboxId: sandboxId,
-                ExternalId: externalIdOverride ?? redemption.Record?.ExternalId,
-                PeerId: redemption.Record?.PeerId ?? expectedPeerId,
-                Generation: redemption.Record?.Generation ?? expectedGeneration,
-                EnvUnsetAttempted: false,
-                EnvUnsetSucceeded: false,
-                EnvUnsetError: null,
-                MeshSetupKeyRevokeAttempted: false,
-                MeshSetupKeyRevoked: false,
-                MeshSetupKeyRevokeError: null,
-                CompletedAtUtc: nowUtc,
-                DiagnosticMessage: redemption.FailureReason);
+            _logger.LogWarning("Rejected bootstrap redemption for sandbox {SandboxId} with status {Status}.",
+                sandboxId.Value, redemption.Status);
+            return new(false, redemption.Status, sandboxId, redemption.Record?.ExternalId, expectedPeerId,
+                expectedGeneration, false, false, null, false, false, null, nowUtc, redemption.FailureReason);
         }
 
-        BootstrapTokenRecord record = redemption.Record;
-        SandboxExternalId? effectiveExternalId = externalIdOverride ?? record.ExternalId;
-
-        bool meshRevokeAttempted = false;
-        bool meshRevoked = false;
-        Exception? meshRevokeError = null;
-
-        bool envUnsetAttempted = false;
-        bool envUnsetSucceeded = false;
-        Exception? envUnsetError = null;
-
-        // 1. Revoke NetBird one-off setup key (optional callback or injected revoker).
-        //    Non-cancellation failures are captured so PATCH env unset STILL ALWAYS executes.
-        if (!string.IsNullOrWhiteSpace(record.MeshSetupKeyId))
+        // A valid replay may resume unfinished obligations but never authenticates again.
+        var cleanup = await RunCleanupAsync(record.TokenHash, revokeMeshSetupKeyCallback).ConfigureAwait(false);
+        if (redemption.Succeeded && record.ExternalId is { } external)
         {
-            Func<string, CancellationToken, Task>? revoker = revokeMeshSetupKeyCallback
-                ?? (_meshSetupKeyRevoker is not null ? _meshSetupKeyRevoker.RevokeSetupKeyAsync : null);
+            using var timeout = new CancellationTokenSource(CleanupTimeout);
+            await _stateTracker.MarkReadinessStageAsync(external, GuestReadinessStage.Authenticated, nowUtc,
+                timeout.Token).ConfigureAwait(false);
+        }
 
-            if (revoker is not null)
+        return new(redemption.Succeeded, redemption.Status, sandboxId, record.ExternalId, record.PeerId, record.Generation,
+            cleanup.EnvAttempted, cleanup.EnvAttempted && cleanup.EnvError is null, cleanup.EnvError,
+            cleanup.MeshAttempted, cleanup.MeshAttempted && cleanup.MeshError is null, cleanup.MeshError, nowUtc,
+            BuildCleanupDiagnostic(cleanup.MeshError, cleanup.EnvError) ?? redemption.FailureReason);
+    }
+
+    public async Task RetryPendingCleanupsAsync(CancellationToken ct = default)
+    {
+        foreach (var item in await _tokenStore.PendingAsync(null, ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            await RunCleanupAsync(item.TokenHash, null).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(bool MeshAttempted, Exception? MeshError, bool EnvAttempted, Exception? EnvError)>
+        RunCleanupAsync(Sha256Digest hash, Func<string, CancellationToken, Task>? revoke)
+    {
+        await _cleanupGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            using var readTimeout = new CancellationTokenSource(CleanupTimeout);
+            var item = (await _tokenStore.PendingAsync(hash, readTimeout.Token).ConfigureAwait(false)).SingleOrDefault();
+            if (item is null)
+                return default;
+
+            // Each obligation has an independent budget, including durable confirmation.
+            async Task<Exception?> Attempt(BootstrapCleanupAction action, Func<CancellationToken, Task> perform)
             {
-                meshRevokeAttempted = true;
+                using var timeout = new CancellationTokenSource(CleanupTimeout);
                 try
                 {
-                    await revoker(record.MeshSetupKeyId, ct).ConfigureAwait(false);
-                    meshRevoked = true;
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
+                    await perform(timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
+                    await _tokenStore.ConfirmAsync(hash, action, timeout.Token).ConfigureAwait(false);
+                    return null;
                 }
                 catch (Exception ex)
                 {
-                    meshRevokeError = ex;
-                    _logger.LogWarning(
-                        ex,
-                        "Mesh setup-key revocation failed after bootstrap redemption for sandbox {SandboxId}; continuing with PATCH NOE_BOOTSTRAP_TOKEN unset.",
-                        sandboxId.Value);
+                    _logger.LogWarning("Bootstrap cleanup {Action} remains pending for {SandboxId} ({ErrorType}).",
+                        action, item.SandboxId, ex.GetType().Name);
+                    return ex;
                 }
             }
+
+            if (revoke is null && _meshSetupKeyRevoker is not null)
+                revoke = _meshSetupKeyRevoker.RevokeSetupKeyAsync;
+            var meshAttempted = item.SetupKeyId is not null && revoke is not null;
+            var meshError = meshAttempted
+                ? await Attempt(BootstrapCleanupAction.SetupKeyRevocation, token => revoke!(item.SetupKeyId!, token))
+                : null;
+            var envError = item.ExternalId is { } external
+                ? await Attempt(BootstrapCleanupAction.EnvCleanup, token => _envCleaner.UnsetBootstrapTokenAsync(external, token))
+                : null;
+            return (meshAttempted, meshError, item.ExternalId is not null, envError);
         }
-
-        // 2. ALWAYS unset NOE_BOOTSTRAP_TOKEN via PATCH /v1/instances/{id} when an external ID is known.
-        if (effectiveExternalId is { } extId && !string.IsNullOrEmpty(extId.Value))
-        {
-            envUnsetAttempted = true;
-            try
-            {
-                await _envCleaner.UnsetBootstrapTokenAsync(extId, ct).ConfigureAwait(false);
-                envUnsetSucceeded = true;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                envUnsetError = ex;
-                _logger.LogWarning(
-                    ex,
-                    "Failed to unset NOE_BOOTSTRAP_TOKEN via PATCH for sandbox {SandboxId} (external {ExternalId}); token remains invalidated server-side.",
-                    sandboxId.Value,
-                    extId.Value);
-            }
-
-            await _stateTracker.MarkReadinessStageAsync(extId, GuestReadinessStage.Authenticated, nowUtc, ct).ConfigureAwait(false);
-        }
-
-        string? diagnostic = BuildCleanupDiagnostic(meshRevokeError, envUnsetError);
-        _logger.LogInformation(
-            "Completed single-use bootstrap redemption for sandbox {SandboxId} (peer {PeerId}, generation {Generation}, envUnset={EnvUnset}, meshKeyRevoked={MeshRevoked}).",
-            sandboxId.Value,
-            record.PeerId.Value,
-            record.Generation.Value,
-            envUnsetSucceeded,
-            meshRevoked);
-
-        return new BootstrapCompletionResult(
-            Succeeded: true,
-            Status: BootstrapRedemptionStatus.Succeeded,
-            SandboxId: sandboxId,
-            ExternalId: effectiveExternalId,
-            PeerId: record.PeerId,
-            Generation: record.Generation,
-            EnvUnsetAttempted: envUnsetAttempted,
-            EnvUnsetSucceeded: envUnsetSucceeded,
-            EnvUnsetError: envUnsetError,
-            MeshSetupKeyRevokeAttempted: meshRevokeAttempted,
-            MeshSetupKeyRevoked: meshRevoked,
-            MeshSetupKeyRevokeError: meshRevokeError,
-            CompletedAtUtc: nowUtc,
-            DiagnosticMessage: diagnostic);
+        finally { _cleanupGate.Release(); }
     }
 
     /// <summary>
@@ -285,11 +247,15 @@ public sealed class SandboxBootstrapCoordinator
     /// with a bounded deadline and jittered exponential backoff using <see cref="TimeProvider"/>.
     /// Returns a rich <see cref="GuestReadiness"/> diagnostic on timeout or failure.
     /// </summary>
-    public async Task<GuestReadiness> WaitForReadyAsync(
+    public Task<GuestReadiness> WaitForReadyAsync(
         SandboxExternalId externalId,
         TimeSpan? deadline = null,
         GuestReadinessStage targetStage = GuestReadinessStage.ExecutionReady,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        WaitForReadyCoreAsync(externalId, deadline, targetStage, null, ct);
+
+    private async Task<GuestReadiness> WaitForReadyCoreAsync(SandboxExternalId externalId,
+        TimeSpan? deadline, GuestReadinessStage targetStage, Func<bool, Task>? synchronize, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(externalId.Value))
             throw new ArgumentException("ExternalId is required.", nameof(externalId));
@@ -319,7 +285,20 @@ public sealed class SandboxBootstrapCoordinator
 
             try
             {
-                GuestReadiness probed = await _sandboxProvider.GetReadinessAsync(externalId, ct).ConfigureAwait(false);
+                var info = await _sandboxProvider.GetAsync(externalId, ct).ConfigureAwait(false);
+                if (info is not { State: SandboxState.Running } || info.ExternalId != externalId)
+                    return BuildSimpleUnready(externalId, probeAtUtc, "Management has not confirmed a running sandbox.");
+                async Task<GuestReadiness> Probe(bool cold)
+                {
+                    if (synchronize is not null)
+                        await synchronize(cold).ConfigureAwait(false);
+                    else if (cold && _coldWakeResyncHandler is not null)
+                        await _coldWakeResyncHandler.HandleColdWakeResyncAsync(externalId, null, ct).ConfigureAwait(false);
+                    return await _sandboxProvider.GetReadinessAsync(externalId, ct).ConfigureAwait(false);
+                }
+                var probed = await ProbeWithAdmissionAsync(info, Probe, ct).ConfigureAwait(false);
+                if (probed is null || probed.ExternalId != externalId)
+                    return BuildSimpleUnready(externalId, probeAtUtc, "Lifecycle has not admitted this guest probe.");
                 (GuestReadinessStage validatedStage, string? validationWarning) = ValidateStrictProgression(probed);
 
                 if (validatedStage < currentStage)
@@ -404,6 +383,22 @@ public sealed class SandboxBootstrapCoordinator
         }
     }
 
+    private async Task<GuestReadiness?> ProbeWithAdmissionAsync(SandboxInfo info,
+        Func<bool, Task<GuestReadiness>> probe, CancellationToken ct)
+    {
+        if (_arbiter is SandboxLifecycleArbiter lifecycle)
+            return await lifecycle.ProbeRunningAsync(info, probe, ct).ConfigureAwait(false);
+        if (_arbiter is null)
+            return await probe(false).ConfigureAwait(false);
+        if (_currentTerm?.Invoke() is not { Value: > 0 } term)
+            return null;
+        var hold = await _arbiter.AcquireHoldAsync(new(info.SandboxId, HoldKind.Manual, "bootstrap-readiness", term), ct);
+        if (!hold.IsSuccess)
+            return null;
+        try { return await probe(false).ConfigureAwait(false); }
+        finally { await _arbiter.ReleaseHoldAsync(hold.Value.HoldId, CancellationToken.None).ConfigureAwait(false); }
+    }
+
     /// <summary>
     /// Enforces wake-before-dial for sandboxes with <c>auto_wake = false</c> (§10.4, F03 §4.4):
     /// routes explicit execution intent through the lifecycle arbiter before dialing a sleeping guest,
@@ -438,7 +433,7 @@ public sealed class SandboxBootstrapCoordinator
         bool inMemoryProcessesLost = tracked?.InMemoryProcessesLost ?? false;
         bool requiresColdWakeResync = tracked?.RequiresColdWakeResync ?? false;
 
-        if (tracked is not null)
+        if (tracked is not null && tracked.State != SandboxState.Running)
         {
             currentState = tracked.State;
         }
@@ -446,7 +441,7 @@ public sealed class SandboxBootstrapCoordinator
         {
             // Management-plane GET never wakes a sleeping sandbox (F03 §4.4).
             SandboxInfo? info = await _sandboxProvider.GetAsync(externalId, ct).ConfigureAwait(false);
-            if (info is null)
+            if (info is null || info.ExternalId != externalId || (sandboxId.HasValue && info.SandboxId != sandboxId))
             {
                 DateTimeOffset now = _timeProvider.GetUtcNow();
                 GuestReadiness missingReadiness = BuildSimpleUnready(externalId, now, $"Sandbox '{externalId.Value}' was not found on provider.");
@@ -479,6 +474,7 @@ public sealed class SandboxBootstrapCoordinator
                     State: currentState,
                     UpdatedAtUtc: _timeProvider.GetUtcNow(),
                     SandboxId: info.SandboxId,
+                    LastStatusTimestampUtc: tracked?.LastStatusTimestampUtc,
                     MemoryNotRestored: memoryNotRestored,
                     InMemoryProcessesLost: inMemoryProcessesLost,
                     RequiresColdWakeResync: requiresColdWakeResync),
@@ -643,9 +639,10 @@ public sealed class SandboxBootstrapCoordinator
 
         // 3. Cold-wake re-bootstrap / re-sync on memory_not_restored (in-memory PTYs/ephemeral processes lost).
         bool coldWakeResyncTriggered = false;
-        if (requiresColdWakeResync)
+        async Task Synchronize(bool cold)
         {
-            coldWakeResyncTriggered = true;
+            if (coldWakeResyncTriggered || (!requiresColdWakeResync && !cold))
+                return;
             _logger.LogInformation(
                 "Detected memory_not_restored cold wake for sandbox {ExternalId}; in-memory PTYs/ephemeral processes marked lost, triggering re-sync.",
                 externalId.Value);
@@ -654,14 +651,12 @@ public sealed class SandboxBootstrapCoordinator
                 await _coldWakeResyncHandler.HandleColdWakeResyncAsync(externalId, wakeOutcome, ct).ConfigureAwait(false);
 
             await _stateTracker.ClearColdWakeResyncPendingAsync(externalId, _timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
+            coldWakeResyncTriggered = true;
         }
 
         // 4. Sandbox is confirmed Running — now safe to dial guest readiness endpoints.
-        GuestReadiness readiness = await WaitForReadyAsync(
-            externalId,
-            effectiveReadinessDeadline,
-            GuestReadinessStage.ExecutionReady,
-            ct).ConfigureAwait(false);
+        GuestReadiness readiness = await WaitForReadyCoreAsync(
+            externalId, effectiveReadinessDeadline, GuestReadinessStage.ExecutionReady, Synchronize, ct).ConfigureAwait(false);
 
         return new EnsureAwakeResult(
             ExternalId: externalId,

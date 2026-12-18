@@ -117,25 +117,36 @@ public sealed class Agent37WebhookHandler
                 .GetByWebhookIdAsync(verification.WebhookId, ct)
                 .ConfigureAwait(false);
 
-            _logger.LogDebug(
-                "Deduplicated repeat Agent 37 webhook delivery {WebhookId} for event {EventType}.",
-                verification.WebhookId,
-                evt.Type);
+            if (existingReceipt?.PayloadDigest != payloadDigest.Value)
+                return new(Agent37WebhookProcessingStatus.Rejected, false, false, false, false,
+                    WebhookId: verification.WebhookId, DiagnosticMessage: "Webhook delivery digest conflict.");
 
-            return new Agent37WebhookHandleResult(
-                Status: Agent37WebhookProcessingStatus.Deduplicated,
-                Accepted: true,
-                StateUpdated: false,
-                Deduplicated: true,
-                MemoryNotRestored: evt.Data.IsMemoryNotRestored,
-                WebhookId: verification.WebhookId,
-                ExternalId: new SandboxExternalId(evt.Data.Id),
-                Receipt: existingReceipt ?? receipt,
-                DiagnosticMessage: $"Duplicate Agent 37 webhook delivery '{verification.WebhookId}' ignored idempotently.");
+            // A crash after insert leaves the receipt pending. Redelivery resumes the
+            // monotonic projection, including a crash after applying but before marking.
+            if (await _receiptStore.IsProjectedAsync(verification.WebhookId, ct).ConfigureAwait(false))
+            {
+                _logger.LogDebug(
+                    "Deduplicated repeat Agent 37 webhook delivery {WebhookId} for event {EventType}.",
+                    verification.WebhookId,
+                    evt.Type);
+
+                return new Agent37WebhookHandleResult(
+                    Status: Agent37WebhookProcessingStatus.Deduplicated,
+                    Accepted: true,
+                    StateUpdated: false,
+                    Deduplicated: true,
+                    MemoryNotRestored: evt.Data.IsMemoryNotRestored,
+                    WebhookId: verification.WebhookId,
+                    ExternalId: new SandboxExternalId(evt.Data.Id),
+                    Receipt: existingReceipt,
+                    DiagnosticMessage: $"Duplicate Agent 37 webhook delivery '{verification.WebhookId}' ignored idempotently.");
+            }
+            receipt = existingReceipt;
         }
 
         if (!string.Equals(evt.Type, InstanceStatusUpdatedEventType, StringComparison.Ordinal))
         {
+            await _receiptStore.MarkProjectedAsync(verification.WebhookId, ct).ConfigureAwait(false);
             return new Agent37WebhookHandleResult(
                 Status: Agent37WebhookProcessingStatus.IgnoredUnsupportedEvent,
                 Accepted: true,
@@ -163,6 +174,7 @@ public sealed class Agent37WebhookHandler
             nowUtc,
             ct).ConfigureAwait(false);
 
+        await _receiptStore.MarkProjectedAsync(verification.WebhookId, ct).ConfigureAwait(false);
         if (!applied)
         {
             _logger.LogDebug(

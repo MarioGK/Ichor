@@ -12,6 +12,7 @@ using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Sandboxes;
 using Noe.Data.Entities;
+using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
 using Noe.Sandboxes.Bootstrap;
@@ -271,6 +272,7 @@ public sealed class SandboxBootstrapTests
         BootstrapCompletionResult result = await coordinator.CompleteBootstrapAsync(
             sandboxId,
             issued.RawToken,
+            expectedPeerId: issued.PeerId, expectedGeneration: issued.Generation,
             revokeMeshSetupKeyCallback: (_, _) => throw new HttpRequestException("NetBird management API 503"));
 
         Assert.True(result.Succeeded);
@@ -313,7 +315,8 @@ public sealed class SandboxBootstrapTests
             new BootstrapTokenRequest(expiredSbx, new PeerId("peer-exp"), new JournalGeneration(1), new SandboxExternalId(TestExternalIdValue)));
 
         time.Advance(TimeSpan.FromMinutes(15));
-        BootstrapCompletionResult expiredResult = await coordinator.CompleteBootstrapAsync(expiredSbx, expiredIssued.RawToken);
+        BootstrapCompletionResult expiredResult = await coordinator.CompleteBootstrapAsync(expiredSbx, expiredIssued.RawToken,
+            expectedPeerId: expiredIssued.PeerId, expectedGeneration: expiredIssued.Generation);
         Assert.False(expiredResult.Succeeded);
         Assert.Equal(BootstrapRedemptionStatus.Expired, expiredResult.Status);
         Assert.Empty(envCleaner.UnsetCalls);
@@ -324,13 +327,136 @@ public sealed class SandboxBootstrapTests
             new BootstrapTokenRequest(raceSbx, new PeerId("peer-race"), new JournalGeneration(2), new SandboxExternalId(TestExternalIdValue)));
 
         Task<BootstrapCompletionResult>[] raceTasks = Enumerable.Range(0, 12)
-            .Select(_ => coordinator.CompleteBootstrapAsync(raceSbx, raceIssued.RawToken))
+            .Select(_ => coordinator.CompleteBootstrapAsync(raceSbx, raceIssued.RawToken,
+                expectedPeerId: raceIssued.PeerId, expectedGeneration: raceIssued.Generation))
             .ToArray();
 
         BootstrapCompletionResult[] results = await Task.WhenAll(raceTasks);
         Assert.Single(results, r => r.Succeeded);
         Assert.Equal(11, results.Count(r => r.Status == BootstrapRedemptionStatus.AlreadyRedeemed));
         Assert.Single(envCleaner.UnsetCalls);
+    }
+
+    [Fact]
+    public async Task TokenBindingAndExternalIdAreRequiredBeforeConsumptionOrPublication()
+    {
+        var store = new InMemoryBootstrapTokenStore();
+        var state = new InMemorySandboxStateTracker();
+        var cleanup = new RecordingBootstrapEnvCleaner();
+        var coordinator = new SandboxBootstrapCoordinator(new FakeSandboxProvider(), store, cleanup, state);
+        var external = new SandboxExternalId(TestExternalIdValue);
+        var other = new SandboxExternalId("other");
+        var issued = await coordinator.IssueBootstrapTokenAsync(new(new("sandbox"), new("peer"), new(7), external));
+        async Task Reject(PeerId? peer, JournalGeneration? generation, SandboxExternalId? target = null)
+        {
+            var result = await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken, target, peer, generation);
+            Assert.Equal(BootstrapRedemptionStatus.BindingMismatch, result.Status);
+            Assert.False((await store.GetRecordAsync(issued.SandboxId))!.IsRedeemed);
+        }
+        await Reject(null, issued.Generation);
+        await Reject(issued.PeerId, null);
+        await Reject(new("wrong"), issued.Generation);
+        await Reject(issued.PeerId, issued.Generation, other);
+        Assert.Empty(cleanup.UnsetCalls);
+        Assert.Empty(await state.ListAllAsync());
+        Assert.True((await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken, external,
+            issued.PeerId, issued.Generation)).Succeeded);
+        Assert.Equal([external], cleanup.UnsetCalls);
+        Assert.Null(await state.GetAsync(other));
+    }
+
+    [Fact]
+    public async Task CancelledRevocationDoesNotCancelEnvironmentCleanupAndReplayOnlyRetriesRevocation()
+    {
+        using var caller = new CancellationTokenSource();
+        var store = new InMemoryBootstrapTokenStore();
+        var cleanup = new RecordingBootstrapEnvCleaner();
+        var coordinator = new SandboxBootstrapCoordinator(new FakeSandboxProvider(), store, cleanup, new InMemorySandboxStateTracker());
+        var issued = await coordinator.IssueBootstrapTokenAsync(new(new("sandbox"), new("peer"), new(7),
+            new SandboxExternalId(TestExternalIdValue), "key-id"));
+        var result = await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken,
+            expectedPeerId: issued.PeerId, expectedGeneration: issued.Generation, revokeMeshSetupKeyCallback: (_, token) =>
+            {
+                caller.Cancel();
+                Assert.False(token.IsCancellationRequested);
+                throw new OperationCanceledException();
+            }, ct: caller.Token);
+        Assert.True(result.Succeeded);
+        Assert.IsType<OperationCanceledException>(result.MeshSetupKeyRevokeError);
+        Assert.True(result.EnvUnsetSucceeded);
+        var replay = await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken,
+            expectedPeerId: issued.PeerId, expectedGeneration: issued.Generation, revokeMeshSetupKeyCallback: (_, _) => Task.CompletedTask);
+        Assert.Equal(BootstrapRedemptionStatus.AlreadyRedeemed, replay.Status);
+        Assert.True(replay.MeshSetupKeyRevoked);
+        Assert.False(replay.EnvUnsetAttempted);
+        Assert.Single(cleanup.UnsetCalls);
+        Assert.Empty(await store.PendingAsync(null, default));
+    }
+
+    [Fact]
+    public async Task SqliteRedemptionSurvivesRestartAndRetriesOnlyUnconfirmedCleanup()
+    {
+        var directory = Directory.CreateTempSubdirectory("noe-bootstrap-");
+        var cleaner = Substitute.For<IBootstrapEnvCleaner>();
+        var revoker = Substitute.For<IMeshSetupKeyRevoker>();
+        var external = new SandboxExternalId(TestExternalIdValue);
+        cleaner.UnsetBootstrapTokenAsync(external, Arg.Any<CancellationToken>()).Returns(
+            Task.FromException(new IOException("transient")), Task.CompletedTask);
+        ServiceProvider Open() => new ServiceCollection().AddNoeSqliteWriters(directory.FullName)
+            .AddSingleton<ISandboxProvider>(new FakeSandboxProvider()).AddSingleton(cleaner).AddSingleton(revoker)
+            .AddNoeSandboxBootstrap().BuildServiceProvider();
+        try
+        {
+            BootstrapTokenIssuance issued;
+            await using (var services = Open())
+            {
+                var coordinator = services.GetRequiredService<SandboxBootstrapCoordinator>();
+                issued = await coordinator.IssueBootstrapTokenAsync(new(new("sandbox"), new("peer"), new(7), external, "key-id"));
+                var invalid = await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken, new("other"),
+                    issued.PeerId, issued.Generation);
+                Assert.Equal(BootstrapRedemptionStatus.BindingMismatch, invalid.Status);
+                var result = await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken, external,
+                    issued.PeerId, issued.Generation);
+                Assert.True(result.Succeeded);
+                Assert.True(result.MeshSetupKeyRevoked);
+                Assert.False(result.EnvUnsetSucceeded);
+            }
+            await using (var services = Open())
+            {
+                var store = services.GetRequiredService<IBootstrapTokenStore>();
+                Assert.True((await store.GetRecordAsync(issued.SandboxId))!.IsRedeemed);
+                var pending = Assert.Single(await store.PendingAsync(null, default));
+                Assert.Null(pending.SetupKeyId);
+                Assert.Equal(external, pending.ExternalId);
+                var coordinator = services.GetRequiredService<SandboxBootstrapCoordinator>();
+                await coordinator.RetryPendingCleanupsAsync();
+                await coordinator.RetryPendingCleanupsAsync();
+                Assert.Empty(await store.PendingAsync(null, default));
+                var replay = await coordinator.CompleteBootstrapAsync(issued.SandboxId, issued.RawToken,
+                    external, issued.PeerId, issued.Generation);
+                Assert.Equal(BootstrapRedemptionStatus.AlreadyRedeemed, replay.Status);
+            }
+            await revoker.Received(1).RevokeSetupKeyAsync("key-id", Arg.Any<CancellationToken>());
+            await cleaner.Received(2).UnsetBootstrapTokenAsync(external, Arg.Any<CancellationToken>());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(SandboxState.Sleeping)]
+    [InlineData(SandboxState.Draining)]
+    public async Task CachedRunningCannotBypassManagementBeforeGuestProbe(SandboxState actual)
+    {
+        var id = new SandboxExternalId(TestExternalIdValue);
+        var tracker = new InMemorySandboxStateTracker();
+        await tracker.UpsertAsync(new(id, SandboxState.Running, FixedNow));
+        var provider = new FakeSandboxProvider { OnGet = external => CreateSandboxInfo(external, actual) };
+        var coordinator = new SandboxBootstrapCoordinator(provider, new InMemoryBootstrapTokenStore(),
+            new RecordingBootstrapEnvCleaner(), tracker);
+        Assert.False((await coordinator.EnsureAwakeAndReadyAsync(id)).IsReady);
+        Assert.False((await coordinator.WaitForReadyAsync(id)).IsPlacementEligible);
+        Assert.Equal(0, provider.GetReadinessCalls);
+        Assert.Equal(0, provider.StartCalls);
     }
 
     // -------------------------------------------------------------------------
@@ -464,7 +590,7 @@ public sealed class SandboxBootstrapTests
         var external = new SandboxExternalId(TestExternalIdValue);
         var id = new SandboxId("bootstrap");
         var term = default(AuthorityTerm);
-        var provider = new FakeSandboxProvider();
+        var provider = new FakeSandboxProvider { OnGet = ext => CreateSandboxInfo(ext, SandboxState.Running, sandboxId: id) };
         var arbiter = Substitute.For<ISandboxLifecycleArbiter>();
         var tracker = new InMemorySandboxStateTracker();
         await tracker.UpsertAsync(new(external, SandboxState.Sleeping, FixedNow, id));
@@ -486,7 +612,11 @@ public sealed class SandboxBootstrapTests
         Assert.False(denied.IsReady);
         Assert.Equal("held", denied.DiagnosticMessage);
         Assert.Equal(0, provider.GetReadinessCalls);
+        var hold = new LifecycleHold(LeaseId.New(), id, HoldKind.Manual, "bootstrap-readiness", term, FixedNow);
+        arbiter.AcquireHoldAsync(Arg.Any<HoldRequest>(), Arg.Any<CancellationToken>())
+            .Returns(NoeResult<LifecycleHold>.Success(hold));
         var result = await coordinator.EnsureAwakeAndReadyAsync(external, executionIntent: PreWakeTrigger.Run);
+        await arbiter.Received(1).ReleaseHoldAsync(hold.HoldId, Arg.Any<CancellationToken>());
         Assert.True(result.IsReady);
         await arbiter.Received(2).WakeAsync(id, term, "Run", Arg.Any<CancellationToken>());
         Assert.Equal(0, provider.StartCalls);
@@ -619,7 +749,7 @@ public sealed class SandboxBootstrapTests
 
         // Strict ordering: Start(202) -> Get(1..3) -> ColdWakeResync -> GetReadiness (NEVER dial guest while Starting!)
         Assert.Equal(
-            ["start:202", "get:1", "get:2", "get:3", $"resync:{TestExternalIdValue}", "readiness"],
+            ["start:202", "get:1", "get:2", "get:3", "get:4", $"resync:{TestExternalIdValue}", "readiness"],
             callLog);
 
         TrackedSandboxState? tracked = await stateTracker.GetAsync(externalId);
@@ -779,6 +909,62 @@ public sealed class SandboxBootstrapTests
         Assert.Equal(Agent37WebhookProcessingStatus.Rejected, tampered.Status);
         Assert.Equal(Agent37WebhookVerificationFailure.InvalidSignature, tampered.VerificationFailure);
         Assert.Null(await receiptStore.GetByWebhookIdAsync("msg_tampered_001"));
+    }
+
+    [Fact]
+    public async Task PendingSqliteWebhookResumesAfterRestartAndPreservesMonotonicTimestamp()
+    {
+        using var fixture = LoadFixture("agent37_webhook_instance_status_updated.json");
+        var secret = fixture.RootElement.GetProperty("test_signing_secret").GetString()!;
+        var request = fixture.RootElement.GetProperty("deliveries")[1].GetProperty("request");
+        var body = request.GetProperty("raw_body").GetString()!;
+        var headers = request.GetProperty("headers").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
+        var now = DateTimeOffset.FromUnixTimeSeconds(long.Parse(headers["webhook-timestamp"], CultureInfo.InvariantCulture));
+        var time = new FakeTimeProvider(now);
+        var directory = Directory.CreateTempSubdirectory("noe-inbox-");
+        ServiceProvider Open() => new ServiceCollection().AddSingleton<TimeProvider>(time)
+            .AddNoeSqliteWriters(directory.FullName).AddNoeSandboxBootstrap(CreateFastOptions(() => secret)).BuildServiceProvider();
+        var external = new SandboxExternalId(TestExternalIdValue);
+        try
+        {
+            await using (var services = Open())
+            {
+                var failingTracker = Substitute.For<ISandboxStateTracker>();
+                failingTracker.TryApplyWebhookStatusAsync(default, default, default, default, null, null, default, default)
+                    .ReturnsForAnyArgs(ValueTask.FromException<bool>(new IOException("interrupted")));
+                var inbox = services.GetRequiredService<IAgent37InboxReceiptStore>();
+                var handler = new Agent37WebhookHandler(new(time), inbox, failingTracker, CreateFastOptions(() => secret), time);
+                await Assert.ThrowsAsync<IOException>(() => handler.HandleAsync(headers, body));
+                Assert.NotNull(await inbox.GetByWebhookIdAsync(headers["webhook-id"]));
+                Assert.False(await inbox.IsProjectedAsync(headers["webhook-id"], default));
+            }
+            await using (var services = Open())
+            {
+                var handler = services.GetRequiredService<Agent37WebhookHandler>();
+                Assert.True((await handler.HandleAsync(headers, body)).StateUpdated);
+            }
+            await using (var services = Open())
+            {
+                var handler = services.GetRequiredService<Agent37WebhookHandler>();
+                Assert.True((await handler.HandleAsync(headers, body)).Deduplicated);
+                var state = services.GetRequiredService<ISandboxStateTracker>();
+                var stored = await state.GetAsync(external);
+                Assert.True(stored!.MemoryNotRestored);
+                Assert.False(await state.TryApplyWebhookStatusAsync(external, SandboxState.Sleeping,
+                    stored.LastStatusTimestampUtc!.Value.AddSeconds(-1), false, null, null, now));
+                Assert.Equal(SandboxState.Running, (await state.GetAsync(external))!.State);
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public void StaticRegistrationAfterAgent37KeepsManagedDefault()
+    {
+        using var services = new ServiceCollection().AddNoeAgent37(o => o.ApiKeyProvider = () => TestApiKey)
+            .AddNoeStaticHosts(new StaticHostProviderOptions()).BuildServiceProvider();
+        Assert.Same(services.GetRequiredService<Agent37SandboxProvider>(), services.GetRequiredService<ISandboxProvider>());
+        Assert.IsType<StaticHostProvider>(services.GetRequiredKeyedService<ISandboxProvider>("static"));
     }
 
     // -------------------------------------------------------------------------
@@ -1083,7 +1269,8 @@ public sealed class SandboxBootstrapTests
         Assert.NotNull(sp.GetRequiredService<SandboxReconciler>());
         Assert.NotNull(sp.GetRequiredService<StaticHostProvider>());
         Assert.NotNull(sp.GetRequiredService<IStaticHostRegistry>());
-        Assert.Contains(sp.GetServices<ISandboxProvider>(), p => p is StaticHostProvider);
+        Assert.IsType<FakeSandboxProvider>(sp.GetRequiredService<ISandboxProvider>());
+        Assert.Same(sp.GetRequiredService<StaticHostProvider>(), sp.GetRequiredKeyedService<ISandboxProvider>("static"));
     }
 
     // -------------------------------------------------------------------------
@@ -1131,7 +1318,7 @@ public sealed class SandboxBootstrapTests
             throw new NotSupportedException();
 
         public Task<SandboxInfo?> GetAsync(SandboxExternalId id, CancellationToken ct) =>
-            Task.FromResult(OnGet?.Invoke(id));
+            Task.FromResult(OnGet is null ? (SandboxInfo?)CreateSandboxInfo(id, SandboxState.Running) : OnGet(id));
 
         public Task<IReadOnlyList<SandboxInfo>> ListByMetadataAsync(IReadOnlyDictionary<string, string> metadata, CancellationToken ct) =>
             Task.FromResult(OnListByMetadata?.Invoke(metadata) ?? []);

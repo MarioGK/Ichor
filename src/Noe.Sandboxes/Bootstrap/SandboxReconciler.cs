@@ -6,6 +6,7 @@ using Noe.Contracts.Mesh;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
+using Noe.Sandboxes.Lifecycle;
 
 namespace Noe.Sandboxes.Bootstrap;
 
@@ -203,6 +204,12 @@ public sealed class SandboxReconciler
 
         if (_deletionReceiptVerifier is null)
             return false;
+
+        // A completed deletion can have valid evidence but no live dispatch authorization.
+        if (_deletionReceiptVerifier is SandboxEvacuationService lifecycle)
+            return await lifecycle.GetDeletionReceiptAsync(receiptId, ct) is { } receipt &&
+                receipt.SandboxId == record.SandboxId && receipt.ExternalId == record.ExternalId &&
+                await lifecycle.VerifyAsync(receipt, ct);
 
         return await _deletionReceiptVerifier.IsVerifiedAsync(record.ExternalId, receiptId, ct).ConfigureAwait(false);
     }

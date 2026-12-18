@@ -28,7 +28,7 @@ public sealed record SandboxDeadline(SandboxId SandboxId, JournalGeneration Gene
 public sealed class SandboxLifecycleStore(
     ISqliteWriteExecutor writer, INoeQueue queue, TimeProvider clock, Func<AuthorityTerm> currentTerm,
     Agent37ProviderOptions options, SandboxEvacuationOptions? evacuation = null,
-    ISandboxPeerStateObserver? observer = null)
+    ISandboxPeerStateObserver? observer = null, Func<IWriteUnit, AuthorityTerm, bool>? canDispatch = null)
 {
     public static readonly QueueName DeadlineQueue = new(SandboxPlacementOptions.DefaultLifecycleQueueName);
     private readonly SemaphoreSlim _publication = new(1, 1);
@@ -43,7 +43,21 @@ public sealed class SandboxLifecycleStore(
                 .Replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", StringComparison.Ordinal)
                 .Replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", StringComparison.Ordinal);
             db.Database.ExecuteSqlRaw(QueueSchemaSql.SchemaSql);
+            // Upgrade migrated and standalone catalogs before creating the filtered index.
+            if (db.Database.SqlQueryRaw<int>("""
+                    SELECT 1 AS Value FROM pragma_table_info('deletion_receipts') WHERE name = 'receipt_id'
+                    """).Any() && !db.Database.SqlQueryRaw<int>("""
+                    SELECT 1 AS Value FROM pragma_table_info('deletion_receipts') WHERE name = 'superseded_at_ms'
+                    """).Any())
+                db.Database.ExecuteSqlRaw("""
+                    ALTER TABLE deletion_receipts ADD COLUMN superseded_at_ms INTEGER;
+                    DROP INDEX IF EXISTS ux_deletion_receipts_sandbox_gen;
+                    """);
             var result = db.Database.ExecuteSqlRaw(sql);
+            if (!db.Database.SqlQueryRaw<int>("""
+                    SELECT 1 AS Value FROM pragma_table_info('sandbox_lifecycle') WHERE name = 'DeleteIntentKey'
+                    """).Any())
+                db.Database.ExecuteSqlRaw("ALTER TABLE sandbox_lifecycle ADD COLUMN DeleteIntentKey TEXT");
             if (!db.Database.SqlQueryRaw<int>("""
                     SELECT 1 AS Value FROM pragma_table_info('sandbox_evacuation_inventory')
                     WHERE name = 'inventory_revision'
@@ -136,19 +150,32 @@ public sealed class SandboxLifecycleStore(
             await WithSandbox(new(id), box => box.ReconcileDeadline(), ct);
     }
 
-    internal SandboxTransaction Load(LifecycleDb db, SandboxId id)
+    internal ValueTask<SandboxLifecycleStatus> ProjectAsync(SandboxId id, CancellationToken ct) =>
+        Write(db =>
+        {
+            var snapshot = Load(db, id, readOnly: true);
+            snapshot.PublishPeerState();
+            return snapshot.Status;
+        }, ct);
+
+    internal ValueTask<bool> HasAuthorityAsync(AuthorityTerm term, CancellationToken ct) =>
+        Write(db => term != default && term == currentTerm() && (canDispatch?.Invoke(db.Unit, term) ?? true), ct);
+
+    internal SandboxTransaction Load(LifecycleDb db, SandboxId id, bool readOnly = false)
     {
         var row = db.Set<SandboxEntity>().Find(id.Value) ?? throw new KeyNotFoundException($"Unknown sandbox {id}.");
         var control = db.Set<LifecycleControl>().Find(id.Value);
         if (control is null)
         {
             control = new() { SandboxId = id.Value, Generation = row.Generation, OwnerEpoch = row.OwnerEpoch };
-            db.Add(control);
+            if (!readOnly)
+                db.Add(control);
         }
         if (row.Generation != control.Generation || row.OwnerEpoch != control.OwnerEpoch)
             throw new InvalidOperationException("Lifecycle owner epoch or generation is stale.");
 
-        return new(db, row, control, queue, options, clock.GetUtcNow().ToUnixTimeMilliseconds(), currentTerm(), evacuation?.ExpectedAnchorPeerId);
+        return new(db, row, control, queue, options, clock.GetUtcNow().ToUnixTimeMilliseconds(),
+            readOnly ? default : currentTerm(), evacuation?.ExpectedAnchorPeerId, canDispatch, readOnly);
     }
 }
 
@@ -168,6 +195,9 @@ internal sealed class LifecycleDb(IWriteUnit unit) : DbContext
         model.ApplyConfiguration(new EvacuationManifestEntityConfiguration());
         model.ApplyConfiguration(new EvacuationAckEntityConfiguration());
         model.ApplyConfiguration(new DeletionReceiptEntityConfiguration());
+        model.Entity<DeletionReceiptEntity>().Property<long?>("superseded_at_ms");
+        model.Entity<DeletionReceiptEntity>().HasIndex(x => new { x.SandboxId, x.SandboxGeneration })
+            .IsUnique().HasFilter("superseded_at_ms IS NULL");
         model.Entity<LifecycleControl>().ToTable("sandbox_lifecycle").HasKey(x => x.SandboxId);
         model.Entity<InventorySnapshot>().ToTable("sandbox_evacuation_inventory").HasKey(x => new { x.SandboxId, x.Generation });
         model.Entity<InventorySnapshot>().Property(x => x.InventoryRevision).HasColumnName("inventory_revision");
@@ -197,6 +227,7 @@ internal sealed class LifecycleControl
     public bool PauseCommitted { get; set; }
     public string? ManifestId { get; set; }
     public string? AckId { get; set; }
+    public string? DeleteIntentKey { get; set; }
 }
 
 internal sealed class SandboxTransaction
@@ -210,6 +241,9 @@ internal sealed class SandboxTransaction
     public SandboxExternalId ExternalId => new(Row.ExternalId);
     public JournalGeneration Generation => new(Row.Generation);
     public AuthorityTerm Term { get; }
+    private readonly Func<IWriteUnit, AuthorityTerm, bool>? _canDispatch;
+    public bool Authoritative(AuthorityTerm term) =>
+        term != default && term == Term && (_canDispatch?.Invoke(Db.Unit, term) ?? true);
     public PeerId? ExpectedAnchorPeerId { get; }
     public long NowMs { get; }
     public DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(NowMs);
@@ -223,11 +257,18 @@ internal sealed class SandboxTransaction
         Control.DeadlineMs is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null);
 
     internal SandboxTransaction(LifecycleDb db, SandboxEntity row, LifecycleControl control, INoeQueue queue,
-        Agent37ProviderOptions options, long nowMs, AuthorityTerm term, PeerId? expectedAnchorPeerId)
+        Agent37ProviderOptions options, long nowMs, AuthorityTerm term, PeerId? expectedAnchorPeerId,
+        Func<IWriteUnit, AuthorityTerm, bool>? canDispatch, bool readOnly)
     {
+        _canDispatch = canDispatch;
         ExpectedAnchorPeerId = expectedAnchorPeerId;
         (Db, Row, Control, _queue, _options, NowMs, Term) = (db, row, control, queue, options, nowMs, term);
         Holds = db.Set<LifecycleHoldEntity>().Where(x => x.SandboxId == row.SandboxId && x.State.ToLower() == "active").ToList();
+        if (readOnly)
+        {
+            Holds.RemoveAll(x => x.ExpiresAtMs <= nowMs);
+            return;
+        }
         var expired = Holds.Where(x => x.ExpiresAtMs <= nowMs).ToList();
         foreach (var hold in expired)
         {
@@ -295,6 +336,8 @@ internal sealed class SandboxTransaction
             SandboxState.Running => new SandboxDeadline(Id, Generation, "sleep",
                 (idleSince ?? NowMs) + _options.IdleSleepMinutes * 60_000L),
             SandboxState.Waking or SandboxState.Starting => new SandboxDeadline(Id, Generation, "wake", NowMs + 5_000),
+            SandboxState.Draining => new SandboxDeadline(Id, Generation, "drain", NowMs + 60_000),
+            SandboxState.Deleting => new SandboxDeadline(Id, Generation, "recover-delete", NowMs + 60_000),
             SandboxState.Sleeping => new SandboxDeadline(Id, Generation, "delete",
                 (idleSince ?? NowMs) + _options.IdleDeleteDays * 86_400_000L),
             _ => null

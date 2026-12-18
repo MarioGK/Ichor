@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
@@ -41,16 +42,20 @@ public static class NoeSandboxBootstrapServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton(options);
 
-        services.TryAddSingleton<IBootstrapTokenStore, InMemoryBootstrapTokenStore>();
-        services.TryAddSingleton<ISandboxStateTracker, InMemorySandboxStateTracker>();
-        services.TryAddSingleton<IAgent37InboxReceiptStore, InMemoryAgent37InboxReceiptStore>();
+        services.TryAddSingleton(sp => new SqliteBootstrapStore(sp.GetRequiredService<ISqliteWriteExecutor>()));
+        services.TryAddSingleton<IBootstrapTokenStore>(sp => sp.GetService<ISqliteWriteExecutor>() is null
+            ? new InMemoryBootstrapTokenStore() : sp.GetRequiredService<SqliteBootstrapStore>());
+        services.TryAddSingleton<ISandboxStateTracker>(sp => sp.GetService<ISqliteWriteExecutor>() is null
+            ? new InMemorySandboxStateTracker() : sp.GetRequiredService<SqliteBootstrapStore>());
+        services.TryAddSingleton<IAgent37InboxReceiptStore>(sp => sp.GetService<ISqliteWriteExecutor>() is null
+            ? new InMemoryAgent37InboxReceiptStore() : sp.GetRequiredService<SqliteBootstrapStore>());
 
         services.TryAddSingleton<IBootstrapEnvCleaner>(sp =>
         {
             Agent37ManagementClient? managementClient = sp.GetService<Agent37ManagementClient>();
             return managementClient is not null
                 ? new Agent37BootstrapEnvCleaner(managementClient)
-                : new NoOpBootstrapEnvCleaner();
+                : new UnconfiguredBootstrapEnvCleaner();
         });
 
         services.TryAddSingleton(sp => new Agent37WebhookVerifier(sp.GetRequiredService<TimeProvider>()));
@@ -146,14 +151,17 @@ public static class NoeSandboxBootstrapServiceCollectionExtensions
             sp.GetRequiredService<StaticHostProviderOptions>(),
             sp.GetRequiredService<TimeProvider>()));
 
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISandboxProvider, StaticHostProvider>(sp =>
-            sp.GetRequiredService<StaticHostProvider>()));
+        services.TryAddKeyedSingleton<ISandboxProvider>("static", (sp, _) => sp.GetRequiredService<StaticHostProvider>());
 
         return services;
     }
 
-    private static ISandboxProvider ResolvePrimarySandboxProvider(IServiceProvider sp)
+    internal static ISandboxProvider ResolvePrimarySandboxProvider(IServiceProvider sp)
     {
+        var managed = sp.GetKeyedService<ISandboxProvider>("agent37");
+        if (managed is not null && managed is not StaticHostProvider)
+            return managed;
+
         Agent37SandboxProvider? agent37 = sp.GetService<Agent37SandboxProvider>();
         if (agent37 is not null)
             return agent37;
@@ -164,12 +172,12 @@ public static class NoeSandboxBootstrapServiceCollectionExtensions
                 return provider;
         }
 
-        return sp.GetRequiredService<ISandboxProvider>();
+        throw new InvalidOperationException("A managed sandbox provider is required.");
     }
 
-    private sealed class NoOpBootstrapEnvCleaner : IBootstrapEnvCleaner
+    private sealed class UnconfiguredBootstrapEnvCleaner : IBootstrapEnvCleaner
     {
         public Task UnsetBootstrapTokenAsync(SandboxExternalId externalId, CancellationToken ct) =>
-            Task.CompletedTask;
+            Task.FromException(new InvalidOperationException("No bootstrap environment cleaner is configured."));
     }
 }

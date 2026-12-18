@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
@@ -13,7 +14,7 @@ namespace Noe.Sandboxes.Lifecycle;
 public sealed partial class SandboxEvacuationService(
     SandboxLifecycleStore store, ISandboxEvacuationInventory inventory, Func<SandboxLifecycleArbiter> arbiter,
     Func<ISandboxProvider> provider, Func<IExecutionLedger> ledger, IMeshProvider mesh, IRestoreDrillGate? restoreDrill = null)
-    : ISandboxEvacuationService, IDeletionReceiptVerifier
+    : ISandboxEvacuationService, IGenerationBoundDeletionReceiptVerifier
 {
     private static NoeResult<T> Refuse<T>(string reason) =>
         NoeResult<T>.Failure(NoeErrorCode.EvacuationIncomplete, reason);
@@ -142,10 +143,22 @@ public sealed partial class SandboxEvacuationService(
                 return Refuse<EvacuationAck>(result.Error.Message);
             if (Mismatch(box, result.Value, evidence) is { } mismatch)
                 return Refuse<EvacuationAck>(mismatch);
-            if (box.State is SandboxState.Deleting or SandboxState.Deleted)
-                return Refuse<EvacuationAck>("Deletion already in progress.");
             var ack = evidence.Ack;
+            if (!box.Authoritative(ack.AuthorityTerm) || box.State == SandboxState.Deleted ||
+                (box.State == SandboxState.Deleting && box.Row.AuthorityTerm >= ack.AuthorityTerm.Value))
+                return Refuse<EvacuationAck>("Deletion already in progress or stale authority.");
             var id = Digest(evidence).Value;
+            if (box.Control.AckId is { } previousId && previousId != id)
+            {
+                var previous = Evidence(box.Db, previousId);
+                // Compare the proof itself. Temporary holds must not turn a tied partial
+                // acknowledgement into permission to accept a replayed success later.
+                if (previous is null || ack.AcknowledgedAtUtc < previous.Ack.AcknowledgedAtUtc ||
+                    (ack.AcknowledgedAtUtc == previous.Ack.AcknowledgedAtUtc &&
+                     !Evaluate(box, result.Value, previous, evidenceOnly: true).Eligible &&
+                     Evaluate(box, result.Value, evidence, evidenceOnly: true).Eligible))
+                    return Refuse<EvacuationAck>("Stale acknowledgement or conflicting evidence at the same timestamp.");
+            }
             if (box.Db.Set<EvacuationAckEntity>().Find(id) is null)
             {
                 box.Db.Add(new TransferEvidence { AckId = id, EvidenceJson = JsonSerializer.Serialize(evidence) });
@@ -185,7 +198,7 @@ public sealed partial class SandboxEvacuationService(
         var check = Evaluate(box, live, proof, evacuationHoldId);
         if (!check.Eligible)
             return Refuse<EvacuationAck>(string.Join(" ", check.BlockingReasons));
-        if (term != box.Term || proof is null || !proof.Ack.IsCompleteFor(live))
+        if (!box.Authoritative(term) || proof is null || !proof.Ack.IsCompleteFor(live))
             return Refuse<EvacuationAck>("Incomplete acknowledgement or stale authority.");
         return NoeResult<EvacuationAck>.Success(proof.Ack);
     }
@@ -218,8 +231,12 @@ public sealed partial class SandboxEvacuationService(
     private bool DrillVerified(SandboxTransaction box) =>
         restoreDrill?.IsVerified(box.Db.Unit, box.Id, box.Generation, box.Now) == true;
 
+    private static DeletionReceiptEntity? ActiveReceipt(SandboxTransaction box) =>
+        box.Db.Set<DeletionReceiptEntity>().SingleOrDefault(r => r.SandboxId == box.Row.SandboxId &&
+            r.SandboxGeneration == box.Row.Generation && EF.Property<long?>(r, "superseded_at_ms") == null);
+
     private NoeResult<DeletionReceipt> Issue(SandboxTransaction box, EvacuationManifest m, EvacuationAck ack,
-        LeaseId? evacuationHoldId = null)
+        LeaseId? evacuationHoldId = null, bool reauthorizing = false)
     {
         var verified = Verify(box, m, ack.AuthorityTerm, evacuationHoldId);
         if (!verified.IsSuccess)
@@ -228,8 +245,7 @@ public sealed partial class SandboxEvacuationService(
             return Refuse<DeletionReceipt>("Unrecorded or altered anchor acknowledgement.");
         if (!DrillVerified(box))
             return Refuse<DeletionReceipt>("Current T21 restore drill verification required.");
-        var existing = box.Db.Set<DeletionReceiptEntity>().SingleOrDefault(r => r.SandboxId == box.Row.SandboxId &&
-            r.SandboxGeneration == box.Row.Generation);
+        var existing = ActiveReceipt(box);
         if (existing is not null)
         {
             if (ReadReceipt(box.Db, existing) is not { } old || old.ExternalId != box.ExternalId)
@@ -238,7 +254,7 @@ public sealed partial class SandboxEvacuationService(
                 old.ValidateFor(m).IsSuccess)
                 return NoeResult<DeletionReceipt>.Success(old);
         }
-        if (box.State is SandboxState.Deleting or SandboxState.Deleted)
+        if (box.State == SandboxState.Deleted || (box.State == SandboxState.Deleting && !reauthorizing))
             return Refuse<DeletionReceipt>("Cannot replace a receipt after deletion has begun.");
         var receipt = new DeletionReceipt(default, box.Id, box.ExternalId, box.Generation, m.ManifestDigest,
             verified.Value, box.Term, box.Now, IssuedBy: "noe-lifecycle");
@@ -250,7 +266,7 @@ public sealed partial class SandboxEvacuationService(
         {
             // Retire the old authorization first, within the same writer transaction. The
             // immutable manifest and transfer evidence remain available for audit.
-            box.Db.Remove(existing);
+            box.Db.Entry(existing).Property<long?>("superseded_at_ms").CurrentValue = box.NowMs;
             box.Db.SaveChanges();
         }
         box.Db.Add(new DeletionReceiptEntity
@@ -274,26 +290,56 @@ public sealed partial class SandboxEvacuationService(
     public ValueTask<DeletionReceipt?> GetDeletionReceiptAsync(DeletionReceiptId receiptId, CancellationToken ct) =>
         store.Write(db => ReadReceipt(db, db.Set<DeletionReceiptEntity>().Find(receiptId.Value)), ct);
 
-    public Task<bool> IsVerifiedAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
-        store.Write(db =>
-        {
-            var row = db.Set<DeletionReceiptEntity>().Find(receiptId.Value);
-            if (ReadReceipt(db, row) is not { } receipt || receipt.ExternalId != id)
-                return false;
-            if (db.Set<SandboxEntity>().Find(receipt.SandboxId.Value) is not { } sandbox ||
-                sandbox.Generation != receipt.SandboxGeneration.Value || sandbox.ExternalId != id.Value ||
-                db.Set<LifecycleControl>().Find(sandbox.SandboxId)?.OwnerEpoch != sandbox.OwnerEpoch)
-                return false;
-            var box = store.Load(db, receipt.SandboxId);
-            if (box.State is not (SandboxState.Sleeping or SandboxState.Deleting) ||
-                box.Control.AckId != row!.VerificationAckId || box.Term != receipt.AuthorityTerm || !DrillVerified(box))
-                return false;
-            var current = Current(box);
-            return current.IsSuccess && receipt.ValidateFor(current.Value).IsSuccess &&
-                Verify(box, current.Value, receipt.AuthorityTerm).IsSuccess;
-        }, ct).AsTask();
+    // A valid receipt may predate the decision to delete. Only the provider-facing check
+    // also requires a committed Deleting fence and a live dispatch for this exact receipt.
+    private DeletionReceipt? ValidReceipt(LifecycleDb db, SandboxExternalId id, DeletionReceiptId receiptId,
+        bool dispatch, bool allowPlanned = false)
+    {
+        var row = db.Set<DeletionReceiptEntity>().Find(receiptId.Value);
+        if (row is null || db.Entry(row).Property<long?>("superseded_at_ms").CurrentValue.HasValue ||
+            ReadReceipt(db, row) is not { } receipt || receipt.ExternalId != id ||
+            db.Set<SandboxEntity>().Find(receipt.SandboxId.Value) is not { } sandbox ||
+            sandbox.Generation != receipt.SandboxGeneration.Value || sandbox.ExternalId != id.Value ||
+            db.Set<LifecycleControl>().Find(sandbox.SandboxId) is not { } control ||
+            control.OwnerEpoch != sandbox.OwnerEpoch || control.Generation != sandbox.Generation)
+            return null;
+        var box = store.Load(db, receipt.SandboxId);
+        if (box.Control.AckId != row.VerificationAckId || !box.Authoritative(receipt.AuthorityTerm) || !DrillVerified(box))
+            return null;
+        if (dispatch && (box.State != SandboxState.Deleting || sandbox.AuthorityTerm != receipt.AuthorityTerm.Value ||
+            !HasActiveIntent(box, receipt, allowPlanned)))
+            return null;
+        var current = Current(box);
+        return current.IsSuccess && receipt.ValidateFor(current.Value).IsSuccess &&
+            Verify(box, current.Value, receipt.AuthorityTerm).IsSuccess ? receipt : null;
+    }
 
-    public async ValueTask<bool> VerifyAsync(DeletionReceipt receipt, CancellationToken ct = default) =>
-        await GetDeletionReceiptAsync(receipt.ReceiptId, ct) is { } stored && Digest(stored) == Digest(receipt) &&
-        await IsVerifiedAsync(receipt.ExternalId, receipt.ReceiptId, ct);
+    private static bool HasActiveIntent(SandboxTransaction box, DeletionReceipt receipt, bool allowPlanned)
+    {
+        var intent = DeleteIntent(box, receipt);
+        var key = $"sbx-delete:{receipt.SandboxId}:{receipt.SandboxGeneration}";
+        if (intent.IntentKey.Value != key && intent.IntentKey.Value != $"{key}:{receipt.AuthorityTerm}")
+            return false;
+        return box.Db.Database.SqlQuery<int>($"""
+            SELECT 1 AS Value FROM effects
+            WHERE intent_key = {intent.IntentKey.Value} AND effect_kind = 'sbx-delete'
+              AND payload_json = {intent.PayloadJson} AND payload_digest = {Sha256Digest.Compute(intent.PayloadJson).Value}
+              AND planned_term = {receipt.AuthorityTerm.Value}
+              AND ((effect_state IN ('dispatched', 'outcome_unknown') AND dispatched_term = {receipt.AuthorityTerm.Value})
+                OR ({allowPlanned} AND effect_state = 'planned' AND dispatched_term IS NULL))
+            """).Any();
+    }
+
+    public Task<DeletionReceiptVerification> VerifyAuthorizationAsync(SandboxExternalId id,
+        DeletionReceiptId receiptId, CancellationToken ct) =>
+        store.Write(db => ValidReceipt(db, id, receiptId, dispatch: true) is { } receipt
+            ? DeletionReceiptVerification.Verified(receipt.SandboxId, id, receipt.SandboxGeneration)
+            : DeletionReceiptVerification.Rejected(id, "No current, generation-bound deletion dispatch."), ct).AsTask();
+
+    public async Task<bool> IsVerifiedAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
+        (await VerifyAuthorizationAsync(id, receiptId, ct)).IsVerified;
+
+    public ValueTask<bool> VerifyAsync(DeletionReceipt receipt, CancellationToken ct = default) =>
+        store.Write(db => ValidReceipt(db, receipt.ExternalId, receipt.ReceiptId, dispatch: false) is { } stored &&
+            Digest(stored) == Digest(receipt), ct);
 }
