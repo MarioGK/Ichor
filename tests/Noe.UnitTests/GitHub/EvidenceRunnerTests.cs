@@ -162,6 +162,7 @@ public sealed class EvidenceRunnerTests : IDisposable
         Assert.Equal(_binding, receipt.Binding);
         Assert.Equal(new CheckSourceIdentity("build", "noe-evidence-runner"), receipt.SourceIdentity);
         Assert.True(receipt.IsNoeSelfCheck);
+        Assert.Equal(receipt.IsNoeSelfCheck, receipt.SourceIdentity.IsNoeSelfCheck);
         Assert.False(receipt.WorktreeMutated);
         Assert.Equal(EvidenceVerdict.Passed, receipt.Verdict);
         Assert.Null(await EvidenceReceipt.ReadVerifiedAsync(Cas, _binding with { BaseSha = GitRevision.New() }, check));
@@ -173,7 +174,8 @@ public sealed class EvidenceRunnerTests : IDisposable
         Assert.NotEqual(check.EvidenceId, again.EvidenceId);
         var decision = await _services.GetRequiredService<VerificationRoundCoordinator>()
             .RecordCheckAsync(receipt.Binding, check, 1);
-        Assert.Equal(EvidenceVerdict.Passed, Assert.Single(decision.Snapshot.Evidence).Verdict);
+        Assert.Equal([EvidenceVerdict.Pending, EvidenceVerdict.Passed],
+            decision.Snapshot.Evidence.Select(e => e.Verdict));
     }
 
     [Theory]
@@ -396,6 +398,147 @@ public sealed class EvidenceRunnerTests : IDisposable
         await OpenAsync(["git", "status"], options => options.CheckEnvironment =
             (_, _) => new Dictionary<string, string> { ["GITHUB_TOKEN"] = "invalid" });
         Assert.Equal(FaultKind.Check, (await RunAsync()).FaultKind);
+    }
+
+    [Fact]
+    public async Task RerunOnVerifiedRoundRegistersPendingAttemptBeforeExecutionAndMutatedReceiptFailsRound()
+    {
+        var mutate = false;
+        VerificationState? stateDuringExecution = null;
+        var executor = Substitute.For<IEvidenceProcessExecutor>();
+        executor.ExecuteAsync(Arg.Any<EvidenceProcessRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var req = call.Arg<EvidenceProcessRequest>();
+            var store = _services.GetRequiredService<IVerificationRoundStore>();
+            stateDuringExecution = (await store.GetAsync(_binding.RoundKey))!.Snapshot.VerificationState;
+            if (mutate)
+                await File.WriteAllTextAsync(Path.Combine(req.WorkingDirectory, "tracked"), "mutated");
+            return new EvidenceProcessResult(0);
+        });
+
+        await OpenAsync(["git", "status"], executor: executor);
+        var coordinator = _services.GetRequiredService<VerificationRoundCoordinator>();
+        var build1 = await RunAsync();
+        Assert.True(build1.Passed);
+        var test1 = (await Runner.RunCheckAsync(_project, _binding.RoundKey, _binding.HeadSha, "test",
+            "git rev-parse HEAD", CancellationToken.None)).Value;
+        Assert.True(test1.Passed);
+
+        await coordinator.RecordCheckAsync(_binding, build1, 1);
+        await coordinator.RecordCheckAsync(_binding, test1, 1);
+        var round = (await _services.GetRequiredService<IVerificationRoundStore>().GetAsync(_binding.RoundKey))!;
+        await coordinator.RecordEvidenceAsync(_binding, new(EvidenceId.New(), _binding.RoundKey, EvidenceKind.Qa,
+            "Qa", 1, _binding.HeadSha, round.TreeDigest, _binding.PolicyDigest, build1.EnvDigest, EvidenceVerdict.Passed,
+            [], null, DateTimeOffset.UtcNow));
+        var verified = await coordinator.RecordEvidenceAsync(_binding, new(EvidenceId.New(), _binding.RoundKey,
+            EvidenceKind.Review, "Review", 1, _binding.HeadSha, round.TreeDigest, _binding.PolicyDigest, build1.EnvDigest,
+            EvidenceVerdict.Passed, [], null, DateTimeOffset.UtcNow));
+        Assert.Equal(VerificationState.Verified, verified.Snapshot.VerificationState);
+
+        // Rerun "build" on the verified round and mutate the tree.
+        mutate = true;
+        var rerun = await RunAsync();
+        Assert.Equal(VerificationState.Pending, stateDuringExecution);
+        Assert.True(rerun.TreeMutated);
+        Assert.False(rerun.Passed);
+        Assert.Equal(VerificationState.Pending,
+            (await _services.GetRequiredService<IVerificationRoundStore>().GetAsync(_binding.RoundKey))!.Snapshot.VerificationState);
+
+        var decision = await coordinator.RecordCheckAsync(_binding, rerun, 2);
+        Assert.Equal(VerificationReason.MutatedTree, decision.Reason);
+        Assert.Equal(VerificationState.Failed, decision.Snapshot.VerificationState);
+        Assert.Equal(VerificationState.Failed,
+            (await _services.GetRequiredService<IVerificationRoundStore>().GetAsync(_binding.RoundKey))!.Snapshot.VerificationState);
+    }
+
+    [Theory]
+    [InlineData("abs-file", "/etc/passwd")]
+    [InlineData("rel-file", "../../outside-secret.txt")]
+    [InlineData("rel-dir", "../..")]
+    public async Task TrackedEscapingSymlinkIsRejectedBeforeCheckExecution(string linkName, string target)
+    {
+        var executed = false;
+        var executor = Substitute.For<IEvidenceProcessExecutor>();
+        executor.ExecuteAsync(Arg.Any<EvidenceProcessRequest>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            executed = true;
+            return Task.FromResult(new EvidenceProcessResult(0));
+        });
+
+        await OpenAsync(["git", "rev-parse", "HEAD"], executor: executor);
+        // Create a new head commit containing the escaping symlink and open a round for it.
+        var outside = Path.Combine(_root.FullName, "outside-secret.txt");
+        await File.WriteAllTextAsync(outside, "top-secret");
+        await GitAsync("checkout", "--force", _binding.HeadSha.Value);
+        File.CreateSymbolicLink(Path.Combine(Repo, linkName), target);
+        await GitAsync("add", linkName);
+        await GitAsync("commit", "-m", "add escaping symlink");
+        var head = new GitRevision(await GitAsync("rev-parse", "HEAD"));
+        var tree = EvidenceWorktree.TreeDigest(await GitAsync("rev-parse", "HEAD^{tree}"));
+        await GitAsync("switch", "--detach", _binding.BaseSha.Value);
+        File.WriteAllText(Path.Combine(Repo, "tracked"), "agent dirty");
+        File.WriteAllText(Path.Combine(Repo, "agent-only"), "untracked");
+
+        var policy = await _services.GetRequiredService<IPolicyEngine>()
+            .GetEffectiveAsync(_project, _binding.BaseSha, CancellationToken.None);
+        var coordinator = _services.GetRequiredService<VerificationRoundCoordinator>();
+        _binding = (await coordinator.OpenAsync(policy, "owner/repo", 12, 2, head, tree, false, false)).Round.Binding;
+
+        var result = await RunAsync();
+        Assert.False(executed);
+        Assert.False(result.Passed);
+        Assert.Equal(FaultKind.Check, result.FaultKind);
+    }
+
+    [Fact]
+    public async Task IgnoredEscapingSymlinkCreatedDuringCheckIsRejectedInFinalAudit()
+    {
+        await OpenAsync(["python3", "-c", "import os; os.symlink('../../outside', 'ignored-link')"]);
+        // Add .gitignore for ignored-link so git add --all ignores it, proving the filesystem audit catches it.
+        await GitAsync("checkout", "--force", _binding.HeadSha.Value);
+        await File.WriteAllTextAsync(Path.Combine(Repo, ".gitignore"), "ignored-link\n");
+        await GitAsync("add", ".gitignore");
+        await GitAsync("commit", "-m", "ignore link");
+        var head = new GitRevision(await GitAsync("rev-parse", "HEAD"));
+        var tree = EvidenceWorktree.TreeDigest(await GitAsync("rev-parse", "HEAD^{tree}"));
+        await GitAsync("switch", "--detach", _binding.BaseSha.Value);
+        File.WriteAllText(Path.Combine(Repo, "tracked"), "agent dirty");
+        File.WriteAllText(Path.Combine(Repo, "agent-only"), "untracked");
+
+        var policy = await _services.GetRequiredService<IPolicyEngine>()
+            .GetEffectiveAsync(_project, _binding.BaseSha, CancellationToken.None);
+        var coordinator = _services.GetRequiredService<VerificationRoundCoordinator>();
+        _binding = (await coordinator.OpenAsync(policy, "owner/repo", 12, 2, head, tree, false, false)).Round.Binding;
+
+        var result = await RunAsync();
+        Assert.False(result.Passed);
+        Assert.True(result.TreeMutated);
+        Assert.Equal(FaultKind.Check, result.FaultKind);
+    }
+
+    [Fact]
+    public async Task ContainedRelativeSymlinkInsideCheckoutIsAllowed()
+    {
+        await OpenAsync(["python3", "-c", "assert open('sub/link').read() == 'head'"]);
+        await GitAsync("checkout", "--force", _binding.HeadSha.Value);
+        Directory.CreateDirectory(Path.Combine(Repo, "sub"));
+        File.CreateSymbolicLink(Path.Combine(Repo, "sub", "link"), "../tracked");
+        await GitAsync("add", "sub/link");
+        await GitAsync("commit", "-m", "add contained symlink");
+        var head = new GitRevision(await GitAsync("rev-parse", "HEAD"));
+        var tree = EvidenceWorktree.TreeDigest(await GitAsync("rev-parse", "HEAD^{tree}"));
+        await GitAsync("switch", "--detach", _binding.BaseSha.Value);
+        File.WriteAllText(Path.Combine(Repo, "tracked"), "agent dirty");
+        File.WriteAllText(Path.Combine(Repo, "agent-only"), "untracked");
+
+        var policy = await _services.GetRequiredService<IPolicyEngine>()
+            .GetEffectiveAsync(_project, _binding.BaseSha, CancellationToken.None);
+        var coordinator = _services.GetRequiredService<VerificationRoundCoordinator>();
+        _binding = (await coordinator.OpenAsync(policy, "owner/repo", 12, 2, head, tree, false, false)).Round.Binding;
+
+        var result = await RunAsync();
+        Assert.True(result.Passed, await LogAsync(result));
+        Assert.Null(result.FaultKind);
     }
 
     public void Dispose()

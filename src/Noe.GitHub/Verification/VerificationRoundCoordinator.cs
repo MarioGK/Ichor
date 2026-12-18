@@ -70,7 +70,6 @@ public sealed class VerificationRoundCoordinator(
         var receipt = artifacts == null ? null : await EvidenceReceipt.ReadVerifiedAsync(artifacts, binding, check, ct);
         return await UpdateAsync(binding, round =>
         {
-            if (check.TreeMutated) return new(round, VerificationReason.MutatedTree);
             if (check.TreeShaBefore != round.TreeDigest) return new(round, VerificationReason.TreeMismatch);
             if (check.EnvDigest == default || check.CheckDefinitionDigest == default || check.DependencyInputsDigest == default)
                 return new(round, VerificationReason.InvalidEvidence);
@@ -81,10 +80,11 @@ public sealed class VerificationRoundCoordinator(
                 attempt, binding.HeadSha, round.TreeDigest, binding.PolicyDigest, check.EnvDigest,
                 VerificationRoundReducer.Verdict(check), check.ArtifactDigests, null, check.ExecutedAtUtc);
             var decision = VerificationRoundReducer.Reduce(round, evidence);
-            return decision.Round == round ? decision : decision with
-            {
-                Round = decision.Round with { CheckResults = round.CheckResults.Add(check) }
-            };
+            if (decision.Round == round) return decision;
+            var recorded = decision.Round with { CheckResults = round.CheckResults.Add(check) };
+            return check.TreeMutated
+                ? new(recorded, VerificationReason.MutatedTree)
+                : decision with { Round = recorded };
         }, ct);
     }
 

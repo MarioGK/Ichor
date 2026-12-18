@@ -14,11 +14,10 @@ namespace Noe.GitHub.Evidence;
 /// </summary>
 public sealed record EvidenceReceipt(RoundBinding Binding, EvidenceCheckResult Check)
 {
-    public const string AppSlug = "noe-evidence-runner";
+    public const string AppSlug = CheckSourceIdentity.NoeEvidenceRunnerAppSlug;
     public CheckSourceIdentity SourceIdentity => new(Check.CheckName, AppSlug);
 
-    // CheckSourceIdentity.IsNoeSelfCheck only recognizes the reserved proof-of-work name in C05.
-    public bool IsNoeSelfCheck => SourceIdentity.AppSlug == AppSlug;
+    public bool IsNoeSelfCheck => SourceIdentity.IsNoeSelfCheck;
     public bool WorktreeMutated => Check.TreeMutated;
     public EvidenceVerdict Verdict => VerificationRoundReducer.Verdict(Check);
 

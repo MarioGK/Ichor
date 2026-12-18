@@ -161,6 +161,8 @@ public sealed class VerificationRoundReducerTests : IDisposable
     [InlineData("ci / test", "GitHub-Actions")]
     [InlineData("ci / Test", "github-actions")]
     [InlineData("noe/proof-of-work", "github-actions")]
+    [InlineData("build", "noe-evidence-runner")]
+    [InlineData("build", "Noe-Evidence-Runner")]
     public async Task UnexpectedAppOrNameCannotSatisfyExternalCheck(string name, string app)
     {
         var binding = await OpenAsync();
@@ -260,7 +262,9 @@ public sealed class VerificationRoundReducerTests : IDisposable
         Assert.Equal(VerificationReason.TreeMismatch, (await RecordCheckAsync(binding, wrongTree, 1)).Reason);
         Assert.Equal(VerificationReason.InvalidEvidence,
             (await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Check))).Reason);
-        Assert.Empty((await _store.GetAsync(binding.RoundKey))!.Snapshot.Evidence);
+        var stored = (await _store.GetAsync(binding.RoundKey))!;
+        Assert.Equal(VerificationState.Failed, stored.Snapshot.VerificationState);
+        Assert.Equal(EvidenceVerdict.Failed, Assert.Single(stored.Snapshot.Evidence).Verdict);
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Qa));
         await _rounds.RecordEvidenceAsync(binding, Evidence(binding, EvidenceKind.Review));
         await _rounds.RecordExternalCheckAsync(binding, External(binding));
@@ -269,6 +273,29 @@ public sealed class VerificationRoundReducerTests : IDisposable
         Assert.Empty(Planned);
         var retry = await RecordCheckAsync(binding, Check(), 2);
         Assert.Equal(VerificationState.Verified, retry.Snapshot.VerificationState);
+        Assert.Single(Planned);
+    }
+
+    [Fact]
+    public async Task MutatedRerunOnVerifiedRoundInvalidatesPreviousPassingVerdict()
+    {
+        var binding = await OpenAsync();
+        var verified = await CompleteAsync(binding);
+        Assert.Equal(VerificationState.Verified, verified.Snapshot.VerificationState);
+
+        // An unverified forged mutated check must not alter the round.
+        var forged = Check() with { TreeShaAfter = Sha256Digest.New() };
+        var rejectedForged = await _rounds.RecordCheckAsync(binding, forged, 2);
+        Assert.Equal(VerificationReason.ReceiptBindingMismatch, rejectedForged.Reason);
+        Assert.Equal(VerificationState.Verified, rejectedForged.Snapshot.VerificationState);
+
+        // A valid receipt reporting tree mutation must fail the rerun attempt and leave the round ineligible.
+        var mutated = await VerificationRoundReceipts.StageAsync(_cas, binding, Check() with { TreeShaAfter = Sha256Digest.New() });
+        var failed = await _rounds.RecordCheckAsync(binding, mutated, 2);
+        Assert.Equal(VerificationReason.MutatedTree, failed.Reason);
+        Assert.Equal(VerificationState.Failed, failed.Snapshot.VerificationState);
+        Assert.Equal(VerificationState.Failed, (await _store.GetAsync(binding.RoundKey))!.Snapshot.VerificationState);
+        Assert.Equal(VerificationReason.DuplicateEvidence, (await _rounds.RecordCheckAsync(binding, mutated, 3)).Reason);
         Assert.Single(Planned);
     }
 

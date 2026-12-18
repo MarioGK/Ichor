@@ -19,6 +19,7 @@ using Noe.Data.Journals;
 using Noe.Data.Writers;
 using Noe.Events.Bus;
 using Noe.Git.Runner;
+using Noe.Git.Worktrees;
 using Noe.GitHub.Cleanup;
 using Noe.GitHub.Evidence;
 using Noe.GitHub.Merge;
@@ -103,7 +104,7 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         });
     }
 
-    private ServiceProvider BuildServices(string path, bool durable = false)
+    private ServiceProvider BuildServices(string path, bool durable = false, CloneLockRegistry? locks = null)
     {
         var services = new ServiceCollection()
             .AddSingleton<ICommitNotifier, CommitNotifier>()
@@ -114,6 +115,7 @@ public sealed class MergeExecutorTests : IAsyncLifetime
             .AddNoeQueueEngine().AddNoeEventBus().AddNoeLedger(() => _term)
             .AddNoeJournals(o => o.DataDirectory = _directory.FullName)
             .AddNoeGitHubMerge(builder => builder.ConfigurePrimaryHttpMessageHandler(() => _forge));
+        if (locks != null) services.AddSingleton(locks);
         if (durable) services.AddNoeSqliteVerificationRounds();
         return services.BuildServiceProvider();
     }
@@ -484,7 +486,7 @@ public sealed class MergeExecutorTests : IAsyncLifetime
             using var command = unit.Connection.CreateCommand();
             command.Transaction = unit.Transaction;
             command.CommandText = """
-                CREATE TRIGGER reject_failure BEFORE INSERT ON effect_attempts WHEN NEW.outcome='failed'
+                CREATE TRIGGER reject_failure BEFORE UPDATE ON effect_attempts WHEN NEW.outcome='failed'
                 BEGIN SELECT RAISE(ABORT, 'ledger audit failed'); END
                 """;
             return ValueTask.FromResult(command.ExecuteNonQuery());
@@ -735,6 +737,162 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         Assert.Equal(scenario == "landed", result.LocalRefDeleted);
         if (scenario == "landed") Assert.Empty(await RunGit("branch", "--list", Branch));
         else Assert.Equal(localTip, await RunGit("rev-parse", Branch));
+    }
+
+    [Theory]
+    [InlineData("freeze-cancel")]
+    [InlineData("freeze-throw")]
+    [InlineData("round-cancel")]
+    [InlineData("round-throw")]
+    public async Task PreSubmissionCancellationOrReadFailureAbortsIntentAndFailsEffect(string scenario)
+    {
+        var request = await VerifyAsync();
+        using var cts = new CancellationTokenSource();
+        var freezeCalls = 0;
+
+        if (scenario is "freeze-cancel" or "freeze-throw")
+        {
+            _freeze.IsLocallyFrozenAsync(Project, Arg.Any<CancellationToken>()).Returns(call =>
+            {
+                if (++freezeCalls < 3) return ValueTask.FromResult(false);
+                if (scenario == "freeze-cancel")
+                {
+                    cts.Cancel();
+                    return ValueTask.FromCanceled<bool>(cts.Token);
+                }
+                return ValueTask.FromException<bool>(new IOException("freeze store unavailable"));
+            });
+            if (scenario == "freeze-cancel")
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Executor.ExecuteMergeAsync(request, cts.Token));
+            else
+                await Assert.ThrowsAsync<IOException>(() => Executor.ExecuteMergeAsync(request, cts.Token));
+        }
+        else
+        {
+            var innerStore = Store;
+            var wrappedStore = Substitute.For<IVerificationRoundStore>();
+            var getCalls = 0;
+            wrappedStore.GetAsync(Arg.Any<RoundKey>(), Arg.Any<CancellationToken>()).Returns(call =>
+            {
+                if (++getCalls < 2)
+                    return innerStore.GetAsync(call.ArgAt<RoundKey>(0), call.ArgAt<CancellationToken>(1));
+                if (scenario == "round-cancel")
+                {
+                    cts.Cancel();
+                    return ValueTask.FromCanceled<VerificationRound?>(cts.Token);
+                }
+                return ValueTask.FromException<VerificationRound?>(new IOException("round store unavailable"));
+            });
+            wrappedStore.ApplyAsync(Arg.Any<Func<IVerificationRoundReader, VerificationWrite>>(), Arg.Any<CancellationToken>())
+                .Returns(call => innerStore.ApplyAsync(
+                    call.ArgAt<Func<IVerificationRoundReader, VerificationWrite>>(0),
+                    call.ArgAt<CancellationToken>(1)));
+
+            var customExecutor = new NoeMergeExecutor(
+                Queue, _app, _services.GetRequiredService<GitHubMergeApi>(), _freeze, _contexts, _policy,
+                wrappedStore, Ledger, () => _term, _services.GetRequiredService<MergeIntentStore>(),
+                _services.GetRequiredService<PostMergeCleanupService>(), TimeProvider.System);
+
+            if (scenario == "round-cancel")
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => customExecutor.ExecuteMergeAsync(request, cts.Token));
+            else
+                await Assert.ThrowsAsync<IOException>(() => customExecutor.ExecuteMergeAsync(request, cts.Token));
+        }
+
+        var intent = await ReadIntentAsync(request.RoundKey);
+        Assert.Equal("aborted", intent.Status);
+        Assert.NotNull(intent.CompletedAtMs);
+        var failed = await Ledger.GetEffectAsync(new(intent.EffectId!));
+        Assert.Equal(EffectState.Failed, failed.EffectState);
+        Assert.Equal(intent.Reason, failed.FailureReason);
+        await AssertNoSideEffectsAsync();
+    }
+
+    [Fact]
+    public async Task RemoteSubmissionThrowDoesNotAbortIntentAndMarksOutcomeUnknown()
+    {
+        var request = await VerifyAsync();
+        _onMerge = _ => throw new InvalidOperationException("provider crashed after send");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(request));
+
+        var intent = await ReadIntentAsync(request.RoundKey);
+        Assert.Equal("merging", intent.Status);
+        Assert.Null(intent.CompletedAtMs);
+        var effect = await Ledger.GetEffectAsync(new(intent.EffectId!));
+        Assert.Equal(EffectState.OutcomeUnknown, effect.EffectState);
+        Assert.Single(_puts);
+    }
+
+    [Fact]
+    public async Task PostMergeCleanupSerializesViaCloneLockRegistryAndRechecksWorktreeOccupancy()
+    {
+        var sharedLocks = new CloneLockRegistry();
+        await _services.DisposeAsync();
+        var dbPath = Path.Combine(_directory.FullName, "cleanup-lock.db");
+        _services = BuildServices(dbPath, locks: sharedLocks);
+        await _services.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
+        await using var model = new IntentSchema();
+        var sql = model.Database.GenerateCreateScript();
+        await _services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync(async (unit, ct) =>
+        {
+            await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, ct);
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = sql;
+            return await command.ExecuteNonQueryAsync(ct);
+        });
+
+        var path = Directory.CreateDirectory(Path.Combine(_directory.FullName, "lock-work")).FullName;
+        var git = new GitProcessRunner();
+        async Task<string> RunGit(params string[] args)
+        {
+            var result = await git.RunAsync(path, args);
+            Assert.True(result.ExitCode == 0, result.Stderr);
+            return result.Stdout.Trim();
+        }
+
+        await RunGit("init", "-b", Base);
+        await RunGit("config", "user.name", "Noe");
+        await RunGit("config", "user.email", "noe@example.invalid");
+        await RunGit("config", "commit.gpgSign", "false");
+        await RunGit("commit", "--allow-empty", "-m", "base");
+        await RunGit("checkout", "-b", Branch);
+        await File.WriteAllTextAsync(Path.Combine(path, "change"), "land me");
+        await RunGit("add", "change");
+        await RunGit("commit", "-m", "topic");
+        var head = GitRevision.Parse(await RunGit("rev-parse", "HEAD"));
+        await RunGit("checkout", Base);
+        await RunGit("merge", "--squash", head.Value);
+        await RunGit("commit", "-m", "landed as squash");
+        await RunGit("update-ref", "refs/remotes/origin/main", "HEAD");
+
+        _context = _context with { LocalRepositoryPath = path };
+        _forge.Pr = _forge.Pr with { HeadSha = head.Value };
+        _forge.Automatic = true;
+        _onMerge = _ => Task.FromResult(new GitHubMergeResult(true, Commit.Value));
+        await RunAsync(await VerifyAsync());
+        _forge.Confirm();
+
+        var commonDir = await new GitWorktreeManager(git, sharedLocks).GetCommonDirectoryAsync(path);
+        var linkedWorktree = Path.Combine(_directory.FullName, "active-wt");
+        Task<NoeResult<CleanupOutcome>> cleanupTask;
+        await using (await sharedLocks.AcquireAsync(commonDir))
+        {
+            cleanupTask = Executor.CleanupAfterMergeAsync(Project, Repo, Number, head, Base, default);
+            await Task.Delay(100);
+            Assert.False(cleanupTask.IsCompleted);
+
+            // Acquire the branch in an active worktree without changing its tip SHA while holding the clone lock.
+            await RunGit("worktree", "add", "--quiet", "--", linkedWorktree, Branch);
+            await Task.Delay(50);
+            Assert.False(cleanupTask.IsCompleted);
+        }
+
+        // Cleanup must wait until the lock is released, then see the branch is occupied and preserve it.
+        var outcome = (await cleanupTask.WaitAsync(TimeSpan.FromSeconds(10))).Value;
+        Assert.False(outcome.LocalRefDeleted);
+        Assert.Equal(head.Value, await RunGit("rev-parse", Branch));
+        Assert.Contains("in use", outcome.SkipReason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

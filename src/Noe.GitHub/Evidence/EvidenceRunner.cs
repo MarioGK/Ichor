@@ -49,10 +49,7 @@ public sealed class EvidenceRunner(IVerificationRoundStore rounds, IProjectRepos
         if (round == null)
             return NoeResult<EvidenceCheckResult>.Failure(NoeErrorCode.NotFound, "Unknown evidence round.");
         var snapshot = round.Snapshot;
-        if (snapshot.ProjectId != project || snapshot.RoundKey != key || snapshot.HeadSha != head ||
-            RoundKey.Create(project, snapshot.RepositoryId, snapshot.PrNumber, head, snapshot.BaseSha,
-                snapshot.PolicyDigest, snapshot.Round) != key || VerificationRoundReducer.Closed(snapshot.VerificationState) ||
-            string.IsNullOrWhiteSpace(name) || !snapshot.ExpectedRequiredChecks.Contains(name, StringComparer.Ordinal))
+        if (!MatchesActiveRound(snapshot, project, key, head, name))
             return NoeResult<EvidenceCheckResult>.Failure(NoeErrorCode.PolicyDenied, "Check is outside the active round.");
 
         var started = clock.GetUtcNow();
@@ -78,6 +75,12 @@ public sealed class EvidenceRunner(IVerificationRoundStore rounds, IProjectRepos
 
             var repository = repositories.GetRepositoryPath(project)
                 ?? throw new DirectoryNotFoundException("No repository for project.");
+
+            var registered = await RegisterPendingAttemptAsync(round, project, key, head, name, started, ct);
+            if (registered == null)
+                return NoeResult<EvidenceCheckResult>.Failure(NoeErrorCode.PolicyDenied, "Check is outside the active round.");
+            round = registered;
+
             await worktree.RunAsync(repository, round, check, timeout, attempt, ct);
         }
         catch (Exception error)
@@ -127,5 +130,69 @@ public sealed class EvidenceRunner(IVerificationRoundStore rounds, IProjectRepos
     {
         var masker = createMasker();
         return masker.ProcessChunk(argument) + masker.Flush();
+    }
+
+    private static bool MatchesActiveRound(VerificationRoundSnapshot snapshot, ProjectId project,
+        RoundKey key, GitRevision head, string name) =>
+        snapshot.ProjectId == project && snapshot.RoundKey == key && snapshot.HeadSha == head &&
+        RoundKey.Create(project, snapshot.RepositoryId, snapshot.PrNumber, head, snapshot.BaseSha,
+            snapshot.PolicyDigest, snapshot.Round) == key &&
+        !VerificationRoundReducer.Closed(snapshot.VerificationState) &&
+        !string.IsNullOrWhiteSpace(name) &&
+        snapshot.ExpectedRequiredChecks.Contains(name, StringComparer.Ordinal);
+
+    private async Task<VerificationRound?> RegisterPendingAttemptAsync(VerificationRound fallback, ProjectId project,
+        RoundKey key, GitRevision head, string name, DateTimeOffset started, CancellationToken ct)
+    {
+        VerificationRound? active = null;
+        await rounds.ApplyAsync(rows =>
+        {
+            var current = rows.Get(key);
+            if (current == null || !MatchesActiveRound(current.Snapshot, project, key, head, name))
+                return new(new(current ?? fallback, VerificationReason.RoundClosed), []);
+
+            var (hasAny, latestAttempt, latestVerdict) = LatestCheckAttempt(current.Snapshot.Evidence, name);
+            if (hasAny && latestVerdict == EvidenceVerdict.Pending)
+            {
+                active = current;
+                return new(new(current, VerificationReason.None), []);
+            }
+
+            var pending = new EvidenceRecord(
+                EvidenceId.New(), key, EvidenceKind.Check, name, hasAny ? latestAttempt + 1 : 1,
+                head, current.TreeDigest, current.Snapshot.PolicyDigest, default,
+                EvidenceVerdict.Pending, [], null, started);
+            var decision = VerificationRoundReducer.Reduce(current, pending);
+            if (decision.Round == current)
+                return new(decision, []);
+
+            active = decision.Round;
+            return new(decision, [decision.Round]);
+        }, ct);
+        return active;
+    }
+
+    private static (bool HasAny, int Attempt, EvidenceVerdict Verdict) LatestCheckAttempt(
+        IReadOnlyList<EvidenceRecord> records, string name)
+    {
+        bool hasAny = false;
+        int latest = 0;
+        var verdict = EvidenceVerdict.Pending;
+        foreach (var record in records)
+        {
+            if (record.Kind != EvidenceKind.Check || record.Subject != name) continue;
+            if (!hasAny || record.Attempt > latest)
+            {
+                hasAny = true;
+                latest = record.Attempt;
+                verdict = record.Verdict;
+            }
+            else if (record.Attempt == latest && record.Verdict != EvidenceVerdict.Pending)
+            {
+                verdict = verdict == EvidenceVerdict.Pending || verdict == record.Verdict
+                    ? record.Verdict : EvidenceVerdict.Failed;
+            }
+        }
+        return (hasAny, latest, verdict);
     }
 }

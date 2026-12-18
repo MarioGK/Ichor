@@ -33,7 +33,9 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
             if (!worktree.IsDetached || worktree.HeadSha != head)
                 throw new InvalidDataException("Expected a detached checkout of the requested commit.");
 
+            SymlinkGuard.EnsureNoEscapingSymlinks(root, gitFile);
             var gitPointer = await File.ReadAllBytesAsync(gitFile, ct);
+            EnsureNoEscapingSymlinksInCheckout(path);
             var variables = environment.CreateEnvironment(round.Snapshot.ProjectId, check,
                 temp.CreateSubdirectory("home").FullName);
             attempt.Environment = environment.Compute(variables.Keys);
@@ -59,6 +61,7 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
                 if (!File.Exists(gitFile) || new FileInfo(gitFile).Length != gitPointer.Length ||
                     !File.ReadAllBytes(gitFile).AsSpan().SequenceEqual(gitPointer))
                     throw new InvalidDataException("Check changed the linked worktree's Git pointer.");
+                EnsureNoEscapingSymlinksInCheckout(path);
                 var after = await snapshots.CaptureAsync(path, CancellationToken.None);
                 attempt.After = TreeDigest(after.TreeSha);
                 var registration = (await worktrees.ListAsync(repository)).Single(w => w.Path == path);
@@ -109,6 +112,111 @@ public sealed class EvidenceWorktree(GitWorktreeManager worktrees, GitEvidenceSn
         if (result.ExitCode != 0 || result.StdoutTruncated)
             throw new InvalidDataException("Cannot determine dependency inputs.");
         return Sha256Digest.Compute(result.Stdout);
+    }
+
+    private const int MaxSymlinkDepth = 40;
+    private static readonly char[] PathSeparators = OperatingSystem.IsWindows()
+        ? [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]
+        : [Path.DirectorySeparatorChar];
+
+    internal static void EnsureNoEscapingSymlinksInCheckout(string checkoutRoot)
+    {
+        var canonicalRoot = WorktreePath.Canonicalize(checkoutRoot);
+        var pending = new Stack<string>();
+        pending.Push(canonicalRoot);
+
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false,
+            AttributesToSkip = 0
+        };
+
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", options))
+            {
+                if (dir == canonicalRoot && string.Equals(entry.Name, ".git", StringComparison.Ordinal))
+                    continue;
+
+                if (IsReparsePointOrLink(entry))
+                {
+                    ValidateContainedSymlink(canonicalRoot, dir, entry);
+                    continue;
+                }
+
+                if (entry is DirectoryInfo)
+                    pending.Push(entry.FullName);
+            }
+        }
+    }
+
+    private static bool IsReparsePointOrLink(FileSystemInfo entry) =>
+        entry.LinkTarget != null ||
+        (entry.Attributes != (FileAttributes)(-1) && entry.Attributes.HasFlag(FileAttributes.ReparsePoint));
+
+    private static void ValidateContainedSymlink(string canonicalRoot, string parentDir, FileSystemInfo link)
+    {
+        var visited = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        ResolveLinkTargetWithinRoot(canonicalRoot, parentDir, link.FullName, link.LinkTarget, visited, depth: 0);
+    }
+
+    private static string ResolveLinkTargetWithinRoot(
+        string canonicalRoot,
+        string parentDir,
+        string linkPath,
+        string? rawTarget,
+        HashSet<string> visited,
+        int depth)
+    {
+        if (depth > MaxSymlinkDepth)
+            throw new UnauthorizedAccessException($"Symlink chain exceeded maximum depth at '{linkPath}'.");
+        if (!visited.Add(linkPath))
+            throw new UnauthorizedAccessException($"Cyclic symlink detected at '{linkPath}'.");
+        if (string.IsNullOrWhiteSpace(rawTarget) || rawTarget.Contains('\0') || Path.IsPathRooted(rawTarget))
+            throw new UnauthorizedAccessException($"Refusing unsupported or absolute symlink at '{linkPath}'.");
+
+        var current = parentDir;
+        foreach (var segment in rawTarget.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+                continue;
+            if (segment == "..")
+            {
+                if (string.Equals(current, canonicalRoot, StringComparison.Ordinal))
+                    throw new UnauthorizedAccessException($"Symlink at '{linkPath}' escapes the checkout root.");
+                current = Path.GetDirectoryName(current)
+                    ?? throw new UnauthorizedAccessException($"Symlink at '{linkPath}' escapes the checkout root.");
+                if (!WorktreePath.IsWithin(canonicalRoot, current))
+                    throw new UnauthorizedAccessException($"Symlink at '{linkPath}' escapes the checkout root.");
+                continue;
+            }
+
+            var next = Path.Combine(current, segment);
+            if (!WorktreePath.IsWithin(canonicalRoot, next))
+                throw new UnauthorizedAccessException($"Symlink at '{linkPath}' escapes the checkout root.");
+
+            var info = GetEntryInfo(next);
+            current = IsReparsePointOrLink(info)
+                ? ResolveLinkTargetWithinRoot(canonicalRoot, current, next, info.LinkTarget, visited, depth + 1)
+                : next;
+        }
+
+        if (!WorktreePath.IsWithin(canonicalRoot, current))
+            throw new UnauthorizedAccessException($"Symlink at '{linkPath}' escapes the checkout root.");
+
+        visited.Remove(linkPath);
+        return current;
+    }
+
+    private static FileSystemInfo GetEntryInfo(string path)
+    {
+        var file = new FileInfo(path);
+        if (file.LinkTarget != null || file.Exists)
+            return file;
+        var dir = new DirectoryInfo(path);
+        return dir.LinkTarget != null || dir.Exists ? dir : file;
     }
 }
 

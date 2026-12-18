@@ -5,14 +5,17 @@ using Noe.Contracts.Events;
 using Noe.Events.Catalog;
 using Noe.Git.Evidence;
 using Noe.Git.Runner;
+using Noe.Git.Worktrees;
 using Noe.GitHub.Merge;
 using Noe.Primitives;
 
 namespace Noe.GitHub.Cleanup;
 
 public sealed class PostMergeCleanupService(GitHubMergeApi api, IMergeContextProvider contexts,
-    GitLandedBranchCleaner cleaner, GitProcessRunner git, MergeIntentStore intents, IEventBus bus, TimeProvider clock)
+    GitLandedBranchCleaner cleaner, GitProcessRunner git, MergeIntentStore intents, IEventBus bus, TimeProvider clock,
+    CloneLockRegistry? locks = null)
 {
+    private readonly CloneLockRegistry _locks = locks ?? new CloneLockRegistry();
     public async Task<NoeResult<CleanupOutcome>> CleanupAfterMergeAsync(ProjectId projectId, string repositoryId,
         int prNumber, GitRevision verifiedTipSha, string baseBranch, CancellationToken ct = default)
     {
@@ -70,13 +73,18 @@ public sealed class PostMergeCleanupService(GitHubMergeApi api, IMergeContextPro
                 {
                     var branch = $"refs/heads/{pull.HeadRef}";
                     var target = $"refs/remotes/origin/{baseBranch}";
-                    var valid = await git.RunAsync(path, ["check-ref-format", target], cancellationToken: ct);
-                    var worktrees = await git.RunAsync(path, ["worktree", "list", "--porcelain", "-z"], cancellationToken: ct);
-                    if (valid.ExitCode == 0 && worktrees.ExitCode == 0 && !worktrees.StdoutTruncated &&
-                        !worktrees.Stdout.Split('\0').Contains($"branch {branch}"))
+                    var validTarget = await git.RunAsync(path, ["check-ref-format", target], cancellationToken: ct);
+                    var validBranch = await git.RunAsync(path, ["check-ref-format", branch], cancellationToken: ct);
+                    if (validTarget.ExitCode == 0 && validBranch.ExitCode == 0)
                     {
-                        equal = await cleaner.IsLandedInTargetAsync(path, target, verifiedTipSha.Value, ct);
-                        if (equal) local = await cleaner.DeleteIfTipMatchesAsync(path, branch, verifiedTipSha.Value, ct);
+                        var commonDir = await GetCommonDirectoryAsync(path, ct);
+                        await using var held = await _locks.AcquireAsync(commonDir, cancellationToken: ct);
+                        if (!await IsBranchInUseAsync(path, branch, ct))
+                        {
+                            equal = await cleaner.IsLandedInTargetAsync(path, target, verifiedTipSha.Value, ct);
+                            if (equal && !await IsBranchInUseAsync(path, branch, ct))
+                                local = await cleaner.DeleteIfTipMatchesAsync(path, branch, verifiedTipSha.Value, ct);
+                        }
                     }
                     if (!local) skipped.Add("Local branch in use, unlanded, missing or changed.");
                 }
@@ -101,5 +109,24 @@ public sealed class PostMergeCleanupService(GitHubMergeApi api, IMergeContextPro
         NoeResult<CleanupOutcome> Outcome(IReadOnlyList<ThreadId> threads, string? reason) =>
             NoeResult<CleanupOutcome>.Success(new(projectId, repositoryId, prNumber, verifiedTipSha, observed,
                 remote, local, equal, threads, reason, clock.GetUtcNow()));
+    }
+
+    private async Task<string> GetCommonDirectoryAsync(string repository, CancellationToken ct)
+    {
+        var result = await git.RunAsync(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cancellationToken: ct);
+        if (result.ExitCode != 0 || result.StdoutTruncated)
+            throw new InvalidOperationException("Could not resolve repository common directory.");
+        var line = result.Stdout.TrimEnd('\r', '\n');
+        if (!Path.IsPathFullyQualified(line))
+            throw new InvalidDataException("Git returned a relative common directory.");
+        return WorktreePath.Canonicalize(line);
+    }
+
+    private async Task<bool> IsBranchInUseAsync(string path, string branch, CancellationToken ct)
+    {
+        var worktrees = await git.RunAsync(path, ["worktree", "list", "--porcelain", "-z"], cancellationToken: ct);
+        return worktrees.ExitCode != 0 || worktrees.StdoutTruncated ||
+            worktrees.Stdout.Split('\0').Contains($"branch {branch}", StringComparer.Ordinal);
     }
 }
