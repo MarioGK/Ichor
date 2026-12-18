@@ -1,8 +1,10 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
 using Noe.Execution.Concurrency;
+using Noe.Execution.Events;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -14,17 +16,59 @@ public enum CommandDispatchOutcome { Completed, Requeued, DeadLettered, LeaseLos
 /// Handles a command lease routed by the shared effects consumer. The consumer retains responsibility
 /// for extending long-running leases. This adapter owns acknowledgement and bounded retries.
 /// </summary>
-public sealed class AdmittedCommandDispatcher(
-    DurableCommandAdmissionService admission,
-    INoeQueue queue,
-    ISessionBridgeDispatcher bridge,
-    ForegroundReservedSemaphore turns)
+public sealed class AdmittedCommandDispatcher
 {
+    private readonly DurableCommandAdmissionService _admission;
+    private readonly INoeQueue _queue;
+    private readonly ISessionBridgeDispatcher _bridge;
+    private readonly FrozenDictionary<QueueLane, (ForegroundReservedSemaphore Permits, TimeSpan SlotWait)> _lanePermits;
+
+    public AdmittedCommandDispatcher(
+        DurableCommandAdmissionService admission,
+        INoeQueue queue,
+        ISessionBridgeDispatcher bridge,
+        ForegroundReservedSemaphore turns,
+        FourLaneOutboxOptions? laneOptions = null,
+        TimeProvider? clock = null)
+    {
+        _admission = admission ?? throw new ArgumentNullException(nameof(admission));
+        _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+        ArgumentNullException.ThrowIfNull(turns);
+
+        var options = laneOptions ?? new FourLaneOutboxOptions();
+        options.Validate();
+        var time = clock ?? TimeProvider.System;
+        _lanePermits = new Dictionary<QueueLane, (ForegroundReservedSemaphore, TimeSpan)>
+        {
+            [QueueLane.Turns] = (turns, options.Turns.SlotWait),
+            [QueueLane.Control] = (new ForegroundReservedSemaphore(options.Control.HardCap, options.Control.ReservedForeground, time), options.Control.SlotWait),
+            [QueueLane.Titles] = (new ForegroundReservedSemaphore(options.Titles.HardCap, options.Titles.ReservedForeground, time), options.Titles.SlotWait),
+            [QueueLane.Housekeeping] = (new ForegroundReservedSemaphore(options.Housekeeping.HardCap, options.Housekeeping.ReservedForeground, time), options.Housekeeping.SlotWait),
+        }.ToFrozenDictionary();
+    }
+
     public static bool CanDispatch(QueueLease lease) =>
         lease.Queue == DurableCommandAdmissionService.Effects && lease.IdempotencyKey is not null &&
         lease.CorrelationId == $"command:{lease.IdempotencyKey}";
 
-    public async ValueTask<CommandDispatchOutcome> DispatchAsync(QueueLease lease, CancellationToken ct = default)
+    internal static TurnPriority PriorityOf(QueueLease lease)
+    {
+        var admitted = Decode(lease);
+        return admitted?.Command.Foreground == true ? TurnPriority.Foreground : TurnPriority.Background;
+    }
+
+    public ValueTask<CommandDispatchOutcome> DispatchAsync(QueueLease lease, CancellationToken ct = default) =>
+        DispatchCoreAsync(lease, permitAlreadyHeld: false, ct);
+
+    /// <summary>
+    /// Invoked by <see cref="FourLaneOutbox"/> after it has already acquired the shared lane concurrency permit,
+    /// ensuring the permit semaphore is applied exactly once across effects and admitted commands.
+    /// </summary>
+    internal ValueTask<CommandDispatchOutcome> DispatchWithHeldPermitAsync(QueueLease lease, CancellationToken ct = default) =>
+        DispatchCoreAsync(lease, permitAlreadyHeld: true, ct);
+
+    private async ValueTask<CommandDispatchOutcome> DispatchCoreAsync(QueueLease lease, bool permitAlreadyHeld, CancellationToken ct)
     {
         if (!CanDispatch(lease))
             throw new ArgumentException("Expected an admitted command lease.", nameof(lease));
@@ -34,17 +78,17 @@ public sealed class AdmittedCommandDispatcher(
         var command = admitted.Command;
 
         SemaphoreLease? permit = null;
-        if (lease.Lane == QueueLane.Turns)
+        if (!permitAlreadyHeld && _lanePermits.TryGetValue(lease.Lane, out var lanePermit))
         {
             var priority = command.Foreground ? TurnPriority.Foreground : TurnPriority.Background;
-            permit = await turns.TryAcquireAsync(priority, TimeSpan.FromSeconds(10), ct);
+            permit = await lanePermit.Permits.TryAcquireAsync(priority, lanePermit.SlotWait, ct);
             if (permit is null) return await FailAsync(lease, "NoPermit", false, ct);
         }
 
         SessionBridgeResult result;
         using (permit)
         {
-            var check = await admission.CheckDispatchAsync(lease, admitted, ct);
+            var check = await _admission.CheckDispatchAsync(lease, admitted, ct);
             switch (check)
             {
                 case DispatchCheck.Completed:
@@ -56,10 +100,10 @@ public sealed class AdmittedCommandDispatcher(
                     // C08b cancellation only abandons the wait once the actor has accepted work.
                     // Keep observing the result so a worker shutdown cannot turn it into a retry.
                     ct.ThrowIfCancellationRequested();
-                    result = await bridge.SubmitAsync(admitted, CancellationToken.None);
+                    result = await _bridge.SubmitAsync(admitted, CancellationToken.None);
                     break;
                 default:
-                    return await FailAsync(lease, check.ToString(), check != DispatchCheck.ThreadFrozen, ct);
+                    return await FailAsync(lease, check.ToString(), !IsTransientFence(check), ct);
             }
         }
 
@@ -70,7 +114,7 @@ public sealed class AdmittedCommandDispatcher(
             return await FailAsync(lease, "Busy", false, CancellationToken.None);
 
         string resultJson = JsonSerializer.Serialize(result, NoeJsonConventions.Options);
-        var (completionCheck, storedReceipt) = await admission.CompleteDispatchedAsync(lease, admitted, resultJson, CancellationToken.None);
+        var (completionCheck, storedReceipt) = await _admission.CompleteDispatchedAsync(lease, admitted, resultJson, CancellationToken.None);
         return completionCheck switch
         {
             DispatchCheck.Ready => await AckAsync(lease, CancellationToken.None),
@@ -78,10 +122,13 @@ public sealed class AdmittedCommandDispatcher(
                 ? await AckAsync(lease, CancellationToken.None)
                 : await FailAsync(lease, "IdempotencyConflict", true, CancellationToken.None),
             DispatchCheck.LeaseLost => CommandDispatchOutcome.LeaseLost,
-            DispatchCheck.ThreadFrozen => await FailAsync(lease, completionCheck.ToString(), false, CancellationToken.None),
+            _ when IsTransientFence(completionCheck) => await FailAsync(lease, completionCheck.ToString(), false, CancellationToken.None),
             _ => await FailAsync(lease, completionCheck.ToString(), true, CancellationToken.None),
         };
     }
+
+    private static bool IsTransientFence(DispatchCheck check) =>
+        check is DispatchCheck.ThreadFrozen or DispatchCheck.Quarantined or DispatchCheck.ProjectionsIncomplete or DispatchCheck.NotReady;
 
     private static AdmittedCommand? Decode(QueueLease lease)
     {
@@ -98,11 +145,11 @@ public sealed class AdmittedCommandDispatcher(
     }
 
     private async ValueTask<CommandDispatchOutcome> AckAsync(QueueLease lease, CancellationToken ct) =>
-        await queue.AckAsync(lease, ct) ? CommandDispatchOutcome.Completed : CommandDispatchOutcome.LeaseLost;
+        await _queue.AckAsync(lease, ct) ? CommandDispatchOutcome.Completed : CommandDispatchOutcome.LeaseLost;
 
     private async ValueTask<CommandDispatchOutcome> FailAsync(
         QueueLease lease, string reason, bool permanent, CancellationToken ct) =>
-        await queue.NackAsync(lease, new QueueFailure(reason, Permanent: permanent), ct) switch
+        await _queue.NackAsync(lease, new QueueFailure(reason, Permanent: permanent), ct) switch
         {
             NackOutcome.Requeued => CommandDispatchOutcome.Requeued,
             NackOutcome.DeadLettered => CommandDispatchOutcome.DeadLettered,

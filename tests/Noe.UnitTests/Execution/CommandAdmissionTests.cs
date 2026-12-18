@@ -35,7 +35,10 @@ public sealed class CommandAdmissionTests : IDisposable
 
     public void Dispose() => _directory.Delete(recursive: true);
 
-    private async Task<ServiceProvider> OpenAsync(bool inMemory = false, bool useStoredOwnership = false)
+    private async Task<ServiceProvider> OpenAsync(
+        bool inMemory = false,
+        bool useStoredOwnership = false,
+        Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(_clock);
@@ -45,6 +48,7 @@ public sealed class CommandAdmissionTests : IDisposable
         if (inMemory) services.AddSingleton<SqliteCommandReceiptStore, InMemoryCommandReceiptStore>();
         services.AddNoeSqliteWriters(_directory.FullName);
         services.AddNoeQueueEngine(options => options.BackoffBase = TimeSpan.Zero);
+        configure?.Invoke(services);
         services.AddNoeCommandAdmission(Local, () => _term);
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
         try
@@ -700,6 +704,449 @@ public sealed class CommandAdmissionTests : IDisposable
         Assert.Equal("done", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
     }
 
+    [Fact]
+    public async Task RReldqH4_RestoreQuarantineAndIncompleteProjections_BlockAdmissionDispatchAndCompletion()
+    {
+        await using var db = await OpenAsync();
+        await SqlAsync(db, Noe.Authority.ModeA.ModeAAuthoritySchemaSql.Create);
+        await SqlAsync(db, """
+            INSERT INTO authority_terms (term, mode, authority_peer_id, start_log_index, reason, started_at_ms)
+            VALUES (3, 'anchor_authoritative', 'owner', 0, 'bootstrap', 0);
+            INSERT INTO authority_local_state (key, value) VALUES ('local_peer_id', 'owner');
+            INSERT INTO authority_local_state (key, value) VALUES ('highest_observed_epoch', '3');
+            INSERT INTO authority_local_state (key, value) VALUES ('quarantined', 'false');
+            INSERT INTO authority_local_state (key, value) VALUES ('applied_projection_index', '0');
+            """);
+
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var dispatcher = db.GetRequiredService<AdmittedCommandDispatcher>();
+
+        // Admit a command while healthy so we can test dispatch & completion quarantine fences too.
+        var healthyCmd = Turn("h4-healthy");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(healthyCmd, default)).Outcome);
+        var healthyLease = Assert.Single(await DequeueAsync(db));
+
+        // 1. Restore quarantine in authority_local_state blocks admission AND dispatch.
+        await SqlAsync(db, "UPDATE authority_local_state SET value = 'true' WHERE key = 'quarantined'");
+        var quarantinedAdmit = await service.AdmitAsync(Turn("h4-quarantined"), default);
+        Assert.Equal(AdmissionOutcome.RejectedPolicy, quarantinedAdmit.Outcome);
+        Assert.Equal("Quarantined", quarantinedAdmit.Reason);
+
+        Assert.Equal(CommandDispatchOutcome.Requeued, await dispatcher.DispatchAsync(healthyLease));
+        Assert.Equal("Quarantined", await SqlAsync(db, "SELECT last_error FROM queue_items WHERE idempotency_key = 'h4-healthy'"));
+        Assert.Empty(_bridge.Calls);
+
+        // 2. Clear DB quarantine, simulate incomplete authority projection (log_index = 2, applied = 1).
+        await SqlAsync(db, """
+            UPDATE authority_local_state SET value = 'false' WHERE key = 'quarantined';
+            UPDATE authority_local_state SET value = '1' WHERE key = 'applied_projection_index';
+            INSERT INTO authority_log (log_index, term, authority_peer_id, command_id, kind, payload_digest, payload_json, committed_at_ms)
+            VALUES (2, 3, 'owner', 'auth-cmd-2', 'noop', '0000000000000000000000000000000000000000000000000000000000000000', '{}', 0);
+            """);
+        var unprojectedAdmit = await service.AdmitAsync(Turn("h4-unprojected"), default);
+        Assert.Equal(AdmissionOutcome.RejectedPolicy, unprojectedAdmit.Outcome);
+        Assert.Equal("ProjectionsIncomplete", unprojectedAdmit.Reason);
+
+        var lease2 = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(CommandDispatchOutcome.Requeued, await dispatcher.DispatchAsync(lease2));
+        Assert.Equal("ProjectionsIncomplete", await SqlAsync(db, "SELECT last_error FROM queue_items WHERE idempotency_key = 'h4-healthy'"));
+        Assert.Empty(_bridge.Calls);
+
+        // 3. Catch up projections, then quarantine during submit -> completion must not commit result_json.
+        await SqlAsync(db, "UPDATE authority_local_state SET value = '2' WHERE key = 'applied_projection_index'");
+        var lease3 = Assert.Single(await DequeueAsync(db));
+        string quarantineFile = Path.Combine(_directory.FullName, Noe.Data.Backup.RestoreQuarantineState.QuarantineFileName);
+        _bridge.OnSubmit = () => File.WriteAllText(quarantineFile, """{"quarantined":true}""");
+        Assert.Equal(CommandDispatchOutcome.Requeued, await dispatcher.DispatchAsync(lease3));
+        Assert.Null((await service.GetReceiptAsync(healthyCmd.CommandId, default))!.ResultJson);
+
+        // 4. Remove quarantine marker and complete cleanly.
+        File.Delete(quarantineFile);
+        _bridge.OnSubmit = null;
+        var lease4 = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(CommandDispatchOutcome.Completed, await dispatcher.DispatchAsync(lease4));
+        Assert.NotNull((await service.GetReceiptAsync(healthyCmd.CommandId, default))!.ResultJson);
+    }
+
+    [Fact]
+    public async Task RReldqH4_TransactionalTermDetectsSameBatchTransition_AndAllowsOfflineNonAuthorityOwner()
+    {
+        await using var db = await OpenAsync();
+        await SqlAsync(db, Noe.Authority.ModeA.ModeAAuthoritySchemaSql.Create);
+        // Authority holder is a DIFFERENT peer ('anchor-remote'), while Local ('owner') owns the thread offline.
+        await SqlAsync(db, """
+            INSERT INTO authority_terms (term, mode, authority_peer_id, start_log_index, reason, started_at_ms)
+            VALUES (3, 'anchor_authoritative', 'anchor-remote', 0, 'bootstrap', 0);
+            INSERT INTO authority_local_state (key, value) VALUES ('local_peer_id', 'owner');
+            INSERT INTO authority_local_state (key, value) VALUES ('highest_observed_epoch', '3');
+            INSERT INTO authority_local_state (key, value) VALUES ('quarantined', 'false');
+            INSERT INTO authority_local_state (key, value) VALUES ('applied_projection_index', '0');
+            """);
+
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var dispatcher = db.GetRequiredService<AdmittedCommandDispatcher>();
+
+        // Non-authority thread owner legitimately admits and dispatches offline.
+        var offlineCmd = Turn("h4-offline");
+        var decision = await service.AdmitAsync(offlineCmd, default);
+        Assert.Equal(AdmissionOutcome.Admitted, decision.Outcome);
+        var offlineLease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(CommandDispatchOutcome.Completed, await dispatcher.DispatchAsync(offlineLease));
+
+        // Now admit a second command at term 3, then transition authority_terms to term 4 in SQLite
+        // WITHOUT updating the cached _term field (simulating a same-batch / unpublished term transition).
+        var staleTermCmd = Turn("h4-same-batch-term");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(staleTermCmd, default)).Outcome);
+        var lease = Assert.Single(await DequeueAsync(db));
+
+        await SqlAsync(db, """
+            UPDATE authority_terms SET ended_at_ms = 100 WHERE term = 3;
+            INSERT INTO authority_terms (term, mode, authority_peer_id, start_log_index, reason, started_at_ms)
+            VALUES (4, 'anchor_authoritative', 'anchor-remote', 0, 'transfer', 100);
+            UPDATE authority_local_state SET value = '4' WHERE key = 'highest_observed_epoch';
+            """);
+        // Cached _term is still 3, yet transactional check observes term 4 and fences dispatch!
+        Assert.Equal(new AuthorityTerm(3), _term);
+        Assert.Equal(CommandDispatchOutcome.DeadLettered, await dispatcher.DispatchAsync(lease));
+        Assert.Equal("StaleTerm", await SqlAsync(db, "SELECT last_error FROM queue_items WHERE idempotency_key = 'h4-same-batch-term'"));
+        Assert.Single(_bridge.Calls);
+    }
+
+    [Fact]
+    public async Task RRegitcH13_FrozenColumnAndUncommittedTransferActivation_BlockAdmission()
+    {
+        await using var db = await OpenAsync(useStoredOwnership: true);
+        await SqlAsync(db, """
+            CREATE TABLE thread_owners (
+                thread_id TEXT NOT NULL,
+                owner_epoch INTEGER NOT NULL,
+                owner_peer_id TEXT NOT NULL,
+                authority_term INTEGER NOT NULL,
+                authority_log_index INTEGER NOT NULL,
+                transfer_id TEXT,
+                committed_at_ms INTEGER NOT NULL,
+                superseded_at_ms INTEGER,
+                frozen INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (thread_id, owner_epoch)
+            ) STRICT;
+            CREATE TABLE thread_transfers (
+                transfer_id TEXT PRIMARY KEY,
+                command_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                from_peer_id TEXT NOT NULL,
+                from_epoch INTEGER NOT NULL,
+                to_peer_id TEXT NOT NULL,
+                transfer_trigger TEXT NOT NULL,
+                carry_children_as_branches INTEGER NOT NULL,
+                package_digest TEXT,
+                state TEXT NOT NULL,
+                authority_term INTEGER NOT NULL,
+                reason TEXT,
+                created_at_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            ) STRICT;
+            INSERT INTO thread_owners (thread_id, owner_epoch, owner_peer_id, authority_term, authority_log_index, committed_at_ms, frozen)
+            VALUES ('frozen-thread', 7, 'owner', 3, 1, 0, 1);
+            INSERT INTO thread_owners (thread_id, owner_epoch, owner_peer_id, authority_term, authority_log_index, transfer_id, committed_at_ms, frozen)
+            VALUES ('replayed-thread', 7, 'owner', 3, 2, 'tx-replay-1', 0, 0);
+            """);
+
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+
+        // 1. frozen = 1 blocks admission until cleared.
+        var frozenDecision = await service.AdmitAsync(Turn("cmd-frozen", thread: "frozen-thread"), default);
+        Assert.Equal(AdmissionOutcome.RejectedPolicy, frozenDecision.Outcome);
+        Assert.Equal("ThreadFrozen", frozenDecision.Reason);
+
+        await SqlAsync(db, "UPDATE thread_owners SET frozen = 0 WHERE thread_id = 'frozen-thread'");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(Turn("cmd-unfrozen", thread: "frozen-thread"), default)).Outcome);
+
+        // 2. Follower-replayed ownership with transfer_id and no destination_activated row blocks admission until activated.
+        var unactivated = await service.AdmitAsync(Turn("cmd-unactivated", thread: "replayed-thread"), default);
+        Assert.Equal(AdmissionOutcome.RejectedPolicy, unactivated.Outcome);
+        Assert.Equal("ThreadFrozen", unactivated.Reason);
+
+        await SqlAsync(db, """
+            INSERT INTO thread_transfers (
+                transfer_id, command_id, thread_id, from_peer_id, from_epoch, to_peer_id,
+                transfer_trigger, carry_children_as_branches, state, authority_term, created_at_ms, updated_at_ms)
+            VALUES ('tx-replay-1', 'xfer-cmd-1', 'replayed-thread', 'other', 6, 'owner', 'rebalance', 0, 'destination_activated', 3, 0, 0);
+            """);
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(Turn("cmd-activated", thread: "replayed-thread"), default)).Outcome);
+    }
+
+    [Fact]
+    public async Task RReldqH7_DiWiredOutboxStartupSweep_MaxAttemptsOneSurvivesClockAdvancePastLeaseExpiry()
+    {
+        await using var db = await OpenAsync(configure: services =>
+        {
+            services.AddSingleton<IOutboxEffectHandler>(new NoOpHandler("turn.once"));
+            services.AddNoeExecutionEvents(o => o.HostOutboxWorkers = false);
+        });
+
+        var outbox = db.GetRequiredService<FourLaneOutbox>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var maintenance = db.GetRequiredService<IQueueMaintenance>();
+
+        var enqueued = await outbox.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "turn.once",
+            Lane = QueueLane.Turns,
+            ThreadId = new("session"),
+            OwnerEpoch = Epoch,
+            MaxAttempts = 1,
+            PayloadJson = "{}",
+        }, default);
+        Assert.True(enqueued.IsSuccess);
+
+        var report = await outbox.RetireStaleIncarnationsAsync(default);
+        Assert.Equal(0, report.DeadLettered);
+        Assert.Equal(0, report.Retired);
+        Assert.Equal(1, report.Released);
+
+        // Advance clock well past visibility timeout and run expired lease recovery:
+        // direct SQLite sweep never leased or consumed an attempt, so the max_attempts=1 row survives!
+        _clock.Advance(outbox.Options.VisibilityTimeout + TimeSpan.FromMinutes(1));
+        await maintenance.RecoverExpiredLeasesAsync(default);
+
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT attempts FROM queue_items WHERE queue_name = 'effects'"));
+
+        var lease = Assert.Single(await queue.DequeueAsync(Effects, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), default));
+        Assert.Equal(1, lease.Attempt);
+        Assert.Equal(OutboxDispatchOutcome.Acked, await outbox.ProcessLeaseAsync(lease, default));
+        Assert.Equal("done", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
+    }
+
+    [Fact]
+    public async Task RRegitcH12_UnroutedAdmittedCommand_AttemptNeutralReleaseWhenWriterWired()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var maintenance = db.GetRequiredService<IQueueMaintenance>();
+
+        var cmd = Turn("h12-unrouted");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(cmd, default)).Outcome);
+        await SqlAsync(db, "UPDATE queue_items SET max_attempts = 1 WHERE idempotency_key = 'h12-unrouted'");
+
+        // Outbox WITH ISqliteWriteExecutor and WITHOUT AdmittedCommandDispatcher.
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock,
+            writer: writer);
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(1, lease.Attempt);
+        Assert.Equal(OutboxDispatchOutcome.Released, await outbox.ProcessLeaseAsync(lease, default));
+
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE idempotency_key = 'h12-unrouted'"));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT attempts FROM queue_items WHERE idempotency_key = 'h12-unrouted'"));
+        Assert.Equal(DBNull.Value, await SqlAsync(db, "SELECT lease_token FROM queue_items WHERE idempotency_key = 'h12-unrouted'"));
+
+        // Advancing clock past lease expiry does NOT kill the released max_attempts=1 row.
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await maintenance.RecoverExpiredLeasesAsync(default);
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE idempotency_key = 'h12-unrouted'"));
+
+        // Dedicated command dispatcher can now dequeue and complete it.
+        var secondLease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(1, secondLease.Attempt);
+        Assert.Equal(CommandDispatchOutcome.Completed,
+            await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(secondLease));
+    }
+
+    [Fact]
+    public async Task RRegitcM5_ControlAndHousekeepingAdmittedCommands_SerializedUnderLaneCapOfOne()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var dispatcher = db.GetRequiredService<AdmittedCommandDispatcher>();
+
+        var options = new FourLaneOutboxOptions
+        {
+            Control = new OutboxLaneLimits(1, 1, TimeSpan.FromSeconds(5)),
+            Housekeeping = new OutboxLaneLimits(1, 1, TimeSpan.FromSeconds(5)),
+        };
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            options,
+            timeProvider: _clock,
+            commandDispatcher: dispatcher,
+            writer: writer);
+
+        // Two independent control commands on distinct threads (different ordering keys).
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(Turn("ctrl-1", DeliveryMode.Interrupt, thread: "t1"), default)).Outcome);
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(Turn("ctrl-2", DeliveryMode.Interrupt, thread: "t2"), default)).Outcome);
+
+        var controlLeases = await DequeueAsync(db, QueueLane.Control);
+        Assert.Equal(2, controlLeases.Count);
+
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int active = 0;
+        int maxConcurrent = 0;
+        _bridge.OnSubmitAsync = async (cmd, _) =>
+        {
+            int nowActive = Interlocked.Increment(ref active);
+            int seen;
+            do
+            {
+                seen = Volatile.Read(ref maxConcurrent);
+            } while (nowActive > seen && Interlocked.CompareExchange(ref maxConcurrent, nowActive, seen) != seen);
+
+            try
+            {
+                if (cmd.Command.CommandId.Value is "ctrl-1" or "hk-1")
+                {
+                    firstEntered.TrySetResult();
+                    await releaseFirst.Task;
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref active);
+            }
+        };
+
+        var c1 = outbox.ProcessLeaseAsync(controlLeases[0], default).AsTask();
+        await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var c2 = outbox.ProcessLeaseAsync(controlLeases[1], default).AsTask();
+
+        // Second control command must wait on the Control lane permit (HardCap = 1).
+        await Task.Delay(50);
+        Assert.Equal(1, Volatile.Read(ref maxConcurrent));
+        Assert.Equal(1, outbox.GetLaneSnapshot(QueueLane.Control).WaitingForPermit);
+        Assert.False(c2.IsCompleted);
+
+        releaseFirst.TrySetResult();
+        var controlOutcomes = await Task.WhenAll(c1, c2).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([OutboxDispatchOutcome.Acked, OutboxDispatchOutcome.Acked], controlOutcomes);
+        Assert.Equal(1, Volatile.Read(ref maxConcurrent));
+
+        // Repeat for two independent housekeeping commands on distinct threads under Housekeeping HardCap = 1.
+        firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        maxConcurrent = 0;
+
+        var hk1 = ThreadCommand.Create(new("hk-1"), new("t1"), Epoch, ThreadCommandKind.Compact,
+            DeliveryMode.Queue, foreground: false, """{"op":"compact"}""", DateTimeOffset.UnixEpoch);
+        var hk2 = ThreadCommand.Create(new("hk-2"), new("t2"), Epoch, ThreadCommandKind.Compact,
+            DeliveryMode.Queue, foreground: false, """{"op":"compact"}""", DateTimeOffset.UnixEpoch);
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(hk1, default)).Outcome);
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(hk2, default)).Outcome);
+
+        var hkLeases = await DequeueAsync(db, QueueLane.Housekeeping);
+        Assert.Equal(2, hkLeases.Count);
+
+        var h1 = outbox.ProcessLeaseAsync(hkLeases[0], default).AsTask();
+        await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var h2 = outbox.ProcessLeaseAsync(hkLeases[1], default).AsTask();
+
+        await Task.Delay(50);
+        Assert.Equal(1, Volatile.Read(ref maxConcurrent));
+        Assert.Equal(1, outbox.GetLaneSnapshot(QueueLane.Housekeeping).WaitingForPermit);
+
+        releaseFirst.TrySetResult();
+        var hkOutcomes = await Task.WhenAll(h1, h2).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([OutboxDispatchOutcome.Acked, OutboxDispatchOutcome.Acked], hkOutcomes);
+        Assert.Equal(1, Volatile.Read(ref maxConcurrent));
+    }
+
+    [Fact]
+    public async Task RReldqM6_SqliteStartupSweep_RollbackRetainsTrackingAndLaterLaneFailurePreservesEarlierRetirements()
+    {
+        await using var db = await OpenAsync();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var handlers = new OutboxEffectHandlerRegistry([
+            new NoOpHandler("control.test"),
+            new NoOpHandler("housekeeping.test"),
+        ]);
+
+        // Part A: Rollback inside startup sweep write unit retains in-memory tracking.
+        var epochs = new OwnerEpochTracker();
+        var incarnationA = ProcessIncarnation.Boot(_clock);
+        var outboxA = new FourLaneOutbox(queue, handlers, incarnationA, epochs, timeProvider: _clock, writer: writer);
+        var threadA = new ThreadId("m6-rollback");
+        var enqA = await outboxA.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "control.test",
+            Lane = QueueLane.Control,
+            ThreadId = threadA,
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, default);
+        Assert.True(enqA.IsSuccess);
+        epochs.Advance(threadA, new OwnerEpoch(2));
+
+        // Pre-create table and inject a trigger that aborts persisting retirement, rolling back the lane write unit.
+        await SqlAsync(db, FourLaneOutbox.PendingRetirementsSchemaSql);
+        await SqlAsync(db, """
+            CREATE TRIGGER fail_retirement_persist BEFORE INSERT ON execution_pending_retirements
+            BEGIN SELECT RAISE(ABORT, 'injected retirement persist failure'); END;
+            """);
+
+        await Assert.ThrowsAsync<SqliteException>(() => outboxA.RetireStaleIncarnationsAsync(default).AsTask());
+        await SqlAsync(db, "DROP TRIGGER fail_retirement_persist");
+
+        // Row is still 'ready' AND in-memory tracking was NOT lost before commit: RetireStaleEpochAsync cancels it!
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
+        var epochReport = await outboxA.RetireStaleEpochAsync(threadA, new OwnerEpoch(2), default);
+        Assert.Equal(1, epochReport.Retired);
+        Assert.Equal("cancelled", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
+
+        // Part B: Failure in a later lane never loses retirement records for an earlier already-committed lane.
+        var crashedIncarnation = ProcessIncarnation.Boot(_clock);
+        var crashed = new FourLaneOutbox(queue, handlers, crashedIncarnation, new OwnerEpochTracker(), timeProvider: _clock, writer: writer);
+        await crashed.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "control.test",
+            Lane = QueueLane.Control,
+            ThreadId = new("m6-lane1"),
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, default);
+        await crashed.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "housekeeping.test",
+            Lane = QueueLane.Housekeeping,
+            ThreadId = new("m6-lane4"),
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, default);
+
+        await SqlAsync(db, """
+            CREATE TRIGGER fail_housekeeping_dead BEFORE UPDATE ON queue_items
+            WHEN NEW.lane = 'housekeeping' AND NEW.status = 'dead'
+            BEGIN SELECT RAISE(ABORT, 'injected housekeeping failure'); END;
+            """);
+
+        var restarted = new FourLaneOutbox(queue, handlers, ProcessIncarnation.Boot(_clock), new OwnerEpochTracker(), timeProvider: _clock, writer: writer);
+        await Assert.ThrowsAsync<SqliteException>(() => restarted.RetireStaleIncarnationsAsync(default).AsTask());
+
+        // Control lane committed and recorded its retirement immediately before Housekeeping failed!
+        var recordedControl = Assert.Single(restarted.Retirements.Snapshot());
+        Assert.Equal(QueueLane.Control, recordedControl.Lane);
+        Assert.Equal(OutboxRetirementReason.StaleIncarnation, recordedControl.Reason);
+        Assert.Equal(0L, await SqlAsync(db, "SELECT COUNT(*) FROM execution_pending_retirements"));
+
+        // Dropping the trigger allows Housekeeping to retire on retry without duplicating Control.
+        await SqlAsync(db, "DROP TRIGGER fail_housekeeping_dead");
+        var retryReport = await restarted.RetireStaleIncarnationsAsync(default);
+        Assert.Equal(1, retryReport.Retired);
+        Assert.Equal(2, restarted.Retirements.Snapshot().Count);
+    }
+
     private sealed class NoOpHandler(string effectType) : IOutboxEffectHandler
     {
         public string EffectType => effectType;
@@ -731,15 +1178,18 @@ public sealed class CommandAdmissionTests : IDisposable
         public SessionBridgeStatus Status { get; set; } = SessionBridgeStatus.Accepted;
         public List<AdmittedCommand> Calls { get; } = [];
         public Action? OnSubmit { get; set; }
+        public Func<AdmittedCommand, CancellationToken, Task>? OnSubmitAsync { get; set; }
         public IReadOnlyList<UpstreamResumeRecord> Resumes { get; set; } = [];
 
-        public Task<SessionBridgeResult> SubmitAsync(AdmittedCommand command, CancellationToken ct)
+        public async Task<SessionBridgeResult> SubmitAsync(AdmittedCommand command, CancellationToken ct)
         {
             Calls.Add(command);
             OnSubmit?.Invoke();
+            if (OnSubmitAsync is not null)
+                await OnSubmitAsync(command, ct);
             ct.ThrowIfCancellationRequested();
-            return Task.FromResult(new SessionBridgeResult(command.Command.CommandId.Value, command.Command.ThreadId.Value,
-                command.OwnerEpoch.Value, Status));
+            return new SessionBridgeResult(command.Command.CommandId.Value, command.Command.ThreadId.Value,
+                command.OwnerEpoch.Value, Status);
         }
 
         public Task<IReadOnlyList<UpstreamResumeRecord>> ExportPendingResumesAsync(CancellationToken ct) => Task.FromResult(Resumes);

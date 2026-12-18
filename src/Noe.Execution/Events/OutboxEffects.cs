@@ -31,6 +31,9 @@ public sealed record OutboxEffectRequest
 
     public RunId? RunId { get; init; }
 
+    /// <summary>Typed attempt identity bound to this effect, persisted in envelope metadata for safe retirement.</summary>
+    public RunAttemptId? AttemptId { get; init; }
+
     /// <summary>Foreground human work: may take the reserved <c>turns</c> permit and dequeues ahead of background work.</summary>
     public bool Foreground { get; init; }
 
@@ -60,7 +63,8 @@ public sealed record OutboxEnvelope(
     bool Foreground,
     RunId? RunId,
     DateTimeOffset EnqueuedAt,
-    string PayloadJson)
+    string PayloadJson,
+    RunAttemptId? AttemptId = null)
 {
     public const int CurrentVersion = 1;
 
@@ -79,6 +83,8 @@ public sealed record OutboxEnvelope(
         writer.WriteBoolean("foreground", Foreground);
         if (RunId is { } runId)
             writer.WriteString("runId", runId.Value);
+        if (AttemptId is { } attemptId)
+            writer.WriteString("attemptId", attemptId.Value);
         writer.WriteNumber("enqueuedAtMs", EnqueuedAt.ToUnixTimeMilliseconds());
         writer.WritePropertyName("payload");
         writer.WriteRawValue(PayloadJson);
@@ -117,9 +123,17 @@ public sealed record OutboxEnvelope(
                 runId = parsedRun;
             }
 
+            RunAttemptId? attemptId = null;
+            if (TryGetString(root, "attemptId", out var attemptText))
+            {
+                if (!RunAttemptId.TryParse(attemptText, out var parsedAttempt))
+                    return false;
+                attemptId = parsedAttempt;
+            }
+
             bool foreground = root.TryGetProperty("foreground", out var fg) && fg.ValueKind == JsonValueKind.True;
             envelope = new OutboxEnvelope(parsedEffectId, effectType, lane, threadId, new OwnerEpoch(epoch), incarnation, foreground,
-                runId, DateTimeOffset.FromUnixTimeMilliseconds(enqueuedAtMs), payload.GetRawText());
+                runId, DateTimeOffset.FromUnixTimeMilliseconds(enqueuedAtMs), payload.GetRawText(), attemptId);
             return true;
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or ArgumentException)
@@ -170,6 +184,7 @@ public sealed record OutboxEffectContext(
     public ThreadId ThreadId => Envelope.ThreadId;
     public OwnerEpoch OwnerEpoch => Envelope.OwnerEpoch;
     public RunId? RunId => Envelope.RunId;
+    public RunAttemptId? AttemptId => Envelope.AttemptId;
     public bool Foreground => Envelope.Foreground;
     public string PayloadJson => Envelope.PayloadJson;
 }

@@ -4,6 +4,7 @@ using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
 using Noe.Execution.Concurrency;
+using Noe.Execution.Events;
 using Noe.Primitives;
 
 namespace Noe.Execution.Admission;
@@ -20,6 +21,8 @@ public static class NoeCommandAdmissionServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrEmpty(localPeerId.Value);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IThreadOwnershipProvider, SqliteThreadOwnershipProvider>();
+        services.TryAddSingleton<IExecutionReadinessGuard>(sp =>
+            new SqliteExecutionReadinessGuard(sp.GetService<IAuthorityLog>()));
         services.TryAddSingleton<ForegroundReservedSemaphore>();
         services.TryAddSingleton<SqliteCommandReceiptStore>();
         services.AddHostedService(sp => sp.GetRequiredService<SqliteCommandReceiptStore>());
@@ -27,9 +30,16 @@ public static class NoeCommandAdmissionServiceCollectionExtensions
             sp.GetRequiredService<ISqliteWriteExecutor>(), sp.GetRequiredService<SqliteCommandReceiptStore>(),
             sp.GetRequiredService<INoeQueue>(), sp.GetRequiredService<IThreadOwnershipProvider>(),
             localPeerId, currentTerm ?? (() => sp.GetRequiredService<IAuthorityLog>().CurrentTerm),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<IExecutionReadinessGuard>()));
         services.TryAddSingleton<ICommandAdmissionService>(sp => sp.GetRequiredService<DurableCommandAdmissionService>());
-        services.TryAddSingleton<AdmittedCommandDispatcher>();
+        services.TryAddSingleton(sp => new AdmittedCommandDispatcher(
+            sp.GetRequiredService<DurableCommandAdmissionService>(),
+            sp.GetRequiredService<INoeQueue>(),
+            sp.GetRequiredService<ISessionBridgeDispatcher>(),
+            sp.GetRequiredService<ForegroundReservedSemaphore>(),
+            sp.GetService<FourLaneOutboxOptions>(),
+            sp.GetService<TimeProvider>()));
         services.TryAddSingleton<UpstreamResumeImporter>();
         return services;
     }
