@@ -2,9 +2,12 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
+using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Queues.Engine;
 
@@ -838,6 +841,341 @@ public sealed class SqliteQueueEngineTests : IAsyncLifetime
         await consumer.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
         Assert.Equal(["{\"step\":\"first\"}", "{\"step\":\"second\"}"], delivered);
         restartedExecutor.Dispose();
+    }
+
+    [Fact]
+    public async Task Expired_lease_rejects_ack_nack_and_extend_even_before_recovery_runs()
+    {
+        // Independent scheduler clock ensures lease recovery does not fire automatically.
+        await using var manualScheduler = new DeadlineScheduler(new FakeTimeProvider(_time.GetUtcNow()));
+        using var manualEngine = new SqliteQueueEngine(
+            _executor,
+            _notifier,
+            manualScheduler,
+            new QueueEngineOptions { LeaseOwner = "worker-expiry-fence" },
+            _time,
+            new Random(42));
+
+        var queue = new QueueName("expiry-fence");
+        await manualEngine.EnqueueBatchAsync(queue,
+        [
+            new EnqueueRequest { PayloadJson = "{\"op\":\"ack\"}", MaxAttempts = 5 },
+            new EnqueueRequest { PayloadJson = "{\"op\":\"nack\"}", MaxAttempts = 5 },
+            new EnqueueRequest { PayloadJson = "{\"op\":\"extend\"}", MaxAttempts = 5 }
+        ], CancellationToken.None);
+
+        var leases = await manualEngine.DequeueAsync(queue, QueueLane.Default, 3, TimeSpan.FromSeconds(10), CancellationToken.None);
+        Assert.Equal(3, leases.Count);
+
+        // Advance exactly to lease_expires_ms (expired: lease_expires_ms <= now) WITHOUT running recovery.
+        _time.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.False(await manualEngine.AckAsync(leases[0], CancellationToken.None));
+        Assert.Equal(NackOutcome.LeaseLost, await manualEngine.NackAsync(leases[1], new QueueFailure("late"), CancellationToken.None));
+        Assert.False(await manualEngine.ExtendAsync(leases[2], TimeSpan.FromSeconds(30), CancellationToken.None));
+
+        // Recovery still finds and recovers all 3 expired leases cleanly.
+        var recovered = await manualEngine.RecoverExpiredLeasesAsync();
+        Assert.Equal(3, recovered.Count);
+        Assert.All(recovered, r => Assert.Equal(QueueStatus.Ready, r.NewStatus));
+    }
+
+    [Fact]
+    public async Task LeaseToken_is_never_reused_after_recovery_and_restart_even_at_same_timestamp()
+    {
+        await using var manualScheduler1 = new DeadlineScheduler(new FakeTimeProvider(_time.GetUtcNow()));
+        using var engine1 = new SqliteQueueEngine(
+            _executor,
+            _notifier,
+            manualScheduler1,
+            new QueueEngineOptions { LeaseOwner = "worker-before-restart", BackoffBase = TimeSpan.Zero, BackoffCap = TimeSpan.Zero },
+            _time,
+            new Random(42));
+
+        var queue = new QueueName("token-restart");
+        await engine1.EnqueueAsync(queue, new EnqueueRequest { PayloadJson = "{\"job\":\"recover-restart\"}", MaxAttempts = 5 }, CancellationToken.None);
+
+        var lease1 = Assert.Single(await engine1.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(10), CancellationToken.None));
+
+        // Advance past lease expiry and recover (clears lease_token = NULL in queue_items).
+        _time.Advance(TimeSpan.FromSeconds(11));
+        var recovered = await engine1.RecoverExpiredLeasesAsync();
+        Assert.Single(recovered);
+
+        // Simulate process restart with a fresh engine at the SAME clock instant.
+        engine1.Dispose();
+        await manualScheduler1.DisposeAsync();
+
+        await using var manualScheduler2 = new DeadlineScheduler(new FakeTimeProvider(_time.GetUtcNow()));
+        using var engine2 = new SqliteQueueEngine(
+            _executor,
+            _notifier,
+            manualScheduler2,
+            new QueueEngineOptions { LeaseOwner = "worker-after-restart", BackoffBase = TimeSpan.Zero, BackoffCap = TimeSpan.Zero },
+            _time,
+            new Random(42));
+
+        var lease2 = Assert.Single(await engine2.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.True(lease2.LeaseToken > lease1.LeaseToken,
+            $"Expected restarted lease token {lease2.LeaseToken} > prior token {lease1.LeaseToken}.");
+
+        // Stale lease1 from before restart MUST fail fenced operations against lease2.
+        Assert.False(await engine2.AckAsync(lease1, CancellationToken.None));
+        Assert.Equal(NackOutcome.LeaseLost, await engine2.NackAsync(lease1, new QueueFailure("stale"), CancellationToken.None));
+        Assert.False(await engine2.ExtendAsync(lease1, TimeSpan.FromSeconds(30), CancellationToken.None));
+
+        // Nack lease2 (clears lease_token = NULL again) and restart immediately WITHOUT advancing the clock at all!
+        Assert.Equal(NackOutcome.Requeued, await engine2.NackAsync(lease2, new QueueFailure("retry", RetryAfter: TimeSpan.Zero), CancellationToken.None));
+        engine2.Dispose();
+        await manualScheduler2.DisposeAsync();
+
+        await using var manualScheduler3 = new DeadlineScheduler(new FakeTimeProvider(_time.GetUtcNow()));
+        using var engine3 = new SqliteQueueEngine(
+            _executor,
+            _notifier,
+            manualScheduler3,
+            new QueueEngineOptions { LeaseOwner = "worker-after-second-restart" },
+            _time,
+            new Random(42));
+
+        var lease3 = Assert.Single(await engine3.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.True(lease3.LeaseToken > lease2.LeaseToken,
+            $"Expected third lease token {lease3.LeaseToken} > second token {lease2.LeaseToken} even at identical timestamp.");
+        Assert.False(await engine3.AckAsync(lease2, CancellationToken.None));
+        Assert.True(await engine3.AckAsync(lease3, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task StartupHostedService_recovers_expired_leases_and_seeds_future_deadlines_on_fresh_engine_startup()
+    {
+        var dataDir = Directory.CreateTempSubdirectory("noe-h6-startup-");
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 16, 0, 0, TimeSpan.Zero));
+            var queue = new QueueName("startup-recovery");
+
+            // Boot 1: persist a 5s lease, a 30s lease, and a future delayed item (+25s), then "crash" (dispose sp1).
+            await using (var sp1 = new ServiceCollection()
+                .AddSingleton<TimeProvider>(clock)
+                .AddNoeSqliteWriters(dataDir.FullName, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero })
+                .AddNoeQueueEngine(o => o.EnableStartupRecovery = false)
+                .BuildServiceProvider())
+            {
+                var writer1 = sp1.GetRequiredService<ISqliteWriteExecutor>();
+                await writer1.ExecuteAsync(async (unit, ct) =>
+                {
+                    await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, ct);
+                    return true;
+                });
+
+                var engine1 = sp1.GetRequiredService<SqliteQueueEngine>();
+                await engine1.EnqueueAsync(queue, new EnqueueRequest { PayloadJson = "{\"kind\":\"expired-before-restart\"}", MaxAttempts = 5 }, CancellationToken.None);
+                await engine1.EnqueueAsync(queue, new EnqueueRequest { PayloadJson = "{\"kind\":\"future-delayed\"}", NotBefore = clock.GetUtcNow().AddSeconds(25), MaxAttempts = 5 }, CancellationToken.None);
+
+                // Lease the first item with a 5s visibility timeout.
+                var expiredLease = Assert.Single(await engine1.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(5), CancellationToken.None));
+                Assert.Equal("{\"kind\":\"expired-before-restart\"}", expiredLease.PayloadJson);
+
+                // Also enqueue and lease a second item whose lease expires in +30s (still active for +20s after restart).
+                await engine1.EnqueueAsync(queue, new EnqueueRequest { PayloadJson = "{\"kind\":\"future-lease-expiry\"}", MaxAttempts = 5 }, CancellationToken.None);
+                var activeLease = Assert.Single(await engine1.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+                Assert.Equal("{\"kind\":\"future-lease-expiry\"}", activeLease.PayloadJson);
+            }
+
+            // Advance 10s while the process is down: the 5s lease is now expired, delayed item is +15s away,
+            // and the 30s lease expires in +20s.
+            clock.Advance(TimeSpan.FromSeconds(10));
+
+            // Boot 2: fresh DI container with default AddNoeQueueEngine() hosted service.
+            await using var sp2 = new ServiceCollection()
+                .AddSingleton<TimeProvider>(clock)
+                .AddNoeSqliteWriters(dataDir.FullName, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero })
+                .AddNoeQueueEngine()
+                .BuildServiceProvider();
+
+            var hostedServices = sp2.GetServices<IHostedService>().ToArray();
+            Assert.Contains(hostedServices, s => s is QueueEngineStartupHostedService);
+
+            foreach (var service in hostedServices)
+            {
+                await service.StartAsync(CancellationToken.None);
+            }
+
+            var scheduler2 = sp2.GetRequiredService<DeadlineScheduler>();
+            var engine2 = sp2.GetRequiredService<SqliteQueueEngine>();
+
+            // 1. Expired lease from before restart is already recovered and immediately visible!
+            var recoveredItem = Assert.Single(await engine2.DequeueAsync(queue, QueueLane.Default, 10, TimeSpan.FromSeconds(60), CancellationToken.None));
+            Assert.Equal("{\"kind\":\"expired-before-restart\"}", recoveredItem.PayloadJson);
+            Assert.Equal(2, recoveredItem.Attempt);
+            Assert.True(await engine2.AckAsync(recoveredItem, CancellationToken.None));
+
+            // 2. Persisted future visible_at_ms (+15s from now) was seeded into DeadlineScheduler!
+            long expectedDelayedMs = clock.GetUtcNow().AddSeconds(15).ToUnixTimeMilliseconds();
+            Assert.Equal(expectedDelayedMs, scheduler2.NextDeadlineMs);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var gotDelayed = new TaskCompletionSource<QueueLease>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gotFutureLease = new TaskCompletionSource<QueueLease>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var consumer = Task.Run(async () =>
+            {
+                await foreach (var lease in engine2.ConsumeAsync(queue, QueueLane.Default, new ConsumeOptions
+                {
+                    MaxBatch = 4,
+                    VisibilityTimeout = TimeSpan.FromSeconds(30)
+                }, cts.Token))
+                {
+                    await engine2.AckAsync(lease, cts.Token);
+                    if (lease.PayloadJson == "{\"kind\":\"future-delayed\"}")
+                    {
+                        gotDelayed.TrySetResult(lease);
+                    }
+                    else if (lease.PayloadJson == "{\"kind\":\"future-lease-expiry\"}")
+                    {
+                        gotFutureLease.TrySetResult(lease);
+                        break;
+                    }
+                }
+            }, cts.Token);
+
+            // Give consumer a moment to park before advancing the clock.
+            await Task.Delay(30, cts.Token);
+
+            // Advance 15s -> seeded delayed item wakes consumer!
+            clock.Advance(TimeSpan.FromSeconds(15));
+            var delayedLease = await gotDelayed.Task.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+            Assert.Equal("{\"kind\":\"future-delayed\"}", delayedLease.PayloadJson);
+
+            // Advance 5s more (total +20s) -> seeded future lease expiry recovers and wakes consumer!
+            clock.Advance(TimeSpan.FromSeconds(5));
+            var futureExpiredLease = await gotFutureLease.Task.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+            Assert.Equal("{\"kind\":\"future-lease-expiry\"}", futureExpiredLease.PayloadJson);
+            Assert.Equal(2, futureExpiredLease.Attempt);
+
+            await consumer.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (dataDir.Exists)
+            {
+                dataDir.Delete(recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StartupHostedService_resolves_writer_lazily_and_handles_missing_queue_items_table()
+    {
+        var dataDir = Directory.CreateTempSubdirectory("noe-h6-missing-table-");
+        try
+        {
+            await using var sp = new ServiceCollection()
+                .AddNoeSqliteWriters(dataDir.FullName)
+                .AddNoeQueueEngine()
+                .BuildServiceProvider();
+
+            var startup = Assert.Single(sp.GetServices<IHostedService>().OfType<QueueEngineStartupHostedService>());
+
+            // Resolving the hosted service must NOT have eagerly constructed SqliteWriterActor / taken noe.db.lock.
+            Assert.False(File.Exists(Path.Combine(dataDir.FullName, "noe.db.lock")));
+
+            // Starting before QueueSchemaInitializer has run must NOT throw or deadlock.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await startup.StartAsync(cts.Token);
+            await startup.StopAsync(cts.Token);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (dataDir.Exists)
+            {
+                dataDir.Delete(recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Timer_publication_burst_followed_by_writer_commit_still_wakes_topic_waiter()
+    {
+        var dataDir = Directory.CreateTempSubdirectory("noe-h8-single-seq-");
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 17, 0, 0, TimeSpan.Zero));
+            var notifier = new CommitNotifier();
+            await using var writer = new MainSqliteWriterActor(
+                Path.Combine(dataDir.FullName, "noe.db"),
+                notifier,
+                new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero });
+
+            await writer.ExecuteAsync(async (unit, ct) =>
+            {
+                await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, ct);
+                return true;
+            });
+
+            await using var scheduler = new DeadlineScheduler(clock);
+            using var engine = new SqliteQueueEngine(
+                writer,
+                notifier,
+                scheduler,
+                new QueueEngineOptions { LeaseOwner = "worker-h8" },
+                clock);
+
+            var queue = new QueueName("burst-topic");
+            var topic = SqliteQueueEngine.QueueTopic(queue, QueueLane.Default);
+            var topicSet = TopicSet.From(topic);
+
+            // Schedule a burst of 15 delayed items so DeadlineScheduler triggers 15 timer publications on this topic.
+            DateTimeOffset t0 = clock.GetUtcNow();
+            for (int i = 1; i <= 15; i++)
+            {
+                await engine.EnqueueAsync(queue, new EnqueueRequest
+                {
+                    PayloadJson = $"{{\"delayed\":{i}}}",
+                    NotBefore = t0.AddSeconds(i)
+                }, CancellationToken.None);
+            }
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            long lastObservedSeq = 0;
+            for (int i = 1; i <= 15; i++)
+            {
+                var wakeTask = notifier.WaitAsync(topicSet, lastObservedSeq, cts.Token).AsTask();
+                clock.Advance(TimeSpan.FromSeconds(1));
+                lastObservedSeq = await wakeTask.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+            }
+
+            // Drain all 15 items.
+            var drained = await engine.DequeueAsync(queue, QueueLane.Default, 20, TimeSpan.FromSeconds(30), cts.Token);
+            Assert.Equal(15, drained.Count);
+            foreach (var lease in drained)
+            {
+                Assert.True(await engine.AckAsync(lease, cts.Token));
+            }
+
+            // Park a waiter at the post-burst topic sequence, then commit a fresh EnqueueAsync via MainSqliteWriterActor.
+            var waiterAfterBurst = notifier.WaitAsync(topicSet, lastObservedSeq, cts.Token).AsTask();
+            Assert.False(waiterAfterBurst.IsCompleted);
+
+            await engine.EnqueueAsync(queue, new EnqueueRequest
+            {
+                PayloadJson = "{\"afterBurst\":true}"
+            }, cts.Token);
+
+            long commitWakeSeq = await waiterAfterBurst.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+            Assert.True(commitWakeSeq > lastObservedSeq,
+                $"Expected writer commit seq {commitWakeSeq} > post-burst timer seq {lastObservedSeq}.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (dataDir.Exists)
+            {
+                dataDir.Delete(recursive: true);
+            }
+        }
     }
 
     private async Task<List<string>> ExplainAsync(string sql, Action<SqliteCommand> bindParameters)

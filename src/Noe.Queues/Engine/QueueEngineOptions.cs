@@ -7,6 +7,7 @@ public sealed class QueueEngineOptions
     public TimeSpan BackoffCap { get; set; } = TimeSpan.FromMinutes(5);
     public int PurgeBatchSize { get; set; } = 5000;
     public TimeSpan DedupeReceiptRetention { get; set; } = TimeSpan.FromDays(30);
+    public bool EnableStartupRecovery { get; set; } = true;
 
     public void Validate()
     {

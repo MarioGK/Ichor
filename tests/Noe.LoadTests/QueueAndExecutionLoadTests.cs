@@ -1064,9 +1064,11 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         public ValueTask DisposeAsync() => Sink.DisposeAsync();
     }
 
-    private sealed class InstrumentedCommitNotifier(CommitNotifier inner) : ICommitNotifier
+    private sealed class InstrumentedCommitNotifier(CommitNotifier inner) : ICommitNotifier, ICommitSequenceSource
     {
         private readonly ConcurrentDictionary<long, long> _publishedAt = new();
+
+        public long NextSequence() => inner.NextSequence();
 
         public void Publish(ReadOnlySpan<TopicKey> topics, long commitSeq)
         {

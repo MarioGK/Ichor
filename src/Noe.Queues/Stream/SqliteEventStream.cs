@@ -340,7 +340,7 @@ public sealed class SqliteEventStream : IEventStream
 
         int batchLimit = Math.Min(subscription.MaxBatchSize, _options.ReplayBatchLimit);
         long cursor = afterSeq;
-        long pendingNotifiedSeq = 0;
+        long notifyCursor = 0;
 
         if (subscription.Topics.IsEmpty)
         {
@@ -373,7 +373,6 @@ public sealed class SqliteEventStream : IEventStream
 
             if (_ring.TryRead(
                 afterSeq: cursor,
-                requiredMinMaxSeq: pendingNotifiedSeq,
                 workspaceId: subscription.WorkspaceId,
                 topics: subscription.Topics,
                 maxCount: batchLimit,
@@ -436,17 +435,16 @@ public sealed class SqliteEventStream : IEventStream
                     continue;
                 }
 
-                long caughtUpCursor = Math.Max(scannedToSeq, pendingNotifiedSeq);
-                if (caughtUpCursor > cursor)
+                if (scannedToSeq > cursor)
                 {
-                    cursor = caughtUpCursor;
+                    cursor = scannedToSeq;
                 }
             }
 
-            long notifiedSeq = await _commitNotifier.WaitAsync(subscription.Topics, cursor, ct).ConfigureAwait(false);
-            if (notifiedSeq > pendingNotifiedSeq)
+            long notifiedSeq = await _commitNotifier.WaitAsync(subscription.Topics, notifyCursor, ct).ConfigureAwait(false);
+            if (notifiedSeq > notifyCursor)
             {
-                pendingNotifiedSeq = notifiedSeq;
+                notifyCursor = notifiedSeq;
             }
         }
     }
@@ -756,11 +754,6 @@ public sealed class SqliteEventStream : IEventStream
         if (scalar is not null && scalar is not DBNull)
         {
             long seq = Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
-            if (seq > unit.PostCommitCommitSeq)
-            {
-                unit.PostCommitCommitSeq = seq;
-            }
-
             unit.RegisterPostCommitTopic(append.Topic);
 
             var entry = new StreamEntry(
