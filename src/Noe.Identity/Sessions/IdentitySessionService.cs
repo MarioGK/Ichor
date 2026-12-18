@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Noe.Abstractions.Policy;
 using Noe.Contracts.Policy;
 using Noe.Primitives;
+using Noe.Secrets.Service;
 
 namespace Noe.Identity.Sessions;
 
@@ -17,14 +18,16 @@ namespace Noe.Identity.Sessions;
 /// Authorization: <see cref="PrincipalKind.System"/> is trusted host code. <see cref="PrincipalKind.User"/> must carry the
 /// <see cref="Principal.SessionId"/> of a live session of that user, re-checked against the store on every call, so a
 /// revocation takes effect immediately. Owner-only changes to membership additionally need a fresh step-up.
+/// Passphrase checks are throttled per account (exponential lockout) and PBKDF2 concurrency is capped.
 /// </remarks>
-public sealed partial class IdentitySessionService : IIdentitySessionService, IDeviceSessionTokenService
+public sealed partial class IdentitySessionService : IIdentitySessionService, IDeviceSessionTokenService, IWorkspaceMembershipChecker
 {
     private readonly IIdentityStore _store;
     private readonly IdentitySessionOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly Lazy<string> _decoyVerifier;
+    private readonly PassphraseAttemptLimiter _limiter;
 
     public IdentitySessionService(
         IIdentityStore store,
@@ -40,6 +43,7 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         _options.Validate();
         _time = timeProvider;
         _logger = logger ?? NullLogger<IdentitySessionService>.Instance;
+        _limiter = new PassphraseAttemptLimiter(_options, timeProvider);
 
         // Unknown users verify against a decoy with the same work factor, so timing does not reveal which handles exist.
         _decoyVerifier = new Lazy<string>(
@@ -51,9 +55,17 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
     // Users and workspaces
     // ------------------------------------------------------------------------------------------------------------
 
-    /// <summary>Creates a local user with a passphrase. Only trusted host code (<see cref="PrincipalKind.System"/>) may call this, e.g. first-run setup.</summary>
+    /// <summary>
+    /// Creates a local user with a passphrase. Only trusted host code (<see cref="PrincipalKind.System"/>) may call this,
+    /// e.g. first-run setup. The first user of an empty store is the bootstrap instance administrator; nobody else is.
+    /// </summary>
+    public ValueTask<NoeResult<UserAccount>> CreateUserAsync(
+        Principal actor, string displayName, string handle, ReadOnlyMemory<char> passphrase, CancellationToken ct) =>
+        CreateUserAsync(actor, displayName, handle, passphrase, instanceAdmin: false, ct);
+
+    /// <summary>As <see cref="CreateUserAsync(Principal, string, string, ReadOnlyMemory{char}, CancellationToken)"/>, explicitly granting instance administration.</summary>
     public async ValueTask<NoeResult<UserAccount>> CreateUserAsync(
-        Principal actor, string displayName, string handle, ReadOnlyMemory<char> passphrase, CancellationToken ct)
+        Principal actor, string displayName, string handle, ReadOnlyMemory<char> passphrase, bool instanceAdmin, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(actor);
         if (actor.Kind != PrincipalKind.System)
@@ -61,7 +73,14 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         if (ValidateNewUser(displayName, handle, passphrase.Span, out string name, out string normalizedHandle) is { } invalid)
             return NoeResult<UserAccount>.Failure(invalid);
 
-        string verifier = PassphraseVerifier.Create(passphrase.Span, _options.PassphraseIterations);
+        string verifier;
+        using (var slot = await _limiter.EnterHashAsync(ct).ConfigureAwait(false))
+        {
+            if (slot is null)
+                return Fail<UserAccount>(NoeErrorCode.RateLimited, IdentitySessionErrors.Busy);
+            verifier = PassphraseVerifier.Create(passphrase.Span, _options.PassphraseIterations);
+        }
+
         return await _store.ExecuteAsync(tx =>
         {
             var now = Now;
@@ -72,8 +91,37 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
 
             var id = UserId.New();
             var account = new UserAccount(id, name, normalizedHandle, IdentityValidation.AvatarAccentFor(id), now);
-            tx.PutUser(new IdentityUserRecord(account, verifier));
+            bool bootstrap = tx.ListUsers().Count == 0;
+            tx.PutUser(new IdentityUserRecord(account, verifier, IsInstanceAdmin: instanceAdmin || bootstrap));
             return NoeResult<UserAccount>.Success(account);
+        }, ct);
+    }
+
+    /// <summary>
+    /// Grants or withdraws instance administration. Trusted host code, or an instance administrator with a fresh step-up,
+    /// may call it. The last enabled instance administrator cannot be demoted.
+    /// </summary>
+    public async ValueTask<NoeResult<bool>> SetInstanceAdminAsync(Principal actor, UserId user, bool isInstanceAdmin, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return await _store.ExecuteAsync(tx =>
+        {
+            var now = Now;
+            if (!TryResolveActor(tx, actor, now, out var who, out var denied))
+                return NoeResult<bool>.Failure(denied);
+            if (!who.IsSystem && who.User is not { IsInstanceAdmin: true })
+                return Fail<bool>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.NotPermitted);
+            if (!HasFreshStepUp(who, now))
+                return Fail<bool>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.StepUpRequired);
+            if (tx.FindUser(user) is not { } target)
+                return Fail<bool>(NoeErrorCode.NotFound, "User not found.");
+            if (target.IsInstanceAdmin == isInstanceAdmin)
+                return NoeResult<bool>.Success(isInstanceAdmin);
+            if (!isInstanceAdmin && tx.ListUsers().Count(u => u is { IsInstanceAdmin: true, Account.DisabledAt: null }) <= 1)
+                return Fail<bool>(NoeErrorCode.Conflict, "An instance must keep at least one administrator.");
+
+            tx.PutUser(target with { IsInstanceAdmin = isInstanceAdmin });
+            return NoeResult<bool>.Success(isInstanceAdmin);
         }, ct);
     }
 
@@ -279,7 +327,14 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         if (!precheck.IsSuccess)
             return NoeResult<UserAccount>.Failure(precheck.Error);
 
-        string verifier = PassphraseVerifier.Create(passphrase.Span, _options.PassphraseIterations);
+        string verifier;
+        using (var slot = await _limiter.EnterHashAsync(ct).ConfigureAwait(false))
+        {
+            if (slot is null)
+                return Fail<UserAccount>(NoeErrorCode.RateLimited, IdentitySessionErrors.Busy);
+            verifier = PassphraseVerifier.Create(passphrase.Span, _options.PassphraseIterations);
+        }
+
         return await _store.ExecuteAsync(tx =>
         {
             var now = Now;
@@ -310,13 +365,14 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
 
     public ValueTask<NoeResult<IssuedDeviceSession>> OpenSessionWithTokenAsync(
         UserId user, ReadOnlyMemory<char> passphrase, string deviceId, Sha256Digest userAgentDigest, PeerId? meshPeer, CancellationToken ct) =>
-        SignInAsync(tx => tx.FindUser(user), passphrase, deviceId, userAgentDigest, meshPeer, ct);
+        SignInAsync(tx => tx.FindUser(user), PassphraseAttemptLimiter.UserKey(user), passphrase, deviceId, userAgentDigest, meshPeer, ct);
 
     public ValueTask<NoeResult<IssuedDeviceSession>> OpenSessionByHandleWithTokenAsync(
         string handle, ReadOnlyMemory<char> passphrase, string deviceId, Sha256Digest userAgentDigest, PeerId? meshPeer, CancellationToken ct)
     {
         string? normalized = IdentityValidation.TryNormalizeHandle(handle, out string h) ? h : null;
-        return SignInAsync(tx => normalized is null ? null : tx.FindUserByHandle(normalized), passphrase, deviceId, userAgentDigest, meshPeer, ct);
+        return SignInAsync(tx => normalized is null ? null : tx.FindUserByHandle(normalized), PassphraseAttemptLimiter.HandleKey(normalized),
+            passphrase, deviceId, userAgentDigest, meshPeer, ct);
     }
 
     /// <summary>Device-bound check of a session already resolved by trusted code (no mesh-peer input; the edge checked that).</summary>
@@ -427,11 +483,14 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         if (!current.IsSuccess)
             return NoeResult<DeviceSession>.Failure(current.Error);
 
-        bool verified = PassphraseVerifier.Verify(passphrase.Span, current.Value ?? _decoyVerifier.Value) && current.Value is not null;
-        if (!verified)
+        // Step-up shares the account's sign-in failure budget: a stolen cookie cannot brute-force the passphrase.
+        var verification = await VerifyThrottledAsync(PassphraseAttemptLimiter.UserKey(actor.UserId!.Value), passphrase, current.Value, ct)
+            .ConfigureAwait(false);
+        if (verification is { } refused)
         {
-            Log.StepUpFailed(_logger, actor.SessionId.Value);
-            return Fail<DeviceSession>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+            if (refused.Code == NoeErrorCode.PolicyDenied)
+                Log.StepUpFailed(_logger, actor.SessionId.Value);
+            return NoeResult<DeviceSession>.Failure(refused);
         }
 
         return await _store.ExecuteAsync(tx =>
@@ -468,7 +527,10 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         return session.StepUpVerifiedAt is { } at && at <= now && now - at < window;
     }
 
-    /// <summary>The principal a live session acts as. Workspace role is resolved per workspace, so it is left empty.</summary>
+    /// <summary>
+    /// The principal a live session acts as. Workspace role is resolved per workspace, so it is left empty; such a
+    /// principal holds no workspace privileges. Use <see cref="ResolvePrincipalAsync"/> to act inside a workspace.
+    /// </summary>
     public static Principal ToPrincipal(DeviceSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -480,6 +542,49 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
             PeerId: session.MeshPeerRef,
             DeviceId: session.DeviceId);
     }
+
+    /// <summary>
+    /// The principal a live session acts as inside <paramref name="workspace"/> with a membership role already verified
+    /// by trusted code. The role only applies within that workspace.
+    /// </summary>
+    public static Principal ToPrincipal(DeviceSession session, WorkspaceId workspace, WorkspaceRole role, bool isInstanceAdmin = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return ToPrincipal(session) with { WorkspaceId = workspace, WorkspaceRole = role, IsInstanceAdmin = isInstanceAdmin };
+    }
+
+    /// <summary>
+    /// Resolves the principal for a live session, optionally scoped to <paramref name="workspace"/>: the membership role
+    /// is read from the store (an inactive membership fails) and the user's instance-administrator flag is stamped.
+    /// </summary>
+    public async ValueTask<NoeResult<Principal>> ResolvePrincipalAsync(DeviceSession session, WorkspaceId? workspace, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return await _store.ExecuteAsync(tx =>
+        {
+            var now = Now;
+            var record = tx.FindSession(session.SessionId);
+            if (record is null || record.Session.UserId != session.UserId || !IsLive(record, now))
+                return Fail<Principal>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidSession);
+            if (tx.FindUser(session.UserId) is not { Account.DisabledAt: null } user)
+                return Fail<Principal>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidSession);
+
+            var principal = ToPrincipal(record.Session) with { IsInstanceAdmin = user.IsInstanceAdmin };
+            if (workspace is not { } ws)
+                return NoeResult<Principal>.Success(principal);
+            if (tx.FindWorkspace(ws) is null || ActiveMember(tx, ws, session.UserId) is not { } member)
+                return Fail<Principal>(NoeErrorCode.NotFound, "Workspace not found.");
+            return NoeResult<Principal>.Success(principal with { WorkspaceId = ws, WorkspaceRole = member.Role });
+        }, ct);
+    }
+
+    /// <summary>Whether <paramref name="user"/> is an enabled, active member of <paramref name="workspace"/> holding exactly <paramref name="role"/>.</summary>
+    public async ValueTask<bool> IsActiveMemberAsync(UserId user, WorkspaceId workspace, WorkspaceRole role, CancellationToken ct) =>
+        await _store.ExecuteAsync(tx =>
+            tx.FindUser(user) is { Account.DisabledAt: null }
+            && tx.FindWorkspace(workspace) is not null
+            && ActiveMember(tx, workspace, user) is { } member
+            && member.Role == role, ct);
 
     // ------------------------------------------------------------------------------------------------------------
     // Desktop bootstrap exchange (§18.8, Astra M21)
@@ -691,8 +796,46 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         && IdentityTokens.DigestsEqual(record.TokenHash, hash)
         && now < record.Invite.ExpiresAt;
 
+    /// <summary>
+    /// One throttled passphrase check: refuses a locked-out key before any PBKDF2 work, waits for a bounded hash slot,
+    /// then records the outcome. Null means verified.
+    /// </summary>
+    private async ValueTask<NoeError?> VerifyThrottledAsync(string key, ReadOnlyMemory<char> passphrase, string? verifier, CancellationToken ct)
+    {
+        if (_limiter.IsLockedOut(key))
+        {
+            Log.PassphraseLockedOut(_logger);
+            return new NoeError(NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        }
+
+        bool verified;
+        using (var slot = await _limiter.EnterHashAsync(ct).ConfigureAwait(false))
+        {
+            if (slot is null)
+                return new NoeError(NoeErrorCode.RateLimited, IdentitySessionErrors.Busy);
+            // Attempts queued behind the slot pool must not slip past a lockout set meanwhile.
+            if (_limiter.IsLockedOut(key))
+            {
+                Log.PassphraseLockedOut(_logger);
+                return new NoeError(NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+            }
+
+            verified = PassphraseVerifier.Verify(passphrase.Span, verifier ?? _decoyVerifier.Value) && verifier is not null;
+        }
+
+        if (!verified)
+        {
+            _limiter.RecordFailure(key);
+            return new NoeError(NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        }
+
+        _limiter.RecordSuccess(key);
+        return null;
+    }
+
     private async ValueTask<NoeResult<IssuedDeviceSession>> SignInAsync(
         Func<IIdentityTransaction, IdentityUserRecord?> lookup,
+        string unknownAccountKey,
         ReadOnlyMemory<char> passphrase,
         string deviceId,
         Sha256Digest userAgentDigest,
@@ -704,11 +847,12 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
 
         var user = await _store.ExecuteAsync(lookup, ct);
         string? verifier = user is { Account.DisabledAt: null } ? user.PassphraseVerifier : null;
-        bool verified = PassphraseVerifier.Verify(passphrase.Span, verifier ?? _decoyVerifier.Value) && verifier is not null;
-        if (!verified)
+        string key = user is not null ? PassphraseAttemptLimiter.UserKey(user.Account.UserId) : unknownAccountKey;
+        if (await VerifyThrottledAsync(key, passphrase, verifier, ct).ConfigureAwait(false) is { } refused)
         {
-            Log.SignInFailed(_logger);
-            return Fail<IssuedDeviceSession>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+            if (refused.Code == NoeErrorCode.PolicyDenied)
+                Log.SignInFailed(_logger);
+            return NoeResult<IssuedDeviceSession>.Failure(refused);
         }
 
         var userId = user!.Account.UserId;
@@ -822,5 +966,8 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
 
         [LoggerMessage(EventId = 8, Level = LogLevel.Information, Message = "Invite {InviteId} revoked.")]
         public static partial void InviteRevoked(ILogger logger, string inviteId);
+
+        [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Passphrase check refused: account temporarily locked out.")]
+        public static partial void PassphraseLockedOut(ILogger logger);
     }
 }

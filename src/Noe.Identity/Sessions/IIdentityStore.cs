@@ -32,6 +32,9 @@ public interface IIdentityTransaction
     /// <summary>Inserts or replaces. Throws <see cref="InvalidOperationException"/> when another user already owns the handle.</summary>
     void PutUser(IdentityUserRecord user);
 
+    /// <summary>Every user row, including disabled ones.</summary>
+    IReadOnlyList<IdentityUserRecord> ListUsers();
+
     WorkspaceDescriptor? FindWorkspace(WorkspaceId workspace);
     void PutWorkspace(WorkspaceDescriptor workspace);
 

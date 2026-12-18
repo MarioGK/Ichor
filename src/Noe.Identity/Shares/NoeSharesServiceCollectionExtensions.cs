@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Policy;
+using Noe.Secrets.Masking;
 
 namespace Noe.Identity.Shares;
 
@@ -25,7 +26,12 @@ public static class NoeSharesServiceCollectionExtensions
         services.TryAddSingleton<IShareSnapshotContentStore, InMemoryShareSnapshotContentStore>();
         services.TryAddSingleton<IShareSnapshotSourceProvider>(EmptyShareSnapshotSourceProvider.Instance);
         services.TryAddSingleton<IShareSigningKeyProvider, StaticShareSigningKeyProvider>();
-        services.TryAddSingleton<ISecretRedactor>(NoOpSecretRedactor.Instance);
+        // Redact with the vault's snapshot masker when the vault is registered. Otherwise the placeholder stays
+        // unconfigured and freezing fails closed rather than publishing unredacted content (T15-M2).
+        services.TryAddSingleton<ISecretRedactor>(static sp =>
+            sp.GetService<StreamingSecretMasker>() is not null
+                ? new DelegateSecretRedactor(sp.GetRequiredService<StreamingSecretMasker>)
+                : NoOpSecretRedactor.Instance);
         services.TryAddSingleton<IShareSnapshotAuditSink, InMemoryShareSnapshotAuditSink>();
         services.TryAddSingleton<ShareSnapshotFreezer>();
         services.TryAddSingleton<ShareSnapshotService>();

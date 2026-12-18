@@ -295,6 +295,19 @@ public sealed class PolicyEngineTests
     [InlineData("::169.254.169.254", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
     [InlineData("0.0.0.0", SsrfRejectionReason.UnspecifiedOrReservedAddress)]
     [InlineData("::", SsrfRejectionReason.UnspecifiedOrReservedAddress)]
+    // NAT64 and 6to4 embed an IPv4 destination that a translator will reach (T15-L4).
+    [InlineData("64:ff9b::a9fe:a9fe", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    [InlineData("64:ff9b::7f00:1", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    [InlineData("64:ff9b::a00:5", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    [InlineData("64:ff9b:1::a9fe:a9fe", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    [InlineData("2002:a9fe:a9fe::", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    [InlineData("2002:7f00:1::1", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    [InlineData("2002:c0a8:101::1", SsrfRejectionReason.Ipv4MappedBlockedAddress)]
+    // Teredo, deprecated site-local and the discard prefix are never valid outbound targets.
+    [InlineData("2001:0:4136:e378:8000:63bf:3fff:fdd2", SsrfRejectionReason.UnspecifiedOrReservedAddress)]
+    [InlineData("fec0::1", SsrfRejectionReason.UnspecifiedOrReservedAddress)]
+    [InlineData("feff::1", SsrfRejectionReason.UnspecifiedOrReservedAddress)]
+    [InlineData("100::1", SsrfRejectionReason.UnspecifiedOrReservedAddress)]
     public async Task SsrfGuard_BlocksDnsResolvedRestrictedAddresses(string resolvedIp, SsrfRejectionReason expectedReason)
     {
         var guard = new SsrfOutboundGuard(["hooks.example.com"], new StubDnsResolver(IPAddress.Parse(resolvedIp)));
@@ -310,6 +323,9 @@ public sealed class PolicyEngineTests
     [InlineData("172.32.0.1")]
     [InlineData("100.63.255.254")]
     [InlineData("100.128.0.1")]
+    [InlineData("64:ff9b::5db8:d822")]
+    [InlineData("2002:5db8:d822::1")]
+    [InlineData("2606:4700::1111")]
     public async Task SsrfGuard_AllowsAdjacentPublicAddresses(string resolvedIp)
     {
         var guard = new SsrfOutboundGuard(["hooks.example.com"], new StubDnsResolver(IPAddress.Parse(resolvedIp)));

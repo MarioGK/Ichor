@@ -22,7 +22,21 @@ public sealed class OAuthRefreshCoordinator
         public Task<OAuthRefreshResult>? Flight;
     }
 
+    /// <summary>Default bound on one token exchange. A hung upstream must not pin the grant's in-flight slot forever.</summary>
+    public static readonly TimeSpan DefaultExchangeTimeout = TimeSpan.FromSeconds(30);
+
     private readonly ConcurrentDictionary<OAuthGrantId, Assignment> _assignments = new();
+    private readonly TimeProvider _time;
+    private readonly TimeSpan _exchangeTimeout;
+
+    public OAuthRefreshCoordinator(TimeProvider? timeProvider = null, TimeSpan? exchangeTimeout = null)
+    {
+        var timeout = exchangeTimeout ?? DefaultExchangeTimeout;
+        if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(10))
+            throw new ArgumentOutOfRangeException(nameof(exchangeTimeout), timeout, "The exchange timeout must be positive and at most 10 minutes.");
+        _time = timeProvider ?? TimeProvider.System;
+        _exchangeTimeout = timeout;
+    }
 
     public bool RegisterAuthority(OAuthGrantId grant, PeerId peer)
     {
@@ -79,24 +93,39 @@ public sealed class OAuthRefreshCoordinator
         return completion.Task.WaitAsync(ct);
     }
 
-    private static async Task ExchangeAsync(Assignment assignment, TaskCompletionSource<OAuthRefreshResult> completion,
+    // Waiters never cancel the exchange, but the coordinator bounds it: the exchange token fires after the timeout
+    // and the flight is abandoned even if the callback ignores it, so the next caller can retry (T15-L9).
+    private async Task ExchangeAsync(Assignment assignment, TaskCompletionSource<OAuthRefreshResult> completion,
         Func<CancellationToken, Task> exchange)
     {
-        OAuthRefreshResult result;
+        OAuthRefreshResult result = new RefreshFailed();
+        using var timeout = new CancellationTokenSource(_exchangeTimeout, _time);
+        Task? flight = null;
         try
         {
-            await exchange(CancellationToken.None).ConfigureAwait(false);
+            flight = exchange(timeout.Token);
+            await flight.WaitAsync(timeout.Token).ConfigureAwait(false);
             result = new Refreshed();
+        }
+        catch (OperationCanceledException) when (flight is { IsCompleted: false } abandoned)
+        {
+            // Observe a late failure of the abandoned exchange; its exception may include credentials.
+            _ = abandoned.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            result = new RefreshFailed();
         }
         catch (Exception)
         {
-            // An upstream exception may include credentials.
+            // Timeouts and upstream failures alike. An upstream exception may include credentials.
             result = new RefreshFailed();
         }
-        lock (assignment.Gate)
+        finally
         {
-            assignment.Flight = null;
-            completion.SetResult(result);
+            lock (assignment.Gate)
+            {
+                assignment.Flight = null;
+                completion.TrySetResult(result);
+            }
         }
     }
 }

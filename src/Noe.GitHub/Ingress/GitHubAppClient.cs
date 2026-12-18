@@ -14,7 +14,7 @@ namespace Noe.GitHub.Ingress;
 
 /// <summary>
 /// GitHub App REST/GraphQL client. App JWTs are minted with RS256 and cached until shortly before expiry;
-/// installation tokens are cached per installation, refreshed ahead of expiry, single-flight per installation.
+/// installation tokens are cached per installation and narrowing scope, refreshed ahead of expiry, single-flight per slot.
 /// Redirects are refused, every path segment is validated, and credentials never appear in logs or exceptions.
 /// Use an <see cref="HttpClient"/> whose handler has <c>AllowAutoRedirect = false</c>; 3xx answers are refused anyway.
 /// </summary>
@@ -31,7 +31,7 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
     private readonly ILogger _logger;
     private readonly string _base;
     private readonly SemaphoreSlim _appGate = new(1, 1);
-    private readonly ConcurrentDictionary<long, TokenSlot> _installationTokens = new();
+    private readonly ConcurrentDictionary<(long Installation, string Scope), TokenSlot> _installationTokens = new();
     private readonly ConcurrentDictionary<string, long> _repositoryInstallations = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _deliveryAttempts = new(StringComparer.Ordinal);
     private RSA? _key;
@@ -127,10 +127,19 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
         }
     }
 
-    /// <summary>An installation access token, cached and refreshed ahead of expiry. Concurrent callers share one exchange.</summary>
-    internal async ValueTask<string> GetInstallationTokenAsync(long installationId, CancellationToken ct)
+    /// <summary>An installation access token with the configured default narrowing.</summary>
+    internal ValueTask<string> GetInstallationTokenAsync(long installationId, CancellationToken ct) =>
+        GetInstallationTokenAsync(installationId, scope: null, ct);
+
+    /// <summary>
+    /// An installation access token narrowed to <paramref name="scope"/> (repositories, repository IDs, permissions),
+    /// or to the configured default scope when null. Cached per installation and scope, refreshed ahead of expiry;
+    /// concurrent callers share one exchange (T15-L6).
+    /// </summary>
+    internal async ValueTask<string> GetInstallationTokenAsync(long installationId, GitHubInstallationTokenScope? scope, CancellationToken ct)
     {
-        var slot = _installationTokens.GetOrAdd(installationId, static _ => new TokenSlot());
+        var effective = scope ?? _options.DefaultTokenScope;
+        var slot = _installationTokens.GetOrAdd((installationId, effective.CacheKey), static _ => new TokenSlot());
         if (slot.Token is { } current && IsFresh(current))
             return current.Value;
 
@@ -140,7 +149,7 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
             if (slot.Token is { } again && IsFresh(again))
                 return again.Value;
             using var response = await SendAsync(HttpMethod.Post, $"app/installations/{installationId}/access_tokens",
-                Auth.App, "{}"u8.ToArray(), ct).ConfigureAwait(false);
+                Auth.App, effective.ToRequestBody(), ct).ConfigureAwait(false);
             if (response.Status != HttpStatusCode.Created && response.Status != HttpStatusCode.OK)
                 throw new GitHubAppAuthenticationException($"Installation token exchange failed with HTTP {(int)response.Status}.", response.Status);
             var root = response.Json().RootElement;

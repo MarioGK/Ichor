@@ -27,6 +27,9 @@ public sealed partial class VaultService : IVaultService, IDisposable
     private readonly IPolicyEngine? _policy;
     private readonly ILogger<VaultService>? _logger;
     private readonly Action<VaultKeyMaterial>? _persistKey;
+    private readonly VaultServiceOptions _options;
+    private readonly IWorkspaceMembershipChecker? _membership;
+    private readonly IVaultScopeOwnership? _scopeOwnership;
     private readonly ITimer _timer;
     private readonly Dictionary<string, string> _masks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _expiringMasks = new(StringComparer.Ordinal);
@@ -34,8 +37,14 @@ public sealed partial class VaultService : IVaultService, IDisposable
     private VaultSnapshot _state;
     private bool _disposed;
 
+    /// <summary>
+    /// Without an <see cref="IPolicyEngine"/> every authorization fails closed. Register
+    /// <see cref="IWorkspaceMembershipChecker"/> and <see cref="IVaultScopeOwnership"/> to re-verify workspace claims.
+    /// </summary>
     public VaultService(VaultKeyRing keys, IVaultStore? store = null, TimeProvider? clock = null,
-        IPolicyEngine? policy = null, ILogger<VaultService>? logger = null, Action<VaultKeyMaterial>? persistKey = null)
+        IPolicyEngine? policy = null, ILogger<VaultService>? logger = null, Action<VaultKeyMaterial>? persistKey = null,
+        VaultServiceOptions? options = null, IWorkspaceMembershipChecker? membership = null,
+        IVaultScopeOwnership? scopeOwnership = null)
     {
         _keys = keys;
         _store = store ?? new InMemoryVaultStore();
@@ -43,6 +52,9 @@ public sealed partial class VaultService : IVaultService, IDisposable
         _policy = policy;
         _logger = logger;
         _persistKey = persistKey;
+        _options = (options ?? new VaultServiceOptions()).Validate();
+        _membership = membership;
+        _scopeOwnership = scopeOwnership;
 
         if (_store.Load() is { } existing)
         {
@@ -78,20 +90,66 @@ public sealed partial class VaultService : IVaultService, IDisposable
         Enum.IsDefined(scope) && (scopeId is null || !string.IsNullOrWhiteSpace(scopeId)) &&
         !string.IsNullOrWhiteSpace(name) && name.Trim() == name;
 
-    private static bool Admin(Principal actor) =>
+    /// <summary>
+    /// Instance-level administrator: trusted host code, a TrustedAdmin peer, or an owner session the host marked as
+    /// <see cref="Principal.IsInstanceAdmin"/>. Only these principals touch global, reserved or admin-only secrets.
+    /// </summary>
+    private static bool InstanceAdmin(Principal actor) =>
         actor.PeerTrustLevel is null or PeerTrustLevel.TrustedAdmin && actor.Kind switch
         {
             PrincipalKind.System => true,
             PrincipalKind.Peer => actor.PeerId is { } id && id != default &&
                 actor.PeerTrustLevel == PeerTrustLevel.TrustedAdmin,
-            PrincipalKind.User => UiClaimant(actor) && actor.WorkspaceRole == WorkspaceRole.Owner,
+            PrincipalKind.User => UiClaimant(actor) && actor.WorkspaceRole == WorkspaceRole.Owner && actor.IsInstanceAdmin,
             _ => false
         };
+
+    /// <summary>An owner session scoped to one workspace. It administers only secrets that workspace owns.</summary>
+    private static bool WorkspaceOwner(Principal actor) =>
+        UiClaimant(actor) && actor.WorkspaceRole == WorkspaceRole.Owner && InWorkspace(actor);
+
+    private static bool InWorkspace(Principal actor) => actor.WorkspaceId is { } workspace && workspace != default;
 
     private static bool UiClaimant(Principal actor) => actor.Kind == PrincipalKind.User &&
         actor.WorkspaceRole is WorkspaceRole.Owner or WorkspaceRole.Collaborator &&
         actor.UserId is { } user && user != default && actor.SessionId is { } session && session != default &&
         actor.PeerTrustLevel is null or PeerTrustLevel.TrustedAdmin;
+
+    private static bool InstanceOnly(SecretScope scope, string name, bool adminOnly) =>
+        scope == SecretScope.Global || adminOnly || Reserved.Contains(name);
+
+    /// <summary>Instance administrators reach every row; anyone else only non-global rows their own workspace owns.</summary>
+    private static bool MayUse(Principal actor, VaultRecord row) =>
+        InstanceAdmin(actor) ||
+        (!InstanceOnly(row.Metadata.Scope, row.Metadata.Name, row.AdminOnly) &&
+         row.OwnerWorkspaceId is { } owner && InWorkspace(actor) && actor.WorkspaceId == owner);
+
+    /// <summary>Re-checks a workspace-scoped user claim against the registered membership source, if any.</summary>
+    private async ValueTask<bool> MembershipConfirmed(Principal actor, CancellationToken ct)
+    {
+        if (InstanceAdmin(actor) || actor.Kind != PrincipalKind.User)
+            return true;
+        if (actor is not { UserId: { } user, WorkspaceId: { } workspace, WorkspaceRole: { } role })
+            return false;
+        if (_membership is null)
+            return true;
+        var member = await _membership.IsActiveMemberAsync(user, workspace, role, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return member;
+    }
+
+    /// <summary>With a registered ownership source, a workspace principal may only target scopes its workspace owns.</summary>
+    private async ValueTask<bool> ScopeOwnedByActor(Principal actor, SecretScope scope, string? scopeId, bool required,
+        CancellationToken ct)
+    {
+        if (InstanceAdmin(actor))
+            return true;
+        if (_scopeOwnership is null)
+            return !required;
+        var owner = await _scopeOwnership.GetOwningWorkspaceAsync(scope, scopeId, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return owner is { } ws && InWorkspace(actor) && actor.WorkspaceId == ws;
+    }
 
     private bool SteppedUp(Principal actor)
     {
@@ -101,19 +159,20 @@ public sealed partial class VaultService : IVaultService, IDisposable
         return age >= TimeSpan.Zero && age <= TimeSpan.FromMinutes(10);
     }
 
+    // Fail closed: without a policy engine nothing is authorized (T15-L1).
     private async ValueTask<bool> Allowed(Principal actor, string capability, ResourceRef resource, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (_policy is null)
-            return true;
+            return false;
         var decision = await _policy.AuthorizeAsync(actor, new(capability), resource, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return decision is { Allowed: true, RequiresStepUp: false, RequiresOwnerApproval: false };
     }
 
-    private static ResourceRef Resource(SecretScope scope, string? scopeId, string? id = null) =>
+    private static ResourceRef Resource(SecretScope scope, string? scopeId, string? id = null, WorkspaceId? workspace = null) =>
         new("secret", id ?? $"{scope}:{scopeId}",
-            scope == SecretScope.Project && ProjectId.TryParse(scopeId, out var project) ? project : null);
+            scope == SecretScope.Project && ProjectId.TryParse(scopeId, out var project) ? project : null, workspace);
 
     private static NoeResult<T> Denied<T>() => NoeResult<T>.Failure(NoeErrorCode.PolicyDenied, "Vault access denied.");
     private static NoeResult<T> Missing<T>() => NoeResult<T>.Failure(NoeErrorCode.NotFound, "Vault entry not found.");
@@ -122,13 +181,17 @@ public sealed partial class VaultService : IVaultService, IDisposable
     public async ValueTask<NoeResult<IReadOnlyList<SecretMetadata>>> ListAsync(
         Principal actor, SecretScope scope, string? scopeId, CancellationToken ct)
     {
-        if (!Admin(actor) || !await Allowed(actor, "vault.list", Resource(scope, scopeId), ct))
+        var admin = InstanceAdmin(actor);
+        if (!(admin || (WorkspaceOwner(actor) && scope != SecretScope.Global)) ||
+            !await MembershipConfirmed(actor, ct) ||
+            !await Allowed(actor, "vault.list", Resource(scope, scopeId, workspace: admin ? null : actor.WorkspaceId), ct))
             return Denied<IReadOnlyList<SecretMetadata>>();
         lock (_gate)
         {
             CheckOpen();
-            return NoeResult<IReadOnlyList<SecretMetadata>>.Success(_state.Records.Values.Select(r => r.Metadata)
-                .Where(m => m.Scope == scope && m.ScopeId == scopeId).OrderBy(m => m.Name, StringComparer.Ordinal).ToArray());
+            return NoeResult<IReadOnlyList<SecretMetadata>>.Success(_state.Records.Values
+                .Where(r => r.Metadata.Scope == scope && r.Metadata.ScopeId == scopeId && MayUse(actor, r))
+                .Select(r => r.Metadata).OrderBy(m => m.Name, StringComparer.Ordinal).ToArray());
         }
     }
 
@@ -136,13 +199,21 @@ public sealed partial class VaultService : IVaultService, IDisposable
         Principal actor, SecretScope scope, string? scopeId, string name, ReadOnlyMemory<byte> value, CancellationToken ct) =>
         WriteAsync(actor, scope, scopeId, name, value, false, ct);
 
-    /// <summary>Upsert by nullable scope and name. Admin-only classification cannot be downgraded by overwriting.</summary>
+    /// <summary>
+    /// Upsert by nullable scope and name. Admin-only classification cannot be downgraded by overwriting. Global,
+    /// reserved and admin-only secrets need an instance administrator; any other new secret is owned by the writer's
+    /// workspace, and only that workspace (or an instance administrator) may overwrite it.
+    /// </summary>
     public async ValueTask<NoeResult<SecretMetadata>> WriteAsync(Principal actor, SecretScope scope, string? scopeId,
         string name, ReadOnlyMemory<byte> value, bool adminOnly, CancellationToken ct)
     {
         if (!ValidName(scope, scopeId, name) || value.IsEmpty)
             return Invalid<SecretMetadata>();
-        if (!(Admin(actor) || UiClaimant(actor)) || !await Allowed(actor, "secret.write", Resource(scope, scopeId), ct))
+        var admin = InstanceAdmin(actor);
+        if (!admin && (!UiClaimant(actor) || !InWorkspace(actor) || InstanceOnly(scope, name, adminOnly)))
+            return Denied<SecretMetadata>();
+        if (!await MembershipConfirmed(actor, ct) || !await ScopeOwnedByActor(actor, scope, scopeId, required: false, ct) ||
+            !await Allowed(actor, "secret.write", Resource(scope, scopeId, workspace: admin ? null : actor.WorkspaceId), ct))
             return Denied<SecretMetadata>();
         lock (_gate)
         {
@@ -150,14 +221,22 @@ public sealed partial class VaultService : IVaultService, IDisposable
             var previous = _state.Records.Values.SingleOrDefault(r =>
                 r.Metadata.Scope == scope && r.Metadata.ScopeId == scopeId && r.Metadata.Name == name);
             adminOnly |= Reserved.Contains(name) || previous?.AdminOnly == true;
-            if (adminOnly && !Admin(actor))
+            if (adminOnly && !admin)
+                return Denied<SecretMetadata>();
+            if (previous != null && !MayUse(actor, previous))
                 return Denied<SecretMetadata>();
 
+            // Ownership never moves on overwrite. A new non-global row belongs to the writer's workspace.
+            WorkspaceId? owner = previous != null ? previous.OwnerWorkspaceId
+                : scope == SecretScope.Global || !InWorkspace(actor) ? null : actor.WorkspaceId;
             var metadata = new SecretMetadata(previous?.Metadata.SecretId ?? SecretId.New(), scope, scopeId, name,
                 checked((previous?.Metadata.Version ?? 0) + 1), new(_keys.Active.KeyId), _clock.GetUtcNow());
-            var identity = VaultRecord.Identity(metadata, adminOnly);
+            var identity = VaultRecord.Identity(metadata, adminOnly, owner);
             var envelope = VaultCipher.Encrypt(_keys, value.Span, identity);
-            Commit(_state with { Records = _state.Records.SetItem(metadata.SecretId, new(metadata, adminOnly, envelope)) });
+            Commit(_state with
+            {
+                Records = _state.Records.SetItem(metadata.SecretId, new(metadata, adminOnly, envelope, owner))
+            });
             Register(identity, value.Span);
             if (previous != null)
                 RemoveRecord(previous);
@@ -168,16 +247,35 @@ public sealed partial class VaultService : IVaultService, IDisposable
     public async ValueTask<NoeResult<bool>> DeleteAsync(
         Principal actor, SecretScope scope, string? scopeId, SecretId secret, CancellationToken ct)
     {
-        if (!Admin(actor) || !await Allowed(actor, "vault.delete", Resource(scope, scopeId, secret.Value), ct))
+        if (!(InstanceAdmin(actor) || WorkspaceOwner(actor)) || !await MembershipConfirmed(actor, ct))
+            return Denied<bool>();
+        var located = Locate(actor, scope, scopeId, secret);
+        if (!located.IsSuccess)
+            return NoeResult<bool>.Failure(located.Error);
+        if (!await Allowed(actor, "vault.delete", Resource(scope, scopeId, secret.Value, located.Value), ct))
             return Denied<bool>();
         lock (_gate)
         {
             CheckOpen();
             if (!_state.Records.TryGetValue(secret, out var row) || row.Metadata.Scope != scope || row.Metadata.ScopeId != scopeId)
                 return Missing<bool>();
+            if (!MayUse(actor, row))
+                return Denied<bool>();
             Commit(_state with { Records = _state.Records.Remove(secret) });
             RemoveRecord(row);
             return NoeResult<bool>.Success(true);
+        }
+    }
+
+    /// <summary>Finds the row and checks ownership before any policy round trip; returns the owning workspace.</summary>
+    private NoeResult<WorkspaceId?> Locate(Principal actor, SecretScope scope, string? scopeId, SecretId secret)
+    {
+        lock (_gate)
+        {
+            CheckOpen();
+            if (!_state.Records.TryGetValue(secret, out var row) || row.Metadata.Scope != scope || row.Metadata.ScopeId != scopeId)
+                return Missing<WorkspaceId?>();
+            return MayUse(actor, row) ? NoeResult<WorkspaceId?>.Success(row.OwnerWorkspaceId) : Denied<WorkspaceId?>();
         }
     }
 
@@ -186,17 +284,40 @@ public sealed partial class VaultService : IVaultService, IDisposable
         foreach (var (id, grant) in _grants)
             if (grant.SecretId == previous.Metadata.SecretId)
                 _grants.Remove(id);
-        if (_keys.OverlapEndsAt is { } until)
-            _expiringMasks[previous.Identity()] = until;
-        else
-            _masks.Remove(previous.Identity());
+        RetireMask(previous.Identity());
+    }
+
+    /// <summary>
+    /// A replaced or deleted value can still surface in buffered output, logs or late tool results. Keep masking it for
+    /// the grace period, or until the key overlap ends if that is later (T15-L8).
+    /// </summary>
+    private void RetireMask(string identity)
+    {
+        if (!_masks.ContainsKey(identity))
+            return;
+        var until = _clock.GetUtcNow() + _options.RetiredMaskGrace;
+        if (_keys.OverlapEndsAt is { } overlap && overlap > until)
+            until = overlap;
+        if (until <= _clock.GetUtcNow())
+        {
+            _masks.Remove(identity);
+            _expiringMasks.Remove(identity);
+            return;
+        }
+        _expiringMasks[identity] = _expiringMasks.TryGetValue(identity, out var existing) && existing > until ? existing : until;
+        ScheduleDeadline();
     }
 
     public async ValueTask<NoeResult<SecretMetadata>> ReadAsync(Principal actor, SecretScope scope, string? scopeId,
         SecretId secret, Action<ReadOnlySpan<byte>> consume, CancellationToken ct)
     {
         var capability = actor.Kind == PrincipalKind.User ? "secret.reveal" : "secret.read";
-        if (!Admin(actor) || !await Allowed(actor, capability, Resource(scope, scopeId, secret.Value), ct) || !SteppedUp(actor))
+        if (!(InstanceAdmin(actor) || WorkspaceOwner(actor)) || !await MembershipConfirmed(actor, ct))
+            return Denied<SecretMetadata>();
+        var located = Locate(actor, scope, scopeId, secret);
+        if (!located.IsSuccess)
+            return NoeResult<SecretMetadata>.Failure(located.Error);
+        if (!await Allowed(actor, capability, Resource(scope, scopeId, secret.Value, located.Value), ct) || !SteppedUp(actor))
             return Denied<SecretMetadata>();
         byte[] bytes;
         SecretMetadata metadata;
@@ -205,6 +326,8 @@ public sealed partial class VaultService : IVaultService, IDisposable
             CheckOpen();
             if (!_state.Records.TryGetValue(secret, out var row) || row.Metadata.Scope != scope || row.Metadata.ScopeId != scopeId)
                 return Missing<SecretMetadata>();
+            if (!MayUse(actor, row))
+                return Denied<SecretMetadata>();
             metadata = row.Metadata;
             if (actor.Kind == PrincipalKind.User)
                 _logger?.LogInformation("Vault reveal by {UserId} for {SecretId}", actor.UserId, secret);
@@ -278,7 +401,8 @@ public sealed partial class VaultService : IVaultService, IDisposable
         }
     }
 
-    internal StreamingSecretMasker CreateSnapshotMasker()
+    /// <summary>A masker over every value registered right now, including values still inside their retirement grace.</summary>
+    public StreamingSecretMasker CreateSnapshotMasker()
     {
         long revision = -1;
         return new(MasksSince(ref revision)!);
@@ -291,6 +415,7 @@ public sealed partial class VaultService : IVaultService, IDisposable
             _disposed = true;
             _timer.Dispose();
             _masks.Clear();
+            _expiringMasks.Clear();
             _grants.Clear();
             _requests.Clear();
             _answers.Clear();

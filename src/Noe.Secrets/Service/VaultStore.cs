@@ -6,13 +6,22 @@ using Noe.Secrets.Crypto;
 
 namespace Noe.Secrets.Service;
 
-public sealed record VaultRecord(SecretMetadata Metadata, bool AdminOnly, EncryptedEnvelope Envelope)
+/// <param name="OwnerWorkspaceId">
+/// The workspace that owns a non-global secret. Null marks an instance-level secret that only instance administrators
+/// may use. When set it is bound into the authenticated identity, so relabelling the row fails decryption.
+/// </param>
+public sealed record VaultRecord(SecretMetadata Metadata, bool AdminOnly, EncryptedEnvelope Envelope,
+    WorkspaceId? OwnerWorkspaceId = null)
 {
     // Reconstruct from the destination columns. Lengths distinguish null and avoid separator aliases.
-    internal static string Identity(SecretMetadata m, bool adminOnly) => FormattableString.Invariant(
-        $"secret:{m.SecretId.Value.Length}:{m.SecretId}:{(int)m.Scope}:{m.ScopeId?.Length ?? -1}:{m.ScopeId}:{m.Name.Length}:{m.Name}:{m.Version}:{adminOnly}");
+    // Instance-level rows keep the original identity so existing envelopes stay readable.
+    internal static string Identity(SecretMetadata m, bool adminOnly, WorkspaceId? owner = null) => owner is { } ws
+        ? FormattableString.Invariant(
+            $"secret:{m.SecretId.Value.Length}:{m.SecretId}:{(int)m.Scope}:{m.ScopeId?.Length ?? -1}:{m.ScopeId}:{m.Name.Length}:{m.Name}:{m.Version}:{adminOnly}:ws:{ws.Value.Length}:{ws.Value}")
+        : FormattableString.Invariant(
+            $"secret:{m.SecretId.Value.Length}:{m.SecretId}:{(int)m.Scope}:{m.ScopeId?.Length ?? -1}:{m.ScopeId}:{m.Name.Length}:{m.Name}:{m.Version}:{adminOnly}");
 
-    internal string Identity() => Identity(Metadata, AdminOnly);
+    internal string Identity() => Identity(Metadata, AdminOnly, OwnerWorkspaceId);
 }
 
 public sealed record VaultSnapshot(

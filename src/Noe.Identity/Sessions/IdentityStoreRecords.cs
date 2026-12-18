@@ -4,10 +4,15 @@ using Noe.Primitives;
 namespace Noe.Identity.Sessions;
 
 /// <summary>A <c>users</c> row: the public account plus the optional PBKDF2 passphrase verifier used for sign-in and step-up.</summary>
-public sealed record IdentityUserRecord(UserAccount Account, string? PassphraseVerifier)
+/// <param name="IsInstanceAdmin">
+/// Instance-level administrator flag. Only the bootstrap user and users explicitly promoted by trusted code carry it;
+/// owning a workspace never sets it.
+/// </param>
+public sealed record IdentityUserRecord(UserAccount Account, string? PassphraseVerifier, bool IsInstanceAdmin = false)
 {
     /// <summary>Never prints the verifier.</summary>
-    public override string ToString() => $"{nameof(IdentityUserRecord)} {{ UserId = {Account.UserId}, Handle = {Account.Handle} }}";
+    public override string ToString() =>
+        $"{nameof(IdentityUserRecord)} {{ UserId = {Account.UserId}, Handle = {Account.Handle}, IsInstanceAdmin = {IsInstanceAdmin} }}";
 }
 
 /// <summary>An <c>invites</c> row. Only the SHA-256 hash of the invite token is stored.</summary>

@@ -133,6 +133,8 @@ public sealed class InMemoryIdentityStore : IIdentityStore
 
         public IdentityUserRecord? FindUser(UserId user) => Read().Users.GetValueOrDefault(user);
 
+        public IReadOnlyList<IdentityUserRecord> ListUsers() => [.. Read().Users.Values];
+
         public IdentityUserRecord? FindUserByHandle(string handle)
         {
             ArgumentNullException.ThrowIfNull(handle);

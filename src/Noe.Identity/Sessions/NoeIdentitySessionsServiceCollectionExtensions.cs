@@ -9,7 +9,7 @@ public static class NoeIdentitySessionsServiceCollectionExtensions
 {
     /// <summary>
     /// Registers <see cref="IdentitySessionService"/> (as <see cref="IIdentitySessionService"/> and
-    /// <see cref="IDeviceSessionTokenService"/>), <see cref="HostOriginCsrfGuard"/>, <see cref="TimeProvider.System"/>
+    /// <see cref="IDeviceSessionTokenService"/> and the vault's membership checker), <see cref="HostOriginCsrfGuard"/>, <see cref="TimeProvider.System"/>
     /// and the in-memory <see cref="IIdentityStore"/>. Each uses <c>TryAdd</c>, so a durable store (D03/D04) or a test
     /// clock registered earlier wins.
     /// </summary>
@@ -33,6 +33,8 @@ public static class NoeIdentitySessionsServiceCollectionExtensions
         services.TryAddSingleton<IdentitySessionService>();
         services.TryAddSingleton<IIdentitySessionService>(sp => sp.GetRequiredService<IdentitySessionService>());
         services.TryAddSingleton<IDeviceSessionTokenService>(sp => sp.GetRequiredService<IdentitySessionService>());
+        // Lets the vault re-verify workspace claims against live memberships.
+        services.TryAddSingleton<Noe.Secrets.Service.IWorkspaceMembershipChecker>(sp => sp.GetRequiredService<IdentitySessionService>());
         services.TryAddSingleton(sp => new HostOriginCsrfGuard(sp.GetRequiredService<IOptions<NoeHostGuardOptions>>().Value));
         return services;
     }

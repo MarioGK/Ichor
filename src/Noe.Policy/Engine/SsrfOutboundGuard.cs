@@ -352,6 +352,37 @@ public sealed class SsrfOutboundGuard
                 return true;
             }
 
+            // Deprecated site-local: fec0::/10 (RFC 3879). Still routed internally by some networks.
+            if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0xC0)
+            {
+                reason = SsrfRejectionReason.UnspecifiedOrReservedAddress;
+                return true;
+            }
+
+            // Discard-only: 100::/64 (RFC 6666).
+            if (bytes[0] == 0x01 && bytes[1..8].IndexOfAnyExcept((byte)0) < 0)
+            {
+                reason = SsrfRejectionReason.UnspecifiedOrReservedAddress;
+                return true;
+            }
+
+            // Teredo: 2001::/32 (RFC 4380). The obfuscated client IPv4 can reach internal hosts through the relay.
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
+            {
+                reason = SsrfRejectionReason.UnspecifiedOrReservedAddress;
+                return true;
+            }
+
+            // Translation and tunnelling prefixes carry an IPv4 destination (T15-L4).
+            foreach (var embedded in EmbeddedIPv4Candidates(bytes))
+            {
+                if (IsBlockedIPv4(embedded, allowCgnat, out _))
+                {
+                    reason = SsrfRejectionReason.Ipv4MappedBlockedAddress;
+                    return true;
+                }
+            }
+
             // Deprecated IPv4-compatible IPv6: ::0.0.0.0/96
             var allZeroPrefix = true;
             for (var i = 0; i < 12; i++)
@@ -401,6 +432,41 @@ public sealed class SsrfOutboundGuard
         }
 
         return trimmed.TrimEnd('.').ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// IPv4 destinations embedded by NAT64 (<c>64:ff9b::/96</c>, RFC 6052; local-use <c>64:ff9b:1::/48</c>, RFC 8215)
+    /// and 6to4 (<c>2002::/16</c>, RFC 3056). A local-use prefix may be any RFC 6052 length from /48 to /96, so every
+    /// layout it permits is checked.
+    /// </summary>
+    private static List<IPAddress> EmbeddedIPv4Candidates(ReadOnlySpan<byte> bytes)
+    {
+        var candidates = new List<IPAddress>(4);
+
+        // Well-known NAT64 prefix 64:ff9b::/96.
+        ReadOnlySpan<byte> wellKnown = [0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0];
+        if (bytes[..12].SequenceEqual(wellKnown))
+        {
+            candidates.Add(new IPAddress(bytes[12..16]));
+        }
+
+        // Local-use NAT64 prefix 64:ff9b:1::/48. Bits 64-71 (byte 8) are the reserved "u" octet.
+        ReadOnlySpan<byte> localUse = [0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01];
+        if (bytes[..6].SequenceEqual(localUse))
+        {
+            candidates.Add(new IPAddress([bytes[6], bytes[7], bytes[9], bytes[10]]));   // /48
+            candidates.Add(new IPAddress([bytes[7], bytes[9], bytes[10], bytes[11]]));  // /56
+            candidates.Add(new IPAddress(bytes[9..13]));                                 // /64
+            candidates.Add(new IPAddress(bytes[12..16]));                                // /96
+        }
+
+        // 6to4 2002:V4ADDR::/48.
+        if (bytes[0] == 0x20 && bytes[1] == 0x02)
+        {
+            candidates.Add(new IPAddress(bytes[2..6]));
+        }
+
+        return candidates;
     }
 
     private static bool IsBlockedIPv4(IPAddress address, bool allowCgnat, out SsrfRejectionReason reason)

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
@@ -21,6 +22,19 @@ public sealed class SkillRegistryService : ISkillRegistry
     private readonly SkillBundleHasher _hasher;
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _mutationGate = new(1, 1);
+
+    /// <summary>Default lifetime of an owner-issued shadow approval.</summary>
+    public static readonly TimeSpan DefaultShadowApprovalTtl = TimeSpan.FromHours(1);
+
+    /// <summary>Owner-issued approvals, each bound to one exact skill name, digest and project (T15-M1).</summary>
+    private readonly ConcurrentDictionary<RequestId, IssuedShadowApproval> _shadowApprovals = new();
+
+    private sealed record IssuedShadowApproval(
+        string SkillName,
+        Sha256Digest Digest,
+        ProjectId? ProjectId,
+        string ApprovedBy,
+        DateTimeOffset ExpiresAt);
 
     public SkillRegistryService(
         ISkillStore store,
@@ -55,13 +69,20 @@ public sealed class SkillRegistryService : ISkillRegistry
         ArgumentNullException.ThrowIfNull(manifest);
 
         var origin = SkillSourceOriginExtensions.FromContractOrigin(manifest.Origin);
-        SkillOwnerApproval? approval = ownerApproval is { } requestId
-            ? new SkillOwnerApproval(
-                Approver: null,
-                ApprovedBy: $"owner-approval:{requestId.Value}",
-                ApprovalRequestId: requestId,
-                ExplicitApproved: true)
-            : null;
+
+        // A request ID is only an approval if an owner issued it for exactly this skill and digest.
+        ApprovalAuthResult? preverified = null;
+        if (ownerApproval is { } requestId)
+        {
+            if (!TryConsumeShadowApproval(requestId, manifest.Name, manifest.Digest, manifest.ProjectId, out var issued))
+            {
+                return NoeResult<SkillManifest>.Failure(
+                    NoeErrorCode.PolicyDenied,
+                    $"Owner approval '{requestId.Value}' is unknown, expired, already used, or not bound to skill '{manifest.Name}' with digest '{manifest.Digest}'.");
+            }
+
+            preverified = new ApprovalAuthResult(ApprovalAuthKind.Authorized, ApprovedBy: issued.ApprovedBy, RequestId: requestId);
+        }
 
         var request = new SkillRegistrationRequest(
             Name: manifest.Name,
@@ -74,12 +95,9 @@ public sealed class SkillRegistryService : ISkillRegistry
             ProjectId: manifest.ProjectId,
             Revision: manifest.Revision,
             ExpectedDigest: expectedDigest,
-            OwnerApproval: approval);
+            OwnerApproval: null);
 
-        var registered = await RegisterSkillCoreAsync(
-            request,
-            allowRequestIdOnlyApprovalWhenPolicyConfigured: ownerApproval is not null,
-            ct).ConfigureAwait(false);
+        var registered = await RegisterSkillCoreAsync(request, preverified, ct).ConfigureAwait(false);
 
         if (!registered.IsSuccess)
         {
@@ -94,6 +112,93 @@ public sealed class SkillRegistryService : ISkillRegistry
         }
 
         return NoeResult<SkillManifest>.Success(registered.Value.ToManifest());
+    }
+
+    /// <summary>
+    /// Records an owner's approval to publish exactly <paramref name="skillName"/> at <paramref name="digest"/> over a
+    /// built-in or privileged skill, and returns the request ID to pass to <see cref="PublishAsync"/>. The approval is
+    /// single-use, expires, and is checked like <see cref="ApprovePendingSkillAsync"/> (Owner principal, then policy).
+    /// </summary>
+    public async ValueTask<NoeResult<RequestId>> IssueShadowApprovalAsync(
+        Principal owner,
+        string skillName,
+        Sha256Digest digest,
+        ProjectId? projectId = null,
+        TimeSpan? ttl = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (!SkillFrontmatterParser.IsValidSkillName(skillName) || string.IsNullOrEmpty(digest.Value))
+        {
+            return NoeResult<RequestId>.Failure(NoeErrorCode.ValidationFailed, "A valid skill name and SHA-256 digest are required.");
+        }
+
+        var lifetime = ttl ?? DefaultShadowApprovalTtl;
+        if (lifetime <= TimeSpan.Zero || lifetime > TimeSpan.FromDays(1))
+        {
+            return NoeResult<RequestId>.Failure(NoeErrorCode.ValidationFailed, "Shadow approval lifetime must be positive and at most one day.");
+        }
+
+        var requestId = RequestId.New();
+        var auth = await AuthorizeOwnerApprovalAsync(
+            SkillOwnerApproval.ForOwner(owner, requestId),
+            candidateName: skillName,
+            targetResourceId: skillName,
+            projectId: projectId,
+            ct).ConfigureAwait(false);
+        if (auth.Kind != ApprovalAuthKind.Authorized)
+        {
+            return NoeResult<RequestId>.Failure(
+                NoeErrorCode.PolicyDenied,
+                auth.Reason ?? "Only an authorized Owner may approve shadowing a built-in or privileged skill.");
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        foreach (var (id, stale) in _shadowApprovals)
+        {
+            if (stale.ExpiresAt <= now)
+            {
+                _shadowApprovals.TryRemove(id, out _);
+            }
+        }
+
+        _shadowApprovals[requestId] = new IssuedShadowApproval(
+            skillName, digest, projectId, auth.ApprovedBy ?? "owner", now + lifetime);
+        return NoeResult<RequestId>.Success(requestId);
+    }
+
+    /// <summary>Spends a matching, unexpired approval exactly once. A mismatch leaves it for its intended publish.</summary>
+    private bool TryConsumeShadowApproval(
+        RequestId requestId,
+        string skillName,
+        Sha256Digest digest,
+        ProjectId? projectId,
+        out IssuedShadowApproval issued)
+    {
+        issued = null!;
+        if (!_shadowApprovals.TryGetValue(requestId, out var found))
+        {
+            return false;
+        }
+
+        if (found.ExpiresAt <= _timeProvider.GetUtcNow())
+        {
+            _shadowApprovals.TryRemove(new KeyValuePair<RequestId, IssuedShadowApproval>(requestId, found));
+            return false;
+        }
+
+        if (!found.SkillName.Equals(skillName, StringComparison.OrdinalIgnoreCase) || found.Digest != digest || found.ProjectId != projectId)
+        {
+            return false;
+        }
+
+        if (!_shadowApprovals.TryRemove(new KeyValuePair<RequestId, IssuedShadowApproval>(requestId, found)))
+        {
+            return false;
+        }
+
+        issued = found;
+        return true;
     }
 
     /// <inheritdoc />
@@ -195,7 +300,9 @@ public sealed class SkillRegistryService : ISkillRegistry
         }
 
         var parsed = parseResult.Value;
-        var origin = originOverride ?? parsed.DeclaredOrigin ?? SkillSourceOrigin.Workspace;
+        // The bundle's own frontmatter is untrusted: a self-declared 'origin: built-in' must never exempt it from
+        // shadowing checks. Only the caller, who knows where the bundle came from, sets the origin (T15-M1).
+        var origin = originOverride ?? SkillSourceOrigin.Workspace;
 
         var request = new SkillRegistrationRequest(
             Name: parsed.Name,
@@ -217,8 +324,8 @@ public sealed class SkillRegistryService : ISkillRegistry
     }
 
     /// <summary>
-    /// Registers or updates a skill record. If a <see cref="SkillSourceOrigin.Repository"/> or
-    /// <see cref="SkillSourceOrigin.Workspace"/> skill declares the same name as an active
+    /// Registers or updates a skill record. If any non-<see cref="SkillSourceOrigin.BuiltIn"/> skill (repository,
+    /// workspace, local import or URL) declares the same name as an active
     /// <see cref="SkillSourceOrigin.BuiltIn"/> or privileged skill without valid owner approval,
     /// it is stored as <see cref="SkillApprovalStatus.PendingApproval"/> and does NOT shadow the active skill.
     /// </summary>
@@ -227,7 +334,7 @@ public sealed class SkillRegistryService : ISkillRegistry
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return RegisterSkillCoreAsync(request, allowRequestIdOnlyApprovalWhenPolicyConfigured: false, ct);
+        return RegisterSkillCoreAsync(request, preverifiedApproval: null, ct);
     }
 
     /// <summary>
@@ -267,9 +374,8 @@ public sealed class SkillRegistryService : ISkillRegistry
             var auth = await AuthorizeOwnerApprovalAsync(
                 approval,
                 candidateName: existing.Name,
-                targetSkillId: targetId,
+                targetResourceId: targetId.Value,
                 projectId: existing.ProjectId,
-                allowRequestIdOnlyWhenPolicyConfigured: false,
                 ct).ConfigureAwait(false);
 
             if (auth.Kind != ApprovalAuthKind.Authorized)
@@ -329,9 +435,8 @@ public sealed class SkillRegistryService : ISkillRegistry
             var auth = await AuthorizeOwnerApprovalAsync(
                 reviewer,
                 candidateName: existing.Name,
-                targetSkillId: existing.ShadowsSkillId ?? existing.SkillId,
+                targetResourceId: (existing.ShadowsSkillId ?? existing.SkillId).Value,
                 projectId: existing.ProjectId,
-                allowRequestIdOnlyWhenPolicyConfigured: false,
                 ct).ConfigureAwait(false);
 
             if (auth.Kind != ApprovalAuthKind.Authorized)
@@ -559,7 +664,7 @@ public sealed class SkillRegistryService : ISkillRegistry
 
     private async ValueTask<NoeResult<SkillRecord>> RegisterSkillCoreAsync(
         SkillRegistrationRequest request,
-        bool allowRequestIdOnlyApprovalWhenPolicyConfigured,
+        ApprovalAuthResult? preverifiedApproval,
         CancellationToken ct)
     {
         if (!SkillFrontmatterParser.IsValidSkillName(request.Name))
@@ -649,7 +754,7 @@ public sealed class SkillRegistryService : ISkillRegistry
                     && existingById.ApprovalStatus == SkillApprovalStatus.Approved
                     && existingById.Digest == request.Digest;
 
-                if (isSameApprovedDigest && request.OwnerApproval is null)
+                if (isSameApprovedDigest && request.OwnerApproval is null && preverifiedApproval is null)
                 {
                     approvalStatus = SkillApprovalStatus.Approved;
                     approvedBy = existingById!.ApprovedBy;
@@ -658,12 +763,11 @@ public sealed class SkillRegistryService : ISkillRegistry
                 }
                 else
                 {
-                    var auth = await AuthorizeOwnerApprovalAsync(
+                    var auth = preverifiedApproval ?? await AuthorizeOwnerApprovalAsync(
                         request.OwnerApproval,
                         candidateName: request.Name,
-                        targetSkillId: shadowedTarget.SkillId,
+                        targetResourceId: shadowedTarget.SkillId.Value,
                         projectId: request.ProjectId,
-                        allowRequestIdOnlyWhenPolicyConfigured: allowRequestIdOnlyApprovalWhenPolicyConfigured,
                         ct).ConfigureAwait(false);
 
                     if (auth.Kind == ApprovalAuthKind.Denied)
@@ -724,7 +828,8 @@ public sealed class SkillRegistryService : ISkillRegistry
         SkillSourceOrigin candidateOrigin,
         ProjectId? candidateProjectId)
     {
-        if (candidateOrigin is not (SkillSourceOrigin.Repository or SkillSourceOrigin.Workspace))
+        // Every non-built-in origin (repository, workspace, local import, URL) is subject to shadowing protection.
+        if (candidateOrigin == SkillSourceOrigin.BuiltIn)
         {
             return null;
         }
@@ -784,9 +889,8 @@ public sealed class SkillRegistryService : ISkillRegistry
     private async ValueTask<ApprovalAuthResult> AuthorizeOwnerApprovalAsync(
         SkillOwnerApproval? approval,
         string candidateName,
-        SkillId targetSkillId,
+        string targetResourceId,
         ProjectId? projectId,
-        bool allowRequestIdOnlyWhenPolicyConfigured,
         CancellationToken ct)
     {
         if (approval is null)
@@ -808,7 +912,7 @@ public sealed class SkillRegistryService : ISkillRegistry
                 var decision = await _policyEngine.AuthorizeAsync(
                     principal,
                     new Capability(SkillCapabilities.ApproveShadow.Name, candidateName),
-                    new ResourceRef("skill", targetSkillId.Value, projectId),
+                    new ResourceRef("skill", targetResourceId, projectId),
                     ct).ConfigureAwait(false);
 
                 if (!decision.Allowed)
@@ -831,7 +935,7 @@ public sealed class SkillRegistryService : ISkillRegistry
             return new ApprovalAuthResult(ApprovalAuthKind.NotProvided);
         }
 
-        if (_policyEngine is not null && !allowRequestIdOnlyWhenPolicyConfigured)
+        if (_policyEngine is not null)
         {
             return new ApprovalAuthResult(
                 ApprovalAuthKind.Denied,
