@@ -1,7 +1,7 @@
 using System.Globalization;
 using CodeAlta.Agent;
 using CodeAlta.Agent.Claude;
-using CodeAlta.Agent.Copilot;
+// NOE: C08c removed Copilot usage integration.
 using CodeAlta.Agent.OpenAI.Codex;
 using CodeAlta.Catalog;
 using CodeAlta.Catalog.Secrets;
@@ -11,7 +11,7 @@ namespace CodeAlta.Hosting;
 
 /// <summary>
 /// Reads the usage of the subscription behind a configured provider, for a frontend that does not name the provider
-/// packages: the windows of a ChatGPT plan for Codex, the quotas of GitHub Copilot, the limits of a Claude plan for
+/// packages: the windows of a ChatGPT plan for Codex, the limits of a Claude plan for
 /// Claude Code, the windows of a Google AI plan for Antigravity. Each provider is asked in its own way, and none of
 /// them is sent a model turn.
 /// </summary>
@@ -20,16 +20,16 @@ public static class ConfiguredProviderUsage
     /// <summary>Gets whether a provider type is a subscription whose usage can be read.</summary>
     /// <param name="providerType">The provider type of a definition.</param>
     /// <returns>
-    /// True for Codex, Codex CLI, Copilot, Copilot SDK and Claude Code, and for an ACP agent, of which only the Antigravity CLI is
+    /// True for Codex, Codex CLI and Claude Code, and for an ACP agent, of which only the Antigravity CLI is
     /// described as a definition (<see cref="DescribePluginProvider"/>).
     /// </returns>
-    public static bool Supports(string? providerType) => providerType is "codex" or "codex-cli" or "copilot" or "copilot-sdk" or "claude-code" or AcpType;
+    public static bool Supports(string? providerType) => providerType is "codex" or "codex-cli" or "claude-code" or AcpType;
 
     private const string AcpType = "acp";
 
     /// <summary>
     /// Describes a provider of a type of a built-in plugin whose usage can be read as a definition, from the settings
-    /// of its section: Codex CLI, Copilot SDK, or an ACP agent that runs the Antigravity CLI
+    /// of its section: Codex CLI, or an ACP agent that runs the Antigravity CLI
     /// (<c>acp</c> with <c>agy acp</c>); null for any other provider of a plugin.
     /// </summary>
     /// <param name="provider">The section of the provider.</param>
@@ -38,7 +38,7 @@ public static class ConfiguredProviderUsage
     public static CodeAltaProviderDocument? DescribePluginProvider(CodeAltaExternalProvider provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        if (provider.ProviderType == "copilot-sdk") return ConfiguredCopilotAccount.DescribeSdk(provider);
+        // NOE: C08c removed copilot-sdk plugin provider handling.
         string? Value(string name) => provider.Values.TryGetValue(name, out var value) && value is string text && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
         if (string.Equals(provider.ProviderType, AcpType, StringComparison.Ordinal))
         {
@@ -91,6 +91,7 @@ public static class ConfiguredProviderUsage
     /// </returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="ArgumentException">The root is blank, or the provider type is not one whose usage can be read.</exception>
+    /// <exception cref="NotSupportedException">The provider type is <c>copilot</c> or <c>copilot-sdk</c>, which are excluded from Noe.</exception>
     /// <exception cref="IOException">Provider state cannot be read.</exception>
     /// <exception cref="HttpRequestException">A provider could not be reached or answered with an error.</exception>
     /// <exception cref="System.Text.Json.JsonException">A provider answered with something else than its usage.</exception>
@@ -180,17 +181,11 @@ public static class ConfiguredProviderUsage
                     ? AgentSubscriptionUsageReading.NoTool
                     : await readCodex(null, CodexAppServerHome.Resolve(Text(definition.CodexHome), stateRootPath, definition.ProviderKey), cancellationToken, command)
                         .ConfigureAwait(false));
-            case "copilot":
-            case "copilot-sdk":
-                var domain = CopilotDirectAuthUtilities.NormalizeGitHubHost(definition.GitHubEnterpriseUrl);
-                return new(Text(definition.AuthSource) switch
-                {
-                    null or CopilotDirectAuthSources.GitHubDeviceFlow => await CopilotAccountUsage.ReadAsync(
-                        httpClient, stateRootPath, definition.ProviderKey, domain, null, cancellationToken).ConfigureAwait(false),
-                    CopilotDirectAuthSources.GitHubTokenEnvironment => await CopilotAccountUsage.ReadWithTokenAsync(
-                        httpClient, domain, ConfiguredCopilotAccount.EnvironmentToken(definition, stateRootPath), cancellationToken).ConfigureAwait(false),
-                    _ => AgentSubscriptionUsageReading.NotAvailable, // No host-owned GitHub account.
-                });
+            // NOE: C08c — GitHub Copilot is excluded from Noe.
+            case string providerType when string.Equals(providerType, "copilot", StringComparison.OrdinalIgnoreCase)
+                                       || string.Equals(providerType, "copilot-sdk", StringComparison.OrdinalIgnoreCase):
+                throw new NotSupportedException(
+                    $"Provider type '{definition.ProviderType}' is not supported: GitHub Copilot is excluded from Noe.");
             case "claude-code":
                 return new(await ClaudeCodeAccountUsage.ReadAsync(
                     new ClaudeCodeModelProviderRuntimeOptions

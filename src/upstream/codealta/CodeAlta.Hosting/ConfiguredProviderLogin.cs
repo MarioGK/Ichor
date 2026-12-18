@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Runtime.ExceptionServices;
-using CodeAlta.Agent.Copilot;
+// NOE: C08c removed Copilot provider login integration.
 using CodeAlta.Agent.Mistral;
 using CodeAlta.Agent.OpenAI.Codex;
 using CodeAlta.Agent.Xai;
@@ -16,7 +16,7 @@ public sealed record ProviderLoginPrompt(Uri Uri, string? UserCode, DateTimeOffs
 
 /// <summary>Non-secret account sign-in state of one configured provider.</summary>
 /// <param name="SignedIn">Whether a credential of the provider is stored.</param>
-/// <param name="Account">The Codex account label or the Copilot enterprise domain when known; otherwise null.</param>
+/// <param name="Account">The Codex account label when known; otherwise null.</param>
 /// <param name="Detail">A short neutral fact: the API host, or "No plan usage permission" for Codex.</param>
 /// <param name="ExpiresAt">The expiry of the stored access token when the provider reports one.</param>
 /// <remarks>Contains no tokens. <paramref name="Account"/> may be personal data and must not be logged indiscriminately.</remarks>
@@ -30,14 +30,14 @@ public sealed record ProviderLoginStatus(bool SignedIn, string? Account, string?
     public bool Usable { get; init; } = SignedIn;
 
     /// <summary>
-    /// Gets whether the stored credential renews itself past <see cref="ExpiresAt"/> (a refresh token, the GitHub credential
-    /// that renews a Copilot token): a sign-in that does not renew needs the person again once it expires.
+    /// Gets whether the stored credential renews itself past <see cref="ExpiresAt"/> (for example, a refresh token):
+    /// a sign-in that does not renew needs the person again once it expires.
     /// </summary>
     public bool Renews { get; init; }
 }
 
 /// <summary>
-/// Account sign-in, sign-out and stored sign-in state of a configured Codex, Copilot, xAI or Mistral Vibe provider behind
+/// Account sign-in, sign-out and stored sign-in state of a configured Codex, xAI or Mistral Vibe provider behind
 /// provider-neutral types, so a frontend does not name the provider packages.
 /// </summary>
 /// <remarks>
@@ -54,14 +54,13 @@ public static class ConfiguredProviderLogin
     private const string Browser = "browser";
     private const string Device = "device";
     private static readonly ImmutableArray<string> CodexModes = [Browser];
-    private static readonly ImmutableArray<string> CopilotModes = [Device];
     private static readonly ImmutableArray<string> XaiModes = [Browser, Device];
     private static readonly ImmutableArray<string> MistralVibeModes = [Browser];
 
     /// <summary>Returns whether a provider type signs in with an account instead of an API key.</summary>
     /// <param name="providerType">The canonical provider type.</param>
-    /// <returns>True for <c>codex</c>, <c>copilot</c>, <c>xai</c> and <c>mistral-vibe</c>.</returns>
-    public static bool SupportsLogin(string? providerType) => providerType is "codex" or "copilot" or "xai" or MistralVibe;
+    /// <returns>True for <c>codex</c>, <c>xai</c> and <c>mistral-vibe</c>.</returns>
+    public static bool SupportsLogin(string? providerType) => providerType is "codex" or "xai" or MistralVibe;
 
     private const string MistralVibe = "mistral-vibe";
 
@@ -71,7 +70,6 @@ public static class ConfiguredProviderLogin
     public static IReadOnlyList<string> GetLoginModes(string? providerType) => providerType switch
     {
         "codex" => CodexModes,
-        "copilot" => CopilotModes,
         "xai" => XaiModes,
         MistralVibe => MistralVibeModes,
         _ => [],
@@ -82,7 +80,7 @@ public static class ConfiguredProviderLogin
     /// <param name="stateRootPath">The global state root that holds provider credentials.</param>
     /// <param name="mode">One of <see cref="GetLoginModes"/> for the provider type.</param>
     /// <param name="onPrompt">
-    /// Receives what the user must open. Copilot and xAI await it before waiting for authorization. Codex reports
+    /// Receives what the user must open. xAI awaits it before waiting for authorization. Codex reports
     /// synchronously, so a prompt that does not complete at once runs beside the sign-in: its failure cancels the
     /// sign-in and is rethrown, and it is joined before this method returns.
     /// </param>
@@ -93,6 +91,7 @@ public static class ConfiguredProviderLogin
     /// </returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="ArgumentException">The root is blank, or the provider type or mode has no sign-in.</exception>
+    /// <exception cref="NotSupportedException">The provider type is <c>copilot</c> or <c>copilot-sdk</c>, which are excluded from Noe.</exception>
     /// <exception cref="InvalidOperationException">Authorization or token exchange fails.</exception>
     /// <exception cref="IOException">Provider state cannot be read or written.</exception>
     /// <exception cref="TimeoutException">The authorization expires before completion.</exception>
@@ -110,9 +109,9 @@ public static class ConfiguredProviderLogin
             case ("codex", Browser):
                 return await LoginCodexAsync(onPrompt, (report, token) => ConfiguredCodexAuthentication.LoginWithBrowserAsync(
                     definition, Root, InvalidProvider, report, static _ => { }, token), cancellationToken).ConfigureAwait(false);
-            case ("copilot", Device):
-                return FromCopilot(await ConfiguredCopilotAuthentication.LoginWithDeviceCodeAsync(definition, Root, InvalidProvider,
-                    (code, token) => onPrompt(new(code.VerificationUri, code.UserCode, code.ExpiresAt), token), cancellationToken).ConfigureAwait(false));
+            // NOE: C08c — GitHub Copilot is excluded from Noe.
+            case (string providerType, _) when IsExcludedCopilotType(providerType):
+                throw ExcludedCopilot(definition);
             case ("xai", Browser):
                 return FromXai(await ConfiguredXaiAuthentication.LoginWithBrowserAsync(definition, Root, InvalidProvider,
                     (authorization, token) => onPrompt(new(authorization.AuthorizeUri, null, null), token), cancellationToken).ConfigureAwait(false));
@@ -196,11 +195,11 @@ public static class ConfiguredProviderLogin
     /// <param name="cancellationToken">Forwarded to credential storage.</param>
     /// <returns>
     /// The stored state. Codex is signed in only while its registration holds tokens (sign-out keeps the
-    /// registration). Copilot and xAI report the provider's cached status: Copilot's follows its short-lived
-    /// token, so it can read as signed out until the provider next refreshes it.
+    /// registration). xAI reports the provider's cached status.
     /// </returns>
     /// <exception cref="ArgumentNullException">The definition is null.</exception>
     /// <exception cref="ArgumentException">The root is blank, or the provider type has no sign-in.</exception>
+    /// <exception cref="NotSupportedException">The provider type is <c>copilot</c> or <c>copilot-sdk</c>, which are excluded from Noe.</exception>
     /// <exception cref="IOException">Provider state cannot be read.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public static async Task<ProviderLoginStatus> GetStatusAsync(CodeAltaProviderDocument definition, string stateRootPath, CancellationToken cancellationToken)
@@ -212,8 +211,8 @@ public static class ConfiguredProviderLogin
         {
             "codex" => FromCodex(await new FileOpenAICodexSubscriptionCredentialStore(stateRootPath)
                 .LoadAsync(definition.ProviderKey, cancellationToken).ConfigureAwait(false)),
-            "copilot" => await ConfiguredCopilotAuthentication.GetCredentialStatusAsync(definition, Root, InvalidProvider, cancellationToken)
-                .ConfigureAwait(false) is { } copilot ? FromCopilot(copilot) : SignedOut,
+            // NOE: C08c — GitHub Copilot is excluded from Noe.
+            string providerType when IsExcludedCopilotType(providerType) => throw ExcludedCopilot(definition),
             "xai" => await ConfiguredXaiAuthentication.GetCredentialStatusAsync(definition, Root, InvalidProvider, cancellationToken)
                 .ConfigureAwait(false) is { } xai ? FromXai(xai) : SignedOut,
             MistralVibe => await MistralVibeLoginManager.GetCredentialStatusAsync(MistralVibeOptions(definition, stateRootPath), cancellationToken)
@@ -228,10 +227,11 @@ public static class ConfiguredProviderLogin
     /// <param name="cancellationToken">Forwarded to the provider.</param>
     /// <returns>
     /// True when the provider was signed in (see <see cref="GetStatusAsync"/>) and its credential was removed.
-    /// Codex also attempts remote revocation and keeps its registration; Copilot and xAI delete local credentials only.
+    /// Codex also attempts remote revocation and keeps its registration; xAI deletes local credentials only.
     /// </returns>
     /// <exception cref="ArgumentNullException">The definition is null.</exception>
     /// <exception cref="ArgumentException">The root is blank, or the provider type has no sign-in.</exception>
+    /// <exception cref="NotSupportedException">The provider type is <c>copilot</c> or <c>copilot-sdk</c>, which are excluded from Noe.</exception>
     /// <exception cref="IOException">Provider state cannot be read or written.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public static async Task<bool> SignOutAsync(CodeAltaProviderDocument definition, string stateRootPath, CancellationToken cancellationToken)
@@ -243,15 +243,14 @@ public static class ConfiguredProviderLogin
             case "codex":
                 await ConfiguredCodexAuthentication.SignOutAsync(definition, Root, InvalidProvider, cancellationToken).ConfigureAwait(false);
                 break;
-            case "copilot":
-                await ConfiguredCopilotAuthentication.DeleteCredentialAsync(definition, Root, InvalidProvider, cancellationToken).ConfigureAwait(false);
-                break;
             case MistralVibe:
                 await MistralVibeLoginManager.DeleteCredentialAsync(MistralVibeOptions(definition, stateRootPath), cancellationToken).ConfigureAwait(false);
                 break;
-            default:
+            case "xai":
                 await ConfiguredXaiAuthentication.DeleteCredentialAsync(definition, Root, InvalidProvider, cancellationToken).ConfigureAwait(false);
                 break;
+            default:
+                throw Unsupported(definition);
         }
 
         return signedIn;
@@ -324,9 +323,6 @@ public static class ConfiguredProviderLogin
             ? FromCodex(ConfiguredCodexAuthentication.Project(credential))
             : SignedOut;
 
-    internal static ProviderLoginStatus FromCopilot(CopilotDirectLoginResult result)
-        => new(true, Text(result.EnterpriseDomain), result.BaseUri.Host, result.ExpiresAt) { Renews = true };
-
     // The expiry of an xAI sign-in is its access token's: one with a refresh token renews it.
     internal static ProviderLoginStatus FromXai(XaiDirectLoginResult result)
         => new(true, null, result.BaseUri.Host, result.ExpiresAt) { Renews = result.Renews };
@@ -343,6 +339,14 @@ public static class ConfiguredProviderLogin
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string InvalidProvider() => "The provider type does not support this account sign-in.";
+
+    // NOE: C08c — GitHub Copilot is excluded from Noe.
+    private static bool IsExcludedCopilotType(string? providerType)
+        => string.Equals(providerType, "copilot", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(providerType, "copilot-sdk", StringComparison.OrdinalIgnoreCase);
+
+    private static NotSupportedException ExcludedCopilot(CodeAltaProviderDocument definition)
+        => new($"Provider type '{definition.ProviderType}' is not supported: GitHub Copilot is excluded from Noe.");
 
     private static ArgumentException Unsupported(CodeAltaProviderDocument definition)
         => new($"Provider type '{definition.ProviderType}' has no account sign-in.", nameof(definition));
