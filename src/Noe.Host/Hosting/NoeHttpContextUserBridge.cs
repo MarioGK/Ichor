@@ -67,8 +67,9 @@ public static class NoeHttpContextUserBridge
 
         DeviceSession? session = context.GetNoeSession();
 
-        WorkspaceId? workspaceId = webOptions is not null
-            && WorkspaceId.TryParse(webOptions.LocalWorkspaceId, out WorkspaceId configuredWorkspace)
+        WorkspaceId? workspaceId = principal.WorkspaceId is { } boundWorkspace && !string.IsNullOrWhiteSpace(boundWorkspace.Value)
+            ? boundWorkspace
+            : webOptions is not null && WorkspaceId.TryParse(webOptions.LocalWorkspaceId, out WorkspaceId configuredWorkspace)
                 ? configuredWorkspace
                 : null;
 
