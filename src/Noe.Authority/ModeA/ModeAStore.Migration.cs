@@ -1,3 +1,4 @@
+using System.Globalization;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 
@@ -5,6 +6,55 @@ namespace Noe.Authority.ModeA;
 
 internal static partial class ModeAStore
 {
+    // Older cursors could cover recoveries and ownership commits that were never
+    // projected. The caller commits this entire prefix repair before publishing state.
+    internal static async ValueTask RepairProjectionsAsync(IWriteUnit unit, long applied,
+        Func<IWriteUnit, CommittedCommand, CancellationToken, ValueTask> project, CancellationToken ct)
+    {
+        using var version = Command(unit.Connection, unit.Transaction,
+            "SELECT value FROM authority_local_state WHERE key='projection_repair_version'");
+        if (long.TryParse(version.ExecuteScalar() as string, CultureInfo.InvariantCulture, out long current) && current >= 1)
+            return;
+
+        long after = 0;
+        while (after < applied)
+        {
+            using var query = Command(unit.Connection, unit.Transaction, SelectLog + """
+
+                WHERE log_index > $after AND log_index <= $applied AND kind IN ('authority.recover','xfer.commit')
+                ORDER BY log_index LIMIT 128
+                """, ("$after", after), ("$applied", applied));
+            List<CommittedCommand> page = [];
+            using (var reader = query.ExecuteReader())
+                while (reader.Read())
+                    page.Add(ReadEntry(reader));
+            if (page.Count == 0)
+                break;
+            foreach (var entry in page)
+            {
+                ct.ThrowIfCancellationRequested();
+                await project(unit, entry, ct);
+                after = entry.Index;
+            }
+        }
+        Set(unit, "projection_repair_version", "1");
+    }
+
+    internal static bool HasOwnershipProjection(IWriteUnit unit, CommittedCommand entry)
+    {
+        using var table = Command(unit.Connection, unit.Transaction,
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thread_owners'");
+        if (entry.Command.Ownership is not { } owner || table.ExecuteScalar() is not 1L)
+            return false;
+
+        using var query = Command(unit.Connection, unit.Transaction, """
+            SELECT 1 FROM thread_owners WHERE thread_id=$thread AND owner_peer_id=$peer AND owner_epoch=$epoch
+                AND authority_term=$term AND authority_log_index=$index
+            """, ("$thread", owner.ThreadId.Value), ("$peer", owner.OwnerPeerId.Value), ("$epoch", owner.OwnerEpoch.Value),
+            ("$term", entry.Term.Value), ("$index", entry.Index));
+        return query.ExecuteScalar() is 1L;
+    }
+
     // Run before the current indexes reference the renamed columns. The caller owns the
     // transaction, so a corrupt legacy envelope rolls back both DDL and row conversion.
     private static void UpgradeStandaloneSchema(IWriteUnit unit)

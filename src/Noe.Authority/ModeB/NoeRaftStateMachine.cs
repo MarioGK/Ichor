@@ -21,7 +21,6 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
     : SimpleStateMachine(snapshots)
 {
     private static readonly TopicKey Topic = new("authority:log");
-    private static long _fallbackSequence;
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _projectionGate = new(1, 1);
     private List<CommittedCommand> _history = [];
@@ -79,12 +78,6 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
         (command.Ownership is not { } owner || (owner.ThreadId != default && owner.OwnerPeerId != default)) &&
         command.Payload.ValueKind != JsonValueKind.Undefined &&
         command.PayloadDigest == Sha256Digest.Compute(command.Payload.GetRawText());
-
-    internal static bool SameIdentity(AuthoritativeCommand committed, AuthoritativeCommand candidate) =>
-        committed.CommandId == candidate.CommandId &&
-        committed.PayloadDigest == candidate.PayloadDigest &&
-        string.Equals(committed.Kind, candidate.Kind, StringComparison.Ordinal) &&
-        committed.Ownership == candidate.Ownership;
 
     internal CommittedCommand? Find(CommandId id)
     {
@@ -183,10 +176,7 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
     {
         if (notifier is null)
             return;
-        // A waiter may already have observed a larger sequence from a different writer.
-        long sequence = notifier is ICommitSequenceSource source
-            ? source.NextSequence() : Interlocked.Increment(ref _fallbackSequence);
-        notifier.Publish([Topic], sequence);
+        notifier.Publish([Topic], CommitNotifier.AllocateSequence(notifier));
     }
 
     private void Signal()

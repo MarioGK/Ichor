@@ -235,7 +235,7 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
             }
             if (commit is null || Ticket(node)?.Term != ticket.Term)
                 return pending;
-            return NoeRaftStateMachine.SameIdentity(commit.Command, command)
+            return AuthorityCommandIdentity.Matches(commit.Command, command)
                 ? new CommandResult(id, CommandStatus.Committed, commit)
                 : new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.IdempotencyConflict,
                     "The command ID was committed with a different payload digest, kind, or ownership."));

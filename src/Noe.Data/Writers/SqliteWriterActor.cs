@@ -35,8 +35,6 @@ public sealed class StreamSqliteWriterActor(string databasePath, ICommitNotifier
 /// </summary>
 public abstract class SqliteWriterActor : IAsyncDisposable
 {
-    // Fallback monotonic sequence for custom ICommitNotifier doubles without ICommitSequenceSource.
-    private static long _fallbackSequence;
     private readonly ICommitNotifier _notifier;
     private readonly SqliteWriterOptions _options;
     private readonly WriterDiagnostics _diagnostics;
@@ -271,7 +269,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         long seq = 0;
         if (succeeded > 0)
         {
-            seq = AllocateCommitSeq();
+            seq = CommitNotifier.AllocateSequence(_notifier);
             _diagnostics.Committed(seq, commitStarted);
         }
 
@@ -292,11 +290,6 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             _notifier.Publish([.. topics], seq);
         return count;
     }
-
-    private long AllocateCommitSeq() =>
-        _notifier is ICommitSequenceSource source
-            ? source.NextSequence()
-            : Interlocked.Increment(ref _fallbackSequence);
 
     // Retry transaction boundaries only. Re-running a caller's callback could repeat side effects.
     private async ValueTask<T> RetryBusyAsync<T>(Func<T> action)

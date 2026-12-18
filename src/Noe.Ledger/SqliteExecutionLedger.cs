@@ -20,7 +20,7 @@ public sealed partial class SqliteExecutionLedger(
     Func<AuthorityTerm> currentTerm,
     Func<IWriteUnit, AuthorityTerm, bool>? canDispatch = null,
     IAsyncAuthorityDispatchGuard? dispatchGuard = null)
-    : IExecutionLedger, ITransactionalEffectPlanner, IDispatchRetryAuthorizer, IRunScopedCallLedger
+    : IExecutionLedger, ITransactionalEffectPlanner, IDispatchRetryAuthorizer, IAttemptSettlement, IRunScopedCallLedger
 {
     internal EffectReconcilerRegistry Reconcilers { get; } = new(reconcilers);
 
@@ -101,12 +101,17 @@ public sealed partial class SqliteExecutionLedger(
     }
 
     public ValueTask<EffectRecord> MarkDispatchedAsync(EffectId id, AuthorityTerm term, CancellationToken ct = default) =>
-        DispatchAsync(id, term, EffectState.Planned, ct);
+        DispatchAsync(id, term, EffectState.Planned, 0, ct);
 
     public ValueTask<EffectRecord> AuthorizeDispatchRetryAsync(EffectId effectId, AuthorityTerm term, CancellationToken ct = default) =>
-        DispatchAsync(effectId, term, EffectState.OutcomeUnknown, ct);
+        AuthorizeDispatchRetryAsync(effectId, 1, term, ct);
 
-    private async ValueTask<EffectRecord> DispatchAsync(EffectId id, AuthorityTerm term, EffectState requiredState, CancellationToken ct)
+    public ValueTask<EffectRecord> AuthorizeDispatchRetryAsync(EffectId effectId, int expectedAttemptNo, AuthorityTerm term,
+        CancellationToken ct = default) =>
+        DispatchAsync(effectId, term, EffectState.OutcomeUnknown, expectedAttemptNo, ct);
+
+    private async ValueTask<EffectRecord> DispatchAsync(EffectId id, AuthorityTerm term, EffectState requiredState,
+        int expectedAttemptNo, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (dispatchGuard is not null && !await dispatchGuard.EnsureCanDispatchAsync(term, ct))
@@ -121,12 +126,15 @@ public sealed partial class SqliteExecutionLedger(
                 throw new StaleAuthorityTermException(id, term);
             if (effect.EffectState != requiredState)
                 throw InvalidTransition(effect, "dispatch");
+            RequireAttempt(effect, expectedAttemptNo);
 
             long now = NowMs;
             using var command = unit.Command($"""
                 UPDATE effects SET effect_state = 'dispatched', dispatched_term = $term, attempts = attempts + 1,
-                    failure_reason = NULL, updated_at_ms = $now WHERE effect_id = $id RETURNING {EffectColumns}
-                """, ("$term", term.Value), ("$now", now), ("$id", id.Value));
+                    failure_reason = NULL, updated_at_ms = $now
+                WHERE effect_id = $id AND attempts = $expected AND effect_state = $required RETURNING {EffectColumns}
+                """, ("$term", term.Value), ("$now", now), ("$id", id.Value), ("$expected", expectedAttemptNo),
+                ("$required", requiredState == EffectState.Planned ? "planned" : "outcome_unknown"));
             var dispatched = ReadOne(command);
             StartAttempt(unit, dispatched, term, now);
             return dispatched;
@@ -137,11 +145,20 @@ public sealed partial class SqliteExecutionLedger(
     public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, CancellationToken ct = default) =>
         ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.Confirmed, receipt: receipt), ct);
 
+    public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, int expectedAttemptNo, CancellationToken ct = default) =>
+        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id, expectedAttemptNo), EffectState.Confirmed, receipt: receipt), ct);
+
     public ValueTask<EffectRecord> FailAsync(EffectId id, EffectFailure failure, CancellationToken ct = default) =>
         ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.Failed, failure: failure), ct);
 
+    public ValueTask<EffectRecord> FailAsync(EffectId id, EffectFailure failure, int expectedAttemptNo, CancellationToken ct = default) =>
+        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id, expectedAttemptNo), EffectState.Failed, failure: failure), ct);
+
     public ValueTask<EffectRecord> MarkOutcomeUnknownAsync(EffectId id, string reason, CancellationToken ct = default) =>
         ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.OutcomeUnknown, reason: reason), ct);
+
+    public ValueTask<EffectRecord> MarkOutcomeUnknownAsync(EffectId id, string reason, int expectedAttemptNo, CancellationToken ct = default) =>
+        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id, expectedAttemptNo), EffectState.OutcomeUnknown, reason: reason), ct);
 
     private EffectRecord Transition(IWriteUnit unit, EffectRecord effect, EffectState target,
         ExternalReceipt? receipt = null, EffectFailure? failure = null, string? reason = null)
@@ -171,19 +188,29 @@ public sealed partial class SqliteExecutionLedger(
         using var update = unit.Command($"""
             UPDATE effects SET effect_state = $state, receipt_json = $receipt, failure_reason = $reason,
                 confirmed_at_ms = CASE WHEN $state = 'confirmed' THEN $now END,
-                updated_at_ms = $now WHERE effect_id = $id RETURNING {EffectColumns}
+                updated_at_ms = $now WHERE effect_id = $id AND attempts = $expected RETURNING {EffectColumns}
             """, ("$state", state), ("$receipt", receipt?.ReceiptJson), ("$reason", reason),
-            ("$now", now), ("$id", effect.EffectId.Value));
+            ("$now", now), ("$id", effect.EffectId.Value), ("$expected", effect.Attempts));
         return ReadOne(update);
     }
 
     private static InvalidOperationException InvalidTransition(EffectRecord effect, string action) =>
         new($"Cannot apply {action} to effect '{effect.EffectId}' in state {effect.EffectState}.");
 
-    private static EffectRecord GetEffect(IWriteUnit unit, EffectId id)
+    private static void RequireAttempt(EffectRecord effect, int expectedAttemptNo)
+    {
+        if (effect.Attempts != expectedAttemptNo)
+            throw new InvalidOperationException(
+                $"Effect '{effect.EffectId}' is on attempt {effect.Attempts}, expected {expectedAttemptNo}.");
+    }
+
+    private static EffectRecord GetEffect(IWriteUnit unit, EffectId id, int? expectedAttemptNo = null)
     {
         using var query = unit.Command($"SELECT {EffectColumns} FROM effects WHERE effect_id = $id", ("$id", id.Value));
-        return ReadOne(query);
+        var effect = ReadOne(query);
+        if (expectedAttemptNo is { } expected)
+            RequireAttempt(effect, expected);
+        return effect;
     }
 
     private static EffectRecord ReadOne(DbCommand command)

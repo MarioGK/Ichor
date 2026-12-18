@@ -14,6 +14,7 @@ namespace Noe.Authority.ModeA;
 /// <summary>Resolve remote roles from trusted membership. Unknown peers are ineligible.
 /// Both callbacks borrow the caller's FULL write unit and must not re-enter the writer.
 /// Local submissions run CoCommit first, then all projection hooks in registration order.
+/// OnForcedRecovery can run during historical repair. Limit quarantine to terms before the entry's term.
 /// Replication runs the hooks without CoCommit. Hooks must tolerate already-applied work.</summary>
 public sealed record ModeAOptions(
     PeerId LocalPeerId, NodeRole LocalRole, PeerId InitialAnchor, Func<PeerId, NodeRole?> ResolvePeerRole,
@@ -82,14 +83,31 @@ public sealed partial class AnchorAuthorityLog(
             if (Local == default || !Enum.IsDefined(options.LocalRole) || options.ResolvePeerRole is null)
                 throw new InvalidOperationException("Mode A requires a local identity, role and peer role resolver.");
 
-            _state = await writer.ExecuteAsync((unit, _) =>
-                ValueTask.FromResult(ModeAStore.Initialize(unit, options, Now)), ct);
+            _state = await writer.ExecuteAsync(async (unit, token) =>
+            {
+                var state = ModeAStore.Initialize(unit, options, Now);
+                await ModeAStore.RepairProjectionsAsync(unit, state.AppliedProjectionIndex, RepairProjectionAsync, token);
+                return ModeAStore.ReadState(unit, Local);
+            }, ct);
             await CatchUpLockedAsync(ct);
         }
         finally
         {
             _changes.Release();
         }
+    }
+
+    private async ValueTask RepairProjectionAsync(IWriteUnit unit, CommittedCommand entry, CancellationToken ct)
+    {
+        if (entry.Command.Kind == Recover)
+        {
+            await ProjectRecoveryAsync(unit, entry, historical: true);
+            return;
+        }
+        if (_projections.Length == 0 && !ModeAStore.HasOwnershipProjection(unit, entry))
+            throw new InvalidOperationException("Missing ownership projection requires an authority projection hook.");
+        foreach (var hook in _projections)
+            await hook.ApplyAsync(unit, entry, ct);
     }
 
     /// <summary>Resume after a projection failure. A promoted follower stays fenced until the last page commits.</summary>
@@ -174,15 +192,21 @@ public sealed partial class AnchorAuthorityLog(
         if (actor == default(UserId))
             return Reject(NoeErrorCode.ValidationFailed, "Invalid actor identity.");
 
-        return await writer.ExecuteAsync(async (unit, token) =>
+        var previous = _state;
+        ModeAState? fenced = null;
+        var result = await writer.ExecuteAsync(async (unit, token) =>
         {
             var state = ModeAStore.ReadState(unit, Local);
             if (QuarantineOf(state) is not null)
+            {
+                if (state.RestoreQuarantined)
+                    fenced = state;
                 return Reject(NoeErrorCode.AuthorityUnavailable, "The restored peer is quarantined.");
+            }
 
             var existing = ModeAStore.Find(unit, id);
-            if (existing is not null && existing.Command.PayloadDigest != command.PayloadDigest)
-                return Reject(NoeErrorCode.IdempotencyConflict, "This command ID already identifies another payload.");
+            if (existing is not null && !AuthorityCommandIdentity.Matches(existing.Command, command))
+                return Reject(NoeErrorCode.IdempotencyConflict, "This command ID already identifies another command.");
             if (!Valid(command))
                 return Reject(NoeErrorCode.ValidationFailed, "Invalid command or payload digest.");
 
@@ -190,9 +214,9 @@ public sealed partial class AnchorAuthorityLog(
             if (existing is not null && CanWrite(state))
                 return new CommandResult(id, CommandStatus.Committed, existing);
 
-            var pending = ModeAStore.PendingDigest(unit, id);
-            if (pending is not null && pending != command.PayloadDigest)
-                return Reject(NoeErrorCode.IdempotencyConflict, "This command ID is queued with another payload.");
+            var pending = ModeAStore.FindPending(unit, id);
+            if (pending is not null && !AuthorityCommandIdentity.Matches(pending, command))
+                return Reject(NoeErrorCode.IdempotencyConflict, "This command ID is queued with another command.");
             if (!CanWrite(state))
             {
                 if (!allowQueue)
@@ -215,6 +239,26 @@ public sealed partial class AnchorAuthorityLog(
             ModeAStore.SetAppliedIndex(unit, entry.Index);
             return new CommandResult(id, CommandStatus.Committed, entry);
         }, ct);
+        if (fenced is not null)
+            await RefreshStateAsync(CancellationToken.None, previous, fenced);
+        return result;
+    }
+
+    private async ValueTask RefreshStateAsync(CancellationToken ct, ModeAState? previous = null, ModeAState? committed = null)
+    {
+        await _changes.WaitAsync(ct);
+        try
+        {
+            // A concurrent transition (including an explicit clear) may have published
+            // while the submission was committing. Never overwrite it with an older snapshot.
+            _state = committed is not null && ReferenceEquals(_state, previous)
+                ? committed
+                : await writer.ExecuteAsync((unit, _) => ValueTask.FromResult(ModeAStore.ReadState(unit, Local)), ct);
+        }
+        finally
+        {
+            _changes.Release();
+        }
     }
 
     private static bool Valid(AuthoritativeCommand command) =>
@@ -266,7 +310,14 @@ public sealed partial class AnchorAuthorityLog(
             foreach (var item in page)
             {
                 ct.ThrowIfCancellationRequested();
+                // Local submission checks SQLite itself. Forwarding leaves the transaction,
+                // so consult the durable fence again before each external call.
                 bool local = IsAuthority;
+                if (!local && forwarder is not null)
+                {
+                    await RefreshStateAsync(ct);
+                    local = IsAuthority;
+                }
                 if (IsQuarantined || (!local && forwarder is null))
                     return drained;
                 after = item.RowId;
@@ -275,8 +326,8 @@ public sealed partial class AnchorAuthorityLog(
                     : await forwarder!(item.Command, item.Actor, ct);
                 if (!local && result.Commit is { } remote && remote.Term > HighestObservedEpoch)
                     await ObserveHigherTermAsync(remote.Term);
-                bool confirmed = result.Commit is { } commit && result.CommandId == item.Command.CommandId &&
-                    commit.Command.PayloadDigest == item.Command.PayloadDigest && Valid(commit.Command);
+                bool confirmed = result.Commit is { } commit &&
+                    AuthorityCommandIdentity.Matches(commit.Command, item.Command) && Valid(commit.Command);
                 string? error = confirmed ? null : result.Error?.Message ?? "Awaiting matching authority receipt.";
                 int changed = await writer.ExecuteAsync((unit, _) =>
                     ValueTask.FromResult(ModeAStore.FinishPending(unit, item.Command, error)), ct);
