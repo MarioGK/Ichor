@@ -84,20 +84,27 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
                 return NoeResult<ThreadTransferRecord>.Success(prior.Record);
             if (!OwnerMatches(unit, new(record.ThreadId, record.FromPeer, record.FromEpoch), term))
                 return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.StaleEpoch, "Source is fenced.");
-            int inserted = Execute(unit, """
-                INSERT INTO thread_transfers(transfer_id,command_id,thread_id,from_peer_id,from_epoch,to_peer_id,
-                    transfer_trigger,carry_children_as_branches,state,authority_term,created_at_ms,updated_at_ms)
-                VALUES ($id,$command,$thread,$from,$epoch,$to,$trigger,$children,'requested',$term,$now,$now)
-                ON CONFLICT DO NOTHING
-                """, ("$id", request.TransferId.Value), ("$command", request.CommandId.Value), ("$thread", request.ThreadId.Value),
-                ("$from", request.FromPeer.Value), ("$epoch", request.FromEpoch.Value), ("$to", request.ToPeer.Value),
-                ("$trigger", Snake(request.Trigger)), ("$children", request.CarryChildrenAsBranches),
-                ("$term", term.Value), ("$now", request.RequestedAt.ToUnixTimeMilliseconds()));
-            if (inserted == 0)
+            if (!TryInsert(unit, request, record))
                 return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.Conflict, "Transfer already reserved.");
-            WriteSnapshot(unit, new(request, record));
             return NoeResult<ThreadTransferRecord>.Success(record);
         }, ct);
+
+    private static bool TryInsert(IWriteUnit unit, TransferRequest request, ThreadTransferRecord record)
+    {
+        int inserted = Execute(unit, """
+            INSERT INTO thread_transfers(transfer_id,command_id,thread_id,from_peer_id,from_epoch,to_peer_id,
+                transfer_trigger,carry_children_as_branches,package_digest,state,authority_term,created_at_ms,updated_at_ms)
+            VALUES ($id,$command,$thread,$from,$epoch,$to,$trigger,$children,$digest,$state,$term,$now,$now)
+            ON CONFLICT DO NOTHING
+            """, ("$id", request.TransferId.Value), ("$command", request.CommandId.Value), ("$thread", request.ThreadId.Value),
+            ("$from", request.FromPeer.Value), ("$epoch", request.FromEpoch.Value), ("$to", request.ToPeer.Value),
+            ("$trigger", Snake(request.Trigger)), ("$children", request.CarryChildrenAsBranches),
+            ("$digest", record.PackageDigest?.Value), ("$state", Snake(record.State)),
+            ("$term", record.AuthorityTerm.Value), ("$now", request.RequestedAt.ToUnixTimeMilliseconds()));
+        if (inserted == 0) return false;
+        WriteSnapshot(unit, new(request, record));
+        return true;
+    }
 
     public ValueTask<TransferSnapshot?> ReadAsync(TransferId id, CancellationToken ct) => ExecuteAsync(unit => Read(unit, id), ct);
 
@@ -171,26 +178,63 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             if (requirePreparation) throw new InvalidDataException("Local ownership commit is behind the current owner.");
             return;
         }
+        var previous = Read(unit, payload.TransferId);
         if (current.Index == entry.Index)
         {
             if (current.Owner != command.Ownership || current.Term != entry.Term || current.TransferId != payload.TransferId)
                 throw new InvalidDataException("Conflicting ownership at the applied log index.");
+            // Repair ownership-only projections from older followers on snapshot replay.
+            if (previous == null && !requirePreparation)
+                InsertCommitted(unit, entry, payload);
+            else if (previous == null || !TransferStateMachine.IsCommitted(previous.Record.State) ||
+                previous.Request.CommandId != command.CommandId || previous.Record.ThreadId != payload.ThreadId ||
+                previous.Record.FromPeer != payload.FromPeer || previous.Record.FromEpoch != payload.FromEpoch ||
+                previous.Record.ToPeer != payload.OwnerPeerId || previous.Record.PackageDigest != payload.PackageDigest)
+                throw new InvalidDataException("Conflicting transfer at the applied log index.");
             return;
         }
         if (current.Term > entry.Term || current.Owner.OwnerPeerId != payload.FromPeer || current.Owner.OwnerEpoch != payload.FromEpoch)
             throw new InvalidDataException("Owner changed during transfer.");
 
-        var previous = Read(unit, payload.TransferId);
         if (previous != null)
             Save(unit, previous, previous.Committed(entry), entry);
         else if (requirePreparation)
             throw new InvalidDataException("Unknown local transfer.");
+        else
+        {
+            // Only commits replicate. A subsequent transfer out of this epoch supersedes
+            // its old fence and installs a new one in the same transaction.
+            if (current.TransferId is { } priorId && Read(unit, priorId) is { } prior &&
+                prior.Record.State is TransferState.OwnershipCommitted or TransferState.DestinationActivated)
+            {
+                if (prior.Record.ThreadId != payload.ThreadId || prior.Record.DestinationEpoch != payload.FromEpoch ||
+                    prior.Record.ToPeer != payload.FromPeer || prior.Record.AuthorityTerm > entry.Term)
+                    throw new InvalidDataException("Previous transfer does not match the superseded owner.");
+                Update(unit, prior with { Record = prior.Record with { State = TransferState.SourceRetired,
+                    AuthorityTerm = entry.Term, UpdatedAt = DateTimeOffset.FromUnixTimeMilliseconds(entry.CommittedAtMs) } });
+            }
+            InsertCommitted(unit, entry, payload);
+        }
         Execute(unit, """
             UPDATE thread_owners SET superseded_at_ms=$now WHERE thread_id=$thread AND superseded_at_ms IS NULL;
             INSERT INTO thread_owners(thread_id,owner_epoch,owner_peer_id,authority_term,authority_log_index,transfer_id,committed_at_ms)
             VALUES ($thread,$epoch,$peer,$term,$idx,$id,$now)
             """, ("$thread", payload.ThreadId.Value), ("$epoch", payload.OwnerEpoch.Value), ("$peer", payload.OwnerPeerId.Value),
             ("$term", entry.Term.Value), ("$idx", entry.Index), ("$id", payload.TransferId.Value), ("$now", entry.CommittedAtMs));
+    }
+
+    private static void InsertCommitted(IWriteUnit unit, CommittedCommand entry, TransferCommitPayload payload)
+    {
+        // Preparation-only options are absent from xfer.commit and never used after commit.
+        var request = new TransferRequest(payload.TransferId, entry.Command.CommandId, payload.ThreadId, payload.FromPeer,
+            payload.FromEpoch, payload.OwnerPeerId, TransferTrigger.UserRequest, false,
+            DateTimeOffset.FromUnixTimeMilliseconds(entry.CommittedAtMs));
+        var record = ThreadTransferRecord.Start(request, entry.Term) with
+        {
+            State = TransferState.OwnershipCommitted, PackageDigest = payload.PackageDigest
+        };
+        if (!TryInsert(unit, request, record))
+            throw new InvalidDataException("Conflicting transfer during ownership replay.");
     }
 
     private sealed record AppliedOwner(ThreadOwnership Owner, AuthorityTerm Term, long Index, TransferId? TransferId);
@@ -214,13 +258,18 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     private static void Save(IWriteUnit unit, TransferSnapshot previous, TransferSnapshot next, CommittedCommand? entry)
     {
         previous.ValidateChange(next, entry);
+        Update(unit, next);
+    }
+
+    private static void Update(IWriteUnit unit, TransferSnapshot next)
+    {
         var row = next.Record;
         Execute(unit, """
             UPDATE thread_transfers SET state=$state, package_digest=$digest, authority_term=$term,
                 updated_at_ms=$now, reason=$reason WHERE transfer_id=$id
             """, ("$state", Snake(row.State)), ("$digest", row.PackageDigest?.Value), ("$term", row.AuthorityTerm.Value),
             ("$now", row.UpdatedAt.ToUnixTimeMilliseconds()), ("$reason", row.Reason), ("$id", row.TransferId.Value));
-        WriteSnapshot(unit, next with { Version = previous.Version + 1 });
+        WriteSnapshot(unit, next with { Version = next.Version + 1 });
     }
 
     private static void WriteSnapshot(IWriteUnit unit, TransferSnapshot snapshot) =>

@@ -458,6 +458,76 @@ public sealed class BackgroundCompactionTests
         finally { directory.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuarantineBlocksAnotherCopyUntilTheNativePointerIsReconciled(bool legacy)
+    {
+        var directory = Directory.CreateTempSubdirectory("noe-k01-quarantine-");
+        try
+        {
+            await new NoeDbInitializer().InitializeAsync(Path.Combine(directory.FullName, "noe.db"),
+                Path.Combine(directory.FullName, "backups"));
+            var another = Handle with { CopySessionId = new("another") };
+            var next = Intent with { CopyId = another.CopySessionId };
+            await using (var before = Open(directory.FullName))
+            {
+                var service = before.GetRequiredService<BackgroundCompactionService>();
+                var store = before.GetRequiredService<ICompactionAdoptionStore>();
+                Assert.True((await Prepare(service)).IsSuccess);
+                Assert.True(await store.TryAddAsync(new(another, Session.Generation, null, Prepared, _clock.GetUtcNow()), None));
+                Assert.True((await service.RecordAdoptionIntentAsync(Intent, None)).IsSuccess);
+                _current = _current with { NativePointerDigest = null };
+                if (legacy)
+                {
+                    // Older stores changed the companion record alone, leaving the canonical claim behind.
+                    await before.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+                    {
+                        using var change = unit.Connection.CreateCommand();
+                        change.Transaction = unit.Transaction;
+                        change.CommandText = """
+                            UPDATE compaction_adoption_records SET record_json = json_set(record_json, '$.state', 'fallbackNative')
+                            WHERE state = 'adopting'
+                            """;
+                        return ValueTask.FromResult(change.ExecuteNonQuery());
+                    });
+                }
+                else
+                    Assert.Equal(AdoptionRecoveryAction.BlockNativeFallback,
+                        Assert.Single(await service.RecoverPendingIntentsAsync()).Action);
+                Assert.Equal(FallbackNative, (await store.GetAsync(Key, None))!.State);
+                await using var db = await before.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+                using var query = db.CreateCommand();
+                query.CommandText = "SELECT count(*) FROM compaction_adoptions WHERE state='adopting'";
+                Assert.Equal(legacy ? 1L : 0L, query.ExecuteScalar());
+            }
+
+            await using var after = Open(directory.FullName);
+            var restarted = after.GetRequiredService<BackgroundCompactionService>();
+            var reopened = after.GetRequiredService<ICompactionAdoptionStore>();
+            Assert.True(await reopened.HasPendingReferenceAsync(Session.InstanceId, Session.NativeSessionId, None));
+            await using var connection = await after.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+            using var states = connection.CreateCommand();
+            states.CommandText = "SELECT count(*) FROM compaction_adoptions WHERE state='adopting'";
+            Assert.Equal(0L, states.ExecuteScalar());
+            Assert.Equal(NoeErrorCode.Conflict, (await Prepare(restarted)).Error!.Code);
+            Assert.Equal(NoeErrorCode.Conflict, (await restarted.RecordAdoptionIntentAsync(next, None)).Error!.Code);
+            Assert.Equal(Prepared, (await reopened.GetAsync(CompactionAdoptionRecord.Key(next.ProviderThreadId, next.CopyId), None))!.State);
+            Assert.Empty(await restarted.RecoverPendingIntentsAsync());
+            _current = _current with { NativePointerDigest = Source };
+            Assert.Equal(AdoptionRecoveryAction.RollBack, Assert.Single(await restarted.RecoverPendingIntentsAsync()).Action);
+            Assert.True((await restarted.RecordAdoptionIntentAsync(next, None)).IsSuccess);
+            states.CommandText = "SELECT copy_id, state FROM compaction_adoptions ORDER BY copy_id";
+            using var reader = states.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(("another", "adopting"), (reader.GetString(0), reader.GetString(1)));
+            Assert.True(reader.Read());
+            Assert.Equal(("copy", "rolled_back"), (reader.GetString(0), reader.GetString(1)));
+            Assert.False(reader.Read());
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Fact]
     public async Task Cancellation_after_swap_is_recovered_by_hosted_startup_without_second_swap()
     {

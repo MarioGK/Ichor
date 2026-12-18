@@ -41,6 +41,19 @@ public sealed class SqliteCompactionAdoptionStore(ISqliteWriteExecutor writer) :
         CREATE INDEX IF NOT EXISTS ix_compaction_open
             ON compaction_adoption_records(thread_id)
             WHERE discarded = 0 AND state IN ('prepared','adopting','aborted');
+        CREATE INDEX IF NOT EXISTS ix_compaction_quarantined
+            ON compaction_adoption_records(provider_thread_id) WHERE state = 'fallbackNative';
+        """;
+
+    // The canonical CHECK has no state for an unknown pointer. Withdraw only the
+    // matching in-flight projection, retaining the full intent in the quarantined
+    // record until the provider proves adoption or rollback.
+    private const string WithdrawQuarantined = """
+        DELETE FROM compaction_adoptions AS a WHERE a.state = 'adopting' AND EXISTS (
+            SELECT 1 FROM compaction_adoption_records AS r WHERE r.state = 'fallbackNative'
+                AND r.provider_thread_id = a.provider_thread_id AND r.copy_id = a.copy_id
+                AND r.thread_id = a.thread_id AND r.record_json ->> '$.handle.ownerEpoch' = a.owner_epoch
+                AND r.source_digest = a.source_digest AND r.copy_digest = a.copy_digest)
         """;
 
     private bool _initialized;
@@ -52,7 +65,7 @@ public sealed class SqliteCompactionAdoptionStore(ISqliteWriteExecutor writer) :
 
     public ValueTask<bool> HasPendingReferenceAsync(ProviderInstanceId instance, ProviderThreadId session, CancellationToken ct) =>
         ExecuteAsync("""
-            SELECT EXISTS(SELECT 1 FROM compaction_adoption_records WHERE state = 'adopting'
+            SELECT EXISTS(SELECT 1 FROM compaction_adoption_records WHERE state IN ('adopting','fallbackNative')
                 AND provider_instance_id = $instance AND (provider_thread_id = $session OR copy_id = $session))
             """, cmd => cmd.ExecuteScalar() is 1L, ct, ("$instance", instance.Value), ("$session", session.Value));
 
@@ -64,19 +77,34 @@ public sealed class SqliteCompactionAdoptionStore(ISqliteWriteExecutor writer) :
         ExecuteAsync("""
             UPDATE OR IGNORE compaction_adoption_records SET record_json = $next
             WHERE intent_id = $key AND record_json = $expected
+                AND ($next ->> '$.state' <> 'adopting' OR (
+                    NOT EXISTS (SELECT 1 FROM compaction_adoptions
+                        WHERE provider_thread_id = $source AND state = 'adopting')
+                    AND NOT EXISTS (SELECT 1 FROM compaction_adoption_records AS q
+                        WHERE q.state = 'fallbackNative' AND (q.provider_thread_id = $source
+                            OR (q.provider_instance_id = $instance AND q.thread_id = $thread)))))
             """, cmd =>
         {
             if (!expected.CanReplace(next) || cmd.ExecuteNonQuery() != 1) return false;
-            // Preparations and uncertain swaps have no new provider decision to project.
-            if (next.Intent != null && next.Intent != expected.Intent) Project(cmd, next);
+            if (next.State == CompactionAdoptionStatus.FallbackNative)
+            {
+                cmd.CommandText = WithdrawQuarantined + " AND a.provider_thread_id = $source AND a.copy_id = $copy";
+                cmd.Parameters.Clear();
+                Add(cmd, "$source", next.Handle.SourceSessionId.Value);
+                Add(cmd, "$copy", next.Handle.CopySessionId.Value);
+                if (cmd.ExecuteNonQuery() != 1) throw new InvalidDataException("Missing adoption to quarantine.");
+            }
+            else if (next.Intent != null && next.Intent != expected.Intent) Project(cmd, next);
             return true;
         }, ct,
-            ("$key", expected.IntentId), ("$expected", Serialize(expected)), ("$next", Serialize(next)));
+            ("$key", expected.IntentId), ("$expected", Serialize(expected)), ("$next", Serialize(next)),
+            ("$source", expected.Handle.SourceSessionId.Value), ("$instance", expected.ProviderInstanceId.Value),
+            ("$thread", expected.ThreadId.Value));
 
     public ValueTask<IReadOnlyList<CompactionAdoptionRecord>> ListOpenAsync(ThreadId? threadId, CancellationToken ct) =>
         ExecuteAsync<IReadOnlyList<CompactionAdoptionRecord>>("""
             SELECT record_json FROM compaction_adoption_records
-            WHERE discarded = 0 AND state IN ('prepared','adopting','aborted')
+            WHERE discarded = 0 AND state IN ('prepared','adopting','fallbackNative','aborted')
             """ + (threadId == null ? "" : " AND thread_id = $thread"), cmd =>
         {
             using var reader = cmd.ExecuteReader();
@@ -105,9 +133,15 @@ public sealed class SqliteCompactionAdoptionStore(ISqliteWriteExecutor writer) :
         }
         cmd.CommandText = Schema;
         cmd.ExecuteNonQuery();
+        // Repair stale in-flight rows left by older versions.
+        cmd.CommandText = WithdrawQuarantined;
+        cmd.ExecuteNonQuery();
         if (!legacy) return;
 
-        cmd.CommandText = "SELECT record_json FROM compaction_adoption_records WHERE record_json ->> '$.intent' IS NOT NULL";
+        cmd.CommandText = """
+            SELECT record_json FROM compaction_adoption_records
+            WHERE record_json ->> '$.intent' IS NOT NULL AND state <> 'fallbackNative'
+            """;
         using var project = cmd.Connection!.CreateCommand();
         project.Transaction = cmd.Transaction;
         using var reader = cmd.ExecuteReader();

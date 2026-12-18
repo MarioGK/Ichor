@@ -104,11 +104,9 @@ public sealed class GitCheckpointManager
         var scan = await _scanner.ScanAsync(repo.Root, cancellationToken);
         var excluded = scan.Gaps.Concat(checkpoint.Gaps).Select(g => g.Path).Concat(preserve)
             .Distinct(StringComparer.Ordinal).ToArray();
-        // Fence again right before the worktree changes: a takeover may have happened meanwhile.
-        await _leases.RequireValidLeaseAsync(request.Lease, repo.Root, LeaseMode.Write, cancellationToken);
-
-        using (var index = new CheckpointIndex())
+        await _leases.WithMutationLeaseAsync(repo.Root, request.Lease, async () =>
         {
+            using var index = new CheckpointIndex();
             (await index.RunAsync(_runner, repo.Root, ["read-tree", tree], cancellationToken)).RequireOutput();
             // Use the same literal exclusions for cleanup and checkout. A gap today can be
             // a regular file in the checkpoint index, including a file above a preserved path.
@@ -127,7 +125,7 @@ public sealed class GitCheckpointManager
                 .Where(path => !ancestors.Contains(path)).Chunk(128))
                 (await index.RunAsync(_runner, repo.Root, ["checkout-index", "-f", "--", .. paths],
                     cancellationToken)).RequireOutput();
-        }
+        }, cancellationToken);
 
         var head = await ResolveHeadAsync(repo.Root, cancellationToken);
         var result = await WriteWorktreeTreeAsync(repo, head, excluded, cancellationToken);

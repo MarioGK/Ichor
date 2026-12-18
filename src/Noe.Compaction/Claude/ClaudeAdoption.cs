@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Noe.Git.Worktrees;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 using static Noe.Compaction.Claude.TranscriptFailure;
@@ -44,9 +45,12 @@ public interface IClaudeSessionPointers
     bool IsUnused(string path);
 }
 
-public sealed class JsonClaudeAdoptionStore(string sessionRoot) : IClaudeAdoptionStore
+public sealed class JsonClaudeAdoptionStore : IClaudeAdoptionStore
 {
-    private readonly SessionFiles _files = new(sessionRoot);
+    private readonly SessionFiles _files;
+
+    public JsonClaudeAdoptionStore(string sessionRoot) : this(new SessionFiles(sessionRoot)) { }
+    internal JsonClaudeAdoptionStore(SessionFiles files) => _files = files;
 
     public ClaudeAdoptionIntent? Load(Guid intentId)
     {
@@ -77,20 +81,24 @@ public sealed class JsonClaudeAdoptionStore(string sessionRoot) : IClaudeAdoptio
 internal sealed class SessionFiles
 {
     private readonly string _root;
+    private readonly DirectorySync _sync;
     private static readonly JsonSerializerOptions JsonOptions = new(NoeJsonConventions.Options)
     {
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true
     };
 
-    public SessionFiles(string root)
+    public SessionFiles(string root, DirectorySync? sync = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         Require(!root.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]).Contains(".."),
             FallbackReason.UnsafePath);
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        _sync = sync ?? DirectorySync.Default;
         CheckRoot();
     }
+
+    public void SyncDirectory() => _sync.SyncDirectory(_root);
 
     private void CheckRoot()
     {
@@ -171,6 +179,7 @@ internal sealed class SessionFiles
             Require(replace || !File.Exists(path), FallbackReason.FileChanged);
             File.Move(Check(temp), path, overwrite: true);
             created = false;
+            SyncDirectory();
         }
         finally
         {

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Noe.Git.Worktrees;
 using Noe.Primitives;
 using static Noe.Compaction.Claude.TranscriptFailure;
 
@@ -22,14 +23,14 @@ public sealed partial class ClaudeCompactionBridge
 
     public ClaudeCompactionBridge(string sessionRoot, IEnumerable<string>? verifiedCliVersions = null,
         Func<Guid>? generateUuid = null, IClaudeAdoptionStore? store = null,
-        string title = "Noe (background compaction)")
+        string title = "Noe (background compaction)", DirectorySync? sync = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         _title = title;
         _versions = new(verifiedCliVersions ?? [], StringComparer.Ordinal);
         _generate = generateUuid ?? Guid.NewGuid;
-        _files = new(sessionRoot);
-        _store = store ?? new JsonClaudeAdoptionStore(sessionRoot);
+        _files = new(sessionRoot, sync);
+        _store = store ?? new JsonClaudeAdoptionStore(_files);
     }
 
     private static FallbackReason? Failure(Exception e) => e switch

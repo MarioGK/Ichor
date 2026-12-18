@@ -69,6 +69,9 @@ public sealed partial class ClaudeCompactionBridge
             // A crash after rename can leave Prepared with an already durable staged file.
             if (intent.State == Prepared)
                 intent = Advance(intent, Spliced);
+            // A previous attempt may have renamed the splice or intent and failed
+            // its directory sync. Complete that barrier before the durable swap.
+            if (atSource) _files.SyncDirectory();
             if (atSource && (!pointers.IsUnused(intent.SplicedPath) || !pointers.IsUnused(intent.CopyPath) ||
                 !_files.Matches(intent.SourcePath, intent.SourceDigest) || !_files.Matches(intent.CopyPath, intent.CopyDigest) ||
                 !_files.Matches(intent.SplicedPath, intent.SplicedDigest) ||

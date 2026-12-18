@@ -49,12 +49,12 @@ public sealed record CompactionAdoptionRecord(
                 !next.Discarded && next.Intent is { } intent && intent == Begin(intent.CreatedAt),
             (CompactionAdoptionStatus.Prepared, CompactionAdoptionStatus.Aborted) =>
                 !next.Discarded && next.Intent == null,
-            (CompactionAdoptionStatus.Adopting, CompactionAdoptionStatus.Completed) =>
+            (CompactionAdoptionStatus.Adopting or CompactionAdoptionStatus.FallbackNative, CompactionAdoptionStatus.Completed) =>
                 !next.Discarded && next.Intent == Intent! with
                 {
                     State = CompactionAdoptionState.Adopted, CompletionReceipt = IntentId
                 },
-            (CompactionAdoptionStatus.Adopting, CompactionAdoptionStatus.Aborted) =>
+            (CompactionAdoptionStatus.Adopting or CompactionAdoptionStatus.FallbackNative, CompactionAdoptionStatus.Aborted) =>
                 !next.Discarded && next.Intent == Intent! with { State = CompactionAdoptionState.RolledBack },
             (CompactionAdoptionStatus.Adopting, CompactionAdoptionStatus.FallbackNative) =>
                 !next.Discarded && next.Intent == Intent,
@@ -71,7 +71,7 @@ public interface ICompactionAdoptionStore
     ValueTask<bool> TryReplaceAsync(CompactionAdoptionRecord expected, CompactionAdoptionRecord next, CancellationToken ct);
     ValueTask<bool> HasPendingReferenceAsync(ProviderInstanceId instance, ProviderThreadId session, CancellationToken ct);
 
-    /// <summary>Snapshot of preparations, pending swaps and aborted copies awaiting cleanup.</summary>
+    /// <summary>Preparations, pending or quarantined swaps and aborted copies awaiting cleanup.</summary>
     ValueTask<IReadOnlyList<CompactionAdoptionRecord>> ListOpenAsync(ThreadId? threadId, CancellationToken ct);
 }
 
@@ -94,7 +94,8 @@ public sealed class InMemoryCompactionAdoptionStore : ICompactionAdoptionStore
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
-            return ValueTask.FromResult(_rows.Values.Any(r => r.State == CompactionAdoptionStatus.Adopting &&
+            return ValueTask.FromResult(_rows.Values.Any(r =>
+                r.State is CompactionAdoptionStatus.Adopting or CompactionAdoptionStatus.FallbackNative &&
                 r.ProviderInstanceId == instance && (r.Handle.SourceSessionId == session || r.PreparedHandleId == session)));
     }
 
@@ -111,8 +112,9 @@ public sealed class InMemoryCompactionAdoptionStore : ICompactionAdoptionStore
         {
             if (_rows.GetValueOrDefault(expected.IntentId) != expected || !expected.CanReplace(next) ||
                 next.State == CompactionAdoptionStatus.Adopting && _rows.Values.Any(r =>
-                    r.State == CompactionAdoptionStatus.Adopting && r.ProviderInstanceId == next.ProviderInstanceId &&
-                    (r.ThreadId == next.ThreadId || r.Handle.SourceSessionId == next.Handle.SourceSessionId)))
+                    r.State is CompactionAdoptionStatus.Adopting or CompactionAdoptionStatus.FallbackNative &&
+                    (r.Handle.SourceSessionId == next.Handle.SourceSessionId ||
+                        r.ProviderInstanceId == next.ProviderInstanceId && r.ThreadId == next.ThreadId)))
                 return ValueTask.FromResult(false);
 
             _rows[expected.IntentId] = next;
@@ -127,6 +129,6 @@ public sealed class InMemoryCompactionAdoptionStore : ICompactionAdoptionStore
             return ValueTask.FromResult<IReadOnlyList<CompactionAdoptionRecord>>(_rows.Values.Where(r =>
                 (threadId == null || r.ThreadId == threadId) && !r.Discarded &&
                 r.State is CompactionAdoptionStatus.Prepared or CompactionAdoptionStatus.Adopting or
-                    CompactionAdoptionStatus.Aborted).ToArray());
+                    CompactionAdoptionStatus.FallbackNative or CompactionAdoptionStatus.Aborted).ToArray());
     }
 }
