@@ -59,7 +59,10 @@ public static class NoeGitHubIngressServiceCollectionExtensions
             sp.GetRequiredService<ISqliteWriteExecutor>(),
             sp.GetRequiredService<SqliteExecutionLedger>(),
             sp.GetRequiredService<INoeQueue>(),
-            sp.GetService<Func<AuthorityTerm>>()));
+            sp.GetService<Func<AuthorityTerm>>(),
+            sp.GetRequiredService<GitHubPayloadStore>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<GitHubIngressOptions>().PayloadRetention));
         services.TryAddSingleton(sp => new GitHubDeliveryReconciler(
             sp.GetRequiredService<IGitHubHookDeliveryApi>(),
             sp.GetRequiredService<GitHubInboxStore>(),

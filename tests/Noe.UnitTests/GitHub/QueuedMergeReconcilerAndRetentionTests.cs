@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Agents;
 using Noe.Abstractions.Events;
@@ -24,6 +25,7 @@ using Noe.GitHub.Merge;
 using Noe.GitHub.Verification;
 using Noe.Ledger;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
 using Noe.Queues.Engine;
 using NSubstitute;
 
@@ -298,6 +300,210 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
         mergedHarness.AssertReadOnly();
     }
 
+    [Theory]
+    [InlineData("api-503")]
+    [InlineData("api-429")]
+    [InlineData("api-401")]
+    [InlineData("api-403")]
+    [InlineData("auth")]
+    [InlineData("redirect")]
+    public async Task ReconcileQueuedMerge_GitHubApiFailures_MapToNeedsYouAndReconcilerReturnsStillUnknown(string kind)
+    {
+        Exception failure = kind switch
+        {
+            "api-503" => new GitHubApiException("service unavailable", HttpStatusCode.ServiceUnavailable),
+            "api-429" => new GitHubApiException("rate limited", HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30)),
+            "api-401" => new GitHubApiException("unauthorized", HttpStatusCode.Unauthorized),
+            "api-403" => new GitHubApiException("forbidden", HttpStatusCode.Forbidden),
+            "auth" => new GitHubAppAuthenticationException("token exchange failed", HttpStatusCode.Unauthorized),
+            "redirect" => new GitHubRedirectRefusedException(HttpStatusCode.Found),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+        var head = GitRevision.New();
+        var baseSha = GitRevision.New();
+        var harness = new ReconcilerHarness(head, baseSha) { ThrowOnGetPullRequest = failure };
+
+        var request = harness.NewRequest(head, baseSha);
+        var observation = await ((IQueuedMergeReconciler)harness.Executor)
+            .ReconcileQueuedMergeAsync(request, CancellationToken.None);
+
+        Assert.Equal(MergeStatus.NeedsYou, observation.Outcome.Status);
+        Assert.Null(observation.Outcome.MergeCommitSha);
+        Assert.Equal(NeedsYouKind.Decision, observation.Outcome.NeedsYouKind);
+        Assert.False(observation.RemovedWithoutMerge);
+        harness.AssertReadOnly();
+
+        var reconciler = new GitHubMergeReconciler(harness.Api);
+        var record = NewReconcileRecord(request);
+        var reconciled = await reconciler.ReconcileAsync(record, CancellationToken.None);
+        Assert.Equal(ReconcileOutcome.StillUnknown, reconciled.Outcome);
+    }
+
+    [Theory]
+    [InlineData("""{"data":null}""")]
+    [InlineData("""{"data":{}}""")]
+    [InlineData("""{"data":{"repository":null}}""")]
+    [InlineData("""{"data":{"repository":{"id":"REPO","deleteBranchOnMerge":false,"pullRequest":null}}}""")]
+    [InlineData("""{"data":{"repository":{"id":"REPO","deleteBranchOnMerge":false,"pullRequest":{"id":"PR","headRefOid":null,"baseRefName":"main","baseRefOid":"0123456789abcdef0123456789abcdef01234567","merged":false,"headRefName":"noe/topic"}}}}""")]
+    [InlineData("""{"data":{"repository":{"id":"REPO","deleteBranchOnMerge":false,"pullRequest":{"id":"PR","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main"}}}}""")]
+    public async Task ReconcileQueuedMerge_MissingOrNullGraphQlNodes_ReturnsNeedsYouWithoutThrowing(string rawGraphQlJson)
+    {
+        var head = GitRevision.New();
+        var baseSha = GitRevision.New();
+        var harness = new ReconcilerHarness(head, baseSha) { RawGraphQlResponse = rawGraphQlJson };
+
+        var observation = await ((IQueuedMergeReconciler)harness.Executor)
+            .ReconcileQueuedMergeAsync(harness.NewRequest(head, baseSha), CancellationToken.None);
+
+        Assert.Equal(MergeStatus.NeedsYou, observation.Outcome.Status);
+        Assert.Null(observation.Outcome.MergeCommitSha);
+        Assert.Equal(NeedsYouKind.Decision, observation.Outcome.NeedsYouKind);
+        Assert.False(observation.RemovedWithoutMerge);
+        harness.AssertReadOnly();
+    }
+
+    [Fact]
+    public async Task ReadAsync_ComparesRepositoryAndShasCaseInsensitively_AndKeepsBaseRefCaseSensitive()
+    {
+        var head = GitRevision.New();
+        var baseSha = GitRevision.New();
+        var commit = GitRevision.New();
+
+        // Repository casing differs between request ("owner/repo") and REST ("Owner/Repo"),
+        // and GraphQL returns uppercase commit SHAs while REST has lowercase commit SHAs.
+        var caseHarness = new ReconcilerHarness(head, baseSha)
+        {
+            RestRepository = "Owner/Repo",
+            Merged = true,
+            MergeCommitSha = commit.Value,
+            State = "merged",
+            UppercaseGraphQlShas = true,
+        };
+        var caseRequest = caseHarness.NewRequest(head, baseSha);
+        var reconciled = await new GitHubMergeReconciler(caseHarness.Api)
+            .ReconcileAsync(NewReconcileRecord(caseRequest), CancellationToken.None);
+        Assert.Equal(ReconcileOutcome.Confirmed, reconciled.Outcome);
+        Assert.NotNull(reconciled.Receipt);
+        Assert.Contains(commit.Value, reconciled.Receipt.ReceiptJson, StringComparison.OrdinalIgnoreCase);
+
+        // End-to-end ReconcileQueuedMergeAsync with uppercase GraphQL SHAs succeeds as Merged.
+        var mergeHarness = new ReconcilerHarness(head, baseSha)
+        {
+            Merged = true,
+            MergeCommitSha = commit.Value,
+            State = "closed",
+            UppercaseGraphQlShas = true,
+        };
+        var merged = await ((IQueuedMergeReconciler)mergeHarness.Executor)
+            .ReconcileQueuedMergeAsync(mergeHarness.NewRequest(head, baseSha), CancellationToken.None);
+        Assert.Equal(MergeStatus.Merged, merged.Outcome.Status);
+        Assert.Equal(commit, merged.Outcome.MergeCommitSha);
+        mergeHarness.AssertReadOnly();
+
+        // BaseRef comparison must stay case-sensitive (StringComparison.Ordinal).
+        var baseRefCaseHarness = new ReconcilerHarness(head, baseSha)
+        {
+            GraphQlBaseRef = "Main",
+            Merged = true,
+            MergeCommitSha = commit.Value,
+            State = "closed",
+        };
+        var baseRefRequest = baseRefCaseHarness.NewRequest(head, baseSha);
+        var baseRefReconciled = await new GitHubMergeReconciler(baseRefCaseHarness.Api)
+            .ReconcileAsync(NewReconcileRecord(baseRefRequest), CancellationToken.None);
+        Assert.Equal(ReconcileOutcome.StillUnknown, baseRefReconciled.Outcome);
+        var baseRefMismatch = await ((IQueuedMergeReconciler)baseRefCaseHarness.Executor)
+            .ReconcileQueuedMergeAsync(baseRefRequest, CancellationToken.None);
+        Assert.Equal(MergeStatus.NeedsYou, baseRefMismatch.Outcome.Status);
+        Assert.False(baseRefMismatch.RemovedWithoutMerge);
+        baseRefCaseHarness.AssertReadOnly();
+    }
+
+    [Theory]
+    [InlineData("merged", true)]
+    [InlineData("MERGED", false)]
+    [InlineData("closed", true)]
+    public async Task ReconcileQueuedMerge_LaggingGraphQlReplicaWhenRestShowsMerged_FailsClosedAsNeedsYou(
+        string restState,
+        bool withRestMergeCommitSha)
+    {
+        var head = GitRevision.New();
+        var baseSha = GitRevision.New();
+        var commit = GitRevision.New();
+        var harness = new ReconcilerHarness(head, baseSha)
+        {
+            Merged = false,
+            State = restState,
+            MergeCommitSha = withRestMergeCommitSha ? commit.Value : null,
+            GraphQlOmitMergeCommit = true,
+            QueueEntry = QueueEntryMode.None,
+        };
+
+        var observation = await ((IQueuedMergeReconciler)harness.Executor)
+            .ReconcileQueuedMergeAsync(harness.NewRequest(head, baseSha), CancellationToken.None);
+
+        Assert.Equal(MergeStatus.NeedsYou, observation.Outcome.Status);
+        Assert.Null(observation.Outcome.MergeCommitSha);
+        Assert.Equal(NeedsYouKind.Decision, observation.Outcome.NeedsYouKind);
+        Assert.False(observation.RemovedWithoutMerge);
+        harness.AssertReadOnly();
+    }
+
+    [Fact]
+    public async Task AddNoeGitHubIngress_WiresInboxStoreForParameterlessPayloadPurge()
+    {
+        await using var fixture = await RetentionFixture.CreateAsync();
+        var now = fixture.Clock.GetUtcNow();
+
+        var expiredDigest = await fixture.WritePayloadAsync("""{"expired":true}""", now - TimeSpan.FromDays(4));
+        var freshDigest = await fixture.WritePayloadAsync("""{"fresh":true}""", now - TimeSpan.FromDays(2));
+
+        var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<ISqliteWriteExecutor>(fixture.Writer)
+            .AddSingleton(fixture.Ledger)
+            .AddSingleton<INoeQueue>(fixture.Queue)
+            .AddSingleton<TimeProvider>(fixture.Clock)
+            .AddSingleton<Func<AuthorityTerm>>(() => new AuthorityTerm(1))
+            .AddNoeGitHubIngress(
+                o =>
+                {
+                    o.PayloadDirectory = fixture.Options.PayloadDirectory;
+                    o.PayloadRetention = TimeSpan.FromDays(3);
+                    o.WebhookSecrets = ["secret"];
+                    o.ReconcileOnStartup = false;
+                },
+                c => c.ApiBase = new Uri("https://api.github.test"));
+
+        await using var provider = services.BuildServiceProvider();
+        var inbox = provider.GetRequiredService<GitHubInboxStore>();
+        var deleted = await inbox.PurgeExpiredPayloadsAsync();
+
+        Assert.Equal(1, deleted);
+        Assert.False(fixture.Payloads.Exists(expiredDigest));
+        Assert.True(fixture.Payloads.Exists(freshDigest));
+
+        // Also verify AddNoeGitHubIngress registers TimeProvider.System when none is pre-registered.
+        var defaultTimeServices = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<ISqliteWriteExecutor>(fixture.Writer)
+            .AddSingleton(fixture.Ledger)
+            .AddSingleton<INoeQueue>(fixture.Queue)
+            .AddNoeGitHubIngress(
+                o =>
+                {
+                    o.PayloadDirectory = fixture.Options.PayloadDirectory;
+                    o.WebhookSecrets = ["secret"];
+                    o.ReconcileOnStartup = false;
+                },
+                c => c.ApiBase = new Uri("https://api.github.test"));
+        await using var defaultTimeProvider = defaultTimeServices.BuildServiceProvider();
+        Assert.Same(TimeProvider.System, defaultTimeProvider.GetRequiredService<TimeProvider>());
+        var defaultInbox = defaultTimeProvider.GetRequiredService<GitHubInboxStore>();
+        Assert.Equal(0, await defaultInbox.PurgeExpiredPayloadsAsync());
+    }
+
     [Fact]
     public void PayloadRetention_DefaultsTo7Days_AndValidatesBounds()
     {
@@ -470,6 +676,34 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
         }
     }
 
+    private static EffectRecord NewReconcileRecord(MergeRequest request)
+    {
+        var payloadJson = JsonSerializer.Serialize(
+            new
+            {
+                Repository = request.RepositoryId,
+                PrNumber = request.PrNumber,
+                BaseRef = request.BaseBranch,
+                HeadSha = request.ExpectedHeadSha,
+            },
+            NoeJsonConventions.Options);
+        return new EffectRecord(
+            EffectId.New(),
+            new IntentKey($"merge:{request.RepositoryId}:{request.PrNumber}:{request.RoundKey}"),
+            GitHubMergeReconciler.Kind,
+            EffectState.OutcomeUnknown,
+            request.AuthorityTerm,
+            request.AuthorityTerm,
+            1,
+            null,
+            null,
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            request.ProjectId,
+            payloadJson,
+            request.RoundKey.Value);
+    }
+
     private enum QueueEntryMode { None, WithHeadCommit, WithoutHeadCommit }
 
     private sealed class ReconcilerHarness : HttpMessageHandler
@@ -493,34 +727,46 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
             _liveHead = liveHead;
             _liveBase = liveBase;
             _app.GetPullRequestAsync(Repo, Arg.Any<int>(), Arg.Any<CancellationToken>())
-                .Returns(call => ReturnNullPr
-                    ? null
-                    : new GitHubPullRequestState(Repo, call.ArgAt<int>(1), _liveHead.Value, _liveBase.Value,
-                        BaseRef, State, false, true, "clean", MergeCommitSha));
+                .Returns(call =>
+                {
+                    if (ThrowOnGetPullRequest is { } ex)
+                        throw ex;
+                    return ReturnNullPr
+                        ? null
+                        : new GitHubPullRequestState(RestRepository, call.ArgAt<int>(1), _liveHead.Value, _liveBase.Value,
+                            BaseRef, State, false, true, "clean", MergeCommitSha);
+                });
 
             var factory = Substitute.For<IHttpClientFactory>();
             factory.CreateClient(GitHubMergeApi.ClientName)
                 .Returns(_ => new HttpClient(this, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") });
 
-            var api = new GitHubMergeApi(_app, factory);
+            Api = new GitHubMergeApi(_app, factory);
             var intents = new MergeIntentStore(_writer, _clock);
             var git = new GitProcessRunner();
             var cleaner = new GitLandedBranchCleaner(git);
-            var cleanup = new PostMergeCleanupService(api, _contexts, cleaner, git, intents, _events, _clock);
+            var cleanup = new PostMergeCleanupService(Api, _contexts, cleaner, git, intents, _events, _clock);
 
-            Executor = new NoeMergeExecutor(_queue, _app, api, _freeze, _contexts, _policies,
+            Executor = new NoeMergeExecutor(_queue, _app, Api, _freeze, _contexts, _policies,
                 _rounds, _ledger, () => new AuthorityTerm(1), intents, cleanup, _clock);
         }
 
+        public GitHubMergeApi Api { get; }
         public NoeMergeExecutor Executor { get; }
+        public string RestRepository { get; set; } = Repo;
         public string BaseRef { get; set; } = Base;
+        public string? GraphQlBaseRef { get; set; }
         public string State { get; set; } = "open";
         public bool Merged { get; set; }
         public string? MergeCommitSha { get; set; }
+        public bool GraphQlOmitMergeCommit { get; set; }
+        public bool UppercaseGraphQlShas { get; set; }
         public bool ReturnNullPr { get; set; }
         public QueueEntryMode QueueEntry { get; set; } = QueueEntryMode.None;
         public GitRevision? GroupHead { get; set; }
+        public Exception? ThrowOnGetPullRequest { get; set; }
         public Exception? ThrowOnGraphQl { get; set; }
+        public string? RawGraphQlResponse { get; set; }
 
         public MergeRequest NewRequest(GitRevision expectedHead, GitRevision expectedBase, bool isMergeGroup = false) =>
             new(RequestId.New(), ProjectId.New(), Repo, PrNumber, Base, RoundKey.New(),
@@ -563,11 +809,24 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
             if (ThrowOnGraphQl is { } ex)
                 throw ex;
 
+            if (RawGraphQlResponse is { } rawJson)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(rawJson, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            string FormatSha(string sha) => UppercaseGraphQlShas ? sha.ToUpperInvariant() : sha;
+            var graphMergeCommit = GraphQlOmitMergeCommit || MergeCommitSha is null
+                ? null
+                : new { oid = FormatSha(MergeCommitSha) };
+
             object? queueEntry = QueueEntry switch
             {
                 QueueEntryMode.None => null,
                 QueueEntryMode.WithoutHeadCommit => new { headCommit = (object?)null },
-                QueueEntryMode.WithHeadCommit => new { headCommit = new { oid = (GroupHead ?? _liveHead).Value } },
+                QueueEntryMode.WithHeadCommit => new { headCommit = new { oid = FormatSha((GroupHead ?? _liveHead).Value) } },
                 _ => null,
             };
 
@@ -583,13 +842,13 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
                         pullRequest = new
                         {
                             id = "PR",
-                            headRefOid = _liveHead.Value,
+                            headRefOid = FormatSha(_liveHead.Value),
                             headRefName = Branch,
                             headRepository = new { nameWithOwner = Repo },
-                            baseRefOid = _liveBase.Value,
-                            baseRefName = BaseRef,
+                            baseRefOid = FormatSha(_liveBase.Value),
+                            baseRefName = GraphQlBaseRef ?? BaseRef,
                             merged = Merged,
-                            mergeCommit = MergeCommitSha is null ? null : new { oid = MergeCommitSha },
+                            mergeCommit = graphMergeCommit,
                             reviewDecision = "APPROVED",
                             mergeQueueEntry = queueEntry,
                         }

@@ -31,32 +31,80 @@ public sealed class GitHubMergeApi(IGitHubAppClient app, IHttpClientFactory clie
     {
         var parts = RepositoryParts(repository);
         var pr = await app.GetPullRequestAsync(repository, number, ct);
-        if (pr == null || pr.Repository != repository || pr.PrNumber != number) return null;
+        if (pr == null || !string.Equals(pr.Repository, repository, StringComparison.OrdinalIgnoreCase) || pr.PrNumber != number)
+            return null;
         var data = await GraphAsync(PullQuery, new { owner = parts[0], name = parts[1], number }, ct);
-        var repo = data.GetProperty("repository");
-        var pull = repo.GetProperty("pullRequest");
-        var head = pull.GetProperty("headRefOid").GetString();
-        var merged = pull.GetProperty("merged").GetBoolean();
-        var mergeCommit = Field(pull, "mergeCommit", "oid");
-        // Never splice authorization or cleanup data from two different revisions.
-        if (head != pr.HeadSha || pull.GetProperty("baseRefName").GetString() != pr.BaseRef ||
-            pull.GetProperty("baseRefOid").GetString() != pr.BaseSha ||
-            merged && (mergeCommit != pr.MergeCommitSha || pr.State is not ("closed" or "merged")))
+        if (data.ValueKind != JsonValueKind.Object ||
+            !data.TryGetProperty("repository", out var repo) || repo.ValueKind != JsonValueKind.Object ||
+            !repo.TryGetProperty("pullRequest", out var pull) || pull.ValueKind != JsonValueKind.Object)
             return null;
 
-        var entry = pull.GetProperty("mergeQueueEntry");
-        var inMergeQueue = entry.ValueKind == JsonValueKind.Object;
-        return new(pr, repo.GetProperty("id").GetString()!, pull.GetProperty("id").GetString()!,
-            Field(pull, "headRepository", "nameWithOwner"), pull.GetProperty("headRefName").GetString()!,
-            Field(repo, "defaultBranchRef", "name"), repo.GetProperty("deleteBranchOnMerge").GetBoolean(),
-            pull.GetProperty("reviewDecision").GetString(), merged,
+        if (!TryGetString(pull, "headRefOid", out var head) ||
+            !TryGetString(pull, "baseRefName", out var baseRefName) ||
+            !TryGetString(pull, "baseRefOid", out var baseRefOid) ||
+            !TryGetBoolean(pull, "merged", out var merged))
+            return null;
+
+        var mergeCommit = Field(pull, "mergeCommit", "oid");
+        // Never splice authorization or cleanup data from two different revisions.
+        if (!string.Equals(head, pr.HeadSha, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(baseRefName, pr.BaseRef, StringComparison.Ordinal) ||
+            !string.Equals(baseRefOid, pr.BaseSha, StringComparison.OrdinalIgnoreCase) ||
+            (merged && (!string.Equals(mergeCommit, pr.MergeCommitSha, StringComparison.OrdinalIgnoreCase) ||
+                (!string.Equals(pr.State, "closed", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(pr.State, "merged", StringComparison.OrdinalIgnoreCase)))) ||
+            (!merged && (string.Equals(pr.State, "merged", StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(pr.State, "closed", StringComparison.OrdinalIgnoreCase) &&
+                 !string.IsNullOrEmpty(pr.MergeCommitSha) &&
+                 !string.Equals(mergeCommit, pr.MergeCommitSha, StringComparison.OrdinalIgnoreCase)))))
+            return null;
+
+        if (!TryGetString(repo, "id", out var repoId) ||
+            !TryGetString(pull, "id", out var pullId) ||
+            !TryGetString(pull, "headRefName", out var headRefName) ||
+            !TryGetBoolean(repo, "deleteBranchOnMerge", out var deleteBranchOnMerge))
+            return null;
+
+        var inMergeQueue = pull.TryGetProperty("mergeQueueEntry", out var entry) && entry.ValueKind == JsonValueKind.Object;
+        return new(pr, repoId, pullId,
+            Field(pull, "headRepository", "nameWithOwner"), headRefName,
+            Field(repo, "defaultBranchRef", "name"), deleteBranchOnMerge,
+            OptionalString(pull, "reviewDecision"), merged,
             inMergeQueue ? Field(entry, "headCommit", "oid") : null,
             inMergeQueue);
     }
 
+    private static bool TryGetString(JsonElement parent, string property, out string value)
+    {
+        if (parent.TryGetProperty(property, out var item) && item.ValueKind == JsonValueKind.String &&
+            item.GetString() is { } text)
+        {
+            value = text;
+            return true;
+        }
+        value = string.Empty;
+        return false;
+    }
+
+    private static string? OptionalString(JsonElement parent, string property) =>
+        parent.TryGetProperty(property, out var item) && item.ValueKind == JsonValueKind.String
+            ? item.GetString()
+            : null;
+
+    private static bool TryGetBoolean(JsonElement parent, string property, out bool value)
+    {
+        if (parent.TryGetProperty(property, out var item) && item.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            value = item.GetBoolean();
+            return true;
+        }
+        value = false;
+        return false;
+    }
+
     private static string? Field(JsonElement parent, string property, string child) =>
         parent.TryGetProperty(property, out var item) && item.ValueKind == JsonValueKind.Object &&
-        item.TryGetProperty(child, out var leaf)
+        item.TryGetProperty(child, out var leaf) && leaf.ValueKind == JsonValueKind.String
             ? leaf.GetString()
             : null;
 
