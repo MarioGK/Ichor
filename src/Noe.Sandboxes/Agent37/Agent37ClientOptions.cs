@@ -59,6 +59,29 @@ public sealed class Agent37ClientOptions
     /// </summary>
     public TimeSpan WebhookReplayWindow { get; set; } = TimeSpan.FromSeconds(300);
 
+    /// <summary>
+    /// Maximum number of <c>GET /v1/templates/{name}</c> poll attempts while waiting for an Agent 37
+    /// snapshot to transition from <c>saving</c> to <c>ready</c> with a verified positive <c>size_bytes</c> (RMERGE-H14).
+    /// </summary>
+    public int SnapshotReadyMaxPollAttempts { get; set; } = 30;
+
+    /// <summary>
+    /// Initial delay between snapshot readiness polls (exponentially backed off up to
+    /// <see cref="SnapshotReadyMaxPollInterval"/>; set to <see cref="TimeSpan.Zero"/> in unit tests).
+    /// </summary>
+    public TimeSpan SnapshotReadyPollInterval { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Upper bound on backoff delay between snapshot readiness polls.
+    /// </summary>
+    public TimeSpan SnapshotReadyMaxPollInterval { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Overall timeout budget (evaluated via <see cref="TimeProvider"/>) for an Agent 37 snapshot
+    /// to reach <c>ready</c> with positive <c>size_bytes</c> before failing closed (RMERGE-H14).
+    /// </summary>
+    public TimeSpan SnapshotReadyTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
     public string RequireApiKey()
     {
         string? key = ApiKeyProvider?.Invoke();
@@ -103,6 +126,30 @@ public sealed class Agent37ClientOptions
         {
             return NoeResult<Agent37ClientOptions>.Failure(
                 NoeErrorCode.ValidationFailed, "WebhookReplayWindow must be positive.");
+        }
+
+        if (SnapshotReadyMaxPollAttempts < 1)
+        {
+            return NoeResult<Agent37ClientOptions>.Failure(
+                NoeErrorCode.ValidationFailed, "SnapshotReadyMaxPollAttempts must be at least 1.");
+        }
+
+        if (SnapshotReadyPollInterval < TimeSpan.Zero)
+        {
+            return NoeResult<Agent37ClientOptions>.Failure(
+                NoeErrorCode.ValidationFailed, "SnapshotReadyPollInterval cannot be negative.");
+        }
+
+        if (SnapshotReadyMaxPollInterval < TimeSpan.Zero)
+        {
+            return NoeResult<Agent37ClientOptions>.Failure(
+                NoeErrorCode.ValidationFailed, "SnapshotReadyMaxPollInterval cannot be negative.");
+        }
+
+        if (SnapshotReadyTimeout <= TimeSpan.Zero)
+        {
+            return NoeResult<Agent37ClientOptions>.Failure(
+                NoeErrorCode.ValidationFailed, "SnapshotReadyTimeout must be positive.");
         }
 
         return NoeResult<Agent37ClientOptions>.Success(this);

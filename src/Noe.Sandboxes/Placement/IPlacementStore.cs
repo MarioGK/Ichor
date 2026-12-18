@@ -32,6 +32,29 @@ public interface IPlacementReservationPersistenceHook
 }
 
 /// <summary>
+/// Recorded when releasing a reserved budget lease fails during placement rollback/compensation (RMERGE-M9),
+/// allowing hosts to log, alert, or enqueue a retryable cleanup action instead of silently losing the failure.
+/// </summary>
+public sealed record PlacementBudgetCompensationFailure(
+    LeaseId BudgetReservationId,
+    LeaseId PlacementReservationId,
+    ProjectId ProjectId,
+    ThreadId ThreadId,
+    SandboxId? SandboxId,
+    decimal ReservedUsd,
+    string Reason,
+    Exception Exception,
+    DateTimeOffset OccurredAtUtc);
+
+/// <summary>
+/// Optional sink invoked when budget rollback compensation fails during placement commit rollback (RMERGE-M9).
+/// </summary>
+public interface IPlacementCompensationSink
+{
+    ValueTask OnBudgetRollbackFailedAsync(PlacementBudgetCompensationFailure failure, CancellationToken ct);
+}
+
+/// <summary>
 /// Atomic backing store for active sandbox placement reservations with TTL expiry reclamation (§10.9, S03).
 /// </summary>
 public interface IPlacementStore

@@ -8,7 +8,10 @@ using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Sandboxes;
+using Noe.Data;
+using Noe.Data.Writers;
 using Noe.Primitives;
+using Noe.Sandboxes.Budget;
 using Noe.Sandboxes.Placement;
 using NSubstitute;
 
@@ -825,6 +828,289 @@ public sealed class SandboxPlacementTests
         Assert.Equal("expired", await QueryReservationStateAsync(connection, id2));
     }
 
+    [Fact]
+    public async Task SqlitePlacementStore_RecoversActiveReservationsAcrossRestartOnNoeDbInitializerDatabase()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-placement-h13-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(FixedNow);
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            // 2 vCPU * 2 turns/vCPU = 4 turn slots max
+            var sandboxCandidate = new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-4slot-restart", shape: new SandboxShape(2, 16, "2x16"), diskGb: 40),
+                CreateMetrics(vcpus: 2, activeTurns: 0, memPct: 10.0, freeDiskGiB: 32.0));
+
+            var req1 = CreateRequest(projectId: "proj-h13", threadId: "thr-h13-1", turnSlots: 1, ramMb: 512, diskGrowthGiB: 0.25, budgetUsd: 1.00m, ttl: TimeSpan.FromMinutes(20));
+            var req2 = CreateRequest(projectId: "proj-h13", threadId: "thr-h13-2", turnSlots: 1, ramMb: 512, diskGrowthGiB: 0.25, budgetUsd: 1.00m, ttl: TimeSpan.FromMinutes(20));
+            var req3 = CreateRequest(projectId: "proj-h13", threadId: "thr-h13-3", turnSlots: 1, ramMb: 512, diskGrowthGiB: 0.25, budgetUsd: 1.00m, ttl: TimeSpan.FromMinutes(20));
+            var req4 = CreateRequest(projectId: "proj-h13", threadId: "thr-h13-4", turnSlots: 1, ramMb: 512, diskGrowthGiB: 0.25, budgetUsd: 1.00m, ttl: TimeSpan.FromMinutes(20));
+
+            LeaseId firstReservationId;
+
+            // Process 1: reserve 4/4 slots via AddNoeSandboxPlacement + AddNoeSqlitePlacementPersistence + MainSqliteWriterActor
+            var notifier1 = new CommitNotifier();
+            await using (var writer1 = new MainSqliteWriterActor(dbPath, notifier1))
+            {
+                var services1 = new ServiceCollection();
+                services1.AddSingleton<TimeProvider>(time);
+                services1.AddSingleton<ISqliteWriteExecutor>(writer1);
+                services1.AddNoeSandboxBudgetSqlite(opts => opts.Policy = new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m));
+                services1.AddNoeSandboxPlacement();
+                services1.AddNoeSqlitePlacementPersistence();
+
+                await using var sp1 = services1.BuildServiceProvider();
+                Assert.IsType<SqlitePlacementStore>(sp1.GetRequiredService<IPlacementStore>());
+
+                var inventory1 = sp1.GetRequiredService<InMemoryPlacementInventory>();
+                inventory1.UpsertSandbox(sandboxCandidate);
+
+                var placement1 = sp1.GetRequiredService<SandboxPlacementService>();
+                var r1 = await placement1.PlaceAndReserveAsync(req1, "h13-key-1", CancellationToken.None);
+                var r2 = await placement1.PlaceAndReserveAsync(req2, "h13-key-2", CancellationToken.None);
+                var r3 = await placement1.PlaceAndReserveAsync(req3, "h13-key-3", CancellationToken.None);
+                var r4 = await placement1.PlaceAndReserveAsync(req4, "h13-key-4", CancellationToken.None);
+
+                Assert.All([r1, r2, r3, r4], r =>
+                {
+                    Assert.True(r.IsSuccess);
+                    Assert.True(r.Value.IsPlaced);
+                    Assert.Equal(new SandboxId("sbx-4slot-restart"), r.Value.SandboxId);
+                });
+
+                firstReservationId = r1.Value.Reservation!.ReservationId;
+            }
+
+            // Process 2 (simulated restart): brand-new SqlitePlacementStore + SqliteBudgetStore + SandboxPlacementService against the same DB
+            await using var restartedPlacementStore = new SqlitePlacementStore(dbPath);
+            await using var restartedBudgetStore = new SqliteBudgetStore(dbPath);
+            var restartedBudgetService = new SandboxBudgetService(
+                new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+                restartedBudgetStore,
+                time);
+
+            var inventory2 = new InMemoryPlacementInventory();
+            inventory2.UpsertSandbox(sandboxCandidate);
+
+            var placement2 = new SandboxPlacementService(
+                new SandboxPlacementOptions(),
+                inventory2,
+                restartedPlacementStore,
+                restartedBudgetService,
+                timeProvider: time);
+
+            // Active reservations are immediately visible after restart
+            var activeAfterRestart = await placement2.ListActiveReservationsAsync(new SandboxId("sbx-4slot-restart"), CancellationToken.None);
+            Assert.Equal(4, activeAfterRestart.Count);
+
+            // 5th distinct request MUST spill to NewSandbox — cannot double-allocate the 4 persisted slots!
+            var req5 = CreateRequest(projectId: "proj-h13", threadId: "thr-h13-5", turnSlots: 1, ramMb: 512, diskGrowthGiB: 0.25, budgetUsd: 1.00m, ttl: TimeSpan.FromMinutes(20));
+            var r5 = await placement2.PlaceAndReserveAsync(req5, "h13-key-5", CancellationToken.None);
+            Assert.True(r5.IsSuccess);
+            Assert.True(r5.Value.IsPlaced);
+            Assert.Equal(PlacementCandidateKind.NewSandbox, r5.Value.CandidateKind);
+            Assert.Null(r5.Value.SandboxId);
+            Assert.True(r5.Value.RequiresProvisioning);
+
+            // Idempotent replay of one of the 4 persisted keys returns the exact existing reservation!
+            var replay1 = await placement2.PlaceAndReserveAsync(req1, "h13-key-1", CancellationToken.None);
+            Assert.True(replay1.IsSuccess);
+            Assert.True(replay1.Value.IsPlaced);
+            Assert.Equal(firstReservationId, replay1.Value.Reservation!.ReservationId);
+            Assert.Equal(new SandboxId("sbx-4slot-restart"), replay1.Value.SandboxId);
+
+            // Conflicting parameters under the persisted idempotency key fail with IdempotencyConflict
+            var conflict1 = await placement2.PlaceAndReserveAsync(req1 with { TurnSlots = 2 }, "h13-key-1", CancellationToken.None);
+            Assert.False(conflict1.IsSuccess);
+            Assert.Equal(NoeErrorCode.IdempotencyConflict, conflict1.Error.Code);
+
+            // Releasing one recovered placement reservation releases its persisted linked budget reservation as well
+            decimal reservedBeforeRelease = (await restartedBudgetService.GetSnapshotAsync()).ActiveReservedUsd;
+            Assert.True(await placement2.ReleaseReservationAsync(firstReservationId, CancellationToken.None));
+            decimal reservedAfterRelease = (await restartedBudgetService.GetSnapshotAsync()).ActiveReservedUsd;
+            Assert.Equal(reservedBeforeRelease - 1.00m, reservedAfterRelease);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExtendReservation_ExtendsLinkedBudgetTtlAndFailsClosedIfBudgetCannotExtend()
+    {
+        var time = new FakeTimeProvider(FixedNow);
+        var budgetService = new SandboxBudgetService(
+            new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+            new InMemoryBudgetStore(),
+            time);
+        var inventory = new InMemoryPlacementInventory();
+        inventory.UpsertSandbox(new SandboxPlacementCandidate(CreateSandboxInfo("sbx-ext"), CreateMetrics()));
+
+        using var store = new InMemoryPlacementStore();
+        var placement = new SandboxPlacementService(
+            new SandboxPlacementOptions(),
+            inventory,
+            store,
+            budgetService,
+            timeProvider: time);
+
+        // 1. Place with 10-minute TTL and $5.00 budget reservation
+        var placed = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-ext-1", budgetUsd: 5.00m, ttl: TimeSpan.FromMinutes(10)),
+            CancellationToken.None);
+        Assert.True(placed.IsSuccess);
+        LeaseId placementId = placed.Value.Reservation!.ReservationId;
+
+        var storedBefore = await store.TryGetByIdAsync(placementId, CancellationToken.None);
+        Assert.NotNull(storedBefore?.BudgetReservationId);
+        LeaseId budgetId = storedBefore!.BudgetReservationId!.Value;
+
+        // Extend placement by +15 minutes (total 25 minutes from FixedNow)
+        bool extended = await placement.ExtendReservationAsync(placementId, TimeSpan.FromMinutes(15), CancellationToken.None);
+        Assert.True(extended);
+
+        // Advance 12 minutes (past original 10-minute TTL, inside extended 25-minute TTL)
+        time.Advance(TimeSpan.FromMinutes(12));
+
+        // BOTH placement and linked budget reservations remain active!
+        var activePlacements = await placement.ListActiveReservationsAsync(new SandboxId("sbx-ext"), CancellationToken.None);
+        Assert.Single(activePlacements);
+        Assert.Equal(FixedNow.AddMinutes(25), activePlacements[0].ExpiresAtUtc);
+
+        var activeBudgets = await budgetService.GetActiveReservationsAsync(CancellationToken.None);
+        var matchedBudget = Assert.Single(activeBudgets, b => b.ReservationId == budgetId);
+        Assert.True(matchedBudget.ExpiresAtUtc >= activePlacements[0].ExpiresAtUtc);
+        Assert.Equal(5.00m, (await budgetService.GetSnapshotAsync(CancellationToken.None)).ActiveReservedUsd);
+
+        // 2. If the linked budget reservation is already released/settled and cannot be extended, placement extension MUST fail!
+        Assert.True(await budgetService.ReleaseReservationAsync(budgetId, CancellationToken.None));
+        DateTimeOffset expiryBeforeFailedExtend = activePlacements[0].ExpiresAtUtc;
+
+        bool rejectedExtend = await placement.ExtendReservationAsync(placementId, TimeSpan.FromMinutes(10), CancellationToken.None);
+        Assert.False(rejectedExtend);
+
+        var afterRejectedExtend = await store.TryGetByIdAsync(placementId, CancellationToken.None);
+        Assert.Equal(expiryBeforeFailedExtend, afterRejectedExtend!.Reservation.ExpiresAtUtc);
+
+        // 3. Non-extendable ISandboxBudgetService implementation also fails closed on extension
+        var nonExtendableBudget = Substitute.For<ISandboxBudgetService>();
+        nonExtendableBudget.GetSnapshotAsync(Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(await budgetService.GetSnapshotAsync(CancellationToken.None)));
+        nonExtendableBudget.ReserveAsync(Arg.Any<BudgetReservationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo => ValueTask.FromResult(NoeResult<BudgetReservation>.Success(new BudgetReservation(
+                LeaseId.New(),
+                callInfo.Arg<BudgetReservationRequest>().ProjectId,
+                callInfo.Arg<BudgetReservationRequest>().ThreadId,
+                callInfo.Arg<BudgetReservationRequest>().SandboxId,
+                callInfo.Arg<BudgetReservationRequest>().ReservedUsd,
+                callInfo.Arg<BudgetReservationRequest>().AuthorityTerm,
+                time.GetUtcNow(),
+                time.GetUtcNow().AddMinutes(10),
+                callInfo.Arg<BudgetReservationRequest>().Purpose))));
+
+        using var store2 = new InMemoryPlacementStore();
+        var placement2 = new SandboxPlacementService(
+            new SandboxPlacementOptions(),
+            inventory,
+            store2,
+            nonExtendableBudget,
+            timeProvider: time);
+
+        var placed2 = await placement2.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-ext-nonextendable", budgetUsd: 2.00m, ttl: TimeSpan.FromMinutes(10)),
+            CancellationToken.None);
+        Assert.True(placed2.IsSuccess);
+        Assert.False(await placement2.ExtendReservationAsync(
+            placed2.Value.Reservation!.ReservationId,
+            TimeSpan.FromMinutes(5),
+            CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CancelledPlacementCommit_ReleasesReservedBudgetViaIndependentToken_AndRecordsCompensationFailures()
+    {
+        var time = new FakeTimeProvider(FixedNow);
+        var budgetService = new SandboxBudgetService(
+            new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+            new InMemoryBudgetStore(),
+            time);
+
+        var inventory = new InMemoryPlacementInventory();
+        inventory.UpsertSandbox(new SandboxPlacementCandidate(CreateSandboxInfo("sbx-cancel"), CreateMetrics()));
+
+        // Case 1: Caller token is cancelled right as TryCommitAsync runs -> budget reservation MUST still be released!
+        using var cts = new CancellationTokenSource();
+        using var innerStore = new InMemoryPlacementStore();
+        var cancellingStore = new CancellingOnCommitPlacementStore(innerStore, () => cts.Cancel());
+
+        var placement = new SandboxPlacementService(
+            new SandboxPlacementOptions(),
+            inventory,
+            cancellingStore,
+            budgetService,
+            timeProvider: time);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await placement.PlaceAndReserveAsync(
+                CreateRequest(threadId: "thr-cancel-1", budgetUsd: 12.50m, ttl: TimeSpan.FromMinutes(15)),
+                cts.Token));
+
+        // Zero leaked budget!
+        var snapAfterCancel = await budgetService.GetSnapshotAsync(CancellationToken.None);
+        Assert.Equal(0m, snapAfterCancel.ActiveReservedUsd);
+        Assert.Empty(await budgetService.GetActiveReservationsAsync(CancellationToken.None));
+
+        // Case 2: If compensation release itself fails, failure is recorded via IPlacementCompensationSink (never silently swallowed)
+        var failingBudget = Substitute.For<ISandboxBudgetService>();
+        failingBudget.GetSnapshotAsync(Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(snapAfterCancel));
+        var leakedLeaseId = LeaseId.New();
+        failingBudget.ReserveAsync(Arg.Any<BudgetReservationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo => ValueTask.FromResult(NoeResult<BudgetReservation>.Success(new BudgetReservation(
+                leakedLeaseId,
+                callInfo.Arg<BudgetReservationRequest>().ProjectId,
+                callInfo.Arg<BudgetReservationRequest>().ThreadId,
+                callInfo.Arg<BudgetReservationRequest>().SandboxId,
+                callInfo.Arg<BudgetReservationRequest>().ReservedUsd,
+                callInfo.Arg<BudgetReservationRequest>().AuthorityTerm,
+                FixedNow,
+                FixedNow.AddMinutes(15),
+                callInfo.Arg<BudgetReservationRequest>().Purpose))));
+        failingBudget.ReleaseReservationAsync(leakedLeaseId, Arg.Any<CancellationToken>())
+            .Returns<ValueTask<bool>>(_ => ValueTask.FromException<bool>(new IOException("Simulated budget store outage")));
+
+        var compensationSink = new RecordingPlacementCompensationSink();
+        using var cts2 = new CancellationTokenSource();
+        using var innerStore2 = new InMemoryPlacementStore();
+        var cancellingStore2 = new CancellingOnCommitPlacementStore(innerStore2, () => cts2.Cancel());
+
+        var placementWithSink = new SandboxPlacementService(
+            new SandboxPlacementOptions(),
+            inventory,
+            cancellingStore2,
+            failingBudget,
+            timeProvider: time,
+            compensationSink: compensationSink);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await placementWithSink.PlaceAndReserveAsync(
+                CreateRequest(threadId: "thr-cancel-2", budgetUsd: 7.00m, ttl: TimeSpan.FromMinutes(15)),
+                cts2.Token));
+
+        var recorded = Assert.Single(compensationSink.Failures);
+        Assert.Equal(leakedLeaseId, recorded.BudgetReservationId);
+        Assert.Equal(7.00m, recorded.ReservedUsd);
+        Assert.Equal("placement_commit_cancelled", recorded.Reason);
+        Assert.IsType<IOException>(recorded.Exception);
+    }
+
     private static async Task<string?> QueryReservationStateAsync(SqliteConnection connection, LeaseId reservationId)
     {
         await using var cmd = connection.CreateCommand();
@@ -851,5 +1137,53 @@ public sealed class SandboxPlacementTests
         public DbTransaction Transaction { get; } = transaction;
         public long PostCommitCommitSeq { get; set; }
         public void RegisterPostCommitTopic(TopicKey topic) { }
+    }
+
+    private sealed class CancellingOnCommitPlacementStore(IPlacementStore inner, Action onBeforeCommit) : IPlacementStore
+    {
+        public ValueTask<T> ExecuteAtomicAsync<T>(Func<CancellationToken, ValueTask<T>> operation, CancellationToken ct) =>
+            inner.ExecuteAtomicAsync(operation, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ReclaimExpiredAsync(DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ReclaimExpiredAsync(nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> TryGetActiveByIdempotencyKeyAsync(string idempotencyKey, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.TryGetActiveByIdempotencyKeyAsync(idempotencyKey, nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> TryGetByIdAsync(LeaseId reservationId, CancellationToken ct) =>
+            inner.TryGetByIdAsync(reservationId, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveAsync(DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveAsync(nowUtc, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveForSandboxAsync(SandboxId sandboxId, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveForSandboxAsync(sandboxId, nowUtc, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveForHostAsync(PeerId hostPeerId, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveForHostAsync(hostPeerId, nowUtc, ct);
+
+        public ValueTask<bool> TryCommitAsync(StoredPlacementReservation record, DateTimeOffset nowUtc, CancellationToken ct)
+        {
+            onBeforeCommit();
+            ct.ThrowIfCancellationRequested();
+            return inner.TryCommitAsync(record, nowUtc, ct);
+        }
+
+        public ValueTask<StoredPlacementReservation?> ReleaseAsync(LeaseId reservationId, DateTimeOffset releasedAtUtc, CancellationToken ct) =>
+            inner.ReleaseAsync(reservationId, releasedAtUtc, ct);
+
+        public ValueTask<bool> ExtendAsync(LeaseId reservationId, TimeSpan additionalTtl, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ExtendAsync(reservationId, additionalTtl, nowUtc, ct);
+    }
+
+    private sealed class RecordingPlacementCompensationSink : IPlacementCompensationSink
+    {
+        public List<PlacementBudgetCompensationFailure> Failures { get; } = [];
+
+        public ValueTask OnBudgetRollbackFailedAsync(PlacementBudgetCompensationFailure failure, CancellationToken ct)
+        {
+            Failures.Add(failure);
+            return ValueTask.CompletedTask;
+        }
     }
 }

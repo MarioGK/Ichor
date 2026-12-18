@@ -694,6 +694,52 @@ public sealed class SandboxBudgetTests
         }
     }
 
+    [Fact]
+    public async Task SqliteBudgetStore_ExtendReservationPersistsAcrossReopen_AndRejectsExpiredOrSettled()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-budget-extend-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "budget.db");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(AprilStartUtc);
+            var policy = new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m);
+            LeaseId reservationId;
+
+            await using (var store = new SqliteBudgetStore(dbPath))
+            {
+                var service = new SandboxBudgetService(policy, store, time);
+                var reserved = await service.ReserveAsync(CreateRequest(8m, ttl: TimeSpan.FromMinutes(10)));
+                Assert.True(reserved.IsSuccess);
+                reservationId = reserved.Value.ReservationId;
+
+                Assert.True(await service.ExtendReservationAsync(reservationId, AprilStartUtc.AddMinutes(25)));
+            }
+
+            // Reopen after advancing 15 minutes (past original 10-minute TTL, inside extended 25-minute TTL)
+            time.Advance(TimeSpan.FromMinutes(15));
+            await using (var reopened = new SqliteBudgetStore(dbPath))
+            {
+                var service = new SandboxBudgetService(policy, reopened, time);
+                var active = await service.GetActiveReservationsAsync();
+                var res = Assert.Single(active);
+                Assert.Equal(reservationId, res.ReservationId);
+                Assert.Equal(AprilStartUtc.AddMinutes(25), res.ExpiresAtUtc);
+
+                // Settling prevents subsequent extension
+                var settled = await service.SettleAsync(reservationId, 5m);
+                Assert.True(settled.IsSuccess);
+                Assert.False(await service.ExtendReservationAsync(reservationId, TimeSpan.FromMinutes(10)));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private sealed class RecordingAlertSink : IBudgetAlertSink
     {
         public List<BudgetAlertEvent> Events { get; } = [];

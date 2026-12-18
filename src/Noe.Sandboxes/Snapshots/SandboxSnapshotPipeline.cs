@@ -184,6 +184,13 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
                 await CleanupBuilderBestEffortAsync(builderSandboxId, extId).ConfigureAwait(false);
         }
 
+        if (string.IsNullOrWhiteSpace(rawSnapshot.SnapshotId.Value))
+        {
+            return NoeResult<SnapshotOutcome>.Failure(
+                NoeErrorCode.ValidationFailed,
+                "Provider returned a snapshot without a valid SnapshotId.");
+        }
+
         if (rawSnapshot.Mode != SnapshotMode.Filesystem)
         {
             return NoeResult<SnapshotOutcome>.Failure(
@@ -202,12 +209,12 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
             CredentialFreeVerified = false
         };
 
-        // 5. Size budget gate (F04: 12 GB warning, 15 GB decimal hard cap)
-        if (candidateOutcome.StoredBytes < 0)
+        // 5. Size budget gate (F04: 12 GB warning, 15 GB decimal hard cap) — fail closed on missing/zero/negative size_bytes (RMERGE-H14)
+        if (candidateOutcome.StoredBytes <= 0)
         {
             return NoeResult<SnapshotOutcome>.Failure(
                 NoeErrorCode.ValidationFailed,
-                $"Provider reported negative snapshot size ({candidateOutcome.StoredBytes} bytes) for '{candidateOutcome.SnapshotId.Value}'.");
+                $"Provider reported non-positive snapshot size ({candidateOutcome.StoredBytes} bytes) for '{candidateOutcome.SnapshotId.Value}'; positive verified size_bytes is required before size-cap evaluation and promotion.");
         }
 
         SnapshotSizeBudgetEvaluation sizeEval = SnapshotSizeBudgetEvaluator.Evaluate(

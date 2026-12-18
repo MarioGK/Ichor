@@ -428,6 +428,54 @@ public sealed class SqliteBudgetStore : IBudgetStore, IAsyncDisposable, IDisposa
         }, ct);
     }
 
+    public ValueTask<bool> ExtendAtomicAsync(
+        LeaseId reservationId,
+        TimeSpan additionalTtl,
+        DateTimeOffset? minimumExpiresAtUtc,
+        SandboxBudgetPolicy policy,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+
+        if (additionalTtl < TimeSpan.Zero || (additionalTtl == TimeSpan.Zero && minimumExpiresAtUtc is null))
+            return ValueTask.FromResult(false);
+
+        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        {
+            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
+            await EnsureActivePeriodAndReclaimExpiredAsync(conn, tx, policy, nowUtc, token).ConfigureAwait(false);
+
+            var existing = await GetReservationByIdAsync(conn, tx, reservationId, token).ConfigureAwait(false);
+            if (existing is null || existing.State != BudgetReservationState.Active)
+                return false;
+
+            var utcNow = nowUtc.ToUniversalTime();
+            var targetExpiry = existing.Reservation.ExpiresAtUtc + additionalTtl;
+            if (minimumExpiresAtUtc is { } minExpiry)
+            {
+                var utcMin = minExpiry.ToUniversalTime();
+                if (utcMin > targetExpiry)
+                    targetExpiry = utcMin;
+            }
+
+            if (targetExpiry <= utcNow)
+                return false;
+
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE budget_reservations
+                SET expires_at_ms = @newExpiresAtMs
+                WHERE reservation_id = @id AND state = 'active';
+                """;
+            AddParam(cmd, "@newExpiresAtMs", targetExpiry.ToUnixTimeMilliseconds());
+            AddParam(cmd, "@id", reservationId.Value);
+
+            return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+        }, ct);
+    }
+
     public ValueTask<BudgetStoreAccrualResult> RecordAccrualAsync(
         SandboxCostEstimate accrual,
         SandboxId? sandboxId,

@@ -3,11 +3,13 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
+using Noe.Sandboxes.Budget;
 
 namespace Noe.Sandboxes.Placement;
 
@@ -25,6 +27,8 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
     private readonly ISandboxBudgetService? _budgetService;
     private readonly INoeQueue? _queue;
     private readonly TimeProvider _timeProvider;
+    private readonly IPlacementCompensationSink? _compensationSink;
+    private readonly ILogger<SandboxPlacementService>? _logger;
 
     private readonly Dictionary<string, DateTimeOffset> _poolLastScaleUpUtc = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Task<NoeResult<WakeOutcome?>>> _inFlightPreWakes = new(StringComparer.Ordinal);
@@ -36,7 +40,9 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         IPlacementStore store,
         ISandboxBudgetService? budgetService = null,
         INoeQueue? queue = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IPlacementCompensationSink? compensationSink = null,
+        ILogger<SandboxPlacementService>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(inventory);
@@ -52,6 +58,8 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         _budgetService = budgetService;
         _queue = queue;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _compensationSink = compensationSink;
+        _logger = logger;
     }
 
     /// <inheritdoc />
@@ -188,7 +196,10 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 committed = await _store.TryCommitAsync(record, nowUtc, innerCt).ConfigureAwait(false);
                 if (!committed)
                 {
-                    await RollbackBudgetAsync(budgetReservationId, innerCt).ConfigureAwait(false);
+                    await RollbackBudgetAsync(
+                        budgetReservationId,
+                        reservation,
+                        reason: "placement_commit_conflict").ConfigureAwait(false);
                     return NoeResult<PlacementDecision>.Failure(
                         NoeErrorCode.Conflict,
                         "Failed to commit placement reservation due to concurrent conflict.");
@@ -199,10 +210,15 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
 
                 return NoeResult<PlacementDecision>.Success(decision);
             }
-            catch
+            catch (Exception ex)
             {
                 if (!committed)
-                    await RollbackBudgetAsync(budgetReservationId, innerCt).ConfigureAwait(false);
+                {
+                    string reason = ex is OperationCanceledException
+                        ? "placement_commit_cancelled"
+                        : "placement_commit_failed";
+                    await RollbackBudgetAsync(budgetReservationId, reservation, reason).ConfigureAwait(false);
+                }
                 throw;
             }
         }, ct).ConfigureAwait(false);
@@ -222,7 +238,10 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
             return false;
 
         if (releasedRecord.BudgetReservationId is { } budgetId && _budgetService is not null)
-            await _budgetService.ReleaseReservationAsync(budgetId, ct).ConfigureAwait(false);
+        {
+            await RollbackBudgetAsync(budgetId, releasedRecord.Reservation, reason: "placement_released")
+                .ConfigureAwait(false);
+        }
 
         return true;
     }
@@ -237,6 +256,24 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         {
             var nowUtc = _timeProvider.GetUtcNow();
             await _store.ReclaimExpiredAsync(nowUtc, innerCt).ConfigureAwait(false);
+
+            var existing = await _store.TryGetByIdAsync(reservationId, innerCt).ConfigureAwait(false);
+            if (existing is null || !existing.IsActive(nowUtc))
+                return false;
+
+            if (existing.BudgetReservationId is { } budgetReservationId)
+            {
+                if (_budgetService is not IExtendableSandboxBudgetService extendableBudgetService)
+                    return false;
+
+                var targetExpiresAtUtc = existing.Reservation.ExpiresAtUtc + additionalTtl;
+                bool budgetExtended = await extendableBudgetService
+                    .ExtendReservationAsync(budgetReservationId, targetExpiresAtUtc, innerCt)
+                    .ConfigureAwait(false);
+                if (!budgetExtended)
+                    return false;
+            }
+
             return await _store.ExtendAsync(reservationId, additionalTtl, nowUtc, innerCt).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
@@ -463,10 +500,56 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         return BudgetCheckResult.Allowed(reserveResult.Value.ReservationId, reserveResult.Value.ReservedUsd);
     }
 
-    private async ValueTask RollbackBudgetAsync(LeaseId? budgetReservationId, CancellationToken ct)
+    private async ValueTask RollbackBudgetAsync(
+        LeaseId? budgetReservationId,
+        SandboxReservation placementReservation,
+        string reason)
     {
-        if (budgetReservationId is { } id && _budgetService is not null)
-            await _budgetService.ReleaseReservationAsync(id, ct).ConfigureAwait(false);
+        if (budgetReservationId is not { } id || _budgetService is null)
+            return;
+
+        using var cleanupCts = new CancellationTokenSource(_options.BudgetRollbackTimeout, _timeProvider);
+        try
+        {
+            await _budgetService.ReleaseReservationAsync(id, cleanupCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            var occurredAtUtc = _timeProvider.GetUtcNow();
+            _logger?.LogError(
+                ex,
+                "Failed to release linked budget reservation {BudgetReservationId} for placement reservation {PlacementReservationId} ({Reason}).",
+                id.Value,
+                placementReservation.ReservationId.Value,
+                reason);
+
+            if (_compensationSink is not null)
+            {
+                var failure = new PlacementBudgetCompensationFailure(
+                    BudgetReservationId: id,
+                    PlacementReservationId: placementReservation.ReservationId,
+                    ProjectId: placementReservation.ProjectId,
+                    ThreadId: placementReservation.ThreadId,
+                    SandboxId: placementReservation.SandboxId,
+                    ReservedUsd: placementReservation.ReservedBudgetUsd,
+                    Reason: reason,
+                    Exception: ex,
+                    OccurredAtUtc: occurredAtUtc);
+
+                try
+                {
+                    using var sinkCts = new CancellationTokenSource(_options.BudgetRollbackTimeout, _timeProvider);
+                    await _compensationSink.OnBudgetRollbackFailedAsync(failure, sinkCts.Token).ConfigureAwait(false);
+                }
+                catch (Exception sinkEx)
+                {
+                    _logger?.LogError(
+                        sinkEx,
+                        "Placement compensation sink failed while recording budget rollback failure for {BudgetReservationId}.",
+                        id.Value);
+                }
+            }
+        }
     }
 
     private static WakeOutcome CreateDeduplicatedWakeOutcome(

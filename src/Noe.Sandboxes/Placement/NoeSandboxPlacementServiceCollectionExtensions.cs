@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 
@@ -55,7 +56,9 @@ public static class NoeSandboxPlacementServiceCollectionExtensions
             sp.GetRequiredService<IPlacementStore>(),
             sp.GetService<ISandboxBudgetService>(),
             sp.GetService<INoeQueue>(),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<IPlacementCompensationSink>(),
+            sp.GetService<ILogger<SandboxPlacementService>>()));
 
         services.TryAddSingleton<ISandboxPlacementService>(sp => sp.GetRequiredService<SandboxPlacementService>());
 
@@ -63,14 +66,36 @@ public static class NoeSandboxPlacementServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Enables write-through SQLite persistence into <c>placement_reservations</c> using the registered <see cref="ISqliteWriteExecutor"/>.
+    /// Enables transactional SQLite persistence and restart recovery for <see cref="IPlacementStore"/> against
+    /// <c>placement_reservations</c> (and companion <c>placement_reservation_meta</c>) using the registered
+    /// <see cref="ISqliteWriteExecutor"/> (RMERGE-H13).
     /// </summary>
     public static IServiceCollection AddNoeSqlitePlacementPersistence(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.Replace(ServiceDescriptor.Singleton<IPlacementStore>(
+            sp => new SqlitePlacementStore(sp.GetRequiredService<ISqliteWriteExecutor>())));
+
         services.TryAddSingleton<IPlacementReservationPersistenceHook>(sp =>
             new SqlitePlacementReservationPersistenceHook(sp.GetRequiredService<ISqliteWriteExecutor>()));
+
+        return services;
+    }
+
+    /// <summary>
+    /// Enables transactional SQLite persistence and restart recovery for <see cref="IPlacementStore"/> backed by
+    /// a standalone SQLite database file path (RMERGE-H13).
+    /// </summary>
+    public static IServiceCollection AddNoeSqlitePlacementPersistence(
+        this IServiceCollection services,
+        string databasePath)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+
+        services.Replace(ServiceDescriptor.Singleton<IPlacementStore>(
+            _ => new SqlitePlacementStore(databasePath)));
 
         return services;
     }
