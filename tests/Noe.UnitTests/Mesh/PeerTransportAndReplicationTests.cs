@@ -785,6 +785,11 @@ public sealed partial class PeerTransportAndReplicationTests : IDisposable
             Assert.False(repResult.IsSuccess);
             Assert.Equal(NoeErrorCode.Conflict, repResult.Error.Code);
 
+            var explicitRemote = await srcRep.ReplicateThreadAsync(ownership, gen, txS,
+                expectedTerminalDigest: dstAppend.Reference.Sha256);
+            Assert.False(explicitRemote.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, explicitRemote.Error.Code);
+
             var manifest = new EvacuationManifest(
                 SandboxId: new SandboxId("sbx-b11"),
                 ExternalId: new SandboxExternalId("sbxb11"),
@@ -1885,7 +1890,7 @@ public sealed partial class PeerTransportAndReplicationTests : IDisposable
         }
     }
 
-    private sealed class CancellationCheckingChannel(IPeerWireChannel inner, Action<PeerWireFrame> onSend)
+    private sealed class CancellationCheckingChannel(IPeerWireChannel inner, Action<PeerWireFrame> onSend, bool failDispose = false)
         : IPeerWireChannel
     {
         public PeerIncarnation Local => inner.Local;
@@ -1903,7 +1908,12 @@ public sealed partial class PeerTransportAndReplicationTests : IDisposable
 
         public IAsyncEnumerable<PeerWireFrame> ReadFramesAsync(CancellationToken ct) => inner.ReadFramesAsync(ct);
         public ValueTask CloseAsync(string? reason = null, CancellationToken ct = default) => inner.CloseAsync(reason, ct);
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
+        public async ValueTask DisposeAsync()
+        {
+            await inner.DisposeAsync();
+            if (failDispose)
+                throw new IOException("Displaced channel disposal failed.");
+        }
     }
 
     private static async Task IgnoreCancel(Task task)

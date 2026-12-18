@@ -1,8 +1,8 @@
 using System.Buffers;
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Noe.Contracts.Mesh;
 using Noe.Primitives;
@@ -58,7 +58,10 @@ public sealed class ThreadJournalStore
     private readonly JournalStorageOptions _options;
     private readonly IJournalReferenceStore _referenceStore;
     private readonly string _journalsRoot;
-    private readonly ConcurrentDictionary<(ThreadId ThreadId, JournalGeneration Generation), SemaphoreSlim> _locks = new();
+    // All stores in this process serialize mutations to the same physical journal. Unknown
+    // thread IDs cannot grow this table, and no individual store owns the semaphores.
+    private static readonly SemaphoreSlim[] JournalLocks =
+        Enumerable.Range(0, 512).Select(static _ => new SemaphoreSlim(1, 1)).ToArray();
 
     public ThreadJournalStore(JournalStorageOptions options, IJournalReferenceStore referenceStore)
     {
@@ -81,7 +84,9 @@ public sealed class ThreadJournalStore
     {
         var threadSegment = JournalPathGuard.ValidateThreadId(threadId);
         var genSegment = JournalPathGuard.ValidateGeneration(generation);
-        return JournalPathGuard.ResolveSafeChildPath(_journalsRoot, threadSegment, $"{genSegment}.jsonl");
+        var path = JournalPathGuard.ResolveSafeChildPath(_journalsRoot, threadSegment, $"{genSegment}.jsonl");
+        JournalPathGuard.EnsureThreadDirectoryIdentity(_journalsRoot, threadSegment);
+        return path;
     }
 
     /// <summary>
@@ -91,7 +96,7 @@ public sealed class ThreadJournalStore
     {
         var threadSegment = JournalPathGuard.ValidateThreadId(rawThreadId, nameof(rawThreadId));
         var generation = JournalPathGuard.ParseGenerationSegment(rawGeneration, nameof(rawGeneration));
-        return JournalPathGuard.ResolveSafeChildPath(_journalsRoot, threadSegment, $"{generation.Value}.jsonl");
+        return GetJournalPath(new ThreadId(threadSegment), generation);
     }
 
     /// <summary>
@@ -134,7 +139,7 @@ public sealed class ThreadJournalStore
             throw new ArgumentOutOfRangeException(nameof(epoch), epoch.Value, "Owner epoch must be positive.");
 
         var journalPath = GetJournalPath(threadId, generation);
-        var gate = GetLock(threadId, generation);
+        var gate = GetLock(journalPath);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -142,7 +147,7 @@ public sealed class ThreadJournalStore
 
             var lastRef = await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
             long committedByteEnd = lastRef?.ByteEnd ?? 0;
-            RecoverPendingAppend(journalPath, committedByteEnd);
+            await RecoverPendingAppendAsync(journalPath, threadId, generation, lastRef, ct).ConfigureAwait(false);
             long prevSeq = lastRef?.Seq ?? 0;
             var prevSha256 = lastRef?.Sha256 ?? JournalFrame.GenesisPrevSha256;
 
@@ -181,9 +186,7 @@ public sealed class ThreadJournalStore
                 cursor = byteEnd;
             }
 
-            var threadDir = Path.GetDirectoryName(journalPath)!;
-            JournalPathGuard.EnsurePrivateDirectory(_journalsRoot, threadDir);
-            JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, journalPath);
+            PrepareJournalDirectory(journalPath, threadId, committedByteEnd);
 
             var streamOptions = JournalPathGuard.CreateFileStreamOptions(
                 FileMode.OpenOrCreate,
@@ -204,6 +207,8 @@ public sealed class ThreadJournalStore
                 stream.Flush(flushToDisk: true);
             }
 
+            if (committedByteEnd == 0)
+                SyncParentDirectory(journalPath);
             var tip = storedFrames[^1];
             await _referenceStore.CommitFramesAsync(
                 threadId,
@@ -296,7 +301,7 @@ public sealed class ThreadJournalStore
         }
 
         var journalPath = GetJournalPath(threadId, generation);
-        var gate = GetLock(threadId, generation);
+        var gate = GetLock(journalPath);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -304,7 +309,7 @@ public sealed class ThreadJournalStore
 
             var lastRef = await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
             long committedByteEnd = lastRef?.ByteEnd ?? 0;
-            RecoverPendingAppend(journalPath, committedByteEnd);
+            await RecoverPendingAppendAsync(journalPath, threadId, generation, lastRef, ct).ConfigureAwait(false);
             long prevSeq = lastRef?.Seq ?? 0;
             var prevSha256 = lastRef?.Sha256 ?? JournalFrame.GenesisPrevSha256;
 
@@ -332,9 +337,7 @@ public sealed class ThreadJournalStore
                 maxAllowedEpoch: maxAllowedEpoch,
                 maxFrameLineBytes: Math.Min(_options.MaxFrameLineBytes, JournalStorageOptions.DefaultMaxFrameLineBytes));
 
-            var threadDir = Path.GetDirectoryName(journalPath)!;
-            JournalPathGuard.EnsurePrivateDirectory(_journalsRoot, threadDir);
-            JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, journalPath);
+            PrepareJournalDirectory(journalPath, threadId, committedByteEnd);
 
             var streamOptions = JournalPathGuard.CreateFileStreamOptions(
                 FileMode.OpenOrCreate,
@@ -350,8 +353,8 @@ public sealed class ThreadJournalStore
                 }
 
                 stream.Seek(committedByteEnd, SeekOrigin.Begin);
-                if (tryCommitUnderFence is not null)
-                    WritePendingMarker(journalPath, committedByteEnd);
+                var pending = tryCommitUnderFence is null ? null :
+                    WritePendingMarker(journalPath, threadId, generation, committedByteEnd);
                 try
                 {
                     await stream.WriteAsync(chunkBytes, ct).ConfigureAwait(false);
@@ -370,6 +373,7 @@ public sealed class ThreadJournalStore
                     // first in case the commit succeeded before a store reported an error.
                     if (await _referenceStore.GetReferenceAsync(threadId, generation, CancellationToken.None).ConfigureAwait(false) == lastRef)
                     {
+                        RequireUnchangedMarker(journalPath, threadId, generation, pending);
                         stream.SetLength(committedByteEnd);
                         stream.Flush(flushToDisk: true);
                         DeletePendingMarker(journalPath);
@@ -378,12 +382,17 @@ public sealed class ThreadJournalStore
                 }
 
                 if (tryCommitUnderFence is not null)
+                {
+                    RequireUnchangedMarker(journalPath, threadId, generation, pending);
                     DeletePendingMarker(journalPath);
+                }
             }
 
             var tip = storedFrames[^1];
             if (tryCommitUnderFence is null)
             {
+                if (committedByteEnd == 0)
+                    SyncParentDirectory(journalPath);
                 await _referenceStore.CommitFramesAsync(
                     threadId,
                     generation,
@@ -614,7 +623,7 @@ public sealed class ThreadJournalStore
         var journalPath = GetJournalPath(threadId, generation);
         var quarantinePath = GetQuarantinePath(threadId, generation);
 
-        var gate = GetLock(threadId, generation);
+        var gate = GetLock(journalPath);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -623,7 +632,7 @@ public sealed class ThreadJournalStore
 
             var lastRef = await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
             long committedByteEnd = lastRef?.ByteEnd ?? 0;
-            RecoverPendingAppend(journalPath, committedByteEnd);
+            await RecoverPendingAppendAsync(journalPath, threadId, generation, lastRef, ct).ConfigureAwait(false);
             long expectedSeq = (lastRef?.Seq ?? 0) + 1;
             var expectedPrev = lastRef?.Sha256 ?? JournalFrame.GenesisPrevSha256;
 
@@ -751,6 +760,8 @@ public sealed class ThreadJournalStore
                     FileShare.None);
 
                 await using var truncateStream = new FileStream(journalPath, truncateOptions);
+                await RequireUnchangedTipAsync(threadId, generation, lastRef, ct).ConfigureAwait(false);
+                RequireUnchangedMarker(journalPath, threadId, generation, null);
                 truncateStream.SetLength(lastValidByteEnd);
                 truncateStream.Flush(flushToDisk: true);
             }
@@ -765,6 +776,12 @@ public sealed class ThreadJournalStore
                 // commits, on the clean-tail path too (the quarantine path's truncate flush covers only that branch).
                 if (!hadQuarantine)
                     FlushJournalToDisk(journalPath);
+
+                if (committedByteEnd == 0)
+                {
+                    SyncParentDirectory(journalPath);
+                    SyncJournalAncestors(journalPath);
+                }
 
                 var tip = orphanedValid[^1];
                 await _referenceStore.CommitFramesAsync(
@@ -798,23 +815,46 @@ public sealed class ThreadJournalStore
         }
     }
 
-    // A complete JSONL line is normally adoptable. Publish this intent durably before the
-    // first fenced byte so even a crash between lines cannot turn a rejected batch into orphans.
-    private static void WritePendingMarker(string journalPath, long committedOffset)
+    private void PrepareJournalDirectory(string journalPath, ThreadId threadId, long committedEnd)
+    {
+        var dataDirectory = Path.GetDirectoryName(_journalsRoot)!;
+        bool creatingDataDirectory = committedEnd == 0 && !Directory.Exists(dataDirectory);
+        JournalPathGuard.EnsurePrivateDirectory(_journalsRoot, Path.GetDirectoryName(journalPath)!);
+        JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, journalPath);
+        JournalPathGuard.EnsureThreadDirectoryIdentity(_journalsRoot, threadId.Value);
+        if (committedEnd == 0)
+        {
+            // Sync both parents even if another generation just created the same directories
+            // or a prior creator stopped before its sync. The file entry is synced separately.
+            SyncJournalAncestors(journalPath);
+            if (creatingDataDirectory)
+                SyncParentDirectory(dataDirectory);
+        }
+    }
+
+    private void SyncJournalAncestors(string journalPath)
+    {
+        SyncParentDirectory(Path.GetDirectoryName(journalPath)!);
+        SyncParentDirectory(_journalsRoot);
+    }
+
+    // Publish intent before writing any fenced bytes. A fresh nonce distinguishes two
+    // successive attempts at the same offset. All fields are bounded ASCII.
+    private static string WritePendingMarker(string journalPath, ThreadId threadId, JournalGeneration generation, long committedOffset)
     {
         string marker = journalPath + ".pending";
         string temp = marker + ".tmp";
+        string intent = string.Create(CultureInfo.InvariantCulture,
+            $"{committedOffset}\n{threadId.Value}\n{generation.Value}\n{Guid.NewGuid():N}");
         using (var stream = new FileStream(temp, JournalPathGuard.CreateFileStreamOptions(
             FileMode.CreateNew, FileAccess.Write, FileShare.None)))
         {
-            Span<byte> bytes = stackalloc byte[20];
-            if (!committedOffset.TryFormat(bytes, out int written, provider: CultureInfo.InvariantCulture))
-                throw new InvalidOperationException("Cannot encode the committed offset.");
-            stream.Write(bytes[..written]);
+            stream.Write(Encoding.ASCII.GetBytes(intent));
             stream.Flush(flushToDisk: true);
         }
         File.Move(temp, marker);
         SyncParentDirectory(journalPath);
+        return intent;
     }
 
     private static void DeletePendingMarker(string journalPath)
@@ -823,49 +863,91 @@ public sealed class ThreadJournalStore
         SyncParentDirectory(journalPath);
     }
 
-    // Called under the journal lock on recovery and before either kind of append. A failed
-    // marker read must never fall through to ordinary orphan adoption.
-    private void RecoverPendingAppend(string journalPath, long durableEnd)
+    private string? ReadPendingMarker(string journalPath, ThreadId threadId, JournalGeneration generation, out long start)
     {
+        start = 0;
         string marker = journalPath + ".pending";
-        string temp = marker + ".tmp";
-        if (File.Exists(temp))
-            File.Delete(temp); // Publication never started before the rename.
-
         JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, marker);
         try
         {
             using var input = File.OpenRead(marker);
-            Span<byte> bytes = stackalloc byte[20];
+            Span<byte> bytes = stackalloc byte[256];
             int count = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-            if (count == bytes.Length ||
-                !long.TryParse(bytes[..count], NumberStyles.None, CultureInfo.InvariantCulture, out long start) ||
-                start > durableEnd)
-                throw new InvalidDataException($"Invalid pending append offset for '{journalPath}'.");
+            string intent = Encoding.ASCII.GetString(bytes[..count]);
+            var fields = intent.Split('\n');
+            // Legacy offset-only markers cannot identify their logical owner. Never use
+            // an ambiguous or malformed marker to truncate or adopt journal bytes.
+            if (count == bytes.Length || fields.Length != 4 ||
+                !long.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out start) ||
+                fields[0] != start.ToString(CultureInfo.InvariantCulture) || fields[1] != threadId.Value ||
+                fields[2] != generation.Value.ToString(CultureInfo.InvariantCulture) ||
+                fields[3].Length != 32 || !Guid.TryParseExact(fields[3], "N", out _))
+                throw new InvalidDataException($"Invalid pending append marker for '{journalPath}'.");
+            return intent;
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return;
+            return null;
         }
+    }
 
-        // The reference transaction commits all frames together. Keep a committed batch
-        // after a crash during marker removal, but never adopt bytes beyond that transaction.
+    private void RequireUnchangedMarker(string path, ThreadId threadId, JournalGeneration generation, string? expected)
+    {
+        if (ReadPendingMarker(path, threadId, generation, out _) != expected)
+            throw new InvalidDataException($"Pending append changed for '{path}'.");
+    }
+
+    private async ValueTask RequireUnchangedTipAsync(
+        ThreadId threadId, JournalGeneration generation, JournalReference? expected, CancellationToken ct)
+    {
+        if (await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false) != expected)
+            throw new InvalidOperationException("Journal reference changed during recovery.");
+    }
+
+    private async ValueTask RecoverPendingAppendAsync(
+        string journalPath, ThreadId threadId, JournalGeneration generation, JournalReference? lastRef, CancellationToken ct)
+    {
+        JournalPathGuard.EnsureThreadDirectoryIdentity(_journalsRoot, threadId.Value);
+        string temp = journalPath + ".pending.tmp";
+        if (File.Exists(temp))
+            File.Delete(temp); // Publication never started before the rename.
+
+        var intent = ReadPendingMarker(journalPath, threadId, generation, out long start);
+        if (intent is null)
+            return;
+        long durableEnd = lastRef?.ByteEnd ?? 0;
+        if (start > durableEnd)
+            throw new InvalidDataException($"Invalid pending append offset for '{journalPath}'.");
+
+        // A crash after commit can leave a stale marker. Only the same attempt at the
+        // still-current start offset authorizes truncation.
+        FileStream? journal;
         try
         {
-            using var file = new FileStream(journalPath, FileMode.Open, FileAccess.Write, FileShare.Read);
-            if (file.Length < durableEnd)
-                throw new JournalVerificationException(JournalQuarantineReason.TruncatedLine,
-                    $"Journal '{journalPath}' is shorter than its committed reference.");
-            if (file.Length > durableEnd)
-                file.SetLength(durableEnd);
-            // A previous recovery may itself have stopped between truncate and fsync.
-            file.Flush(flushToDisk: true);
+            journal = new FileStream(journalPath, FileMode.Open, FileAccess.Write, FileShare.Read);
         }
         catch (FileNotFoundException ex)
         {
             if (durableEnd != 0)
                 throw new JournalVerificationException(JournalQuarantineReason.TruncatedLine,
                     $"Committed journal '{journalPath}' is missing.", ex);
+            journal = null;
+        }
+
+        using (journal)
+        {
+            await RequireUnchangedTipAsync(threadId, generation, lastRef, ct).ConfigureAwait(false);
+            RequireUnchangedMarker(journalPath, threadId, generation, intent);
+            if (journal?.Length < durableEnd)
+                throw new JournalVerificationException(JournalQuarantineReason.TruncatedLine,
+                    $"Journal '{journalPath}' is shorter than its committed reference.");
+            if (journal?.Length > durableEnd)
+            {
+                if (start != durableEnd)
+                    throw new InvalidDataException("Unexpected trailing bytes after a committed pending append.");
+                journal.SetLength(durableEnd);
+            }
+            journal?.Flush(flushToDisk: true);
         }
         DeletePendingMarker(journalPath);
     }
@@ -890,8 +972,15 @@ public sealed class ThreadJournalStore
     private static extern SafeFileHandle CreateFileW(string path, uint desiredAccess, FileShare shareMode,
         IntPtr securityAttributes, FileMode creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
 
-    private SemaphoreSlim GetLock(ThreadId threadId, JournalGeneration generation)
-        => _locks.GetOrAdd((threadId, generation), static _ => new SemaphoreSlim(1, 1));
+    private static SemaphoreSlim GetLock(string journalPath)
+    {
+        // GetJournalPath already returns an absolute normalized path. Fold case even
+        // on case-sensitive volumes so aliases never acquire different stripes.
+        uint hash = 2166136261;
+        foreach (char ch in journalPath)
+            hash = unchecked((hash ^ char.ToUpperInvariant(ch)) * 16777619);
+        return JournalLocks[hash % (uint)JournalLocks.Length];
+    }
 
     private static JournalFrameReference[] ToFrameReferences(IReadOnlyList<StoredJournalFrame> frames, bool recoveredOrphan)
     {

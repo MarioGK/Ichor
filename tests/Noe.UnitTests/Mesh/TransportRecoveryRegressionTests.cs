@@ -94,6 +94,118 @@ public sealed partial class PeerTransportAndReplicationTests
     }
 
     [Fact]
+    public async Task ExplicitClose_DiscardsAnInProgressAutomaticReconnect()
+    {
+        var local = Peer("closing", "0000000000000011");
+        var remote = Peer("late", "0000000000000022");
+        var network = new InMemoryPeerWireNetwork();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        network.RegisterNode(remote, async _ =>
+        {
+            started.TrySetResult();
+            await resume.Task.WaitAsync(stop.Token);
+        });
+        await using var sender = new LogicalPeerTransport(local, remote, network.RegisterNode(local),
+            options: new PeerTransportOptions { InitialReconnectDelay = TimeSpan.FromMilliseconds(1) });
+        var (client, server) = network.CreateChannelPair(local, remote, 1);
+        Assert.True(await sender.AttachChannelAsync(client));
+        await sender.SendAsync(MakeEnvelope(local, 1, PeerStream.Rpc, "pending"), stop.Token);
+        await server.CloseAsync("network_reset");
+        await started.Task.WaitAsync(stop.Token);
+        var loop = Assert.IsAssignableFrom<Task>(typeof(LogicalPeerTransport)
+            .GetField("_reconnectTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(sender));
+        await sender.CloseAsync();
+        resume.SetResult();
+        await loop.WaitAsync(stop.Token);
+        Assert.False(sender.HasActiveConnection);
+        Assert.Equal(1, network.TotalDials);
+        Assert.Equal(0, network.ActiveDuplexLinks);
+        Assert.Equal(1, sender.PendingTotalFrameCount);
+    }
+
+    [Fact]
+    public async Task DisplacedDisposeFailure_ReplacementSendsHelloReplaysAndReceives()
+    {
+        var (network, sender, receiver) = CreateTransports();
+        await using var disposeSender = sender;
+        await using var disposeReceiver = receiver;
+        var (client, server) = network.CreateChannelPair(sender.Local, receiver.Local, 1);
+        await using var disposeServer = server;
+        Assert.True(await sender.AttachChannelAsync(new CancellationCheckingChannel(client, _ => { }, failDispose: true)));
+        await sender.SendAsync(MakeEnvelope(sender.Local, 1, PeerStream.Rpc, "pending"), CancellationToken.None);
+        var (next, remote) = network.CreateChannelPair(sender.Local, receiver.Local, 2);
+        bool hello = false;
+        Assert.True(await sender.AttachChannelAsync(new CancellationCheckingChannel(next, frame =>
+            hello |= frame.Kind == PeerWireFrameKind.Hello)));
+        Assert.True(hello);
+        Assert.True(await receiver.AttachChannelAsync(remote));
+        await receiver.SendAsync(MakeEnvelope(receiver.Local, 2, PeerStream.Rpc, "reply"), CancellationToken.None);
+        await WaitUntilAsync(() => sender.LastAckedSeq(PeerStream.Rpc) == 1 && receiver.LastAckedSeq(PeerStream.Rpc) == 1);
+        Assert.Equal(1, sender.Snapshot.RetransmittedFrames);
+        Assert.Equal(1, sender.Snapshot.ReceivedFrames);
+        Assert.Equal(1, receiver.Snapshot.ReceivedFrames);
+    }
+
+    [Theory]
+    [InlineData(1, 8)]
+    [InlineData(8, 1)]
+    public async Task ReceiveWindow_ClampsAdmissionsToBothLocalAndAdvertisedLimits(int localWindow, int remoteWindow)
+    {
+        var local = Peer("small-a", "0000000000000011");
+        var remote = Peer("small-b", "0000000000000022");
+        var network = new InMemoryPeerWireNetwork();
+        await using var sender = new LogicalPeerTransport(local, remote, network.RegisterNode(local),
+            options: new PeerTransportOptions { AutoReconnect = false, ReceiveWindowSize = localWindow });
+        await using var receiver = new LogicalPeerTransport(remote, local, network.RegisterNode(remote),
+            options: new PeerTransportOptions { AutoReconnect = false, ReceiveWindowSize = remoteWindow });
+        var (client, server) = network.CreateChannelPair(local, remote, 1);
+        Assert.True(await sender.AttachChannelAsync(client));
+        Assert.True(await receiver.AttachChannelAsync(server));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await receiver.SendAsync(MakeEnvelope(remote, 1, PeerStream.Oplog, "after-hello"), stop.Token);
+        await WaitUntilAsync(() => sender.Snapshot.ReceivedFrames == 1);
+        network.Faults.DropPredicate = (_, _, frame) => frame.Kind == PeerWireFrameKind.Ack && frame.Stream == PeerStream.Rpc;
+        await sender.SendAsync(MakeEnvelope(local, 1, PeerStream.Rpc, "first"), stop.Token);
+        var blocked = sender.SendAsync(MakeEnvelope(local, 1, PeerStream.Rpc, "second"), stop.Token).AsTask();
+        Assert.False(blocked.IsCompleted);
+        Assert.Equal(1, sender.PendingTotalFrameCount);
+        await WaitUntilAsync(() => receiver.Snapshot.ReceivedFrames == 1);
+        network.Faults.DropPredicate = null;
+        await server.SendFrameAsync(PeerWireFrame.CreateAck(remote, 1, PeerStream.Rpc, 1), stop.Token);
+        await blocked.WaitAsync(stop.Token);
+        await WaitUntilAsync(() => sender.LastAckedSeq(PeerStream.Rpc) == 2);
+    }
+
+    [Fact]
+    public async Task ReceiveWindow_PreHelloGapRequestsBoundedReplayWithoutDisconnect()
+    {
+        var local = Peer("burst-a", "0000000000000011");
+        var remote = Peer("burst-b", "0000000000000022");
+        var network = new InMemoryPeerWireNetwork();
+        await using var sender = new LogicalPeerTransport(local, remote, network.RegisterNode(local),
+            options: new PeerTransportOptions { AutoReconnect = false });
+        await using var receiver = new LogicalPeerTransport(remote, local, network.RegisterNode(remote),
+            options: new PeerTransportOptions { AutoReconnect = false, ReceiveWindowSize = 2 });
+        int first = 0;
+        network.Faults.DropPredicate = (_, _, frame) => frame.Kind == PeerWireFrameKind.Hello ||
+            (frame.Kind == PeerWireFrameKind.Data && frame.Seq == 1 && Interlocked.Increment(ref first) == 1);
+        var (client, server) = network.CreateChannelPair(local, remote, 1);
+        Assert.True(await sender.AttachChannelAsync(client));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        for (int index = 1; index <= 5; index++)
+            await sender.SendAsync(MakeEnvelope(local, 1, PeerStream.Rpc, $"frame-{index}"), stop.Token);
+        Assert.True(await receiver.AttachChannelAsync(server));
+        await WaitUntilAsync(() => sender.LastAckedSeq(PeerStream.Rpc) == 5);
+        Assert.Equal(5, receiver.Snapshot.ReceivedFrames);
+        Assert.True(sender.Snapshot.RetransmittedFrames >= 4);
+        Assert.Equal(0, sender.PendingTotalFrameCount);
+        Assert.True(sender.HasActiveConnection);
+        Assert.Equal(1, sender.ConnectionGeneration);
+    }
+
+    [Fact]
     public async Task SameIncarnationTakeoverAtEnqueue_PreservesOutOfOrderWatermarkAfterKeyEviction()
     {
         var (network, sender, receiver) = CreateTransports(dedupeWindow: 1);
