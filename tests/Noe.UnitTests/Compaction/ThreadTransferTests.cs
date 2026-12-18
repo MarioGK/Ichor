@@ -150,6 +150,80 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.False(reader.Read());
     }
 
+    private async Task<ServiceProvider> OpenFollowerAsync(PeerId peer)
+    {
+        var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("promoted"))
+            .AddNoeAuthorityModeA(new(peer, NodeRole.Worker, Anchor, _ => NodeRole.Anchor, SqliteTransferStore.CoCommitAsync))
+            .AddNoeLedger().AddSingleton<ITransferSourceAgent>(_agent).AddSingleton<ITransferDestinationAgent>(_agent)
+            .AddNoeThreadTransfer().BuildServiceProvider();
+        foreach (var hosted in follower.GetServices<IHostedService>()) await hosted.StartAsync(default);
+        var store = follower.GetRequiredService<ITransferStore>();
+        Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt));
+        return follower;
+    }
+
+    private async Task<(CommittedCommand Entry, ThreadTransferRecord Record)> CommitOnSuccessorAsync(AnchorAuthorityLog anchor)
+    {
+        var peer = _request.ToPeer;
+        var promotion = (await anchor.TransferAsync(new(anchor.CurrentTerm, Anchor, peer), true, true, 0)).Value;
+        await using var successor = await OpenFollowerAsync(peer);
+        var log = successor.GetRequiredService<AnchorAuthorityLog>();
+        Assert.True((await log.ApplyReplicatedEntriesAsync([promotion])).IsSuccess);
+        var committed = await ReachAsync(Service(successor), TransferState.OwnershipCommitted);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var entries = log.FollowAsync(promotion.Index, timeout.Token).GetAsyncEnumerator();
+        Assert.True(await entries.MoveNextAsync());
+        return (entries.Current, committed);
+    }
+
+    [Fact]
+    public async Task FormerAuthorityReplaysCommitOverPrivateRequestedTransfer()
+    {
+        await using var former = await OpenAsync();
+        var service = Service(former);
+        var stale = Ok(await service.RequestAsync(_request with
+            { TransferId = TransferId.New(), CommandId = CommandId.New(), ToPeer = new("other") }));
+        Assert.Equal(TransferState.Requested, stale.State);
+
+        var anchor = former.GetRequiredService<AnchorAuthorityLog>();
+        var (entry, committed) = await CommitOnSuccessorAsync(anchor);
+        Assert.True(entry.Term > stale.AuthorityTerm);
+        Assert.True((await anchor.ApplyReplicatedEntriesAsync([entry])).IsSuccess);
+        var superseded = (await service.GetAsync(stale.TransferId))!;
+        Assert.Equal(TransferState.RolledBack, superseded.State);
+        Assert.Contains(Id.Value, superseded.Reason);
+        Assert.Equal(committed, await service.GetAsync(Id));
+        var owner = await former.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(new SqliteThreadOwnershipProvider().GetOwnership(unit, committed.ThreadId)));
+        Assert.Equal((committed.ToPeer, committed.DestinationEpoch, true), owner);
+    }
+
+    [Fact]
+    public async Task FormerAuthorityCannotSupersedeAnUnresolvedSubmission()
+    {
+        var request = _request with { TransferId = TransferId.New(), CommandId = CommandId.New() };
+        var proxy = Substitute.For<IAuthorityLog>();
+        proxy.CurrentTerm.Returns(AuthorityTerm.New());
+        proxy.IsAuthority.Returns(true);
+        proxy.SubmitAsync(Arg.Any<AuthoritativeCommand>(), Arg.Any<CancellationToken>())
+            .Returns(new CommandResult(request.CommandId, CommandStatus.PendingAuthority));
+        var agent = new InMemoryTransferAgent();
+        await using var former = await OpenAsync(s => s.AddSingleton(proxy)
+            .AddSingleton<ITransferSourceAgent>(agent).AddSingleton<ITransferDestinationAgent>(agent));
+        var service = Service(former);
+        Ok(await service.RequestAsync(request));
+        Assert.Equal(NoeErrorCode.AuthorityUnavailable, (await service.RunAsync(request.TransferId)).Error!.Code);
+
+        var anchor = former.GetRequiredService<AnchorAuthorityLog>();
+        var (entry, _) = await CommitOnSuccessorAsync(anchor);
+        await Assert.ThrowsAsync<InvalidDataException>(() => anchor.ApplyReplicatedEntriesAsync([entry]).AsTask());
+        var pending = (await former.GetRequiredService<ITransferStore>().ReadAsync(request.TransferId, default))!;
+        Assert.True(pending.CommitPending);
+        Assert.Equal(TransferState.DestinationPrepared, pending.Record.State);
+        Assert.Null(await service.GetAsync(Id));
+    }
+
     [Fact]
     public async Task PromotedFollowerKeepsAdmissionFrozenUntilReceiptBackedActivation()
     {
@@ -162,13 +236,7 @@ public sealed class ThreadTransferTests : IDisposable
         var entry = entries.Current;
         var peer = _request.ToPeer;
         var promotion = (await anchor.TransferAsync(new(anchor.CurrentTerm, Anchor, peer), true, true, entry.Index)).Value;
-        await using var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("promoted"))
-            .AddNoeAuthorityModeA(new(peer, NodeRole.Worker, Anchor, _ => NodeRole.Anchor, SqliteTransferStore.CoCommitAsync))
-            .AddNoeLedger().AddSingleton<ITransferSourceAgent>(_agent).AddSingleton<ITransferDestinationAgent>(_agent)
-            .AddNoeThreadTransfer().BuildServiceProvider();
-        foreach (var hosted in follower.GetServices<IHostedService>()) await hosted.StartAsync(default);
-        var store = follower.GetRequiredService<ITransferStore>();
-        Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt));
+        await using var follower = await OpenFollowerAsync(peer);
         var log = follower.GetRequiredService<AnchorAuthorityLog>();
         Assert.True((await log.ApplyReplicatedEntriesAsync([entry, promotion])).IsSuccess);
         Assert.True(log.IsAuthority);
@@ -192,6 +260,7 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.True(_agent.IsActivated(Id));
         await CheckReplay(false);
         Assert.Equal(TransferState.SourceRetired, (await service.GetAsync(Id))!.State);
+        Assert.Empty(await follower.GetRequiredService<IExecutionLedger>().ListUnsettledAsync(default).ToListAsync());
     }
 
     [Fact]
@@ -340,9 +409,10 @@ public sealed class ThreadTransferTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LostAuthorityReplyNeverRevivesSourceAndReconcilesViaOriginalReceipt(bool coCommit)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task LostAuthorityReplyNeverRevivesSourceAndReconcilesViaOriginalReceipt(bool coCommit, bool reconcileFirst)
     {
         await using (var provider = await OpenAsync(services => services.AddSingleton<IAuthorityLog>(sp =>
         {
@@ -358,6 +428,8 @@ public sealed class ThreadTransferTests : IDisposable
             var service = Service(provider);
             await ReachAsync(service, TransferState.DestinationPrepared);
             await Assert.ThrowsAsync<TimeoutException>(() => service.AdvanceAsync(Id).AsTask());
+            // AddNoeThreadTransfer supplies the transactional projection even without an explicit CoCommit.
+            Assert.Equal(TransferState.OwnershipCommitted, (await service.GetAsync(Id))!.State);
             Assert.False((await service.AbortAsync(Id, "unsafe")).IsSuccess);
             Assert.True(_agent.IsFrozen(_request.ThreadId));
         }
@@ -367,12 +439,15 @@ public sealed class ThreadTransferTests : IDisposable
         await foreach (var effect in ledger.ListUnsettledAsync()) unknown.Add(effect);
         var outstanding = Assert.Single(unknown);
         Assert.Equal(EffectState.OutcomeUnknown, outstanding.EffectState);
-        Assert.Equal(ReconcileOutcome.Confirmed, (await ledger.ReconcileAsync(outstanding.EffectId)).Outcome);
+        if (reconcileFirst)
+            Assert.Equal(ReconcileOutcome.Confirmed, (await ledger.ReconcileAsync(outstanding.EffectId)).Outcome);
         var recovered = Ok(await Service(after).RecoverTransferAsync(Id));
         Assert.Equal(TransferState.SourceRetired, recovered.State);
         Assert.True(_agent.IsActivated(Id));
         Assert.False(_agent.IsFrozen(_request.ThreadId));
-        Assert.Equal(1, (await ledger.GetEffectAsync(outstanding.EffectId)).Attempts);
+        var settled = await ledger.GetEffectAsync(outstanding.EffectId);
+        Assert.Equal(EffectState.Confirmed, settled.EffectState);
+        Assert.Equal(1, settled.Attempts);
 
         static async ValueTask<CommandResult> LoseReplyAsync(AnchorAuthorityLog log, AuthoritativeCommand command)
         {

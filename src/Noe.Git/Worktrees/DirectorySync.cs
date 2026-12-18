@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Noe.Git.Worktrees;
 
@@ -63,7 +64,18 @@ public class DirectorySync
     // A flushed file does not make the rename durable. Sync its containing directory too.
     public virtual void SyncDirectory(string directory)
     {
-        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD())) return;
+        if (OperatingSystem.IsWindows())
+        {
+            const uint GenericWrite = 0x40000000;
+            const uint FileFlagBackupSemantics = 0x02000000;
+            using var handle = CreateFileW(directory, GenericWrite, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, FileFlagBackupSemantics, IntPtr.Zero);
+            if (handle.IsInvalid || !FlushFileBuffers(handle))
+                throw Failure(directory, Marshal.GetLastWin32Error());
+            return;
+        }
+        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()))
+            throw new PlatformNotSupportedException("Directory synchronization is unavailable on this platform.");
         int fd = Open(directory, 0); // O_RDONLY
         if (fd < 0) throw Failure(directory);
         try
@@ -73,8 +85,16 @@ public class DirectorySync
         finally { Close(fd); }
     }
 
-    private static IOException Failure(string directory) =>
-        new($"Cannot sync directory '{directory}'.", new Win32Exception(Marshal.GetLastPInvokeError()));
+    private static IOException Failure(string directory, int? error = null) =>
+        new($"Cannot sync directory '{directory}'.", new Win32Exception(error ?? Marshal.GetLastPInvokeError()));
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint desiredAccess, FileShare shareMode,
+        IntPtr securityAttributes, FileMode creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlushFileBuffers(SafeFileHandle handle);
 
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
