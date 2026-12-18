@@ -33,9 +33,50 @@ public interface IAgentSpeculativeCompactionSession
     /// <summary>
     /// Under the owner's write fence, verify the epoch and call TryAdoptPreparedCompactionAsync.
     /// The session atomically checks generation and prefix identity, carries the entire appended
-    /// tail and checks fit. Only the session may publish the result to live conversation state.
+    /// tail and checks fit. Only the session may publish the result to live conversation state, and
+    /// it does so solely through <paramref name="publisher"/>: validate against
+    /// <see cref="AgentCompactionPublisher.Snapshot"/>, then <see cref="AgentCompactionPublisher.TryPublish"/>
+    /// with that cursor. A failed publish means a message landed in between: return
+    /// <see cref="AgentAdoptionStatus.Stale"/> without swapping. Adopted without a publish is refused.
     /// </summary>
-    Task<AgentAdoptionResult> TryAdoptCompaction(AgentCompactionPreparation prepared, CancellationToken ct);
+    Task<AgentAdoptionResult> TryAdoptCompaction(AgentCompactionPreparation prepared, AgentCompactionPublisher publisher,
+        CancellationToken ct);
+}
+
+/// <summary>
+/// Backend-issued compare-and-swap publisher for one adoption of one Direct API session. It never
+/// overwrites a steer, user or assistant message that lands after the session validated its snapshot.
+/// </summary>
+public sealed class AgentCompactionPublisher
+{
+    private readonly DirectApiSessionState _state;
+    private readonly ProviderSession _owner;
+    private int _published;
+
+    internal AgentCompactionPublisher(DirectApiSessionState state, ProviderSession owner)
+    {
+        _state = state;
+        _owner = owner;
+    }
+
+    /// <summary>True once a publish succeeded.</summary>
+    public bool Published => Volatile.Read(ref _published) != 0;
+
+    /// <summary>The live transport messages and the cursor to pass to <see cref="TryPublish"/>.</summary>
+    public IReadOnlyList<DirectApiMessage> Snapshot(out long cursor) => _state.SnapshotMessages(out cursor);
+
+    /// <summary>
+    /// Replaces the live messages with <paramref name="rewrite"/>(current) only if nothing changed since
+    /// <paramref name="expectedCursor"/> and the owner is still the adopting one. Single use.
+    /// </summary>
+    public bool TryPublish(long expectedCursor,
+        Func<IReadOnlyList<DirectApiMessage>, IEnumerable<DirectApiMessage>?> rewrite, long? estimatedTokens = null)
+    {
+        ArgumentNullException.ThrowIfNull(rewrite);
+        if (Published || !_state.TryReplaceMessages(expectedCursor, rewrite, estimatedTokens, _owner)) return false;
+        Volatile.Write(ref _published, 1);
+        return true;
+    }
 }
 
 /// <summary>Adapts the host's session lookup to the Direct API provider's speculative backend.</summary>
@@ -125,14 +166,16 @@ public sealed class CodeAltaSessionSpeculativeBackend(
         if (validity != PreparedCompactionValidity.Valid)
             return CompactionProvider.Reject(validity == PreparedCompactionValidity.StaleEpoch ? "StaleEpoch" : "StaleCursor");
 
-        // Do not follow the native swap with a second, unconditional ReplaceMessages. That
-        // would overwrite turns arriving while CodeAlta is journaling the checkpoint.
-        var result = await stage.Agent.TryAdoptCompaction(stage.Prepared, ct);
+        // Never follow the native swap with an unconditional ReplaceMessages: that would overwrite
+        // turns arriving while CodeAlta is journaling the checkpoint. The session publishes through a
+        // compare-and-swap on the transport cursor, which fails if any message landed after it validated.
+        var publisher = new AgentCompactionPublisher(state, session);
+        var result = await stage.Agent.TryAdoptCompaction(stage.Prepared, publisher, ct);
         return result.Status switch
         {
-            AgentAdoptionStatus.Adopted => new(CompactionOutcomeKind.Compacted, result.TokensBefore,
-                result.TokensAfter, handle.CutIndex, null, null),
-            AgentAdoptionStatus.Stale => CompactionProvider.Reject("StaleCursor"),
+            AgentAdoptionStatus.Adopted when publisher.Published => new(CompactionOutcomeKind.Compacted,
+                result.TokensBefore, result.TokensAfter, handle.CutIndex, null, null),
+            AgentAdoptionStatus.Adopted or AgentAdoptionStatus.Stale => CompactionProvider.Reject("StaleCursor"),
             _ => CompactionProvider.Reject(result.Status.ToString())
         };
     }

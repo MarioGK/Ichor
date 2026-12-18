@@ -57,11 +57,12 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
     private readonly IAcpClientHandler _handler;
     private readonly ConcurrentDictionary<long, PendingRequest> _pending = new();
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly Lock _disposeLock = new();
     private Task _readerTask = Task.CompletedTask;
+    private Task? _disposeTask;
     private long _nextId;
     private volatile Exception? _fault;
     private int _closed;
-    private int _disposed;
 
     public AntigravityAcpConnection(
         IAntigravityAcpTransport transport,
@@ -140,11 +141,17 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         return _transport.SendLineAsync(frame.ToJsonString(), ct);
     }
 
-    public async ValueTask DisposeAsync()
+    /// <summary>Disposes once; concurrent and repeated callers all await the same teardown (transport closed and disposed).</summary>
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
+        Task disposeTask;
+        lock (_disposeLock)
+            disposeTask = _disposeTask ??= DisposeCoreAsync();
+        return new ValueTask(disposeTask);
+    }
 
+    private async Task DisposeCoreAsync()
+    {
         await _lifetime.CancelAsync().ConfigureAwait(false);
         await CloseTransportAsync().ConfigureAwait(false);
         try
@@ -271,8 +278,9 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
                 return;
             }
 
-            bool hasResult = root.TryGetProperty("result", out var result);
-            bool hasError = root.TryGetProperty("error", out var error);
+            // "error": null means no error; a null result beside a real error is tolerated as absent.
+            bool hasError = root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null;
+            bool hasResult = root.TryGetProperty("result", out var result) && !(hasError && result.ValueKind == JsonValueKind.Null);
             if (!hasId || hasResult == hasError)
                 throw new AntigravityProtocolException("ACP frame is neither a request, a notification nor a response.");
 
@@ -284,7 +292,9 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
             {
                 if (error.ValueKind != JsonValueKind.Object)
                     throw new AntigravityProtocolException("ACP error response is not an object.");
-                int code = error.TryGetProperty("code", out var c) && c.TryGetInt32(out var parsed) ? parsed : AcpErrorCodes.InternalError;
+                int code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var parsed)
+                    ? parsed
+                    : AcpErrorCodes.InternalError;
                 string message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "Unknown ACP error.";
                 response = new AcpResponse(null, new AcpRpcError(code, message), null);
             }

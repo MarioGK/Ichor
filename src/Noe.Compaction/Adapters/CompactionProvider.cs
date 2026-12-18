@@ -4,14 +4,19 @@ using Noe.Primitives;
 
 namespace Noe.Compaction.Adapters;
 
-/// <summary>Expose a coordinated preparation path to K01 without changing the provider's probe or turn behavior.</summary>
-internal sealed class CompactionProvider(INoeProviderAdapter provider, IPreparedCompactionSupport support)
-    : INoeProviderAdapter
+/// <summary>
+/// Expose a coordinated preparation path to K01 without changing the provider's probe or turn behavior.
+/// <paramref name="available"/> lets the coordinator withdraw support (for example when its observed
+/// transport is not installed) so K01 never prepares only to fail CapabilityNotSupported on cooldown.
+/// </summary>
+internal sealed class CompactionProvider(INoeProviderAdapter provider, IPreparedCompactionSupport support,
+    Func<bool>? available = null) : INoeProviderAdapter
 {
     public ProviderInstanceId InstanceId => provider.InstanceId;
     public ProviderGeneration Generation => provider.Generation;
     public ProviderCapabilities Capabilities => provider.Capabilities;
-    public IPreparedCompactionSupport? PreparedCompaction => provider.PreparedCompaction == null ? null : support;
+    public IPreparedCompactionSupport? PreparedCompaction =>
+        provider.PreparedCompaction == null || available?.Invoke() == false ? null : support;
     public Task<ProbeResult> ProbeAsync(CancellationToken ct) => provider.ProbeAsync(ct);
     public Task<ProviderSession> OpenSessionAsync(OpenSessionRequest request, CancellationToken ct) =>
         provider.OpenSessionAsync(request, ct);

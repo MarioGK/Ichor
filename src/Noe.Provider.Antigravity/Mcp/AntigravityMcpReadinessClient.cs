@@ -117,10 +117,14 @@ public sealed class AntigravityMcpReadinessClient : IMcpReadinessClient, IDispos
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.TryAddWithoutValidation("Connect-Protocol-Version", "1");
 
+        // HttpClient.Timeout stops at the response headers (ResponseHeadersRead); this bounds the body read as well.
+        using var requestTimeout = new CancellationTokenSource(_options.RequestTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, requestTimeout.Token);
+
         HttpResponseMessage response;
         try
         {
-            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -150,11 +154,20 @@ public sealed class AntigravityMcpReadinessClient : IMcpReadinessClient, IDispos
             byte[] body;
             try
             {
-                body = await ReadBoundedAsync(response.Content, ct).ConfigureAwait(false);
+                body = await ReadBoundedAsync(response.Content, linked.Token).ConfigureAwait(false);
             }
             catch (InvalidDataException ex)
             {
                 return AntigravityMcpReadinessSnapshot.Failure(status, ex.Message, retryable: false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return AntigravityMcpReadinessSnapshot.Failure(status, "GetMcpServerStates response body timed out.", retryable: true);
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException)
+            {
+                // A reset or truncated body is a transient transport fault, never an exception out of the poll loop.
+                return AntigravityMcpReadinessSnapshot.Failure(status, $"GetMcpServerStates response body failed: {ex.GetType().Name}.", retryable: true);
             }
 
             return Evaluate(body, serverNames, status);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Noe.Contracts.Providers;
@@ -124,7 +125,7 @@ internal sealed class AntigravityTurnTranslator(EventStamper stamp, AntigravityC
         }
 
         if (update.TryGetProperty("cost", out var cost) && cost.ValueKind == JsonValueKind.Object
-            && Str(cost, "currency") is "USD" && cost.TryGetProperty("amount", out var amount) && amount.TryGetDecimal(out var usd))
+            && Str(cost, "currency") is "USD" && cost.TryGetProperty("amount", out var amount) && TryGetAmount(amount, out var usd))
             usage = usage with { CostUsd = usd };
 
         LastUsage = usage;
@@ -183,6 +184,18 @@ internal sealed class AntigravityTurnTranslator(EventStamper stamp, AntigravityC
 
     private static string? Str(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    /// <summary>A JSON number, or a plain decimal string ("0.01"); anything else is ignored rather than thrown on.</summary>
+    private static bool TryGetAmount(JsonElement amount, out decimal value)
+    {
+        value = 0m;
+        return amount.ValueKind switch
+        {
+            JsonValueKind.Number => amount.TryGetDecimal(out value),
+            JsonValueKind.String => decimal.TryParse(amount.GetString(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value),
+            _ => false,
+        };
+    }
 
     private static long? Int(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : null;
