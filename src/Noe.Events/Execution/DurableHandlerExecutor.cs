@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Noe.Abstractions.Events;
 using Noe.Abstractions.Policy;
@@ -5,9 +9,11 @@ using Noe.Abstractions.Queues;
 using Noe.Contracts.Events;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
+using Noe.Events.Bus;
 using Noe.Events.Replay;
 using Noe.Events.Runtime;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
 
 namespace Noe.Events.Execution;
 
@@ -97,7 +103,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         CancellationToken ct = default)
     {
         var status = activate ? EventHandlerStatus.Active : EventHandlerStatus.ApprovalRequired;
-        var record = HandlerVersionRecord.FromScript(handlerId, versionId ?? HandlerVersionId.New(), projectId, scriptSource, status, _time.GetUtcNow(), source);
+        var record = HandlerVersionRecord.FromScript(handlerId, versionId ?? HandlerVersionId.New(), projectId, scriptSource, status, _time.GetUtcNow(), source, ct);
         await _registry.RegisterVersionAsync(record, ct).ConfigureAwait(false);
         if (activate)
         {
@@ -152,8 +158,14 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
     }
 
     /// <summary>Admit an event for every matching registration of a handler version (one durable run each).</summary>
-    public async ValueTask<IReadOnlyList<EventHandlerRunRecord>> ScheduleAsync(
-        HandlerVersionId versionId, NoeEventEnvelope envelope, string? subject = null, CancellationToken ct = default)
+    public ValueTask<IReadOnlyList<EventHandlerRunRecord>> ScheduleAsync(
+        HandlerVersionId versionId, NoeEventEnvelope envelope, string? subject = null, CancellationToken ct = default) =>
+        ScheduleAsync(versionId, envelope, subject, runIdFor: null, ct);
+
+    /// <param name="runIdFor">The id of the run admitted for a registration; <c>null</c> mints a new one. A deterministic
+    /// id makes admission idempotent: a repeat creates nothing and re-enqueues nothing (both are keyed by the id).</param>
+    private async ValueTask<IReadOnlyList<EventHandlerRunRecord>> ScheduleAsync(
+        HandlerVersionId versionId, NoeEventEnvelope envelope, string? subject, Func<EventRegistration, HandlerRunId>? runIdFor, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         var version = await _registry.GetVersionAsync(versionId, ct).ConfigureAwait(false)
@@ -171,7 +183,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             throw new HandlerVersionDriftException(versionId, "ScriptDigest", version.ScriptDigest.Value, scriptDigest.Value);
         }
 
-        var matched = Match(script, evt);
+        var matched = Match(script, evt, ct);
         if (matched.Count == 0)
         {
             return [];
@@ -182,7 +194,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         var now = NowMs;
         HandlerRunState NewRun(EventRegistration registration, Sha256Digest policyDigest)
         {
-            var runId = HandlerRunId.New();
+            var runId = runIdFor?.Invoke(registration) ?? HandlerRunId.New();
             return new HandlerRunState
             {
                 RunId = runId,
@@ -227,7 +239,19 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         foreach (var registration in matched)
         {
             var run = NewRun(registration, policyDigest);
-            await _runs.CreateAsync(run, ct).ConfigureAwait(false);
+            if (!await _runs.CreateAsync(run, ct).ConfigureAwait(false))
+            {
+                // A deterministic id admitted before (a redelivered router dispatch): never a second run. Its item is
+                // enqueued again only while the run is still Queued (a crash between creating and enqueueing it); the
+                // queue dedupes the key, and a run that already started is left to its own items.
+                run = await _runs.GetAsync(run.RunId, ct).ConfigureAwait(false) ?? run;
+                if (run.Status != EventHandlerRunStatus.Queued)
+                {
+                    records.Add(run.ToRecord());
+                    continue;
+                }
+            }
+
             await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RunKey(run.RunId), null, null, ct).ConfigureAwait(false);
             records.Add(run.ToRecord());
         }
@@ -235,10 +259,10 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         return records;
     }
 
-    private static List<EventRegistration> Match(CompiledEventScript script, EventEnvelope evt)
+    private static List<EventRegistration> Match(CompiledEventScript script, EventEnvelope evt, CancellationToken ct)
     {
         var matched = new List<EventRegistration>();
-        foreach (var registration in ExecutionScripts.Register(script).For(evt.Type))
+        foreach (var registration in ExecutionScripts.Register(script, ct).For(evt.Type))
         {
             if (string.Equals(registration.Routing, "react", StringComparison.Ordinal)
                 && EventDocuments.Evaluate(registration.Filter, evt, "registration-" + registration.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)).Matched)
@@ -326,9 +350,12 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
     }
 
     /// <summary>
-    /// Process one leased <c>handler_runs</c> item and acknowledge it (or release it for a retry). An item that is not
-    /// this executor's (no recognized <c>kind</c>: another consumer shares the queue) is never acknowledged: it is
-    /// released with <see cref="DurableEventsOptions.ForeignItemRetryAfter"/> for its owner
+    /// Process one leased <c>handler_runs</c> item and acknowledge it (or release it for a retry). A V01 router dispatch
+    /// (<see cref="HandlerDispatchPayload"/>: no <c>kind</c>, a <c>subscriptionId</c>, a <c>versionId</c> and its
+    /// <c>events</c>) is admitted: each event is scheduled on the dispatched version under run ids derived from the
+    /// dispatch, so a redelivered dispatch admits nothing twice (<see cref="HandlerLeaseOutcome.Admitted"/>). Any other
+    /// item that is not this executor's (no recognized <c>kind</c>: another consumer shares the queue) is never
+    /// acknowledged: it is released with <see cref="DurableEventsOptions.ForeignItemRetryAfter"/> for its owner
     /// (<see cref="HandlerLeaseOutcome.Released"/>). One that cannot be read at all (not a JSON object, or one of this
     /// executor's kinds without its id) is dead-lettered at once (<see cref="HandlerLeaseOutcome.DeadLettered"/>).
     /// </summary>
@@ -350,6 +377,26 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
                 return HandlerLeaseOutcome.DeadLettered;
         }
 
+        HandlerDispatchPayload? dispatch = null;
+        if (item.Kind == HandlerRunItemKind.Dispatch)
+        {
+            try
+            {
+                dispatch = JsonSerializer.Deserialize<HandlerDispatchPayload>(lease.PayloadJson, NoeJsonConventions.Options);
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
+            {
+                dispatch = null;
+            }
+
+            if (dispatch?.Events is null || dispatch.Events.Any(static e => e is null))
+            {
+                await _queue.NackAsync(lease, new QueueFailure(
+                    "a router dispatch item that cannot be read", "MalformedItem", Permanent: true), CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.DeadLettered;
+            }
+        }
+
         HandlerLeaseOutcome outcome;
         string? retryReason = null;
         var executedRun = item.Kind is HandlerRunItemKind.Run or HandlerRunItemKind.Resume ? item.RunId : null;
@@ -359,12 +406,28 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             {
                 HandlerRunItemKind.Run => await ExecuteRunAsync(item.RunId!.Value, resume: false, ct).ConfigureAwait(false),
                 HandlerRunItemKind.Resume => await ExecuteRunAsync(item.RunId!.Value, resume: true, ct).ConfigureAwait(false),
+                HandlerRunItemKind.Dispatch => await AdmitDispatchAsync(lease, dispatch!, ct).ConfigureAwait(false),
                 _ => await FireWaitTimeoutAsync(item.WaitId!, ct).ConfigureAwait(false),
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await _queue.NackAsync(lease, new QueueFailure("cancelled", "Cancelled", RetryAfter: TimeSpan.Zero), CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                if (executedRun is { } cancelledRun && lease.Attempt >= lease.MaxAttempts)
+                {
+                    // The queue dead-letters the item on this nack too (attempts >= max_attempts): a shutdown during the
+                    // last attempt must stop the run visibly, never leave it Running with nothing to move it (FX-EVSEC3 M2,
+                    // the RNEW4-M13 rule). The interruption is written with CancellationToken.None so it persists.
+                    await InterruptExhaustedRunAsync(cancelledRun, ExhaustedItemMessage(lease.Attempt,
+                        "cancelled: the host stopped during the item's last attempt")).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await _queue.NackAsync(lease, new QueueFailure("cancelled", "Cancelled", RetryAfter: TimeSpan.Zero), CancellationToken.None).ConfigureAwait(false);
+            }
+
             throw;
         }
         catch (Exception ex)
@@ -381,7 +444,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
                 if (executedRun is { } runId && lease.Attempt >= lease.MaxAttempts)
                 {
                     // The queue dead-letters this item now: stop the run visibly rather than leave it Running (RNEW4-M13).
-                    await InterruptExhaustedRunAsync(runId, lease.Attempt, retryReason).ConfigureAwait(false);
+                    await InterruptExhaustedRunAsync(runId, ExhaustedItemMessage(lease.Attempt, retryReason)).ConfigureAwait(false);
                     outcome = HandlerLeaseOutcome.Interrupted;
                 }
             }
@@ -398,16 +461,18 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         return outcome;
     }
 
-    private async ValueTask InterruptExhaustedRunAsync(HandlerRunId runId, int attempts, string? lastError)
+    private static string ExhaustedItemMessage(int attempts, string? lastError) => string.Create(CultureInfo.InvariantCulture,
+        $"RetriesExhausted: the run's queue item failed {attempts} attempt(s) and was dead-lettered; the run was stopped and needs you. Last error: {lastError ?? "infrastructure fault"}");
+
+    /// <summary>Stop a non-terminal run as <c>Interrupted</c>/<c>RetriesExhausted</c> (written with <see cref="CancellationToken.None"/>).</summary>
+    private async ValueTask<bool> InterruptExhaustedRunAsync(HandlerRunId runId, string message)
     {
         var run = await _runs.GetAsync(runId, CancellationToken.None).ConfigureAwait(false);
         if (run is null || run.IsTerminal)
         {
-            return;
+            return false;
         }
 
-        var message = string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"RetriesExhausted: the run's queue item failed {attempts} attempt(s) and was dead-lettered; the run was stopped and needs you. Last error: {lastError ?? "infrastructure fault"}");
         var now = NowMs;
         await _runs.UpdateAsync(run with
         {
@@ -417,6 +482,35 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             CompletedAtMs = now,
             UpdatedAtMs = now,
         }, CancellationToken.None).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Admit a V01 router dispatch (L2): schedule each of its events on the dispatched version. A run's id is derived from
+    /// the dispatch item, the event and the registration, so a redelivered or retried dispatch finds its runs already
+    /// created and their run items already enqueued instead of admitting them twice.
+    /// </summary>
+    private async ValueTask<HandlerLeaseOutcome> AdmitDispatchAsync(QueueLease lease, HandlerDispatchPayload dispatch, CancellationToken ct)
+    {
+        var dispatchKey = lease.IdempotencyKey ?? "item:" + lease.Id.ToString(CultureInfo.InvariantCulture);
+        foreach (var envelope in dispatch.Events)
+        {
+            await ScheduleAsync(dispatch.VersionId, envelope, null, registration => DispatchRunId(dispatchKey, envelope.EventId, registration.Index), ct)
+                .ConfigureAwait(false);
+        }
+
+        return HandlerLeaseOutcome.Admitted;
+    }
+
+    /// <summary>A deterministic (version 8) run id for one registration of one event of one router dispatch.</summary>
+    internal static HandlerRunId DispatchRunId(string dispatchKey, EventId eventId, int registrationIndex)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture,
+            $"noe-dispatch-run\0{dispatchKey}\0{eventId.Value}\0{registrationIndex}")), hash);
+        hash[6] = (byte)((hash[6] & 0x0F) | 0x80);
+        hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
+        return new HandlerRunId(new Guid(hash[..16], bigEndian: true).ToString("D"));
     }
 
     private async ValueTask<HandlerLeaseOutcome> ExecuteRunAsync(HandlerRunId runId, bool resume, CancellationToken ct)
@@ -870,17 +964,20 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             await _ledger.CompleteCallAsync(subscription.CallIdentity, new CallResult(CallResultEnvelope.Ok(subscription.ResultJson)), ct).ConfigureAwait(false);
             return true;
         }
-        catch (InvalidOperationException ex)
+        catch (InvalidOperationException ex) when (LedgerRefusals.IsSecretRejection(ex))
         {
-            if (LedgerRefusals.IsSecretRejection(ex))
-            {
-                return false;
-            }
-
-            // D07 refuses a missing or already-settled call with the same exception type. With a reader, tell those
-            // apart from a refusal positively: a begun call that is still open was refused for its result.
+            return false;
+        }
+        catch (InvalidOperationException ex) when (LedgerRefusals.IsCallRefusal(ex))
+        {
+            // D07 refuses a missing or already-settled call (and a secret-request call) with this one message. With a
+            // reader, tell those apart from a refusal positively: a begun call that is still open was refused.
             return await FindRecordedCallAsync(subscription.HandlerRunId, subscription.CallIdentity, ct).ConfigureAwait(false) is not { Completed: false };
         }
+
+        // Anything else (a stopping writer's ChannelClosedException or ObjectDisposedException, a locked database, …) is
+        // an infrastructure fault, not a refusal (FX-EVSEC3 L1): it propagates, the resolved wait keeps its result, and a
+        // retry or RecoverAsync settles the still-open call later.
     }
 
     private async ValueTask<RecordedCall?> FindRecordedCallAsync(HandlerRunId runId, Noe.Primitives.CallIdentity identity, CancellationToken ct)
@@ -917,11 +1014,28 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         var staleBefore = NowMs - (long)_options.LeaseVisibility.TotalMilliseconds;
         foreach (var run in await _runs.ListByStatusAsync(EventHandlerRunStatus.Running, ct).ConfigureAwait(false))
         {
-            if (run.UpdatedAtMs <= staleBefore)
+            if (run.UpdatedAtMs > staleBefore)
             {
-                await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RecoverKey(run.RunId, run.Attempt), null, null, ct).ConfigureAwait(false);
-                touched++;
+                continue;
             }
+
+            // Each recovery item is a fresh queue item with a fresh MaxQueueAttempts budget: without a run-level cap a
+            // run that keeps crashing its host would be recovered forever (FX-EVSEC3 M3).
+            var retries = await RetryAttemptsAsync(run, ct).ConfigureAwait(false);
+            if (retries >= _options.MaxTotalAttempts)
+            {
+                var message = string.Create(CultureInfo.InvariantCulture,
+                    $"RetriesExhausted: the run was executed {retries} time(s) outside resumes of a resolved wait (limit {_options.MaxTotalAttempts}) and was stopped instead of being recovered again; it needs you.");
+                if (await InterruptExhaustedRunAsync(run.RunId, message).ConfigureAwait(false))
+                {
+                    touched++;
+                }
+
+                continue;
+            }
+
+            await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RecoverKey(run.RunId, run.Attempt), null, null, ct).ConfigureAwait(false);
+            touched++;
         }
 
         foreach (var subscription in await _waits.ListByStateAsync(WaitSubscriptionState.Waiting, ct).ConfigureAwait(false))
@@ -961,6 +1075,17 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         }
 
         return touched;
+    }
+
+    /// <summary>
+    /// The run's executions that were not the resume of a resolved <c>events.waitFor</c>: its first execution,
+    /// infrastructure retries and recoveries. A run legitimately resumes once per wait, so waits never count against
+    /// <see cref="DurableEventsOptions.MaxTotalAttempts"/>.
+    /// </summary>
+    private async ValueTask<int> RetryAttemptsAsync(HandlerRunState run, CancellationToken ct)
+    {
+        var resolvedWaits = (await _waits.ListByRunAsync(run.RunId, ct).ConfigureAwait(false)).Count(static w => w.IsResolved);
+        return Math.Max(0, run.Attempt - resolvedWaits);
     }
 
     /// <summary>
