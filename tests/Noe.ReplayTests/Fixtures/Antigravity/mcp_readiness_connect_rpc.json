@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "kind": "http_probe",
+  "harness": "antigravity",
+  "protocol": "antigravity.connect-rpc",
+  "version": "1.5.29",
+  "scenario": "mcp_readiness_connect_rpc",
+  "parityIds": ["T05"],
+  "metadata": {
+    "description": "Antigravity profile MCP server readiness polling over Connect-RPC GetMcpServerStates including initializing, terminal (READY/ERROR/DISABLED_BY_ADMIN), and partial-server states.",
+    "reference": "apps/server/src/provider/acp/AntigravityAcpSupport.ts (waitForAntigravityProfileMcpServers)",
+    "logLineSample": "I1218 16:00:00.000000 12345 server.go:412] Language server listening on random port at 43210 for HTTP",
+    "configuredMcpNames": ["noe", "myplugin_docs", "admin_disabled"],
+    "capturedAt": "2026-12-18"
+  },
+  "cases": [
+    {
+      "name": "poll_1_initializing_not_settled",
+      "request": {
+        "method": "POST",
+        "path": "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
+        "headers": {
+          "content-type": "application/json",
+          "Connect-Protocol-Version": "1"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "states": [
+            {
+              "spec": { "serverName": "noe" },
+              "status": "MCP_SERVER_STATUS_READY"
+            },
+            {
+              "spec": { "serverName": "myplugin_docs" },
+              "status": "MCP_SERVER_STATUS_INITIALIZING"
+            },
+            {
+              "spec": { "serverName": "admin_disabled" },
+              "status": "MCP_SERVER_STATUS_DISABLED_BY_ADMIN"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "settled": false,
+        "pendingServers": ["myplugin_docs"]
+      }
+    },
+    {
+      "name": "poll_2_missing_server_not_settled",
+      "request": {
+        "method": "POST",
+        "path": "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
+        "headers": {
+          "content-type": "application/json",
+          "Connect-Protocol-Version": "1"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "states": [
+            {
+              "spec": { "serverName": "noe" },
+              "status": "MCP_SERVER_STATUS_READY"
+            },
+            {
+              "spec": { "serverName": "admin_disabled" },
+              "status": "MCP_SERVER_STATUS_DISABLED_BY_ADMIN"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "settled": false,
+        "pendingServers": ["myplugin_docs"]
+      }
+    },
+    {
+      "name": "poll_3_all_terminal_settled",
+      "request": {
+        "method": "POST",
+        "path": "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
+        "headers": {
+          "content-type": "application/json",
+          "Connect-Protocol-Version": "1"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "states": [
+            {
+              "spec": { "serverName": "noe" },
+              "status": "MCP_SERVER_STATUS_READY"
+            },
+            {
+              "spec": { "serverName": "myplugin_docs" },
+              "status": "MCP_SERVER_STATUS_ERROR"
+            },
+            {
+              "spec": { "serverName": "admin_disabled" },
+              "status": "MCP_SERVER_STATUS_DISABLED_BY_ADMIN"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "settled": true,
+        "pendingServers": []
+      }
+    }
+  ]
+}

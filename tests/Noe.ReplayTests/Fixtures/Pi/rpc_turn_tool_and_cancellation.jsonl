@@ -1,0 +1,26 @@
+{"type":"transcript_start","schemaVersion":1,"harness":"pi","protocol":"pi.rpc-jsonl","version":"1.4.0","scenario":"rpc_turn_tool_and_cancellation","parityIds":["T06"],"metadata":{"description":"Pi LF-delimited JSONL RPC session: get_state, prompt turn with thinking/text deltas and tool execution lifecycle, followed by a second turn cancelled via abort."}}
+{"type":"expect_outbound","label":"get_state","frame":{"type":"get_state","id":"noe-0"}}
+{"type":"emit_inbound","label":"response:get_state","frame":{"type":"response","id":"noe-0","command":"get_state","success":true,"data":{"model":{"provider":"openrouter","id":"deepseek/deepseek-v4.1-flash","contextWindow":1048576,"maxTokens":131072},"thinkingLevel":"high","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/pi-sessions/session-turn-01.jsonl","sessionId":"00000000-0000-4000-8000-000000000010","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}}}
+{"type":"expect_outbound","label":"prompt.turn_1","frame":{"type":"prompt","id":"noe-1","message":"Read global.json and report the SDK version.","streamingBehavior":"steer"}}
+{"type":"emit_inbound","label":"response:prompt.turn_1","frame":{"type":"response","id":"noe-1","command":"prompt","success":true}}
+{"type":"emit_inbound","label":"agent_start.1","frame":{"type":"agent_start"}}
+{"type":"emit_inbound","label":"message_start.user","frame":{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"Read global.json and report the SDK version."}],"timestamp":1797611700000}}}
+{"type":"emit_inbound","label":"message_end.user","frame":{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Read global.json and report the SDK version."}],"timestamp":1797611700000}}}
+{"type":"emit_inbound","label":"message_start.assistant","frame":{"type":"message_start","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"openrouter","model":"deepseek/deepseek-v4.1-flash","stopReason":"pending","timestamp":1797611700100}}}
+{"type":"emit_inbound","label":"message_update.thinking","frame":{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"I will read global.json."}}}
+{"type":"emit_inbound","label":"tool_execution_start","frame":{"type":"tool_execution_start","toolCallId":"call_pi_read_01","toolName":"read","args":{"path":"global.json"}}}
+{"type":"emit_inbound","label":"tool_execution_update","frame":{"type":"tool_execution_update","toolCallId":"call_pi_read_01","toolName":"read","partialResult":{"content":[{"type":"text","text":"{\"sdk\":{\"version\":\"11.0.100\"}}"}]}}}
+{"type":"emit_inbound","label":"tool_execution_end","frame":{"type":"tool_execution_end","toolCallId":"call_pi_read_01","toolName":"read","isError":false,"result":{"content":[{"type":"text","text":"{\"sdk\":{\"version\":\"11.0.100\"}}"}]}}}
+{"type":"emit_inbound","label":"message_update.text","frame":{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"SDK version is 11.0.100."}}}
+{"type":"emit_inbound","label":"message_end.assistant","frame":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"SDK version is 11.0.100."}],"stopReason":"stop","usage":{"input":1840,"output":24,"cacheRead":1024,"cacheWrite":0,"totalTokens":1864}}}}
+{"type":"emit_inbound","label":"agent_end.1","frame":{"type":"agent_end","messages":[],"willRetry":false}}
+{"type":"emit_inbound","label":"agent_settled.1","frame":{"type":"agent_settled"}}
+{"type":"expect_outbound","label":"prompt.turn_2_to_cancel","frame":{"type":"prompt","id":"noe-2","message":"Run a full exhaustive repository analysis.","streamingBehavior":"steer"}}
+{"type":"emit_inbound","label":"response:prompt.turn_2","frame":{"type":"response","id":"noe-2","command":"prompt","success":true}}
+{"type":"emit_inbound","label":"agent_start.2","frame":{"type":"agent_start"}}
+{"type":"emit_inbound","label":"message_update.partial","frame":{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Scanning..."}}}
+{"type":"expect_outbound","label":"abort","frame":{"type":"abort","id":"noe-3"}}
+{"type":"emit_inbound","label":"response:abort","frame":{"type":"response","id":"noe-3","command":"abort","success":true}}
+{"type":"emit_inbound","label":"agent_end.2","frame":{"type":"agent_end","messages":[],"willRetry":false}}
+{"type":"emit_inbound","label":"agent_settled.aborted","frame":{"type":"agent_settled","aborted":true}}
+{"type":"runtime_exit","status":"success","exitCode":0}

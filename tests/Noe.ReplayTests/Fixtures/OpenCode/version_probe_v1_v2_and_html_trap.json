@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "kind": "http_probe",
+  "harness": "opencode",
+  "protocol": "opencode.http-probe",
+  "version": "1.18.32/2.0.18",
+  "scenario": "version_probe_v1_v2_and_html_trap",
+  "parityIds": ["T02"],
+  "metadata": {
+    "description": "OpenCode v1 and v2 HTTP generation probe vectors including cross-version SPA HTML 200 traps, Basic auth 401 responses, and missing-pid JSON rejection.",
+    "reference": "packages/provider-opencode/src/server/versionProbe.ts + probeResponses.fixture.ts",
+    "capturedAt": "2026-12-18"
+  },
+  "cases": [
+    {
+      "name": "v2_api_info_valid_json",
+      "request": {
+        "method": "GET",
+        "path": "/api/info",
+        "headers": {
+          "authorization": "Basic b3BlbmNvZGU6cmVwbGF5LXBhc3N3b3Jk"
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": "{\"version\":\"2.0.18\",\"pid\":2393556,\"urls\":[\"http://127.0.0.1:48771\"],\"paths\":{\"tmp\":\"/tmp/opencode\"}}"
+      },
+      "expected": {
+        "classification": "v2",
+        "version": "2.0.18",
+        "isHtmlTrap": false
+      }
+    },
+    {
+      "name": "v2_global_health_fake_html_200_trap",
+      "request": {
+        "method": "GET",
+        "path": "/global/health",
+        "headers": {
+          "authorization": "Basic b3BlbmNvZGU6cmVwbGF5LXBhc3N3b3Jk"
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!doctype html>\n<html lang=\"en\" style=\"background-color: var(--v2-background-bg-deep, #fafafa)\">\n"
+      },
+      "expected": {
+        "classification": "unidentified",
+        "isHtmlTrap": true
+      }
+    },
+    {
+      "name": "v1_api_info_fake_html_200_trap",
+      "request": {
+        "method": "GET",
+        "path": "/api/info",
+        "headers": {
+          "authorization": "Basic b3BlbmNvZGU6cmVwbGF5LXBhc3N3b3Jk"
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "text/html",
+        "body": "<!doctype html>\n<html lang=\"en\" style=\"background-color: var(--v2-background-bg-deep, #fafafa)\">\n"
+      },
+      "expected": {
+        "classification": "unidentified",
+        "isHtmlTrap": true,
+        "fallbackPath": "/global/health"
+      }
+    },
+    {
+      "name": "v1_global_health_valid_json",
+      "request": {
+        "method": "GET",
+        "path": "/global/health",
+        "headers": {
+          "authorization": "Basic b3BlbmNvZGU6cmVwbGF5LXBhc3N3b3Jk"
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": "{\"healthy\":true,\"version\":\"1.18.32\"}"
+      },
+      "expected": {
+        "classification": "v1",
+        "version": "1.18.32",
+        "isHtmlTrap": false
+      }
+    },
+    {
+      "name": "v2_unauthorized_json_401",
+      "request": {
+        "method": "GET",
+        "path": "/api/info",
+        "headers": {
+          "authorization": "Basic b3BlbmNvZGU6d3JvbmctcGFzc3dvcmQ="
+        }
+      },
+      "response": {
+        "status": 401,
+        "contentType": "application/json",
+        "body": "{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}"
+      },
+      "expected": {
+        "classification": "unauthorized"
+      }
+    },
+    {
+      "name": "v1_unauthorized_empty_401",
+      "request": {
+        "method": "GET",
+        "path": "/global/health",
+        "headers": {
+          "authorization": "Basic b3BlbmNvZGU6d3JvbmctcGFzc3dvcmQ="
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": ""
+      },
+      "expected": {
+        "classification": "unauthorized"
+      }
+    },
+    {
+      "name": "v2_api_info_missing_pid_rejected",
+      "request": {
+        "method": "GET",
+        "path": "/api/info"
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": "{\"version\":\"2.0.18\"}"
+      },
+      "expected": {
+        "classification": "unidentified",
+        "reason": "missing_pid"
+      }
+    }
+  ]
+}
