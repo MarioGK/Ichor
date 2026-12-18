@@ -57,7 +57,7 @@ public sealed class TransferSpool(string root, DirectorySync? sync = null)
 
     internal void DeletePackage(TransferId id) => Delete(PackagePath(id), _sync);
 
-    internal static void Delete(string path, DirectorySync? sync = null)
+    internal static void Delete(string path, DirectorySync sync)
     {
         var parent = Path.GetDirectoryName(path)!;
         try { Directory.Delete(path, recursive: true); }
@@ -68,7 +68,7 @@ public sealed class TransferSpool(string root, DirectorySync? sync = null)
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }
         }
         // A retry may see the deletion before the parent entry was durable.
-        (sync ?? DirectorySync.Default).SyncDirectory(parent);
+        sync.SyncDirectory(parent);
     }
 
     // Git completes its own tree flush on export/import. Seal the journal and CAS

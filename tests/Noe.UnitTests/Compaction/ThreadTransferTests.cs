@@ -145,6 +145,67 @@ public sealed class ThreadTransferTests : IDisposable
     }
 
     [Fact]
+    public async Task TransferProjectionComposesExistingHooksForSingleAndEnumerableConsumers()
+    {
+        var first = Substitute.For<IAuthorityEntryProjectionHook>();
+        var second = Substitute.For<IAuthorityEntryProjectionHook>();
+        int factories = 0;
+        var services = new ServiceCollection()
+            .AddSingleton<ISqliteWriteExecutor>(_ => throw new InvalidOperationException("Writer opened before startup."))
+            .AddSingleton(first)
+            .AddSingleton<IAuthorityEntryProjectionHook>(_ => { factories++; return second; })
+            .AddNoeThreadTransfer().AddNoeThreadTransfer();
+        await using var provider = services.BuildServiceProvider();
+        Assert.Equal(0, factories);
+        var hook = provider.GetRequiredService<IAuthorityEntryProjectionHook>();
+        Assert.Same(hook, Assert.Single(provider.GetServices<IAuthorityEntryProjectionHook>()));
+        Assert.Equal(1, factories);
+
+        await using var anchor = await OpenAsync();
+        var committed = await ReachAsync(Service(anchor), TransferState.OwnershipCommitted);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var entries = anchor.GetRequiredService<AnchorAuthorityLog>().FollowAsync(0, timeout.Token).GetAsyncEnumerator();
+        Assert.True(await entries.MoveNextAsync());
+        var entry = entries.Current;
+        await using var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("follower")).BuildServiceProvider();
+        var writer = follower.GetRequiredService<ISqliteWriteExecutor>();
+        var store = new SqliteTransferStore(writer);
+        Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, entry.Term, _request.RequestedAt));
+        await writer.ExecuteAsync(async (unit, token) =>
+        {
+            await hook.ApplyAsync(unit, entry, token);
+            Received.InOrder(() =>
+            {
+                first.ApplyAsync(unit, entry, token);
+                second.ApplyAsync(unit, entry, token);
+            });
+            return true;
+        });
+        Assert.Equal(committed, (await store.ReadAsync(Id, default))!.Record);
+    }
+
+    [Fact]
+    public void TransferProjectionPreservesScopedHooksAndExplicitTransferRegistration()
+    {
+        var transfer = new SqliteTransferAuthorityProjectionHook();
+        var services = new ServiceCollection().AddSingleton<IAuthorityEntryProjectionHook>(transfer)
+            .AddNoeThreadTransfer().AddNoeThreadTransfer();
+        using (var direct = services.BuildServiceProvider())
+            Assert.Same(transfer, Assert.Single(direct.GetServices<IAuthorityEntryProjectionHook>()));
+
+        int created = 0;
+        services.AddScoped(_ => { created++; return Substitute.For<IAuthorityEntryProjectionHook>(); });
+        using var provider = services.AddNoeThreadTransfer().AddNoeThreadTransfer().BuildServiceProvider(validateScopes: true);
+        for (int i = 1; i <= 2; i++)
+        {
+            using var scope = provider.CreateScope();
+            var hook = scope.ServiceProvider.GetRequiredService<IAuthorityEntryProjectionHook>();
+            Assert.Same(hook, Assert.Single(scope.ServiceProvider.GetServices<IAuthorityEntryProjectionHook>()));
+            Assert.Equal(i, created);
+        }
+    }
+
+    [Fact]
     public async Task FollowerReplaysOwnershipWithoutLocalPreparationOrRegression()
     {
         await using var provider = await OpenAsync();
@@ -378,6 +439,123 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.Null(await service.GetAsync(Id));
     }
 
+    private static async Task InterruptFreezeAsync(ServiceProvider former, TransferId id, InMemoryTransferAgent agent)
+    {
+        var interrupted = Substitute.For<ITransferSourceAgent>();
+        interrupted.FreezeAsync(Arg.Any<TransferFence>(), Arg.Any<CancellationToken>())
+            .Returns(call => FreezeThenCrashAsync(call.Arg<TransferFence>()));
+        async ValueTask<NoeResult<JournalReference>> FreezeThenCrashAsync(TransferFence fence)
+        {
+            Assert.True((await agent.FreezeAsync(fence, default)).IsSuccess);
+            throw new IOException("Lost the freeze reply before saving SourceFrozen.");
+        }
+        var crash = new ThreadTransferOrchestrator(former.GetRequiredService<ITransferStore>(), interrupted,
+            agent, former.GetRequiredService<IAuthorityLog>(), former.GetRequiredService<IExecutionLedger>(), TimeProvider.System);
+        await Assert.ThrowsAsync<IOException>(() => crash.AdvanceAsync(id).AsTask());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SameIdsAfterFreezeCatchUpAndRecoverTheCommittedTransfer(bool interrupted)
+    {
+        var otherHook = Substitute.For<IAuthorityEntryProjectionHook>();
+        ThreadTransferRecord winner;
+        await using (var former = await OpenAsync(s => s.AddSingleton(otherHook)))
+        {
+            var service = Service(former);
+            var requested = Ok(await service.RequestAsync(_request));
+            if (interrupted)
+            {
+                await InterruptFreezeAsync(former, Id, _agent);
+                Assert.Equal(requested, await service.GetAsync(Id));
+            }
+            else
+                Assert.Equal(TransferState.SourceFrozen, Ok(await service.AdvanceAsync(Id)).State);
+            Assert.True(_agent.IsFrozen(_request.ThreadId));
+
+            var anchor = former.GetRequiredService<AnchorAuthorityLog>();
+            CommittedCommand entry;
+            (entry, winner) = await CommitOnSuccessorAsync(anchor, returnAuthority: true);
+            Assert.True(anchor.ProjectionsReady);
+            await otherHook.Received(1).ApplyAsync(Arg.Any<IWriteUnit>(),
+                Arg.Is<CommittedCommand>(e => e.Command.CommandId == _request.CommandId), Arg.Any<CancellationToken>());
+            Assert.Equal(winner, await service.GetAsync(Id));
+            await former.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            {
+                SqliteTransferStore.ApplyCommittedTransferProjection(unit, entry);
+                Assert.Equal((winner.ToPeer, winner.DestinationEpoch, true),
+                    new SqliteThreadOwnershipProvider().GetOwnership(unit, winner.ThreadId));
+                return ValueTask.FromResult(true);
+            });
+        }
+
+        await using var restarted = await OpenAsync();
+        Assert.True(_agent.IsFrozen(winner.ThreadId));
+        Assert.False(_agent.IsActivated(Id));
+        var recovered = Ok(Assert.Single(await Service(restarted).RecoverAsync()));
+        Assert.Equal(TransferState.SourceRetired, recovered.State);
+        Assert.Equal(winner.PackageDigest, recovered.PackageDigest);
+        Assert.True(_agent.IsActivated(Id));
+        Assert.False(_agent.IsFrozen(winner.ThreadId));
+        Assert.Empty(await Service(restarted).RecoverAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReplayCannotReuseAnUnpreparedIdForADifferentCommandOrDestination(bool changeDestination)
+    {
+        await using var former = await OpenAsync();
+        var service = Service(former);
+        var prior = Ok(await service.RequestAsync(changeDestination
+            ? _request with { ToPeer = new("other") }
+            : _request with { CommandId = CommandId.New() }));
+        var anchor = former.GetRequiredService<AnchorAuthorityLog>();
+        var (entry, _) = await CommitOnSuccessorAsync(anchor);
+        await Assert.ThrowsAsync<InvalidDataException>(() => anchor.ApplyReplicatedEntriesAsync([entry]).AsTask());
+        Assert.Equal(prior, await service.GetAsync(Id));
+        Assert.Empty(await service.RecoverAsync());
+    }
+
+    [Fact]
+    public async Task LegacySupersededRequestIsBackfilledOnceAndOrdinaryRollbackIsIgnored()
+    {
+        var stale = _request with { TransferId = TransferId.New(), CommandId = CommandId.New() };
+        var oldAgent = new InMemoryTransferAgent();
+        void UseOldAgent(IServiceCollection services) => services.AddSingleton<ITransferSourceAgent>(oldAgent);
+        await using (var former = await OpenAsync(UseOldAgent))
+        {
+            var service = Service(former);
+            var cancelled = Ok(await service.RequestAsync(_request with
+                { TransferId = TransferId.New(), CommandId = CommandId.New() }));
+            // Even a user-supplied reason identical to a replay reason is an ordinary abort.
+            Ok(await service.AbortAsync(cancelled.TransferId, $"Superseded by committed transfer {Id}."));
+            Ok(await service.RequestAsync(stale));
+            await InterruptFreezeAsync(former, stale.TransferId, oldAgent);
+            await CommitOnSuccessorAsync(former.GetRequiredService<AnchorAuthorityLog>(), returnAuthority: true);
+            Assert.Equal(TransferState.RolledBack, (await service.GetAsync(stale.TransferId))!.State);
+            // Legacy replay rolled back Requested without recording the interrupted freeze.
+            await former.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            {
+                using var command = unit.Connection.CreateCommand();
+                command.Transaction = unit.Transaction;
+                command.CommandText = "DELETE FROM transfer_cleanup_obligations";
+                return ValueTask.FromResult(command.ExecuteNonQuery());
+            });
+        }
+
+        await using (var upgraded = await OpenAsync(UseOldAgent))
+        {
+            Assert.True(oldAgent.IsFrozen(stale.ThreadId));
+            Assert.Equal(stale.TransferId, Ok(Assert.Single(await Service(upgraded).RecoverAsync())).TransferId);
+            Assert.False(oldAgent.IsFrozen(stale.ThreadId));
+            Assert.True(_agent.IsFrozen(stale.ThreadId));
+        }
+        await using var restarted = await OpenAsync(UseOldAgent);
+        Assert.Empty(await Service(restarted).RecoverAsync());
+    }
+
     [Theory]
     [InlineData(TransferState.Requested)]
     [InlineData(TransferState.SourceFrozen)]
@@ -399,17 +577,7 @@ public sealed class ThreadTransferTests : IDisposable
             while (prior.State != stage) prior = Ok(await service.AdvanceAsync(stale.TransferId));
             if (stage == TransferState.Requested)
             {
-                var interrupted = Substitute.For<ITransferSourceAgent>();
-                interrupted.FreezeAsync(Arg.Any<TransferFence>(), Arg.Any<CancellationToken>())
-                    .Returns(call => FreezeThenCrashAsync(call.Arg<TransferFence>()));
-                async ValueTask<NoeResult<JournalReference>> FreezeThenCrashAsync(TransferFence fence)
-                {
-                    Assert.True((await oldAgent.FreezeAsync(fence, default)).IsSuccess);
-                    throw new IOException("Lost the freeze reply before saving SourceFrozen.");
-                }
-                var crash = new ThreadTransferOrchestrator(former.GetRequiredService<ITransferStore>(), interrupted,
-                    oldAgent, former.GetRequiredService<IAuthorityLog>(), former.GetRequiredService<IExecutionLedger>(), TimeProvider.System);
-                await Assert.ThrowsAsync<IOException>(() => crash.AdvanceAsync(stale.TransferId).AsTask());
+                await InterruptFreezeAsync(former, stale.TransferId, oldAgent);
                 Assert.Equal(prior, await service.GetAsync(stale.TransferId));
             }
             if (stage == TransferState.DestinationPrepared)
@@ -905,6 +1073,40 @@ public sealed class ThreadTransferTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ConfirmedReceiptMustMatchBeforeOwnershipSubmission(bool matching)
+    {
+        await using var provider = await OpenAsync();
+        var service = Service(provider);
+        var prepared = await ReachAsync(service, TransferState.DestinationPrepared);
+        var ledger = provider.GetRequiredService<SqliteExecutionLedger>();
+        var effect = await DispatchTransferAsync(ledger, prepared, prepared.AuthorityTerm);
+        var receipt = new DestinationReceipt(Id, prepared.PackageDigest!.Value, UsedFallback: !matching);
+        await ledger.ConfirmAsync(effect.EffectId,
+            new(JsonSerializer.Serialize(receipt, NoeJsonConventions.Options)), effect.Attempts);
+
+        var result = await service.AdvanceAsync(Id);
+        if (matching)
+        {
+            Assert.Equal(TransferState.OwnershipCommitted, Ok(result).State);
+            Assert.Equal(TransferState.SourceRetired, Ok(await service.RecoverTransferAsync(Id)).State);
+            return;
+        }
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, result.Error!.Code);
+        var snapshot = (await provider.GetRequiredService<ITransferStore>().ReadAsync(Id, default))!;
+        Assert.Equal(prepared, snapshot.Record);
+        Assert.False(snapshot.CommitPending);
+        var owner = await provider.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            ValueTask.FromResult(new SqliteThreadOwnershipProvider().GetOwnership(unit, prepared.ThreadId)));
+        Assert.Equal((prepared.FromPeer, prepared.FromEpoch, true), owner);
+        Assert.Equal(TransferState.RolledBack, Ok(await service.RecoverTransferAsync(Id)).State);
+        Assert.False(_agent.IsFrozen(prepared.ThreadId));
+        Assert.False(_agent.IsActivated(Id));
+        Assert.Null(await _agent.LookupReceiptAsync(Id, receipt.PackageDigest, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task RejectsTamperedReceiptAtPrepareAndCommit(bool atCommit)
     {
         var dest = Substitute.For<ITransferDestinationAgent>();
@@ -1085,17 +1287,19 @@ public sealed class ThreadTransferTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CleanupRequiresParentSyncEvenWhenStagingWasAlreadyDeleted(bool retire)
+    [InlineData(TransferState.PackageDurable)]
+    [InlineData(TransferState.DestinationPrepared)]
+    [InlineData(TransferState.DestinationActivated)]
+    public async Task CleanupRequiresParentSyncEvenWhenStagingWasAlreadyDeleted(TransferState stage)
     {
         var sync = new FaultingSync();
         var destination = Substitute.For<ITransferDestinationRuntime>();
         destination.ActivateAsync(Arg.Any<TransferActivation>(), Arg.Any<CancellationToken>()).Returns(true);
         await using var provider = await WorkspaceAsync(destination, sync);
         var service = Service(provider);
-        var before = await ReachAsync(service, retire ? TransferState.DestinationActivated : TransferState.PackageDurable);
-        var path = provider.GetRequiredService<TransferSpool>().PackagePath(Id);
+        var before = await ReachAsync(service, stage);
+        var spool = provider.GetRequiredService<TransferSpool>();
+        var path = stage == TransferState.DestinationPrepared ? spool.DestinationPath(Id) : spool.PackagePath(Id);
         Assert.True(Directory.Exists(path));
         var parent = Path.GetDirectoryName(path)!;
         sync.FailDirectory = parent;
@@ -1103,12 +1307,13 @@ public sealed class ThreadTransferTests : IDisposable
         {
             await Assert.ThrowsAsync<IOException>(() => service.RecoverTransferAsync(Id).AsTask());
             Assert.False(Directory.Exists(path));
+            if (stage == TransferState.DestinationPrepared) Assert.True(Directory.Exists(spool.PackagePath(Id)));
             Assert.Equal(attempt, sync.Failures);
             Assert.Equal(before, await service.GetAsync(Id));
         }
         sync.FailDirectory = null;
         sync.Synced.Clear();
-        Assert.Equal(retire ? TransferState.SourceRetired : TransferState.RolledBack,
+        Assert.Equal(stage == TransferState.DestinationActivated ? TransferState.SourceRetired : TransferState.RolledBack,
             Ok(await service.RecoverTransferAsync(Id)).State);
         Assert.Contains(parent, sync.Synced);
     }

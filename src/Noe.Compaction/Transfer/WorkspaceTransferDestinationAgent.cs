@@ -174,6 +174,6 @@ public sealed class WorkspaceTransferDestinationAgent(ITransferDestinationRuntim
         await using var cloneLock = await locks.AcquireAsync(Path.Combine(root, "worktree"), cancellationToken: ct);
         if (File.Exists(Path.Combine(root, ActivatedFile))) throw new InvalidOperationException("Cannot discard an active workspace.");
         await fence.RequireCleanupAsync(ct);
-        TransferSpool.Delete(root);
+        TransferSpool.Delete(root, spool.Sync);
     }
 }

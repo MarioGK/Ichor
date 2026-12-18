@@ -50,7 +50,7 @@ public static class NoeCompactionTransferServiceCollectionExtensions
         else
         {
             services.TryAddSingleton<ITransferStore, SqliteTransferStore>();
-            services.TryAddSingleton<IAuthorityEntryProjectionHook, SqliteTransferAuthorityProjectionHook>();
+            AddTransferProjection(services);
             if (spoolDirectory != null)
                 services.TryAddSingleton(sp => new TransferSpool(spoolDirectory, SpoolSync(sp, spoolDirectory)));
             services.TryAddSingleton<GitProcessRunner>();
@@ -67,6 +67,55 @@ public static class NoeCompactionTransferServiceCollectionExtensions
         services.TryAddSingleton<ThreadTransferOrchestrator>();
         services.TryAddSingleton<IThreadTransferService>(sp => sp.GetRequiredService<ThreadTransferOrchestrator>());
         return services;
+    }
+
+    // Mode A enumerates hooks, while Mode B resolves just one. Expose one ordered
+    // projection to both, leaving construction, lifetime and disposal to DI.
+    private static readonly object ProjectionKey = new();
+
+    private static void AddTransferProjection(IServiceCollection services)
+    {
+        var type = typeof(IAuthorityEntryProjectionHook);
+        var existing = services.Where(d => !d.IsKeyedService && d.ServiceType == type).ToArray();
+        if (existing.Length == 0)
+        {
+            services.AddSingleton<IAuthorityEntryProjectionHook, SqliteTransferAuthorityProjectionHook>();
+            return;
+        }
+        if (existing is [var only] && (only.ImplementationType == typeof(SqliteTransferAuthorityProjectionHook) ||
+            only.ImplementationInstance is SqliteTransferAuthorityProjectionHook or CompositeAuthorityEntryProjectionHook ||
+            only.ImplementationFactory == ComposeProjections)) return;
+
+        foreach (var descriptor in existing)
+        {
+            services.Remove(descriptor);
+            if (descriptor.ImplementationFactory == ComposeProjections) continue;
+            services.Add(descriptor.ImplementationInstance is { } instance
+                ? ServiceDescriptor.KeyedSingleton(type, ProjectionKey, instance)
+                : descriptor.ImplementationFactory is { } factory
+                    ? ServiceDescriptor.DescribeKeyed(type, ProjectionKey, (sp, _) => factory(sp), descriptor.Lifetime)
+                    : ServiceDescriptor.DescribeKeyed(type, ProjectionKey, descriptor.ImplementationType!, descriptor.Lifetime));
+        }
+        services.Add(ServiceDescriptor.Describe(type, ComposeProjections, existing.Max(d => d.Lifetime)));
+    }
+
+    private static IAuthorityEntryProjectionHook ComposeProjections(IServiceProvider services)
+    {
+        var hooks = services.GetKeyedServices<IAuthorityEntryProjectionHook>(ProjectionKey).ToList();
+        // A factory may itself provide the transfer hook.
+        if (!hooks.Any(h => h is SqliteTransferAuthorityProjectionHook or CompositeAuthorityEntryProjectionHook))
+            hooks.Add(new SqliteTransferAuthorityProjectionHook(services.GetService<ModeAOptions>()));
+        return hooks.Count == 1 ? hooks[0] : new CompositeAuthorityEntryProjectionHook(hooks);
+    }
+
+    private sealed class CompositeAuthorityEntryProjectionHook(List<IAuthorityEntryProjectionHook> hooks)
+        : IAuthorityEntryProjectionHook
+    {
+        public async ValueTask ApplyAsync(IWriteUnit unit, CommittedCommand entry, CancellationToken ct)
+        {
+            foreach (var hook in hooks)
+                await hook.ApplyAsync(unit, entry, ct);
+        }
     }
 
     private static DirectorySync SpoolSync(IServiceProvider services, string spoolDirectory)
