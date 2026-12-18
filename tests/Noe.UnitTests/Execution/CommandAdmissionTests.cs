@@ -1,0 +1,457 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
+using Noe.Abstractions.Providers;
+using Noe.Abstractions.Queues;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Queues;
+using Noe.Data.Configurations;
+using Noe.Data.Entities;
+using Noe.Data.Writers;
+using Noe.Execution.Admission;
+using Noe.Execution.Concurrency;
+using Noe.Primitives;
+using Noe.Primitives.Serialization;
+using Noe.Queues.Engine;
+
+namespace Noe.UnitTests.Execution;
+
+public sealed class CommandAdmissionTests : IDisposable
+{
+    private static readonly PeerId Local = new("owner");
+    private static readonly QueueName Effects = new("effects");
+    private static readonly OwnerEpoch Epoch = new(7);
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("noe-admission-");
+    private readonly FakeTimeProvider _clock = new();
+    private readonly Ownership _ownership = new();
+    private readonly Bridge _bridge = new();
+    private readonly ForegroundReservedSemaphore _turns = new(2, 1);
+    private AuthorityTerm _term = new(3);
+
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    private async Task<ServiceProvider> OpenAsync(bool inMemory = false, bool useStoredOwnership = false)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(_clock);
+        if (!useStoredOwnership) services.AddSingleton<IThreadOwnershipProvider>(_ownership);
+        services.AddSingleton<ISessionBridgeDispatcher>(_bridge);
+        services.AddSingleton(_turns);
+        if (inMemory) services.AddSingleton<SqliteCommandReceiptStore, InMemoryCommandReceiptStore>();
+        services.AddNoeSqliteWriters(_directory.FullName);
+        services.AddNoeQueueEngine(options => options.BackoffBase = TimeSpan.Zero);
+        services.AddNoeCommandAdmission(Local, () => _term);
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+        try
+        {
+            foreach (var service in provider.GetServices<IHostedService>()) await service.StartAsync(default);
+            return provider;
+        }
+        catch
+        {
+            await provider.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static ThreadCommand Turn(string id = "cmd", DeliveryMode delivery = DeliveryMode.Queue,
+        bool foreground = true, string thread = "session", string payload = """{"text":"hello"}""") =>
+        ThreadCommand.Create(new(id), new(thread), Epoch, ThreadCommandKind.Turn, delivery, foreground,
+            payload, DateTimeOffset.UnixEpoch);
+
+    private static ValueTask<object?> SqlAsync(IServiceProvider provider, string sql) =>
+        provider.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+        {
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = sql;
+            return ValueTask.FromResult(command.ExecuteScalar());
+        });
+
+    private static async Task AssertCountsAsync(IServiceProvider provider, long count)
+    {
+        Assert.Equal(count, await SqlAsync(provider, "SELECT COUNT(*) FROM command_receipts"));
+        Assert.Equal(count, await SqlAsync(provider, "SELECT COUNT(*) FROM queue_items WHERE queue_name='effects'"));
+    }
+
+    private static ValueTask<IReadOnlyList<QueueLease>> DequeueAsync(IServiceProvider provider, QueueLane lane = QueueLane.Turns) =>
+        provider.GetRequiredService<INoeQueue>().DequeueAsync(Effects, lane, 16, TimeSpan.FromMinutes(1), default);
+
+    [Fact]
+    public async Task FirstAdmissionCommitsReceiptAndEffectInOneFullWrite()
+    {
+        await using var db = await OpenAsync();
+        var writer = db.GetRequiredService<MainSqliteWriterActor>();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        Assert.IsType<SqliteQueueEngine>(db.GetRequiredService<INoeQueue>());
+        Assert.Equal(2L, await SqlAsync(db, "PRAGMA synchronous"));
+        Assert.Equal(1L, await SqlAsync(db, "SELECT strict FROM pragma_table_list WHERE name='command_receipts'"));
+        Assert.Equal("thread_id,created_at_ms", await SqlAsync(db,
+            "SELECT group_concat(name) FROM pragma_index_info('ix_command_receipts_thread_created')"));
+
+        var command = Turn();
+        long writes = writer.Metrics.TotalItems;
+        var decision = await service.AdmitAsync(command, default);
+        Assert.Equal(writes + 1, writer.Metrics.TotalItems);
+        Assert.Equal(AdmissionOutcome.Admitted, decision.Outcome);
+        Assert.Equal(new CommandReceipt(command.CommandId, command.ThreadId, Local, Epoch, command.PayloadDigest,
+            AdmissionOutcome.Admitted, null, _term, _clock.GetUtcNow()), decision.Receipt);
+        Assert.Equal(decision.Receipt, await service.GetReceiptAsync(command.CommandId, default));
+        await AssertCountsAsync(db, 1);
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(command.CommandId.Value, lease.IdempotencyKey);
+        Assert.Equal("thread:session", lease.OrderingKey);
+        Assert.Equal(_term, lease.AuthorityTerm);
+        Assert.Equal(decision.Command, JsonSerializer.Deserialize<AdmittedCommand>(lease.PayloadJson, NoeJsonConventions.Options));
+        Assert.Empty(_bridge.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueInsertFailureRollsBackReceiptAndAllowsFreshRetry(bool inMemory)
+    {
+        await using var db = await OpenAsync(inMemory);
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var command = Turn();
+        await SqlAsync(db, """
+            CREATE TRIGGER fail_effect BEFORE INSERT ON queue_items
+            BEGIN SELECT RAISE(ABORT,'injected failure'); END
+            """);
+        var error = await Assert.ThrowsAsync<SqliteException>(() => service.AdmitAsync(command, default).AsTask());
+        Assert.Contains("injected failure", error.Message);
+        Assert.Null(await service.GetReceiptAsync(command.CommandId, default));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT COUNT(*) FROM queue_items"));
+        await SqlAsync(db, "DROP TRIGGER fail_effect");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(command, default)).Outcome);
+        await AssertCountsAsync(db, 1);
+    }
+
+    [Fact]
+    public async Task RestartReplaysStoredResultBeforeOwnerFreezeOrEpochChecksAndDoesNotResubmit()
+    {
+        var command = Turn(payload: """{"a":1,"b":2}""");
+        CommandReceipt stored;
+        await using (var initial = await OpenAsync())
+        {
+            var service = initial.GetRequiredService<ICommandAdmissionService>();
+            await service.AdmitAsync(command, default);
+            stored = (await service.CompleteAsync(command.CommandId, """{"ok":true}""", default)).Value;
+            Assert.Equal(NoeErrorCode.IdempotencyConflict,
+                (await service.CompleteAsync(command.CommandId, "false", default)).Error?.Code);
+        }
+
+        _ownership.Owner = new("destination");
+        _ownership.Frozen = true;
+        _ownership.Epoch = Epoch.Next();
+        await using var reopened = await OpenAsync();
+        var replay = await reopened.GetRequiredService<ICommandAdmissionService>().AdmitAsync(
+            Turn(payload: """{ "b":2.0, "a":1 }"""), default);
+        Assert.Equal(AdmissionOutcome.Replayed, replay.Outcome);
+        Assert.Equal(stored, replay.Receipt);
+        Assert.Null(replay.Command);
+        Assert.Equal(_ownership.Epoch, replay.CurrentOwnerEpoch);
+        await AssertCountsAsync(reopened, 1);
+        var lease = Assert.Single(await DequeueAsync(reopened));
+        Assert.Equal(CommandDispatchOutcome.Completed,
+            await reopened.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease));
+        Assert.Empty(_bridge.Calls);
+        Assert.Empty(await DequeueAsync(reopened));
+    }
+
+    [Fact]
+    public async Task DigestMismatchPrecedesEpochAndDoesNotExposeAnotherThreadsReceipt()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var original = Turn();
+        await service.AdmitAsync(original, default);
+        _ownership.Epoch = Epoch.Next();
+        foreach (var changed in new[] { Turn(payload: "false"), original with { PayloadJson = "false" }, Turn(thread: "other") })
+        {
+            var decision = await service.AdmitAsync(changed, default);
+            Assert.Equal(AdmissionOutcome.RejectedDigestMismatch, decision.Outcome);
+            Assert.Null(decision.Receipt);
+        }
+        await AssertCountsAsync(db, 1);
+    }
+
+    [Theory]
+    [InlineData("other", 7, false, AdmissionOutcome.RejectedNotOwner, "NotOwner")]
+    [InlineData("owner", 7, true, AdmissionOutcome.RejectedPolicy, "ThreadFrozen")]
+    [InlineData("owner", 8, false, AdmissionOutcome.RejectedStaleEpoch, "StaleEpoch")]
+    [InlineData("owner", 6, false, AdmissionOutcome.RejectedStaleEpoch, "StaleEpoch")]
+    public async Task FencedCommandsLeaveNoReceiptOrEffect(
+        string owner, long epoch, bool frozen, AdmissionOutcome outcome, string reason)
+    {
+        await using var db = await OpenAsync();
+        _ownership.Owner = new(owner);
+        _ownership.Frozen = frozen;
+        _ownership.Epoch = new(epoch);
+        var decision = await db.GetRequiredService<ICommandAdmissionService>().AdmitAsync(Turn(), default);
+        Assert.Equal(outcome, decision.Outcome);
+        Assert.Equal(reason, decision.Reason);
+        Assert.Null(decision.Command);
+        Assert.Null(decision.Receipt);
+        await AssertCountsAsync(db, 0);
+        Assert.Empty(_bridge.Calls);
+    }
+
+    [Fact]
+    public async Task SixteenConcurrentDuplicatesAdmitExactlyOnce()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var command = Turn();
+        var decisions = await Task.WhenAll(Enumerable.Range(0, 16)
+            .Select(_ => Task.Run(async () => await service.AdmitAsync(command, default))));
+        var first = Assert.Single(decisions, d => d.Outcome == AdmissionOutcome.Admitted);
+        Assert.All(decisions, decision => Assert.Equal(first.Receipt, decision.Receipt));
+        Assert.Equal(15, decisions.Count(d => d.Outcome == AdmissionOutcome.Replayed));
+        await AssertCountsAsync(db, 1);
+    }
+
+    [Fact]
+    public async Task ControlsBypassLeasedAndQueuedTurnsButEachGroupIsFifo()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        await service.AdmitAsync(Turn("first", foreground: false), default);
+        await service.AdmitAsync(Turn("second"), default);
+        var first = Assert.Single(await DequeueAsync(db));
+        Assert.Equal("first", first.IdempotencyKey);
+        Assert.Empty(await DequeueAsync(db));
+
+        await service.AdmitAsync(Turn("steer", DeliveryMode.Steer), default);
+        await service.AdmitAsync(Turn("interrupt", DeliveryMode.Interrupt), default);
+        using var background = await _turns.AcquireAsync(TurnPriority.Background);
+        using var foreground = await _turns.AcquireAsync(TurnPriority.Foreground);
+        foreach (string id in new[] { "steer", "interrupt" })
+        {
+            var lease = Assert.Single(await DequeueAsync(db, QueueLane.Control));
+            Assert.Equal(id, lease.IdempotencyKey);
+            Assert.Equal("control:thread:session", lease.OrderingKey);
+            Assert.Equal(CommandDispatchOutcome.Completed,
+                await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease));
+        }
+        Assert.Equal([DeliveryMode.Steer, DeliveryMode.Interrupt], _bridge.Calls.Select(c => c.Command.Delivery));
+        Assert.True(await queue.AckAsync(first, default));
+        Assert.Equal("second", Assert.Single(await DequeueAsync(db)).IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task ForegroundGetsPriorityAcrossThreadsAndCanUseReservedPermit()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        await service.AdmitAsync(Turn("background", foreground: false), default);
+        await service.AdmitAsync(Turn("human", thread: "other"), default);
+        using var occupied = await _turns.AcquireAsync(TurnPriority.Background);
+        Assert.Equal(0, _turns.AvailableForBackground);
+        var leases = await DequeueAsync(db);
+        Assert.Equal("human", leases[0].IdempotencyKey);
+        _bridge.OnSubmit = () => Assert.Equal(1, _turns.ActiveForeground);
+        Assert.Equal(CommandDispatchOutcome.Completed,
+            await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(leases[0]));
+        Assert.Equal(0, _turns.ActiveForeground);
+    }
+
+    [Theory]
+    [InlineData("NotOwner")]
+    [InlineData("ThreadFrozen")]
+    [InlineData("StaleEpoch")]
+    [InlineData("StaleTerm")]
+    public async Task RechecksOwnershipFreezeEpochAndTermImmediatelyBeforeSubmit(string reason)
+    {
+        await using var db = await OpenAsync();
+        await db.GetRequiredService<ICommandAdmissionService>().AdmitAsync(Turn(), default);
+        var lease = Assert.Single(await DequeueAsync(db));
+        switch (reason)
+        {
+            case "NotOwner": _ownership.Owner = new("other"); break;
+            case "ThreadFrozen": _ownership.Frozen = true; break;
+            case "StaleEpoch": _ownership.Epoch = Epoch.Next(); break;
+            case "StaleTerm": _term = _term.Next(); break;
+        }
+        var outcome = await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease);
+        Assert.Equal(reason == "ThreadFrozen" ? CommandDispatchOutcome.Requeued : CommandDispatchOutcome.DeadLettered, outcome);
+        Assert.Equal(reason, await SqlAsync(db, "SELECT last_error FROM queue_items"));
+        Assert.Empty(_bridge.Calls);
+    }
+
+    [Fact]
+    public async Task OwnershipChangeWhileWaitingForPermitFencesDispatch()
+    {
+        await using var db = await OpenAsync();
+        await db.GetRequiredService<ICommandAdmissionService>().AdmitAsync(Turn(foreground: false), default);
+        var lease = Assert.Single(await DequeueAsync(db));
+        using var occupied = await _turns.AcquireAsync(TurnPriority.Background);
+        var dispatch = db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease);
+        Assert.Equal(1, _turns.QueuedBackground);
+        _ownership.Epoch = Epoch.Next();
+        occupied.Dispose();
+        Assert.Equal(CommandDispatchOutcome.DeadLettered, await dispatch);
+        Assert.Empty(_bridge.Calls);
+        Assert.Equal(0, _turns.ActiveTotal);
+    }
+
+    [Fact]
+    public async Task CancellationAfterSubmitStillPersistsTheActorResult()
+    {
+        await using var db = await OpenAsync();
+        using var cancellation = new CancellationTokenSource();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var command = Turn();
+        await service.AdmitAsync(command, default);
+        _bridge.OnSubmit = cancellation.Cancel;
+        var lease = Assert.Single(await DequeueAsync(db));
+        var outcome = await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease, cancellation.Token);
+        Assert.Equal(CommandDispatchOutcome.Completed, outcome);
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.NotNull((await service.GetReceiptAsync(command.CommandId, default))!.ResultJson);
+        Assert.Empty(await DequeueAsync(db));
+    }
+
+    [Fact]
+    public async Task BusyRetriesOnFreshLeaseAndCompletesOnce()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var dispatcher = db.GetRequiredService<AdmittedCommandDispatcher>();
+        var command = Turn();
+        await service.AdmitAsync(command, default);
+        _bridge.Status = SessionBridgeStatus.Busy;
+        var first = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(CommandDispatchOutcome.Requeued, await dispatcher.DispatchAsync(first));
+        Assert.Null((await service.GetReceiptAsync(command.CommandId, default))!.ResultJson);
+        _bridge.Status = SessionBridgeStatus.Accepted;
+        var second = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(CommandDispatchOutcome.LeaseLost, await dispatcher.DispatchAsync(first));
+        Assert.Equal(CommandDispatchOutcome.Completed, await dispatcher.DispatchAsync(second));
+        var replay = await service.AdmitAsync(command, default);
+        Assert.Equal(AdmissionOutcome.Replayed, replay.Outcome);
+        Assert.Equal(SessionBridgeStatus.Accepted, JsonSerializer.Deserialize<SessionBridgeResult>(
+            replay.Receipt!.ResultJson!, NoeJsonConventions.Options)!.Status);
+        Assert.Equal(2, _bridge.Calls.Count);
+        Assert.Empty(await DequeueAsync(db));
+    }
+
+    [Fact]
+    public async Task PersistentBusyStopsAtDurableAttemptLimit()
+    {
+        await using var db = await OpenAsync();
+        _bridge.Status = SessionBridgeStatus.Busy;
+        var command = Turn();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        await service.AdmitAsync(command, default);
+        var dispatcher = db.GetRequiredService<AdmittedCommandDispatcher>();
+        var first = Assert.Single(await DequeueAsync(db));
+        for (int attempt = 1; attempt <= first.MaxAttempts; attempt++)
+        {
+            var lease = attempt == 1 ? first : Assert.Single(await DequeueAsync(db));
+            var result = await dispatcher.DispatchAsync(lease);
+            Assert.Equal(attempt < first.MaxAttempts ? CommandDispatchOutcome.Requeued : CommandDispatchOutcome.Completed, result);
+        }
+        Assert.Equal(first.MaxAttempts, _bridge.Calls.Count);
+        Assert.Empty(await DequeueAsync(db));
+        Assert.Contains("\"busy\"", (await service.GetReceiptAsync(command.CommandId, default))!.ResultJson);
+    }
+
+    [Fact]
+    public async Task ImportIncludesOverdueAndFutureResumesAndIsIdempotentAfterRestart()
+    {
+        var overdue = new UpstreamResumeRecord("a:b", "c", _clock.GetUtcNow().AddMinutes(-1), "api", 2, "ref", "limit");
+        var future = overdue with { SessionId = "a", ResumeId = "b:c", ResumeAt = _clock.GetUtcNow().AddHours(1) };
+        _bridge.Resumes = [overdue, future];
+        await using (var db = await OpenAsync())
+        {
+            Assert.Equal(2, await db.GetRequiredService<UpstreamResumeImporter>().ImportAsync());
+            await AssertCountsAsync(db, 2);
+            var lease = Assert.Single(await DequeueAsync(db));
+            Assert.Equal(UpstreamResumeImporter.CommandIdFor("a:b", "c").Value, lease.IdempotencyKey);
+            var admitted = JsonSerializer.Deserialize<AdmittedCommand>(lease.PayloadJson, NoeJsonConventions.Options)!;
+            Assert.Equal(Epoch, admitted.OwnerEpoch);
+            Assert.False(admitted.Command.Foreground);
+            Assert.Equal(overdue, JsonSerializer.Deserialize<UpstreamResumeRecord>(admitted.Command.PayloadJson, NoeJsonConventions.Options));
+            Assert.Equal(future.ResumeAt.ToUnixTimeMilliseconds(),
+                await SqlAsync(db, "SELECT visible_at_ms FROM queue_items WHERE status='ready'"));
+        }
+
+        await using var reopened = await OpenAsync();
+        Assert.Equal(0, await reopened.GetRequiredService<UpstreamResumeImporter>().ImportAsync());
+        await AssertCountsAsync(reopened, 2);
+        Assert.Empty(_bridge.Calls);
+    }
+
+    [Fact]
+    public async Task NoeDataOwnershipAndTransferRowsFenceAdmissionUntilRollback()
+    {
+        var options = new DbContextOptionsBuilder<ReceiptContext>()
+            .UseSqlite($"Data Source={Path.Combine(_directory.FullName, "noe.db")};Pooling=False").Options;
+        await using (var context = new ReceiptContext(options))
+        {
+            await context.Database.EnsureCreatedAsync();
+            context.Add(new ThreadOwnerEntity { ThreadId = "session", OwnerPeerId = Local.Value, OwnerEpoch = Epoch.Value });
+            context.Add(new ThreadTransferEntity
+            {
+                TransferId = "move", CommandId = "transfer", ThreadId = "session", FromPeerId = Local.Value,
+                FromEpoch = Epoch.Value, ToPeerId = "other", TransferTrigger = "rebalance", State = "source_frozen"
+            });
+            await context.SaveChangesAsync();
+        }
+        await using var db = await OpenAsync(useStoredOwnership: true);
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        Assert.Equal("NotOwner", (await service.AdmitAsync(Turn(thread: "unknown"), default)).Reason);
+        Assert.Equal("ThreadFrozen", (await service.AdmitAsync(Turn(), default)).Reason);
+        await AssertCountsAsync(db, 0);
+        await SqlAsync(db, "UPDATE thread_transfers SET state = 'rolled_back' WHERE transfer_id = 'move'");
+        var first = await service.AdmitAsync(Turn(), default);
+        Assert.Equal(AdmissionOutcome.Admitted, first.Outcome);
+        Assert.Equal(first.Receipt, (await service.AdmitAsync(Turn(), default)).Receipt);
+        Assert.Equal("turn", await SqlAsync(db, "SELECT kind FROM command_receipts"));
+        await AssertCountsAsync(db, 1);
+    }
+
+    private sealed class ReceiptContext(DbContextOptions<ReceiptContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            builder.ApplyConfiguration(new CommandReceiptEntityConfiguration());
+            builder.ApplyConfiguration(new ThreadOwnerEntityConfiguration());
+            builder.ApplyConfiguration(new ThreadTransferEntityConfiguration());
+        }
+    }
+
+    private sealed class Ownership : IThreadOwnershipProvider
+    {
+        public PeerId Owner { get; set; } = Local;
+        public OwnerEpoch Epoch { get; set; } = CommandAdmissionTests.Epoch;
+        public bool Frozen { get; set; }
+        public (PeerId OwnerPeerId, OwnerEpoch OwnerEpoch, bool IsFrozenForTransfer) GetOwnership(IWriteUnit unit, ThreadId threadId) =>
+            (Owner, Epoch, Frozen);
+    }
+
+    private sealed class Bridge : ISessionBridgeDispatcher
+    {
+        public SessionBridgeStatus Status { get; set; } = SessionBridgeStatus.Accepted;
+        public List<AdmittedCommand> Calls { get; } = [];
+        public Action? OnSubmit { get; set; }
+        public IReadOnlyList<UpstreamResumeRecord> Resumes { get; set; } = [];
+
+        public Task<SessionBridgeResult> SubmitAsync(AdmittedCommand command, CancellationToken ct)
+        {
+            Calls.Add(command);
+            OnSubmit?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new SessionBridgeResult(command.Command.CommandId.Value, command.Command.ThreadId.Value,
+                command.OwnerEpoch.Value, Status));
+        }
+
+        public Task<IReadOnlyList<UpstreamResumeRecord>> ExportPendingResumesAsync(CancellationToken ct) => Task.FromResult(Resumes);
+    }
+}
