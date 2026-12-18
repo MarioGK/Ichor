@@ -6,7 +6,8 @@ namespace Noe.Data;
 
 /// <summary>
 /// Schema identity of <c>noe.db</c> (Plan §5.2): the schema version this binary understands, the
-/// <c>noe_schema_meta</c> keys, and the three raw <c>STRICT</c> tables that sit outside the EF Core model.
+/// <c>noe_schema_meta</c> keys, the three raw <c>STRICT</c> domain tables and the companion store tables that sit
+/// outside the EF Core model.
 /// </summary>
 /// <remarks>
 /// The schema version is recorded twice so a guard can read it without EF Core: in the SQLite header
@@ -16,8 +17,11 @@ namespace Noe.Data;
 /// </remarks>
 public static class NoeSchemaMetadata
 {
-    /// <summary>Schema version written by the newest migration this binary ships (<c>InitialCreate</c> = 1).</summary>
-    public const int CurrentSchemaVersion = 1;
+    /// <summary>
+    /// Schema version written by the newest migration this binary ships (<c>InitialCreate</c> = 1,
+    /// <c>AddAlignedStoreColumns</c> = 2).
+    /// </summary>
+    public const int CurrentSchemaVersion = 2;
 
     /// <summary>Key/value table that records schema identity next to the domain tables.</summary>
     public const string MetaTableName = "noe_schema_meta";
@@ -28,6 +32,14 @@ public static class NoeSchemaMetadata
 
     /// <summary>Raw SQL tables created by <c>InitialCreate</c> from the D05/D06 DDL, not by EF Core.</summary>
     public static IReadOnlyList<string> RawSqlTableNames { get; } = ["queue_items", "dedupe_receipts", "ui_outbox"];
+
+    /// <summary>
+    /// Companion store tables created by <c>AddAlignedStoreColumns</c> (schema v2) from the stores' own DDL
+    /// (<c>ModeAAuthoritySchemaSql</c>, <c>LedgerSchemaSql</c>, <c>GitHubIngressSchemaSql</c>). They are not domain tables:
+    /// <see cref="NoeDbContext.DomainTableCount"/> does not count them.
+    /// </summary>
+    public static IReadOnlyList<string> CompanionStoreTableNames { get; } =
+        ["pending_authority_commands", "authority_local_state", "handler_calls", "github_inbox_deliveries"];
 
     /// <summary>Informational version of <c>Noe.Data</c>, recorded as <c>app_version</c>.</summary>
     public static string AppVersion { get; } =

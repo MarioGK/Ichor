@@ -8,14 +8,31 @@ namespace Noe.Data.Backup;
 
 /// <summary>
 /// Quarantined restore engine implementing §21.3:
-/// enforces empty target directory, verifies every manifest digest prior to writing,
-/// safely restores all backup artifacts, mints a fresh <see cref="PeerIncarnationId"/>,
-/// atomically marks non-terminal effects as <c>outcome_unknown</c> and authority state as quarantined,
-/// writes durable <c>quarantine.json</c> and rebuildable-cache markers, invokes optional quarantine hooks,
-/// and validates <c>PRAGMA integrity_check</c>.
+/// enforces empty target directory, refuses overlapping backup/target paths, verifies every manifest digest prior to
+/// writing, restores all backup artifacts into a hidden sibling staging directory, mints a fresh
+/// <see cref="PeerIncarnationId"/>, atomically marks non-terminal effects as <c>outcome_unknown</c> and authority state as
+/// quarantined, writes durable <c>quarantine.json</c> and rebuildable-cache markers, invokes optional quarantine hooks,
+/// validates <c>PRAGMA integrity_check</c>, and only then publishes the staged directory as the target.
 /// </summary>
 public sealed class RestoreService
 {
+    /// <summary>Name prefix of the hidden sibling directory a restore is staged in before it is published.</summary>
+    public const string StagingDirectoryPrefix = ".noe-restore-staging-";
+
+    /// <summary>Name prefix of the hidden sibling a non-empty target is moved to while a <c>ForceEmpty</c> restore replaces it.</summary>
+    public const string ReplacedDirectoryPrefix = ".noe-restore-replaced-";
+
+    /// <summary>
+    /// <c>authority_local_state</c> exactly as <c>ModeAAuthoritySchemaSql</c> (and schema v2) define it. Restore creates it
+    /// when absent so the quarantine is always persisted in SQLite (RDUR-H2).
+    /// </summary>
+    internal const string AuthorityLocalStateSchemaSql = """
+        CREATE TABLE IF NOT EXISTS authority_local_state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        """;
+
     private readonly BackupService _backupService;
     private readonly IRestoreQuarantineHook? _quarantineHook;
     private readonly TimeProvider _timeProvider;
@@ -33,6 +50,13 @@ public sealed class RestoreService
     /// <summary>
     /// Restores a verified backup generation into an empty target directory in quarantine mode (§21.3).
     /// </summary>
+    /// <remarks>
+    /// The restore is built in a hidden sibling of <see cref="RestoreRequest.TargetDataDir"/>
+    /// (<c>&lt;parent&gt;/.noe-restore-staging-&lt;id&gt;</c>): artifacts, SQLite quarantine, <c>quarantine.json</c>, the cache marker,
+    /// the quarantine hook and the integrity checks all run there. The target is touched only after every step succeeded,
+    /// by renaming the staging directory onto it; a failed or cancelled restore deletes the staging directory and leaves the
+    /// target as it was.
+    /// </remarks>
     public async ValueTask<RestoreResult> RestoreAsync(
         RestoreRequest request,
         CancellationToken ct = default)
@@ -53,13 +77,20 @@ public sealed class RestoreService
         if (File.Exists(targetDataDir))
             throw new IOException($"Restore target path '{targetDataDir}' points to an existing file.");
 
+        // Step 0: The backup must never be inside, around or equal to the target (RDUR-B10): ForceEmpty and publishing
+        // replace the target, which would destroy the very backup being restored. Compared after resolving symlinks.
+        RejectOverlappingPaths(backupDir, targetDataDir);
+
+        var targetParent = Path.GetDirectoryName(targetDataDir)
+            ?? throw new IOException($"Restore target '{targetDataDir}' must not be a filesystem root.");
+
         // Step 1: Fail-closed empty target directory check (§21.3 --into <empty data dir>).
         if (!request.ForceEmpty && Directory.Exists(targetDataDir) && Directory.EnumerateFileSystemEntries(targetDataDir).Any())
         {
             throw new RestoreTargetNotEmptyException(targetDataDir);
         }
 
-        // Step 2: Verify EVERY digest and manifest invariant BEFORE touching TargetDataDir!
+        // Step 2: Verify EVERY digest and manifest invariant BEFORE writing anything.
         var verification = await _backupService.VerifyBackupAsync(backupDir, ct).ConfigureAwait(false);
         if (!verification.IsValid || verification.Manifest is null)
         {
@@ -70,15 +101,58 @@ public sealed class RestoreService
 
         var manifest = verification.Manifest;
 
-        // Only after full verification succeeds do we create/prepare TargetDataDir.
-        if (request.ForceEmpty && Directory.Exists(targetDataDir))
+        // Only after full verification succeeds do we create the hidden sibling staging directory (RDUR-H1).
+        if (!Directory.Exists(targetParent))
+            Directory.CreateDirectory(targetParent);
+
+        var stagingDir = Path.Combine(targetParent, StagingDirectoryPrefix + Guid.CreateVersion7().ToString("N"));
+        BackupPathGuard.CreatePrivateDirectoryCore(stagingDir);
+        try
         {
-            ClearDirectoryContents(targetDataDir);
+            var staged = await BuildStagedRestoreAsync(request, backupDir, stagingDir, targetDataDir, manifest, ct).ConfigureAwait(false);
+
+            // Every verification step passed: publish. Cancellation is honored up to here, never half-way through.
+            ct.ThrowIfCancellationRequested();
+            PublishStagedRestore(stagingDir, targetDataDir, request.ForceEmpty);
+
+            return new RestoreResult(
+                manifest.GenerationId,
+                targetDataDir,
+                manifest.SourcePeerId,
+                manifest.SourceIncarnation,
+                staged.NewIncarnation,
+                Path.Combine(targetDataDir, RestoreQuarantineState.QuarantineFileName),
+                Path.Combine(targetDataDir, RebuildableCacheMarker.MarkerFileName),
+                staged.QuarantinedEffectsCount,
+                IntegrityCheckPassed: true,
+                IntegrityCheckResult: staged.IntegrityCheckResult,
+                RestoredFileCount: staged.RestoredFileCount,
+                RestoredBytes: staged.RestoredBytes,
+                Manifest: manifest);
         }
+        finally
+        {
+            // Published staging no longer exists; anything left is a failed or cancelled restore.
+            TryDeleteDirectory(stagingDir);
+        }
+    }
 
-        BackupPathGuard.CreatePrivateDirectoryCore(targetDataDir);
+    private sealed record StagedRestore(
+        PeerIncarnationId NewIncarnation,
+        int QuarantinedEffectsCount,
+        string IntegrityCheckResult,
+        int RestoredFileCount,
+        long RestoredBytes);
 
-        // Step 3: Copy all verified artifacts into TargetDataDir (rejecting traversal/symlinks/plaintext keys, re-verifying SHA-256).
+    private async ValueTask<StagedRestore> BuildStagedRestoreAsync(
+        RestoreRequest request,
+        string backupDir,
+        string stagingDir,
+        string targetDataDir,
+        BackupManifest manifest,
+        CancellationToken ct)
+    {
+        // Step 3: Copy all verified artifacts into staging (rejecting traversal/symlinks/plaintext keys, re-verifying SHA-256).
         int restoredFileCount = 0;
         long restoredBytes = 0;
 
@@ -90,13 +164,13 @@ public sealed class RestoreService
             BackupPathGuard.EnsureNotForbiddenPlaintextKey(validatedRelPath);
 
             var sourceFile = BackupPathGuard.ResolveSafeChildPath(backupDir, validatedRelPath);
-            var targetFile = BackupPathGuard.ResolveSafeChildPath(targetDataDir, validatedRelPath);
+            var stagedFile = BackupPathGuard.ResolveSafeChildPath(stagingDir, validatedRelPath);
 
-            BackupPathGuard.EnsurePrivateDirectory(targetDataDir, Path.GetDirectoryName(targetFile)!);
+            BackupPathGuard.EnsurePrivateDirectory(stagingDir, Path.GetDirectoryName(stagedFile)!);
 
             var (copiedSize, copiedDigest) = await BackupPathGuard.CopyFileBoundedAndHashAsync(
                 sourceFile,
-                targetFile,
+                stagedFile,
                 exactByteCount: null,
                 ct: ct).ConfigureAwait(false);
 
@@ -119,7 +193,7 @@ public sealed class RestoreService
             restoredAtUtc,
             NeedsRebuild: true,
             RebuildableCacheMarker.DefaultRebuildableCaches);
-        var cacheMarkerPath = BackupPathGuard.ResolveSafeChildPath(targetDataDir, RebuildableCacheMarker.MarkerFileName);
+        var cacheMarkerPath = BackupPathGuard.ResolveSafeChildPath(stagingDir, RebuildableCacheMarker.MarkerFileName);
         var cacheMarkerJson = NoeJsonConventions.Canonicalize(JsonSerializer.Serialize(cacheMarker, NoeJsonConventions.Options));
         await BackupPathGuard.WriteAllBytesDurableAsync(
             cacheMarkerPath,
@@ -134,9 +208,10 @@ public sealed class RestoreService
             newIncarnation = PeerIncarnationId.New();
         } while (newIncarnation == manifest.SourceIncarnation);
 
-        var restoredMainDbPath = BackupPathGuard.ResolveSafeChildPath(targetDataDir, BackupService.MainDatabaseFileName);
+        ct.ThrowIfCancellationRequested();
+        var stagedMainDbPath = BackupPathGuard.ResolveSafeChildPath(stagingDir, BackupService.MainDatabaseFileName);
         int quarantinedEffectsCount = ApplyAtomicQuarantineSql(
-            restoredMainDbPath,
+            stagedMainDbPath,
             manifest.SourcePeerId,
             newIncarnation,
             restoredAtUtc);
@@ -155,7 +230,7 @@ public sealed class RestoreService
             ExternalEffectsDisabled: true,
             AuthorityClaimDisabled: true);
 
-        var quarantinePath = BackupPathGuard.ResolveSafeChildPath(targetDataDir, RestoreQuarantineState.QuarantineFileName);
+        var quarantinePath = BackupPathGuard.ResolveSafeChildPath(stagingDir, RestoreQuarantineState.QuarantineFileName);
         var quarantineJson = NoeJsonConventions.Canonicalize(JsonSerializer.Serialize(quarantineState, NoeJsonConventions.Options));
         await BackupPathGuard.WriteAllBytesDurableAsync(
             quarantinePath,
@@ -163,22 +238,26 @@ public sealed class RestoreService
             overwrite: false,
             ct: ct).ConfigureAwait(false);
 
-        // Invoke optional host quarantine hook (N05 / N01 / D07).
+        // Invoke optional host quarantine hook (N05 / N01 / D07) against the staged data, so its changes publish atomically too.
         var hook = request.QuarantineHook ?? _quarantineHook;
         if (hook is not null)
         {
             await hook.OnRestoredAsync(
                 new RestoreQuarantineContext(
-                    targetDataDir,
+                    stagingDir,
                     manifest,
                     newIncarnation,
                     quarantineState,
-                    quarantinedEffectsCount),
+                    quarantinedEffectsCount)
+                {
+                    PublishTargetDataDir = targetDataDir,
+                },
                 ct).ConfigureAwait(false);
         }
 
-        // Step 5: Run PRAGMA integrity_check on restored noe.db (and noe-stream.db if included).
-        var integrityResult = RunSqliteIntegrityCheck(restoredMainDbPath);
+        // Step 5: Run PRAGMA integrity_check on the staged noe.db (and noe-stream.db if included).
+        ct.ThrowIfCancellationRequested();
+        var integrityResult = RunSqliteIntegrityCheck(stagedMainDbPath);
         if (!string.Equals(integrityResult, "ok", StringComparison.OrdinalIgnoreCase))
         {
             throw new BackupVerificationException(
@@ -187,8 +266,8 @@ public sealed class RestoreService
 
         if (manifest.IncludesStreamDb)
         {
-            var restoredStreamDbPath = BackupPathGuard.ResolveSafeChildPath(targetDataDir, BackupService.StreamDatabaseFileName);
-            var streamIntegrity = RunSqliteIntegrityCheck(restoredStreamDbPath);
+            var stagedStreamDbPath = BackupPathGuard.ResolveSafeChildPath(stagingDir, BackupService.StreamDatabaseFileName);
+            var streamIntegrity = RunSqliteIntegrityCheck(stagedStreamDbPath);
             if (!string.Equals(streamIntegrity, "ok", StringComparison.OrdinalIgnoreCase))
             {
                 throw new BackupVerificationException(
@@ -196,20 +275,161 @@ public sealed class RestoreService
             }
         }
 
-        return new RestoreResult(
-            manifest.GenerationId,
-            targetDataDir,
-            manifest.SourcePeerId,
-            manifest.SourceIncarnation,
-            newIncarnation,
-            quarantinePath,
-            cacheMarkerPath,
-            quarantinedEffectsCount,
-            IntegrityCheckPassed: true,
-            IntegrityCheckResult: integrityResult,
-            RestoredFileCount: restoredFileCount,
-            RestoredBytes: restoredBytes,
-            Manifest: manifest);
+        return new StagedRestore(newIncarnation, quarantinedEffectsCount, integrityResult, restoredFileCount, restoredBytes);
+    }
+
+    /// <summary>
+    /// Publishes the fully verified staging directory as <paramref name="targetDataDir"/> by rename. A missing target is
+    /// created by the rename itself; an empty one is replaced; a non-empty one (only with <paramref name="forceEmpty"/>) is
+    /// first moved aside to a hidden sibling, put back if the publish fails, and deleted once the publish succeeded.
+    /// A target that cannot be removed or renamed (a mount point) receives the staged entries instead.
+    /// </summary>
+    private static void PublishStagedRestore(string stagingDir, string targetDataDir, bool forceEmpty)
+    {
+        if (!Directory.Exists(targetDataDir))
+        {
+            Directory.Move(stagingDir, targetDataDir);
+            return;
+        }
+
+        BackupPathGuard.RejectLink(targetDataDir);
+        bool hasEntries = Directory.EnumerateFileSystemEntries(targetDataDir).Any();
+        if (hasEntries && !forceEmpty)
+            throw new RestoreTargetNotEmptyException(targetDataDir);
+
+        if (!hasEntries)
+        {
+            try
+            {
+                // Non-recursive: fails rather than deleting anything that appeared meanwhile.
+                Directory.Delete(targetDataDir, recursive: false);
+            }
+            catch (IOException) when (Directory.Exists(targetDataDir))
+            {
+                if (Directory.EnumerateFileSystemEntries(targetDataDir).Any())
+                    throw new RestoreTargetNotEmptyException(targetDataDir);
+
+                // An empty target that cannot be removed (e.g. a mount point): move the staged entries into it.
+                MoveStagedEntriesInto(stagingDir, targetDataDir);
+                return;
+            }
+
+            Directory.Move(stagingDir, targetDataDir);
+            return;
+        }
+
+        var displaced = Path.Combine(
+            Path.GetDirectoryName(targetDataDir)!,
+            ReplacedDirectoryPrefix + Guid.CreateVersion7().ToString("N"));
+        try
+        {
+            Directory.Move(targetDataDir, displaced);
+        }
+        catch (IOException) when (Directory.Exists(targetDataDir) && !Directory.Exists(displaced))
+        {
+            // A target that cannot be renamed (e.g. a mount point): ForceEmpty clears it in place, then receives the entries.
+            ClearDirectoryContents(targetDataDir);
+            MoveStagedEntriesInto(stagingDir, targetDataDir);
+            return;
+        }
+
+        try
+        {
+            Directory.Move(stagingDir, targetDataDir);
+        }
+        catch
+        {
+            if (!Directory.Exists(targetDataDir))
+                Directory.Move(displaced, targetDataDir);
+            throw;
+        }
+
+        // The restore is published; failing to remove the replaced contents must not report it as failed.
+        TryDeleteDirectory(displaced);
+    }
+
+    /// <summary>
+    /// Fallback publish into an existing, empty target that cannot be replaced. The quarantine record goes first, and
+    /// <c>noe.db</c> was quarantined in staging; if any move fails, everything moved so far is removed again, leaving the
+    /// target empty as it was.
+    /// </summary>
+    private static void MoveStagedEntriesInto(string stagingDir, string targetDataDir)
+    {
+        var entries = Directory.EnumerateFileSystemEntries(stagingDir)
+            .OrderBy(static e => string.Equals(Path.GetFileName(e), RestoreQuarantineState.QuarantineFileName, StringComparison.Ordinal) ? 0 : 1)
+            .ThenBy(static e => e, StringComparer.Ordinal)
+            .ToArray();
+
+        var moved = new List<string>(entries.Length);
+        try
+        {
+            foreach (var entry in entries)
+            {
+                var destination = Path.Combine(targetDataDir, Path.GetFileName(entry));
+                if (Directory.Exists(entry))
+                    MoveDirectoryAcrossVolumes(entry, destination);
+                else
+                    File.Move(entry, destination); // copies, then deletes, across filesystems
+                moved.Add(destination);
+            }
+        }
+        catch
+        {
+            foreach (var destination in moved)
+                TryDeleteEntry(destination);
+            throw;
+        }
+    }
+
+    private static void MoveDirectoryAcrossVolumes(string source, string destination)
+    {
+        try
+        {
+            Directory.Move(source, destination);
+        }
+        catch (IOException) when (Directory.Exists(source) && !Path.Exists(destination))
+        {
+            // Directory.Move cannot cross filesystems: copy, then remove the source.
+            try
+            {
+                CopyDirectory(source, destination);
+            }
+            catch
+            {
+                TryDeleteEntry(destination);
+                throw;
+            }
+
+            Directory.Delete(source, recursive: true);
+        }
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        BackupPathGuard.CreatePrivateDirectoryCore(destination);
+        foreach (var file in Directory.EnumerateFiles(source))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+        foreach (var directory in Directory.EnumerateDirectories(source))
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+    }
+
+    /// <summary>
+    /// Rejects a backup directory that equals, contains or lies inside the restore target, comparing canonical paths with
+    /// every symlink resolved (RDUR-B10).
+    /// </summary>
+    internal static void RejectOverlappingPaths(string backupDir, string targetDataDir)
+    {
+        var canonicalBackup = BackupPathGuard.ResolveCanonicalPath(backupDir);
+        var canonicalTarget = BackupPathGuard.ResolveCanonicalPath(targetDataDir);
+
+        if (BackupPathGuard.IsSameOrDescendant(canonicalBackup, canonicalTarget) ||
+            BackupPathGuard.IsSameOrDescendant(canonicalTarget, canonicalBackup))
+        {
+            throw new BackupSecurityException(
+                $"Refusing to restore: backup directory '{backupDir}' (resolved '{canonicalBackup}') and target data directory " +
+                $"'{targetDataDir}' (resolved '{canonicalTarget}') are the same or nested inside each other.",
+                targetDataDir);
+        }
     }
 
     internal static string RunSqliteIntegrityCheck(string dbPath)
@@ -292,11 +512,17 @@ public sealed class RestoreService
             }
         }
 
-        // 2. Mark authority_local_state as quarantined = 'true' and record new incarnation if table exists.
-        if (BackupService.TableExists(conn, "authority_local_state"))
+        // 2. Mark authority_local_state as quarantined = 'true' and record the new incarnation. The table is created
+        //    (ModeA key/value layout) when absent — Mode B or a fresh database — so the quarantine is always persisted in
+        //    SQLite, not only in quarantine.json (RDUR-H2).
+        using (var create = conn.CreateCommand())
         {
-            ApplyAuthorityLocalStateQuarantine(conn, tx, sourcePeerId, newIncarnation, nowMs);
+            create.Transaction = tx;
+            create.CommandText = AuthorityLocalStateSchemaSql;
+            create.ExecuteNonQuery();
         }
+
+        ApplyAuthorityLocalStateQuarantine(conn, tx, sourcePeerId, newIncarnation, nowMs);
 
         tx.Commit();
         return quarantinedEffects;
@@ -411,7 +637,12 @@ public sealed class RestoreService
             UpsertAuthorityKv(conn, tx, keyCol, valCol, "quarantined", "true");
             UpsertAuthorityKv(conn, tx, keyCol, valCol, "quarantine_reason", RestoreQuarantineState.RestoredFromBackupReason);
             UpsertAuthorityKv(conn, tx, keyCol, valCol, "peer_incarnation", newIncarnation.Value);
+            return;
         }
+
+        // Fail closed: a restore whose quarantine cannot be persisted in SQLite must not be published.
+        throw new BackupVerificationException(
+            $"Cannot persist restore quarantine: authority_local_state has an unrecognized layout ({string.Join(", ", columns.Order(StringComparer.Ordinal))}).");
     }
 
     private static void UpsertAuthorityKv(
@@ -438,11 +669,50 @@ public sealed class RestoreService
     {
         foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
         {
-            BackupPathGuard.RejectLink(entry);
-            if (Directory.Exists(entry))
+            if (BackupPathGuard.IsLink(entry))
+            {
+                // Remove the link itself; never follow it.
+                if (Directory.Exists(entry))
+                    Directory.Delete(entry);
+                else
+                    File.Delete(entry);
+            }
+            else if (Directory.Exists(entry))
+            {
                 Directory.Delete(entry, recursive: true);
+            }
             else
+            {
                 File.Delete(entry);
+            }
+        }
+    }
+
+    private static void TryDeleteEntry(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+            else
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort rollback of a fallback publish.
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup of a failed restore's staging directory.
         }
     }
 }

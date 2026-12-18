@@ -17,6 +17,8 @@ namespace Noe.UnitTests.Data;
 public sealed class NoeDbContextTests : IDisposable
 {
     private const string InitialCreateId = "20261218000001_InitialCreate";
+    private const string AddAlignedStoreColumnsId = "20261218000002_AddAlignedStoreColumns";
+    private static readonly string[] AllMigrations = [InitialCreateId, AddAlignedStoreColumnsId];
     private const string Hlc = "0000000000000000001:0000000000:peer-a";
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
@@ -65,11 +67,11 @@ public sealed class NoeDbContextTests : IDisposable
     }
 
     [Fact]
-    public void Snapshot_matches_the_model_and_InitialCreate_is_the_only_migration()
+    public void Snapshot_matches_the_model_and_the_migrations_are_InitialCreate_then_AddAlignedStoreColumns()
     {
         using var db = OpenContext();
         Assert.False(db.Database.HasPendingModelChanges());
-        Assert.Equal([InitialCreateId], db.Database.GetMigrations());
+        Assert.Equal(AllMigrations, db.Database.GetMigrations());
 
         using var designTime = new NoeDbDesignTimeFactory().CreateDbContext([]);
         Assert.False(designTime.Database.HasPendingModelChanges());
@@ -85,8 +87,8 @@ public sealed class NoeDbContextTests : IDisposable
         Assert.Equal(DbPath, result.DatabasePath);
         Assert.True(result.Created);
         Assert.Equal(0, result.SchemaVersionBefore);
-        Assert.Equal(1, result.SchemaVersionAfter);
-        Assert.Equal([InitialCreateId], result.AppliedMigrations);
+        Assert.Equal(2, result.SchemaVersionAfter);
+        Assert.Equal(AllMigrations, result.AppliedMigrations);
         Assert.Null(result.BackupPath);
         Assert.Empty(result.PrunedBackups);
         Assert.False(result.NeedsIncrementalVacuum);
@@ -101,8 +103,11 @@ public sealed class NoeDbContextTests : IDisposable
         var actual = Strings(connection, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
         Assert.Contains("__EFMigrationsHistory", actual);
         Assert.Contains(NoeSchemaMetadata.MetaTableName, actual);
+        // Schema v2 adds the companion store tables; they are not domain tables.
+        Assert.Subset(actual.ToHashSet(StringComparer.Ordinal), NoeSchemaMetadata.CompanionStoreTableNames.ToHashSet(StringComparer.Ordinal));
         var domain = actual
             .Where(t => !t.StartsWith("__EF", StringComparison.Ordinal) && t != NoeSchemaMetadata.MetaTableName)
+            .Except(NoeSchemaMetadata.CompanionStoreTableNames, StringComparer.Ordinal)
             .ToHashSet(StringComparer.Ordinal);
         Assert.Equal(NoeDbContext.DomainTableCount, domain.Count);
         Assert.Equal(ExpectedDomainTables().Order(StringComparer.Ordinal), domain.Order(StringComparer.Ordinal));
@@ -128,7 +133,7 @@ public sealed class NoeDbContextTests : IDisposable
         var meta = Rows(connection, """SELECT "key", "value" FROM noe_schema_meta ORDER BY "key" """)
             .ToDictionary(r => (string)r[0]!, r => (string)r[1]!);
         Assert.Equal(3, meta.Count);
-        Assert.Equal("1", meta[NoeSchemaMetadata.SchemaVersionKey]);
+        Assert.Equal("2", meta[NoeSchemaMetadata.SchemaVersionKey]);
         Assert.Equal(NoeSchemaMetadata.AppVersion, meta[NoeSchemaMetadata.AppVersionKey]);
         long createdAtMs = long.Parse(meta[NoeSchemaMetadata.CreatedAtMsKey], System.Globalization.CultureInfo.InvariantCulture);
         Assert.InRange(createdAtMs, DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeMilliseconds(), DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds());
@@ -153,8 +158,8 @@ public sealed class NoeDbContextTests : IDisposable
         foreach (var rerun in new[] { second, third })
         {
             Assert.False(rerun.Created);
-            Assert.Equal(1, rerun.SchemaVersionBefore);
-            Assert.Equal(1, rerun.SchemaVersionAfter);
+            Assert.Equal(2, rerun.SchemaVersionBefore);
+            Assert.Equal(2, rerun.SchemaVersionAfter);
             Assert.Empty(rerun.AppliedMigrations);
             Assert.Null(rerun.BackupPath);
             Assert.Empty(rerun.PrunedBackups);
@@ -167,14 +172,14 @@ public sealed class NoeDbContextTests : IDisposable
         {
             Assert.False(db.Database.HasPendingModelChanges());
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-            Assert.Equal([InitialCreateId], await db.Database.GetAppliedMigrationsAsync());
+            Assert.Equal(AllMigrations, await db.Database.GetAppliedMigrationsAsync());
             Assert.Equal(3, await db.SchemaMeta.CountAsync());
             Assert.Equal(0, await db.Peers.CountAsync());
         }
 
         using var connection = OpenRaw(DbPath);
-        Assert.Equal(1L, Scalar(connection, "SELECT count(*) FROM __EFMigrationsHistory;"));
-        Assert.Equal(1L, Scalar(connection, "PRAGMA user_version;"));
+        Assert.Equal(2L, Scalar(connection, "SELECT count(*) FROM __EFMigrationsHistory;"));
+        Assert.Equal(2L, Scalar(connection, "PRAGMA user_version;"));
         Assert.Equal("wal", Scalar(connection, "PRAGMA journal_mode;"));
         Assert.True((await NoeDbInitializer.CheckIntegrityAsync(DbPath, quick: false, CancellationToken.None)).IsOk);
     }
@@ -184,7 +189,7 @@ public sealed class NoeDbContextTests : IDisposable
     [Theory]
     [InlineData("PRAGMA user_version = 999;", 999L, null)]
     [InlineData("UPDATE noe_schema_meta SET \"value\" = '7' WHERE \"key\" = 'schema_version';", 7L, null)]
-    [InlineData("INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('20991231000000_FromTheFuture', '99.0.0');", 1L, "20991231000000_FromTheFuture")]
+    [InlineData("INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('20991231000000_FromTheFuture', '99.0.0');", 2L, "20991231000000_FromTheFuture")]
     public async Task InitializeAsync_refuses_a_newer_schema_without_modifying_the_database(string tamperSql, long expectedVersion, string? unknownMigration)
     {
         await NewInitializer().InitializeAsync(DbPath, BackupDir, CancellationToken.None);
@@ -206,9 +211,9 @@ public sealed class NoeDbContextTests : IDisposable
         Assert.Equal(before, HashFile(DbPath));
         Assert.False(Directory.Exists(BackupDir));
         using var after = OpenRaw(DbPath, SqliteOpenMode.ReadOnly);
-        Assert.Equal(expectedVersion == 999 ? 999L : 1L, Scalar(after, "PRAGMA user_version;"));
-        Assert.Equal(expectedVersion == 7 ? "7" : "1", Scalar(after, "SELECT \"value\" FROM noe_schema_meta WHERE \"key\" = 'schema_version';"));
-        Assert.Equal(unknownMigration is null ? 1L : 2L, Scalar(after, "SELECT count(*) FROM __EFMigrationsHistory;"));
+        Assert.Equal(expectedVersion == 999 ? 999L : 2L, Scalar(after, "PRAGMA user_version;"));
+        Assert.Equal(expectedVersion == 7 ? "7" : "2", Scalar(after, "SELECT \"value\" FROM noe_schema_meta WHERE \"key\" = 'schema_version';"));
+        Assert.Equal(unknownMigration is null ? 2L : 3L, Scalar(after, "SELECT count(*) FROM __EFMigrationsHistory;"));
     }
 
     // ---- Pre-migration backup --------------------------------------------------------------------------------------
@@ -246,8 +251,8 @@ public sealed class NoeDbContextTests : IDisposable
         Assert.Equal(NoeDbInitializer.BackupFileName(0, Now), Path.GetFileName(result.BackupPath));
         Assert.False(result.Created);
         Assert.Equal(0, result.SchemaVersionBefore);
-        Assert.Equal(1, result.SchemaVersionAfter);
-        Assert.Equal([InitialCreateId], result.AppliedMigrations);
+        Assert.Equal(2, result.SchemaVersionAfter);
+        Assert.Equal(AllMigrations, result.AppliedMigrations);
         Assert.True(result.NeedsIncrementalVacuum); // reported, never rebuilt at startup
         Assert.Equal(
             new[] { stalePartial, Path.Combine(BackupDir, older[1]), Path.Combine(BackupDir, older[0]) }.Order(StringComparer.Ordinal),
@@ -273,9 +278,10 @@ public sealed class NoeDbContextTests : IDisposable
         using (var live = OpenRaw(DbPath))
         {
             Assert.Equal("before", Scalar(live, "SELECT note FROM legacy_marker WHERE id = 1;"));
-            Assert.Equal(1L, Scalar(live, "PRAGMA user_version;"));
+            Assert.Equal(2L, Scalar(live, "PRAGMA user_version;"));
+            string companions = string.Join(", ", NoeSchemaMetadata.CompanionStoreTableNames.Select(t => $"'{t}'"));
             Assert.Equal((long)NoeDbContext.DomainTableCount, Scalar(live,
-                "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_\\_EF%' ESCAPE '\\' AND name NOT IN ('noe_schema_meta', 'legacy_marker');"));
+                "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_\\_EF%' ESCAPE '\\' AND name NOT IN ('noe_schema_meta', 'legacy_marker', " + companions + ");"));
         }
 
         // Re-running does not back up again.
@@ -305,7 +311,7 @@ public sealed class NoeDbContextTests : IDisposable
         {
             // A backup is one self-contained file: rollback journal, not WAL, so reading it leaves no -wal/-shm behind.
             Assert.Equal("delete", Scalar(copy, "PRAGMA journal_mode;"));
-            Assert.Equal(1L, Scalar(copy, "PRAGMA user_version;"));
+            Assert.Equal(2L, Scalar(copy, "PRAGMA user_version;"));
             Assert.Equal(1L, Scalar(copy, "SELECT count(*) FROM sqlite_schema WHERE name = 'queue_items';"));
         }
 
@@ -501,7 +507,7 @@ public sealed class NoeDbContextTests : IDisposable
         var factory = provider.GetRequiredService<IDbContextFactory<NoeDbContext>>();
         await using var db = await factory.CreateDbContextAsync();
         Assert.Equal(QueryTrackingBehavior.NoTracking, db.ChangeTracker.QueryTrackingBehavior);
-        Assert.Equal("1", (await db.SchemaMeta.SingleAsync(m => m.Key == NoeSchemaMetadata.SchemaVersionKey)).Value);
+        Assert.Equal("2", (await db.SchemaMeta.SingleAsync(m => m.Key == NoeSchemaMetadata.SchemaVersionKey)).Value);
         Assert.Equal(0, await db.Threads.CountAsync());
 
         db.Add(new NoeSchemaMetaEntry { Key = "probe", Value = "x" });

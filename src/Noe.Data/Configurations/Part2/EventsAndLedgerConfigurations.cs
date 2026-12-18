@@ -17,16 +17,21 @@ public sealed class InboxReceiptEntityConfiguration : IEntityTypeConfiguration<I
 
         builder.Property(x => x.Source).HasColumnName("source").ValueGeneratedNever();
         builder.Property(x => x.DeliveryId).HasColumnName("delivery_id").ValueGeneratedNever();
-        builder.Property(x => x.WebhookId).HasColumnName("webhook_id").IsRequired();
-        builder.Property(x => x.EventName).HasColumnName("event_name").IsRequired();
+        // Schema v2: the webhook columns keep NOT NULL but gain store defaults, so the D07 ledger's generic
+        // (source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms) insert succeeds while G01
+        // webhook receipts still write all 12 columns.
+        builder.Property(x => x.WebhookId).HasColumnName("webhook_id").IsRequired().HasDefaultValue("");
+        builder.Property(x => x.EventName).HasColumnName("event_name").IsRequired().HasDefaultValue("");
         builder.Property(x => x.PayloadDigest).HasColumnName("payload_digest").IsRequired();
         builder.Property(x => x.PayloadRef).HasColumnName("payload_ref");
-        builder.Property(x => x.ContentLength).HasColumnName("content_length");
-        builder.Property(x => x.SignatureVerified).HasColumnName("signature_verified");
+        builder.Property(x => x.ContentLength).HasColumnName("content_length").HasDefaultValue(0L);
+        builder.Property(x => x.SignatureVerified).HasColumnName("signature_verified").HasDefaultValue(false);
         builder.Property(x => x.EventId).HasColumnName("event_id");
         builder.Property(x => x.OriginEffectId).HasColumnName("origin_effect_id");
-        builder.Property(x => x.AuthorityTerm).HasColumnName("authority_term");
+        builder.Property(x => x.AuthorityTerm).HasColumnName("authority_term").HasDefaultValue(0L);
         builder.Property(x => x.ReceivedAtMs).HasColumnName("received_at_ms");
+        builder.Property(x => x.Status).HasColumnName("status");
+        builder.Property(x => x.ExpiresAtMs).HasColumnName("expires_at_ms");
 
         builder.HasIndex(x => x.WebhookId).HasDatabaseName("ix_inbox_receipts_webhook_id");
         builder.HasIndex(x => x.ReceivedAtMs).HasDatabaseName("ix_inbox_receipts_received_at");
@@ -289,6 +294,8 @@ public sealed class EffectEntityConfiguration : IEntityTypeConfiguration<EffectE
         builder.Property(x => x.CreatedAtMs).HasColumnName("created_at_ms");
         builder.Property(x => x.UpdatedAtMs).HasColumnName("updated_at_ms");
         builder.Property(x => x.ConfirmedAtMs).HasColumnName("confirmed_at_ms");
+        builder.Property(x => x.PayloadDigest).HasColumnName("payload_digest");
+        builder.Property(x => x.ExternalIdempotencyKey).HasColumnName("external_idempotency_key");
 
         builder.HasIndex(x => x.IntentKey).IsUnique().HasDatabaseName("ux_effects_intent_key");
         builder.HasIndex(x => new { x.EffectState, x.UpdatedAtMs }).HasDatabaseName("ix_effects_state_updated");

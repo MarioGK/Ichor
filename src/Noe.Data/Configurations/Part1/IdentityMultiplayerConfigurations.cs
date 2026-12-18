@@ -324,6 +324,7 @@ public sealed class ProviderGrantEntityConfiguration : IEntityTypeConfiguration<
         builder.Property(e => e.OwnerUserId).HasColumnName("owner_user_id").IsRequired();
         builder.Property(e => e.Grantee).HasColumnName("grantee").IsRequired();
         builder.Property(e => e.Scope).HasColumnName("scope").IsRequired();
+        builder.Property(e => e.ProjectId).HasColumnName("project_id");
         builder.Property(e => e.CreatedAtMs).HasColumnName("created_at_ms");
         builder.Property(e => e.ExpiresAtMs).HasColumnName("expires_at_ms");
         builder.Property(e => e.RevokedAtMs).HasColumnName("revoked_at_ms");

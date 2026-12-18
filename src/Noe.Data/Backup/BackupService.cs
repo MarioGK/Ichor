@@ -389,6 +389,7 @@ public sealed class BackupService
 
         var expectedPaths = new HashSet<string>(StringComparer.Ordinal);
         var entryByPath = new Dictionary<string, BackupManifestEntry>(StringComparer.Ordinal);
+        var digestVerifiedPaths = new HashSet<string>(StringComparer.Ordinal);
         int verifiedCount = 0;
         long totalBytes = 0;
 
@@ -459,6 +460,7 @@ public sealed class BackupService
                 {
                     verifiedCount++;
                     totalBytes += actualSize;
+                    digestVerifiedPaths.Add(validatedPath);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -497,6 +499,15 @@ public sealed class BackupService
             }
         }
 
+        // Every journal the backed-up noe.db commits must be in the manifest with the same tip (RDUR-H3).
+        if (digestVerifiedPaths.Contains(MainDatabaseFileName))
+        {
+            VerifyJournalTipsAgainstDatabase(
+                BackupPathGuard.ResolveSafeChildPath(fullBackupDir, MainDatabaseFileName),
+                manifest.JournalTips,
+                errors);
+        }
+
         // Walk the backup directory tree to detect unexpected extra files, symlinks, or forbidden key files.
         ScanBackupTreeForAnomalies(fullBackupDir, expectedPaths, errors, ct);
 
@@ -506,6 +517,53 @@ public sealed class BackupService
             VerifiedFileCount: verifiedCount,
             TotalBytes: totalBytes,
             Errors: errors);
+    }
+
+    private static void VerifyJournalTipsAgainstDatabase(
+        string backedUpMainDbPath,
+        IReadOnlyList<BackupJournalTip> tips,
+        List<string> errors)
+    {
+        Dictionary<(ThreadId ThreadId, JournalGeneration Generation), JournalReference> dbRefs;
+        try
+        {
+            dbRefs = ReadJournalReferencesFromDatabase(backedUpMainDbPath);
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException or IOException)
+        {
+            errors.Add($"Failed to read journal_refs from backed-up '{MainDatabaseFileName}': {ex.Message}");
+            return;
+        }
+
+        var tipByKey = new Dictionary<(ThreadId, JournalGeneration), BackupJournalTip>();
+        foreach (var tip in tips)
+        {
+            if (!tipByKey.TryAdd((tip.ThreadId, tip.Generation), tip))
+                errors.Add($"Duplicate journal tip for '{tip.ThreadId.Value}/{tip.Generation.Value}'.");
+        }
+
+        foreach (var (key, reference) in dbRefs
+                     .OrderBy(static r => r.Key.ThreadId.Value, StringComparer.Ordinal)
+                     .ThenBy(static r => r.Key.Generation.Value))
+        {
+            if (reference.ByteEnd <= 0)
+                continue;
+
+            if (!tipByKey.TryGetValue(key, out var tip))
+            {
+                errors.Add(
+                    $"Backed-up '{MainDatabaseFileName}' commits journal '{key.ThreadId.Value}/{key.Generation.Value}' " +
+                    $"(seq={reference.Seq}, byteEnd={reference.ByteEnd}) but the manifest has no journal tip for it.");
+                continue;
+            }
+
+            if (tip.Seq != reference.Seq || tip.ByteEnd != reference.ByteEnd || tip.TipFrameSha256 != reference.Sha256)
+            {
+                errors.Add(
+                    $"Journal tip '{tip.RelativePath}' (seq={tip.Seq}, byteEnd={tip.ByteEnd}, sha256={tip.TipFrameSha256.Value}) does not match " +
+                    $"backed-up '{MainDatabaseFileName}' journal_refs (seq={reference.Seq}, byteEnd={reference.ByteEnd}, sha256={reference.Sha256.Value}).");
+            }
+        }
     }
 
     private static async ValueTask ExecuteInsideBarrierAsync(
@@ -637,23 +695,23 @@ public sealed class BackupService
         List<BackupJournalTip> journalTips,
         CancellationToken ct)
     {
+        // Read the barrier-consistent journal_refs snapshot from the staged noe.db FIRST (RDUR-H3): every committed,
+        // non-empty journal it references must be backed up, so a missing journals/ directory or journal file fails the
+        // backup instead of silently producing one without journals. With SqliteJournalReferenceStore this snapshot is
+        // also the source of the tips, which avoids re-entering MainSqliteWriterActor from inside its own barrier.
+        var dbRefs = ReadJournalReferencesFromDatabase(stagedMainDbPath);
+        bool useStagedDbRefs = journalRefStore is null || journalRefStore is SqliteJournalReferenceStore;
+        var copiedKeys = new HashSet<(ThreadId, JournalGeneration)>();
+
         var journalsDir = Path.Combine(sourceDataDir, "journals");
         if (!Directory.Exists(journalsDir))
+        {
+            ThrowIfCommittedJournalsMissing(dbRefs, copiedKeys, journalsDir);
             return;
+        }
 
         if (BackupPathGuard.IsLink(journalsDir))
             throw new BackupSecurityException($"Journals directory '{journalsDir}' is a symlink.", journalsDir);
-
-        // Avoid re-entering MainSqliteWriterActor from inside its own barrier when using SqliteJournalReferenceStore;
-        // stagedMainDbPath already holds the exact barrier-consistent snapshot of journal_refs.
-        bool useStagedDbRefs = journalRefStore is null || journalRefStore is SqliteJournalReferenceStore;
-        Dictionary<(ThreadId ThreadId, JournalGeneration Generation), JournalReference>? dbRefs = null;
-        if (useStagedDbRefs)
-        {
-            dbRefs = ReadJournalReferencesFromDatabase(stagedMainDbPath);
-        }
-
-        var copiedKeys = new HashSet<(ThreadId, JournalGeneration)>();
 
         foreach (var threadDir in Directory.EnumerateDirectories(journalsDir).OrderBy(static p => p, StringComparer.Ordinal))
         {
@@ -685,7 +743,7 @@ public sealed class BackupService
                 }
                 else
                 {
-                    committedRef = dbRefs is not null && dbRefs.TryGetValue((threadId, generation), out var found)
+                    committedRef = dbRefs.TryGetValue((threadId, generation), out var found)
                         ? found
                         : null;
                 }
@@ -716,16 +774,25 @@ public sealed class BackupService
             }
         }
 
-        // If reading committed refs from SQLite, verify none of the committed journal files were missing on disk.
-        if (dbRefs is not null)
+        // Every journal committed in the staged noe.db must have been copied.
+        ThrowIfCommittedJournalsMissing(dbRefs, copiedKeys, journalsDir);
+    }
+
+    private static void ThrowIfCommittedJournalsMissing(
+        Dictionary<(ThreadId ThreadId, JournalGeneration Generation), JournalReference> dbRefs,
+        HashSet<(ThreadId, JournalGeneration)> copiedKeys,
+        string journalsDir)
+    {
+        foreach (var (key, reference) in dbRefs
+                     .OrderBy(static r => r.Key.ThreadId.Value, StringComparer.Ordinal)
+                     .ThenBy(static r => r.Key.Generation.Value))
         {
-            foreach (var (key, reference) in dbRefs)
+            if (reference.ByteEnd > 0 && !copiedKeys.Contains(key))
             {
-                if (reference.ByteEnd > 0 && !copiedKeys.Contains(key))
-                {
-                    throw new FileNotFoundException(
-                        $"Committed journal '{key.ThreadId.Value}/{key.Generation.Value}' (byteEnd={reference.ByteEnd}) is missing from '{journalsDir}'.");
-                }
+                throw new FileNotFoundException(
+                    $"Committed journal '{key.ThreadId.Value}/{key.Generation.Value}' (seq={reference.Seq}, byteEnd={reference.ByteEnd}) " +
+                    $"recorded in noe.db journal_refs is missing from '{journalsDir}'; refusing to publish a backup without it.",
+                    Path.Combine(journalsDir, key.ThreadId.Value, $"{key.Generation.Value}.jsonl"));
             }
         }
     }
@@ -1114,9 +1181,21 @@ public sealed class BackupService
         if (!TableExists(conn, "journal_refs"))
             return result;
 
+        // The migrated journal_refs (InitialCreate) holds one row per committed frame, PK (thread_id, generation, seq),
+        // with the chain digest in frame_sha256. A pre-migration standalone table (PK (thread_id, generation), column
+        // sha256) is refused rather than guessed at.
+        var columns = GetTableColumns(conn, "journal_refs");
+        if (!columns.Contains("frame_sha256"))
+        {
+            throw new BackupVerificationException(
+                $"'{dbPath}' has a legacy journal_refs table without a frame_sha256 column " +
+                $"(columns: {string.Join(", ", columns.Order(StringComparer.Ordinal))}). " +
+                $"Open noe.db through NoeDbInitializer (schema v{NoeSchemaMetadata.CurrentSchemaVersion}) before backing it up.");
+        }
+
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT thread_id, generation, seq, byte_end, sha256
+            SELECT thread_id, generation, seq, byte_end, frame_sha256
             FROM journal_refs
             ORDER BY thread_id, generation, seq DESC;
             """;
