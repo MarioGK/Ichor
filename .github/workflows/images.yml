@@ -99,17 +99,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Locate anchor Dockerfile
-        id: locate
+      - name: Verify anchor Dockerfile exists
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f docker/anchor.Dockerfile ]; then
-            echo "dockerfile=docker/anchor.Dockerfile" >> "$GITHUB_OUTPUT"
-          elif [ -f docker/noe-anchor.Dockerfile ]; then
-            echo "dockerfile=docker/noe-anchor.Dockerfile" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Missing docker/anchor.Dockerfile (or docker/noe-anchor.Dockerfile)."
+          if [ ! -f docker/noe-anchor.Dockerfile ]; then
+            echo "::error::Missing docker/noe-anchor.Dockerfile."
             exit 1
           fi
 
@@ -120,7 +115,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ steps.locate.outputs.dockerfile }}
+          file: docker/noe-anchor.Dockerfile
           platforms: linux/amd64
           load: true
           push: false
@@ -191,7 +186,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f "$DOCKERFILE" ]; then
-            echo "::error::Missing $DOCKERFILE (owned by S06/S07)."
+            echo "::error::Missing $DOCKERFILE."
             exit 1
           fi
 
@@ -326,9 +321,11 @@ jobs:
             echo "Credential-free snapshot hygiene check PASSED."
           '
 
-          # 3. Invoke packet S05 extended hygiene script if present
+          # 3. Optional extended hygiene script (not present yet; built-in checks above always run)
           if [ -x scripts/hygiene-check.sh ]; then
             bash scripts/hygiene-check.sh "$IMAGE_REF"
+          else
+            echo "scripts/hygiene-check.sh is not present; relying on built-in hygiene checks above."
           fi
 
       - name: Optional push to operator private registry (only after size & hygiene gates)

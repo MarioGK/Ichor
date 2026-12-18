@@ -8,7 +8,7 @@ if [ "$MAX_SLOTS" -gt 8 ]; then MAX_SLOTS=8; fi
 LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/noe-build-locks"
 mkdir -p "$LOCK_DIR"
 acquired=""
-for attempt in $(seq 1 600); do
+for _ in $(seq 1 600); do
   for i in $(seq 1 "$MAX_SLOTS"); do
     exec 9>"$LOCK_DIR/slot-$i.lock"
     if flock -n 9; then

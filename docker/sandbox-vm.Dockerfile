@@ -18,7 +18,7 @@ FROM --platform=linux/amd64 ${BASE_IMAGE} AS vm-runtime
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG PLAYWRIGHT_VERSION=1.52.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 ARG BAKE_CHROMIUM=true
 ARG DOCKER_DATA_ROOT=/home/node/.docker-data
 
@@ -27,6 +27,8 @@ LABEL org.opencontainers.image.title="Noe Sandbox (vm / KVM)" \
       dev.noe.runtime="vm"
 
 # Install Docker Engine, containerd, Compose, buildx, and KVM/mesh networking helpers.
+# Debian APT package versions carry distro suffixes, so docker-ce/containerd.io/plugins
+# install unpinned here; reference upstream pins live in docker/manifest/toolchain.lock.json (vmExtras).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \

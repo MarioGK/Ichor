@@ -17,9 +17,9 @@ Noe reacts to real events (webhooks, verification rounds, custom emissions) usin
 
 ## 2. Runtime & Facade Rules
 
-Built on `CodeAlta.CodeMode` (Jint 4.18.2, Acornima 1.9.4, `Cocoar.JsEval.TypeScript` 5.0.1 `TsTranspiler`):
+Built on Jint 4.18.2, Acornima 1.9.4, and `Cocoar.JsEval.TypeScript` 5.0.1 (`TsTranspiler`):
 
-- **Single import rewrite.** Each handler may contain **at most one** `import { ... } from "@noe/events"` with named specifiers only. Acornima rewrites it in place to `const { ... } = __noeEvents;` (a frozen, capability-filtered facade). Any other import throws `SyntaxError`.
+- **Single import rewrite.** Each handler may contain **at most one** `import { ... } from "@noe/events"` with named specifiers only. Acornima rewrites it in place to `const { ... } = __noe_facade__;` (a frozen, capability-filtered facade). Any other import throws `SyntaxError`.
 - **No `tools`, `alta`, `mcp`, or `workflow` globals.** Only the facade's capability-checked modules are exposed.
 - **Side-effect-free registration.** Top-level code runs once to register `on(type, [options], callback)` handlers. Any host call during registration throws `RegistrationPhaseError`.
 - **Fresh engine per callback.** Each run executes in a fresh Jint engine with deterministic `Date.now()`, `new Date()`, and `Math.random()` bound to the run's recorded clock and seed.
@@ -76,7 +76,7 @@ All recipes below are valid TypeScript **and** valid ES2022, so they execute unc
 
 ### Recipe 1: Default PR Verification & Auto-Merge Flow
 
-Matches `tests/Noe.Events.Tests/Fixtures/default-pr-flow.ts` from the v2 plan (§16.7). The trusted C# `VerificationRound` reducer joins gates, QA, Review, and external CI—this handler only dispatches and requests.
+Matches `src/Noe.Events/Runtime/DefaultHandlers.cs` (`DefaultHandlers.DefaultPrFlow`). The trusted C# `VerificationRound` reducer joins gates, QA, Review, and external CI—this handler only dispatches and requests.
 
 ```ts
 import { on, emit, bot, specialist, gates, merge } from "@noe/events";

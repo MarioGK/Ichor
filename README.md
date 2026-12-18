@@ -18,7 +18,7 @@
 
 | Area | Design |
 |---|---|
-| **UI & surfaces** | Pure Blazor Static SSR (`.razor`) + Datastar 1.0.5 SSE (`GET /sse/app`, one multiplexed stream per tab) + 4 `data-ignore-morph` Web Components (`<noe-composer>`, `<noe-terminal>`, `<noe-diff>`, `<noe-stream-scroll>`). Desktop shell (NeoAstra 1.15.1 or Photino.NET 4.0.16), browser, and mobile PWA (VAPID Web Push). |
+| **UI & surfaces** | Pure Blazor Static SSR (`.razor`) + Datastar 1.0.5 SSE (`GET /sse/app`, one multiplexed stream per tab) + 4 `data-ignore-morph` Web Components (`<noe-composer>`, `<noe-terminal>`, `<noe-diff>`, `<noe-stream-scroll>`). Desktop shell (NeoAstra 1.15.1), browser, and mobile PWA (VAPID Web Push). |
 | **Theme** | True-black OLED default (`#000000`, surfaces `#080808` / `#101010` / `#161616`, hairlines `#1f1f1f` / `#2a2a2a`, vibrant semantic & per-Bot accents) in pure CSS (`wwwroot/css/tokens.css`). Secondary light theme toggle. |
 | **Storage & queues** | Two-tier SQLite (`Microsoft.EntityFrameworkCore.Sqlite` + raw `Microsoft.Data.Sqlite` `UPDATE … RETURNING *` hot paths), single-writer group commit, `DeadlineScheduler` (no polling), and transactional `ui_outbox` → `noe-stream.db`. |
 | **Authority** | Symmetric `noe` binary (`anchor`, `desktop`, `worker`, `sandbox`, `builder`). **Mode A** (anchor-authoritative, default) or **Mode B** (3-voter `DotNext.Net.Cluster` Raft quorum). |
@@ -66,9 +66,9 @@ Noe/
 ├── LICENSE                      # MIT License
 ├── THIRD_PARTY_NOTICES.md       # generated dependency notice inventory
 ├── docker/ · deploy/            # anchor and operator-built private sandbox images/manifests
-├── tools/upstream/              # 3 CodeAlta dev generators/updaters (dev-only)
+├── tools/upstream/              # placeholder (.gitkeep); CodeAlta dev tools stay in src/upstream/codealta/
 ├── src/
-│   ├── upstream/codealta/       # 28 harvested CodeAlta runtime libraries (BSD-2-Clause)
+│   ├── upstream/codealta/       # CodeAlta harvest (BSD-2-Clause; 37 projects currently, trimmed to 31: 28 runtime libs + 3 dev tools)
 │   ├── Noe.Upstream.Extract/    # extracted Fleet move helpers + LiveTool utilities
 │   ├── Noe.Primitives/ · Noe.Contracts/ · Noe.Abstractions/
 │   ├── Noe.Data/ · Noe.Queues/ · Noe.Ledger/ · Noe.Authority/
@@ -77,7 +77,7 @@ Noe/
 │   ├── Noe.Providers/ · Noe.Provider.{OpenCode,Antigravity,Pi}/
 │   ├── Noe.Compaction/ · Noe.Execution/ · Noe.Agents/ · Noe.Events/ · Noe.GitHub/
 │   ├── Noe.Web/                 # Static SSR .razor, HtmlRenderer, Datastar SSE, wwwroot/
-│   ├── Noe.Desktop/             # NeoAstra or Photino.NET WebView shell
+│   ├── Noe.Desktop/             # NeoAstra WebView shell
 │   └── Noe.Host/                # composition root + noe CLI
 └── tests/                       # Unit, Replay, Integration, Load, Benchmarks, Web, Events, E2E, SandboxSmoke
 ```
