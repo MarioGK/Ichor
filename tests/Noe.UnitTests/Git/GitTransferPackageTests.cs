@@ -448,7 +448,7 @@ public sealed class GitTransferPackageTests : IDisposable
         Assert.Throws<InvalidDataException>(() => HardenedTarArchive.Extract(archive, Destination));
         var file = Path.Combine(Destination, "bin", "tool");
         Assert.Equal(5, new FileInfo(file).Length);
-        if (!OperatingSystem.IsWindows()) Assert.Equal((UnixFileMode)0x1ff, File.GetUnixFileMode(file));
+        if (!OperatingSystem.IsWindows()) Assert.Equal((UnixFileMode)0x1ed, File.GetUnixFileMode(file));
     }
 
     [Theory]
