@@ -1,0 +1,238 @@
+/* Noe design tokens — OLED-first. Pure CSS custom properties; no preprocessor or build step. */
+
+:root,
+[data-theme="oled"] {
+  color-scheme: dark;
+
+  /* Canvas & near-black tonal surfaces (true black default) */
+  --noe-bg: #000000;
+  --noe-surface-1: #080808; /* rail, list sidebar, cards */
+  --noe-surface-2: #101010; /* hover rows, inputs, composer */
+  --noe-surface-3: #161616; /* dialogs, popovers, active row */
+  --noe-surface-hover: #141414;
+  --noe-border-subtle: #141414;
+  --noe-border: #1f1f1f; /* primary hairline */
+  --noe-border-strong: #2a2a2a; /* active containers, table headers, popovers */
+  --noe-overlay: rgb(0 0 0 / 0.76);
+  --noe-shadow-overlay: 0 20px 56px rgb(0 0 0 / 0.78), 0 0 0 1px var(--noe-border-strong);
+
+  /* Text (glare-free off-white on OLED) */
+  --noe-text: #ededed; /* 17.9:1 on #000 */
+  --noe-text-muted: #9a9a9a; /* 7.5:1 on #000, 6.4:1 on #161616 */
+  --noe-text-faint: #6b6b6b; /* 3.9:1 on #000, 3.4:1 on #161616 — metadata/icons */
+  --noe-text-on-accent-dark: #000000;
+  --noe-text-on-accent-light: #ffffff;
+
+  /* Active Project Bot accent (each project overrides --noe-accent & --noe-accent-contrast) */
+  --noe-accent: #7c5cff;
+  --noe-accent-contrast: #000000; /* 4.83:1 on #7c5cff (white is 4.35:1) */
+  --noe-accent-soft: color-mix(in oklab, var(--noe-accent) 16%, transparent);
+  --noe-accent-border: color-mix(in oklab, var(--noe-accent) 38%, transparent);
+  --noe-accent-glow: color-mix(in oklab, var(--noe-accent) 24%, transparent);
+
+  /* 10 vibrant assignable Project Bot accents + accessible contrast pairs */
+  --noe-accent-violet: #7c5cff;
+  --noe-accent-violet-contrast: #000000;
+  --noe-accent-blue: #3d9cff;
+  --noe-accent-blue-contrast: #000000;
+  --noe-accent-cyan: #22d3ee;
+  --noe-accent-cyan-contrast: #000000;
+  --noe-accent-mint: #2ee59d;
+  --noe-accent-mint-contrast: #000000;
+  --noe-accent-lime: #a3e635;
+  --noe-accent-lime-contrast: #000000;
+  --noe-accent-yellow: #ffe14d;
+  --noe-accent-yellow-contrast: #000000;
+  --noe-accent-orange: #ff8a3d;
+  --noe-accent-orange-contrast: #000000;
+  --noe-accent-red: #ff4f5e;
+  --noe-accent-red-contrast: #000000;
+  --noe-accent-pink: #ff3ea5;
+  --noe-accent-pink-contrast: #000000;
+  --noe-accent-fuchsia: #e879f9;
+  --noe-accent-fuchsia-contrast: #000000;
+
+  /* 4 automatic statuses (paired with distinct shapes in .noe-status-dot) + orthogonal Needs-you */
+  --noe-status-working: #3d9cff;
+  --noe-status-waiting: #f5a524;
+  --noe-status-failed: #ff4f5e;
+  --noe-status-idle: #6e7681;
+  --noe-needs-you: #ff3ea5;
+
+  /* Specialist badges */
+  --noe-role-pm: #b18cff;
+  --noe-role-coding: #22d3ee;
+  --noe-role-qa: #a3e635;
+  --noe-role-review: #ff8a3d;
+
+  /* Swarms, proof-of-work, focus */
+  --noe-swarm: #ffe14d;
+  --noe-verified: #2ee59d;
+  --noe-focus-ring: var(--noe-accent);
+  --noe-focus-width: 2px;
+  --noe-focus-offset: 2px;
+
+  /* Diff */
+  --noe-diff-add-bg: rgb(46 229 157 / 0.10);
+  --noe-diff-add-fg: #2ee59d;
+  --noe-diff-del-bg: rgb(255 79 94 / 0.10);
+  --noe-diff-del-fg: #ff4f5e;
+  --noe-diff-hunk-bg: rgb(61 156 255 / 0.08);
+  --noe-diff-hunk-fg: #3d9cff;
+
+  /* Typography (system stacks only — zero font downloads) */
+  --noe-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --noe-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --noe-text-2xs: 0.6875rem;
+  --noe-text-xs: 0.75rem;
+  --noe-text-sm: 0.8125rem;
+  --noe-text-md: 0.875rem;
+  --noe-text-lg: 1rem;
+  --noe-text-xl: 1.25rem;
+  --noe-text-2xl: 1.5rem;
+  --noe-leading-tight: 1.25;
+  --noe-leading: 1.55;
+  --noe-leading-relaxed: 1.65;
+  --noe-tracking-tight: -0.02em;
+  --noe-tracking-normal: 0em;
+  --noe-tracking-wide: 0.03em;
+
+  /* Spacing scale */
+  --noe-space-0: 0px;
+  --noe-space-1: 4px;
+  --noe-space-1-5: 6px;
+  --noe-space-2: 8px;
+  --noe-space-3: 12px;
+  --noe-space-4: 16px;
+  --noe-space-5: 20px;
+  --noe-space-6: 24px;
+  --noe-space-8: 32px;
+  --noe-space-10: 40px;
+  --noe-space-12: 48px;
+
+  /* Radii */
+  --noe-radius-xs: 4px;
+  --noe-radius-sm: 6px;
+  --noe-radius-md: 10px;
+  --noe-radius-lg: 14px;
+  --noe-radius-pill: 999px;
+
+  /* Shell geometry */
+  --noe-rail-width: 56px;
+  --noe-list-width: 272px;
+  --noe-chat-max: 820px;
+  --noe-header-h: 44px;
+  --noe-pane-width: min(560px, 92vw);
+  --noe-pane-wide: min(760px, 94vw);
+
+  /* Z-index stack */
+  --noe-z-base: 0;
+  --noe-z-sticky: 20;
+  --noe-z-header: 30;
+  --noe-z-drawer: 40;
+  --noe-z-popover: 50;
+  --noe-z-modal: 60;
+  --noe-z-toast: 70;
+  --noe-z-connection: 80;
+  --noe-z-tooltip: 90;
+
+  /* Motion */
+  --noe-ease: cubic-bezier(0.2, 0, 0, 1);
+  --noe-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --noe-dur-fast: 120ms;
+  --noe-dur: 180ms;
+  --noe-dur-slow: 280ms;
+  --noe-dur-pulse: 2.2s;
+
+  /* Scrollbars */
+  --noe-scrollbar-thumb: #262626;
+  --noe-scrollbar-thumb-hover: #3a3a3a;
+}
+
+/* Secondary light theme (explicit toggle only, never prefers-color-scheme) */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --noe-bg: #ffffff;
+  --noe-surface-1: #fafafa;
+  --noe-surface-2: #f3f3f3;
+  --noe-surface-3: #ebebeb;
+  --noe-surface-hover: #f0f0f0;
+  --noe-border-subtle: #eeeeee;
+  --noe-border: #e5e5e5;
+  --noe-border-strong: #d4d4d4;
+  --noe-overlay: rgb(0 0 0 / 0.44);
+  --noe-shadow-overlay: 0 18px 44px rgb(0 0 0 / 0.14), 0 0 0 1px var(--noe-border-strong);
+
+  --noe-text: #111111;
+  --noe-text-muted: #555555; /* 7.5:1 on #fff, 6.3:1 on #ebebeb */
+  --noe-text-faint: #666666; /* 5.7:1 on #fff, 4.8:1 on #ebebeb */
+
+  /* Deepened vibrant accents: all >= 4.8:1 across #fff..#ebebeb & >= 5.7:1 with #fff */
+  --noe-accent: #5e3be0;
+  --noe-accent-contrast: #ffffff;
+  --noe-accent-soft: color-mix(in oklab, var(--noe-accent) 11%, transparent);
+  --noe-accent-border: color-mix(in oklab, var(--noe-accent) 30%, transparent);
+  --noe-accent-glow: color-mix(in oklab, var(--noe-accent) 16%, transparent);
+
+  --noe-accent-violet: #5e3be0;
+  --noe-accent-violet-contrast: #ffffff;
+  --noe-accent-blue: #0960bd;
+  --noe-accent-blue-contrast: #ffffff;
+  --noe-accent-cyan: #0b6b84;
+  --noe-accent-cyan-contrast: #ffffff;
+  --noe-accent-mint: #087246;
+  --noe-accent-mint-contrast: #ffffff;
+  --noe-accent-lime: #3f6a0b;
+  --noe-accent-lime-contrast: #ffffff;
+  --noe-accent-yellow: #856000;
+  --noe-accent-yellow-contrast: #ffffff;
+  --noe-accent-orange: #b33b0a;
+  --noe-accent-orange-contrast: #ffffff;
+  --noe-accent-red: #bd1b2e;
+  --noe-accent-red-contrast: #ffffff;
+  --noe-accent-pink: #b51566;
+  --noe-accent-pink-contrast: #ffffff;
+  --noe-accent-fuchsia: #9619a3;
+  --noe-accent-fuchsia-contrast: #ffffff;
+
+  --noe-status-working: #0960bd;
+  --noe-status-waiting: #925600;
+  --noe-status-failed: #bd1b2e;
+  --noe-status-idle: #545b64;
+  --noe-needs-you: #b51566;
+
+  --noe-role-pm: #6138cc;
+  --noe-role-coding: #0b6b84;
+  --noe-role-qa: #3f6a0b;
+  --noe-role-review: #b33b0a;
+
+  --noe-swarm: #856000;
+  --noe-verified: #087246;
+
+  --noe-diff-add-bg: rgb(8 114 70 / 0.09);
+  --noe-diff-add-fg: #087246;
+  --noe-diff-del-bg: rgb(189 27 46 / 0.09);
+  --noe-diff-del-fg: #bd1b2e;
+  --noe-diff-hunk-bg: rgb(9 96 189 / 0.08);
+  --noe-diff-hunk-fg: #0960bd;
+
+  --noe-scrollbar-thumb: #d0d0d0;
+  --noe-scrollbar-thumb-hover: #b5b5b5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme="oled"],
+  [data-theme="light"] {
+    --noe-dur-fast: 0ms;
+    --noe-dur: 0ms;
+    --noe-dur-slow: 0ms;
+    --noe-dur-pulse: 0ms;
+  }
+}
+
+:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: var(--noe-focus-offset);
+}
