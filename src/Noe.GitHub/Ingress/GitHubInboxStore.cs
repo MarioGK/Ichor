@@ -68,15 +68,30 @@ public sealed class GitHubInboxStore
     private readonly SqliteExecutionLedger _ledger;
     private readonly INoeQueue _queue;
     private readonly Func<AuthorityTerm>? _currentTerm;
+    private readonly GitHubPayloadStore? _payloadStore;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _payloadRetention;
     private readonly SemaphoreSlim _schemaGate = new(1, 1);
     private volatile bool _schemaReady;
 
-    public GitHubInboxStore(ISqliteWriteExecutor writer, SqliteExecutionLedger ledger, INoeQueue queue, Func<AuthorityTerm>? currentTerm = null)
+    public GitHubInboxStore(
+        ISqliteWriteExecutor writer,
+        SqliteExecutionLedger ledger,
+        INoeQueue queue,
+        Func<AuthorityTerm>? currentTerm = null,
+        GitHubPayloadStore? payloadStore = null,
+        TimeProvider? timeProvider = null,
+        TimeSpan? payloadRetention = null)
     {
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
         _currentTerm = currentTerm;
+        _payloadStore = payloadStore;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _payloadRetention = payloadRetention is { } retention && retention > TimeSpan.Zero
+            ? retention
+            : payloadStore?.PayloadRetention ?? TimeSpan.FromDays(7);
     }
 
     public static string IdempotencyKey(string deliveryId) => $"{Source}:{deliveryId}";
@@ -228,6 +243,67 @@ public sealed class GitHubInboxStore
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Purges expired webhook payload blobs using the store's configured <see cref="GitHubPayloadStore"/> and
+    /// retention window while preserving blobs referenced by active/in-flight inbox deliveries and leaving
+    /// <c>inbox_receipts</c> dedupe rows intact.
+    /// </summary>
+    public ValueTask<int> PurgeExpiredPayloadsAsync(CancellationToken ct = default)
+    {
+        if (_payloadStore is null)
+            throw new InvalidOperationException("GitHubPayloadStore is not configured on this GitHubInboxStore instance.");
+        return PurgeExpiredPayloadsAsync(_payloadStore, _payloadRetention, _timeProvider.GetUtcNow(), ct);
+    }
+
+    /// <summary>
+    /// Purges expired webhook payload blobs from <paramref name="payloadStore"/> while preserving blobs referenced
+    /// by active (<c>ready</c> or <c>leased</c>) inbox deliveries and keeping <c>inbox_receipts</c> rows intact.
+    /// </summary>
+    public async ValueTask<int> PurgeExpiredPayloadsAsync(
+        GitHubPayloadStore payloadStore,
+        TimeSpan retention,
+        DateTimeOffset now,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(payloadStore);
+        var protectedDigests = await GetActivePayloadDigestsAsync(ct).ConfigureAwait(false);
+        return payloadStore.PurgeExpiredPayloads(retention, now, protectedDigests);
+    }
+
+    /// <summary>
+    /// Payload digests referenced by deliveries still pending or in-flight in the <c>inbox</c> queue.
+    /// Fails safe by protecting all recorded delivery digests if the <c>queue_items</c> table does not yet exist.
+    /// </summary>
+    public async ValueTask<IReadOnlySet<string>> GetActivePayloadDigestsAsync(CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct).ConfigureAwait(false);
+        return await _writer.ExecuteAsync((unit, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            bool hasQueueTable;
+            using (var check = Command(unit, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'queue_items' LIMIT 1"))
+            {
+                hasQueueTable = check.ExecuteScalar() is not null;
+            }
+
+            var digests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using var query = hasQueueTable
+                ? Command(unit, """
+                    SELECT DISTINCT d.payload_digest
+                    FROM github_inbox_deliveries d
+                    JOIN queue_items q
+                      ON q.queue_name = $queue
+                     AND q.idempotency_key = ($prefix || d.delivery_id)
+                    WHERE q.status IN ('ready', 'leased')
+                    """, ("$queue", InboxQueue.Value), ("$prefix", Source + ":"))
+                : Command(unit, "SELECT DISTINCT payload_digest FROM github_inbox_deliveries");
+            using var reader = query.ExecuteReader();
+            while (reader.Read())
+                digests.Add(reader.GetString(0));
+            return ValueTask.FromResult<IReadOnlySet<string>>(digests);
+        }, ct).ConfigureAwait(false);
     }
 
     private static string? FindPayloadReplayOriginal(IWriteUnit unit, GitHubDeliveryContext delivery, TimeSpan window)
@@ -396,13 +472,31 @@ public sealed record GitHubInboxItem(
     }
 }
 
-/// <summary>Creates the companion schema and sweeps crash-orphaned staging files once at startup.</summary>
+/// <summary>Creates the companion schema, sweeps crash-orphaned staging files, and purges expired payload blobs once at startup.</summary>
 public sealed class GitHubIngressSchemaInitializer(GitHubInboxStore inbox, GitHubPayloadStore payloads, TimeProvider timeProvider) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await inbox.EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
-        payloads.SweepStagingDirectory(TimeSpan.FromHours(1), timeProvider.GetUtcNow());
+        var now = timeProvider.GetUtcNow();
+        try
+        {
+            payloads.SweepStagingDirectory(TimeSpan.FromHours(1), now);
+        }
+        catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException)
+        {
+            // Fresh startup may not have created the staging directory yet.
+        }
+
+        try
+        {
+            await inbox.PurgeExpiredPayloadsAsync(payloads, payloads.PayloadRetention, now, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException)
+        {
+            // Fresh startup may not have created the payload store directory yet.
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

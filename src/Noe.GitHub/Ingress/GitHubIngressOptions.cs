@@ -65,6 +65,9 @@ public sealed class GitHubIngressOptions
     /// <summary>Event names accepted at the door. Anything else is refused with 400 before the body is read.</summary>
     public HashSet<string> AllowedEvents { get; set; } = new(DefaultAllowedEvents, StringComparer.Ordinal);
 
+    /// <summary>Stored webhook payload blob retention. Expired unreferenced payloads are purged after this window while dedupe receipts remain for <see cref="ReceiptRetention"/>.</summary>
+    public TimeSpan PayloadRetention { get; set; } = TimeSpan.FromDays(7);
+
     /// <summary>Receipt and dedupe retention. Must exceed GitHub's 3-day redelivery window and the 7-day payload retention.</summary>
     public TimeSpan ReceiptRetention { get; set; } = TimeSpan.FromDays(35);
 
@@ -121,6 +124,8 @@ public sealed class GitHubIngressOptions
             throw new ArgumentOutOfRangeException(nameof(MaxDeliveryIdLength), MaxDeliveryIdLength, "MaxDeliveryIdLength must be between 16 and 256.");
         if (ReceiptRetention < TimeSpan.FromDays(30))
             throw new ArgumentOutOfRangeException(nameof(ReceiptRetention), ReceiptRetention, "Dedupe receipts must be kept for at least 30 days.");
+        if (PayloadRetention <= TimeSpan.Zero || PayloadRetention > ReceiptRetention)
+            throw new ArgumentOutOfRangeException(nameof(PayloadRetention), PayloadRetention, "PayloadRetention must be positive and at most ReceiptRetention.");
         if (ReconcileWindow <= TimeSpan.Zero || ReconcileWindow > TimeSpan.FromDays(30))
             throw new ArgumentOutOfRangeException(nameof(ReconcileWindow), ReconcileWindow, "ReconcileWindow must be positive and at most 30 days.");
         if (ReconcileMaxPages is < 1 or > 100)

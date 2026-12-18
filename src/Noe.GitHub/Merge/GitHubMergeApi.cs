@@ -45,15 +45,20 @@ public sealed class GitHubMergeApi(IGitHubAppClient app, IHttpClientFactory clie
             return null;
 
         var entry = pull.GetProperty("mergeQueueEntry");
+        var inMergeQueue = entry.ValueKind == JsonValueKind.Object;
         return new(pr, repo.GetProperty("id").GetString()!, pull.GetProperty("id").GetString()!,
             Field(pull, "headRepository", "nameWithOwner"), pull.GetProperty("headRefName").GetString()!,
             Field(repo, "defaultBranchRef", "name"), repo.GetProperty("deleteBranchOnMerge").GetBoolean(),
             pull.GetProperty("reviewDecision").GetString(), merged,
-            entry.ValueKind == JsonValueKind.Object ? Field(entry, "headCommit", "oid") : null);
+            inMergeQueue ? Field(entry, "headCommit", "oid") : null,
+            inMergeQueue);
     }
 
     private static string? Field(JsonElement parent, string property, string child) =>
-        parent.GetProperty(property) is { ValueKind: JsonValueKind.Object } item ? item.GetProperty(child).GetString() : null;
+        parent.TryGetProperty(property, out var item) && item.ValueKind == JsonValueKind.Object &&
+        item.TryGetProperty(child, out var leaf)
+            ? leaf.GetString()
+            : null;
 
     // ExternalId is controlled by the submitting App. It is never proof of the source App's identity.
     internal async Task<(string? App, bool Passed)> ReadCheckAsync(string repository, GitHubCheckRun run, CancellationToken ct)
@@ -156,7 +161,7 @@ public sealed class GitHubMergeApi(IGitHubAppClient app, IHttpClientFactory clie
 
 internal sealed record LivePull(GitHubPullRequestState Pr, string RepositoryNodeId, string PullId,
     string? HeadRepository, string HeadRef, string? DefaultBranch, bool DeleteBranchOnMerge,
-    string? ReviewDecision, bool Merged, string? GroupHead)
+    string? ReviewDecision, bool Merged, string? GroupHead, bool InMergeQueue = false)
 {
     public bool Confirmed(out GitRevision commit)
     {

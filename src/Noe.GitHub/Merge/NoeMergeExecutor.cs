@@ -4,6 +4,7 @@ using Noe.Abstractions.Agents;
 using Noe.Abstractions.Events;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
+using Noe.Agents.Stacks;
 using Noe.Contracts.Agents;
 using Noe.Contracts.Events;
 using Noe.Contracts.Policy;
@@ -20,7 +21,7 @@ namespace Noe.GitHub.Merge;
 public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitHubMergeApi api,
     IFreezeStateProvider freeze, IMergeContextProvider contexts, IPolicyEngine policies,
     IVerificationRoundStore rounds, IExecutionLedger ledger, Func<AuthorityTerm> currentTerm,
-    MergeIntentStore intents, PostMergeCleanupService cleanup, TimeProvider clock) : IMergeExecutor
+    MergeIntentStore intents, PostMergeCleanupService cleanup, TimeProvider clock) : IMergeExecutor, IQueuedMergeReconciler
 {
     public static readonly QueueName MergeQueue = new("merge");
     private const string RoundChanged = "Round changed during dispatch.";
@@ -78,6 +79,70 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
             return Outcome(request, MergeStatus.BlockedByPolicy, "The ledger intent belongs to a different target.");
         }
         finally { lane.Release(); }
+    }
+
+    /// <summary>Strictly read-only merge queue observation. Never mutates GitHub or local authority/ledger state.</summary>
+    public async Task<QueuedMergeObservation> ReconcileQueuedMergeAsync(MergeRequest original, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ct.ThrowIfCancellationRequested();
+
+        LivePull? pull;
+        try
+        {
+            pull = await api.ReadAsync(original.RepositoryId, original.PrNumber, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && GitHubMergeReconciler.IsUncertain(ex))
+        {
+            return new(OutcomeValue(original, MergeStatus.NeedsYou,
+                "Unable to observe queued PR state due to a transient GitHub error."), RemovedWithoutMerge: false);
+        }
+
+        if (pull is null)
+            return new(OutcomeValue(original, MergeStatus.NeedsYou,
+                "Missing or inconsistent live PR while observing merge queue."), RemovedWithoutMerge: false);
+
+        if (!string.Equals(pull.Pr.Repository, original.RepositoryId, StringComparison.Ordinal) ||
+            pull.Pr.PrNumber != original.PrNumber ||
+            !string.Equals(pull.Pr.BaseRef, original.BaseBranch, StringComparison.Ordinal))
+            return new(OutcomeValue(original, MergeStatus.Conflict,
+                "Observed PR repository, number, or target branch does not match the queued request."), RemovedWithoutMerge: false);
+
+        if (original.IsMergeGroup)
+        {
+            if (!pull.Merged && (pull.InMergeQueue || pull.GroupHead is not null))
+                return new(OutcomeValue(original, MergeStatus.EnqueuedInMergeQueue,
+                    "PR is still in the merge queue."), RemovedWithoutMerge: false);
+            return new(OutcomeValue(original, MergeStatus.NeedsYou,
+                "Cannot confirm a synthetic merge group round from the PR state alone."), RemovedWithoutMerge: false);
+        }
+
+        if (!string.Equals(pull.Pr.HeadSha, original.ExpectedHeadSha.Value, StringComparison.Ordinal))
+            return new(OutcomeValue(original, MergeStatus.Conflict,
+                "Observed PR head SHA does not match the queued request."), RemovedWithoutMerge: false);
+
+        if (pull.Merged)
+        {
+            if (pull.Confirmed(out var commit))
+                return new(OutcomeValue(original, MergeStatus.Merged, null, commit: commit), RemovedWithoutMerge: false);
+            return new(OutcomeValue(original, MergeStatus.NeedsYou,
+                "PR is reported merged but has no valid merge commit SHA."), RemovedWithoutMerge: false);
+        }
+
+        if (pull.InMergeQueue || pull.GroupHead is not null)
+            return new(OutcomeValue(original, MergeStatus.EnqueuedInMergeQueue,
+                "PR is still in the merge queue."), RemovedWithoutMerge: false);
+
+        if (string.Equals(pull.Pr.State, "closed", StringComparison.OrdinalIgnoreCase))
+            return new(OutcomeValue(original, MergeStatus.BlockedByPolicy,
+                "PR was closed without merging and is no longer in the merge queue."), RemovedWithoutMerge: true);
+
+        if (string.Equals(pull.Pr.State, "open", StringComparison.OrdinalIgnoreCase))
+            return new(OutcomeValue(original, MergeStatus.Conflict,
+                "PR is no longer in the merge queue and has not merged."), RemovedWithoutMerge: true);
+
+        return new(OutcomeValue(original, MergeStatus.NeedsYou,
+            $"Ambiguous PR state '{pull.Pr.State}' while observing merge queue."), RemovedWithoutMerge: false);
     }
 
     private async Task<Result> ExecuteAsync(MergeRequest request, LivePull pull, bool afterRejection, CancellationToken ct)
@@ -413,6 +478,9 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
         Outcome(request, MergeStatus.BlockedByPolicy, "Emergency freeze or stale authority term.");
 
     private Result Outcome(MergeRequest request, MergeStatus status, string? reason, int attempts = 0, GitRevision? commit = null) =>
-        Result.Success(new(status, request.RoundKey, request.PrNumber, request.ExpectedHeadSha, commit, attempts,
-            status == MergeStatus.NeedsYou ? NeedsYouKind.Decision : null, reason, clock.GetUtcNow()));
+        Result.Success(OutcomeValue(request, status, reason, attempts, commit));
+
+    private MergeOutcome OutcomeValue(MergeRequest request, MergeStatus status, string? reason, int attempts = 0, GitRevision? commit = null) =>
+        new(status, request.RoundKey, request.PrNumber, request.ExpectedHeadSha, commit, attempts,
+            status == MergeStatus.NeedsYou ? NeedsYouKind.Decision : null, reason, clock.GetUtcNow());
 }

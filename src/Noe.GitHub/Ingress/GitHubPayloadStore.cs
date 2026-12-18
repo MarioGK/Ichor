@@ -20,9 +20,12 @@ public sealed class GitHubPayloadStore
     {
         ArgumentNullException.ThrowIfNull(options);
         _root = GitHubIngressOptions.RequirePrivatePayloadDirectory(options.PayloadDirectory);
+        PayloadRetention = options.PayloadRetention > TimeSpan.Zero ? options.PayloadRetention : TimeSpan.FromDays(7);
         StagingDirectory = Path.Combine(_root, "staging");
         CreatePrivateDirectory(_root);
     }
+
+    internal TimeSpan PayloadRetention { get; }
 
     private static void CreatePrivateDirectory(string path)
     {
@@ -200,6 +203,109 @@ public sealed class GitHubPayloadStore
         }
 
         return deleted;
+    }
+
+    /// <summary>
+    /// Deletes regular stored payload files strictly older than <paramref name="now"/> - <paramref name="retention"/>
+    /// whose digest is not in <paramref name="protectedDigests"/>. Never follows symlinks or touches the staging
+    /// directory. Empty two-character fanout subdirectories are removed safely after purging.
+    /// </summary>
+    public int PurgeExpiredPayloads(TimeSpan retention, DateTimeOffset now, IReadOnlySet<string>? protectedDigests = null)
+    {
+        if (retention <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(retention), retention, "Payload retention must be positive.");
+
+        var shaRoot = Path.Combine(_root, "sha256");
+        if (!Directory.Exists(shaRoot) || IsLinkOrReparsePoint(new DirectoryInfo(_root)) || IsLinkOrReparsePoint(new DirectoryInfo(shaRoot)))
+            return 0;
+
+        var fullShaRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(shaRoot)) + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var cutoffUtc = (now - retention).UtcDateTime;
+        HashSet<string>? protectedLookup = protectedDigests is { Count: > 0 }
+            ? protectedDigests is HashSet<string> hs && hs.Comparer.Equals(StringComparer.OrdinalIgnoreCase)
+                ? hs
+                : new HashSet<string>(protectedDigests, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        int deleted = 0;
+        foreach (var subdirPath in Directory.EnumerateDirectories(shaRoot))
+        {
+            var subdir = new DirectoryInfo(subdirPath);
+            if (IsLinkOrReparsePoint(subdir) || subdir.Name.Length != 2 || !IsHex(subdir.Name))
+                continue;
+
+            var fullSubdir = Path.GetFullPath(subdir.FullName);
+            if (!fullSubdir.StartsWith(fullShaRoot, comparison))
+                continue;
+
+            foreach (var entryPath in Directory.EnumerateFileSystemEntries(subdir.FullName))
+            {
+                var file = new FileInfo(entryPath);
+                if (IsLinkOrReparsePoint(file) || !file.Exists || (file.Attributes & FileAttributes.Directory) != 0)
+                    continue;
+                if (!file.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var digest = file.Name[..^5];
+                if (digest.Length != 64 || !IsHex(digest))
+                    continue;
+                if (protectedLookup is not null && protectedLookup.Contains(digest))
+                    continue;
+
+                var fullFile = Path.GetFullPath(file.FullName);
+                if (!fullFile.StartsWith(fullShaRoot, comparison))
+                    continue;
+
+                if (file.LastWriteTimeUtc >= cutoffUtc)
+                    continue;
+
+                try
+                {
+                    File.Delete(file.FullName);
+                    deleted++;
+                }
+                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Removed concurrently.
+                }
+            }
+
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(subdir.FullName).Any())
+                    Directory.Delete(subdir.FullName, recursive: false);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+            {
+                // Keep directory if a concurrent write raced with cleanup.
+            }
+        }
+
+        return deleted;
+    }
+
+    private static bool IsLinkOrReparsePoint(FileSystemInfo info)
+    {
+        try
+        {
+            return info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static bool IsHex(ReadOnlySpan<char> value)
+    {
+        foreach (var ch in value)
+        {
+            if (!char.IsAsciiHexDigit(ch))
+                return false;
+        }
+
+        return true;
     }
 
     private static void FlushToDisk(string path)
