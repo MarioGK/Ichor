@@ -180,6 +180,52 @@ public sealed partial class NetBirdProviderTests
     }
 
     [Fact]
+    public async Task Up_DisconnectsWhenSetupKeyFileCleanupThrowsAfterUpSucceeds()
+    {
+        var options = CreateOptions();
+        var enrollment = new MeshEnrollment(new EnrollmentRequest(new SandboxId("a1"), 1, TimeSpan.FromMinutes(5)),
+            new SecretId("netbird-setup-key:456"), options.TimeProvider.GetUtcNow());
+        options.SetupKeySecretResolver = (_, _) => ValueTask.FromResult<string?>("canary-enrollment-secret");
+        var (provider, _, cli) = CreateSut(options, (_, _) => throw new InvalidOperationException());
+        using var lifetime = provider;
+        List<string> calls = [];
+        string? replacedPath = null;
+        cli.OnRun = (args, _) =>
+        {
+            calls.Add(args[0]);
+            if (args[0] == "status")
+                return new NetBirdCliResult(0, "{}", "");
+            if (args[0] == "up")
+            {
+                int flag = args.ToList().IndexOf("--setup-key-file");
+                Assert.True(flag > 0);
+                replacedPath = args[flag + 1];
+                // Replacing the setup-key file with a directory causes File.Delete(path) to throw
+                // after `netbird up` has already returned success.
+                File.Delete(replacedPath);
+                Directory.CreateDirectory(replacedPath);
+                return new NetBirdCliResult(0, "", "");
+            }
+            return new NetBirdCliResult(0, "", "");
+        };
+
+        try
+        {
+            var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+                provider.UpAsync(new MeshUpOptions(new PeerId("noe-a"), enrollment), CancellationToken.None));
+            Assert.True(ex is UnauthorizedAccessException or IOException, $"Unexpected exception type: {ex.GetType()}");
+            Assert.Equal(["status", "up", "down"], calls);
+            Assert.True(cli.LastToken.CanBeCanceled);
+            Assert.False(cli.LastToken.IsCancellationRequested);
+        }
+        finally
+        {
+            if (replacedPath is not null && Directory.Exists(replacedPath))
+                Directory.Delete(replacedPath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Up_RestartAcceptsOnlyBoundIdentityAndCannotRebindAfterDown()
     {
         var directory = Directory.CreateTempSubdirectory();

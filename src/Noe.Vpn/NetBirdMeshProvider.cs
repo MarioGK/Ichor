@@ -326,16 +326,17 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
                 return new MeshJoinResult(current.LocalPeer, AlreadyJoined: true);
             }
 
-            var result = await RunUpAsync(options, ct);
-            if (!result.Succeeded)
-            {
-                // A failing CLI may echo enrollment material to stderr.
-                string detail = options.Enrollment is null ? $": {result.Stderr.Trim()}" : string.Empty;
-                throw new InvalidOperationException($"netbird up failed with exit code {result.ExitCode}{detail}");
-            }
-
+            bool cliConnected = false;
             try
             {
+                var result = await RunUpAsync(options, () => cliConnected = true, ct);
+                if (!result.Succeeded)
+                {
+                    // A failing CLI may echo enrollment material to stderr.
+                    string detail = options.Enrollment is null ? $": {result.Stderr.Trim()}" : string.Empty;
+                    throw new InvalidOperationException($"netbird up failed with exit code {result.ExitCode}{detail}");
+                }
+
                 var after = await ReadStatusAsync(forJoin: true, ct);
                 if (!after.Connected || after.LocalPeer is null)
                     throw new InvalidOperationException("netbird up succeeded but status did not report an active peer identity.");
@@ -346,15 +347,18 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
             }
             catch
             {
-                // We still hold the lifecycle gate. Never disconnect a peer that was already connected.
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                try
+                if (cliConnected)
                 {
-                    await DisconnectAsync(cleanup.Token);
-                }
-                catch (Exception)
-                {
-                    _logger.LogError("Could not disconnect NetBird after rejecting a newly joined peer.");
+                    // We still hold the lifecycle gate. Never disconnect a peer that was already connected.
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    try
+                    {
+                        await DisconnectAsync(cleanup.Token);
+                    }
+                    catch (Exception)
+                    {
+                        _logger.LogError("Could not disconnect NetBird after rejecting a newly joined peer.");
+                    }
                 }
                 throw;
             }
@@ -365,11 +369,17 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         }
     }
 
-    private async Task<NetBirdCliResult> RunUpAsync(MeshUpOptions options, CancellationToken ct)
+    private async Task<NetBirdCliResult> RunUpAsync(MeshUpOptions options, Action onConnected, CancellationToken ct)
     {
         var env = NetBirdSocketsProxyHelper.BuildNetstackEnvironment(_options.Client);
-        Task<NetBirdCliResult> Run(string? keyFile) => _cliRunner.RunAsync(
-            NetBirdSocketsProxyHelper.BuildUpArguments(_options.Client, keyFile, options.PeerId.Value), env, ct: ct);
+        async Task<NetBirdCliResult> Run(string? keyFile)
+        {
+            var result = await _cliRunner.RunAsync(
+                NetBirdSocketsProxyHelper.BuildUpArguments(_options.Client, keyFile, options.PeerId.Value), env, ct: ct);
+            if (result.Succeeded)
+                onConnected();
+            return result;
+        }
 
         if (options.Enrollment is not { } enrollment)
             return await Run(null);

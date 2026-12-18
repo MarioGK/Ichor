@@ -1,9 +1,12 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Sandboxes;
+using Noe.Data.Writers;
 using Noe.Primitives;
+using Noe.Queues.Engine;
 using Noe.Sandboxes.Agent37;
 using Noe.Sandboxes.Bootstrap;
 using Noe.Sandboxes.Snapshots;
@@ -526,7 +529,7 @@ public sealed class LiveCloudSmokeTests
     public async Task NetBird_ListPeers_Succeeds()
     {
         using var timeoutCts = new CancellationTokenSource(LiveOperationTimeout);
-        using var harness = NetBirdLiveHarness.FromEnvironment();
+        await using var harness = await NetBirdLiveHarness.FromEnvironmentWithQueueAsync(timeoutCts.Token);
 
         IReadOnlyList<MeshPeer> peers = await harness.Provider
             .ListPeersAsync(timeoutCts.Token)
@@ -544,7 +547,7 @@ public sealed class LiveCloudSmokeTests
     public async Task NetBird_CreateAndImmediatelyRevokeOneOffSetupKey_Succeeds()
     {
         using var timeoutCts = new CancellationTokenSource(LiveOperationTimeout);
-        using var harness = NetBirdLiveHarness.FromEnvironment();
+        await using var harness = await NetBirdLiveHarness.FromEnvironmentWithQueueAsync(timeoutCts.Token);
 
         var enrollmentRequest = new EnrollmentRequest(
             SandboxId: SandboxId.New(),
@@ -873,21 +876,34 @@ public sealed class LiveCloudSmokeTests
         }
     }
 
-    private sealed class NetBirdLiveHarness : IDisposable
+    private sealed class NetBirdLiveHarness : IDisposable, IAsyncDisposable
     {
         private readonly SocketsHttpHandler _handler;
         private readonly HttpClient _httpClient;
+        private readonly MainSqliteWriterActor? _writer;
+        private readonly DeadlineScheduler? _scheduler;
+        private readonly SqliteQueueEngine? _queue;
+        private readonly string? _tempDataDir;
 
         private NetBirdLiveHarness(
             NetBirdOptions options,
             SocketsHttpHandler handler,
-            HttpClient httpClient)
+            HttpClient httpClient,
+            INoeQueue? queue = null,
+            MainSqliteWriterActor? writer = null,
+            DeadlineScheduler? scheduler = null,
+            SqliteQueueEngine? sqliteQueue = null,
+            string? tempDataDir = null)
         {
             Options = options;
             _handler = handler;
             _httpClient = httpClient;
+            _writer = writer;
+            _scheduler = scheduler;
+            _queue = sqliteQueue;
+            _tempDataDir = tempDataDir;
             ApiClient = new NetBirdApiClient(httpClient, options);
-            Provider = new NetBirdMeshProvider(ApiClient, new ProcessNetBirdCliRunner(options.Client), options);
+            Provider = new NetBirdMeshProvider(ApiClient, new ProcessNetBirdCliRunner(options.Client), options, queue: queue);
         }
 
         public NetBirdOptions Options { get; }
@@ -896,6 +912,16 @@ public sealed class LiveCloudSmokeTests
 
         public static NetBirdLiveHarness FromEnvironment()
         {
+            return Create(BuildOptionsFromEnvironment());
+        }
+
+        public static async Task<NetBirdLiveHarness> FromEnvironmentWithQueueAsync(CancellationToken ct = default)
+        {
+            return await CreateWithQueueAsync(BuildOptionsFromEnvironment(), ct).ConfigureAwait(false);
+        }
+
+        private static NetBirdOptions BuildOptionsFromEnvironment()
+        {
             string? urlOverride = Environment.GetEnvironmentVariable(LiveEnvFactAttribute.NetBirdApiUrlEnvVar);
             string? rawAutoGroups = Environment.GetEnvironmentVariable(LiveEnvFactAttribute.NetBirdAutoGroupsEnvVar);
 
@@ -903,7 +929,7 @@ public sealed class LiveCloudSmokeTests
                 ? []
                 : rawAutoGroups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            var options = new NetBirdOptions
+            return new NetBirdOptions
             {
                 ManagementUrl = string.IsNullOrWhiteSpace(urlOverride)
                     ? new Uri(NetBirdOptions.DefaultManagementUrl)
@@ -912,8 +938,6 @@ public sealed class LiveCloudSmokeTests
                 AdminTokenProvider = _ => ValueTask.FromResult(
                     Environment.GetEnvironmentVariable(LiveEnvFactAttribute.NetBirdApiTokenEnvVar)?.Trim())
             };
-
-            return Create(options);
         }
 
         public static NetBirdLiveHarness Create(NetBirdOptions options)
@@ -927,10 +951,83 @@ public sealed class LiveCloudSmokeTests
             return new NetBirdLiveHarness(options, handler, httpClient);
         }
 
+        public static async Task<NetBirdLiveHarness> CreateWithQueueAsync(NetBirdOptions options, CancellationToken ct = default)
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"noe-netbird-smoke-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            options.DataDirectory ??= tempDir;
+
+            MainSqliteWriterActor? writer = null;
+            DeadlineScheduler? scheduler = null;
+            SqliteQueueEngine? queue = null;
+            SocketsHttpHandler? handler = null;
+            HttpClient? httpClient = null;
+            try
+            {
+                var notifier = new CommitNotifier();
+                var dbPath = Path.Combine(tempDir, "noe.db");
+                writer = new MainSqliteWriterActor(dbPath, notifier);
+                scheduler = new DeadlineScheduler(options.TimeProvider);
+                queue = new SqliteQueueEngine(writer, notifier, scheduler, new QueueEngineOptions(), options.TimeProvider);
+                await writer.RunWithBarrierAsync(
+                    (connection, token) => QueueSchemaInitializer.InitializeAsync(connection, token),
+                    ct).ConfigureAwait(false);
+
+                handler = NetBirdApiClient.CreatePrimaryHandler();
+                httpClient = new HttpClient(handler, disposeHandler: false)
+                {
+                    Timeout = TimeSpan.FromSeconds(45)
+                };
+
+                return new NetBirdLiveHarness(options, handler, httpClient, queue, writer, scheduler, queue, tempDir);
+            }
+            catch
+            {
+                httpClient?.Dispose();
+                handler?.Dispose();
+                queue?.Dispose();
+                if (scheduler is not null)
+                    await scheduler.DisposeAsync().ConfigureAwait(false);
+                if (writer is not null)
+                    await writer.DisposeAsync().ConfigureAwait(false);
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
+                }
+                throw;
+            }
+        }
+
         public void Dispose()
         {
+            Provider.Dispose();
             _httpClient.Dispose();
             _handler.Dispose();
+            _queue?.Dispose();
+            if (_scheduler is not null)
+                _scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (_writer is not null)
+                _writer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (_tempDataDir is not null && Directory.Exists(_tempDataDir))
+            {
+                try { Directory.Delete(_tempDataDir, recursive: true); } catch (IOException) { }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Provider.Dispose();
+            _httpClient.Dispose();
+            _handler.Dispose();
+            _queue?.Dispose();
+            if (_scheduler is not null)
+                await _scheduler.DisposeAsync().ConfigureAwait(false);
+            if (_writer is not null)
+                await _writer.DisposeAsync().ConfigureAwait(false);
+            if (_tempDataDir is not null && Directory.Exists(_tempDataDir))
+            {
+                try { Directory.Delete(_tempDataDir, recursive: true); } catch (IOException) { }
+            }
         }
     }
 }

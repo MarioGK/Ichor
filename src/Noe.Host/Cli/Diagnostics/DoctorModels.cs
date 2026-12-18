@@ -296,7 +296,7 @@ public static partial class DoctorSecretRedactor
     [GeneratedRegex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----", RegexOptions.CultureInvariant)]
     private static partial Regex PemPrivateKeyRegex();
 
-    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/@:\s]+):([^/@\s]+)@", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/@:\s]*):([^/@\s]+)@", RegexOptions.CultureInvariant)]
     private static partial Regex UrlCredentialsRegex();
 
     [GeneratedRegex(@"(?i)\b(Bearer\s+|Basic\s+|Token\s+)[A-Za-z0-9._\-~+/=]{8,}", RegexOptions.CultureInvariant)]

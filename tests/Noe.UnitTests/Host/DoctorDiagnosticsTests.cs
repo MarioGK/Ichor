@@ -535,6 +535,10 @@ public sealed class DoctorDiagnosticsTests : IDisposable
         Assert.Contains(DoctorSecretRedactor.RedactedPlaceholder, json, StringComparison.Ordinal);
         // Safe vault reference key is preserved
         Assert.Contains("vault-dns-token", json, StringComparison.Ordinal);
+
+        // Empty-username URL credentials (e.g. https://:secret@host) must also be redacted
+        var emptyUserRedacted = DoctorSecretRedactor.RedactText("https://:mysecretpassword@example.com/api");
+        Assert.Equal("https://:[REDACTED]@example.com/api", emptyUserRedacted);
     }
 
     [Fact]
