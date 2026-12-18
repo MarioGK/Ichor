@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
@@ -19,6 +21,7 @@ using Noe.Policy.Engine;
 using Noe.Policy.Parsing;
 using Noe.Policy.Service;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
 using Noe.Queues.Engine;
 using NSubstitute;
 using PolicyCapability = Noe.Contracts.Policy.Capability;
@@ -1167,6 +1170,365 @@ on("custom.trigger", async () => {
         }
     }
 
+    // ---- FX-EVSEC3 -------------------------------------------------------------------------------------------------
+
+    private const string PromiseLoop = "const obj = {}; const p2 = Promise.resolve(obj); obj.then = Promise.prototype.then.bind(p2); Promise.resolve(obj);";
+
+    [Fact]
+    public async Task PublishingAStatementFreePromiseLoop_IsRefusedPromptly_AndRegistersNothing()
+    {
+        // B1: PublishVersionAsync registers the script synchronously (FromScript); the loop used to hang it forever.
+        var ex = await Assert.ThrowsAsync<ResourceLimitExceededException>(() =>
+            Task.Run(() => Executor.PublishVersionAsync(Release, Project, ReleaseScript(extra: PromiseLoop), activate: true).AsTask()).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal("MaxSlicesPerRun", ex.Limit);
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_versions"));
+        Assert.Empty(_effects.Calls);
+    }
+
+    [Fact]
+    public async Task PublishingAStatementFreePromiseLoop_StopsWhenTheCallerCancels()
+    {
+        // B1: with every other bound out of reach, the caller's token still stops the registration pass.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(configure: options =>
+        {
+            options.Limits = options.Limits with
+            {
+                MaxSlicesPerRun = int.MaxValue,
+                MaxCpuTime = TimeSpan.FromHours(1),
+                MaxAllocatedBytes = long.MaxValue,
+                MaxRegistrationTime = TimeSpan.FromHours(1),
+            };
+        });
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Task.Run(() => Executor.PublishVersionAsync(Release, Project, ReleaseScript(extra: PromiseLoop), activate: true, ct: cts.Token).AsTask())
+                .WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_versions"));
+    }
+
+    [Fact]
+    public async Task HostStoppingDuringTheItemsLastAttempt_InterruptsTheRunVisibly()
+    {
+        // M2: the cancel path nacked the last attempt (which dead-letters it) and left the run Running with nothing to move it.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        var runKey = "run:" + run.RunId.Value;
+        await ScalarAsync("UPDATE queue_items SET max_attempts = 1 WHERE idempotency_key = $key", ("$key", runKey));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _effects.TokenHandler = async (call, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return null;
+        };
+
+        using var stopping = new CancellationTokenSource();
+        var processing = Executor.ProcessPendingAsync(ct: stopping.Token).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stopping.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processing);
+
+        var interrupted = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Interrupted, interrupted.Status);
+        Assert.Equal("RetriesExhausted", interrupted.ErrorCode);
+        Assert.Contains("host stopped", interrupted.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("dead", await QueueStatusAsync(runKey));
+
+        // Terminal: recovery leaves it alone, nothing runs it again.
+        _effects.TokenHandler = null;
+        _time.Advance(TimeSpan.FromMinutes(12));
+        Assert.Equal(0, await Executor.RecoverAsync());
+        Assert.Equal(EventHandlerRunStatus.Interrupted, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Single(_effects.Calls);
+    }
+
+    [Fact]
+    public async Task HostStoppingBeforeTheLastAttempt_LeavesTheRunToItsRetry()
+    {
+        // M2 control: an earlier attempt is released for its retry, as before.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _effects.TokenHandler = async (call, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return null;
+        };
+
+        using var stopping = new CancellationTokenSource();
+        var processing = Executor.ProcessPendingAsync(ct: stopping.Token).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stopping.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processing);
+
+        Assert.Equal(EventHandlerRunStatus.Running, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Null((await Executor.GetRunAsync(run.RunId))!.ErrorCode);
+        Assert.Equal("ready", await QueueStatusAsync("run:" + run.RunId.Value));
+        Assert.Equal(1L, await CountAsync("SELECT attempts FROM queue_items WHERE idempotency_key = $key", ("$key", "run:" + run.RunId.Value)));
+    }
+
+    [Fact]
+    public async Task RecoveryStopsARunThatKeepsCrashingItsHost_AtMaxTotalAttempts()
+    {
+        // M3: each recovery enqueued a fresh item with a fresh queue budget, so a run that crashes its host every time was
+        // recovered forever.
+        static void TwoAttempts(DurableEventsOptions options) => options.MaxTotalAttempts = 2;
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(configure: TwoAttempts);
+        var version = await PublishAsync(PrFlow, DefaultHandlers.DefaultPrFlow, PrFlowManifest, PrFlowGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("pr.created", PrCreated()));
+
+        // Execution 1 crashes and its item expires into the dead letters; recovery re-enqueues it (1 of 2 used).
+        await CrashDuringAsync("review", completedCallsBefore: 2);
+        _stack = await OpenAsync(configure: TwoAttempts);
+        await ScalarAsync("UPDATE queue_items SET status = 'dead' WHERE queue_name = 'handler_runs' AND status = 'leased'");
+        _time.Advance(TimeSpan.FromMinutes(12));
+        Assert.Equal(1, await Executor.RecoverAsync());
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM queue_items WHERE idempotency_key = $key", ("$key", HandlerRunQueue.RecoverKey(run.RunId, 1))));
+
+        // Execution 2 crashes too; recovery now stops the run instead of enqueueing a third execution.
+        await CrashDuringAsync("review", completedCallsBefore: 2);
+        _stack = await OpenAsync(configure: TwoAttempts);
+        await ScalarAsync("UPDATE queue_items SET status = 'dead' WHERE queue_name = 'handler_runs' AND status = 'leased'");
+        _time.Advance(TimeSpan.FromMinutes(12));
+        Assert.Equal(1, await Executor.RecoverAsync());
+
+        var stopped = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Interrupted, stopped.Status);
+        Assert.Equal("RetriesExhausted", stopped.ErrorCode);
+        Assert.Contains("limit 2", stopped.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM queue_items WHERE idempotency_key = $key", ("$key", HandlerRunQueue.RecoverKey(run.RunId, 2))));
+        Assert.Equal(0, await Executor.RecoverAsync());
+
+        // Nothing executes it again.
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Interrupted, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal(2, _effects.Calls.Count(c => c.StepKey == "review"));
+    }
+
+    [Fact]
+    public async Task ResumesOfResolvedWaits_DoNotCountAgainstMaxTotalAttempts()
+    {
+        // M3 control: a run resumes once per wait; only executions outside those resumes are capped.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(configure: options => options.MaxTotalAttempts = 2);
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", Approved())));
+
+        // The resume (execution 2) is left Running by a lost worker: it counts one execution (the first), within the cap
+        // of 2, although the run has executed twice.
+        await ScalarAsync("UPDATE handler_runs SET status = 'running', attempt = 2 WHERE handler_run_id = $run", ("$run", run.RunId.Value));
+        await ScalarAsync("DELETE FROM queue_items WHERE queue_name = 'handler_runs'");
+        _time.Advance(TimeSpan.FromMinutes(12));
+
+        Assert.Equal(1, await Executor.RecoverAsync());
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM queue_items WHERE idempotency_key = $key", ("$key", HandlerRunQueue.RecoverKey(run.RunId, 2))));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+    }
+
+    [Theory]
+    [InlineData("channel-closed")]
+    [InlineData("disposed")]
+    [InlineData("other-invalid-operation")]
+    public async Task InfrastructureFaultRecordingAWaitResult_IsNotARejection_AndRecoverySettlesItLater(string fault)
+    {
+        // L1: every InvalidOperationException (a stopping writer's ChannelClosedException or ObjectDisposedException
+        // included) used to fail the run as WaitResultRejected.
+        FlakyLedger? flaky = null;
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(wrapLedger: inner => flaky = new FlakyLedger(inner));
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        flaky!.CompleteFault = fault switch
+        {
+            "channel-closed" => new ChannelClosedException(),
+            "disposed" => new ObjectDisposedException("noe.db writer"),
+            _ => new InvalidOperationException("database is locked"),
+        };
+        var thrown = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Executor.NotifyEventAsync(Event("custom.release.approved", Approved())).AsTask());
+        Assert.Same(flaky.CompleteFault, thrown);
+
+        var waiting = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Waiting, waiting.Status);
+        Assert.Null(waiting.ErrorCode);
+        Assert.Equal("matched", await ScalarAsync("SELECT state FROM wait_subscriptions WHERE handler_run_id = $run", ("$run", run.RunId.Value)));
+
+        // Once the ledger is back, recovery records the result and resumes the run.
+        flaky.CompleteFault = null;
+        await Executor.RecoverAsync();
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        var completed = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.True(completed.Status == EventHandlerRunStatus.Completed, $"{completed.Status} {completed.ErrorCode} {completed.ErrorMessage}");
+        Assert.Equal(["announce", "approved"], _effects.Calls.Select(c => c.StepKey));
+    }
+
+    [Fact]
+    public async Task RouterDispatchItem_IsAdmittedOnce_EvenWhenItIsDeliveredAgain()
+    {
+        // L2: a V01 router dispatch was released as foreign on every pass until the queue dead-lettered it.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var candidate = Event("custom.release.candidate", Candidate());
+        var dispatch = new HandlerDispatchPayload("run", "sub-1", Release, version.VersionId, Project, [candidate.EventId], [candidate]);
+        var key = "run:sub-1:" + candidate.EventId.Value;
+        async Task EnqueueAsync(string idempotencyKey, string payload) =>
+            await _stack.Queue.EnqueueAsync(HandlerRunQueue.Name, new EnqueueRequest { PayloadJson = payload, IdempotencyKey = idempotencyKey, Lane = QueueLane.Default }, CancellationToken.None);
+        await EnqueueAsync(key, JsonSerializer.Serialize(dispatch, NoeJsonConventions.Options));
+
+        // Admitted, then its run executes to its wait in the same pass.
+        Assert.Equal(2, await Executor.ProcessPendingAsync());
+        Assert.Equal("done", await QueueStatusAsync(key));
+        var runId = new HandlerRunId((string)(await ScalarAsync("SELECT handler_run_id FROM handler_runs WHERE event_id = $event", ("$event", candidate.EventId.Value)))!);
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(runId))!.Status);
+        Assert.Equal(["announce"], _effects.Calls.Select(c => c.StepKey));
+
+        // Delivered again (its ack lost in a crash): the derived run id admits nothing twice and re-runs nothing.
+        await ScalarAsync("UPDATE queue_items SET status = 'ready', visible_at_ms = 0 WHERE idempotency_key = $key", ("$key", key));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal("done", await QueueStatusAsync(key));
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM handler_runs WHERE event_id = $event", ("$event", candidate.EventId.Value)));
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(runId))!.Status);
+        Assert.Equal(["announce"], _effects.Calls.Select(c => c.StepKey));
+
+        // An unreadable dispatch is dead-lettered at once, never released forever.
+        await EnqueueAsync("bad-dispatch", $$"""{"lane":"run","subscriptionId":"sub-2","versionId":"{{version.VersionId.Value}}","events":[null]}""");
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal("dead", await QueueStatusAsync("bad-dispatch"));
+        Assert.StartsWith("MalformedItem:", (string)(await ScalarAsync("SELECT last_error FROM queue_items WHERE idempotency_key = 'bad-dispatch'"))!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HostedWorker_RestoresBusWaits_AndDrainsTheirDeadlines_WithoutAdoptingExecutorWaits()
+    {
+        // L2: nothing consumed wait_timeouts or restored the bus's persisted waits in a real host.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var executorRun = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        // A bus wait persisted by an earlier process whose deadline item was lost: only a restore can re-arm it.
+        var busRun = new HandlerRunId("bus-restored-run");
+        var earlier = new WaitForRegistry(_stack.Queue, _time, new SqliteWaitSubscriptionStore(_stack.Writer));
+        await earlier.RegisterWaitAsync(busRun, Project, new WaitForSpec("bus-wait", "custom.bus.done", [], TimeSpan.FromMinutes(30), default, StepKey: "bus-wait"));
+        var busTimeoutKey = WaitForRegistry.BuildTimeoutIdempotencyKey(busRun, "bus-wait");
+        await ScalarAsync("DELETE FROM queue_items WHERE idempotency_key = $key", ("$key", busTimeoutKey));
+
+        var services = new ServiceCollection()
+            .AddSingleton<TimeProvider>(_time)
+            .AddSingleton<ISqliteWriteExecutor>(_ => new SharedWriter(_stack.Writer))
+            .AddSingleton<INoeQueue>(_stack.Queue)
+            .AddSingleton<IExecutionLedger>(_stack.Ledger)
+            .AddSingleton<IPolicyEngine>(_policy)
+            .AddSingleton<IEventHostBridge>(_effects)
+            .AddSingleton<IHandlerPolicyDigestSource>(_digests);
+        services.AddNoeDurableEvents(options =>
+        {
+            options.Storage = DurableEventsStorage.Sqlite;
+            options.CurrentTerm = () => Term;
+        });
+        services.AddNoeEventBus();
+        await using var provider = services.BuildServiceProvider();
+        var hosted = provider.GetServices<IHostedService>().ToList();
+        await Assert.Single(hosted.OfType<DurableEventsSchemaInitializer>()).StartAsync(CancellationToken.None);
+        var worker = Assert.Single(hosted.OfType<DurableHandlerWorkerHostedService>());
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(_stack, $"SELECT count(*) FROM queue_items WHERE idempotency_key = '{busTimeoutKey}' AND status = 'ready'", 1);
+
+        _time.Advance(TimeSpan.FromMinutes(31));
+        await AdvanceUntilAsync($"SELECT count(*) FROM queue_items WHERE idempotency_key = '{busTimeoutKey}' AND status = 'done'", 1);
+
+        var registry = provider.GetRequiredService<WaitForRegistry>();
+        var busWait = Assert.Single(registry.ListRegistrations());
+        Assert.Equal(busRun, busWait.HandlerRunId);
+        Assert.Equal(WaitSubscriptionStatus.TimedOut, busWait.Status);
+        Assert.Equal("timed_out", await ScalarAsync("SELECT state FROM wait_subscriptions WHERE handler_run_id = $run", ("$run", busRun.Value)));
+        Assert.Equal(EventBusQueues.WaitResumes.Value, await ScalarAsync(
+            "SELECT queue_name FROM queue_items WHERE idempotency_key = $key", ("$key", WaitForRegistry.BuildResumeIdempotencyKey(busRun, "bus-wait"))));
+
+        // The executor's own wait (deadline at 60 minutes) is untouched by the bus.
+        Assert.Equal("waiting", await ScalarAsync("SELECT state FROM wait_subscriptions WHERE handler_run_id = $run", ("$run", executorRun.RunId.Value)));
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(executorRun.RunId))!.Status);
+
+        await worker.StopAsync(CancellationToken.None);
+        Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully, worker.ExecuteTask.Exception?.ToString());
+    }
+
+    [Theory]
+    [InlineData("lease-equals-wall-plus-drain", "LeaseVisibility")]
+    [InlineData("wall-above-lease", "LeaseVisibility")]
+    [InlineData("total-attempts-zero", "MaxTotalAttempts")]
+    [InlineData("limits-slices-zero", "MaxSlicesPerRun")]
+    [InlineData("limits-statements-max", "MaxStatementsPerSlice")]
+    [InlineData("limits-regex-zero", "RegexTimeout")]
+    public void InvalidOptions_AreRefusedWhenTheExecutorIsRegistered(string invalid, string parameter)
+    {
+        // L3: a lease shorter than an execution and its drain re-delivers an item to a second worker mid-run.
+        void Configure(DurableEventsOptions options)
+        {
+            switch (invalid)
+            {
+                case "lease-equals-wall-plus-drain":
+                    options.LeaseVisibility = options.Limits.MaxWallTime + options.Limits.DrainTimeout;
+                    break;
+                case "wall-above-lease":
+                    options.Limits = options.Limits with { MaxWallTime = TimeSpan.FromMinutes(20) };
+                    break;
+                case "total-attempts-zero":
+                    options.MaxTotalAttempts = 0;
+                    break;
+                case "limits-slices-zero":
+                    options.Limits = options.Limits with { MaxSlicesPerRun = 0 };
+                    break;
+                case "limits-statements-max":
+                    options.Limits = options.Limits with { MaxStatementsPerSlice = int.MaxValue };
+                    break;
+                case "limits-regex-zero":
+                    options.Limits = options.Limits with { RegexTimeout = TimeSpan.Zero };
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(invalid), invalid, null);
+            }
+        }
+
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new ServiceCollection().AddNoeDurableEvents(Configure));
+        Assert.Equal(parameter, ex.ParamName);
+
+        // The executor itself refuses them too.
+        var invalidOptions = Options(Configure);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DurableHandlerExecutor(
+            _stack.Ledger, _stack.Queue, _policy, new SqliteHandlerRegistryStore(_stack.Writer, _time), new SqliteHandlerRunStore(_stack.Writer),
+            new SqliteWaitSubscriptionStore(_stack.Writer), _effects, _digests, new SqliteLedgerCallReader(_stack.Writer), invalidOptions, _time));
+    }
+
+    [Fact]
+    public void ALeaseJustLongerThanAnExecutionAndItsDrain_IsAccepted()
+    {
+        var services = new ServiceCollection().AddNoeDurableEvents(options =>
+            options.LeaseVisibility = options.Limits.MaxWallTime + options.Limits.DrainTimeout + TimeSpan.FromMilliseconds(1));
+
+        Assert.NotNull(services);
+    }
+
+    private async Task AdvanceUntilAsync(string sql, long expected)
+    {
+        // The worker sleeps on the fake clock between passes: keep nudging it until the condition holds.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (Convert.ToInt64(await QueryScalarAsync(_stack, sql, []), CultureInfo.InvariantCulture) < expected)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+        }
+    }
+
     private const string TwoWaitsScript = """
 import { on, events, bot } from "@noe/events";
 
@@ -1286,7 +1648,8 @@ CREATE UNIQUE INDEX "ux_wait_subscriptions_wait_key" ON "wait_subscriptions" ("w
 
     // ---- Harness ---------------------------------------------------------------------------------------------------
 
-    private async Task<Stack> OpenAsync(string? preexistingSchemaSql = null, Func<SqliteExecutionLedger, IExecutionLedger>? wrapLedger = null)
+    private async Task<Stack> OpenAsync(
+        string? preexistingSchemaSql = null, Func<SqliteExecutionLedger, IExecutionLedger>? wrapLedger = null, Action<DurableEventsOptions>? configure = null)
     {
         var notifier = new CommitNotifier();
         var writer = new MainSqliteWriterActor(DatabasePath, notifier);
@@ -1323,9 +1686,16 @@ CREATE UNIQUE INDEX "ux_wait_subscriptions_wait_key" ON "wait_subscriptions" ("w
             _effects,
             _digests,
             new SqliteLedgerCallReader(writer, readPool),
-            new DurableEventsOptions { Storage = DurableEventsStorage.Sqlite, RetryAfter = TimeSpan.Zero, CurrentTerm = () => Term },
+            Options(configure),
             _time);
         return new Stack(writer, scheduler, queue, executor, readPool, ledger);
+    }
+
+    private static DurableEventsOptions Options(Action<DurableEventsOptions>? configure)
+    {
+        var options = new DurableEventsOptions { Storage = DurableEventsStorage.Sqlite, RetryAfter = TimeSpan.Zero, CurrentTerm = () => Term };
+        configure?.Invoke(options);
+        return options;
     }
 
     /// <summary>
@@ -1535,12 +1905,25 @@ on("custom.release.candidate", async (ctx) => {
         public ValueTask<CallReplay> BeginCallAsync(CallIdentity identity, StoredValidation validation, bool resumable, CancellationToken ct) =>
             inner.BeginCallAsync(identity, validation, resumable, ct);
 
-        public ValueTask CompleteCallAsync(CallIdentity identity, CallResult result, CancellationToken ct) => inner.CompleteCallAsync(identity, result, ct);
+        public virtual ValueTask CompleteCallAsync(CallIdentity identity, CallResult result, CancellationToken ct) => inner.CompleteCallAsync(identity, result, ct);
     }
 
     /// <summary>The Mode B shape (<c>QuorumExecutionLedger</c>): a delegating wrapper that also offers <see cref="IRunScopedCallLedger"/>.</summary>
     private sealed class RunScopedForwardingLedger(SqliteExecutionLedger inner) : ForwardingLedger(inner), IRunScopedCallLedger
     {
+        public ValueTask<CallReplay> BeginCallAsync(HandlerRunId handlerRunId, string stepKey, string? itemKey,
+            StoredValidation validation, bool resumable, CancellationToken ct = default) =>
+            Inner.BeginCallAsync(handlerRunId, stepKey, itemKey, validation, resumable, ct);
+    }
+
+    /// <summary>A Mode B-shaped ledger whose <see cref="CompleteCallAsync"/> fails with <see cref="CompleteFault"/> while it is set.</summary>
+    private sealed class FlakyLedger(SqliteExecutionLedger inner) : ForwardingLedger(inner), IRunScopedCallLedger
+    {
+        public Exception? CompleteFault { get; set; }
+
+        public override ValueTask CompleteCallAsync(CallIdentity identity, CallResult result, CancellationToken ct) =>
+            CompleteFault is { } fault ? ValueTask.FromException(fault) : base.CompleteCallAsync(identity, result, ct);
+
         public ValueTask<CallReplay> BeginCallAsync(HandlerRunId handlerRunId, string stepKey, string? itemKey,
             StoredValidation validation, bool resumable, CancellationToken ct = default) =>
             Inner.BeginCallAsync(handlerRunId, stepKey, itemKey, validation, resumable, ct);

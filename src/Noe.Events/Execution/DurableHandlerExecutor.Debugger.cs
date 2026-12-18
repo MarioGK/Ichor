@@ -63,7 +63,7 @@ public sealed partial class DurableHandlerExecutor
         try
         {
             evt = EventDocuments.ToRuntime(request.SampleEvent);
-            registrations = ExecutionScripts.Register(script);
+            registrations = ExecutionScripts.Register(script, ct);
         }
         catch (Exception ex) when (ex is ArgumentException or JsonException or NoeEventsException)
         {
@@ -189,7 +189,7 @@ public sealed partial class DurableHandlerExecutor
         if (crossVersion)
         {
             diagnostics.Add($"version diff: run of '{run.VersionId.Value}' replayed on '{versionId.Value}'; operations and input digests are compared");
-            var registrations = ExecutionScripts.Register(script).Registrations;
+            var registrations = ExecutionScripts.Register(script, ct).Registrations;
             if (handlerIndex >= registrations.Count || !string.Equals(registrations[handlerIndex].Type, evt.Type, StringComparison.Ordinal))
             {
                 handlerIndex = registrations.FirstOrDefault(r => string.Equals(r.Type, evt.Type, StringComparison.Ordinal))?.Index ?? -1;

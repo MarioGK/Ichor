@@ -68,6 +68,7 @@ public sealed record HandlerVersionRecord
 
     /// <summary>Compile <paramref name="scriptSource"/> and derive the version's digests, manifest and subscriptions.</summary>
     /// <exception cref="EventScriptCompileException">The script does not compile.</exception>
+    /// <exception cref="ResourceLimitExceededException">Registering the script's handlers exceeded a runtime limit.</exception>
     public static HandlerVersionRecord FromScript(
         HandlerId handlerId,
         HandlerVersionId versionId,
@@ -75,10 +76,11 @@ public sealed record HandlerVersionRecord
         string scriptSource,
         EventHandlerStatus status,
         DateTimeOffset now,
-        EventHandlerSource source = EventHandlerSource.Repository)
+        EventHandlerSource source = EventHandlerSource.Repository,
+        CancellationToken cancellationToken = default)
     {
         var script = ExecutionScripts.Compile(scriptSource);
-        var registrations = ExecutionScripts.Register(script);
+        var registrations = ExecutionScripts.Register(script, cancellationToken);
         var filters = new List<EventFilter>();
         foreach (var registration in registrations.Registrations)
         {
@@ -376,6 +378,9 @@ public enum HandlerLeaseOutcome
 
     /// <summary>An item that cannot be read (not a JSON object, or a known kind without its id): dead-lettered at once.</summary>
     DeadLettered,
+
+    /// <summary>A V01 router dispatch whose events were admitted as queued runs (idempotently) and acknowledged.</summary>
+    Admitted,
 }
 
 /// <summary>Where the durable execution stores live.</summary>
@@ -400,6 +405,13 @@ public sealed class DurableEventsOptions
 
     /// <summary>Queue attempts of one run item before it is dead-lettered (infrastructure faults only).</summary>
     public int MaxQueueAttempts { get; set; } = 8;
+
+    /// <summary>
+    /// Executions a run may take that were not resumes of a resolved <c>events.waitFor</c> (first run, infrastructure
+    /// retries, recoveries) before <see cref="DurableHandlerExecutor.RecoverAsync"/> stops it as <c>RetriesExhausted</c>
+    /// instead of re-enqueueing it with a fresh queue item (FX-EVSEC3 M3).
+    /// </summary>
+    public int MaxTotalAttempts { get; set; } = 16;
 
     /// <summary>Delay before a run interrupted by an infrastructure fault is retried; <c>null</c> uses the queue backoff.</summary>
     public TimeSpan? RetryAfter { get; set; }
@@ -431,8 +443,16 @@ public sealed class DurableEventsOptions
     internal void Validate()
     {
         ArgumentNullException.ThrowIfNull(Limits);
+        Limits.Validate();
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(LeaseVisibility, TimeSpan.Zero);
+
+        // The executor never extends a lease: it must outlive the longest execution and its drain, or the item is
+        // re-delivered to a second worker while the first still runs it (FX-EVSEC3 L3).
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(Limits.MaxWallTime, TimeSpan.Zero, "Limits.MaxWallTime");
+        ArgumentOutOfRangeException.ThrowIfLessThan(Limits.DrainTimeout, TimeSpan.Zero, "Limits.DrainTimeout");
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(LeaseVisibility, Limits.MaxWallTime + Limits.DrainTimeout, nameof(LeaseVisibility));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxQueueAttempts, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxTotalAttempts, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxDryRunResumes, 0);
         ArgumentOutOfRangeException.ThrowIfLessThan(ForeignItemRetryAfter, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(WorkerIdleDelay, TimeSpan.Zero);
@@ -529,7 +549,13 @@ internal enum HandlerRunItemKind
     Resume,
     WaitTimeout,
 
-    /// <summary>A JSON object without one of the executor's kinds: another consumer's item (e.g. a V01 router dispatch).</summary>
+    /// <summary>
+    /// A V01 router dispatch (<c>HandlerDispatchPayload</c>: no <c>kind</c>, <c>lane</c> <c>run</c>, a
+    /// <c>subscriptionId</c>, a <c>versionId</c> and an <c>events</c> array): the executor admits its events.
+    /// </summary>
+    Dispatch,
+
+    /// <summary>A JSON object without one of the executor's kinds and not a router dispatch: another consumer's item.</summary>
     Foreign,
 
     /// <summary>Not a JSON object, or one of the executor's kinds without its id: no consumer can use it.</summary>
@@ -571,10 +597,19 @@ internal readonly record struct HandlerRunItem(HandlerRunItemKind Kind, HandlerR
                     ? Malformed("A handler_runs 'wait_timeout' item needs a waitId.")
                     : new HandlerRunItem(HandlerRunItemKind.WaitTimeout, null, waitId, null);
 
+            case null when IsRouterDispatch(payload):
+                return new HandlerRunItem(HandlerRunItemKind.Dispatch, null, null, null);
+
             default:
                 return new HandlerRunItem(HandlerRunItemKind.Foreign, null, null, null);
         }
     }
+
+    private static bool IsRouterDispatch(JsonObject payload) =>
+        string.Equals(Text(payload, "lane"), HandlerRunQueue.RunLane, StringComparison.Ordinal)
+        && !string.IsNullOrEmpty(Text(payload, "subscriptionId"))
+        && !string.IsNullOrEmpty(Text(payload, "versionId"))
+        && payload["events"] is JsonArray;
 
     private static HandlerRunItem Malformed(string problem) => new(HandlerRunItemKind.Malformed, null, null, problem);
 
@@ -673,8 +708,9 @@ internal static class ExecutionScripts
         return Cache.GetOrAdd(digest, compiled);
     }
 
-    /// <summary>Collect registrations without any host call.</summary>
-    public static HandlerRegistrationSet Register(CompiledEventScript script) => Registrar.Register(script);
+    /// <summary>Collect registrations without any host call (bounded like a run: limits, wall time, cancellation).</summary>
+    public static HandlerRegistrationSet Register(CompiledEventScript script, CancellationToken cancellationToken = default) =>
+        Registrar.Register(script, cancellationToken);
 
     public static Sha256Digest ScriptDigest(CompiledEventScript script) => new(script.ScriptSha256);
 

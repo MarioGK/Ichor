@@ -48,7 +48,32 @@ public sealed record EventRuntimeLimits
     /// <summary>How long a finished or failed run waits for host calls still in flight to record their outcome.</summary>
     public TimeSpan DrainTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Wall time of one registration pass (<see cref="NoeEventRuntime.Register"/>), which publishing and scheduling run
+    /// synchronously; its slices, statements, memory and CPU are bounded by the same limits as a handler run.
+    /// </summary>
+    public TimeSpan MaxRegistrationTime { get; init; } = TimeSpan.FromSeconds(10);
+
     public static EventRuntimeLimits Default { get; } = new();
+
+    /// <summary>Reject limits the runtime cannot enforce (FX-EVSEC3 L3).</summary>
+    /// <exception cref="ArgumentOutOfRangeException">A limit is out of range.</exception>
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(MemoryBytesPerSlice, 1, nameof(MemoryBytesPerSlice));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxAllocatedBytes, 1, nameof(MaxAllocatedBytes));
+
+        // Jint counts statements in an int: int.MaxValue could never be exceeded, so it would mean "no limit".
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxStatementsPerSlice, 1, nameof(MaxStatementsPerSlice));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(MaxStatementsPerSlice, int.MaxValue, nameof(MaxStatementsPerSlice));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxSlicesPerRun, 1, nameof(MaxSlicesPerRun));
+
+        // A regex timeout must be positive and finite (Timeout.InfiniteTimeSpan is negative), and Regex caps it below
+        // int.MaxValue milliseconds.
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(RegexTimeout, TimeSpan.Zero, nameof(RegexTimeout));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(RegexTimeout, TimeSpan.FromMilliseconds(int.MaxValue), nameof(RegexTimeout));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(MaxRegistrationTime, TimeSpan.Zero, nameof(MaxRegistrationTime));
+    }
 }
 
 /// <summary>An event delivered to a handler.</summary>

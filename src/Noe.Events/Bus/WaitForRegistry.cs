@@ -26,6 +26,14 @@ public sealed class WaitForRegistry
     public const string ResumeLaneName = "resume";
     public const string TimeoutLaneName = "wait_timeout";
 
+    /// <summary>
+    /// The <see cref="WaitSubscription.HandlerId"/> of every subscription this registry persists. The durable executor
+    /// shares the <c>wait_subscriptions</c> table (its own rows carry the handler's id and a <c>wait:</c> key), so
+    /// restore and hydration only ever adopt rows with this owner: the bus never re-arms, matches or resolves an
+    /// executor wait (FX-EVSEC3 L2).
+    /// </summary>
+    public const string OwnerHandlerId = "wait-registry";
+
     private const string TimedOutResultJson = """{"timedOut":true}""";
     private const string CancelledResultJson = """{"cancelled":true}""";
 
@@ -157,6 +165,11 @@ public sealed class WaitForRegistry
 
         foreach (var persisted in waiting)
         {
+            if (!IsOwned(persisted))
+            {
+                continue;
+            }
+
             var entry = _waits.GetOrAdd(persisted.WaitKey, _ => FromPersisted(persisted));
             await ScheduleTimeoutItemAsync(entry, ct).ConfigureAwait(false);
             restored++;
@@ -644,7 +657,7 @@ public sealed class WaitForRegistry
         }
 
         var persisted = await _waitStore.GetByKeyAsync(lookupKey, ct).ConfigureAwait(false);
-        if (persisted is null)
+        if (persisted is null || !IsOwned(persisted))
         {
             return null;
         }
@@ -662,9 +675,15 @@ public sealed class WaitForRegistry
         var waiting = await _waitStore.ListByStateAsync(WaitSubscriptionState.Waiting, ct).ConfigureAwait(false);
         foreach (var persisted in waiting)
         {
-            _waits.TryAdd(persisted.WaitKey, FromPersisted(persisted));
+            if (IsOwned(persisted))
+            {
+                _waits.TryAdd(persisted.WaitKey, FromPersisted(persisted));
+            }
         }
     }
+
+    private static bool IsOwned(WaitSubscription persisted) =>
+        string.Equals(persisted.HandlerId.Value, OwnerHandlerId, StringComparison.Ordinal);
 
     private async ValueTask RefreshFromStoreAsync(ActiveWaitEntry entry, CancellationToken ct)
     {
@@ -717,7 +736,7 @@ public sealed class WaitForRegistry
             WaitId = waitId,
             WaitKey = lookupKey,
             HandlerRunId = handlerRunId,
-            HandlerId = new HandlerId("wait-registry"),
+            HandlerId = new HandlerId(OwnerHandlerId),
             ProjectId = projectId,
             CallIdentity = CallIdentity.Create(handlerRunId, stepKey, spec.ItemKey),
             StepKey = stepKey,

@@ -43,19 +43,27 @@ public sealed class NoeEventRuntime
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
         Limits = limits ?? EventRuntimeLimits.Default;
+        Limits.Validate();
         _onWaitSuspended = onWaitSuspended;
     }
 
     public EventRuntimeLimits Limits { get; }
 
-    /// <summary>Collect the script's <c>on(…)</c> registrations without any host call.</summary>
+    /// <summary>
+    /// Collect the script's <c>on(…)</c> registrations without any host call. Registration runs under the same
+    /// per-slice limits, aggregate limits and promise-job guard as a handler run, bounded by
+    /// <see cref="EventRuntimeLimits.MaxRegistrationTime"/> and <paramref name="cancellationToken"/> (FX-EVSEC3 B1).
+    /// </summary>
     /// <exception cref="RegistrationSideEffectException">The script made a host call while registering.</exception>
-    public HandlerRegistrationSet Register(CompiledEventScript script)
+    /// <exception cref="ResourceLimitExceededException">Registration exceeded a limit (time, slices, statements, memory).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public HandlerRegistrationSet Register(CompiledEventScript script, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(script);
-        using var hostCts = new CancellationTokenSource();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var hostCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
-        var run = new Run(this, script, null, hostCts, cts);
+        var run = new Run(this, script, null, cancellationToken, hostCts, cts);
         try
         {
             var internals = run.Load();
@@ -68,6 +76,10 @@ public sealed class NoeEventRuntime
         catch (JavaScriptException ex)
         {
             throw new EventScriptCompileException("Registration failed: " + ex.Message, ex);
+        }
+        catch (Exception ex) when (run.Fatal is null && run.Translate(ex, cancellationToken) is { } translated && !ReferenceEquals(translated, ex))
+        {
+            throw translated;
         }
     }
 
@@ -82,7 +94,7 @@ public sealed class NoeEventRuntime
         // already begun in the ledger still reaches its host and records its outcome instead of being stranded.
         using var hostCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
-        var run = new Run(this, script, request, hostCts, cts);
+        var run = new Run(this, script, request, cancellationToken, hostCts, cts);
         Exception? error = null;
         try
         {
@@ -130,6 +142,9 @@ public sealed class NoeEventRuntime
         private readonly CompiledEventScript _script;
         private readonly EventRunRequest? _request;
 
+        // The caller's token: _hostCts is linked to it.
+        private readonly CancellationToken _callerToken;
+
         // Host calls (ledger, bridge, wait persistence); a waitFor suspend does not cancel it.
         private readonly CancellationTokenSource _hostCts;
 
@@ -138,6 +153,9 @@ public sealed class NoeEventRuntime
         private readonly EventRuntimeLimits _limits;
         private readonly long _maxCpuTicks;
         private readonly long _sliceTimeoutTicks;
+
+        // Wall-time bound of this engine: MaxWallTime for a handler run, MaxRegistrationTime for a registration pass.
+        private readonly TimeSpan _maxWall;
         private readonly CallSession? _session;
         private readonly Lock _gate = new();
         private readonly List<HostCallTrace> _calls = [];
@@ -167,15 +185,17 @@ public sealed class NoeEventRuntime
         private bool _sliceTimeRunBound;
         private Exception? _pendingAbort;
 
-        public Run(NoeEventRuntime runtime, CompiledEventScript script, EventRunRequest? request, CancellationTokenSource hostCts, CancellationTokenSource cts)
+        public Run(
+            NoeEventRuntime runtime, CompiledEventScript script, EventRunRequest? request, CancellationToken callerToken,
+            CancellationTokenSource hostCts, CancellationTokenSource cts)
         {
             _runtime = runtime;
             _script = script;
             _request = request;
+            _callerToken = callerToken;
             _hostCts = hostCts;
             _cts = cts;
             _limits = runtime.Limits;
-            ArgumentOutOfRangeException.ThrowIfLessThan(_limits.MaxSlicesPerRun, 1, nameof(EventRuntimeLimits.MaxSlicesPerRun));
             _maxCpuTicks = ToStopwatchTicks(_limits.MaxCpuTime);
             _sliceTimeoutTicks = ToStopwatchTicks(_limits.TimeoutPerSlice);
             var clock = request?.Clock ?? (request is null ? DateTimeOffset.UnixEpoch : DateTimeOffset.FromUnixTimeMilliseconds(request.Event.OccurredAtMs));
@@ -191,9 +211,11 @@ public sealed class NoeEventRuntime
                     handlerVersion,
                     manifestDigest,
                     request.PolicyDigest);
-                hostCts.CancelAfter(_limits.MaxWallTime);
             }
 
+            // Registration is bounded as well (FX-EVSEC3 B1): PublishVersionAsync and ScheduleAsync call it synchronously.
+            _maxWall = request is null ? _limits.MaxRegistrationTime : _limits.MaxWallTime;
+            hostCts.CancelAfter(_maxWall);
             Engine = CreateEngine(clock, request?.HandlerRunId ?? script.ScriptSha256);
         }
 
@@ -252,12 +274,13 @@ public sealed class NoeEventRuntime
             }
         }
 
-        private Exception? Translate(Exception? error, CancellationToken callerToken) => error switch
+        /// <summary>Map an engine failure to the runtime's typed outcome (a limit, a caller cancellation or itself).</summary>
+        public Exception? Translate(Exception? error, CancellationToken callerToken) => error switch
         {
             null => null,
             OperationCanceledException when callerToken.IsCancellationRequested => error,
-            OperationCanceledException or ExecutionCanceledException when _wall.Elapsed >= _limits.MaxWallTime =>
-                new ResourceLimitExceededException("MaxWallTime", $"The run exceeded its {_limits.MaxWallTime} wall-time limit.", error),
+            ExecutionCanceledException when callerToken.IsCancellationRequested => new OperationCanceledException(error.Message, error, callerToken),
+            OperationCanceledException or ExecutionCanceledException when WallTimerFired || _wall.Elapsed >= _maxWall => WallLimit(error),
             MemoryLimitExceededException => new ResourceLimitExceededException("MemoryPerSlice", $"A slice allocated more than {_limits.MemoryBytesPerSlice / (1024 * 1024)} MiB.", error),
             TimeoutException => new ResourceLimitExceededException("TimeoutPerSlice", $"A slice ran longer than {_limits.TimeoutPerSlice}.", error),
             StatementsCountOverflowException => new ResourceLimitExceededException("MaxStatements", $"A slice ran more than {_limits.MaxStatementsPerSlice} statements.", error),
@@ -333,6 +356,10 @@ public sealed class NoeEventRuntime
             engine.SetValue("__noe_host__", new ClrFunction(engine, "host", HostCall, 2));
             engine.SetValue("__noe_seed__", Seed(seedSource));
             engine.SetValue("__noe_ops__", OpsJson);
+
+            // The largest single allocation a guarded intrinsic may make (FX-EVSEC3 M1): one no slice of this run could
+            // ever hold is refused with a RangeError before anything is allocated.
+            engine.SetValue("__noe_alloc_limit__", (double)Math.Min(_limits.MemoryBytesPerSlice, _limits.MaxAllocatedBytes));
             return engine;
         }
 
@@ -611,7 +638,7 @@ public sealed class NoeEventRuntime
             _sliceTimeBudgetTicks = Math.Min(_sliceTimeoutTicks, remainingTicks);
             if (slices > _limits.MaxSlicesPerRun)
             {
-                // Never thrown from a job hook: recorded here, thrown by the slice's first constraint check.
+                // Recorded here; thrown by the job hook (EnterJob) or by the implicit slice's first constraint check.
                 var limit = new ResourceLimitExceededException("MaxSlicesPerRun", $"The run ran more than {_limits.MaxSlicesPerRun} script slices (awaits).");
                 _pendingAbort ??= limit;
                 SetFatal(limit);
@@ -644,15 +671,32 @@ public sealed class NoeEventRuntime
                 allocated = _allocated = SaturatingAdd(_allocated, bytes);
             }
 
-            // The last statement of a slice is checked by no later constraint check: enforce the totals here. A hook
-            // must not throw, so the run is stopped through its fatal outcome instead.
+            // The last statement of a slice is checked by no later constraint check: enforce the run's totals and this
+            // slice's own budget here (FX-EVSEC3 M1), even when it was the handler's last statement. A hook must not throw
+            // (Exit runs in a finally), so the run is stopped through its fatal outcome; the pending abort makes the next
+            // statement check or promise job throw it, and Finish reports it instead of Completed.
+            ResourceLimitExceededException? limit = null;
             if (cpuTicks > _maxCpuTicks)
             {
-                SetFatal(CpuLimit());
+                limit = CpuLimit();
             }
             else if (allocated > _limits.MaxAllocatedBytes)
             {
-                SetFatal(AllocationLimit());
+                limit = AllocationLimit();
+            }
+            else if (bytes > _sliceAllocBudget)
+            {
+                limit = _sliceAllocRunBound ? AllocationLimit() : SliceMemoryLimit();
+            }
+            else if (ticks > _sliceTimeBudgetTicks)
+            {
+                limit = _sliceTimeRunBound ? CpuLimit() : SliceTimeLimit();
+            }
+
+            if (limit is not null)
+            {
+                _pendingAbort ??= limit;
+                SetFatal(limit);
             }
         }
 
@@ -702,9 +746,9 @@ public sealed class NoeEventRuntime
                 Abort(_sliceTimeRunBound ? CpuLimit() : SliceTimeLimit());
             }
 
-            if (_wall.Elapsed > _limits.MaxWallTime)
+            if (_wall.Elapsed > _maxWall)
             {
-                Abort(new ResourceLimitExceededException("MaxWallTime", $"The run exceeded its {_limits.MaxWallTime} wall-time limit."));
+                Abort(WallLimit());
             }
         }
 
@@ -717,6 +761,15 @@ public sealed class NoeEventRuntime
             }
         }
 
+        /// <summary>
+        /// Enter a promise job (FX-EVSEC3 B1). A job may run no statement at all: a promise loop built from native
+        /// functions (<c>obj.then = Promise.prototype.then.bind(p)</c>) re-queues itself forever without one, and Jint's
+        /// drain loop checks no constraint between jobs, so the statement check never sees a pending abort, a fatal outcome,
+        /// a cancellation or the wall clock. This hook runs before every job: it refuses to run one once the run must stop,
+        /// and throwing here ends Jint's drain (the exception leaves <c>RunAvailableContinuations</c> and the engine entry
+        /// that drained it). Nothing is opened before a refusal, so the slice bookkeeping stays balanced without the
+        /// <c>Exit</c> Jint skips when <c>Enter</c> throws.
+        /// </summary>
         private void EnterJob(Engine engine)
         {
             if (_implicitSlice)
@@ -725,13 +778,56 @@ public sealed class NoeEventRuntime
                 EndSlice();
             }
 
+            ThrowIfStopping();
             if (BeginSlice(implicitSlice: false))
             {
                 // Jint's own per-slice limits (statements, memory, time) restart with each outermost slice; the run
                 // budget does not, and this slice's budget is already capped by what is left of it.
                 engine.Constraints.Reset();
             }
+
+            if (_pendingAbort is { } overSlices)
+            {
+                // BeginSlice found the run past MaxSlicesPerRun: close the slice just opened, then refuse the job.
+                EndSlice();
+                throw overSlices;
+            }
         }
+
+        /// <summary>Throw when the run must not run another promise job (pending abort, fatal outcome, wall time, cancellation).</summary>
+        private void ThrowIfStopping()
+        {
+            if (_pendingAbort is { } pending)
+            {
+                throw pending;
+            }
+
+            if (Fatal is { } fatal)
+            {
+                throw fatal;
+            }
+
+            if (_wall.Elapsed > _maxWall || WallTimerFired)
+            {
+                Abort(WallLimit());
+            }
+
+            if (_cts.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(_cts.Token);
+            }
+        }
+
+        /// <summary>
+        /// Whether the wall-time timer (<see cref="CancellationTokenSource.CancelAfter(TimeSpan)"/> on <c>_hostCts</c>) has
+        /// fired. Only the caller, a fatal outcome (recorded first) or that timer cancel the host token, so this needs no
+        /// clock comparison: a timer may fire slightly before the stopwatch reaches the limit.
+        /// </summary>
+        private bool WallTimerFired => Fatal is null && _hostCts.IsCancellationRequested && !_callerToken.IsCancellationRequested;
+
+        private ResourceLimitExceededException WallLimit(Exception? inner = null) => _request is null
+            ? new("MaxRegistrationTime", $"Registration exceeded its {_limits.MaxRegistrationTime} wall-time limit.", inner)
+            : new("MaxWallTime", $"The run exceeded its {_limits.MaxWallTime} wall-time limit.", inner);
 
         private ResourceLimitExceededException CpuLimit() =>
             new("MaxCpuTime", $"The run used more than {_limits.MaxCpuTime} of script CPU time.");

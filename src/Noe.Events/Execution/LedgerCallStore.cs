@@ -383,8 +383,21 @@ internal static class LedgerRefusals
     /// </summary>
     public const string SecretRejectionPrefix = "Secret-bearing data";
 
+    /// <summary>The start of D07's refusal of the call itself (missing, already settled or a secret request).</summary>
+    public const string CallRefusalPrefix = "Cannot complete a missing";
+
     public static bool IsSecretRejection(InvalidOperationException exception) =>
-        exception.Message.StartsWith(SecretRejectionPrefix, StringComparison.OrdinalIgnoreCase);
+        IsPlain(exception) && exception.Message.StartsWith(SecretRejectionPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> is D07's refusal of the call (not of its result). Derived exception types
+    /// (<c>ChannelClosedException</c> and <c>ObjectDisposedException</c> from a stopping writer) never are.
+    /// </summary>
+    public static bool IsCallRefusal(InvalidOperationException exception) =>
+        IsPlain(exception) && exception.Message.StartsWith(CallRefusalPrefix, StringComparison.Ordinal);
+
+    // D07 throws exactly InvalidOperationException for both refusals.
+    private static bool IsPlain(InvalidOperationException exception) => exception.GetType() == typeof(InvalidOperationException);
 }
 
 /// <summary>Builds <see cref="ReplayDivergenceException"/>s from ledger-level mismatches.</summary>

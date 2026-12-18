@@ -17,7 +17,8 @@ public static class NoeEventsExecutionServiceCollectionExtensions
     /// <c>noe.db</c> writer with <see cref="DurableEventsStorage.Sqlite"/>), the policy digest source and a default
     /// effect bridge that fails every effect until the host registers its own <see cref="IEventHostBridge"/>, and
     /// <see cref="DurableHandlerWorkerHostedService"/>, which recovers and then drains <c>handler_runs</c> in the background
-    /// (<see cref="DurableEventsOptions.RunHostedWorker"/>).
+    /// (<see cref="DurableEventsOptions.RunHostedWorker"/>), together with the bus's wait deadlines when the host also
+    /// registers <see cref="Bus.WaitForRegistry"/> (<c>AddNoeEventBus</c>).
     /// Requires <see cref="IExecutionLedger"/> (D07), <see cref="INoeQueue"/> (D05) and <see cref="IPolicyEngine"/> (P01).
     /// </summary>
     public static IServiceCollection AddNoeDurableEvents(this IServiceCollection services, Action<DurableEventsOptions>? configure = null)
