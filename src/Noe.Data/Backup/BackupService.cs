@@ -218,7 +218,13 @@ public sealed class BackupService
                     verification.Errors);
             }
 
+            // Every staged entry (files, journals/<thread>, CAS fan-out, upstream stores, manifest.json) is durable before
+            // the publish rename, and the rename itself is durable once the destination directory is synced: a crash can
+            // then neither lose a published backup nor publish an incomplete one (POSIX; a no-op elsewhere).
+            BackupPathGuard.FlushDirectoryTree(stagingDir);
             Directory.Move(stagingDir, finalDir);
+            BackupPathGuard.FlushDirectory(finalDir);
+            BackupPathGuard.FlushDirectory(destinationDir);
 
             var finalManifest = manifest!;
             long totalBytes = finalManifest.Entries.Sum(static e => e.SizeBytes);
@@ -426,6 +432,12 @@ public sealed class BackupService
                 continue;
             }
 
+            if (BackupPathGuard.IsTransientPendingMarkerPath(validatedPath))
+            {
+                errors.Add($"Manifest entry '{validatedPath}' is a transient journal pending marker, which is never backed up or restored.");
+                continue;
+            }
+
             if (!expectedPaths.Add(validatedPath))
             {
                 errors.Add($"Duplicate manifest entry for '{validatedPath}'.");
@@ -488,6 +500,16 @@ public sealed class BackupService
 
         foreach (var tip in manifest.JournalTips)
         {
+            // A tip names exactly the journal of its own thread and generation (R-REDATA L3): otherwise one journal's
+            // artifact could stand in for another's tip.
+            var expectedJournalPath = JournalRelativePath(tip.ThreadId, tip.Generation);
+            if (!string.Equals(tip.RelativePath, expectedJournalPath, StringComparison.Ordinal))
+            {
+                errors.Add(
+                    $"Journal tip for '{tip.ThreadId.Value}/{tip.Generation.Value}' points at '{tip.RelativePath}', expected '{expectedJournalPath}'.");
+                continue;
+            }
+
             if (!entryByPath.TryGetValue(tip.RelativePath, out var journalEntry))
             {
                 errors.Add($"Journal tip '{tip.RelativePath}' has no corresponding manifest entry.");
@@ -757,7 +779,7 @@ public sealed class BackupService
                 if (committedRef is null || committedRef.ByteEnd <= 0)
                     continue;
 
-                var relativePath = $"journals/{threadId.Value}/{generation.Value}.jsonl";
+                var relativePath = JournalRelativePath(threadId, generation);
                 var destPath = BackupPathGuard.ResolveSafeChildPath(stagingDir, relativePath);
                 BackupPathGuard.EnsurePrivateDirectory(stagingDir, Path.GetDirectoryName(destPath)!);
 
@@ -1209,18 +1231,25 @@ public sealed class BackupService
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            var rawThreadId = reader.GetString(0);
+            // A malformed row is refused, never skipped (R-REDATA L2): skipping the newest row of a journal would make an
+            // older seq look like its committed tip, so the backup (or its verification) would silently fall back to it.
+            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
+                throw MalformedJournalRef(dbPath, "a NULL column");
+
+            var rawThreadId = reader.GetValue(0) as string;
             var rawGen = reader.GetInt64(1);
             var seq = reader.GetInt64(2);
             var byteEnd = reader.GetInt64(3);
-            var rawSha = reader.GetString(4);
+            var rawSha = reader.GetValue(4) as string;
 
-            if (!ThreadId.TryParse(rawThreadId, out var threadId) ||
-                rawGen <= 0 ||
-                !Sha256Digest.TryParse(rawSha, out var sha))
-            {
-                continue;
-            }
+            if (!ThreadId.TryParse(rawThreadId, out var threadId))
+                throw MalformedJournalRef(dbPath, $"invalid thread_id '{rawThreadId}'");
+            if (rawGen <= 0)
+                throw MalformedJournalRef(dbPath, $"invalid generation {rawGen} for thread '{rawThreadId}'");
+            if (byteEnd < 0)
+                throw MalformedJournalRef(dbPath, $"negative byte_end {byteEnd} for '{rawThreadId}/{rawGen}' seq {seq}");
+            if (!Sha256Digest.TryParse(rawSha, out var sha))
+                throw MalformedJournalRef(dbPath, $"invalid frame_sha256 for '{rawThreadId}/{rawGen}' seq {seq}");
 
             var gen = new JournalGeneration(rawGen);
             var key = (threadId, gen);
@@ -1230,6 +1259,13 @@ public sealed class BackupService
 
         return result;
     }
+
+    /// <summary>Manifest path of a backed-up journal: <c>journals/&lt;threadId&gt;/&lt;generation&gt;.jsonl</c>.</summary>
+    internal static string JournalRelativePath(ThreadId threadId, JournalGeneration generation) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"journals/{threadId.Value}/{generation.Value}.jsonl");
+
+    private static BackupVerificationException MalformedJournalRef(string dbPath, string problem) =>
+        new($"'{dbPath}' has a malformed journal_refs row ({problem}); refusing to derive a journal tip from it.");
 
     /// <summary>Key <c>ModeAStore</c> persists the local peer under in the key/value <c>authority_local_state</c>.</summary>
     internal const string LocalPeerIdKey = "local_peer_id";

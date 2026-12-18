@@ -17,6 +17,12 @@ namespace Noe.Data.Migrations;
 /// <item><description><c>PRAGMA user_version = 2</c> and <c>noe_schema_meta.schema_version = 2</c>.</description></item>
 /// </list>
 /// </summary>
+/// <remarks>
+/// SQLite has no <c>ADD COLUMN IF NOT EXISTS</c>, and a migration's SQL is fixed before it sees the database. A v1 database
+/// that <c>LedgerSchemaInitializer</c> (or another store) opened before it was migrated already has some of these columns:
+/// <see cref="NoeDbInitializer"/> sets them and their values aside right before this migration and puts the values back
+/// right after it (R-REAUTH2 H3), so the operations below always run against the exact v1 shape.
+/// </remarks>
 public partial class AddAlignedStoreColumns : Migration
 {
     /// <inheritdoc />

@@ -140,7 +140,11 @@ public partial class AddAlignedStoreColumns
         CREATE INDEX IF NOT EXISTS ix_handler_calls_run ON handler_calls(handler_run_id);
         """;
 
-    /// <summary>Verbatim <c>Noe.GitHub.Ingress.GitHubIngressSchemaSql.Create</c>: <c>github_inbox_deliveries</c> and its index.</summary>
+    /// <summary>
+    /// Verbatim <c>Noe.GitHub.Ingress.GitHubIngressSchemaSql.Create</c>: <c>github_inbox_deliveries</c> and its received-at and
+    /// payload-replay (T15) indexes. Every statement is <c>IF NOT EXISTS</c>, so it is safe on a database the GitHub store
+    /// initialized first.
+    /// </summary>
     public const string GitHubInboxDeliveriesSchemaSql = """
         CREATE TABLE IF NOT EXISTS github_inbox_deliveries (
             delivery_id TEXT PRIMARY KEY,
@@ -161,6 +165,7 @@ public partial class AddAlignedStoreColumns
             expires_at_ms INTEGER NOT NULL
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_received ON github_inbox_deliveries(received_at_ms);
+        CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_payload ON github_inbox_deliveries(payload_digest, event_name, received_at_ms);
         """;
 
     /// <summary>All companion tables, in creation order.</summary>
