@@ -1,8 +1,11 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
 using Noe.Primitives;
+using Noe.Queues.Engine;
 
 namespace Noe.UnitTests.Data;
 
@@ -54,6 +57,73 @@ public sealed class WriterHardeningTests : IDisposable
         Assert.Throws<OverflowException>(() => CommitNotifier.AllocateSequence(notifier));
         Assert.Equal(long.MaxValue, notifier.CurrentSequence);
         Assert.Throws<ArgumentOutOfRangeException>(() => CommitNotifier.AllocateSequence(new NegativeSource()));
+    }
+
+    [Fact]
+    public async Task Queue_deadlines_and_writer_share_the_custom_notifier_sequence()
+    {
+        var clock = new FakeTimeProvider();
+        var published = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var notifier = new TestNotifier(published.SetResult);
+        await using var writer = new MainSqliteWriterActor(Database, notifier);
+        var first = await writer.ExecuteAsync(async (unit, ct) =>
+        {
+            await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, ct);
+            return unit;
+        });
+        await using var scheduler = new DeadlineScheduler(clock);
+        using var queue = new SqliteQueueEngine(writer, notifier, scheduler, timeProvider: clock);
+        scheduler.Schedule(clock.GetUtcNow().AddSeconds(1), Jobs);
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        long timerSeq = await published.Task.WaitAsync(Timeout);
+        Assert.True(timerSeq > first.PostCommitCommitSeq);
+        var next = await writer.ExecuteAsync((unit, _) => ValueTask.FromResult(unit));
+        Assert.Equal(timerSeq + 1, next.PostCommitCommitSeq);
+    }
+
+    [Fact]
+    public async Task Throwing_batch_listener_cannot_fail_a_durable_receipt_or_stop_the_writer()
+    {
+        // Only throw in this writer's execution context. Other tests also use the shared meter.
+        var target = new AsyncLocal<bool>();
+        int measurements = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = static (instrument, observer) =>
+        {
+            if (instrument.Meter.Name == "Noe.Data.Writers" && instrument.Name == "noe.db.writer.batch_size")
+                observer.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<int>((_, _, _, _) =>
+        {
+            if (target.Value)
+            {
+                Interlocked.Increment(ref measurements);
+                throw new InvalidOperationException("Metrics listener failed.");
+            }
+        });
+        listener.Start();
+        target.Value = true;
+        await using var writer = new MainSqliteWriterActor(Database, new CommitNotifier());
+        target.Value = false;
+
+        var first = await writer.ExecuteAsync((unit, _) =>
+        {
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = "CREATE TABLE jobs(id INTEGER); INSERT INTO jobs VALUES (42);";
+            command.ExecuteNonQuery();
+            return ValueTask.FromResult(unit);
+        }).AsTask().WaitAsync(Timeout);
+        Assert.True(first.PostCommitCommitSeq > 0);
+        Assert.Equal(42L, await writer.ExecuteAsync((unit, _) =>
+        {
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = "SELECT id FROM jobs";
+            return ValueTask.FromResult(command.ExecuteScalar());
+        }).AsTask().WaitAsync(Timeout));
+        Assert.Equal(2, Volatile.Read(ref measurements));
     }
 
     [Fact]

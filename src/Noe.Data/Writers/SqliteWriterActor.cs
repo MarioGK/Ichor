@@ -265,7 +265,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             // Disposing an incomplete transaction above rolls it back before any receipts are released.
             if (began)
                 _diagnostics.RolledBack();
-            _diagnostics.Batch(count);
+            RecordBatch(count);
             for (int i = 0; i < count; i++)
                 batch[i].Fail(error);
             return count;
@@ -289,7 +289,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
         finally
         {
-            _diagnostics.Batch(count);
+            RecordBatch(count);
             for (int i = 0; i < count; i++)
             {
                 var write = batch[i];
@@ -303,6 +303,15 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             }
         }
         return count;
+    }
+
+    private void RecordBatch(int count)
+    {
+        try { _diagnostics.Batch(count); }
+        catch (Exception)
+        {
+            // Meter listeners run inline. Their failures must never change a transaction's receipts.
+        }
     }
 
     // Retry transaction boundaries only. Re-running a caller's callback could repeat side effects.

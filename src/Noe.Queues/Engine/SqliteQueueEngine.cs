@@ -253,7 +253,6 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     private bool _seqInitialized;
     private long _leaseToken;
     private long _leaseTokenBlockEnd;
-    private long _fallbackNotifySeq;
     private int _disposed;
 
     public SqliteQueueEngine(
@@ -1380,20 +1379,11 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
 
             if (ReferenceEquals(winner, commitTask))
             {
-                long nextCommitSeq = await commitTask.ConfigureAwait(false);
-                ObserveCommitSeq(nextCommitSeq);
-                return nextCommitSeq;
+                return await commitTask.ConfigureAwait(false);
             }
 
             _ = await deadlineTask.ConfigureAwait(false);
-            if (commitTask.IsCompletedSuccessfully)
-            {
-                long nextCommitSeq = commitTask.Result;
-                ObserveCommitSeq(nextCommitSeq);
-                return nextCommitSeq;
-            }
-
-            return commitSeq;
+            return commitTask.IsCompletedSuccessfully ? commitTask.Result : commitSeq;
         }
         finally
         {
@@ -1794,59 +1784,14 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     private void RegisterTopic(IWriteUnit unit, TopicKey topic)
     {
         unit.RegisterPostCommitTopic(topic);
-        if (_writeExecutor is SqliteWriterActor)
+        if (_writeExecutor is not SqliteWriterActor && unit.PostCommitCommitSeq == 0)
         {
-            return;
-        }
-
-        if (unit.PostCommitCommitSeq == 0)
-        {
-            unit.PostCommitCommitSeq = AllocateNotifySeq();
-        }
-        else
-        {
-            ObserveCommitSeq(unit.PostCommitCommitSeq);
+            unit.PostCommitCommitSeq = CommitNotifier.AllocateSequence(_commitNotifier);
         }
     }
 
-    private void PublishTopics(ReadOnlySpan<TopicKey> topics)
-    {
-        if (_commitNotifier is CommitNotifier commitNotifier)
-        {
-            commitNotifier.PublishNext(topics);
-            return;
-        }
-
-        if (_commitNotifier is ICommitSequenceSource sequenceSource)
-        {
-            _commitNotifier.Publish(topics, sequenceSource.NextSequence());
-            return;
-        }
-
-        _commitNotifier.Publish(topics, NextFallbackNotifySeq());
-    }
-
-    private long AllocateNotifySeq() =>
-        _commitNotifier is ICommitSequenceSource sequenceSource
-            ? sequenceSource.NextSequence()
-            : NextFallbackNotifySeq();
-
-    private void ObserveCommitSeq(long seq)
-    {
-        long current = Volatile.Read(ref _fallbackNotifySeq);
-        while (seq > current)
-        {
-            long prev = Interlocked.CompareExchange(ref _fallbackNotifySeq, seq, current);
-            if (prev == current)
-            {
-                break;
-            }
-
-            current = prev;
-        }
-    }
-
-    private long NextFallbackNotifySeq() => Interlocked.Increment(ref _fallbackNotifySeq);
+    private void PublishTopics(ReadOnlySpan<TopicKey> topics) =>
+        _commitNotifier.Publish(topics, CommitNotifier.AllocateSequence(_commitNotifier));
 
     private long NowMs() => _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 

@@ -120,6 +120,7 @@ public sealed partial class SandboxEvacuationService
                 }
                 else
                 {
+                    var settlement = effect.EffectState == EffectState.Failed ? null : SettlementFor(execution, effect.Attempts);
                     var renewed = await store.WithSandbox(sandboxId, box =>
                         Reauthorize(box, term, receipt, present, execution), ct);
                     if (!renewed.IsSuccess)
@@ -127,7 +128,7 @@ public sealed partial class SandboxEvacuationService
                     if (effect.EffectState != EffectState.Failed)
                     {
                         var failure = new EffectFailure("Superseded after management confirmed presence.");
-                        if (execution is IAttemptSettlement settlement)
+                        if (settlement is not null)
                             await settlement.FailAsync(effect.EffectId, failure, effect.Attempts, ct);
                         else
                             await execution.FailAsync(effect.EffectId, failure, ct);
@@ -148,8 +149,8 @@ public sealed partial class SandboxEvacuationService
                 }
             }
             if (!await Dispatch(execution, effect, term,
-                allowPlanned => store.Write(db => ValidReceipt(db, receipt.ExternalId, receipt.ReceiptId,
-                    dispatch: true, allowPlanned: allowPlanned) is not null, ct),
+                (allowPlanned, attemptNo) => store.Write(db => ValidReceipt(db, receipt.ExternalId, receipt.ReceiptId,
+                    dispatch: true, allowPlanned: allowPlanned, expectedAttemptNo: attemptNo) is not null, ct),
                 token => provider().DeleteAsync(receipt.ExternalId, receipt.ReceiptId, token), ct))
                 return Refuse<DeletionReceipt>("Sandbox deletion lacks current authorization or is unconfirmed. Reconciliation required.");
 
@@ -306,9 +307,10 @@ public sealed partial class SandboxEvacuationService
     {
         var target = JsonSerializer.Deserialize<PeerDelete>(record.PayloadJson)!;
         if (!await Dispatch(ledger(), record, term,
-            _ => store.WithSandbox(target.SandboxId, box =>
+            (allowPlanned, attemptNo) => store.WithSandbox(target.SandboxId, box =>
                 box.State == SandboxState.Deleted && box.Generation == target.Generation && box.Authoritative(term) &&
-                box.Control.NetBirdPeerId == target.NetBirdPeerId && DrillVerified(box), ct),
+                box.Control.NetBirdPeerId == target.NetBirdPeerId && DrillVerified(box) &&
+                PeerIntent(box) is { } intent && HasActiveIntent(box, intent, record.PlannedTerm, allowPlanned, attemptNo), ct),
             token => mesh.DeletePeerAsync(target.NetBirdPeerId, token), ct))
             return false;
         return await store.WithSandbox(target.SandboxId, box =>
@@ -319,31 +321,44 @@ public sealed partial class SandboxEvacuationService
         }, CancellationToken.None);
     }
 
+    private static IAttemptSettlement? SettlementFor(IExecutionLedger ledger, int attemptNo) => ledger switch
+    {
+        IAttemptSettlement settlement => settlement,
+        _ when attemptNo is 0 or 1 => null, // Legacy ledgers can abort a plan or settle the first dispatch.
+        _ => throw new InvalidOperationException("Deletion retries require attempt-pinned settlement.")
+    };
+
     private static ValueTask<EffectRecord> ConfirmAttempt(IExecutionLedger ledger, EffectRecord effect,
         ExternalReceipt receipt, CancellationToken ct) =>
-        ledger is IAttemptSettlement settlement
+        SettlementFor(ledger, effect.Attempts) is { } settlement
             ? settlement.ConfirmAsync(effect.EffectId, receipt, effect.Attempts, ct)
             : ledger.ConfirmAsync(effect.EffectId, receipt, ct);
 
     private static async ValueTask<bool> Dispatch(IExecutionLedger ledger, EffectRecord effect, AuthorityTerm term,
-        Func<bool, ValueTask<bool>> authorized, Func<CancellationToken, Task> delete, CancellationToken ct)
+        Func<bool, int, ValueTask<bool>> authorized, Func<CancellationToken, Task> delete, CancellationToken ct)
     {
         if (effect.EffectState == EffectState.Confirmed)
             return true;
+        IAttemptSettlement? settlement;
         if (effect.EffectState == EffectState.Planned)
         {
-            if (!await authorized(true))
+            if (!await authorized(true, effect.Attempts))
                 return false;
             effect = await ledger.MarkDispatchedAsync(effect.EffectId, term, ct);
+            settlement = SettlementFor(ledger, effect.Attempts);
         }
         else if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
         {
+            // Reconciliation itself can settle an attempt started by another worker.
+            settlement = SettlementFor(ledger, effect.Attempts);
             var result = await ledger.ReconcileAsync(effect.EffectId, ct);
             if (result.Outcome != ReconcileOutcome.Retryable || effect.DispatchedTerm != term)
                 return result.Outcome == ReconcileOutcome.Confirmed;
             // GET established presence. A retry still needs live evidence and its own fenced attempt.
-            if (ledger is not IDispatchRetryAuthorizer authorizer || !await authorized(false))
+            if (ledger is not IDispatchRetryAuthorizer authorizer || !await authorized(false, effect.Attempts))
                 return false;
+            if (settlement is null)
+                throw new InvalidOperationException("Cannot dispatch a deletion retry without attempt-pinned settlement.");
             EffectRecord retry;
             try { retry = await authorizer.AuthorizeDispatchRetryAsync(effect.EffectId, effect.Attempts, term, ct); }
             catch (InvalidOperationException) { return false; } // Authority or attempt changed after the lookup.
@@ -357,7 +372,7 @@ public sealed partial class SandboxEvacuationService
 
         // A lost response may be reconciled even if the drill expired. Only the actual
         // destructive call (including a retry after GET) requires live authorization.
-        if (!await authorized(false))
+        if (!await authorized(false, effect.Attempts))
             return false;
         int? response = null;
         try { await delete(ct); }
@@ -365,7 +380,7 @@ public sealed partial class SandboxEvacuationService
         catch (Exception ex)
         {
             var reason = $"Unconfirmed DELETE ({ex.GetType().Name}).";
-            if (ledger is IAttemptSettlement settlement)
+            if (settlement is not null)
                 await settlement.MarkOutcomeUnknownAsync(effect.EffectId, reason, effect.Attempts, CancellationToken.None);
             else
                 await ledger.MarkOutcomeUnknownAsync(effect.EffectId, reason, CancellationToken.None);

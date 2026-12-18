@@ -378,6 +378,8 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         _provider.DeleteAsync(External, receipt.ReceiptId, Arg.Any<CancellationToken>()).Returns(Task.FromException(new TimeoutException()));
         Assert.False((await _service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
         Assert.True(await Authorized());
+        Assert.True((await _service.VerifyAuthorizationAsync(External, receipt.ReceiptId, default, expectedAttemptNo: 1)).IsVerified);
+        Assert.False((await _service.VerifyAuthorizationAsync(External, receipt.ReceiptId, default, expectedAttemptNo: 2)).IsVerified);
         await WriteSql("UPDATE effects SET dispatched_term = 1 WHERE effect_kind = 'sbx-delete'");
         Assert.False(await Authorized());
         await WriteSql("UPDATE effects SET dispatched_term = 7, effect_state = 'confirmed' WHERE effect_kind = 'sbx-delete'");
@@ -986,7 +988,7 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LosingAuthorityWhileRearmingDeadLetterDoesNotStopNextDelivery()
+    public async Task LosingAuthorityWhileRearmingDeadLetterAutomaticallyRecoversTheDeadline()
     {
         await Hold(HoldKind.ActiveTurn);
         var original = (await _store.GetStatusAsync(Id)).DeadlineUtc!.Value;
@@ -994,14 +996,13 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         var lostAuthority = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _heartbeat.SendAsync(External, 18420, Arg.Any<CancellationToken>()).Returns(_ =>
         {
-            // Let the post-NACK authority check succeed, then fence the rearm transaction.
+            // Fence the rearm transaction and the worker's first recovery check after the NACK.
             int checks = 0;
             _guardAllows = () =>
             {
-                if (++checks != 2)
-                    return true;
-                lostAuthority.SetResult();
-                return false;
+                if (++checks == 2)
+                    lostAuthority.SetResult();
+                return checks is not (2 or 3);
             };
             return Task.FromResult(false);
         }, _ => Task.FromResult(true));
@@ -1011,8 +1012,12 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
             _clock.SetUtcNow(original);
             await lostAuthority.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(original, (await _store.GetStatusAsync(Id)).DeadlineUtc);
-            await _store.ReconcileDeadlinesAsync();
-            await WaitUntil(s => s.DeadlineUtc > original);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while ((await _store.GetStatusAsync(Id, timeout.Token)).DeadlineUtc == original)
+            {
+                _clock.Advance(TimeSpan.FromMinutes(1));
+                await Task.Delay(20, timeout.Token);
+            }
             await _heartbeat.Received(2).SendAsync(External, 18420, Arg.Any<CancellationToken>());
         }
         finally { await Worker.StopAsync(default); }
@@ -1327,6 +1332,78 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
     private SandboxEvacuationService WithLedger(IExecutionLedger ledger) =>
         new(_store, _inventory, () => _arbiter, () => _provider, () => ledger, _mesh, _services.GetRequiredService<IRestoreDrillGate>());
 
+    [Fact]
+    public async Task LegacyLedgerCanSettleFirstDeleteButCannotStartOrReconcileARetry()
+    {
+        await Verified();
+        var ledger = Substitute.For<IExecutionLedger, IDispatchRetryAuthorizer>();
+        ledger.PlanAsync(Arg.Any<EffectIntent>(), Arg.Any<CancellationToken>())
+            .Returns(call => _ledger.PlanAsync(call.Arg<EffectIntent>(), call.Arg<CancellationToken>()));
+        ledger.MarkDispatchedAsync(Arg.Any<EffectId>(), Term, Arg.Any<CancellationToken>())
+            .Returns(call => _ledger.MarkDispatchedAsync(call.Arg<EffectId>(), Term, call.Arg<CancellationToken>()));
+        ledger.MarkOutcomeUnknownAsync(Arg.Any<EffectId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => _ledger.MarkOutcomeUnknownAsync(call.Arg<EffectId>(), call.Arg<string>(), call.Arg<CancellationToken>()));
+        var service = WithLedger(ledger);
+        _provider.DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new TimeoutException()));
+        Assert.False((await service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var first = Assert.Single(await _ledger.ListUnsettledAsync(default).ToListAsync(), e => e.EffectKind == "sbx-delete");
+        Assert.Equal(EffectState.OutcomeUnknown, first.EffectState);
+        ledger.ReconcileAsync(first.EffectId, Arg.Any<CancellationToken>()).Returns(new ReconcileResult(ReconcileOutcome.Retryable));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteWithEvacuationAsync(Id, Term).AsTask());
+        await ((IDispatchRetryAuthorizer)ledger).DidNotReceive()
+            .AuthorizeDispatchRetryAsync(first.EffectId, first.Attempts, Term, Arg.Any<CancellationToken>());
+
+        // An attempt started through a capable ledger also requires pinned settlement on recovery.
+        var sqlite = _services.GetRequiredService<SqliteExecutionLedger>();
+        await sqlite.AuthorizeDispatchRetryAsync(first.EffectId, first.Attempts, Term);
+        ledger.ClearReceivedCalls();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteWithEvacuationAsync(Id, Term).AsTask());
+        await ledger.DidNotReceive().ReconcileAsync(first.EffectId, Arg.Any<CancellationToken>());
+        await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SupersededRetryCannotIssueDelete(bool peerCleanup)
+    {
+        await Verified();
+        if (peerCleanup)
+            _mesh.DeletePeerAsync(Peer, Arg.Any<CancellationToken>()).Returns(Task.FromException(new TimeoutException()));
+        else
+            _provider.DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromException(new TimeoutException()));
+        Assert.Equal(peerCleanup, (await _service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var sqlite = _services.GetRequiredService<SqliteExecutionLedger>();
+        var first = Assert.Single(await sqlite.ListUnsettledAsync().ToListAsync(), e => e.EffectState == EffectState.OutcomeUnknown);
+        var ledger = Substitute.For<IExecutionLedger, IDispatchRetryAuthorizer, IAttemptSettlement>();
+        ledger.PlanAsync(Arg.Any<EffectIntent>(), Arg.Any<CancellationToken>())
+            .Returns(call => _ledger.PlanAsync(call.Arg<EffectIntent>(), call.Arg<CancellationToken>()));
+        ledger.ReconcileAsync(first.EffectId, Arg.Any<CancellationToken>()).Returns(new ReconcileResult(ReconcileOutcome.Retryable));
+        ((IDispatchRetryAuthorizer)ledger).AuthorizeDispatchRetryAsync(first.EffectId, first.Attempts, Term, Arg.Any<CancellationToken>())
+            .Returns(_ => SupersedeRetry());
+
+        async ValueTask<EffectRecord> SupersedeRetry()
+        {
+            var second = await sqlite.AuthorizeDispatchRetryAsync(first.EffectId, first.Attempts, Term);
+            // Another actor takes over before this caller can make its final authorization check.
+            await sqlite.MarkOutcomeUnknownAsync(first.EffectId, "superseded", second.Attempts);
+            await sqlite.AuthorizeDispatchRetryAsync(first.EffectId, second.Attempts, Term);
+            return second;
+        }
+
+        var service = WithLedger(ledger);
+        if (peerCleanup)
+            Assert.False(await service.RetryNetBirdPeerDeleteAsync(first, Term, default));
+        else
+            Assert.False((await service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        Assert.Equal(3, (await sqlite.GetEffectAsync(first.EffectId)).Attempts);
+        await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+        await _mesh.Received(peerCleanup ? 1 : 0).DeletePeerAsync(Peer, Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1338,7 +1415,7 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         Assert.False((await _service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
         var unknown = Assert.Single(await _ledger.ListUnsettledAsync(default).ToListAsync(), e => e.EffectKind == "sbx-delete");
         _provider.GetAsync(External, Arg.Any<CancellationToken>()).Returns(Observed(SandboxState.Sleeping));
-        var ledger = hasAuthorizer ? Substitute.For<IExecutionLedger, IDispatchRetryAuthorizer>() : Substitute.For<IExecutionLedger>();
+        var ledger = hasAuthorizer ? Substitute.For<IExecutionLedger, IDispatchRetryAuthorizer, IAttemptSettlement>() : Substitute.For<IExecutionLedger>();
         ledger.PlanAsync(Arg.Any<EffectIntent>(), Arg.Any<CancellationToken>())
             .Returns(call => _ledger.PlanAsync(call.Arg<EffectIntent>(), call.Arg<CancellationToken>()));
         ledger.ReconcileAsync(unknown.EffectId, Arg.Any<CancellationToken>())
