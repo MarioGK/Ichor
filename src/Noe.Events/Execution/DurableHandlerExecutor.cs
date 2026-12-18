@@ -324,10 +324,16 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         ArgumentNullException.ThrowIfNull(lease);
         HandlerLeaseOutcome outcome;
         string? retryReason = null;
+        HandlerRunId? executedRun = null;
         try
         {
             var payload = JsonNode.Parse(lease.PayloadJson) as JsonObject ?? throw new InvalidDataException("A handler_runs item must be a JSON object.");
             var kind = payload["kind"] is JsonValue k && k.TryGetValue<string>(out var text) ? text : null;
+            if (kind is HandlerRunQueue.RunLane or HandlerRunQueue.ResumeLane)
+            {
+                executedRun = RunIdOf(payload);
+            }
+
             outcome = kind switch
             {
                 HandlerRunQueue.RunLane => await ExecuteRunAsync(RunIdOf(payload), resume: false, ct).ConfigureAwait(false),
@@ -349,7 +355,20 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
 
         if (outcome == HandlerLeaseOutcome.Retrying)
         {
-            await _queue.NackAsync(lease, new QueueFailure(retryReason ?? "infrastructure fault; the retry replays recorded calls", "InfrastructureFault", RetryAfter: _options.RetryAfter), CancellationToken.None).ConfigureAwait(false);
+            var failure = new QueueFailure(retryReason ?? "infrastructure fault; the retry replays recorded calls", "InfrastructureFault", RetryAfter: _options.RetryAfter);
+            try
+            {
+                if (executedRun is { } runId && lease.Attempt >= lease.MaxAttempts)
+                {
+                    // The queue dead-letters this item now: stop the run visibly rather than leave it Running (RNEW4-M13).
+                    await InterruptExhaustedRunAsync(runId, lease.Attempt, retryReason).ConfigureAwait(false);
+                    outcome = HandlerLeaseOutcome.Interrupted;
+                }
+            }
+            finally
+            {
+                await _queue.NackAsync(lease, failure, CancellationToken.None).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -361,6 +380,27 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
 
     private static HandlerRunId RunIdOf(JsonObject payload) =>
         new(payload["handlerRunId"]?.GetValue<string>() ?? throw new InvalidDataException("A handler_runs item needs a handlerRunId."));
+
+    private async ValueTask InterruptExhaustedRunAsync(HandlerRunId runId, int attempts, string? lastError)
+    {
+        var run = await _runs.GetAsync(runId, CancellationToken.None).ConfigureAwait(false);
+        if (run is null || run.IsTerminal)
+        {
+            return;
+        }
+
+        var message = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"RetriesExhausted: the run's queue item failed {attempts} attempt(s) and was dead-lettered; the run was stopped and needs you. Last error: {lastError ?? "infrastructure fault"}");
+        var now = NowMs;
+        await _runs.UpdateAsync(run with
+        {
+            Status = EventHandlerRunStatus.Interrupted,
+            ErrorCode = "RetriesExhausted",
+            ErrorMessage = Truncate(message),
+            CompletedAtMs = now,
+            UpdatedAtMs = now,
+        }, CancellationToken.None).ConfigureAwait(false);
+    }
 
     private async ValueTask<HandlerLeaseOutcome> ExecuteRunAsync(HandlerRunId runId, bool resume, CancellationToken ct)
     {
@@ -409,8 +449,17 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         }
 
         var policyDigest = await _policyDigests.GetPolicyDigestAsync(version, ct).ConfigureAwait(false);
+        if (run.Attempt > 0 && policyDigest != run.PolicyDigest)
+        {
+            // A resume or retry runs under the policy the run pinned on its first execution, or stops visibly (RNEW4-L9).
+            var drift = new HandlerVersionDriftException(run.VersionId, "PolicyDigest", run.PolicyDigest.Value, policyDigest.Value);
+            return await FinishAsync(run, EventHandlerRunStatus.Interrupted, "HandlerVersionDrift", drift.Message, ct).ConfigureAwait(false);
+        }
+
         var attempt = run.Attempt + 1;
-        run = run with { Status = EventHandlerRunStatus.Running, Attempt = attempt, ErrorCode = null, ErrorMessage = null, UpdatedAtMs = NowMs };
+
+        // The first execution pins the policy digest its ledger calls are recorded under (scheduling only proposed one).
+        run = run with { Status = EventHandlerRunStatus.Running, Attempt = attempt, PolicyDigest = policyDigest, ErrorCode = null, ErrorMessage = null, UpdatedAtMs = NowMs };
         await _runs.UpdateAsync(run, ct).ConfigureAwait(false);
 
         var current = run;
@@ -510,6 +559,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             CallInterruptedException => "UncertainEffect",
             DrainTimeoutException => "DrainTimedOut",
             HandlerVersionDriftException => "HandlerVersionDrift",
+            WaitResultRejectedException => "WaitResultRejected",
             HandlerPolicyDeniedException denied => denied.Code,
             CapabilityDeniedException => "CapabilityDenied",
             ReservedNamespaceException => "ReservedNamespace",
@@ -541,6 +591,11 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
     {
         var spec = record.Wait ?? throw new InvalidOperationException("A waiting call needs its wait specification.");
         var identity = LedgerCallStore.LedgerIdentity(run.RunId, spec.StepKey, spec.ItemKey);
+
+        // The run's recorded clock is its schedule time, pinned for deterministic replay; the deadline is measured from
+        // the real instant the wait starts (RNEW4-H5). The first insert wins by wait_key, so a replay that reaches an
+        // already-persisted wait keeps the deadline recorded when it first suspended.
+        var now = NowMs;
         var subscription = await _waits.AddAsync(new WaitSubscription
         {
             WaitId = Guid.CreateVersion7().ToString("D"),
@@ -554,9 +609,9 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             EventType = spec.EventType,
             Predicate = spec.Filter?.DeepClone() as JsonObject,
             TimeoutSeconds = spec.TimeoutSeconds,
-            TimeoutAtMs = spec.DeadlineAtMs,
+            TimeoutAtMs = WaitDeadlineAtMs(now, spec.TimeoutSeconds),
             AuthorityTerm = run.AuthorityTerm,
-            CreatedAtMs = NowMs,
+            CreatedAtMs = now,
         }, ct).ConfigureAwait(false);
 
         if (subscription.State == WaitSubscriptionState.Waiting)
@@ -565,9 +620,25 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         }
         else if (subscription.IsResolved)
         {
-            // Resolved before this attempt re-reached the call (external RegisterWaitAsync): settle and resume again.
-            await SettleResolvedWaitAsync(subscription, ct).ConfigureAwait(false);
+            // Resolved before this attempt re-reached the call (external RegisterWaitAsync): settle and resume again. A
+            // refused result fails this attempt terminally (the caller records the run's outcome).
+            await SettleResolvedWaitAsync(subscription, ct, insideAttempt: true).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// <paramref name="nowMs"/> + <paramref name="timeoutSeconds"/>, saturated at the latest instant a
+    /// <see cref="DateTimeOffset"/> (and so the deadline queue item) can hold instead of overflowing.
+    /// </summary>
+    internal static long WaitDeadlineAtMs(long nowMs, long timeoutSeconds)
+    {
+        var latest = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+        if (timeoutSeconds <= 0)
+        {
+            return Math.Min(nowMs, latest);
+        }
+
+        return nowMs >= latest || timeoutSeconds > (latest - nowMs) / 1000 ? latest : nowMs + (timeoutSeconds * 1000L);
     }
 
     private ValueTask<EnqueueResult> ScheduleTimeoutAsync(HandlerRunState run, WaitSubscription subscription, CancellationToken ct) =>
@@ -721,17 +792,29 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         return true;
     }
 
-    /// <summary>Idempotent: record the wait's result in the ledger, cancel its timeout, enqueue the resume.</summary>
-    private async ValueTask SettleResolvedWaitAsync(WaitSubscription subscription, CancellationToken ct)
+    /// <summary>
+    /// Idempotent: record the wait's result in the ledger, cancel its timeout, enqueue the resume. When the ledger refuses
+    /// the result (secret-bearing data, D07) the run stops terminally instead: outside an attempt it is failed here;
+    /// inside one (<paramref name="insideAttempt"/>) <see cref="WaitResultRejectedException"/> fails that attempt.
+    /// </summary>
+    private async ValueTask SettleResolvedWaitAsync(WaitSubscription subscription, CancellationToken ct, bool insideAttempt = false)
     {
-        try
+        if (!await TryCompleteWaitCallAsync(subscription, ct).ConfigureAwait(false))
         {
-            await _ledger.CompleteCallAsync(subscription.CallIdentity, new CallResult(CallResultEnvelope.Ok(subscription.ResultJson)), ct).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException)
-        {
-            // No begun ledger call (a wait registered outside a script call): the resumed attempt settles it when it
-            // reaches the call (LedgerCallStore re-attaches and SuspendAsync finds the resolved subscription).
+            await _queue.CancelByKeyAsync(HandlerRunQueue.Name, subscription.TimeoutIdempotencyKey, ct).ConfigureAwait(false);
+            var rejected = new WaitResultRejectedException(subscription.StepKey, subscription.ItemKey);
+            if (insideAttempt)
+            {
+                throw rejected;
+            }
+
+            var stopped = await _runs.GetAsync(subscription.HandlerRunId, ct).ConfigureAwait(false);
+            if (stopped is { IsTerminal: false })
+            {
+                await FinishAsync(stopped, EventHandlerRunStatus.Failed, "WaitResultRejected", rejected.Message, ct).ConfigureAwait(false);
+            }
+
+            return;
         }
 
         if (subscription.State == WaitSubscriptionState.Matched)
@@ -746,11 +829,49 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         }
     }
 
+    /// <summary>
+    /// Record a resolved wait's result on its begun <c>events.waitFor</c> ledger call. Returns <c>false</c> only when the
+    /// ledger refused the result itself (D07 rejects secret-bearing data): replaying could never settle the call, so the
+    /// run must stop rather than retry. A missing call (a wait registered outside a script call: the resumed attempt
+    /// settles it when it reaches the call) or an already-settled one is not a refusal (RNEW4-M12).
+    /// </summary>
+    private async ValueTask<bool> TryCompleteWaitCallAsync(WaitSubscription subscription, CancellationToken ct)
+    {
+        try
+        {
+            await _ledger.CompleteCallAsync(subscription.CallIdentity, new CallResult(CallResultEnvelope.Ok(subscription.ResultJson)), ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            if (LedgerRefusals.IsSecretRejection(ex))
+            {
+                return false;
+            }
+
+            // D07 refuses a missing or already-settled call with the same exception type. With a reader, tell those
+            // apart from a refusal positively: a begun call that is still open was refused for its result.
+            return await FindRecordedCallAsync(subscription.HandlerRunId, subscription.CallIdentity, ct).ConfigureAwait(false) is not { Completed: false };
+        }
+    }
+
+    private async ValueTask<RecordedCall?> FindRecordedCallAsync(HandlerRunId runId, Noe.Primitives.CallIdentity identity, CancellationToken ct)
+    {
+        if (_callReader is null)
+        {
+            return null;
+        }
+
+        var calls = await _callReader.ListByRunAsync(runId, ct).ConfigureAwait(false);
+        return calls.FirstOrDefault(c => c.Identity == identity);
+    }
+
     // ---- Recovery --------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Idempotent startup recovery: re-enqueue queued runs, re-arm the deadline item of every waiting subscription and
-    /// finish settling resolved waits whose run has not resumed. Returns the number of items touched.
+    /// Idempotent startup recovery: re-enqueue queued runs and stale running runs, re-arm the deadline item of every
+    /// waiting subscription and finish settling resolved waits whose run has not consumed them. Returns the number of
+    /// items touched.
     /// </summary>
     public async ValueTask<int> RecoverAsync(CancellationToken ct = default)
     {
@@ -759,6 +880,20 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         {
             await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RunKey(run.RunId), null, null, ct).ConfigureAwait(false);
             touched++;
+        }
+
+        // A run left Running longer than a lease holds no live lease (the executor never extends one): its item was
+        // either re-delivered or dead-lettered by lease expiry with nobody to notice (RNEW4-M13). A fresh item fenced
+        // by the attempt number makes sure it moves on; it shares the run's ordering key, so it never executes beside a
+        // re-delivered original, and an item processed after the run moved on is ignored.
+        var staleBefore = NowMs - (long)_options.LeaseVisibility.TotalMilliseconds;
+        foreach (var run in await _runs.ListByStatusAsync(EventHandlerRunStatus.Running, ct).ConfigureAwait(false))
+        {
+            if (run.UpdatedAtMs <= staleBefore)
+            {
+                await EnqueueAsync(run, HandlerRunQueue.RunLane, HandlerRunQueue.RecoverKey(run.RunId, run.Attempt), null, null, ct).ConfigureAwait(false);
+                touched++;
+            }
         }
 
         foreach (var subscription in await _waits.ListByStateAsync(WaitSubscriptionState.Waiting, ct).ConfigureAwait(false))
@@ -771,11 +906,25 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         }
 
         WaitSubscriptionState[] resolvedStates = [WaitSubscriptionState.Matched, WaitSubscriptionState.TimedOut];
+        var resolved = new List<WaitSubscription>();
         foreach (var state in resolvedStates)
         {
-            foreach (var subscription in await _waits.ListByStateAsync(state, ct).ConfigureAwait(false))
+            resolved.AddRange(await _waits.ListByStateAsync(state, ct).ConfigureAwait(false));
+        }
+
+        foreach (var group in resolved.GroupBy(static s => s.HandlerRunId))
+        {
+            if (await _runs.GetAsync(group.Key, ct).ConfigureAwait(false) is not { Status: EventHandlerRunStatus.Waiting })
             {
-                if (await _runs.GetAsync(subscription.HandlerRunId, ct).ConfigureAwait(false) is { Status: EventHandlerRunStatus.Waiting })
+                continue;
+            }
+
+            var waitingOnAnother = (await _waits.ListByRunAsync(group.Key, ct).ConfigureAwait(false))
+                .Any(static s => s.State == WaitSubscriptionState.Waiting);
+            var latest = group.MaxBy(static s => (s.ResolvedAtMs ?? 0, s.CreatedAtMs));
+            foreach (var subscription in group)
+            {
+                if (await NeedsSettlingAsync(subscription, waitingOnAnother, ReferenceEquals(subscription, latest), ct).ConfigureAwait(false))
                 {
                     await SettleResolvedWaitAsync(subscription, ct).ConfigureAwait(false);
                     touched++;
@@ -784,5 +933,28 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         }
 
         return touched;
+    }
+
+    /// <summary>
+    /// Whether a resolved wait of a waiting run still needs settling (RNEW4-L10): its ledger call is still open, or the
+    /// run waits on nothing else and this is its latest resolution (one resume replays every earlier one). A wait whose
+    /// call is settled while the run already waits on a later one was consumed: re-enqueueing it on every restart would
+    /// only replay the run again.
+    /// </summary>
+    private async ValueTask<bool> NeedsSettlingAsync(WaitSubscription subscription, bool waitingOnAnother, bool latest, CancellationToken ct)
+    {
+        if (_callReader is null)
+        {
+            // Without a ledger reader the call's state is unknown: settling is idempotent and the resume is deduplicated.
+            return true;
+        }
+
+        var call = await FindRecordedCallAsync(subscription.HandlerRunId, subscription.CallIdentity, ct).ConfigureAwait(false);
+        if (call is { Completed: false })
+        {
+            return true;
+        }
+
+        return !waitingOnAnother && latest;
     }
 }

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Events;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
+using Noe.Data.Writers;
 using Noe.Events.Runtime;
 
 namespace Noe.Events.Execution;
@@ -33,7 +34,9 @@ public static class NoeEventsExecutionServiceCollectionExtensions
                 provider.GetRequiredService<ISqliteWriteExecutor>(), provider.GetRequiredService<TimeProvider>()));
             services.TryAddSingleton<IHandlerRunStore>(provider => new SqliteHandlerRunStore(provider.GetRequiredService<ISqliteWriteExecutor>()));
             services.TryAddSingleton<IWaitSubscriptionStore>(provider => new SqliteWaitSubscriptionStore(provider.GetRequiredService<ISqliteWriteExecutor>()));
-            services.TryAddSingleton<ILedgerCallReader>(provider => new SqliteLedgerCallReader(provider.GetRequiredService<ISqliteWriteExecutor>()));
+            // Replay reads use the noe.db read-only pool when the host registered one (RNEW4-L11).
+            services.TryAddSingleton<ILedgerCallReader>(provider => new SqliteLedgerCallReader(
+                provider.GetRequiredService<ISqliteWriteExecutor>(), provider.GetService<SqliteReadConnectionPool>()));
         }
         else
         {

@@ -575,7 +575,7 @@ public sealed class EventBusTests : IAsyncLifetime
         Assert.Equal(1, waitRegistry.ActiveWaitCount);
 
         // Timeout item is scheduled in INoeQueue with visible_at_ms = StartTime + 5m (not visible yet).
-        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
 
         // Non-matching event (wrong PR number) must NOT wake the wait.
         var nonMatching = CreateEnvelope("checks.completed", """{"prNumber":99,"conclusion":"success"}""");
@@ -606,7 +606,7 @@ public sealed class EventBusTests : IAsyncLifetime
 
         // Advancing past the original timeout deadline must yield ZERO timeout items because it was cancelled by idempotency key!
         _time.Advance(TimeSpan.FromMinutes(10));
-        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
     }
 
     [Fact]
@@ -627,11 +627,11 @@ public sealed class EventBusTests : IAsyncLifetime
 
         // Before deadline: timeout queue item is NOT visible.
         _time.Advance(TimeSpan.FromMinutes(2));
-        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
 
         // At deadline: one-shot timeout queue item becomes visible and fires timeout resume!
         _time.Advance(TimeSpan.FromMinutes(1));
-        var timeoutLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var timeoutLeases = await _queue.DequeueAsync(EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var timeoutLease = Assert.Single(timeoutLeases);
 
         var resolution = await waitRegistry.HandleTimeoutLeaseAsync(timeoutLease);
@@ -833,7 +833,7 @@ on("custom.start", async () => {
 
         // 1. Timeout lease survives restart and fires cleanly by hydrating from durable storage (RMERGE-H10).
         _time.Advance(TimeSpan.FromSeconds(180));
-        var timeoutLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var timeoutLeases = await _queue.DequeueAsync(EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var timeoutLease = Assert.Single(timeoutLeases);
 
         var timeoutResolution = await waitRegistry2.HandleTimeoutLeaseAsync(timeoutLease);
@@ -1030,7 +1030,7 @@ on("custom.start", async () => {
             expiresAt,
             spec.StepKey);
         await _queue.EnqueueAsync(
-            EventBusQueues.HandlerRuns,
+            EventBusQueues.WaitTimeouts,
             new EnqueueRequest
             {
                 PayloadJson = JsonSerializer.Serialize(prematurePayload, NoeJsonConventions.Options),
@@ -1039,7 +1039,7 @@ on("custom.start", async () => {
             },
             CancellationToken.None);
         var prematureLease = Assert.Single(await _queue.DequeueAsync(
-            EventBusQueues.HandlerRuns, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+            EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
         Assert.Null(await waitRegistry.HandleTimeoutLeaseAsync(prematureLease));
         Assert.Equal(WaitSubscriptionStatus.Waiting, waitRegistry.GetRegistration(runId, spec.WaitKey)!.Status);
 

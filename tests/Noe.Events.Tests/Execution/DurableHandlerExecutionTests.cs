@@ -6,7 +6,9 @@ using Noe.Abstractions.Events;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Events;
+using Noe.Contracts.Queues;
 using Noe.Data.Writers;
+using Noe.Events.Bus;
 using Noe.Events.Execution;
 using Noe.Events.Runtime;
 using Noe.Events.Tests.Runtime;
@@ -59,6 +61,7 @@ public sealed class DurableHandlerExecutionTests : IAsyncLifetime
     private readonly RecordingBridge _effects = new();
     private readonly NoePolicyEngine _policy;
     private Stack _stack = null!;
+    private string _databaseName = "noe.db";
 
     public DurableHandlerExecutionTests()
     {
@@ -67,7 +70,7 @@ public sealed class DurableHandlerExecutionTests : IAsyncLifetime
             new InMemoryPeerTrustResolver(), new InMemoryGrantGenerationProvider(), timeProvider: _time);
     }
 
-    private string DatabasePath => Path.Combine(_directory.FullName, "noe.db");
+    private string DatabasePath => Path.Combine(_directory.FullName, _databaseName);
 
     private DurableHandlerExecutor Executor => _stack.Executor;
 
@@ -210,7 +213,7 @@ public sealed class DurableHandlerExecutionTests : IAsyncLifetime
 
     [Theory]
     [InlineData("args", "ReplayMismatch", "InputDigest")]
-    [InlineData("policy", "ReplayMismatch", "PolicyDigest")]
+    [InlineData("policy", "HandlerVersionDrift", "PolicyDigest")]
     [InlineData("script", "ReplayMismatch", "ScriptDigest")]
     [InlineData("forced-version", "HandlerVersionDrift", "ScriptDigest")]
     public async Task ChangedStoredValidation_InterruptsTheResumedRun_WithZeroSecondEffect(string change, string expectedCode, string expectedField)
@@ -618,17 +621,419 @@ on("custom.trigger", async () => {
         {
             Assert.IsType<SqliteHandlerRegistryStore>(provider.GetRequiredService<IHandlerRegistryStore>());
             Assert.IsType<SqliteWaitSubscriptionStore>(provider.GetRequiredService<IWaitSubscriptionStore>());
-            Assert.IsType<SqliteLedgerCallReader>(provider.GetRequiredService<ILedgerCallReader>());
+            Assert.False(Assert.IsType<SqliteLedgerCallReader>(provider.GetRequiredService<ILedgerCallReader>()).ReadsReadOnly);
             Assert.NotNull(provider.GetRequiredService<IEventHandlerRuntime>());
+        }
+
+        // With the noe.db read pool registered (AddNoeSqliteWriters does), ledger reads stay off the writer (RNEW4-L11).
+        await using var readPool = new SqliteReadConnectionPool(DatabasePath);
+        var pooled = new ServiceCollection()
+            .AddSingleton(Substitute.For<IExecutionLedger>())
+            .AddSingleton(Substitute.For<INoeQueue>())
+            .AddSingleton(Substitute.For<IPolicyEngine>())
+            .AddSingleton<ISqliteWriteExecutor>(_stack.Writer)
+            .AddSingleton(readPool);
+        pooled.AddNoeDurableEvents(options => options.Storage = DurableEventsStorage.Sqlite);
+        await using (var provider = pooled.BuildServiceProvider())
+        {
+            Assert.True(Assert.IsType<SqliteLedgerCallReader>(provider.GetRequiredService<ILedgerCallReader>()).ReadsReadOnly);
         }
     }
 
+    // ---- Findings FX-EVSEC ------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task EfMigratedSchema_IsUpgradedInPlace_AndRunsTheFullWaitFlow()
+    {
+        // RNEW4-B1: noe.db created by the EF Core InitialCreate migration (NOT NULL columns without defaults, V03's
+        // execution columns missing, ux_handlers_project_name) must be upgraded, not shadowed, by the V03 schema.
+        await _stack.DisposeAsync();
+        _databaseName = "noe-ef.db";
+        _stack = await OpenAsync(EfInitialCreateHandlerTables);
+
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM pragma_table_info('handler_runs') WHERE name = 'policy_digest'"));
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM pragma_table_info('handler_versions') WHERE name = 'script_source'"));
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM pragma_table_info('wait_subscriptions') WHERE name = 'timeout_seconds'"));
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_handler_versions_project'"));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM pragma_table_info('handlers') WHERE dflt_value IS NOT NULL"));
+
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", Approved())));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal(["announce", "approved"], _effects.Calls.Select(c => c.StepKey));
+        Assert.Equal(1L, await CountAsync(
+            "SELECT count(*) FROM handlers WHERE handler_id = $id AND default_routing = 'react' AND consecutive_failures = 0 AND authority_term = 0",
+            ("$id", Release.Value)));
+
+        // Re-registering the same handler keeps its row; another handler claiming the project's name is refused cleanly.
+        var v2 = await PublishAsync(Release, ReleaseScript(version: 2, announce: "Release v2 candidate"), ReleaseManifest, ReleaseGrants);
+        Assert.Equal(v2.VersionId, (await Executor.Registry.GetActiveVersionAsync(Release))!.VersionId);
+        var conflict = await Assert.ThrowsAsync<HandlerNameConflictException>(async () =>
+            await Executor.PublishVersionAsync(new HandlerId("release-impostor"), Project, ReleaseScript()));
+        Assert.Equal(Release, conflict.ExistingHandlerId);
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM handlers"));
+
+        // Schema initialization stays idempotent on the upgraded tables.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync();
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+    }
+
+    [Fact]
+    public async Task SecondWait_DeadlineIsMeasuredFromWhenItSuspends_AndAReplayKeepsIt()
+    {
+        // RNEW4-H5: the run's deterministic clock is its schedule time; a wait reached 59 minutes later must still get its
+        // full hour. RNEW4-L10: recovery must not replay a run already waiting on a later wait.
+        var handler = new HandlerId("two-waits");
+        var version = await PublishAsync(handler, TwoWaitsScript, ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        var first = Assert.Single(await Executor.Waits.ListByRunAsync(run.RunId));
+        Assert.Equal(Start.AddHours(1).ToUnixTimeMilliseconds(), first.TimeoutAtMs);
+
+        _time.Advance(TimeSpan.FromMinutes(59));
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", Approved())));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(run.RunId))!.Status);
+
+        var deadline = Start.AddMinutes(119).ToUnixTimeMilliseconds();
+        var second = Assert.Single(await Executor.Waits.ListByRunAsync(run.RunId), s => s.StepKey == "second");
+        Assert.Equal(deadline, second.TimeoutAtMs);
+        var timeoutKey = $"wait-timeout:{run.RunId.Value}:second";
+        Assert.Equal(deadline, await ScalarAsync("SELECT visible_at_ms FROM queue_items WHERE idempotency_key = $key", ("$key", timeoutKey)));
+
+        // Restart recovery re-arms the second deadline only; the consumed first wait does not replay the run again.
+        Assert.Equal(1, await Executor.RecoverAsync());
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+
+        // The old (clock-based) deadline at T+60m fires nothing.
+        _time.Advance(TimeSpan.FromMinutes(31));
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+
+        // A replay at T+90m reaches the persisted wait again and keeps its recorded deadline.
+        var ordering = (string)(await ScalarAsync("SELECT ordering_key FROM handler_runs WHERE handler_run_id = $id", ("$id", run.RunId.Value)))!;
+        await _stack.Queue.EnqueueAsync(HandlerRunQueue.Name, new EnqueueRequest
+        {
+            PayloadJson = new JsonObject { ["kind"] = "resume", ["lane"] = "resume", ["handlerRunId"] = run.RunId.Value }.ToJsonString(),
+            IdempotencyKey = "forced-replay",
+            OrderingKey = ordering,
+            Lane = HandlerRunQueue.Physical(HandlerRunQueue.ResumeLane),
+        }, CancellationToken.None);
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal(2, (await Executor.Waits.ListByRunAsync(run.RunId)).Count);
+        Assert.Equal(deadline, (await Executor.Waits.GetAsync(second.WaitId))!.TimeoutAtMs);
+        Assert.Equal(deadline, await ScalarAsync("SELECT visible_at_ms FROM queue_items WHERE idempotency_key = $key", ("$key", timeoutKey)));
+
+        _time.Advance(TimeSpan.FromMinutes(29) - TimeSpan.FromSeconds(1));
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+        _time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(2, await Executor.ProcessPendingAsync());
+
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal("first approved, second timed out", Assert.Single(_effects.Calls).Arguments["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task SecretBearingWaitResult_FailsTheRunTerminally_WithARedactedReason()
+    {
+        // RNEW4-M12: the ledger refuses the matched event's result; that is not "call not found", so the run must stop
+        // instead of resuming into a wait it can never settle.
+        const string secret = "tok-ultra-secret-1234";
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        var timeoutKey = $"wait-timeout:{run.RunId.Value}:wait-approval";
+
+        var approved = Approved();
+        approved["token"] = secret;
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", approved)));
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+
+        var failed = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Failed, failed.Status);
+        Assert.Equal("WaitResultRejected", failed.ErrorCode);
+        Assert.Contains("wait-approval", failed.ErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, failed.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("cancelled", await QueueStatusAsync(timeoutKey));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_calls WHERE result_json LIKE $s", ("$s", "%" + secret + "%")));
+        Assert.Equal(["announce"], _effects.Calls.Select(c => c.StepKey));
+
+        _time.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+    }
+
+    [Fact]
+    public async Task ExhaustedQueueAttempts_InterruptTheRunVisibly_InsteadOfLeavingItRunning()
+    {
+        // RNEW4-M13: the last nack dead-letters the item; the run must not stay Queued/Running with nothing to move it.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        _digests.Fault = new IOException("policy store unavailable");
+
+        Assert.Equal(8, await Executor.ProcessPendingAsync());
+
+        var interrupted = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Interrupted, interrupted.Status);
+        Assert.Equal("RetriesExhausted", interrupted.ErrorCode);
+        Assert.Contains("policy store unavailable", interrupted.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("dead", await QueueStatusAsync("run:" + run.RunId.Value));
+        Assert.Empty(_effects.Calls);
+    }
+
+    [Fact]
+    public async Task StaleRunningRun_WhoseItemWasDeadLettered_IsReEnqueuedByRecovery()
+    {
+        // RNEW4-M13: a crash left the run Running and its lease expired into the dead letters with nobody watching.
+        var version = await PublishAsync(PrFlow, DefaultHandlers.DefaultPrFlow, PrFlowManifest, PrFlowGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("pr.created", PrCreated()));
+        await CrashDuringAsync("review", completedCallsBefore: 2);
+        _stack = await OpenAsync();
+        await ScalarAsync("UPDATE queue_items SET status = 'dead' WHERE idempotency_key = $key", ("$key", "run:" + run.RunId.Value));
+
+        // Not stale yet: a live worker may still hold it.
+        Assert.Equal(0, await Executor.RecoverAsync());
+
+        _time.Advance(TimeSpan.FromMinutes(12));
+        Assert.Equal(1, await Executor.RecoverAsync());
+        Assert.Equal(1, await Executor.RecoverAsync());
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM queue_items WHERE idempotency_key = $key", ("$key", HandlerRunQueue.RecoverKey(run.RunId, 1))));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Single(_effects.Calls, c => c.StepKey == "gates");
+        Assert.Single(_effects.Calls, c => c.StepKey == "qa");
+        Assert.Equal([false, true], _effects.Calls.Where(c => c.StepKey == "review").Select(c => c.Reattach));
+        Assert.Equal(0, await Executor.RecoverAsync());
+    }
+
+    [Fact]
+    public async Task SuspendingWaitFor_DoesNotCancelASiblingCallInFlight()
+    {
+        // RNEW4-M15: Promise.all([postSummary, waitFor]); the suspend used to cancel the sibling's token, stranding a
+        // non-resumable call as begun, which the resume then reported as an uncertain effect.
+        var handler = new HandlerId("sibling-wait");
+        var version = await PublishAsync(handler, SiblingWaitScript, ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        var stack = _stack;
+        var siblingSawCancellation = false;
+        _effects.TokenHandler = async (call, token) =>
+        {
+            if (call.StepKey == "sibling")
+            {
+                await WaitUntilAsync(stack, "SELECT count(*) FROM wait_subscriptions", 1);
+                await Task.WhenAny(Task.Delay(TimeSpan.FromMilliseconds(300), CancellationToken.None), Task.Delay(Timeout.Infinite, token));
+                siblingSawCancellation = token.IsCancellationRequested;
+                token.ThrowIfCancellationRequested();
+            }
+
+            return new JsonObject { ["ok"] = true, ["stepKey"] = call.StepKey };
+        };
+
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.False(siblingSawCancellation);
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM handler_calls WHERE handler_run_id = $run AND operation = 'bot.postSummary' AND completed = 1", ("$run", run.RunId.Value)));
+
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", Approved())));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        var completed = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.True(completed.Status == EventHandlerRunStatus.Completed, $"{completed.Status} {completed.ErrorCode} {completed.ErrorMessage}");
+        Assert.Equal(["approved", "sibling"], _effects.Calls.Select(c => c.StepKey).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task BusWaitRegistry_AndExecutor_DoNotConsumeEachOthersDeadlines()
+    {
+        // RNEW4-M16: both used handler_runs/Housekeeping; each acked the other's deadline items as foreign.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        var bus = new WaitForRegistry(_stack.Queue, _time);
+        var busRun = new HandlerRunId("bus-run");
+        await bus.RegisterWaitAsync(busRun, Project, new WaitForSpec("bus-wait", "custom.bus.done", [], TimeSpan.FromMinutes(30), default, StepKey: "bus-wait"));
+        var busTimeoutKey = WaitForRegistry.BuildTimeoutIdempotencyKey(busRun, "bus-wait");
+        Assert.Equal(EventBusQueues.WaitTimeouts.Value, await ScalarAsync("SELECT queue_name FROM queue_items WHERE idempotency_key = $key", ("$key", busTimeoutKey)));
+
+        _time.Advance(TimeSpan.FromMinutes(61));
+
+        // The executor consumes only its own deadline (timeout, then resume); the bus deadline stays ready.
+        Assert.Equal(2, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal(["announce", "timed-out"], _effects.Calls.Select(c => c.StepKey));
+        Assert.Equal("ready", await QueueStatusAsync(busTimeoutKey));
+
+        // The bus consumer sees exactly its own deadline.
+        var lease = Assert.Single(await _stack.Queue.DequeueAsync(EventBusQueues.WaitTimeouts, QueueLane.Housekeeping, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+        var resolution = await bus.HandleTimeoutLeaseAsync(lease);
+        Assert.NotNull(resolution);
+        Assert.True(resolution.TimedOut);
+        Assert.True(resolution.ResumeEnqueued);
+        Assert.Equal("done", await QueueStatusAsync(busTimeoutKey));
+        Assert.Equal(WaitSubscriptionStatus.TimedOut, bus.GetRegistration(busRun, "bus-wait")!.Status);
+    }
+
+    [Fact]
+    public async Task LedgerCallReader_ReadsThroughTheReadOnlyPool_WithTheWriterResults()
+    {
+        // RNEW4-L11.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        var pooled = new SqliteLedgerCallReader(_stack.Writer, _stack.ReadPool);
+        var writerOnly = new SqliteLedgerCallReader(_stack.Writer);
+        Assert.True(pooled.ReadsReadOnly);
+        Assert.False(writerOnly.ReadsReadOnly);
+
+        var viaPool = await pooled.ListByRunAsync(run.RunId);
+        Assert.Equal(2, viaPool.Count);
+        Assert.Equal(await writerOnly.ListByRunAsync(run.RunId), viaPool);
+        Assert.Equal(1, viaPool.Count(c => c.Completed));
+    }
+
+    private const string TwoWaitsScript = """
+import { on, events, bot } from "@noe/events";
+
+export const meta = { name: "two-waits", version: 1, capabilities: ["events.waitFor", "bot.postSummary"] };
+
+on("custom.release.candidate", async () => {
+  const first = await events.waitFor({ type: "custom.release.approved", timeoutSeconds: 3600, stepKey: "first" });
+  const second = await events.waitFor({ type: "custom.release.shipped", timeoutSeconds: 3600, stepKey: "second" });
+  const describe = (r) => (r.timedOut ? "timed out" : "approved");
+  await bot.postSummary({ text: `first ${describe(first)}, second ${describe(second)}`, stepKey: "done" });
+});
+""";
+
+    private const string SiblingWaitScript = """
+import { on, events, bot } from "@noe/events";
+
+export const meta = { name: "sibling-wait", version: 1, capabilities: ["events.waitFor", "bot.postSummary"] };
+
+on("custom.release.candidate", async (ctx) => {
+  const [, result] = await Promise.all([
+    bot.postSummary({ text: "Waiting for approval.", stepKey: "sibling" }),
+    events.waitFor({ type: "custom.release.approved", timeoutSeconds: 3600, stepKey: "wait-approval" }),
+  ]);
+  await bot.postSummary({ text: `Approved by ${result.event.payload.by}.`, stepKey: "approved" });
+});
+""";
+
+    /// <summary>The four handler tables exactly as the EF Core <c>InitialCreate</c> migration creates them on SQLite.</summary>
+    private const string EfInitialCreateHandlerTables = """
+CREATE TABLE "handler_runs" (
+    "handler_run_id" TEXT NOT NULL CONSTRAINT "PK_handler_runs" PRIMARY KEY,
+    "handler_id" TEXT NOT NULL,
+    "handler_version_id" TEXT NOT NULL,
+    "event_id" TEXT NOT NULL,
+    "project_id" TEXT NOT NULL,
+    "status" TEXT NOT NULL,
+    "authority_term" INTEGER NOT NULL,
+    "deterministic_seed" INTEGER NOT NULL,
+    "deterministic_clock_ms" INTEGER NOT NULL,
+    "host_calls_used" INTEGER NOT NULL,
+    "cpu_ms" INTEGER NOT NULL,
+    "wall_ms" INTEGER NOT NULL,
+    "response_bytes" INTEGER NOT NULL,
+    "replayed" INTEGER NOT NULL,
+    "error_code" TEXT NULL,
+    "error_message" TEXT NULL,
+    "started_at_ms" INTEGER NOT NULL,
+    "completed_at_ms" INTEGER NULL
+);
+
+CREATE TABLE "handler_versions" (
+    "handler_version_id" TEXT NOT NULL CONSTRAINT "PK_handler_versions" PRIMARY KEY,
+    "handler_id" TEXT NOT NULL,
+    "project_id" TEXT NOT NULL,
+    "version" INTEGER NOT NULL,
+    "source" TEXT NOT NULL,
+    "status" TEXT NOT NULL,
+    "script_digest" TEXT NOT NULL,
+    "script_cas_ref" TEXT NOT NULL,
+    "transpiled_cas_ref" TEXT NULL,
+    "manifest_digest" TEXT NOT NULL,
+    "subscribed_event_types_json" TEXT NOT NULL,
+    "capabilities_json" TEXT NOT NULL,
+    "filters_json" TEXT NOT NULL,
+    "type_checked" INTEGER NOT NULL,
+    "approved_by_user_id" TEXT NULL,
+    "authority_term" INTEGER NOT NULL,
+    "created_at_ms" INTEGER NOT NULL,
+    "activated_at_ms" INTEGER NULL
+);
+
+CREATE TABLE "handlers" (
+    "handler_id" TEXT NOT NULL CONSTRAINT "PK_handlers" PRIMARY KEY,
+    "project_id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "source" TEXT NOT NULL,
+    "status" TEXT NOT NULL,
+    "active_version_id" TEXT NULL,
+    "default_routing" TEXT NOT NULL,
+    "consecutive_failures" INTEGER NOT NULL,
+    "granted_capabilities_json" TEXT NULL,
+    "authority_term" INTEGER NOT NULL,
+    "created_at_ms" INTEGER NOT NULL,
+    "updated_at_ms" INTEGER NOT NULL,
+    "disabled_at_ms" INTEGER NULL
+);
+
+CREATE TABLE "wait_subscriptions" (
+    "wait_id" TEXT NOT NULL CONSTRAINT "PK_wait_subscriptions" PRIMARY KEY,
+    "wait_key" TEXT NOT NULL,
+    "handler_run_id" TEXT NOT NULL,
+    "project_id" TEXT NOT NULL,
+    "event_type" TEXT NOT NULL,
+    "filters_json" TEXT NOT NULL,
+    "step_key" TEXT NULL,
+    "item_key" TEXT NULL,
+    "call_identity" TEXT NULL,
+    "state" TEXT NOT NULL,
+    "matched_event_id" TEXT NULL,
+    "authority_term" INTEGER NOT NULL,
+    "created_at_ms" INTEGER NOT NULL,
+    "expires_at_ms" INTEGER NOT NULL,
+    "resolved_at_ms" INTEGER NULL
+);
+
+CREATE INDEX "ix_handler_runs_event_id" ON "handler_runs" ("event_id");
+CREATE INDEX "ix_handler_runs_handler_started" ON "handler_runs" ("handler_id", "started_at_ms");
+CREATE INDEX "ix_handler_runs_status" ON "handler_runs" ("status");
+CREATE INDEX "ix_handler_versions_script_digest" ON "handler_versions" ("script_digest");
+CREATE UNIQUE INDEX "ux_handler_versions_handler_version" ON "handler_versions" ("handler_id", "version");
+CREATE UNIQUE INDEX "ux_handlers_project_name" ON "handlers" ("project_id", "name");
+CREATE INDEX "ix_wait_subscriptions_event_state" ON "wait_subscriptions" ("event_type", "state");
+CREATE INDEX "ix_wait_subscriptions_handler_run_id" ON "wait_subscriptions" ("handler_run_id");
+CREATE INDEX "ix_wait_subscriptions_state_expires" ON "wait_subscriptions" ("state", "expires_at_ms");
+CREATE UNIQUE INDEX "ux_wait_subscriptions_wait_key" ON "wait_subscriptions" ("wait_key");
+""";
+
     // ---- Harness ---------------------------------------------------------------------------------------------------
 
-    private async Task<Stack> OpenAsync()
+    private async Task<Stack> OpenAsync(string? preexistingSchemaSql = null)
     {
         var notifier = new CommitNotifier();
         var writer = new MainSqliteWriterActor(DatabasePath, notifier);
+        if (preexistingSchemaSql is not null)
+        {
+            await writer.ExecuteAsync((unit, _) =>
+            {
+                using var command = unit.Connection.CreateCommand();
+                command.Transaction = unit.Transaction;
+                command.CommandText = preexistingSchemaSql;
+                command.ExecuteNonQuery();
+                return ValueTask.FromResult(true);
+            });
+        }
+
         await new LedgerSchemaInitializer(writer).InitializeAsync();
         await writer.ExecuteAsync(async (unit, ct) =>
         {
@@ -639,6 +1044,7 @@ on("custom.trigger", async () => {
         var scheduler = new DeadlineScheduler(_time);
         var queue = new SqliteQueueEngine(writer, notifier, scheduler, new QueueEngineOptions { LeaseOwner = "v03-worker" }, _time, new Random(3));
         var ledger = new SqliteExecutionLedger(writer, [], _time, () => Term);
+        var readPool = new SqliteReadConnectionPool(DatabasePath);
         var executor = new DurableHandlerExecutor(
             ledger,
             queue,
@@ -648,10 +1054,10 @@ on("custom.trigger", async () => {
             new SqliteWaitSubscriptionStore(writer),
             _effects,
             _digests,
-            new SqliteLedgerCallReader(writer),
+            new SqliteLedgerCallReader(writer, readPool),
             new DurableEventsOptions { Storage = DurableEventsStorage.Sqlite, RetryAfter = TimeSpan.Zero, CurrentTerm = () => Term },
             _time);
-        return new Stack(writer, scheduler, queue, executor);
+        return new Stack(writer, scheduler, queue, executor, readPool);
     }
 
     /// <summary>
@@ -805,7 +1211,8 @@ on("custom.release.candidate", async (ctx) => {
         return string.Join('\n', parts);
     }
 
-    private sealed class Stack(MainSqliteWriterActor writer, DeadlineScheduler scheduler, SqliteQueueEngine queue, DurableHandlerExecutor executor)
+    private sealed class Stack(
+        MainSqliteWriterActor writer, DeadlineScheduler scheduler, SqliteQueueEngine queue, DurableHandlerExecutor executor, SqliteReadConnectionPool readPool)
         : IAsyncDisposable
     {
         private int _disposed;
@@ -816,6 +1223,8 @@ on("custom.release.candidate", async (ctx) => {
 
         public DurableHandlerExecutor Executor => executor;
 
+        public SqliteReadConnectionPool ReadPool => readPool;
+
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 1)
@@ -825,6 +1234,7 @@ on("custom.release.candidate", async (ctx) => {
 
             queue.Dispose();
             await scheduler.DisposeAsync();
+            await readPool.DisposeAsync();
             await writer.DisposeAsync();
         }
     }
@@ -834,7 +1244,12 @@ on("custom.release.candidate", async (ctx) => {
     {
         public string Salt { get; set; } = "policy-revision-1";
 
+        /// <summary>When set, every lookup fails with it: an infrastructure fault outside the script.</summary>
+        public Exception? Fault { get; set; }
+
         public ValueTask<Sha256Digest> GetPolicyDigestAsync(HandlerVersionRecord version, CancellationToken ct) =>
-            ValueTask.FromResult(Sha256Digest.Compute(version.VersionId.Value + "\0" + Salt));
+            Fault is { } fault
+                ? ValueTask.FromException<Sha256Digest>(fault)
+                : ValueTask.FromResult(Sha256Digest.Compute(version.VersionId.Value + "\0" + Salt));
     }
 }

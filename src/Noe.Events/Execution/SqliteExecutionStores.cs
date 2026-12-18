@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Events;
+using Noe.Data.Writers;
 using Noe.Events.Replay;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
@@ -18,9 +19,16 @@ namespace Noe.Events.Execution;
 /// (<c>handlers</c>, <c>handler_versions</c>, <c>handler_runs</c>, <c>wait_subscriptions</c>) plus the execution
 /// columns V03 needs (inline script source, pinned digests, attempt, persisted event, wait result).
 /// </summary>
+/// <remarks>
+/// The host's EF Core migration (<c>InitialCreate</c>, run by <c>NoeDbInitializer</c> first) already creates these four
+/// tables without V03's execution columns and without column defaults, so every <c>CREATE TABLE IF NOT EXISTS</c> here
+/// is then a no-op (RNEW4-B1). <see cref="Apply"/> therefore reconciles: it creates missing tables, adds every missing
+/// V03 column with a safe default (<see cref="UpgradeColumns"/>), then creates the indexes; and the stores pass every
+/// <c>NOT NULL</c> column explicitly instead of relying on a default the migrated table lacks.
+/// </remarks>
 public static class DurableEventsSchemaSql
 {
-    public const string Create = """
+    public const string CreateTables = """
         CREATE TABLE IF NOT EXISTS handlers (
             handler_id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL,
@@ -61,9 +69,6 @@ public static class DurableEventsSchemaSql
             updated_at_ms INTEGER NOT NULL,
             activated_at_ms INTEGER
         ) STRICT;
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_handler_versions_handler_version ON handler_versions(handler_id, version);
-        CREATE INDEX IF NOT EXISTS ix_handler_versions_script_digest ON handler_versions(script_digest);
-        CREATE INDEX IF NOT EXISTS ix_handler_versions_project ON handler_versions(project_id);
 
         CREATE TABLE IF NOT EXISTS handler_runs (
             handler_run_id TEXT PRIMARY KEY,
@@ -95,9 +100,6 @@ public static class DurableEventsSchemaSql
             policy_digest TEXT NOT NULL,
             updated_at_ms INTEGER NOT NULL
         ) STRICT;
-        CREATE INDEX IF NOT EXISTS ix_handler_runs_handler_started ON handler_runs(handler_id, started_at_ms);
-        CREATE INDEX IF NOT EXISTS ix_handler_runs_event_id ON handler_runs(event_id);
-        CREATE INDEX IF NOT EXISTS ix_handler_runs_status ON handler_runs(status);
 
         CREATE TABLE IF NOT EXISTS wait_subscriptions (
             wait_id TEXT PRIMARY KEY,
@@ -119,22 +121,109 @@ public static class DurableEventsSchemaSql
             expires_at_ms INTEGER NOT NULL,
             resolved_at_ms INTEGER
         ) STRICT;
+        """;
+
+    public const string CreateIndexes = """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_handlers_project_name ON handlers(project_id, name);
+
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_handler_versions_handler_version ON handler_versions(handler_id, version);
+        CREATE INDEX IF NOT EXISTS ix_handler_versions_script_digest ON handler_versions(script_digest);
+        CREATE INDEX IF NOT EXISTS ix_handler_versions_project ON handler_versions(project_id);
+
+        CREATE INDEX IF NOT EXISTS ix_handler_runs_handler_started ON handler_runs(handler_id, started_at_ms);
+        CREATE INDEX IF NOT EXISTS ix_handler_runs_event_id ON handler_runs(event_id);
+        CREATE INDEX IF NOT EXISTS ix_handler_runs_status ON handler_runs(status);
+
         CREATE UNIQUE INDEX IF NOT EXISTS ux_wait_subscriptions_wait_key ON wait_subscriptions(wait_key);
         CREATE INDEX IF NOT EXISTS ix_wait_subscriptions_event_state ON wait_subscriptions(event_type, state);
         CREATE INDEX IF NOT EXISTS ix_wait_subscriptions_state_expires ON wait_subscriptions(state, expires_at_ms);
         CREATE INDEX IF NOT EXISTS ix_wait_subscriptions_handler_run_id ON wait_subscriptions(handler_run_id);
         """;
+
+    /// <summary>The whole DDL for a fresh database; an existing (migrated) one needs <see cref="Apply"/>.</summary>
+    public const string Create = CreateTables + "\n" + CreateIndexes;
+
+    /// <summary>
+    /// The V03 execution columns the EF Core <c>InitialCreate</c> tables lack, as <c>ALTER TABLE … ADD COLUMN</c>
+    /// definitions. SQLite needs a non-null default to add a <c>NOT NULL</c> column to an existing table.
+    /// </summary>
+    public static IReadOnlyList<(string Table, string Column, string Definition)> UpgradeColumns { get; } =
+    [
+        ("handler_versions", "name", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_versions", "script_source", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_versions", "default_routing", "TEXT NOT NULL DEFAULT 'react'"),
+        ("handler_versions", "updated_at_ms", "INTEGER NOT NULL DEFAULT 0"),
+        ("handler_runs", "attempt", "INTEGER NOT NULL DEFAULT 0"),
+        ("handler_runs", "handler_index", "INTEGER NOT NULL DEFAULT 0"),
+        ("handler_runs", "event_type", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_runs", "event_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("handler_runs", "subject", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_runs", "ordering_key", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_runs", "script_digest", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_runs", "manifest_digest", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_runs", "policy_digest", "TEXT NOT NULL DEFAULT ''"),
+        ("handler_runs", "updated_at_ms", "INTEGER NOT NULL DEFAULT 0"),
+        ("wait_subscriptions", "handler_id", "TEXT NOT NULL DEFAULT ''"),
+        ("wait_subscriptions", "result_json", "TEXT"),
+        ("wait_subscriptions", "timeout_seconds", "INTEGER NOT NULL DEFAULT 0"),
+    ];
+
+    /// <summary>
+    /// Idempotently bring the tables to V03's shape on <paramref name="connection"/>: create missing tables, add missing
+    /// columns, create indexes. Safe on a fresh database, on V03's own tables and on EF-migrated ones.
+    /// </summary>
+    public static void Apply(DbConnection connection, DbTransaction? transaction)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        Execute(connection, transaction, CreateTables);
+        foreach (var group in UpgradeColumns.GroupBy(static c => c.Table, StringComparer.Ordinal))
+        {
+            var existing = Columns(connection, transaction, group.Key);
+            foreach (var (table, column, definition) in group)
+            {
+                if (!existing.Contains(column))
+                {
+                    Execute(connection, transaction, $"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+                }
+            }
+        }
+
+        Execute(connection, transaction, CreateIndexes);
+    }
+
+    private static HashSet<string> Columns(DbConnection connection, DbTransaction? transaction, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"SELECT name FROM pragma_table_info('{table}')";
+        using var reader = command.ExecuteReader();
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read())
+        {
+            columns.Add(reader.GetString(0));
+        }
+
+        return columns;
+    }
+
+    private static void Execute(DbConnection connection, DbTransaction? transaction, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
 }
 
-/// <summary>Creates the durable event-execution tables (idempotent); register after the <c>noe.db</c> writer.</summary>
+/// <summary>Creates or reconciles the durable event-execution tables (idempotent); register after the <c>noe.db</c> writer.</summary>
 public sealed class DurableEventsSchemaInitializer(ISqliteWriteExecutor writer) : IHostedService
 {
     public async ValueTask InitializeAsync(CancellationToken ct = default)
     {
         await writer.ExecuteAsync((unit, _) =>
         {
-            using var command = SqlUnit.Command(unit, DurableEventsSchemaSql.Create);
-            return ValueTask.FromResult(command.ExecuteNonQuery());
+            DurableEventsSchemaSql.Apply(unit.Connection, unit.Transaction);
+            return ValueTask.FromResult(true);
         }, ct).ConfigureAwait(false);
     }
 
@@ -173,22 +262,15 @@ public sealed class SqliteHandlerRegistryStore(ISqliteWriteExecutor writer, Time
 
             var created = record.CreatedAt.ToUnixTimeMilliseconds();
             var updated = record.UpdatedAt.ToUnixTimeMilliseconds();
-            using (var handler = SqlUnit.Command(unit, """
-                INSERT INTO handlers (handler_id, project_id, name, source, status, default_routing, created_at_ms, updated_at_ms)
-                VALUES ($handler, $project, $name, $source, 'draft', $routing, $now, $now)
-                ON CONFLICT (handler_id) DO NOTHING
-                """, ("$handler", record.HandlerId.Value), ("$project", record.ProjectId.Value), ("$name", record.Name),
-                ("$source", SqlText.Source(record.Source)), ("$routing", SqlText.Routing(record.DefaultRouting)), ("$now", created)))
-            {
-                handler.ExecuteNonQuery();
-            }
+            EnsureHandler(unit, record, created);
 
+            // Every NOT NULL column is passed explicitly: an EF-migrated table has no column defaults (RNEW4-B1).
             using var insert = SqlUnit.Command(unit, """
                 INSERT INTO handler_versions (handler_version_id, handler_id, project_id, name, version, source, status,
                     script_digest, script_cas_ref, script_source, manifest_digest, subscribed_event_types_json,
-                    capabilities_json, filters_json, default_routing, type_checked, created_at_ms, updated_at_ms)
+                    capabilities_json, filters_json, default_routing, type_checked, authority_term, created_at_ms, updated_at_ms)
                 VALUES ($id, $handler, $project, $name, $version, $source, $status, $script, $cas, $text, $manifest,
-                    $types, $caps, $filters, $routing, $checked, $created, $updated)
+                    $types, $caps, $filters, $routing, $checked, 0, $created, $updated)
                 """, ("$id", record.VersionId.Value), ("$handler", record.HandlerId.Value), ("$project", record.ProjectId.Value),
                 ("$name", record.Name), ("$version", record.Version), ("$source", SqlText.Source(record.Source)),
                 ("$status", SqlText.HandlerStatus(record.Status)), ("$script", record.ScriptDigest.Value),
@@ -199,6 +281,43 @@ public sealed class SqliteHandlerRegistryStore(ISqliteWriteExecutor writer, Time
             insert.ExecuteNonQuery();
             return 1;
         }, ct).AsVoid();
+    }
+
+    /// <summary>
+    /// Insert the version's <c>handlers</c> row once. Every NOT NULL column is passed explicitly (an EF-migrated table has
+    /// no defaults), and a conflict on either uniqueness rule — the id, or <c>ux_handlers_project_name</c> — is a no-op
+    /// checked afterwards: the same handler registering again keeps its row; another handler holding the project's name
+    /// is a <see cref="HandlerNameConflictException"/> rather than a raw constraint failure (RNEW4-B1).
+    /// </summary>
+    private static void EnsureHandler(IWriteUnit unit, HandlerVersionRecord record, long createdAtMs)
+    {
+        using (var insert = SqlUnit.Command(unit, """
+            INSERT INTO handlers (handler_id, project_id, name, source, status, active_version_id, default_routing,
+                consecutive_failures, granted_capabilities_json, authority_term, created_at_ms, updated_at_ms, disabled_at_ms)
+            VALUES ($handler, $project, $name, $source, 'draft', NULL, $routing, 0, NULL, 0, $now, $now, NULL)
+            ON CONFLICT DO NOTHING
+            """, ("$handler", record.HandlerId.Value), ("$project", record.ProjectId.Value), ("$name", record.Name),
+            ("$source", SqlText.Source(record.Source)), ("$routing", SqlText.Routing(record.DefaultRouting)), ("$now", createdAtMs)))
+        {
+            if (insert.ExecuteNonQuery() == 1)
+            {
+                return;
+            }
+        }
+
+        using (var own = SqlUnit.Command(unit, "SELECT 1 FROM handlers WHERE handler_id = $handler", ("$handler", record.HandlerId.Value)))
+        {
+            if (own.ExecuteScalar() is not null)
+            {
+                return;
+            }
+        }
+
+        using var holder = SqlUnit.Command(unit, "SELECT handler_id FROM handlers WHERE project_id = $project AND name = $name",
+            ("$project", record.ProjectId.Value), ("$name", record.Name));
+        var existing = holder.ExecuteScalar() as string
+            ?? throw new InvalidOperationException($"Handler '{record.HandlerId.Value}' could not be registered.");
+        throw new HandlerNameConflictException(record.ProjectId, record.Name, record.HandlerId, new HandlerId(existing));
     }
 
     public ValueTask<HandlerVersionRecord?> GetVersionAsync(HandlerVersionId versionId, CancellationToken ct = default) =>
@@ -482,33 +601,59 @@ public sealed class SqliteWaitSubscriptionStore(ISqliteWriteExecutor writer) : I
     }
 }
 
-/// <summary>Reads D07's <c>handler_calls</c> rows of one run (requires the run-aware <c>BeginCallAsync</c> overload).</summary>
-public sealed class SqliteLedgerCallReader(ISqliteWriteExecutor writer) : ILedgerCallReader
+/// <summary>
+/// Reads D07's <c>handler_calls</c> rows of one run (requires the run-aware <c>BeginCallAsync</c> overload; the table and
+/// columns are <c>Noe.Ledger</c>'s <c>LedgerSchemaSql</c>). These are read-only replay queries: with the <c>noe.db</c>
+/// read pool they run on a <c>Mode=ReadOnly</c> connection and never queue behind the writer's <c>BEGIN IMMEDIATE</c>
+/// (RNEW4-L11); without one (a writer-only or in-memory setup) they fall back to the writer.
+/// </summary>
+public sealed class SqliteLedgerCallReader(ISqliteWriteExecutor writer, SqliteReadConnectionPool? readPool = null) : ILedgerCallReader
 {
-    public ValueTask<IReadOnlyList<RecordedCall>> ListByRunAsync(HandlerRunId runId, CancellationToken ct = default) =>
-        SqlUnit.Execute<IReadOnlyList<RecordedCall>>(writer, unit =>
-        {
-            using var command = SqlUnit.Command(unit, """
-                SELECT call_identity, handler_run_id, operation, input_digest, script_digest, manifest_digest, policy_digest,
-                    resumable, completed, result_json
-                FROM handler_calls WHERE handler_run_id = $run ORDER BY created_at_ms, call_identity
-                """, ("$run", runId.Value));
-            using var reader = command.ExecuteReader();
-            var list = new List<RecordedCall>();
-            while (reader.Read())
-            {
-                list.Add(new RecordedCall(
-                    new LedgerCallIdentity(reader.GetString(0)),
-                    reader.GetString(1),
-                    new LedgerValidation(reader.GetString(2), new Sha256Digest(reader.GetString(3)), new Sha256Digest(reader.GetString(4)),
-                        new Sha256Digest(reader.GetString(5)), new Sha256Digest(reader.GetString(6))),
-                    reader.GetInt64(7) != 0,
-                    reader.GetInt64(8) != 0,
-                    StoredResult(SqlUnit.NullableString(reader, 9))));
-            }
+    private const string Query = """
+        SELECT call_identity, handler_run_id, operation, input_digest, script_digest, manifest_digest, policy_digest,
+            resumable, completed, result_json
+        FROM handler_calls WHERE handler_run_id = $run ORDER BY created_at_ms, call_identity
+        """;
 
-            return list;
-        }, ct);
+    /// <summary>Whether reads use a read-only connection rather than the writer.</summary>
+    public bool ReadsReadOnly => readPool is not null;
+
+    public async ValueTask<IReadOnlyList<RecordedCall>> ListByRunAsync(HandlerRunId runId, CancellationToken ct = default)
+    {
+        if (readPool is null)
+        {
+            return await SqlUnit.Execute<IReadOnlyList<RecordedCall>>(writer, unit =>
+            {
+                using var command = SqlUnit.Command(unit, Query, ("$run", runId.Value));
+                return Read(command);
+            }, ct).ConfigureAwait(false);
+        }
+
+        await using var connection = await readPool.OpenAsync(ct).ConfigureAwait(false);
+        await using var readOnly = connection.CreateCommand();
+        readOnly.CommandText = Query;
+        readOnly.Parameters.AddWithValue("$run", runId.Value);
+        return Read(readOnly);
+    }
+
+    private static List<RecordedCall> Read(DbCommand command)
+    {
+        using var reader = command.ExecuteReader();
+        var list = new List<RecordedCall>();
+        while (reader.Read())
+        {
+            list.Add(new RecordedCall(
+                new LedgerCallIdentity(reader.GetString(0)),
+                reader.GetString(1),
+                new LedgerValidation(reader.GetString(2), new Sha256Digest(reader.GetString(3)), new Sha256Digest(reader.GetString(4)),
+                    new Sha256Digest(reader.GetString(5)), new Sha256Digest(reader.GetString(6))),
+                reader.GetInt64(7) != 0,
+                reader.GetInt64(8) != 0,
+                StoredResult(SqlUnit.NullableString(reader, 9))));
+        }
+
+        return list;
+    }
 
     /// <summary>
     /// D07 stores the serialized <see cref="DurableCallResult"/> (<c>{"effectId":…,"resultJson":"…"}</c>); the replay

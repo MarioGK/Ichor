@@ -438,7 +438,17 @@ on("custom.fire", async () => {
             started.TrySetResult();
             if (observeCancellation)
             {
-                await blocker.Task.WaitAsync(ct);
+                try
+                {
+                    await blocker.Task.WaitAsync(ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    // WaitAsync's own cancellation callback can resume this method inline and dispose `reg` before its
+                    // callback ran, so record the observed cancellation here too.
+                    bridgeCancelled.TrySetResult();
+                    throw;
+                }
             }
             else
             {

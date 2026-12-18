@@ -53,8 +53,9 @@ public sealed class NoeEventRuntime
     public HandlerRegistrationSet Register(CompiledEventScript script)
     {
         ArgumentNullException.ThrowIfNull(script);
-        using var cts = new CancellationTokenSource();
-        var run = new Run(this, script, null, cts);
+        using var hostCts = new CancellationTokenSource();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
+        var run = new Run(this, script, null, hostCts, cts);
         try
         {
             var internals = run.Load();
@@ -75,8 +76,13 @@ public sealed class NoeEventRuntime
     {
         ArgumentNullException.ThrowIfNull(script);
         ArgumentNullException.ThrowIfNull(request);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var run = new Run(this, script, request, cts);
+
+        // Two tokens (RNEW4-M15): host calls observe hostCts, cancelled only by the caller, the wall-time limit, a fatal
+        // failure or a drain timeout; the engine observes cts, which a waitFor suspend also cancels, so a sibling call
+        // already begun in the ledger still reaches its host and records its outcome instead of being stranded.
+        using var hostCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
+        var run = new Run(this, script, request, hostCts, cts);
         Exception? error = null;
         try
         {
@@ -123,8 +129,15 @@ public sealed class NoeEventRuntime
         private readonly NoeEventRuntime _runtime;
         private readonly CompiledEventScript _script;
         private readonly EventRunRequest? _request;
+
+        // Host calls (ledger, bridge, wait persistence); a waitFor suspend does not cancel it.
+        private readonly CancellationTokenSource _hostCts;
+
+        // The engine and the script; linked to _hostCts and also cancelled by every fatal outcome, a suspend included.
         private readonly CancellationTokenSource _cts;
         private readonly EventRuntimeLimits _limits;
+        private readonly long _maxCpuTicks;
+        private readonly long _sliceTimeoutTicks;
         private readonly CallSession? _session;
         private readonly Lock _gate = new();
         private readonly List<HostCallTrace> _calls = [];
@@ -134,19 +147,37 @@ public sealed class NoeEventRuntime
         private bool _executing;
         private int _hostCalls;
         private long _responseBytes;
+
+        // Whole-run totals of finished slices (guarded by _gate).
         private long _cpuTicks;
         private long _allocated;
-        private long _lastCheck;
-        private long _lastAllocation;
-        private int _lastThread = -1;
+        private int _slices;
 
-        public Run(NoeEventRuntime runtime, CompiledEventScript script, EventRunRequest? request, CancellationTokenSource cts)
+        // The open slice (engine thread only).
+        private int _sliceDepth;
+        private bool _implicitSlice;
+        private int _sliceThread;
+        private long _sliceStartTicks;
+        private long _sliceAllocBase;
+        private long _sliceAllocSeen;
+        private long _sliceAllocCarried;
+        private long _sliceAllocBudget;
+        private long _sliceTimeBudgetTicks;
+        private bool _sliceAllocRunBound;
+        private bool _sliceTimeRunBound;
+        private Exception? _pendingAbort;
+
+        public Run(NoeEventRuntime runtime, CompiledEventScript script, EventRunRequest? request, CancellationTokenSource hostCts, CancellationTokenSource cts)
         {
             _runtime = runtime;
             _script = script;
             _request = request;
+            _hostCts = hostCts;
             _cts = cts;
             _limits = runtime.Limits;
+            ArgumentOutOfRangeException.ThrowIfLessThan(_limits.MaxSlicesPerRun, 1, nameof(EventRuntimeLimits.MaxSlicesPerRun));
+            _maxCpuTicks = ToStopwatchTicks(_limits.MaxCpuTime);
+            _sliceTimeoutTicks = ToStopwatchTicks(_limits.TimeoutPerSlice);
             var clock = request?.Clock ?? (request is null ? DateTimeOffset.UnixEpoch : DateTimeOffset.FromUnixTimeMilliseconds(request.Event.OccurredAtMs));
             _clockMs = clock.ToUnixTimeMilliseconds();
             if (request is not null)
@@ -160,7 +191,7 @@ public sealed class NoeEventRuntime
                     handlerVersion,
                     manifestDigest,
                     request.PolicyDigest);
-                cts.CancelAfter(_limits.MaxWallTime);
+                hostCts.CancelAfter(_limits.MaxWallTime);
             }
 
             Engine = CreateEngine(clock, request?.HandlerRunId ?? script.ScriptSha256);
@@ -216,7 +247,7 @@ public sealed class NoeEventRuntime
             };
             lock (_gate)
             {
-                var usage = new RunUsage(_hostCalls, Stopwatch.GetElapsedTime(0, _cpuTicks), _wall.Elapsed, _responseBytes, _allocated);
+                var usage = new RunUsage(_hostCalls, Stopwatch.GetElapsedTime(0, _cpuTicks), _wall.Elapsed, _responseBytes, _allocated, _slices);
                 return new HandlerRunResult(status, error, (error as SuspendForWaitException)?.Spec, [.. _calls], usage);
             }
         }
@@ -242,17 +273,34 @@ public sealed class NoeEventRuntime
             }
         }
 
-        /// <summary>Record an error the script must not observe or catch, and stop the engine.</summary>
-        private void SetFatal(Exception error)
+        /// <summary>
+        /// Record an error the script must not observe or catch, and stop the engine. A waitFor suspend stops only the
+        /// script: host calls already begun keep their token, finish and record their outcome (RNEW4-M15). Every other
+        /// fatal outcome cancels the host calls too.
+        /// </summary>
+        /// <param name="supersedeSuspend">Replace a recorded suspend (a drain timeout leaves calls needing reconciliation).</param>
+        private void SetFatal(Exception error, bool supersedeSuspend = false)
         {
             lock (_gate)
             {
-                Fatal ??= error;
+                if (Fatal is null || (supersedeSuspend && Fatal is SuspendForWaitException))
+                {
+                    Fatal = error;
+                }
             }
 
+            Cancel(_cts);
+            if (error is not SuspendForWaitException)
+            {
+                Cancel(_hostCts);
+            }
+        }
+
+        private static void Cancel(CancellationTokenSource source)
+        {
             try
             {
-                _cts.Cancel();
+                source.Cancel();
             }
             catch (ObjectDisposedException)
             {
@@ -348,9 +396,10 @@ public sealed class NoeEventRuntime
                     outstanding = pending.Select(static p => p.Label).ToArray();
                 }
 
-                // Set DrainTimeoutException as fatal BEFORE cancelling _cts so cooperative bridges throwing
-                // OperationCanceledException cannot overwrite the reconciliation-required outcome with Cancelled.
-                SetFatal(new DrainTimeoutException(_limits.DrainTimeout, outstanding.Length, outstanding, timeoutEx));
+                // Set DrainTimeoutException as fatal BEFORE cancelling the host calls so cooperative bridges throwing
+                // OperationCanceledException cannot overwrite the reconciliation-required outcome with Cancelled. It
+                // supersedes a waitFor suspend: a sibling still in flight needs reconciliation, not a silent resume.
+                SetFatal(new DrainTimeoutException(_limits.DrainTimeout, outstanding.Length, outstanding, timeoutEx), supersedeSuspend: true);
             }
             catch (Exception)
             {
@@ -360,6 +409,13 @@ public sealed class NoeEventRuntime
 
         private async Task<string> HostCallAsync(string path, string? json)
         {
+            if (_cts.IsCancellationRequested)
+            {
+                // The run is stopping (suspended, failed or cancelled): begin no new call, and leave the outcome and the
+                // calls already begun untouched. The script never resumes, so the promise stays pending.
+                return await new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously).Task.ConfigureAwait(false);
+            }
+
             try
             {
                 var pendingCall = new PendingCall(path);
@@ -429,7 +485,8 @@ public sealed class NoeEventRuntime
             }
 
             var request = _request!;
-            var ticket = await _session!.BeginAsync(new CallRequest(path, stepKey, itemKey, arguments, operation.Resumable), _cts.Token).ConfigureAwait(false);
+            var hostToken = _hostCts.Token;
+            var ticket = await _session!.BeginAsync(new CallRequest(path, stepKey, itemKey, arguments, operation.Resumable), hostToken).ConfigureAwait(false);
             Trace(path, stepKey, itemKey, ticket.Disposition);
             switch (ticket.Disposition)
             {
@@ -444,10 +501,10 @@ public sealed class NoeEventRuntime
             if (string.Equals(path, "events.waitFor", StringComparison.Ordinal))
             {
                 var spec = WaitSpec(ticket.Identity, stepKey, itemKey, arguments);
-                await _session.SuspendAsync(ticket, spec, _cts.Token).ConfigureAwait(false);
+                await _session.SuspendAsync(ticket, spec, hostToken).ConfigureAwait(false);
                 if (_runtime._onWaitSuspended is not null)
                 {
-                    await _runtime._onWaitSuspended(spec, _cts.Token).ConfigureAwait(false);
+                    await _runtime._onWaitSuspended(spec, hostToken).ConfigureAwait(false);
                 }
 
                 throw new SuspendForWaitException(spec);
@@ -457,7 +514,7 @@ public sealed class NoeEventRuntime
             JsonNode? result;
             try
             {
-                result = await _runtime._bridge.InvokeAsync(call, _cts.Token).ConfigureAwait(false);
+                result = await _runtime._bridge.InvokeAsync(call, hostToken).ConfigureAwait(false);
             }
             catch (HostCallFailedException failed)
             {
@@ -514,32 +571,135 @@ public sealed class NoeEventRuntime
             }
         }
 
-        // ---- Aggregate metering (Astra M18) ----------------------------------------------------------------------
+        // ---- Aggregate metering (Astra M18, T15-H2) ---------------------------------------------------------------
+        //
+        // A slice is one synchronous stretch of script on the engine thread: a top-level engine entry (evaluate,
+        // execute, invoke) or one promise job, where the script resumes after an await. Every slice is measured from
+        // its first to its last instant, however long a single statement runs, and charged to the whole-run CPU and
+        // allocation totals; nothing is skipped as "probably an await". Time between slices (an await) belongs to no
+        // slice. Each slice's own budget is the per-slice limit capped by what is left of the run's budget, so a fresh
+        // promise job never restores an exhausted run budget, and MaxSlicesPerRun bounds a loop whose every slice stays
+        // tiny (for (;;) await null;).
 
-        // Called on the engine thread while JavaScript runs. Two close checks bound the script's own time; a longer gap is
-        // time it waited (an await), which neither the CPU nor the allocation counter charges.
+        /// <summary>
+        /// Open a slice. Nested openings (a job drained inside an open job) belong to the outermost slice. Returns
+        /// <c>true</c> when this call opened the outermost slice.
+        /// </summary>
+        private bool BeginSlice(bool implicitSlice)
+        {
+            if (_sliceDepth++ > 0)
+            {
+                return false;
+            }
+
+            long cpuTicks;
+            long allocated;
+            int slices;
+            lock (_gate)
+            {
+                cpuTicks = _cpuTicks;
+                allocated = _allocated;
+                slices = ++_slices;
+            }
+
+            _implicitSlice = implicitSlice;
+            var remainingBytes = Math.Max(0, _limits.MaxAllocatedBytes - allocated);
+            _sliceAllocRunBound = remainingBytes < _limits.MemoryBytesPerSlice;
+            _sliceAllocBudget = Math.Min(_limits.MemoryBytesPerSlice, remainingBytes);
+            var remainingTicks = Math.Max(0, _maxCpuTicks - cpuTicks);
+            _sliceTimeRunBound = remainingTicks < _sliceTimeoutTicks;
+            _sliceTimeBudgetTicks = Math.Min(_sliceTimeoutTicks, remainingTicks);
+            if (slices > _limits.MaxSlicesPerRun)
+            {
+                // Never thrown from a job hook: recorded here, thrown by the slice's first constraint check.
+                var limit = new ResourceLimitExceededException("MaxSlicesPerRun", $"The run ran more than {_limits.MaxSlicesPerRun} script slices (awaits).");
+                _pendingAbort ??= limit;
+                SetFatal(limit);
+            }
+
+            _sliceThread = Environment.CurrentManagedThreadId;
+            _sliceAllocBase = GC.GetAllocatedBytesForCurrentThread();
+            _sliceAllocSeen = _sliceAllocBase;
+            _sliceAllocCarried = 0;
+            _sliceStartTicks = Stopwatch.GetTimestamp();
+            return true;
+        }
+
+        /// <summary>Close a slice: charge its whole duration and allocation to the run and enforce the run's totals.</summary>
+        private void EndSlice()
+        {
+            if (_sliceDepth == 0 || --_sliceDepth > 0)
+            {
+                return;
+            }
+
+            var ticks = Math.Max(0, Stopwatch.GetTimestamp() - _sliceStartTicks);
+            var bytes = SliceAllocation();
+            _implicitSlice = false;
+            long cpuTicks;
+            long allocated;
+            lock (_gate)
+            {
+                cpuTicks = _cpuTicks = SaturatingAdd(_cpuTicks, ticks);
+                allocated = _allocated = SaturatingAdd(_allocated, bytes);
+            }
+
+            // The last statement of a slice is checked by no later constraint check: enforce the totals here. A hook
+            // must not throw, so the run is stopped through its fatal outcome instead.
+            if (cpuTicks > _maxCpuTicks)
+            {
+                SetFatal(CpuLimit());
+            }
+            else if (allocated > _limits.MaxAllocatedBytes)
+            {
+                SetFatal(AllocationLimit());
+            }
+        }
+
+        /// <summary>Bytes allocated on the engine thread since the open slice began.</summary>
+        private long SliceAllocation()
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            var current = GC.GetAllocatedBytesForCurrentThread();
+            if (thread != _sliceThread)
+            {
+                // A slice runs synchronously on one thread; should it ever move, keep what was measured and go on here.
+                _sliceAllocCarried = SaturatingAdd(_sliceAllocCarried, Math.Max(0, _sliceAllocSeen - _sliceAllocBase));
+                _sliceAllocBase = current;
+                _sliceThread = thread;
+            }
+
+            _sliceAllocSeen = current;
+            return SaturatingAdd(_sliceAllocCarried, Math.Max(0, current - _sliceAllocBase));
+        }
+
+        // Called on the engine thread before every statement (an exact, never amortized constraint).
         private void CheckActivity()
         {
-            var now = Stopwatch.GetTimestamp();
-            var thread = Environment.CurrentManagedThreadId;
-            var allocated = GC.GetAllocatedBytesForCurrentThread();
-            if (_lastCheck != 0 && thread == _lastThread && now - _lastCheck < Stopwatch.Frequency / 200)
+            if (_pendingAbort is { } pending)
             {
-                _cpuTicks += now - _lastCheck;
-                _allocated += Math.Max(0, allocated - _lastAllocation);
+                throw pending;
             }
 
-            _lastCheck = now;
-            _lastThread = thread;
-            _lastAllocation = allocated;
-            if (Stopwatch.GetElapsedTime(0, _cpuTicks) > _limits.MaxCpuTime)
+            if (_sliceDepth == 0)
             {
-                Abort(new ResourceLimitExceededException("MaxCpuTime", $"The run used more than {_limits.MaxCpuTime} of script CPU time."));
+                // Script outside a promise job runs inside a top-level entry; the entry's closing reset ends the slice.
+                BeginSlice(implicitSlice: true);
+                if (_pendingAbort is { } overSlices)
+                {
+                    throw overSlices;
+                }
             }
 
-            if (_allocated > _limits.MaxAllocatedBytes)
+            var elapsed = Stopwatch.GetTimestamp() - _sliceStartTicks;
+            if (SliceAllocation() > _sliceAllocBudget)
             {
-                Abort(new ResourceLimitExceededException("MaxAllocatedBytes", $"The run allocated more than {_limits.MaxAllocatedBytes} bytes in total."));
+                Abort(_sliceAllocRunBound ? AllocationLimit() : SliceMemoryLimit());
+            }
+
+            if (elapsed > _sliceTimeBudgetTicks)
+            {
+                Abort(_sliceTimeRunBound ? CpuLimit() : SliceTimeLimit());
             }
 
             if (_wall.Elapsed > _limits.MaxWallTime)
@@ -548,22 +708,76 @@ public sealed class NoeEventRuntime
             }
         }
 
+        // The engine resets its constraints when a top-level entry starts and ends: the end closes the entry's slice.
+        private void OnConstraintsReset()
+        {
+            if (_implicitSlice && _sliceDepth == 1)
+            {
+                EndSlice();
+            }
+        }
+
+        private void EnterJob(Engine engine)
+        {
+            if (_implicitSlice)
+            {
+                // A job drained inside a top-level entry: the entry's slice ends here, the job is a slice of its own.
+                EndSlice();
+            }
+
+            if (BeginSlice(implicitSlice: false))
+            {
+                // Jint's own per-slice limits (statements, memory, time) restart with each outermost slice; the run
+                // budget does not, and this slice's budget is already capped by what is left of it.
+                engine.Constraints.Reset();
+            }
+        }
+
+        private ResourceLimitExceededException CpuLimit() =>
+            new("MaxCpuTime", $"The run used more than {_limits.MaxCpuTime} of script CPU time.");
+
+        private ResourceLimitExceededException AllocationLimit() =>
+            new("MaxAllocatedBytes", $"The run allocated more than {_limits.MaxAllocatedBytes} bytes in total.");
+
+        private ResourceLimitExceededException SliceMemoryLimit() =>
+            new("MemoryPerSlice", $"A slice allocated more than {_limits.MemoryBytesPerSlice / (1024 * 1024)} MiB.");
+
+        private ResourceLimitExceededException SliceTimeLimit() =>
+            new("TimeoutPerSlice", $"A slice ran longer than {_limits.TimeoutPerSlice}.");
+
         private void Abort(Exception error)
         {
+            _pendingAbort ??= error;
             SetFatal(error);
             throw error;
+        }
+
+        private static long SaturatingAdd(long a, long b)
+        {
+            var sum = a + b;
+            return ((a ^ sum) & (b ^ sum)) < 0 ? long.MaxValue : sum;
+        }
+
+        /// <summary><see cref="Stopwatch"/> ticks of a limit; an infinite or out-of-range limit means no limit.</summary>
+        private static long ToStopwatchTicks(TimeSpan limit)
+        {
+            if (limit == Timeout.InfiniteTimeSpan)
+            {
+                return long.MaxValue;
+            }
+
+            var ticks = limit.TotalSeconds * Stopwatch.Frequency;
+            return ticks >= long.MaxValue ? long.MaxValue : Math.Max(0, (long)ticks);
         }
 
         private sealed class AggregateConstraint(Run run) : Constraint
         {
             public override void Check() => run.CheckActivity();
 
-            public override void Reset()
-            {
-            }
+            public override void Reset() => run.OnConstraintsReset();
         }
 
-        // A promise job is where the script resumes after an await: a new slice, so Jint's per-slice limits restart.
+        // A promise job is where the script resumes after an await: a new slice.
         private sealed class SliceHooks(Run run) : JobCallbackHooks
         {
             private static readonly object Slice = new();
@@ -572,14 +786,11 @@ public sealed class NoeEventRuntime
 
             protected override object? Enter(Engine engine, object hostDefined)
             {
-                engine.Constraints.Reset();
-                run._lastCheck = 0;
+                run.EnterJob(engine);
                 return null;
             }
 
-            protected override void Exit(Engine engine, object? token)
-            {
-            }
+            protected override void Exit(Engine engine, object? token) => run.EndSlice();
         }
 
         private sealed class PendingCall(string operation)

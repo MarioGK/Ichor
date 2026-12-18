@@ -477,6 +477,10 @@ public static class HandlerRunQueue
 
     public static string RunKey(HandlerRunId runId) => "run:" + runId.Value;
 
+    /// <summary>The recovery item of a stale running run, fenced by its attempt: one per attempt, however often recovery runs.</summary>
+    public static string RecoverKey(HandlerRunId runId, int attempt) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"recover:{runId.Value}:{attempt}");
+
     public static string ResumeKey(HandlerRunId runId, string waitId, int attempt) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture, $"resume:{runId.Value}:{waitId}:{attempt}");
 
@@ -521,6 +525,36 @@ public sealed class HandlerVersionImmutableException(HandlerVersionId versionId)
     : InvalidOperationException($"Handler version '{versionId.Value}' is immutable; publish a new version instead.")
 {
     public HandlerVersionId VersionId { get; } = versionId;
+}
+
+/// <summary>
+/// Another handler of the project already uses this name (<c>handlers</c> is unique on <c>(project_id, name)</c>).
+/// </summary>
+public sealed class HandlerNameConflictException(ProjectId projectId, string name, HandlerId handlerId, HandlerId existingHandlerId)
+    : InvalidOperationException($"Handler name '{name}' is already used by handler '{existingHandlerId.Value}' in project '{projectId.Value}'; handler '{handlerId.Value}' needs another name.")
+{
+    public ProjectId ProjectId { get; } = projectId;
+
+    public string Name { get; } = name;
+
+    public HandlerId HandlerId { get; } = handlerId;
+
+    public HandlerId ExistingHandlerId { get; } = existingHandlerId;
+}
+
+/// <summary>
+/// The execution ledger refused to persist the result of an <c>events.waitFor</c> call because it carries
+/// secret-bearing data (D07). No replay can settle the call, so the run stops terminally instead of retrying until its
+/// queue item is dead-lettered (RNEW4-M12). The message names the wait, never the refused result.
+/// </summary>
+public sealed class WaitResultRejectedException(string stepKey, string? itemKey, Exception? inner = null)
+    : NoeEventsException(
+        $"WaitResultRejected: the result of events.waitFor step '{stepKey}'{(itemKey is null ? string.Empty : $" item '{itemKey}'")} carries secret-bearing data, which the execution ledger refuses to persist; the run was stopped instead of resuming.",
+        inner)
+{
+    public string StepKey { get; } = stepKey;
+
+    public string? ItemKey { get; } = itemKey;
 }
 
 /// <summary>Compiled-script cache, registration collector and digests shared by the executor and the debugger.</summary>
