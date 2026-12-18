@@ -32,6 +32,7 @@
     <ProjectReference Include="../../src/Noe.Events/Noe.Events.csproj" />
     <ProjectReference Include="../../src/Noe.GitHub/Noe.GitHub.csproj" />
     <ProjectReference Include="../../src/Noe.Web/Noe.Web.csproj" />
+    <ProjectReference Include="../../src/Noe.Host/Noe.Host.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
