@@ -17,8 +17,7 @@ public readonly record struct SseFrameKey(long StreamSeq, string Kind);
 /// <remarks>
 /// Eviction is oldest-inserted first once <c>maxEntries</c> or <c>maxBytes</c> is exceeded; live viewers sit near the
 /// head of the stream, so old sequence numbers are the cheapest to drop (a replaying viewer simply re-renders). Failed
-/// renders are never cached. Renders run on <see cref="CancellationToken.None"/> so one viewer disconnecting cannot
-/// fail the render the others are waiting for.
+/// renders are never cached. A render is cancelled only after its last waiter disconnects.
 /// </remarks>
 public sealed class SharedSseFrameCache
 {
@@ -226,7 +225,16 @@ public sealed class SharedSseFrameCache
                 if (entry.Waiters > 0)
                     entry.Waiters--;
                 if (entry.Waiters == 0 && !entry.Completed)
+                {
+                    // Retire before cancellation so a new waiter cannot join an abandoned render.
+                    // Clear may already have detached this node and admitted a replacement.
+                    if (entry.Node.List is not null)
+                    {
+                        _entries.Remove(entry.Node.Value);
+                        _order.Remove(entry.Node);
+                    }
                     toCancel = entry.RenderCts;
+                }
             }
 
             if (toCancel is not null)

@@ -101,13 +101,14 @@ export function syncActiveNav(pathname = location.pathname) {
 
 let lastFocus = "";
 /** Tells the server which project/thread this tab is focused on so it can retarget the SSE topic set. */
-export function reportFocus(pathname = location.pathname) {
-  if (pathname === lastFocus) return;
-  lastFocus = pathname;
+export function reportFocus(path = location.pathname + location.search) {
+  if (path === lastFocus) return;
+  lastFocus = path;
+  const [pathname] = path.split("?", 1);
   const m = /^\/p\/([^/]+)(?:\/t\/([^/]+))?/.exec(pathname);
   postCommand("/cmd/ui/focus", {
     cid: connectionId(),
-    path: pathname,
+    path,
     projectSlug: m ? decodeURIComponent(m[1]) : null,
     threadId: m && m[2] ? decodeURIComponent(m[2]) : null,
   });
@@ -131,7 +132,7 @@ export function navigate(href, { link = null, fetchFragment = true } = {}) {
   }
   if (fetchFragment) window.dispatchEvent(new CustomEvent("noe-nav", { detail: { url: url.href, frag } }));
   syncActiveNav(url.pathname);
-  reportFocus(url.pathname);
+  reportFocus(url.pathname + url.search);
   const main = scroller();
   if (main) main.scrollTop = 0;
   if (scrollTarget) scrollToTargetAfterPatch(scrollTarget);
@@ -154,13 +155,13 @@ window.addEventListener("popstate", (e) => {
   window.dispatchEvent(new CustomEvent("noe-nav", { detail: { url: url.href, frag, pop: true } }));
   restoreScroll(e.state);
   syncActiveNav(url.pathname);
-  reportFocus(url.pathname);
+  reportFocus(url.pathname + url.search);
 });
 
 window.addEventListener("pagehide", saveScroll);
 
 if (!history.state?.noe) history.replaceState({ ...(history.state || {}), noe: true, frag: fragFor(new URL(location.href), null) }, "");
 syncActiveNav();
-lastFocus = location.pathname; // the full-page render already set the server-side focus
+lastFocus = location.pathname + location.search; // the full-page render already set the server-side focus
 
 window.noeNav = { navigate, syncActiveNav, reportFocus, postCommand, connectionId };

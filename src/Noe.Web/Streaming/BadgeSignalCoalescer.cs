@@ -67,17 +67,16 @@ public sealed class BadgeSignalCoalescer : IAsyncDisposable
     public static readonly TimeSpan MaxWindow = TimeSpan.FromMilliseconds(1000);
     public static readonly TimeSpan DefaultWindow = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>Distinct threads buffered per window; the oldest update is dropped beyond it (the next window catches up).</summary>
+    /// <summary>Maximum distinct scoped threads, including unacknowledged deliveries.</summary>
     public const int MaxPendingThreads = 1024;
 
     private readonly Func<BadgeSignalFlush, CancellationToken, ValueTask> _sink;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
-    private readonly SemaphoreSlim _sinkGate = new(1, 1);
+    private readonly CoalescerSinkGate _sinkGate = new();
     private readonly ITimer _timer;
-    private Dictionary<string, PendingBadge> _pending = new(StringComparer.Ordinal);
-    private int _updates;
+    private readonly Dictionary<BadgeKey, PendingBadge> _pending = [];
     private bool _timerArmed;
     private int _disposed;
 
@@ -115,97 +114,86 @@ public sealed class BadgeSignalCoalescer : IAsyncDisposable
         Update(threadId, badge, workspaceId: null, projectId: null);
 
     /// <summary>Records the latest counters of <paramref name="threadId"/>'s swarm carrying immutable scope metadata.</summary>
-    public void Update(string threadId, SwarmBadge badge, WorkspaceId? workspaceId, ProjectId? projectId = null)
+    public void Update(string threadId, SwarmBadge badge, WorkspaceId? workspaceId, ProjectId? projectId = null) =>
+        UpdateAsync(threadId, badge, workspaceId, projectId).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>Waits for delivery capacity before accepting another distinct scoped thread.</summary>
+    public async ValueTask UpdateAsync(
+        string threadId,
+        SwarmBadge badge,
+        WorkspaceId? workspaceId = null,
+        ProjectId? projectId = null,
+        CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(threadId);
         ArgumentNullException.ThrowIfNull(badge);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-        lock (_gate)
+        var key = new BadgeKey(workspaceId, projectId, threadId);
+        while (true)
         {
-            if (_pending.Count >= MaxPendingThreads && !_pending.ContainsKey(threadId))
-                return;
-
-            WorkspaceId? effectiveWs = workspaceId;
-            ProjectId? effectiveProj = projectId;
-            if (_pending.TryGetValue(threadId, out PendingBadge existing))
+            ct.ThrowIfCancellationRequested();
+            lock (_gate)
             {
-                effectiveWs ??= existing.WorkspaceId;
-                effectiveProj ??= existing.ProjectId;
+                ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                if (_pending.TryGetValue(key, out var previous) || _pending.Count < MaxPendingThreads)
+                {
+                    _pending[key] = new PendingBadge(badge, previous.Count + 1);
+                    ArmUnsafe();
+                    return;
+                }
             }
 
-            _pending[threadId] = new PendingBadge(badge, effectiveWs, effectiveProj);
-            _updates++;
-            if (!_timerArmed)
-            {
-                _timerArmed = true;
-                _timer.Change(Window, Timeout.InfiniteTimeSpan);
-            }
+            await FlushAsync(ct).ConfigureAwait(false);
         }
     }
 
-    /// <summary>Emits the pending badges now (one frame), if any.</summary>
-    public async ValueTask FlushAsync(CancellationToken ct = default)
+    /// <summary>Each workspace/project is an independent delivery and acknowledgement.</summary>
+    public ValueTask FlushAsync(CancellationToken ct = default) => _sinkGate.RunAsync(FlushCoreAsync, ct);
+
+    private async Task FlushCoreAsync(CancellationToken ct)
     {
-        await _sinkGate.WaitAsync(ct).ConfigureAwait(false);
+        KeyValuePair<BadgeKey, PendingBadge>[] batch;
+        lock (_gate)
+        {
+            batch = _pending.ToArray();
+            _timerArmed = false;
+        }
+
         try
         {
-            Dictionary<string, PendingBadge>? drained = null;
-            BadgeSignalFlush? flush = null;
-            int drainedUpdates = 0;
-            lock (_gate)
+            foreach (var group in batch.GroupBy(static e => (e.Key.Workspace, e.Key.Project)))
             {
-                _timerArmed = false;
-                if (_pending.Count > 0)
+                ct.ThrowIfCancellationRequested();
+                var swarm = group.ToDictionary(static e => e.Key.Thread, static e => e.Value.Badge, StringComparer.Ordinal);
+                var flush = new BadgeSignalFlush(swarm, group.Sum(static e => e.Value.Count))
                 {
-                    drained = _pending;
-                    drainedUpdates = _updates;
-                    _pending = new Dictionary<string, PendingBadge>(StringComparer.Ordinal);
-                    _updates = 0;
-                }
-            }
-
-            if (drained is not null)
-            {
-                var swarm = new Dictionary<string, SwarmBadge>(drained.Count, StringComparer.Ordinal);
-                Dictionary<string, WorkspaceId>? workspaces = null;
-                Dictionary<string, ProjectId?>? projects = null;
-                foreach (var (threadId, entry) in drained)
-                {
-                    swarm[threadId] = entry.Badge;
-                    if (entry.WorkspaceId is { } ws)
-                    {
-                        workspaces ??= new Dictionary<string, WorkspaceId>(drained.Count, StringComparer.Ordinal);
-                        workspaces[threadId] = ws;
-                    }
-
-                    if (entry.ProjectId is not null)
-                    {
-                        projects ??= new Dictionary<string, ProjectId?>(drained.Count, StringComparer.Ordinal);
-                        projects[threadId] = entry.ProjectId;
-                    }
-                }
-
-                flush = new BadgeSignalFlush(swarm, drainedUpdates)
-                {
-                    Workspaces = workspaces,
-                    Projects = projects,
+                    Workspaces = group.Key.Workspace is { } ws
+                        ? swarm.Keys.ToDictionary(static t => t, _ => ws, StringComparer.Ordinal) : null,
+                    Projects = group.Key.Project is not null
+                        ? swarm.Keys.ToDictionary(static t => t, _ => group.Key.Project, StringComparer.Ordinal) : null,
                 };
 
-                try
+                await _sink(flush, ct).ConfigureAwait(false);
+                lock (_gate)
                 {
-                    await _sink(flush, ct).ConfigureAwait(false);
-                }
-                catch
-                {
-                    RequeueUndelivered(drained, drainedUpdates);
-                    throw;
+                    foreach (var (key, sent) in group)
+                    {
+                        // Newer counters can replace the same key in place while delivery is pending.
+                        var current = _pending[key];
+                        if (current.Count == sent.Count)
+                            _pending.Remove(key);
+                        else
+                            _pending[key] = current with { Count = current.Count - sent.Count };
+                    }
                 }
             }
         }
         finally
         {
-            _sinkGate.Release();
+            lock (_gate)
+            {
+                if (_pending.Count > 0)
+                    ArmUnsafe();
+            }
         }
     }
 
@@ -214,10 +202,10 @@ public sealed class BadgeSignalCoalescer : IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        await _timer.DisposeAsync().ConfigureAwait(false);
+        _timer.Dispose();
         try
         {
-            await FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            await _sinkGate.DrainAsync(FlushAsync).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -225,30 +213,12 @@ public sealed class BadgeSignalCoalescer : IAsyncDisposable
         }
     }
 
-    private void RequeueUndelivered(Dictionary<string, PendingBadge> drained, int drainedUpdates)
+    private void ArmUnsafe()
     {
-        lock (_gate)
+        if (!_timerArmed && _disposed == 0)
         {
-            foreach (var (threadId, failedEntry) in drained)
-            {
-                if (_pending.TryGetValue(threadId, out PendingBadge newer))
-                {
-                    // Newer update arrived while sink was running: keep newer badge (last-write-wins) but preserve scope metadata.
-                    if (newer.WorkspaceId is null && failedEntry.WorkspaceId is not null)
-                        _pending[threadId] = newer with { WorkspaceId = failedEntry.WorkspaceId, ProjectId = newer.ProjectId ?? failedEntry.ProjectId };
-                }
-                else if (_pending.Count < MaxPendingThreads)
-                {
-                    _pending[threadId] = failedEntry;
-                }
-            }
-
-            _updates += drainedUpdates;
-            if (_pending.Count > 0 && !_timerArmed && Volatile.Read(ref _disposed) == 0)
-            {
-                _timerArmed = true;
-                _timer.Change(Window, Timeout.InfiniteTimeSpan);
-            }
+            _timerArmed = true;
+            _timer.Change(Window, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -270,5 +240,6 @@ public sealed class BadgeSignalCoalescer : IAsyncDisposable
         }
     }
 
-    private readonly record struct PendingBadge(SwarmBadge Badge, WorkspaceId? WorkspaceId, ProjectId? ProjectId);
+    private readonly record struct BadgeKey(WorkspaceId? Workspace, ProjectId? Project, string Thread);
+    private readonly record struct PendingBadge(SwarmBadge Badge, int Count);
 }

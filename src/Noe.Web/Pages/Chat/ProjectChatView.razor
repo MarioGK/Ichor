@@ -59,14 +59,12 @@
                     style="@(ResolvedNeedsYouCount > 0 ? "color:var(--noe-needs-you);" : null)"
                     popovertarget="needs-you-drawer"
                     aria-controls="needs-you-drawer"
+                    data-attr:aria-label="@($"'Needs you (' + ({NeedsYouCountExpression}) + ')'")"
                     aria-label="@($"Needs you ({ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)})")"
                     data-on:click="@@get('/frag/needs-you')">
                 <NoeStatusDot NeedsYou="@(ResolvedNeedsYouCount > 0)" Status="NoeBotStatus.Idle" Size="NoeSize.Sm" Decorative="true" />
                 <span>Needs you</span>
-                @if (ResolvedNeedsYouCount > 0)
-                {
-                    <span class="noe-mono" data-text="@($"$_needsYou?.open ?? {ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)}")">@ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
-                }
+                <span class="noe-mono" data-text="@NeedsYouCountExpression">@ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
             </button>
 
             <span class="noe-topbar__sep" aria-hidden="true"></span>
@@ -388,6 +386,8 @@
     private string ResolvedParentFragUrl => $"/frag/p/{Chat.ProjectSlug}";
     private string ParentGetAction => NoeDisplayHelpers.BuildDatastarAction("get", ResolvedParentFragUrl);
 
+    private string NeedsYouCountExpression =>
+        $"$_needsYou?.byProject?.['{NoeDisplayHelpers.EscapeJsSingleQuoted(Chat.ProjectSlug)}'] ?? {ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)}";
     private int ResolvedNeedsYouCount => Math.Max(OpenNeedsYouCount, InlineNeedsYouItems.Count);
     private bool ShowWakeBanner => SandboxSleeping || (Enrichment?.Wake is { IsWaking: true });
 

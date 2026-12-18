@@ -20,7 +20,8 @@
     </div>
 
     <div id="@($"{Id}-list")" class="noe-palette__list" role="listbox" aria-label="Command results" data-kbd-list>
-        @if (Groups.Count == 0 || Groups.All(static g => g.Items.Count == 0))
+        @{ var visibleGroups = VisibleGroups(); }
+        @if (visibleGroups.Length == 0)
         {
             <div class="noe-empty" style="border:0;background:transparent;padding:var(--noe-space-6);">
                 <span class="noe-empty__body">No matching commands, projects, or threads.</span>
@@ -28,13 +29,8 @@
         }
         else
         {
-            @foreach (var group in Groups)
+            @foreach (var group in visibleGroups)
             {
-                if (group.Items.Count == 0)
-                {
-                    continue;
-                }
-
                 <div class="noe-palette__group" role="group" aria-label="@group.Title">
                     <div class="noe-palette__group-title">@group.Title</div>
                     @foreach (var item in group.Items)
@@ -155,6 +151,15 @@
     [Parameter] public IReadOnlyList<NoePaletteGroup> Groups { get; set; } = [];
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    // The global palette has no selected thread. Omit the seed's unqualified Share action.
+    private NoePaletteGroup[] VisibleGroups() => Groups
+        .Select(static group => group with
+        {
+            Items = group.Items.Where(static item => item.ActionUrl != "/cmd/share/create").ToArray()
+        })
+        .Where(static group => group.Items.Count > 0)
+        .ToArray();
 
     private string SearchAction
     {

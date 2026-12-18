@@ -632,7 +632,7 @@ export class NoeComposerElement extends HTMLElement {
       if (this._lastFailedSend) {
         const failed = this._lastFailedSend;
         this._clearError();
-        this._submitPayload(failed);
+        this._dispatchAndSubmit(failed);
       }
     });
     const dismissErrBtn = document.createElement("button");
@@ -1862,6 +1862,7 @@ export class NoeComposerElement extends HTMLElement {
       sendNow.type = "button";
       sendNow.className = "pill-btn primary";
       sendNow.textContent = "Send now";
+      sendNow.disabled = item.status !== "queued";
       sendNow.setAttribute("aria-label", "Send queued message now");
       sendNow.addEventListener("click", () => this._sendQueuedNow(item.clientCommandId));
 
@@ -1869,6 +1870,7 @@ export class NoeComposerElement extends HTMLElement {
       edit.type = "button";
       edit.className = "pill-btn";
       edit.textContent = "Edit";
+      edit.disabled = item.status === "sending";
       edit.setAttribute("aria-label", "Edit queued message");
       edit.addEventListener("click", () => this._editQueued(item.clientCommandId));
 
@@ -1876,6 +1878,7 @@ export class NoeComposerElement extends HTMLElement {
       discard.type = "button";
       discard.className = "pill-btn danger";
       discard.textContent = "Discard";
+      discard.disabled = item.status === "sending";
       discard.setAttribute("aria-label", "Discard queued message");
       discard.addEventListener("click", () => this._discardQueued(item.clientCommandId));
 
@@ -1888,17 +1891,15 @@ export class NoeComposerElement extends HTMLElement {
 
   _sendQueuedNow(commandId) {
     const queue = this._getQueue(this.threadId);
-    const idx = queue.findIndex((item) => item.clientCommandId === commandId);
-    if (idx < 0) return;
-    const [item] = queue.splice(idx, 1);
-    this._renderQueue();
+    const item = queue.find((item) => item.clientCommandId === commandId);
+    if (item?.status !== "queued") return;
+    this._clearError();
 
     const reusedCommandId = item.clientCommandId || item.messageId || generateUuidV7();
     const reusedMessageId = item.messageId || reusedCommandId;
     const payload = {
       clientCommandId: reusedCommandId,
       messageId: reusedMessageId,
-      promoteFromCommandId: reusedCommandId,
       threadId: item.threadId || this.threadId,
       text: item.text,
       mode: "send",
@@ -1916,7 +1917,7 @@ export class NoeComposerElement extends HTMLElement {
       }),
     );
 
-    this._dispatchAndSubmit(payload);
+    return this._dispatchAndSubmit(payload);
   }
 
   _editQueued(commandId) {
@@ -2009,7 +2010,6 @@ export class NoeComposerElement extends HTMLElement {
     const commandId = generateUuidV7();
     const payload = {
       clientCommandId: commandId,
-      messageId: commandId,
       threadId: this.threadId,
       text: trimmed,
       mode,
@@ -2025,8 +2025,7 @@ export class NoeComposerElement extends HTMLElement {
 
     if (isQueued) {
       const queue = this._getQueue(this.threadId);
-      queue.push({ ...payload, status: "queued", error: "" });
-      this._renderQueue();
+      queue.push({ ...payload, status: "pending", error: "" });
       this.clearDraft();
     }
 
@@ -2040,18 +2039,36 @@ export class NoeComposerElement extends HTMLElement {
     }
   }
 
-  _dispatchAndSubmit(payload) {
+  async _dispatchAndSubmit(payload) {
+    const enqueue = payload.mode === "queue" || payload.mode === "queued";
+    const promote = payload.mode === "send" && !!payload.messageId;
+    const queue = enqueue || promote ? this._getQueue(payload.threadId) : null;
+    const item = queue?.find((q) => q.clientCommandId === payload.clientCommandId);
+    if (queue) {
+      if (!item || (promote && item.status !== "queued")) return false;
+      item.status = promote ? "sending" : "pending";
+      item.error = "";
+      this._renderQueue();
+    }
+
     const sendEvent = new CustomEvent("noe-send", {
       bubbles: true,
       composed: true,
       cancelable: true,
       detail: payload,
     });
-    const shouldPost = this.dispatchEvent(sendEvent);
-    if (!shouldPost) {
-      return Promise.resolve(true);
+    const ok = this.dispatchEvent(sendEvent) ? await this._submitPayload(payload) : !queue;
+    if (item) {
+      if (promote && ok) {
+        const index = queue.indexOf(item);
+        if (index >= 0) queue.splice(index, 1);
+      } else {
+        item.status = promote || ok ? "queued" : "failed";
+        item.error = ok ? "" : "unsent";
+      }
+      this._renderQueue();
     }
-    return this._submitPayload(payload);
+    return ok;
   }
 
   async _submitPayload(payload) {
@@ -2074,8 +2091,7 @@ export class NoeComposerElement extends HTMLElement {
         },
         body: JSON.stringify({
           clientCommandId: payload.clientCommandId,
-          messageId: payload.messageId ?? payload.clientCommandId,
-          promoteFromCommandId: payload.promoteFromCommandId,
+          messageId: payload.messageId,
           text: payload.text,
           mode: payload.mode,
           kind: payload.kind,
@@ -2088,15 +2104,6 @@ export class NoeComposerElement extends HTMLElement {
 
       if (!response.ok) {
         throw new Error(`Send failed (HTTP ${response.status})`);
-      }
-
-      if (payload.mode === "queue" || payload.mode === "queued") {
-        const queue = this._getQueue(payload.threadId);
-        const item = queue.find((q) => q.clientCommandId === payload.clientCommandId);
-        if (item) {
-          item.error = "";
-          this._renderQueue();
-        }
       }
 
       this.dispatchEvent(
@@ -2116,14 +2123,6 @@ export class NoeComposerElement extends HTMLElement {
     } catch (err) {
       if (err?.name === "AbortError") return false;
       const message = err instanceof Error ? err.message : "Failed to send message";
-      if (payload.mode === "queue" || payload.mode === "queued") {
-        const queue = this._getQueue(payload.threadId);
-        const item = queue.find((q) => q.clientCommandId === payload.clientCommandId);
-        if (item) {
-          item.error = "unsent";
-          this._renderQueue();
-        }
-      }
       this._lastFailedSend = payload;
       this._showError(message, true);
       return false;
