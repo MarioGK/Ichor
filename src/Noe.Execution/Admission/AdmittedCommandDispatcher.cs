@@ -69,11 +69,18 @@ public sealed class AdmittedCommandDispatcher(
         if (result.Status == SessionBridgeStatus.Busy && lease.Attempt < lease.MaxAttempts)
             return await FailAsync(lease, "Busy", false, CancellationToken.None);
 
-        var completed = await admission.CompleteAsync(command.CommandId,
-            JsonSerializer.Serialize(result, NoeJsonConventions.Options), CancellationToken.None);
-        if (!completed.IsSuccess)
-            return await FailAsync(lease, completed.Error.Code.ToString(), true, CancellationToken.None);
-        return await AckAsync(lease, CancellationToken.None);
+        string resultJson = JsonSerializer.Serialize(result, NoeJsonConventions.Options);
+        var (completionCheck, storedReceipt) = await admission.CompleteDispatchedAsync(lease, admitted, resultJson, CancellationToken.None);
+        return completionCheck switch
+        {
+            DispatchCheck.Ready => await AckAsync(lease, CancellationToken.None),
+            DispatchCheck.Completed => storedReceipt?.ResultJson == resultJson
+                ? await AckAsync(lease, CancellationToken.None)
+                : await FailAsync(lease, "IdempotencyConflict", true, CancellationToken.None),
+            DispatchCheck.LeaseLost => CommandDispatchOutcome.LeaseLost,
+            DispatchCheck.ThreadFrozen => await FailAsync(lease, completionCheck.ToString(), false, CancellationToken.None),
+            _ => await FailAsync(lease, completionCheck.ToString(), true, CancellationToken.None),
+        };
     }
 
     private static AdmittedCommand? Decode(QueueLease lease)

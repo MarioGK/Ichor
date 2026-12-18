@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Ui;
+using Noe.Execution.Admission;
 
 namespace Noe.Execution.Events;
 
@@ -53,7 +54,8 @@ public static class NoeExecutionEventsServiceCollectionExtensions
             sp.GetRequiredService<IOutboxRetirementLog>(),
             sp.GetService<IRunAttemptStore>(),
             sp.GetService<TimeProvider>(),
-            sp.GetService<ILogger<FourLaneOutbox>>()));
+            sp.GetService<ILogger<FourLaneOutbox>>(),
+            sp.GetService<AdmittedCommandDispatcher>()));
         services.TryAddSingleton<IOutboxEffectEnqueuer>(sp => sp.GetRequiredService<FourLaneOutbox>());
 
         services.TryAddSingleton(sp =>
