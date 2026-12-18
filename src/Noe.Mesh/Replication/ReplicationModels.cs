@@ -107,7 +107,8 @@ internal sealed record ReplicationHeader(
     long TipSeq = 0,
     long TipByteEnd = 0,
     Sha256Digest? TipSha256 = null,
-    CommittedHistoricalBoundary? HistoricalBoundary = null);
+    CommittedHistoricalBoundary? HistoricalBoundary = null,
+    long? StagedByteEnd = null);
 
 internal sealed record DecodedReplicationMessage(
     ReplicationMessageKind Kind,

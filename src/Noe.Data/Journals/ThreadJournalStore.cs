@@ -239,7 +239,7 @@ public sealed class ThreadJournalStore
     /// Verifies raw JSONL frame chunk bytes against <c>v</c>, <c>seq</c>, <c>prevSha256</c>, <c>len</c>, <c>sha256</c>,
     /// and <c>gen</c>, then appends atomically using fsync-before-reference.
     /// </summary>
-    public async ValueTask<JournalAppendResult> AppendVerifiedFramesAsync(
+    public ValueTask<JournalAppendResult> AppendVerifiedFramesAsync(
         ThreadId threadId,
         JournalGeneration generation,
         long expectedOffset,
@@ -248,6 +248,23 @@ public sealed class ThreadJournalStore
         OwnerEpoch? expectedEpoch = null,
         OwnerEpoch? maxAllowedEpoch = null,
         CancellationToken ct = default)
+        => AppendVerifiedFramesAsync(threadId, generation, expectedOffset, chunkBytes, expectedChunkDigest,
+            expectedEpoch, maxAllowedEpoch, tryCommitUnderFence: null, ct);
+
+    /// <summary>
+    /// Optionally fence reference publication inside the journal lock after fsync. The callback must
+    /// commit the batch under the ownership fence or return false without publishing any references.
+    /// </summary>
+    public async ValueTask<JournalAppendResult> AppendVerifiedFramesAsync(
+        ThreadId threadId,
+        JournalGeneration generation,
+        long expectedOffset,
+        ReadOnlyMemory<byte> chunkBytes,
+        Sha256Digest? expectedChunkDigest,
+        OwnerEpoch? expectedEpoch,
+        OwnerEpoch? maxAllowedEpoch,
+        Func<IReadOnlyList<JournalFrameReference>, CancellationToken, ValueTask<bool>>? tryCommitUnderFence,
+        CancellationToken ct)
     {
         if (expectedOffset < 0)
             throw new ArgumentOutOfRangeException(nameof(expectedOffset), expectedOffset, "Offset must be non-negative.");
@@ -327,16 +344,40 @@ public sealed class ThreadJournalStore
                 }
 
                 stream.Seek(committedByteEnd, SeekOrigin.Begin);
-                await stream.WriteAsync(chunkBytes, ct).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
+                try
+                {
+                    await stream.WriteAsync(chunkBytes, ct).ConfigureAwait(false);
+                    stream.Flush(flushToDisk: true);
+
+                    if (tryCommitUnderFence is not null &&
+                        !await tryCommitUnderFence(ToFrameReferences(storedFrames, recoveredOrphan: false), ct).ConfigureAwait(false))
+                    {
+                        throw new JournalVerificationException(JournalQuarantineReason.EpochMismatch,
+                            $"Ownership changed before committing journal '{threadId.Value}/{generation.Value}'.");
+                    }
+                }
+                catch when (tryCommitUnderFence is not null)
+                {
+                    // Never let recovery adopt a rejected or cancelled tail. Check the reference
+                    // first in case the commit succeeded before a store reported an error.
+                    if (await _referenceStore.GetReferenceAsync(threadId, generation, CancellationToken.None).ConfigureAwait(false) == lastRef)
+                    {
+                        stream.SetLength(committedByteEnd);
+                        stream.Flush(flushToDisk: true);
+                    }
+                    throw;
+                }
             }
 
             var tip = storedFrames[^1];
-            await _referenceStore.CommitFramesAsync(
-                threadId,
-                generation,
-                ToFrameReferences(storedFrames, recoveredOrphan: false),
-                ct).ConfigureAwait(false);
+            if (tryCommitUnderFence is null)
+            {
+                await _referenceStore.CommitFramesAsync(
+                    threadId,
+                    generation,
+                    ToFrameReferences(storedFrames, recoveredOrphan: false),
+                    ct).ConfigureAwait(false);
+            }
 
             var committedRef = new JournalReference(threadId, generation, tip.Frame.Seq, tip.ByteEnd, tip.LineDigest);
             return new JournalAppendResult(storedFrames, committedRef);
