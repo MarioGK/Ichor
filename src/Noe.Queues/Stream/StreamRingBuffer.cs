@@ -223,7 +223,6 @@ internal sealed class StreamRingBuffer
 
     public bool TryRead(
         long afterSeq,
-        long requiredMinMaxSeq,
         WorkspaceId workspaceId,
         TopicSet topics,
         int maxCount,
@@ -241,15 +240,7 @@ internal sealed class StreamRingBuffer
                 return false;
             }
 
-            if (requiredMinMaxSeq > _publishedMaxSeq)
-            {
-                matches = [];
-                scannedToSeq = afterSeq;
-                hasMore = false;
-                return false;
-            }
-
-            if (_pendingSeqs.Count > 0 && _pendingSeqs.Min <= Math.Max(requiredMinMaxSeq, _publishedMaxSeq))
+            if (_pendingSeqs.Count > 0)
             {
                 matches = [];
                 scannedToSeq = afterSeq;

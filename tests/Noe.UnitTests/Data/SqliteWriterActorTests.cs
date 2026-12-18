@@ -480,6 +480,33 @@ public sealed class SqliteWriterActorTests(ITestOutputHelper output) : IDisposab
         Assert.Single(notifier.Published);
     }
 
+    [Fact]
+    public async Task CommitNotifier_shares_single_monotonic_sequence_between_PublishNext_and_writer_actor()
+    {
+        var notifier = new CommitNotifier();
+        await using var writer = new MainSqliteWriterActor(Database, notifier);
+        await CreateItemsAsync(writer);
+
+        long lastBurstSeq = 0;
+        for (int i = 0; i < 25; i++)
+        {
+            lastBurstSeq = notifier.PublishNext([Jobs]);
+        }
+
+        Assert.Equal(25L, lastBurstSeq);
+        Assert.Equal(25L, notifier.CurrentSequence);
+
+        using var cts = new CancellationTokenSource(Timeout);
+        var waitTask = notifier.WaitAsync(TopicSet.From(Jobs), lastBurstSeq, cts.Token).AsTask();
+        Assert.False(waitTask.IsCompleted);
+
+        var receipt = await InsertAsync(writer, 100);
+        long wokenSeq = await waitTask.WaitAsync(Timeout, cts.Token);
+
+        Assert.True(wokenSeq > lastBurstSeq, $"Expected wokenSeq > {lastBurstSeq}, observed {wokenSeq}.");
+        Assert.Equal(receipt.PostCommitCommitSeq, wokenSeq);
+    }
+
     private static TaskCompletionSource NewGate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private static ValueTask DrainAsync(SqliteWriterActor writer) =>

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Queues;
 
 namespace Noe.Queues.Engine;
@@ -27,6 +28,7 @@ public static class QueueEngineServiceCollectionExtensions
             sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<INoeQueue>(sp => sp.GetRequiredService<SqliteQueueEngine>());
         services.TryAddSingleton<IQueueMaintenance>(sp => sp.GetRequiredService<SqliteQueueEngine>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueEngineStartupHostedService>());
 
         return services;
     }

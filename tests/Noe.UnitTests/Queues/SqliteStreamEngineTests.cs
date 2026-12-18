@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Ui;
+using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Queues.Stream;
 using Xunit.Abstractions;
@@ -764,6 +765,84 @@ public sealed class SqliteStreamEngineTests(ITestOutputHelper output) : IDisposa
         }
     }
 
+    [Fact]
+    public async Task SubscribeAsync_WakesAfterRestartWhenDurableStreamSeqExceedsFreshNotificationSeq_AndNeverAdvancesCursorFromNotifySeq()
+    {
+        string path = DbPath("noe-stream-restart.db");
+        var ws = WorkspaceId.New();
+        var topic = new TopicKey("thread:restart-h5");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 15, 0, 0, TimeSpan.Zero));
+
+        // Seed durable stream_events up to stream_seq = 1000 prior to restart.
+        await using (var seedConn = await OpenConfiguredAsync(path, fullDurability: false))
+        {
+            await StreamSchemaSql.InitializeStreamDbAsync(seedConn);
+            await using var cmd = seedConn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO stream_events (
+                  stream_seq, topic, workspace_id, kind, payload_json, created_at_ms
+                ) VALUES (
+                  1000, @topic, @ws, 'token.delta', '{"seed":1000}', @now
+                );
+                """;
+            cmd.Parameters.AddWithValue("@topic", topic.Value);
+            cmd.Parameters.AddWithValue("@ws", ws.Value);
+            cmd.Parameters.AddWithValue("@now", clock.GetUtcNow().ToUnixTimeMilliseconds());
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        // Simulate process restart with a brand-new CommitNotifier (seq = 0) and StreamSqliteWriterActor.
+        var freshNotifier = new CommitNotifier();
+        await using var freshWriter = new StreamSqliteWriterActor(path, freshNotifier, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero });
+        await using var readPool = new SqliteReadConnectionPool(path);
+        var stream = new SqliteEventStream(
+            freshWriter,
+            freshNotifier,
+            async ct => await readPool.OpenAsync(ct),
+            new StreamEngineOptions { InMemoryRingCapacity = 16 },
+            clock);
+        await stream.InitializeAsync();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var sub = new StreamSubscription(ws, TopicSet.From(topic), MaxBatchSize: 10);
+        await using var enumerator = stream.SubscribeAsync(sub, afterSeq: 1000, cts.Token).GetAsyncEnumerator(cts.Token);
+
+        var firstNextTask = enumerator.MoveNextAsync().AsTask();
+        await Task.Delay(30, cts.Token);
+        Assert.False(firstNextTask.IsCompleted);
+
+        // Fresh writer batch #1 (notification seq = 1 << durable stream_seq = 1000) MUST wake the subscriber!
+        long seq1001 = await stream.AppendAsync(
+            new StreamAppend(topic, ws, "token.delta", "{\"postRestart\":1}", clock.GetUtcNow()),
+            cts.Token);
+        Assert.Equal(1001L, seq1001);
+        Assert.Equal(1L, freshNotifier.CurrentSequence);
+
+        Assert.True(await firstNextTask.WaitAsync(TimeSpan.FromSeconds(3), cts.Token));
+        Assert.Single(enumerator.Current.Entries);
+        Assert.Equal(1001L, enumerator.Current.Entries[0].Seq);
+        Assert.Equal(1001L, enumerator.Current.NextSeq);
+
+        // Now advance CommitNotifier far ahead of durable stream_seq (e.g., 50,000 unrelated commits).
+        // The subscriber's durable stream cursor MUST NOT jump to 50,000 and skip stream_seq = 1002!
+        freshNotifier.Publish([topic], 50_000L);
+
+        var secondNextTask = enumerator.MoveNextAsync().AsTask();
+        await Task.Delay(30, cts.Token);
+        Assert.False(secondNextTask.IsCompleted);
+
+        long seq1002 = await stream.AppendAsync(
+            new StreamAppend(topic, ws, "token.delta", "{\"postRestart\":2}", clock.GetUtcNow()),
+            cts.Token);
+        Assert.Equal(1002L, seq1002);
+        Assert.Equal(50_001L, freshNotifier.CurrentSequence);
+
+        Assert.True(await secondNextTask.WaitAsync(TimeSpan.FromSeconds(3), cts.Token));
+        Assert.Single(enumerator.Current.Entries);
+        Assert.Equal(1002L, enumerator.Current.Entries[0].Seq);
+        Assert.Equal(1002L, enumerator.Current.NextSeq);
+    }
+
     private static async Task<List<StreamEntry>> ReadEntriesAsync(
         SqliteEventStream stream,
         StreamSubscription subscription,
@@ -893,6 +972,7 @@ public sealed class SqliteStreamEngineTests(ITestOutputHelper output) : IDisposa
         : IStreamWriteExecutor, IAsyncDisposable
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
+        private long _notifySeq;
 
         public async ValueTask<T> ExecuteAsync<T>(
             Func<IStreamWriteUnit, CancellationToken, ValueTask<T>> operation,
@@ -915,9 +995,11 @@ public sealed class SqliteStreamEngineTests(ITestOutputHelper output) : IDisposa
                     throw;
                 }
 
-                if (unit.Topics.Count > 0 && unit.PostCommitCommitSeq > 0)
+                if (unit.Topics.Count > 0)
                 {
-                    notifier.Publish(unit.Topics.ToArray(), unit.PostCommitCommitSeq);
+                    long seq = Interlocked.Increment(ref _notifySeq);
+                    unit.PostCommitCommitSeq = seq;
+                    notifier.Publish(unit.Topics.ToArray(), seq);
                 }
 
                 return result;

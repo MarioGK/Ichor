@@ -5,7 +5,12 @@ using Noe.Primitives;
 
 namespace Noe.Data.Writers;
 
-public sealed class CommitNotifier : ICommitNotifier
+public interface ICommitSequenceSource
+{
+    long NextSequence();
+}
+
+public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
 {
     private sealed class State(long latestSeq)
     {
@@ -38,18 +43,47 @@ public sealed class CommitNotifier : ICommitNotifier
 
     private readonly ConcurrentDictionary<TopicKey, TopicSignal> _topics = new();
     private readonly TopicSignal _all = new();
+    private long _sequence;
+
+    public long CurrentSequence => Volatile.Read(ref _sequence);
+
+    public long NextSequence() => Interlocked.Increment(ref _sequence);
+
+    public long PublishNext(ReadOnlySpan<TopicKey> topics)
+    {
+        if (topics.IsEmpty)
+            return 0;
+
+        long seq = NextSequence();
+        Publish(topics, seq);
+        return seq;
+    }
 
     public void Publish(ReadOnlySpan<TopicKey> topics, long commitSeq)
     {
         if (topics.IsEmpty)
             return;
 
+        ObserveSequence(commitSeq);
         foreach (var topic in topics)
             _topics.GetOrAdd(topic, static _ => new TopicSignal()).Publish(commitSeq);
 
         // Two writers can finish publishing in reverse order. Always pulse after updating
         // the topic index, even when the global high-water mark is already higher.
         _all.Publish(commitSeq, alwaysWake: true);
+    }
+
+    private void ObserveSequence(long seq)
+    {
+        while (true)
+        {
+            long current = Volatile.Read(ref _sequence);
+            if (seq <= current)
+                return;
+
+            if (Interlocked.CompareExchange(ref _sequence, seq, current) == current)
+                return;
+        }
     }
 
     public async ValueTask<long> WaitAsync(TopicSet topics, long afterSeq, CancellationToken ct = default)
