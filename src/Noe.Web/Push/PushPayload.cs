@@ -227,14 +227,29 @@ public sealed record VapidPublicKeyResponse(
 
 public sealed record PushSubscriptionKeysDto(
     [property: JsonPropertyName("p256dh")] string? P256dh,
-    [property: JsonPropertyName("auth")] string? Auth);
+    [property: JsonPropertyName("auth")] string? Auth)
+{
+    public override string ToString() =>
+        $"PushSubscriptionKeysDto {{ P256dh = {(P256dh is null ? "null" : "[REDACTED]")}, Auth = {(Auth is null ? "null" : "[REDACTED]")} }}";
+}
 
 public sealed record PushSubscribeRequest(
     [property: JsonPropertyName("endpoint")] string? Endpoint,
     [property: JsonPropertyName("p256dh")] string? P256dh = null,
     [property: JsonPropertyName("auth")] string? Auth = null,
     [property: JsonPropertyName("keys")] PushSubscriptionKeysDto? Keys = null,
-    [property: JsonPropertyName("deviceLabel")] string? DeviceLabel = null);
+    [property: JsonPropertyName("deviceLabel")] string? DeviceLabel = null)
+{
+    public override string ToString()
+    {
+        string origin = Endpoint is null
+            ? "null"
+            : Uri.TryCreate(Endpoint, UriKind.Absolute, out Uri? uri)
+                ? uri.GetLeftPart(UriPartial.Authority)
+                : "[invalid]";
+        return $"PushSubscribeRequest {{ Origin = {origin}, P256dh = {(P256dh is null ? "null" : "[REDACTED]")}, Auth = {(Auth is null ? "null" : "[REDACTED]")}, Keys = {(Keys is null ? "null" : "[REDACTED]")}, DeviceLabel = {DeviceLabel} }}";
+    }
+}
 
 public sealed record PushSubscribeResponse(
     [property: JsonPropertyName("subscribed")] bool Subscribed,

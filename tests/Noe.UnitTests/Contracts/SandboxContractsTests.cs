@@ -52,6 +52,16 @@ public sealed class SandboxContractsTests
         Assert.False(SandboxDefaults.IsValidGuestPath("/%252568ealth"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/%252fhealth"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/a/../%2568ealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%252e%252e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%252e%252e/health/"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%252e%252e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%2525252568ealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%252525252568ealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%252f/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/health%00"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%00health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%5chealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a\\..\\health"));
 
         foreach (int reservedPort in new[] { 22022, 22023, 3737, 7681 })
             Assert.True(SandboxDefaults.IsReservedGuestPort(reservedPort));
@@ -167,6 +177,28 @@ public sealed class SandboxContractsTests
 
         var intentKey = new IntentKey("intent-123");
         Assert.Equal("sbx-create-intent-123", SandboxDefaults.FormatCreateIdempotencyKey(intentKey));
+    }
+
+    [Fact]
+    public void SandboxCreateRequest_ToString_RedactsBootstrapEnrollmentToken()
+    {
+        const string secretToken = "enroll-secret-token-xyz-987";
+        var withToken = new SandboxCreateRequest(
+            SandboxId.New(),
+            "default",
+            SandboxPoolType.Default,
+            "us",
+            SandboxShape.Small4x16,
+            BootstrapEnrollmentToken: secretToken);
+
+        string redacted = withToken.ToString();
+        Assert.DoesNotContain(secretToken, redacted, StringComparison.Ordinal);
+        Assert.Contains("BootstrapEnrollmentToken = [REDACTED]", redacted, StringComparison.Ordinal);
+
+        var withoutToken = withToken with { BootstrapEnrollmentToken = null };
+        string unpopulated = withoutToken.ToString();
+        Assert.Contains("BootstrapEnrollmentToken = null", unpopulated, StringComparison.Ordinal);
+        Assert.DoesNotContain("[REDACTED]", unpopulated, StringComparison.Ordinal);
     }
 
     [Fact]

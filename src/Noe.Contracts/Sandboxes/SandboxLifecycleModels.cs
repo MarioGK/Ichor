@@ -1,3 +1,4 @@
+using System.Text;
 using Noe.Primitives;
 
 namespace Noe.Contracts.Sandboxes;
@@ -74,6 +75,39 @@ public sealed record SandboxCreateRequest(
         }
 
         return NoeResult<SandboxCreateRequest>.Success(this);
+    }
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("SandboxId = ");
+        builder.Append(SandboxId);
+        builder.Append(", PoolName = ");
+        builder.Append(PoolName);
+        builder.Append(", RuntimeType = ");
+        builder.Append(RuntimeType);
+        builder.Append(", Region = ");
+        builder.Append(Region);
+        builder.Append(", Shape = ");
+        builder.Append(Shape);
+        builder.Append(", DiskGb = ");
+        builder.Append(DiskGb);
+        builder.Append(", FromSnapshotId = ");
+        builder.Append(FromSnapshotId);
+        builder.Append(", AutoSleep = ");
+        builder.Append(AutoSleep);
+        builder.Append(", IdleTimeoutSeconds = ");
+        builder.Append(IdleTimeoutSeconds);
+        builder.Append(", AutoWake = ");
+        builder.Append(AutoWake);
+        builder.Append(", AutoDeleteSeconds = ");
+        builder.Append(AutoDeleteSeconds);
+        builder.Append(", GuestPort = ");
+        builder.Append(GuestPort);
+        builder.Append(", BootstrapEnrollmentToken = ");
+        builder.Append(BootstrapEnrollmentToken is null ? "null" : "[REDACTED]");
+        builder.Append(", Metadata = ");
+        builder.Append(Metadata);
+        return true;
     }
 }
 
