@@ -421,12 +421,15 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
         AuthorityTerm authorityTerm,
         DateTimeOffset now,
         DateTimeOffset expiresAt,
-        CancellationToken ct) =>
+        CancellationToken ct,
+        INoeQueue? queue = null) =>
         _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
                 long nowMs = now.ToUnixTimeMilliseconds();
                 long expiresAtMs = expiresAt.ToUnixTimeMilliseconds();
+                // Compare, return and enqueue exactly the timestamp stored by SQLite.
+                var storedExpiry = DateTimeOffset.FromUnixTimeMilliseconds(expiresAtMs);
 
                 NeedsYouRequestRecord? request = await ReadNeedsYouRequestAsync(unit.Connection, unit.Transaction, requestId, token)
                     .ConfigureAwait(false);
@@ -492,24 +495,12 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
                             int rows = await renewReq.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                             if (rows != 1)
                             {
-                                return new NeedsYouMutationResult(
-                                    NeedsYouMutationStatus.VersionConflict,
-                                    Kind: request.Kind,
-                                    WorkspaceId: request.WorkspaceId,
-                                    ProjectId: request.ProjectId,
-                                    Message: $"Concurrent version conflict renewing request '{requestId.Value}'.");
+                                throw new InvalidOperationException($"Failed to advance needs_you row '{requestId.Value}' after renewing claim.");
                             }
                         }
 
                         var claimedAt = DateTimeOffset.FromUnixTimeMilliseconds(existingClaim.ClaimedAtMs);
-                        unit.RegisterPostCommitTopic(new TopicKey($"needs_you:{requestId.Value}"));
-                        return new NeedsYouMutationResult(
-                            NeedsYouMutationStatus.Renewed,
-                            Claim: new NeedsYouClaimResult(requestId, NeedsYouState.Claimed, renewedVersion, claimantUserId, claimedAt, expiresAt),
-                            ExistingClaimant: claimantUserId,
-                            Kind: request.Kind,
-                            WorkspaceId: request.WorkspaceId,
-                            ProjectId: request.ProjectId);
+                        return await CommitClaimAsync(claimedAt, renewed: true).ConfigureAwait(false);
                     }
 
                     var winner = new UserId(existingClaim.ClaimedByUserId);
@@ -607,13 +598,24 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
                     }
                 }
 
-                unit.RegisterPostCommitTopic(new TopicKey($"needs_you:{requestId.Value}"));
-                return new NeedsYouMutationResult(
-                    NeedsYouMutationStatus.Succeeded,
-                    Claim: new NeedsYouClaimResult(requestId, NeedsYouState.Claimed, nextVersion, claimantUserId, now, expiresAt),
-                    Kind: request.Kind,
-                    WorkspaceId: request.WorkspaceId,
-                    ProjectId: request.ProjectId);
+                return await CommitClaimAsync(now, renewed: false).ConfigureAwait(false);
+
+                async ValueTask<NeedsYouMutationResult> CommitClaimAsync(DateTimeOffset claimedAt, bool renewed)
+                {
+                    long version = request.Version + 1;
+                    var audit = NeedsYouClaimAudit.Create(request, claimantUserId, authorityTerm, now, storedExpiry, renewed);
+                    await AppendAuditAsync(unit, audit, token).ConfigureAwait(false);
+                    queue?.Enqueue(unit, NeedsYouClaimDeadline.Queue,
+                        new NeedsYouClaimDeadline(requestId, version, storedExpiry).ToEnqueueRequest(claimantUserId, authorityTerm));
+                    unit.RegisterPostCommitTopic(new TopicKey($"needs_you:{requestId.Value}"));
+                    return new NeedsYouMutationResult(
+                        renewed ? NeedsYouMutationStatus.Renewed : NeedsYouMutationStatus.Succeeded,
+                        Claim: new NeedsYouClaimResult(requestId, NeedsYouState.Claimed, version, claimantUserId, claimedAt, storedExpiry),
+                        ExistingClaimant: renewed ? claimantUserId : null,
+                        Kind: request.Kind,
+                        WorkspaceId: request.WorkspaceId,
+                        ProjectId: request.ProjectId);
+                }
             },
             ct);
 
@@ -628,7 +630,6 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
         _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
-                long nowMs = now.ToUnixTimeMilliseconds();
                 NeedsYouRequestRecord? request = await ReadNeedsYouRequestAsync(unit.Connection, unit.Transaction, requestId, token)
                     .ConfigureAwait(false);
                 if (request is null)
@@ -640,7 +641,7 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
 
                 ClaimRow? claim = await ReadClaimRowAsync(unit.Connection, unit.Transaction, requestId, token)
                     .ConfigureAwait(false);
-                if (request.State != NeedsYouState.Claimed || claim is null || claim.ReleasedAtMs is not null)
+                if (request.State != NeedsYouState.Claimed || claim is null || claim.ReleasedAtMs is not null || claim.ExpiresAtMs <= now.ToUnixTimeMilliseconds())
                 {
                     return new NeedsYouMutationResult(
                         NeedsYouMutationStatus.InvalidState,
@@ -671,44 +672,79 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
                         Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}.");
                 }
 
-                await using (DbCommand releaseClaim = CreateCommand(unit, """
-                    DELETE FROM needs_you_claims WHERE request_id = @request_id;
-                    """))
-                {
-                    AddParam(releaseClaim, "@request_id", requestId.Value);
-                    await releaseClaim.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
-
-                long nextVersion = request.Version + 1;
-                await using (DbCommand updateReq = CreateCommand(unit, """
-                    UPDATE needs_you
-                    SET state = @state,
-                        claimed_by_user_id = NULL,
-                        claimed_at_ms = NULL,
-                        version = @next_version,
-                        authority_term = @authority_term,
-                        updated_at_ms = @updated_at_ms
-                    WHERE request_id = @request_id AND version = @current_version;
-                    """))
-                {
-                    AddParam(updateReq, "@state", NeedsYouState.Open.ToString());
-                    AddParam(updateReq, "@next_version", nextVersion);
-                    AddParam(updateReq, "@authority_term", authorityTerm.Value);
-                    AddParam(updateReq, "@updated_at_ms", nowMs);
-                    AddParam(updateReq, "@request_id", requestId.Value);
-                    AddParam(updateReq, "@current_version", request.Version);
-                    await updateReq.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
-
-                unit.RegisterPostCommitTopic(new TopicKey($"needs_you:{requestId.Value}"));
+                await ReopenAsync(unit, request, authorityTerm, now, token).ConfigureAwait(false);
+                var audit = NeedsYouClaimAudit.Create(request, actorUserId, authorityTerm, now, expiresAt: null);
+                await AppendAuditAsync(unit, audit, token).ConfigureAwait(false);
                 return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.Succeeded,
-                    Claim: new NeedsYouClaimResult(requestId, NeedsYouState.Open, nextVersion, null, null, null),
+                    Claim: new NeedsYouClaimResult(requestId, NeedsYouState.Open, request.Version + 1, null, null, null),
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId);
             },
             ct);
+
+    public ValueTask<bool> TryReopenExpiredClaimAsync(
+        RequestId requestId,
+        long expectedVersion,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset now,
+        AuthorityTerm authorityTerm,
+        CancellationToken ct) =>
+        _writeExecutor.ExecuteAsync(
+            async (unit, token) =>
+            {
+                var request = await ReadNeedsYouRequestAsync(unit.Connection, unit.Transaction, requestId, token)
+                    .ConfigureAwait(false);
+                if (request is not { State: NeedsYouState.Claimed } || request.Version != expectedVersion
+                    || request.ClaimExpiresAt != expectedExpiresAtUtc || now < expectedExpiresAtUtc)
+                {
+                    return false;
+                }
+
+                await ReopenAsync(unit, request, authorityTerm, now, token).ConfigureAwait(false);
+                return true;
+            },
+            ct);
+
+    private static async ValueTask ReopenAsync(IWriteUnit unit, NeedsYouRequestRecord request,
+        AuthorityTerm authorityTerm, DateTimeOffset now, CancellationToken token)
+    {
+        RequestId requestId = request.RequestId;
+        await using (DbCommand releaseClaim = CreateCommand(unit, """
+            DELETE FROM needs_you_claims WHERE request_id = @request_id;
+            """))
+        {
+            AddParam(releaseClaim, "@request_id", requestId.Value);
+            await releaseClaim.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        long nextVersion = request.Version + 1;
+        await using (DbCommand updateReq = CreateCommand(unit, """
+            UPDATE needs_you
+            SET state = @state,
+                claimed_by_user_id = NULL,
+                claimed_at_ms = NULL,
+                version = @next_version,
+                authority_term = @authority_term,
+                updated_at_ms = @updated_at_ms
+            WHERE request_id = @request_id AND version = @current_version;
+            """))
+        {
+            AddParam(updateReq, "@state", NeedsYouState.Open.ToString());
+            AddParam(updateReq, "@next_version", nextVersion);
+            AddParam(updateReq, "@authority_term", authorityTerm.Value);
+            AddParam(updateReq, "@updated_at_ms", now.ToUnixTimeMilliseconds());
+            AddParam(updateReq, "@request_id", requestId.Value);
+            AddParam(updateReq, "@current_version", request.Version);
+            if (await updateReq.ExecuteNonQueryAsync(token).ConfigureAwait(false) != 1)
+            {
+                throw new InvalidOperationException($"Failed to reopen needs_you row '{requestId.Value}'.");
+            }
+        }
+
+        unit.RegisterPostCommitTopic(new TopicKey($"needs_you:{requestId.Value}"));
+    }
 
     public ValueTask<NeedsYouMutationResult> TryAnswerNeedsYouAsync(
         RequestId requestId,
@@ -1075,49 +1111,49 @@ public sealed class SqliteMultiplayerStore : IMultiplayerStore
     public ValueTask<AuditRecord> AppendAuditAsync(AuditRecord record, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(record);
-        return _writeExecutor.ExecuteAsync(
-            async (unit, token) =>
-            {
-                AuditLogEntry e = record.Entry;
-                await using (DbCommand insert = CreateCommand(unit, """
-                    INSERT INTO audit_log
-                      (audit_id, workspace_id, actor_user_id, run_as_user_id, run_as_policy, grant_id,
-                       authority_term, action, target_kind, target_id, details_digest, created_at_ms)
-                    VALUES
-                      (@audit_id, @workspace_id, @actor_user_id, @run_as_user_id, @run_as_policy, @grant_id,
-                       @authority_term, @action, @target_kind, @target_id, @details_digest, @created_at_ms);
-                    """))
-                {
-                    AddParam(insert, "@audit_id", e.AuditId);
-                    AddParam(insert, "@workspace_id", e.WorkspaceId.Value);
-                    AddParam(insert, "@actor_user_id", e.Attribution.ActorUserId?.Value);
-                    AddParam(insert, "@run_as_user_id", e.Attribution.RunAsUserId?.Value);
-                    AddParam(insert, "@run_as_policy", AuditJsonlFormatter.ToPolicyDbValue(e.Attribution.RunAsPolicy));
-                    AddParam(insert, "@grant_id", e.Attribution.GrantId?.Value);
-                    AddParam(insert, "@authority_term", e.Attribution.AuthorityTerm.Value);
-                    AddParam(insert, "@action", e.Action);
-                    AddParam(insert, "@target_kind", e.Target.Kind);
-                    AddParam(insert, "@target_id", e.Target.Id);
-                    AddParam(insert, "@details_digest", e.DetailsDigest.Value);
-                    AddParam(insert, "@created_at_ms", e.At.ToUnixTimeMilliseconds());
-                    await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
+        return _writeExecutor.ExecuteAsync((unit, token) => AppendAuditAsync(unit, record, token), ct);
+    }
 
-                await using (DbCommand meta = CreateCommand(unit, """
-                    INSERT INTO audit_log_meta (audit_id, project_id, summary)
-                    VALUES (@audit_id, @project_id, @summary);
-                    """))
-                {
-                    AddParam(meta, "@audit_id", e.AuditId);
-                    AddParam(meta, "@project_id", record.ProjectId?.Value ?? e.Target.ProjectId?.Value);
-                    AddParam(meta, "@summary", record.Summary);
-                    await meta.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
+    private static async ValueTask<AuditRecord> AppendAuditAsync(IWriteUnit unit, AuditRecord record, CancellationToken token)
+    {
+        AuditLogEntry e = record.Entry;
+        await using (DbCommand insert = CreateCommand(unit, """
+            INSERT INTO audit_log
+              (audit_id, workspace_id, actor_user_id, run_as_user_id, run_as_policy, grant_id,
+               authority_term, action, target_kind, target_id, details_digest, created_at_ms)
+            VALUES
+              (@audit_id, @workspace_id, @actor_user_id, @run_as_user_id, @run_as_policy, @grant_id,
+               @authority_term, @action, @target_kind, @target_id, @details_digest, @created_at_ms);
+            """))
+        {
+            AddParam(insert, "@audit_id", e.AuditId);
+            AddParam(insert, "@workspace_id", e.WorkspaceId.Value);
+            AddParam(insert, "@actor_user_id", e.Attribution.ActorUserId?.Value);
+            AddParam(insert, "@run_as_user_id", e.Attribution.RunAsUserId?.Value);
+            AddParam(insert, "@run_as_policy", AuditJsonlFormatter.ToPolicyDbValue(e.Attribution.RunAsPolicy));
+            AddParam(insert, "@grant_id", e.Attribution.GrantId?.Value);
+            AddParam(insert, "@authority_term", e.Attribution.AuthorityTerm.Value);
+            AddParam(insert, "@action", e.Action);
+            AddParam(insert, "@target_kind", e.Target.Kind);
+            AddParam(insert, "@target_id", e.Target.Id);
+            AddParam(insert, "@details_digest", e.DetailsDigest.Value);
+            AddParam(insert, "@created_at_ms", e.At.ToUnixTimeMilliseconds());
+            await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
 
-                unit.RegisterPostCommitTopic(new TopicKey($"audit:{e.WorkspaceId.Value}"));
-                return record;
-            },
-            ct);
+        await using (DbCommand meta = CreateCommand(unit, """
+            INSERT INTO audit_log_meta (audit_id, project_id, summary)
+            VALUES (@audit_id, @project_id, @summary);
+            """))
+        {
+            AddParam(meta, "@audit_id", e.AuditId);
+            AddParam(meta, "@project_id", record.ProjectId?.Value ?? e.Target.ProjectId?.Value);
+            AddParam(meta, "@summary", record.Summary);
+            await meta.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        unit.RegisterPostCommitTopic(new TopicKey($"audit:{e.WorkspaceId.Value}"));
+        return record;
     }
 
     public ValueTask<IReadOnlyList<AuditRecord>> QueryAuditAsync(AuditQueryFilter filter, CancellationToken ct)

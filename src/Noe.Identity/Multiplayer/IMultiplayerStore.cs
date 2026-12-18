@@ -1,5 +1,9 @@
+using System.Text.Json;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Policy;
+using Noe.Contracts.Queues;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
 
 namespace Noe.Identity.Multiplayer;
 
@@ -41,6 +45,40 @@ public interface IAuditLogStore
     ValueTask<string> ExportJsonlAsync(AuditQueryFilter filter, CancellationToken ct);
 }
 
+/// <summary>One-shot queue payload. A renewal gets a new version and its own deadline.</summary>
+public sealed record NeedsYouClaimDeadline(RequestId RequestId, long ExpectedVersion, DateTimeOffset ExpectedExpiresAtUtc)
+{
+    public static readonly QueueName Queue = new("needs-you-claim-expiry");
+
+    internal EnqueueRequest ToEnqueueRequest(UserId actor, AuthorityTerm term) => new()
+    {
+        PayloadJson = JsonSerializer.Serialize(this, NoeJsonConventions.Options),
+        IdempotencyKey = $"needs-you-claim-expiry:{RequestId.Value}:{ExpectedVersion}",
+        NotBefore = ExpectedExpiresAtUtc,
+        AuthorityTerm = term,
+        ActorUserId = actor
+    };
+}
+
+internal static class NeedsYouClaimAudit
+{
+    // Bind the audit to the actual workspace, project and transition observed inside the write.
+    public static AuditRecord Create(NeedsYouRequestRecord request, UserId actor, AuthorityTerm term,
+        DateTimeOffset now, DateTimeOffset? expiresAt, bool renewed = false)
+    {
+        string action = expiresAt is null ? "needs_you.release" : renewed ? "needs_you.claim_renew" : "needs_you.claim";
+        string summary = expiresAt is null
+            ? $"Released NeedsYou request '{request.RequestId.Value}'."
+            : $"Claimed NeedsYou request '{request.RequestId.Value}' until {expiresAt:O}.";
+        var entry = new AuditLogEntry(
+            Guid.CreateVersion7().ToString("D"), request.WorkspaceId,
+            new ActorAttribution(actor, actor, RunAsPolicy.Actor, term), action,
+            new ResourceRef("needs_you", request.RequestId.Value, request.ProjectId, request.WorkspaceId),
+            Sha256Digest.Compute(summary), now);
+        return new AuditRecord(entry, request.ProjectId, summary);
+    }
+}
+
 /// <summary>
 /// Storage abstraction for multiplayer state: provider grants, <c>aside</c> messages, atomic
 /// <c>Needs you</c> claims, private user notes, Drive learning proposals, and append-only audit log.
@@ -67,6 +105,7 @@ public interface IMultiplayerStore : IAuditLogStore
     ValueTask UpsertNeedsYouRequestAsync(NeedsYouRequestRecord request, CancellationToken ct);
     ValueTask<NeedsYouRequestRecord?> GetNeedsYouRequestAsync(RequestId requestId, CancellationToken ct);
 
+    /// <summary>Claim or renew with the corresponding audit and optional queue deadline in the same write.</summary>
     ValueTask<NeedsYouMutationResult> TryClaimNeedsYouAsync(
         RequestId requestId,
         UserId claimantUserId,
@@ -74,8 +113,18 @@ public interface IMultiplayerStore : IAuditLogStore
         AuthorityTerm authorityTerm,
         DateTimeOffset now,
         DateTimeOffset expiresAt,
+        CancellationToken ct,
+        INoeQueue? queue = null);
+
+    ValueTask<bool> TryReopenExpiredClaimAsync(
+        RequestId requestId,
+        long expectedVersion,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset now,
+        AuthorityTerm authorityTerm,
         CancellationToken ct);
 
+    /// <summary>Release and append the corresponding audit in the same write.</summary>
     ValueTask<NeedsYouMutationResult> TryReleaseNeedsYouAsync(
         RequestId requestId,
         UserId actorUserId,

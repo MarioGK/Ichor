@@ -497,6 +497,107 @@ public sealed class McpManagerTests : IDisposable
     // -------------------------------------------------------------------------
 
     [Fact]
+    public void ToolSearch_StopsAtLastCompleteDescriptorWithinAggregateUtf8Budget()
+    {
+        var exposure = new McpToolExposureService();
+        var schema = JsonElement.Parse("""{"type":"object"}""");
+        exposure.SetServerTools("s", Enumerable.Range(0, 10).Select(i =>
+            new McpToolDefinition("s", $"find_{i}", "検索", new string('é', 300), schema)));
+
+        var results = exposure.Search("find");
+        Assert.Equal(8 * 1024, exposure.MaxToolSearchResponseBytes);
+        Assert.InRange(results.Count, 1, 9);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(results).Length <= 8 * 1024);
+        var next = exposure.Resolve($"s.find_{results.Count}");
+        Assert.NotNull(next);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(results.Append(next)).Length > 8 * 1024);
+
+        // An exact fit includes both brackets and the comma between the two descriptors.
+        int exact = JsonSerializer.SerializeToUtf8Bytes(results.Take(2)).Length;
+        foreach (int budget in new[] { exact, exact - 1 })
+        {
+            var bounded = new McpToolExposureService(maxToolSearchResponseBytes: budget);
+            bounded.SetServerTools("s", results.Take(2).Select(t =>
+                new McpToolDefinition(t.ServerKey, t.ToolName, t.Title, t.Description, t.InputSchema)));
+            Assert.Equal(budget == exact ? 2 : 1, bounded.Search().Count);
+        }
+    }
+
+    [Fact]
+    public void ToolSearch_CompactsFirstSchemaToLeaveRoomForDescriptor()
+    {
+        var exposure = new McpToolExposureService();
+        var schema = JsonSerializer.SerializeToElement(new { type = "object", description = new string('x', 8100) });
+        exposure.SetServerTools("s", [new McpToolDefinition("s", "first", null, null, schema)]);
+
+        var results = exposure.Search();
+        var first = Assert.Single(results);
+        Assert.True(first.WasCompacted);
+        Assert.Equal("object", first.InputSchema.GetProperty("type").GetString());
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(results).Length <= 8 * 1024);
+        Assert.False(exposure.Resolve(first.Alias)!.WasCompacted);
+    }
+
+    [Fact]
+    public void SetServerTools_OwnsSchemasAcrossRebuildsAfterDocumentDisposal()
+    {
+        var exposure = new McpToolExposureService();
+        using (var doc = JsonDocument.Parse("""{"type":"object"}"""))
+        {
+            exposure.SetServerTools("s", [new McpToolDefinition("s", "find", null, null, doc.RootElement)]);
+        }
+
+        exposure.SetHiddenTools(["other"]);
+        exposure.SetServerTools("other", [new McpToolDefinition("other", "other", null, null, default)]);
+        var tool = Assert.Single(exposure.Search());
+        Assert.Equal("object", exposure.Resolve(tool.Alias)!.InputSchema.GetProperty("type").GetString());
+    }
+
+    [Theory]
+    [InlineData("properties")]
+    [InlineData("patternProperties")]
+    [InlineData("$defs")]
+    [InlineData("definitions")]
+    [InlineData("dependentSchemas")]
+    public void CompactSchema_PreservesAnnotationNamesAsMapKeysAndLiteralData(string keyword)
+    {
+        string[] names = ["title", "description", "default", "examples", "$comment"];
+        var map = new JsonObject();
+        foreach (string name in names)
+        {
+            map[name] = new JsonObject { ["type"] = "string", ["title"] = new string('x', 1000) };
+        }
+
+        var schema = new JsonObject
+        {
+            ["allOf"] = new JsonArray(new JsonObject { [keyword] = map }),
+            ["const"] = new JsonObject { ["title"] = "literal" }
+        };
+        var compact = StandaloneMcpUpstreamAdapter.Default.CompactSchemaToBudget(JsonElement.Parse(schema.ToJsonString()), 512);
+        var children = compact.GetProperty("allOf")[0].GetProperty(keyword);
+        foreach (string name in names)
+        {
+            Assert.Equal("string", children.GetProperty(name).GetProperty("type").GetString());
+            Assert.False(children.GetProperty(name).TryGetProperty("title", out _));
+        }
+        Assert.Equal("literal", compact.GetProperty("const").GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public void CompactSchema_RejectsOneByteAndBoundsAllFallbacks()
+    {
+        var adapter = StandaloneMcpUpstreamAdapter.Default;
+        Assert.Throws<ArgumentOutOfRangeException>(() => adapter.CompactSchemaToBudget(default, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new McpToolExposureService(maxProxySchemaBytes: 1));
+        JsonElement[] schemas = [default, JsonElement.Parse("null"), JsonElement.Parse("1"), JsonElement.Parse("[]"),
+            JsonElement.Parse("""{"type":"object"}""")];
+        foreach (var schema in schemas)
+        {
+            Assert.Equal("{}", adapter.CompactSchemaToBudget(schema, 2).GetRawText());
+        }
+    }
+
+    [Fact]
     public async Task ToolExposure_SearchAliasHiddenCompactionAndTracePropagation()
     {
         string? capturedServer = null;

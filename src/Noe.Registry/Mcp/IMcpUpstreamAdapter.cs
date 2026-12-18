@@ -241,15 +241,11 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
 
     public JsonElement CompactSchemaToBudget(JsonElement schema, int maxBytes)
     {
-        if (maxBytes <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxBytes), maxBytes, "Schema budget must be positive.");
-        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 2);
 
-        if (schema.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+        if (schema.ValueKind != JsonValueKind.Object)
         {
-            using var fallback = JsonDocument.Parse(MinimalFallbackSchemaJson);
-            return fallback.RootElement.Clone();
+            return FallbackSchema(maxBytes);
         }
 
         if (GetUtf8ByteCount(schema) <= maxBytes)
@@ -257,11 +253,7 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
             return schema.Clone();
         }
 
-        var node = JsonNode.Parse(schema.GetRawText());
-        if (node is not JsonObject rootObj)
-        {
-            return CloneJsonString(MinimalFallbackSchemaJson);
-        }
+        var rootObj = JsonNode.Parse(schema.GetRawText())!.AsObject();
 
         // Pass 1: strip non-essential annotation keys and truncate verbose descriptions.
         StripAnnotations(rootObj, maxDescriptionLength: 120, removeDescriptions: false);
@@ -329,10 +321,11 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
             }
         }
 
-        // Final fallback: compact minimal valid object schema guaranteed to be well under 8 KiB.
-        var fallbackSchema = CloneJsonString(MinimalFallbackSchemaJson);
-        return GetUtf8ByteCount(fallbackSchema) <= maxBytes ? fallbackSchema : CloneJsonString("{}");
+        return FallbackSchema(maxBytes);
     }
+
+    private static JsonElement FallbackSchema(int maxBytes) =>
+        CloneJsonString(Encoding.UTF8.GetByteCount(MinimalFallbackSchemaJson) <= maxBytes ? MinimalFallbackSchemaJson : "{}");
 
     public JsonObject? AttachTraceContext(
         JsonObject? existingMeta = null,
@@ -574,13 +567,28 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
             obj["description"] = desc[..maxDescriptionLength] + "...";
         }
 
-        foreach (var (_, child) in obj)
+        // Only descend into schemas. Map keys are user-defined names, and const/enum values are data.
+        foreach (var (keyword, child) in obj)
         {
-            if (child is JsonObject childObj)
+            if (child is JsonObject map &&
+                keyword is "properties" or "patternProperties" or "$defs" or "definitions" or "dependentSchemas" or "dependencies")
+            {
+                foreach (var (_, value) in map)
+                {
+                    if (value is JsonObject schema)
+                    {
+                        StripAnnotations(schema, maxDescriptionLength, removeDescriptions);
+                    }
+                }
+            }
+            else if (child is JsonObject childObj &&
+                     keyword is "items" or "additionalItems" or "contains" or "unevaluatedItems"
+                     or "additionalProperties" or "unevaluatedProperties" or "propertyNames" or "contentSchema"
+                     or "if" or "then" or "else" or "not")
             {
                 StripAnnotations(childObj, maxDescriptionLength, removeDescriptions);
             }
-            else if (child is JsonArray childArr)
+            else if (child is JsonArray childArr && keyword is "allOf" or "anyOf" or "oneOf" or "prefixItems" or "items")
             {
                 foreach (var item in childArr)
                 {

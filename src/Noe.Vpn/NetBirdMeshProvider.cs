@@ -13,7 +13,7 @@ namespace Noe.Vpn;
 /// NetBird implementation of <see cref="IMeshProvider"/> backed by the unmodified NetBird Management
 /// REST API and the unmodified <c>netbird</c> client CLI (BSD-3-Clause).
 /// </summary>
-public sealed class NetBirdMeshProvider : IMeshProvider
+public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
 {
     private const string SetupKeyRefPrefix = "netbird-setup-key:";
     private const string AccountClusterType = "account";
@@ -24,7 +24,10 @@ public sealed class NetBirdMeshProvider : IMeshProvider
     private readonly NetBirdOptions _options;
     private readonly ILogger<NetBirdMeshProvider> _logger;
     private readonly ConcurrentDictionary<string, IssuedKeyMetadata> _issuedKeys = new(StringComparer.Ordinal);
-    private readonly object _joinGate = new();
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private readonly Lock _disposeGate = new();
+    private int _lifecycleUsers;
+    private bool _disposed;
     private PeerId? _activeJoinedPeerId;
 
     public NetBirdMeshProvider(
@@ -239,59 +242,105 @@ public sealed class NetBirdMeshProvider : IMeshProvider
         if (options.PeerId == default)
             throw new ArgumentException("PeerId is required.", nameof(options));
 
-        lock (_joinGate)
+        await EnterLifecycleAsync(ct);
+        try
         {
             if (_activeJoinedPeerId is { } active && active != options.PeerId)
             {
                 throw new InvalidOperationException(
                     $"Single identity invariant violated: NetBird peer '{active}' is already active; refusing to start '{options.PeerId}'.");
             }
-        }
 
-        var current = await GetStatusAsync(ct);
-        if (current.Connected && current.LocalPeer is not null)
-        {
-            lock (_joinGate)
+            var current = await GetStatusAsync(ct);
+            if (current.Connected && current.LocalPeer is not null)
             {
                 _activeJoinedPeerId = options.PeerId;
+                return new MeshJoinResult(current.LocalPeer, AlreadyJoined: true);
             }
-            return new MeshJoinResult(current.LocalPeer, AlreadyJoined: true);
-        }
 
-        var env = NetBirdSocketsProxyHelper.BuildNetstackEnvironment(_options.Client);
-        var args = NetBirdSocketsProxyHelper.BuildUpArguments(_options.Client, hostname: options.PeerId.Value);
+            var env = NetBirdSocketsProxyHelper.BuildNetstackEnvironment(_options.Client);
+            var args = NetBirdSocketsProxyHelper.BuildUpArguments(_options.Client, hostname: options.PeerId.Value);
+            var result = await _cliRunner.RunAsync(args, env, ct: ct);
+            if (!result.Succeeded)
+            {
+                throw new InvalidOperationException(
+                    $"netbird up failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
+            }
 
-        var result = await _cliRunner.RunAsync(args, env, ct: ct);
-        if (!result.Succeeded)
-        {
-            throw new InvalidOperationException(
-                $"netbird up failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
-        }
+            var after = await GetStatusAsync(ct);
+            if (!after.Connected || after.LocalPeer is null)
+                throw new InvalidOperationException("netbird up succeeded but status did not report an active peer identity.");
 
-        var after = await GetStatusAsync(ct);
-        if (!after.Connected || after.LocalPeer is null)
-            throw new InvalidOperationException("netbird up succeeded but status did not report an active peer identity.");
-
-        lock (_joinGate)
-        {
             _activeJoinedPeerId = options.PeerId;
+            return new MeshJoinResult(after.LocalPeer, AlreadyJoined: false);
         }
-
-        return new MeshJoinResult(after.LocalPeer, AlreadyJoined: false);
+        finally
+        {
+            ExitLifecycle(acquired: true);
+        }
     }
 
     public async Task DownAsync(CancellationToken ct)
     {
-        var result = await _cliRunner.RunAsync(["down"], ct: ct);
-        if (!result.Succeeded)
+        await EnterLifecycleAsync(ct);
+        try
         {
-            throw new InvalidOperationException(
-                $"netbird down failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
+            var result = await _cliRunner.RunAsync(["down"], ct: ct);
+            if (!result.Succeeded)
+            {
+                throw new InvalidOperationException(
+                    $"netbird down failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
+            }
+
+            _activeJoinedPeerId = null;
+        }
+        finally
+        {
+            ExitLifecycle(acquired: true);
+        }
+    }
+
+    private async Task EnterLifecycleAsync(CancellationToken ct)
+    {
+        // Count pending waiters too. SemaphoreSlim.Dispose cannot race WaitAsync or Release.
+        lock (_disposeGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _lifecycleUsers++;
         }
 
-        lock (_joinGate)
+        try
         {
-            _activeJoinedPeerId = null;
+            await _lifecycle.WaitAsync(ct);
+        }
+        catch
+        {
+            ExitLifecycle(acquired: false);
+            throw;
+        }
+    }
+
+    private void ExitLifecycle(bool acquired)
+    {
+        if (acquired)
+            _lifecycle.Release();
+
+        lock (_disposeGate)
+        {
+            if (--_lifecycleUsers == 0 && _disposed)
+                _lifecycle.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_disposeGate)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            if (_lifecycleUsers == 0)
+                _lifecycle.Dispose();
         }
     }
 
