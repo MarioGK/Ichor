@@ -192,10 +192,33 @@ public static partial class FixtureLoader
         var fixtures = new List<ReplayFixture>(paths.Count);
         foreach (var path in paths)
         {
+            if (harnessDirectory is null && IsClaudeCompactionTranscriptFixture(path, fixturesRoot))
+            {
+                continue;
+            }
+
             fixtures.Add(LoadFile(path, fixturesRoot));
         }
 
         return fixtures;
+    }
+
+    private static bool IsClaudeCompactionTranscriptFixture(string fullPath, string fixturesRoot)
+    {
+        var relativePath = NormalizeRelativePath(fixturesRoot, fullPath);
+        if (!relativePath.StartsWith("Claude/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (string.Equals(relativePath, "Claude/expected.json", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        using var reader = new StreamReader(fullPath);
+        var firstLine = reader.ReadLine();
+        return firstLine is not null && firstLine.Contains("noe.replay.claude-transcript/v1", StringComparison.Ordinal);
     }
 
     public static ReplayFixture LoadByRelativePath(string relativePath)
