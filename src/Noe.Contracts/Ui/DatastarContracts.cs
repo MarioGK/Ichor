@@ -163,7 +163,16 @@ public sealed record PushSubscriptionRecord(
     string P256dh,
     string Auth,
     string? DeviceLabel = null,
-    DateTimeOffset CreatedAt = default);
+    DateTimeOffset CreatedAt = default)
+{
+    public override string ToString()
+    {
+        string origin = Uri.TryCreate(Endpoint, UriKind.Absolute, out Uri? uri)
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : "[invalid]";
+        return $"PushSubscriptionRecord {{ UserId = {UserId.Value}, Origin = {origin}, DeviceLabel = {DeviceLabel}, P256dh = [REDACTED], Auth = [REDACTED], CreatedAt = {CreatedAt} }}";
+    }
+}
 
 public sealed record TopicConnectionState(
     string ConnectionId,

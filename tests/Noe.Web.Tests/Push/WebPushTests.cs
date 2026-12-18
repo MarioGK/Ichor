@@ -186,6 +186,73 @@ public sealed class WebPushTests
         Assert.Contains("[REDACTED]", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void PushSubscriptionRecord_ToString_RedactsKeys()
+    {
+        var record = new PushSubscriptionRecord(
+            new UserId("u-1"),
+            ValidFcmEndpoint,
+            SampleP256dh,
+            SampleAuth,
+            DeviceLabel: "iPhone");
+
+        string text = record.ToString();
+        Assert.DoesNotContain(SampleP256dh, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(SampleAuth, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("example-token-12345", text, StringComparison.Ordinal);
+        Assert.Contains("P256dh = [REDACTED]", text, StringComparison.Ordinal);
+        Assert.Contains("Auth = [REDACTED]", text, StringComparison.Ordinal);
+        Assert.Contains("Origin = https://fcm.googleapis.com", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PushSubscribeDtos_ToString_RedactsSecrets_AndPreservesJsonRoundTrip()
+    {
+        var keys = new PushSubscriptionKeysDto(SampleP256dh, SampleAuth);
+        string keysText = keys.ToString();
+        Assert.DoesNotContain(SampleP256dh, keysText, StringComparison.Ordinal);
+        Assert.DoesNotContain(SampleAuth, keysText, StringComparison.Ordinal);
+        Assert.Contains("P256dh = [REDACTED]", keysText, StringComparison.Ordinal);
+        Assert.Contains("Auth = [REDACTED]", keysText, StringComparison.Ordinal);
+
+        var nullKeys = new PushSubscriptionKeysDto(null, null);
+        Assert.Contains("P256dh = null", nullKeys.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Auth = null", nullKeys.ToString(), StringComparison.Ordinal);
+
+        var request = new PushSubscribeRequest(
+            ValidFcmEndpoint,
+            P256dh: SampleP256dh,
+            Auth: SampleAuth,
+            Keys: keys,
+            DeviceLabel: "Phone");
+
+        string reqText = request.ToString();
+        Assert.DoesNotContain(SampleP256dh, reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain(SampleAuth, reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain("example-token-12345", reqText, StringComparison.Ordinal);
+        Assert.Contains("P256dh = [REDACTED]", reqText, StringComparison.Ordinal);
+        Assert.Contains("Auth = [REDACTED]", reqText, StringComparison.Ordinal);
+        Assert.Contains("Keys = [REDACTED]", reqText, StringComparison.Ordinal);
+        Assert.Contains("Origin = https://fcm.googleapis.com", reqText, StringComparison.Ordinal);
+
+        var nullRequest = new PushSubscribeRequest(ValidFcmEndpoint);
+        string nullReqText = nullRequest.ToString();
+        Assert.Contains("P256dh = null", nullReqText, StringComparison.Ordinal);
+        Assert.Contains("Auth = null", nullReqText, StringComparison.Ordinal);
+        Assert.Contains("Keys = null", nullReqText, StringComparison.Ordinal);
+
+        string json = JsonSerializer.Serialize(request, WebPushJsonContext.Default.PushSubscribeRequest);
+        PushSubscribeRequest? roundTripped = JsonSerializer.Deserialize(json, WebPushJsonContext.Default.PushSubscribeRequest);
+        Assert.NotNull(roundTripped);
+        Assert.Equal(ValidFcmEndpoint, roundTripped.Endpoint);
+        Assert.Equal(SampleP256dh, roundTripped.P256dh);
+        Assert.Equal(SampleAuth, roundTripped.Auth);
+        Assert.NotNull(roundTripped.Keys);
+        Assert.Equal(SampleP256dh, roundTripped.Keys.P256dh);
+        Assert.Equal(SampleAuth, roundTripped.Keys.Auth);
+        Assert.Equal("Phone", roundTripped.DeviceLabel);
+    }
+
     // -------------------------------------------------------------------------
     // Payload builder matching sw.js + URL safety + secret-free guarantee
     // -------------------------------------------------------------------------
