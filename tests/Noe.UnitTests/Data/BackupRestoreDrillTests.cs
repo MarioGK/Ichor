@@ -485,11 +485,14 @@ public sealed class BackupRestoreDrillTests : IDisposable
         Assert.True(staged.ByteLength > 0);
 
         // Must NOT deadlock when SqliteJournalReferenceStore shares MainSqliteWriterActor!
+        // This noe.db has no authority_local_state, so the source identity is supplied explicitly (RDUR-M2: never invented).
         var created = await backupService.CreateBackupAsync(new BackupCreateRequest
         {
             SourceDataDir = dataDir,
             DestinationDir = backupRoot,
-            GenerationId = "gen-di"
+            GenerationId = "gen-di",
+            SourcePeerId = PeerId.New(),
+            SourceIncarnation = PeerIncarnationId.New()
         });
 
         Assert.True(created.BarrierAcquired);
