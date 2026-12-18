@@ -801,7 +801,9 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
         try
         {
-            return await resolved.State.Client!.CallToolAsync(toolName, arguments, cancellationToken: timeout.Token).ConfigureAwait(false);
+            // NOE: C08e propagate W3C traceparent/tracestate in MCP request _meta when an Activity is active.
+            var requestOptions = NoeAdapters.McpTraceContextAdapter.CreateRequestOptions();
+            return await resolved.State.Client!.CallToolAsync(toolName, arguments, progress: null, options: requestOptions, cancellationToken: timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1677,7 +1679,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
                 .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
                 .Select(static pair => string.Concat(pair.Key, "\0", pair.Value)));
 
-    private static McpRuntimeDiagnostic? ValidateRuntimeDefinition(McpServerDefinition definition, Func<string, string?> read)
+    // NOE: C08e exposed as internal for NoeAdapters.McpTemplateExpansionAdapter.
+    internal static McpRuntimeDiagnostic? ValidateRuntimeDefinition(McpServerDefinition definition, Func<string, string?> read)
     {
         if (definition.Transport == McpTransportKind.Stdio)
         {
@@ -1783,7 +1786,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
                 string.Join('\0', oauth.Scopes),
                 oauth.DynamicClientRegistration.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-    private static McpRuntimeDiagnostic? ValidateOAuthOptions(McpServerDefinition definition, McpOAuthOptions oauth)
+    // NOE: C08e exposed as internal for NoeAdapters.McpOAuthAdapter.
+    internal static McpRuntimeDiagnostic? ValidateOAuthOptions(McpServerDefinition definition, McpOAuthOptions oauth)
     {
         if (!oauth.Enabled)
         {
@@ -2011,7 +2015,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         return true;
     }
 
-    private static Dictionary<string, string> ExpandDictionary(IReadOnlyDictionary<string, string> values, Func<string, string?> read)
+    // NOE: C08e exposed as internal for NoeAdapters.McpTemplateExpansionAdapter.
+    internal static Dictionary<string, string> ExpandDictionary(IReadOnlyDictionary<string, string> values, Func<string, string?> read)
     {
         var expanded = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in values)
@@ -2023,7 +2028,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         return expanded;
     }
 
-    private static bool TryExpandEnvironmentVariables(string value, Func<string, string?> read, out string expanded, out string? missingVariable)
+    // NOE: C08e exposed as internal for NoeAdapters.McpTemplateExpansionAdapter.
+    internal static bool TryExpandEnvironmentVariables(string value, Func<string, string?> read, out string expanded, out string? missingVariable)
     {
         var start = value.IndexOf("${", StringComparison.Ordinal);
         if (start < 0)
@@ -2080,7 +2086,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         return true;
     }
 
-    private static bool IsValidHttpHeaderName(string name)
+    // NOE: C08e exposed as internal for NoeAdapters.McpTemplateExpansionAdapter.
+    internal static bool IsValidHttpHeaderName(string name)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -2212,7 +2219,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         return null;
     }
 
-    private static McpRuntimeToolCallResult ConvertToolResult(McpRuntimeTool tool, CallToolResult result, int maxToolOutputChars)
+    // NOE: C08e exposed as internal for NoeAdapters.McpToolForwardingAdapter.
+    internal static McpRuntimeToolCallResult ConvertToolResult(McpRuntimeTool tool, CallToolResult result, int maxToolOutputChars)
     {
         var limit = NormalizeTimeout(maxToolOutputChars, 120000);
         var remaining = limit;
@@ -2312,7 +2320,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         return new McpRuntimeContentBlock { Type = type, Summary = "non-text MCP content omitted" };
     }
 
-    private static JsonElement RedactJsonElement(JsonElement element, string? propertyName)
+    // NOE: C08e exposed as internal for NoeAdapters.McpToolForwardingAdapter.
+    internal static JsonElement RedactJsonElement(JsonElement element, string? propertyName)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(RedactJsonValue(element, propertyName)));
         return document.RootElement.Clone();
@@ -2480,7 +2489,26 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         return result;
     }
 
-    private static string CreateAlias(string serverAliasPart, string toolAliasPart)
+    // NOE: C08e exposed as internal for NoeAdapters.McpToolForwardingAdapter.
+    internal static IReadOnlyDictionary<string, string> CreateAliasPartMap(IReadOnlyList<string> rawNames)
+    {
+        var result = new Dictionary<string, string>(rawNames.Count, StringComparer.Ordinal);
+        foreach (var group in rawNames.Distinct(StringComparer.Ordinal).GroupBy(SanitizeAliasPart, StringComparer.Ordinal))
+        {
+            var items = group.OrderBy(static name => name, StringComparer.Ordinal).ToArray();
+            foreach (var item in items)
+            {
+                result[item] = items.Length == 1
+                    ? group.Key
+                    : AppendAliasSuffix(group.Key, item);
+            }
+        }
+
+        return result;
+    }
+
+    // NOE: C08e exposed as internal for NoeAdapters.McpToolForwardingAdapter.
+    internal static string CreateAlias(string serverAliasPart, string toolAliasPart)
         => $"mcp__{serverAliasPart}__{toolAliasPart}";
 
     private static string AppendAliasSuffix(string aliasPart, string rawValue)
@@ -2514,7 +2542,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
     private static TimeSpan CreateStdioShutdownTimeout(int startupTimeoutMs)
         => TimeSpan.FromMilliseconds(Math.Clamp(startupTimeoutMs, 1, 500));
 
-    private static bool IsRuntimeException(Exception exception)
+    // NOE: C08e exposed as internal for NoeAdapters.McpToolForwardingAdapter.
+    internal static bool IsRuntimeException(Exception exception)
     {
         if (exception is AggregateException aggregate)
         {
@@ -2551,7 +2580,8 @@ internal sealed partial class McpRuntimeService : IAsyncDisposable
         };
     }
 
-    private static string RedactRuntimeMessage(McpServerDefinition definition, string message)
+    // NOE: C08e exposed as internal for NoeAdapters.McpRedactionAdapter.
+    internal static string RedactRuntimeMessage(McpServerDefinition definition, string message)
     {
         var redacted = message;
         if (!string.IsNullOrWhiteSpace(definition.Url) && redacted.Contains(definition.Url, StringComparison.Ordinal))
