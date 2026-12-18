@@ -126,11 +126,23 @@ public sealed class WorktreeMutationLeaseManager
                     break;
                 }
             }
+            // An earlier exchange can be superseded while we are exchanging a later path.
+            foreach (var lease in granted)
+                await RequireValidLeaseAsync(lease, lease.WorktreePath, mode, cancellationToken);
+            var completedAt = _time.GetUtcNow();
+            foreach (var lease in granted)
+                if (lease.IsExpiredAt(completedAt))
+                    throw Failure(WorktreeLeaseFailure.Expired, lease.LeaseId, lease.WorktreePath);
             return new WorktreeLeaseGroup(this, granted);
         }
         catch
         {
-            await new WorktreeLeaseGroup(this, granted).DisposeAsync();
+            // A failed release on one path must not strand the other grants.
+            for (var i = granted.Count - 1; i >= 0; i--)
+            {
+                try { await ReleaseAsync(granted[i], CancellationToken.None); }
+                catch (Exception) { /* Best effort. Preserve the handoff failure. */ }
+            }
             throw;
         }
     }

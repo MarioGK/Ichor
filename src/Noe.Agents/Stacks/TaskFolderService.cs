@@ -171,7 +171,8 @@ public sealed class TaskFolderService : ITaskFolderService
                 LeaseId.New(), Array.AsReadOnly(entries.OrderBy(e => e.MergeOrder).ToArray()), now, now);
 
             persisting = true;
-            saved = await _store.TryCreateAsync(descriptor, ct, provisioned: true).ConfigureAwait(false);
+            // Neither a crash nor a failed handoff may leave a path-based cleanup target.
+            saved = await _store.TryCreateProvisioningAsync(descriptor, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -192,11 +193,23 @@ public sealed class TaskFolderService : ITaskFolderService
 
         // Persistence committed. Replace the rollback grants with the requested folder
         // leases without surrendering any path between the two owners.
+        WorktreeLeaseGroup? transferred = null;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            _activeLeases[request.WorkItemId] = await _leaseManager.CompleteProvisioningAsync(
+            transferred = await _leaseManager.CompleteProvisioningAsync(
                 writes, folderLeaseIds, request.LeaseMode, timeout.Token).ConfigureAwait(false);
+            var confirmed = await _store.UpdateRecordAsync(request.WorkItemId, current =>
+                current.Provisioned is null && current.Folder.CombinedLeaseId == saved.Value.CombinedLeaseId &&
+                current.Folder.FolderPath == saved.Value.FolderPath &&
+                current.Folder.Repositories.SequenceEqual(saved.Value.Repositories)
+                    ? current with { Provisioned = true }
+                    : current, timeout.Token).ConfigureAwait(false);
+            if (confirmed?.Provisioned != true || confirmed.Folder.CombinedLeaseId != saved.Value.CombinedLeaseId)
+                return NoeResult<TaskFolderDescriptor>.Failure(NoeErrorCode.Conflict,
+                    $"Task folder '{taskId}' changed during lease handoff. Reconcile worktree ownership.");
+            _activeLeases[request.WorkItemId] = transferred;
+            transferred = null;
             return saved;
         }
         catch (Exception ex) when (ex is WorktreeLeaseException or OperationCanceledException)
@@ -207,6 +220,8 @@ public sealed class TaskFolderService : ITaskFolderService
         finally
         {
             await writes.DisposeAsync().ConfigureAwait(false);
+            if (transferred is not null)
+                await transferred.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -359,7 +374,7 @@ public sealed class TaskFolderService : ITaskFolderService
             return NoeResult<bool>.Failure(NoeErrorCode.NotFound, $"Task folder '{workItemId.Value}' was not found.");
         if (existing.Provisioned is null)
             return NoeResult<bool>.Failure(NoeErrorCode.Conflict,
-                "Task folder ownership is unknown. Reconcile worktree ownership before releasing this folder.");
+                "Cleanup incomplete. Task folder ownership is unconfirmed. Reconcile worktree ownership before release.");
 
         // Git refuses removal while leased. The durable cleanup target survives lease release,
         // failed cleanup, and a process restart. Never clean up a descriptor-only registration.
@@ -427,16 +442,24 @@ public sealed class TaskFolderService : ITaskFolderService
         var batch = await _store.UpdateRecordAsync(request.WorkItemId, record =>
         {
             var prepared = PrepareBatch(record, request);
-            if (prepared.OrderedBatch is not { } reservation || prepared.HasUnconfirmedMerges ||
-                prepared.ReconciliationRequired)
+            if (prepared.OrderedBatch is not { } reservation || prepared.HasUnconfirmedMerges)
                 return prepared;
 
             // Claim before dispatch, but never hold the store transaction across external I/O.
             var now = _timeProvider.GetUtcNow();
             if (reservation.Claim?.ExpiresAtUtc > now)
                 return prepared;
+            if (prepared.ReconciliationRequired)
+                return reservation.Claim is null ? prepared : prepared with { OrderedBatch = reservation with { Claim = null } };
+
+            // A takeover can replay the same PR, but a negative response cannot disprove
+            // the previous worker's submission. Persist that uncertainty before replay.
             var claim = new OrderedMergeClaim(claimId, now.AddMinutes(5));
-            return prepared with { OrderedBatch = reservation with { Claim = claim } };
+            return prepared with
+            {
+                ReconciliationRequired = reservation.PendingSubmission is not null,
+                OrderedBatch = reservation with { Claim = claim }
+            };
         }, ct).ConfigureAwait(false);
         if (batch is null)
             return NoeResult<TaskFolderMergeOutcome>.Failure(NoeErrorCode.NotFound, $"Task folder '{request.WorkItemId.Value}' was not found.");
@@ -452,7 +475,11 @@ public sealed class TaskFolderService : ITaskFolderService
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 await _store.UpdateRecordAsync(request.WorkItemId, current =>
                     current.OrderedBatch is { } held && held.Claim?.Id == claimId && !current.HasUnconfirmedMerges
-                        ? current with { OrderedBatch = held with { Claim = null } }
+                        ? current with
+                        {
+                            ReconciliationRequired = current.ReconciliationRequired || held.PendingSubmission is not null,
+                            OrderedBatch = held with { Claim = null }
+                        }
                         : current, timeout.Token).ConfigureAwait(false);
             }
         }
@@ -508,7 +535,10 @@ public sealed class TaskFolderService : ITaskFolderService
         var folder = batch.Folder;
         var ordered = folder.MergePolicy == StackMergePolicy.AllOrNone;
         var activeBatch = batch.ActiveBatchId;
-        var invalidBatch = batch.ReconciliationRequired;
+        // Only the worker which just took over an expired submission can retry it.
+        // A subsequent pass with the sticky flag can only make read-only observations.
+        var replay = batch.OrderedBatch?.Claim?.Id == claimId ? batch.OrderedBatch.PendingSubmission : null;
+        var invalidBatch = batch.ReconciliationRequired && replay is null;
         // Observe outstanding external work before testing readiness for any new submission.
         var remaining = folder.Repositories.Where(r => !r.IsMerged)
             .OrderByDescending(r => IsQueued(batch.Progress.GetValueOrDefault(r.ProjectId)))
@@ -550,7 +580,8 @@ public sealed class TaskFolderService : ITaskFolderService
         }
 
         bool OwnsReservation(StoredTaskFolder record) =>
-            !record.ReconciliationRequired && record.OrderedBatch is { } reservation &&
+            record.OrderedBatch is { } reservation &&
+            (!record.ReconciliationRequired || (replay is not null && reservation.PendingSubmission == replay)) &&
             reservation.HeldBy(claimId, _timeProvider.GetUtcNow()) &&
             reservation.BatchId == activeBatch && !reservation.OriginalMembers.IsDefaultOrEmpty &&
             reservation.OriginalMembers.SequenceEqual(batch.OrderedBatch!.OriginalMembers);
@@ -572,15 +603,14 @@ public sealed class TaskFolderService : ITaskFolderService
                     merged.Add(landed);
                 else if (live.Progress.Values.Any(IsQueued))
                     decision = Finish(TaskFolderMergeStatus.PendingMergeQueue, "Waiting for merge queue confirmation.");
-                else if (!OwnsReservation(live) || folder.MergePolicy != expected.Folder.MergePolicy ||
-                    !folder.Repositories.SequenceEqual(expected.Folder.Repositories) ||
-                    live.Progress.Count != expected.Progress.Count ||
-                    live.Progress.Any(p => expected.Progress.GetValueOrDefault(p.Key) != p.Value))
+                else if (!OwnsReservation(live) || live.Version != expected.Version ||
+                    (live.OrderedBatch?.PendingSubmission is { } pendingSubmission &&
+                     pendingSubmission != new OrderedSubmission(claimId, repo.ProjectId)))
                     decision = Finish(TaskFolderMergeStatus.ReconciliationRequired, "Ordered merge reservation changed before stopping.");
                 else
                 {
                     decision = StopOrdered(failed, index);
-                    return live with { OrderedBatch = live.OrderedBatch! with { Claim = null } };
+                    return live with { OrderedBatch = live.OrderedBatch! with { Claim = null, PendingSubmission = null } };
                 }
                 return live;
             }, ct).ConfigureAwait(false);
@@ -604,7 +634,7 @@ public sealed class TaskFolderService : ITaskFolderService
         if (!invalidBatch && batch.OrderedBatch?.Claim is { } claim && claim.Id != claimId)
             return Finish(TaskFolderMergeStatus.PendingMergeQueue, "Another worker is processing this ordered batch.");
 
-        if (ordered && !invalidBatch && merged.Count == 0 && !batch.Progress.Values.Any(IsQueued) &&
+        if (ordered && !batch.ReconciliationRequired && merged.Count == 0 && !batch.Progress.Values.Any(IsQueued) &&
             remaining.Any(r => !IsReadyForMerge(r, out _)))
         {
             foreach (var repo in remaining)
@@ -621,6 +651,8 @@ public sealed class TaskFolderService : ITaskFolderService
             var repo = remaining[i];
             var progress = batch.Progress.GetValueOrDefault(repo.ProjectId);
             var queued = IsQueued(progress);
+            if (replay is not null && replay.ProjectId != repo.ProjectId)
+                return Finish(TaskFolderMergeStatus.ReconciliationRequired, "The outstanding submission needs reconciliation.");
             // A read-only observation is safe even when the batch can no longer submit.
             // Replaying through a plain executor is still a submission.
             if (invalidBatch && !(queued && mergeExecutor is IQueuedMergeReconciler))
@@ -674,6 +706,20 @@ public sealed class TaskFolderService : ITaskFolderService
                 return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Queued PR identity changed.");
 
             var mergeRequest = BuildMergeRequest(request, repo, progress.BaseBranch);
+            var submitting = ordered && !(queued && mergeExecutor is IQueuedMergeReconciler);
+            if (submitting)
+            {
+                // Bind dispatch to the exact snapshot checked above. A lost response must
+                // leave durable evidence even if this process never runs its finally block.
+                var submission = new OrderedSubmission(claimId, repo.ProjectId);
+                var marked = await _store.UpdateRecordAsync(folder.WorkItemId, live =>
+                    live.Version == current.Version && OwnsReservation(live) && live.OrderedBatch!.PendingSubmission == replay
+                        ? live with { OrderedBatch = live.OrderedBatch with { PendingSubmission = submission } }
+                        : live, ct).ConfigureAwait(false);
+                if (marked?.OrderedBatch?.PendingSubmission != submission)
+                    return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Ordered merge reservation changed before submission.");
+                current = marked;
+            }
             var (result, removed) = await ExecuteOrReconcileAsync(mergeExecutor, mergeRequest, queued, ct).ConfigureAwait(false);
             var outcome = result.IsSuccess ? result.Value : null;
             if (outcome is not null && (!Enum.IsDefined(outcome.Status) ||
@@ -685,20 +731,24 @@ public sealed class TaskFolderService : ITaskFolderService
                     $"Missing merge commit or mismatched PR identity for {repo.RepositoryId}#{repo.PrNumber}.");
             }
 
+            // A blocked replay does not undo an existing queue receipt.
+            if (submitting && queued && outcome?.Status is not (MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue))
+                outcome = progress.Outcome;
             if (outcome is not null && (outcome.Status is MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue || removed))
             {
                 // Once the external side effect is confirmed, finish this write even if the caller cancels.
-                // A late positive receipt is still evidence for the exact same reservation.
-                // A negative observation must never clear a newer worker's enrollment.
+                // Only the live submitting claim can settle its marker.
                 var (updated, applied) = await RecordOutcomeAsync(folder.WorkItemId, repo, progress, outcome,
-                    requiredClaim: removed && ordered && !invalidBatch ? claimId : null).ConfigureAwait(false);
+                    requiredClaim: ordered && !invalidBatch ? claimId : null, submitting).ConfigureAwait(false);
                 current = updated ?? current;
                 folder = current.Folder;
-                if (outcome.Status == MergeStatus.Merged)
-                    merged.Add(ConfirmedPr(repo, outcome));
                 if (!applied)
                     return Finish(TaskFolderMergeStatus.ReconciliationRequired,
-                        $"PR changed during merge of {repo.RepositoryId}#{repo.PrNumber}. Reconcile the original result.");
+                        $"PR or claim changed during merge of {repo.RepositoryId}#{repo.PrNumber}. Reconcile the original result.");
+                if (outcome.Status == MergeStatus.Merged)
+                    merged.Add(ConfirmedPr(repo, outcome));
+                if (current.ReconciliationRequired && !invalidBatch)
+                    return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Reconcile the original ordered batch before continuing.");
                 if (outcome.Status == MergeStatus.Merged)
                     continue;
             }
@@ -732,8 +782,8 @@ public sealed class TaskFolderService : ITaskFolderService
                 failure ??= failed;
         }
 
-        if (invalidBatch)
-            return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Original ordered batch membership is missing or changed.");
+        if (invalidBatch || current.ReconciliationRequired)
+            return Finish(TaskFolderMergeStatus.ReconciliationRequired, "The original ordered batch needs reconciliation.");
         if (pending)
             return Finish(TaskFolderMergeStatus.PendingMergeQueue, "Waiting for merge queue confirmation.");
         if (current.HasUnconfirmedMerges)
@@ -756,7 +806,7 @@ public sealed class TaskFolderService : ITaskFolderService
     {
         if (current.Progress.TryGetValue(repo.ProjectId, out var saved) && saved.BatchId == expected?.BatchId &&
             saved.Outcome is { Status: MergeStatus.Merged } landed && saved.Matches(repo) &&
-            current.Folder.Repositories.Any(r => r.IsMerged && StoredTaskFolder.SamePr(r, repo)))
+            current.Folder.Repositories.Any(r => r.IsMerged && r.MergeOrder == repo.MergeOrder && StoredTaskFolder.SamePr(r, repo)))
             return ConfirmedPr(repo, landed);
         return null;
     }
@@ -826,13 +876,16 @@ public sealed class TaskFolderService : ITaskFolderService
 
     private async Task<(StoredTaskFolder? Record, bool Applied)> RecordOutcomeAsync(
         WorkItemId workItemId, TaskFolderRepoEntry expected, TaskRepoMergeProgress progress, MergeOutcome outcome,
-        Guid? requiredClaim)
+        Guid? requiredClaim, bool submitting)
     {
         var applied = false;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var updated = await _store.UpdateRecordAsync(workItemId, current =>
         {
             if (requiredClaim is { } id && current.OrderedBatch?.HeldBy(id, _timeProvider.GetUtcNow()) != true)
+                return current;
+            if (submitting && (requiredClaim is null ||
+                current.OrderedBatch?.PendingSubmission != new OrderedSubmission(requiredClaim.Value, expected.ProjectId)))
                 return current;
             var repos = current.Folder.Repositories.ToArray();
             var index = Array.FindIndex(repos, r => r.ProjectId == expected.ProjectId);
@@ -842,10 +895,19 @@ public sealed class TaskFolderService : ITaskFolderService
 
             var confirmed = IsMergeSucceeded(outcome);
             repos[index] = repos[index] with { IsMerged = confirmed };
+            var reservation = current.OrderedBatch;
+            if (submitting)
+                reservation = reservation! with { PendingSubmission = null };
+            // Preserve matching evidence even if another caller edited the merge order.
+            // Only an intact reservation can close the ordered batch.
+            var complete = repos.All(r => r.IsMerged);
+            var reconcile = current.ReconciliationRequired || (reservation is not null &&
+                (repos[index].MergeOrder != expected.MergeOrder || (complete && !MatchesOrderedBatch(current))));
             applied = true;
             return current with
             {
-                OrderedBatch = repos.All(r => r.IsMerged) && MatchesOrderedBatch(current) ? null : current.OrderedBatch,
+                ReconciliationRequired = reconcile,
+                OrderedBatch = complete && !reconcile ? null : reservation,
                 Folder = current.Folder with
                 {
                     Repositories = Array.AsReadOnly(repos),
