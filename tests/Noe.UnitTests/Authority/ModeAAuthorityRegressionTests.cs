@@ -447,8 +447,10 @@ public sealed partial class ModeAAuthorityTests
         Assert.Equal(1, await anchor.ScalarAsync("SELECT CAST(value AS INTEGER) FROM authority_local_state WHERE key='applied_projection_index'"));
     }
 
-    [Fact]
-    public async Task Unrelated_hook_cannot_certify_missing_or_stale_ownership_during_repair()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unrelated_hook_cannot_certify_missing_or_stale_ownership_during_repair(bool cursorless)
     {
         await using var peer = await OpenAsync(Anchor, plan: (_, _) => ValueTask.CompletedTask);
         var owner = new ThreadOwnership(ThreadId.New(), Laptop, OwnerEpoch.New());
@@ -466,10 +468,14 @@ public sealed partial class ModeAAuthorityTests
         await peer.Writer.ExecuteAsync((unit, _) =>
         {
             Execute(unit, "UPDATE authority_local_state SET value='1' WHERE key='projection_repair_version'");
+            if (cursorless)
+                Execute(unit, "DELETE FROM authority_local_state WHERE key='applied_projection_index'");
             return ValueTask.FromResult(true);
         });
         await Assert.ThrowsAsync<InvalidOperationException>(() => restart.InitializeAsync().AsTask());
         Assert.Equal(1, await peer.ScalarAsync(version));
+        if (cursorless)
+            Assert.Equal(0, await peer.ScalarAsync("SELECT count(*) FROM authority_local_state WHERE key='applied_projection_index'"));
         Assert.False(restart.IsAuthority);
 
         await peer.Writer.ExecuteAsync((unit, _) =>
@@ -501,10 +507,13 @@ public sealed partial class ModeAAuthorityTests
         await restart.InitializeAsync();
         Assert.True(restart.IsAuthority);
         Assert.Equal(2, await peer.ScalarAsync(version));
+        Assert.Equal(2, await peer.ScalarAsync("SELECT CAST(value AS INTEGER) FROM authority_local_state WHERE key='applied_projection_index'"));
     }
 
-    [Fact]
-    public async Task Historical_local_recovery_without_effects_needs_no_ledger_or_callback()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Historical_local_recovery_without_effects_needs_no_ledger_or_callback(bool cursorless)
     {
         ServiceProvider Standalone() => new ServiceCollection()
             .AddNoeSqliteWriters(Path.Combine(_directory.FullName, Laptop.Value))
@@ -515,6 +524,8 @@ public sealed partial class ModeAAuthorityTests
             await peer.Writer.ExecuteAsync((unit, _) =>
             {
                 Execute(unit, "DELETE FROM authority_local_state WHERE key='projection_repair_version'");
+                if (cursorless)
+                    Execute(unit, "DELETE FROM authority_local_state WHERE key='applied_projection_index'");
                 return ValueTask.FromResult(true);
             });
         }

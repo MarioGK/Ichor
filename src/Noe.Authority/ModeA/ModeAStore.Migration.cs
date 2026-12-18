@@ -22,24 +22,31 @@ internal static partial class ModeAStore
 
     // Older cursors could cover recoveries and ownership commits that were never
     // projected. The caller commits this entire prefix repair before publishing state.
-    internal static async ValueTask RepairProjectionsAsync(IWriteUnit unit, long applied,
-        Func<IWriteUnit, CommittedCommand, CancellationToken, ValueTask> project, CancellationToken ct)
+    internal static async ValueTask RepairProjectionsAsync(IWriteUnit unit, ModeAState state,
+        Func<IWriteUnit, CommittedCommand, bool, CancellationToken, ValueTask> project, CancellationToken ct)
     {
+        // A missing cursor predates projection tracking. Replay the entire initial log in
+        // this transaction so failures cannot turn its remaining suffix into live work.
+        // A real zero cursor (including on a fresh database) leaves replication live.
+        bool cursorless = state.AppliedProjectionIndex is null;
+        long through = state.AppliedProjectionIndex ?? state.LastIndex;
         using var version = Command(unit.Connection, unit.Transaction,
             "SELECT value FROM authority_local_state WHERE key='projection_repair_version'");
         // Version 1 trusted any registered hook, including hooks unrelated to ownership.
         const int repairVersion = 2;
-        if (long.TryParse(version.ExecuteScalar() as string, CultureInfo.InvariantCulture, out long current) && current >= repairVersion)
+        if (!cursorless && long.TryParse(version.ExecuteScalar() as string, CultureInfo.InvariantCulture, out long current)
+            && current >= repairVersion)
             return;
 
         long after = 0;
-        while (after < applied)
+        while (after < through)
         {
             using var query = Command(unit.Connection, unit.Transaction, SelectLog + """
 
-                WHERE log_index > $after AND log_index <= $applied AND kind IN ('authority.recover','xfer.commit')
+                WHERE log_index > $after AND log_index <= $through
+                    AND ($cursorless OR kind IN ('authority.recover','xfer.commit'))
                 ORDER BY log_index LIMIT 128
-                """, ("$after", after), ("$applied", applied));
+                """, ("$after", after), ("$through", through), ("$cursorless", cursorless));
             List<CommittedCommand> page = [];
             using (var reader = query.ExecuteReader())
                 while (reader.Read())
@@ -49,9 +56,17 @@ internal static partial class ModeAStore
             foreach (var entry in page)
             {
                 ct.ThrowIfCancellationRequested();
-                await project(unit, entry, ct);
+                if (cursorless && entry.Index != after + 1)
+                    throw new InvalidDataException("Gap in authority projection history.");
+                await project(unit, entry, cursorless, ct);
                 after = entry.Index;
             }
+        }
+        if (cursorless)
+        {
+            if (after != through)
+                throw new InvalidDataException("Incomplete authority projection history.");
+            SetAppliedIndex(unit, after);
         }
         Set(unit, "projection_repair_version", repairVersion.ToString(CultureInfo.InvariantCulture));
     }

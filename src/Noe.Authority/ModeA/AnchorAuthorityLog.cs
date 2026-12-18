@@ -55,8 +55,9 @@ public sealed partial class AnchorAuthorityLog(
     private bool Eligible(PeerId peer) => peer != default &&
         options.RoleOf(peer) is NodeRole.Anchor or NodeRole.Desktop or NodeRole.Worker;
 
-    private bool CanWrite(ModeAState state) => state.ProjectionsReady && QuarantineOf(state) is null && state.Holder == Local &&
-        Eligible(Local) && state.Term == state.Highest && state.Term.Value >= Volatile.Read(ref _observed);
+    private bool CanWrite(ModeAState state) => state.ProjectionsReady && !state.RestoreQuarantined &&
+        QuarantineOf(state) is null && state.Holder == Local && Eligible(Local) &&
+        state.Term == state.Highest && state.Term.Value >= Volatile.Read(ref _observed);
 
     /// <summary>Check inside the same writer transaction that transitions an effect to dispatched.</summary>
     public bool CanDispatch(IWriteUnit unit, AuthorityTerm term)
@@ -71,23 +72,26 @@ public sealed partial class AnchorAuthorityLog(
 
     private ModeAState ReadState(IWriteUnit unit) => ObserveRestore(ModeAStore.ReadState(unit, Local), unit);
 
-    private const int NoRestoreWrite = 0, WritingRestore = 1, RetryRestore = 2;
+    private const int NoRestoreWrite = 0, WritingRestore = 1, PendingRestore = 2;
     private int _restoreWrite;
 
     private ModeAState ObserveRestore(ModeAState state, IWriteUnit? unit = null)
     {
         if (state.RestoreQuarantined)
             return state;
-        int pending = Volatile.Read(ref _restoreWrite);
-        if (pending == NoRestoreWrite && !AuthorityQuarantine.ReadRestoreMarker(state.Directory))
+        if (!AuthorityQuarantine.ReadRestoreMarker(state.Directory) && Volatile.Read(ref _restoreWrite) == NoRestoreWrite)
             return state;
 
+        // The borrowed writer transaction may still roll back. Keep the observation
+        // outside it until a committed snapshot confirms the fence. A cached read
+        // can then retry persistence even if the manifest has already disappeared.
+        Interlocked.CompareExchange(ref _restoreWrite, PendingRestore, NoRestoreWrite);
         if (unit is not null)
             return ModeAStore.ReadState(unit, Local, restoreObserved: true);
 
         // Properties can run inside the SQLite writer (e.g. when planning an effect).
         // Fence immediately, then enqueue without blocking the writer on its own queue.
-        if (pending != WritingRestore && Interlocked.CompareExchange(ref _restoreWrite, WritingRestore, pending) == pending)
+        if (Interlocked.CompareExchange(ref _restoreWrite, WritingRestore, PendingRestore) == PendingRestore)
             _ = PersistRestoreAsync();
         return state with { RestoreQuarantined = true, QuarantineReason = state.QuarantineReason ?? AuthorityQuarantine.RestoreReason };
     }
@@ -104,7 +108,7 @@ public sealed partial class AnchorAuthorityLog(
         catch (Exception error)
         {
             // Keep the in-memory fence and retry on the next read even if the file is gone.
-            Volatile.Write(ref _restoreWrite, RetryRestore);
+            Volatile.Write(ref _restoreWrite, PendingRestore);
             System.Diagnostics.Trace.TraceError("Failed to persist restore quarantine: {0}", error);
         }
         finally
@@ -132,7 +136,7 @@ public sealed partial class AnchorAuthorityLog(
             _state = await writer.ExecuteAsync(async (unit, token) =>
             {
                 var state = ObserveRestore(ModeAStore.Initialize(unit, options, Now), unit);
-                await ModeAStore.RepairProjectionsAsync(unit, state.AppliedProjectionIndex, RepairProjectionAsync, token);
+                await ModeAStore.RepairProjectionsAsync(unit, state, RepairProjectionAsync, token);
                 return ReadState(unit);
             }, ct);
             await CatchUpLockedAsync(ct);
@@ -143,8 +147,14 @@ public sealed partial class AnchorAuthorityLog(
         }
     }
 
-    private async ValueTask RepairProjectionAsync(IWriteUnit unit, CommittedCommand entry, CancellationToken ct)
+    private async ValueTask RepairProjectionAsync(IWriteUnit unit, CommittedCommand entry, bool cursorless, CancellationToken ct)
     {
+        if (cursorless || entry.Command.Kind == "xfer.commit")
+        {
+            foreach (var hook in _projections)
+                await hook.ApplyAsync(unit, entry, ct);
+        }
+
         if (entry.Command.Kind == Recover)
         {
             // A legacy callback can quarantine every dispatch, including work from later terms.
@@ -153,11 +163,8 @@ public sealed partial class AnchorAuthorityLog(
                 SqliteExecutionLedger.MarkPriorTermsUnknown(unit, "Historical forced authority recovery.", entry.Term, Now);
                 ModeAStore.VerifyRecovery(unit, entry.Term);
             }
-            return;
         }
-        foreach (var hook in _projections)
-            await hook.ApplyAsync(unit, entry, ct);
-        if (!ModeAStore.HasOwnershipProjection(unit, entry))
+        else if (entry.Command.Kind == "xfer.commit" && !ModeAStore.HasOwnershipProjection(unit, entry))
             throw new InvalidOperationException($"Missing or stale ownership projection at authority index {entry.Index}.");
     }
 
@@ -183,7 +190,8 @@ public sealed partial class AnchorAuthorityLog(
             _state = await writer.ExecuteAsync(async (unit, token) =>
             {
                 var state = ReadState(unit);
-                long applied = state.AppliedProjectionIndex;
+                long applied = state.AppliedProjectionIndex
+                    ?? throw new InvalidDataException("Missing projection cursor after initialization.");
                 var page = ModeAStore.Replay(unit.Connection, applied, unit.Transaction);
                 foreach (var entry in page)
                 {
@@ -220,7 +228,7 @@ public sealed partial class AnchorAuthorityLog(
             }, ct);
             _state = receipt.State;
             if (receipt.State.RestoreQuarantined)
-                Interlocked.CompareExchange(ref _restoreWrite, NoRestoreWrite, RetryRestore);
+                Interlocked.CompareExchange(ref _restoreWrite, NoRestoreWrite, PendingRestore);
             return receipt.Result;
         }
         finally

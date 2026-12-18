@@ -32,7 +32,7 @@ public sealed partial class ModeAAuthorityTests : IDisposable
     private async Task<Node> OpenAsync(PeerId local,
         Func<IWriteUnit, CommittedCommand, ValueTask>? plan = null,
         Func<IWriteUnit, CommittedCommand, ValueTask>? recover = null, string? directory = null,
-        IAuthorityEntryProjectionHook? projection = null)
+        IAuthorityEntryProjectionHook? projection = null, Func<PeerId, NodeRole?>? resolveRole = null)
     {
         var services = new ServiceCollection();
         if (projection is not null)
@@ -40,7 +40,7 @@ public sealed partial class ModeAAuthorityTests : IDisposable
         var provider = services
             .AddSingleton<TimeProvider>(_clock)
             .AddNoeSqliteWriters(Path.Combine(_directory.FullName, directory ?? local.Value), new() { TimeProvider = _clock })
-            .AddNoeAuthorityModeA(new(local, Role(local)!.Value, Anchor, Role, plan, recover))
+            .AddNoeAuthorityModeA(new(local, Role(local)!.Value, Anchor, resolveRole ?? Role, plan, recover))
             .AddNoeLedger()
             .BuildServiceProvider();
         try
