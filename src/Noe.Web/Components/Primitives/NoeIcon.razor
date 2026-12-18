@@ -1,0 +1,27 @@
+<svg class="@CssClass"
+     aria-hidden="@(AriaLabel is null ? "true" : null)"
+     role="@(AriaLabel is not null ? "img" : null)"
+     aria-label="@AriaLabel"
+     focusable="false"
+     @attributes="AdditionalAttributes">
+    <use href="/icons/sprite.svg#icon-@Name"></use>
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = string.Empty;
+    [Parameter] public NoeSize Size { get; set; } = NoeSize.Md;
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string? SizeClass => Size switch
+    {
+        NoeSize.Xs => "noe-icon--xs",
+        NoeSize.Sm => "noe-icon--sm",
+        NoeSize.Lg => "noe-icon--lg",
+        NoeSize.Xl => "noe-icon--xl",
+        _ => null
+    };
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-icon", SizeClass, Class) ?? "noe-icon";
+}

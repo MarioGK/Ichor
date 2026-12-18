@@ -1,0 +1,244 @@
+<article id="ny-@Model.Id"
+         class="@CssClass"
+         style="@NoeDisplayHelpers.BuildAccentStyle(Model.AccentHex)"
+         data-kind="@KindKey"
+         data-state="@StateKey"
+         data-urgent="@(Model.IsUrgent ? "true" : null)"
+         aria-label="@($"Needs you: {Model.Title}")"
+         @attributes="AdditionalAttributes">
+    <header class="noe-needs-you-card__header">
+        <div class="noe-needs-you-card__eyebrow">
+            <NoeStatusDot NeedsYou="true" Size="NoeSize.Sm" Decorative="true" />
+            <NoeBadge Variant="NoeBadgeVariant.NeedsYou" Text="@KindLabel" />
+            @if (Model.IsUrgent)
+            {
+                <NoeBadge Variant="NoeBadgeVariant.Failed" Icon="alert-triangle" Text="Urgent" />
+            }
+            @if (!string.IsNullOrWhiteSpace(Model.ProjectLabel))
+            {
+                <NoeBadge Outline="true" Text="@Model.ProjectLabel" />
+            }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(Model.CreatedLabel))
+        {
+            <span class="noe-faint" style="font-size:var(--noe-text-xs);">@Model.CreatedLabel</span>
+        }
+    </header>
+
+    <h3 class="noe-needs-you-card__title">@Model.Title</h3>
+    <p class="noe-needs-you-card__body">@Model.Summary</p>
+
+    <div class="noe-needs-you-card__claim">
+        @if (Model.State == NoeNeedsYouState.Claimed)
+        {
+            <NoeAvatar Label="@(Model.ClaimantLabel ?? "Teammate")"
+                       Initials="@Model.ClaimantInitials"
+                       ImageUrl="@Model.ClaimantAvatarUrl"
+                       Size="NoeSize.Xs" />
+            <span>Claimed by <strong>@(Model.ClaimantLabel ?? "teammate")</strong></span>
+        }
+        else if (Model.State == NoeNeedsYouState.Resolved)
+        {
+            <NoeVerifiedChip State="NoeVerificationState.Verified" Label="Resolved" />
+            @if (!string.IsNullOrWhiteSpace(Model.ClaimantLabel))
+            {
+                <span>by @Model.ClaimantLabel</span>
+            }
+        }
+        else
+        {
+            <NoeIcon Name="unlock" Size="NoeSize.Xs" />
+            <span>Unclaimed</span>
+        }
+    </div>
+
+    @if (Model.State != NoeNeedsYouState.Resolved && Model.Kind == NoeNeedsYouKind.SecretRequest)
+    {
+        var secretAction = NoeDisplayHelpers.SanitizeActionPath(Model.AnswerActionUrl);
+        var secretSubmit = NoeDisplayHelpers.BuildDatastarAction("post", Model.AnswerActionUrl, "{contentType: 'form'}");
+        <form method="post"
+              action="@secretAction"
+              autocomplete="off"
+              data-on:submit__prevent="@(secretSubmit.Length > 0 ? secretSubmit : null)"
+              style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+            <div class="noe-field">
+                <label class="noe-label" for="secret-@Model.Id">
+                    <NoeIcon Name="key" Size="NoeSize.Xs" />
+                    <span>@(Model.SecretHint ?? "Secret value")</span>
+                </label>
+                <input id="secret-@Model.Id"
+                       name="@SecretFieldName"
+                       type="password"
+                       class="noe-input noe-secret-value"
+                       autocomplete="off"
+                       data-1p-ignore="true"
+                       placeholder="Enter secret (never stored in browser)"
+                       required />
+            </div>
+            <div>
+                <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">
+                    <NoeIcon Name="lock" Size="NoeSize.Xs" />
+                    <span>Submit secret</span>
+                </button>
+            </div>
+        </form>
+    }
+    else if (Model.State != NoeNeedsYouState.Resolved && AnswerFormSubmit.Length > 0 && Model.Kind == NoeNeedsYouKind.Decision)
+    {
+        <form method="post"
+              action="@SafeAnswerPath"
+              data-on:submit__prevent="@AnswerFormSubmit"
+              style="display:flex;align-items:center;gap:var(--noe-space-2);">
+            <label class="noe-sr-only" for="answer-@Model.Id">Answer for @Model.Title</label>
+            <input id="answer-@Model.Id"
+                   name="answer"
+                   type="text"
+                   class="noe-input"
+                   placeholder="@(Model.AnswerPlaceholder ?? "Write your decision…")"
+                   required />
+            <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">Answer</button>
+        </form>
+    }
+
+    <div class="noe-needs-you-card__actions">
+        @if (Model.State == NoeNeedsYouState.Open && ClaimAction.Length > 0)
+        {
+            <button type="button"
+                    class="noe-btn noe-btn--primary noe-btn--sm"
+                    aria-label="@($"Claim {Model.Title}")"
+                    data-on:click="@ClaimAction">
+                <NoeIcon Name="lock" Size="NoeSize.Xs" />
+                <span>Claim</span>
+            </button>
+        }
+        @if (Model.State == NoeNeedsYouState.Claimed && ReleaseAction.Length > 0)
+        {
+            <button type="button"
+                    class="noe-btn noe-btn--secondary noe-btn--sm"
+                    aria-label="@($"Release {Model.Title}")"
+                    data-on:click="@ReleaseAction">
+                <NoeIcon Name="unlock" Size="NoeSize.Xs" />
+                <span>Release</span>
+            </button>
+        }
+        @if (Model.State != NoeNeedsYouState.Resolved && AnswerPostAction.Length > 0 && Model.Kind is NoeNeedsYouKind.Approval or NoeNeedsYouKind.Review or NoeNeedsYouKind.Escalation)
+        {
+            <button type="button"
+                    class="noe-btn noe-btn--primary noe-btn--sm"
+                    aria-label="@($"Answer {Model.Title}")"
+                    data-on:click="@AnswerPostAction">
+                <NoeIcon Name="check" Size="NoeSize.Xs" />
+                <span>@(Model.Kind == NoeNeedsYouKind.Approval ? "Approve" : "Respond")</span>
+            </button>
+        }
+        @if (!string.IsNullOrWhiteSpace(Model.ContextHref))
+        {
+            var ctxHref = NoeDisplayHelpers.SanitizeUrl(Model.ContextHref) ?? "#";
+            var ctxGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.ContextFragUrl);
+            <a class="noe-btn noe-btn--ghost noe-btn--sm"
+               href="@ctxHref"
+               data-nav="@(Model.ContextFragUrl is not null ? string.Empty : null)"
+               data-frag="@Model.ContextFragUrl"
+               data-on:click__prevent="@(ctxGet.Length > 0 ? ctxGet : null)">
+                Open context
+            </a>
+        }
+        @if (DismissAction.Length > 0 && Model.State != NoeNeedsYouState.Resolved)
+        {
+            <button type="button"
+                    class="noe-btn noe-btn--ghost noe-btn--sm"
+                    aria-label="@($"Dismiss {Model.Title}")"
+                    data-on:click="@DismissAction">
+                Dismiss
+            </button>
+        }
+    </div>
+
+    @if (Model.TriageBar)
+    {
+        <div class="noe-needs-you-card__triage-bar">
+            <span class="noe-num">
+                @if (Model.TriageIndex is { } idx && Model.TriageTotal is { } tot)
+                {
+                    @($"{idx.ToString(CultureInfo.InvariantCulture)} / {tot.ToString(CultureInfo.InvariantCulture)}")
+                }
+                else
+                {
+                    @("Triage")
+                }
+            </span>
+            <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                @if (TriagePrevAction.Length > 0)
+                {
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            aria-label="Previous item"
+                            data-on:click="@TriagePrevAction">
+                        <NoeKbd Key="k" />
+                        <span>Prev</span>
+                    </button>
+                }
+                @if (TriageNextAction.Length > 0)
+                {
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            aria-label="Next item"
+                            data-on:click="@TriageNextAction">
+                        <NoeKbd Key="j" />
+                        <span>Next</span>
+                    </button>
+                }
+            </div>
+        </div>
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public NoeNeedsYouModel Model { get; set; } = new("0", NoeNeedsYouKind.Decision, NoeNeedsYouState.Open, "Decision needed", "");
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string KindKey => Model.Kind switch
+    {
+        NoeNeedsYouKind.Approval => "approval",
+        NoeNeedsYouKind.SecretRequest => "secret-request",
+        NoeNeedsYouKind.Escalation => "escalation",
+        NoeNeedsYouKind.Review => "review",
+        _ => "decision"
+    };
+
+    private string KindLabel => Model.Kind switch
+    {
+        NoeNeedsYouKind.Approval => "Approval",
+        NoeNeedsYouKind.SecretRequest => "Secret request",
+        NoeNeedsYouKind.Escalation => "Escalation",
+        NoeNeedsYouKind.Review => "Review",
+        _ => "Decision"
+    };
+
+    private string StateKey => Model.State switch
+    {
+        NoeNeedsYouState.Claimed => "claimed",
+        NoeNeedsYouState.Resolved => "resolved",
+        _ => "open"
+    };
+
+    private string? StateClass => Model.State switch
+    {
+        NoeNeedsYouState.Claimed => "noe-needs-you-card--claimed",
+        NoeNeedsYouState.Resolved => "noe-needs-you-card--resolved",
+        _ => null
+    };
+
+    private string SecretFieldName => string.IsNullOrWhiteSpace(Model.SecretInputName) ? "secret" : Model.SecretInputName;
+    private string? SafeAnswerPath => NoeDisplayHelpers.SanitizeActionPath(Model.AnswerActionUrl);
+    private string ClaimAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ClaimActionUrl);
+    private string ReleaseAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ReleaseActionUrl);
+    private string AnswerPostAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.AnswerActionUrl);
+    private string AnswerFormSubmit => NoeDisplayHelpers.BuildDatastarAction("post", Model.AnswerActionUrl, "{contentType: 'form'}");
+    private string DismissAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.DismissActionUrl);
+    private string TriagePrevAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.TriagePrevFragUrl);
+    private string TriageNextAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.TriageNextFragUrl);
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-needs-you-card", StateClass, Class) ?? "noe-needs-you-card";
+}

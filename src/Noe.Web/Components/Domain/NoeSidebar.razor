@@ -1,0 +1,218 @@
+<nav class="noe-rail" aria-label="Projects" data-project-rail data-nav-scope>
+    @{
+        var brandHref = NoeDisplayHelpers.SanitizeUrl(Model.BrandHref) ?? "/";
+        var brandGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.BrandFragUrl);
+    }
+    <a class="noe-rail__brand"
+       href="@brandHref"
+       aria-label="Noe home"
+       data-nav="@(Model.BrandFragUrl is not null ? string.Empty : null)"
+       data-frag="@Model.BrandFragUrl"
+       data-on:click__prevent="@(brandGet.Length > 0 ? brandGet : null)">N</a>
+
+    <div class="noe-rail__divider" role="separator" aria-hidden="true"></div>
+
+    @foreach (var project in Model.Projects)
+    {
+        var projHref = NoeDisplayHelpers.SanitizeUrl(project.Href) ?? "/";
+        var projGet = NoeDisplayHelpers.BuildDatastarAction("get", project.FragUrl);
+        var isCurrent = project.IsActive || string.Equals(project.Slug, Model.ActiveProjectSlug, StringComparison.Ordinal);
+        var projLabel = project.NeedsYouCount > 0
+            ? $"{project.Name} ({NoeDisplayHelpers.StatusLabel(project.Status)}, {project.NeedsYouCount.ToString(CultureInfo.InvariantCulture)} needs you)"
+            : $"{project.Name} ({NoeDisplayHelpers.StatusLabel(project.Status)})";
+        <a class="@NoeDisplayHelpers.JoinClasses("noe-rail__item", isCurrent ? "is-active" : null)"
+           href="@projHref"
+           style="@NoeDisplayHelpers.BuildAccentStyle(project.AccentHex)"
+           aria-label="@projLabel"
+           aria-current="@(isCurrent ? "page" : null)"
+           title="@project.Name"
+           data-nav="@(project.FragUrl is not null ? string.Empty : null)"
+           data-frag="@project.FragUrl"
+           data-on:click__prevent="@(projGet.Length > 0 ? projGet : null)">
+            <span class="noe-rail__monogram" aria-hidden="true">@project.Monogram</span>
+            <span class="noe-rail__status">
+                <NoeStatusDot Status="@project.Status" Size="NoeSize.Sm" Cutout="true" Decorative="true" />
+            </span>
+            @if (project.NeedsYouCount > 0)
+            {
+                <span class="noe-rail__badge" aria-hidden="true">@project.NeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
+            }
+        </a>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Model.AddProjectHref))
+    {
+        var addHref = NoeDisplayHelpers.SanitizeUrl(Model.AddProjectHref) ?? "/projects/new";
+        var addGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.AddProjectFragUrl);
+        <a class="noe-rail__add"
+           href="@addHref"
+           aria-label="Add project"
+           title="Add project"
+           data-nav="@(Model.AddProjectFragUrl is not null ? string.Empty : null)"
+           data-frag="@Model.AddProjectFragUrl"
+           data-on:click__prevent="@(addGet.Length > 0 ? addGet : null)">
+            <NoeIcon Name="plus" Size="NoeSize.Sm" />
+        </a>
+    }
+
+    <div class="noe-rail__spacer"></div>
+
+    <button type="button"
+            class="noe-rail__item"
+            aria-label="Open command palette"
+            title="Command palette (Ctrl+K)"
+            data-on:click="window.noeKbd?.openPalette()">
+        <NoeIcon Name="search" Size="NoeSize.Md" />
+    </button>
+
+    @if (!string.IsNullOrWhiteSpace(Model.SettingsHref))
+    {
+        var settingsHref = NoeDisplayHelpers.SanitizeUrl(Model.SettingsHref) ?? "/settings";
+        var settingsGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.SettingsFragUrl);
+        <a class="noe-rail__item"
+           href="@settingsHref"
+           aria-label="Settings"
+           title="Settings"
+           data-nav="@(Model.SettingsFragUrl is not null ? string.Empty : null)"
+           data-frag="@Model.SettingsFragUrl"
+           data-on:click__prevent="@(settingsGet.Length > 0 ? settingsGet : null)">
+            <NoeIcon Name="settings" Size="NoeSize.Md" />
+        </a>
+    }
+</nav>
+
+<aside class="@ListCssClass" aria-label="@Model.Title" data-nav-scope @attributes="AdditionalAttributes">
+    <div class="noe-list__header">
+        <span class="noe-list__title">@Model.Title</span>
+        <div style="display:flex;align-items:center;gap:var(--noe-space-1);">
+            <button type="button"
+                    class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
+                    aria-label="Open command palette"
+                    data-on:click="window.noeKbd?.openPalette()">
+                <NoeIcon Name="search" Size="NoeSize.Sm" />
+            </button>
+            <button type="button"
+                    class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
+                    aria-label="Toggle sidebar"
+                    data-on:click="window.noeKbd?.toggleSidebar()">
+                <NoeIcon Name="panel-left" Size="NoeSize.Sm" />
+            </button>
+        </div>
+    </div>
+
+    <div class="noe-list__scroll">
+        @{
+            var nyHref = NoeDisplayHelpers.SanitizeUrl(Model.NeedsYouHref) ?? "/needs-you";
+            var nyGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.NeedsYouFragUrl);
+        }
+        <a class="noe-needs-you-pill"
+           href="@nyHref"
+           aria-label="@($"Needs you ({Model.GlobalNeedsYouCount.ToString(CultureInfo.InvariantCulture)})")"
+           data-nav="@(Model.NeedsYouFragUrl is not null ? string.Empty : null)"
+           data-frag="@Model.NeedsYouFragUrl"
+           data-on:click__prevent="@(nyGet.Length > 0 ? nyGet : null)">
+            <NoeStatusDot NeedsYou="true" Size="NoeSize.Sm" Decorative="true" />
+            <span>Needs you</span>
+            <span class="noe-needs-you-pill__count">@Model.GlobalNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
+        </a>
+
+        @if (Model.Bots is { Count: > 0 })
+        {
+            <section class="noe-sidebar__group" aria-label="Project Bots" data-kbd-list data-kbd-primary>
+                <div class="noe-sidebar__label">
+                    <span>Project Bots</span>
+                    <span class="noe-num">@Model.Bots.Count.ToString(CultureInfo.InvariantCulture)</span>
+                </div>
+                @foreach (var bot in Model.Bots)
+                {
+                    <NoeProjectBotRow Model="@bot" />
+                }
+            </section>
+        }
+
+        @if (Model.Threads is { Count: > 0 })
+        {
+            var isPrimary = Model.Bots is not { Count: > 0 };
+            <section class="noe-sidebar__group"
+                     aria-label="Threads"
+                     data-kbd-list
+                     data-kbd-primary="@(isPrimary ? string.Empty : null)">
+                <div class="noe-sidebar__label">
+                    <span>Threads</span>
+                    <span class="noe-num">@Model.Threads.Count.ToString(CultureInfo.InvariantCulture)</span>
+                </div>
+                @foreach (var thread in Model.Threads)
+                {
+                    var threadHref = NoeDisplayHelpers.SanitizeUrl(thread.Href) ?? "/";
+                    var threadGet = NoeDisplayHelpers.BuildDatastarAction("get", thread.FragUrl);
+                    <a class="@NoeDisplayHelpers.JoinClasses("noe-sidebar__item", thread.IsActive ? "is-active" : null)"
+                       href="@threadHref"
+                       aria-current="@(thread.IsActive ? "page" : null)"
+                       data-kbd-item
+                       data-nav="@(thread.FragUrl is not null ? string.Empty : null)"
+                       data-frag="@thread.FragUrl"
+                       data-on:click__prevent="@(threadGet.Length > 0 ? threadGet : null)">
+                        <NoeStatusDot Status="@thread.Status" NeedsYou="@thread.NeedsYou" Size="NoeSize.Sm" />
+                        <span class="noe-truncate">@thread.Title</span>
+                        @if (thread.UnreadCount > 0)
+                        {
+                            <span class="noe-sidebar__count">@thread.UnreadCount.ToString(CultureInfo.InvariantCulture)</span>
+                        }
+                    </a>
+                }
+            </section>
+        }
+
+        @ChildContent
+
+        @if (Model.OperationsLinks is { Count: > 0 })
+        {
+            <section class="noe-sidebar__group" aria-label="Operations">
+                <div class="noe-sidebar__label">
+                    <span>Operations</span>
+                </div>
+                @foreach (var link in Model.OperationsLinks)
+                {
+                    var linkHref = NoeDisplayHelpers.SanitizeUrl(link.Href) ?? "/";
+                    var linkGet = NoeDisplayHelpers.BuildDatastarAction("get", link.FragUrl);
+                    <a class="@NoeDisplayHelpers.JoinClasses("noe-sidebar__item", link.IsActive ? "is-active" : null)"
+                       href="@linkHref"
+                       aria-current="@(link.IsActive ? "page" : null)"
+                       data-nav="@(link.FragUrl is not null ? string.Empty : null)"
+                       data-frag="@link.FragUrl"
+                       data-on:click__prevent="@(linkGet.Length > 0 ? linkGet : null)">
+                        @if (!string.IsNullOrWhiteSpace(link.Icon))
+                        {
+                            <NoeIcon Name="@link.Icon" Size="NoeSize.Sm" />
+                        }
+                        <span class="noe-truncate">@link.Label</span>
+                        @if (link.Count is { } count)
+                        {
+                            <span class="noe-sidebar__count">@count.ToString(CultureInfo.InvariantCulture)</span>
+                        }
+                    </a>
+                }
+            </section>
+        }
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.FooterLabel) || !string.IsNullOrWhiteSpace(Model.FooterMeta))
+    {
+        <footer class="noe-list__footer">
+            <span class="noe-muted noe-truncate" style="font-size:var(--noe-text-xs);">@Model.FooterLabel</span>
+            @if (!string.IsNullOrWhiteSpace(Model.FooterMeta))
+            {
+                <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">@Model.FooterMeta</span>
+            }
+        </footer>
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public NoeSidebarModel Model { get; set; } = new("Noe", []);
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string ListCssClass => NoeDisplayHelpers.JoinClasses("noe-list", Class) ?? "noe-list";
+}
