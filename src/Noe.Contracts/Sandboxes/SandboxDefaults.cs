@@ -72,29 +72,43 @@ public static class SandboxDefaults
         if (pathOnly.Length == 0 || !pathOnly.StartsWith('/'))
             return false;
 
-        string normalized = CollapseSlashes(pathOnly).TrimEnd('/');
+        string collapsedPath = CollapseSlashes(pathOnly);
+        string normalized = collapsedPath.TrimEnd('/');
         if (string.Equals(normalized, "/health", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        if (!Uri.TryCreate($"https://localhost{path}", UriKind.Absolute, out Uri? parsed))
+        string candidateUri = queryOrFragment >= 0 ? $"{collapsedPath}{path[queryOrFragment..]}" : collapsedPath;
+        if (!Uri.TryCreate($"https://localhost{candidateUri}", UriKind.Absolute, out Uri? parsed))
             return false;
 
+        const int MaxUnescapePasses = 16;
         string unescaped = parsed.AbsolutePath;
-        while (true)
+        bool stabilized = false;
+        for (int pass = 0; pass < MaxUnescapePasses; pass++)
         {
             string next = Uri.UnescapeDataString(unescaped);
             if (string.Equals(next, unescaped, StringComparison.Ordinal))
+            {
+                stabilized = true;
                 break;
+            }
+
             unescaped = next;
         }
 
+        if (!stabilized)
+            return false;
+
         if (!unescaped.StartsWith('/') ||
             unescaped.StartsWith("//", StringComparison.Ordinal) ||
-            unescaped.IndexOfAny(['\0', '\\']) >= 0 ||
-            !Uri.TryCreate($"https://localhost{unescaped}", UriKind.Absolute, out Uri? norm))
+            unescaped.IndexOfAny(['\0', '\\', '?', '#']) >= 0)
         {
             return false;
         }
+
+        string collapsedUnescaped = CollapseSlashes(unescaped);
+        if (!Uri.TryCreate($"https://localhost{collapsedUnescaped}", UriKind.Absolute, out Uri? norm))
+            return false;
 
         string uriPath = CollapseSlashes(norm.AbsolutePath).TrimEnd('/');
         if (string.Equals(uriPath, "/health", StringComparison.OrdinalIgnoreCase))

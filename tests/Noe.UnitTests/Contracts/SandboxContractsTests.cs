@@ -63,6 +63,32 @@ public sealed class SandboxContractsTests
         Assert.False(SandboxDefaults.IsValidGuestPath("/%5chealth"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/a\\..\\health"));
 
+        // R-REVPNNR Medium 1: consecutive slashes before dot-segments (pre- and post-unescape)
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a//../health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a///../health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a//%2e%2e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%252f%252e%252e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/b//../../health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a//../health?v=1"));
+
+        // R-REVPNNR Medium 2: encoded query/fragment characters after unescaping
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%3f/%252e%252e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%23/%252e%252e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%253f/%252e%252e/%252e%252e/health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/health%3fcheck=1"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/health%23frag"));
+
+        // R-REVPNNR Low 3: fail-closed cap on deeply nested percent-encoding (>16 passes)
+        string deepNested20Health = "/%" + string.Concat(Enumerable.Repeat("25", 20)) + "68ealth";
+        string deepNested20Benign = "/%" + string.Concat(Enumerable.Repeat("25", 20)) + "61";
+        Assert.False(SandboxDefaults.IsValidGuestPath(deepNested20Health));
+        Assert.False(SandboxDefaults.IsValidGuestPath(deepNested20Benign));
+
+        // Legitimate paths remain valid
+        Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/livez"));
+        Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/livez?v=1"));
+        Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/readyz"));
+
         foreach (int reservedPort in new[] { 22022, 22023, 3737, 7681 })
             Assert.True(SandboxDefaults.IsReservedGuestPort(reservedPort));
         Assert.False(SandboxDefaults.IsReservedGuestPort(SandboxDefaults.DefaultGuestPort));
