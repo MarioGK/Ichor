@@ -19,7 +19,8 @@ namespace CodeAlta.Agent.Runtime;
 /// <summary>
 /// Shared session implementation for provider-backed local raw-API agents.
 /// </summary>
-public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvider, IAgentIdleCompactionProvider, IAgentTargetedAbortProvider, IAgentProviderInitiatedRuns,
+// NOE: partial; speculative compaction lives in AgentSession.NoeSpeculativeCompaction.cs.
+public sealed partial class AgentSession : IAgentSession, IAgentCompactionOutcomeProvider, IAgentIdleCompactionProvider, IAgentTargetedAbortProvider, IAgentProviderInitiatedRuns,
     IAgentBackgroundTaskProvider, IAgentPermissionModeProvider, IAgentRemoteControlProvider, IAgentSessionTitleProvider
 {
     private static readonly Logger Logger = LogManager.GetLogger("CodeAlta.Agent.Runtime");
@@ -1500,7 +1501,7 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
                 toolCall.CallId,
                 modelVisibleResult.App is null && modelVisibleResult.Details is null ? modelVisibleResult : modelVisibleResult with { App = null, Details = null });
             var toolMessage = new AgentConversationMessage(AgentConversationRole.Tool, [toolResultPart]);
-            _conversation.Add(toolMessage);
+            NoeConversationAdd(toolMessage); // NOE: was _conversation.Add
             // A read is known once the model has all of it: not a read the session cut to fit the context.
             if (readStamp is { } stamp && result.Success && readValue is { } value && ReferenceEquals(modelVisibleResult, result)
                 && result.Items is [AgentToolResultItem.Text readText])
@@ -2395,6 +2396,7 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
             outcome.Message ?? (outcome.Success ? "Manual provider compaction completed." : "Manual provider compaction failed."),
             Usage: outcome.Success ? usage : null);
         await AppendEventsAsync([completed], cancellationToken).ConfigureAwait(false);
+        await NoeProviderCompactedAsync(outcome, cancellationToken).ConfigureAwait(false); // NOE:
         return outcome;
     }
 
@@ -3184,7 +3186,7 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
         // still need the saved prompt if the separate summary write fails.
         var recorded = MaskSessionEvents(events);
         await _store.AppendEventsAsync(_protocolFamily, _providerKey, SessionId, recorded, cancellationToken).ConfigureAwait(false);
-        _conversation.Add(message);
+        NoeConversationAdd(message); // NOE: was _conversation.Add
         foreach (var skill in activatedSkills)
         {
             _state = _state with { LoadedSkills = MergeLoadedSkill(_state.LoadedSkills, skill), UpdatedAt = now };
@@ -3369,7 +3371,7 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
         var hasDurableAssistantOutput = response.AssistantMessage.Parts.Count > 0 || !response.RequiresProviderFollowUp;
         if (hasDurableAssistantOutput)
         {
-            _conversation.Add(response.AssistantMessage);
+            NoeConversationAdd(response.AssistantMessage); // NOE: was _conversation.Add
         }
         // The message is complete: what its streamed texts still held back is in the texts that follow.
         ForgetTitleFilters();
@@ -4415,6 +4417,14 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
             developerInstructions,
             providerConversation);
         var thresholdTokens = AgentTokenBudgetResolver.ResolveCompactionThreshold(budget.InputContextLimit.Value, modelInfo, settings);
+        // NOE: a hook may offer a compaction prepared in the background, adopted in place of a blocking one.
+        if (await NoeTryAdoptFromHooksAsync(trigger, runId, systemMessage, developerInstructions, modelInfo, estimate.Tokens, thresholdTokens,
+                budget.InputContextLimit, estimate.Tokens >= thresholdTokens, instructions: null, maxTokensAfter: thresholdTokens, cancellationToken)
+                .ConfigureAwait(false) is not null)
+        {
+            estimate = EstimateProviderPromptTokens(systemMessage, developerInstructions, CreateProviderConversation());
+        }
+
         if (estimate.Tokens < thresholdTokens)
         {
             return;
@@ -4462,6 +4472,15 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
         if (budget.InputContextLimit is not > 0)
         {
             throw new InvalidOperationException("The resolved input-context limit is not usable.");
+        }
+
+        // NOE: a manual or overflow compaction first asks the hooks for a compaction prepared in the background.
+        if (trigger is not AgentCompactionTrigger.Threshold &&
+            await NoeTryAdoptFromHooksAsync(trigger, runId, systemMessage, developerInstructions, modelInfo, null, null,
+                budget.InputContextLimit, thresholdReached: true, instructions, maxTokensAfter: null, cancellationToken)
+                .ConfigureAwait(false) is { } adoptedOutcome)
+        {
+            return adoptedOutcome;
         }
 
         var started = new AgentSessionUpdateEvent(
@@ -4795,9 +4814,7 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
             };
         }
 
-        _conversation.Clear();
-        _conversation.Add(checkpointMessage);
-        _conversation.AddRange(retainedConversation);
+        NoeConversationReplace(checkpointMessage, retainedConversation); // NOE: was _conversation.Clear/Add/AddRange
 
         var completedAt = DateTimeOffset.UtcNow;
         var usage = CreateCompactionUsage(result, budget, _conversation.Count, _state.Usage);
@@ -4838,13 +4855,15 @@ public sealed class AgentSession : IAgentSession, IAgentCompactionOutcomeProvide
         await UpdateSummaryAsync(summary => summary with { Usage = usage, UpdatedAt = completedAt }, cancellationToken).ConfigureAwait(false);
 
         long? tokensRemoved = result.TokensAfter is null ? null : Math.Max(0, result.TokensBefore - result.TokensAfter.Value);
-        return new AgentCompactionOutcome(
+        var compactionOutcome = new AgentCompactionOutcome( // NOE: was returned directly
             Success: true,
             Message: completed.Message,
             MessagesRemoved: result.MessagesSummarized,
             TokensRemoved: tokensRemoved,
             PreCompactionTokens: result.TokensBefore,
             PostCompactionTokens: result.TokensAfter) { Summary = checkpoint.Summary };
+        await NoeNotifyAfterCompactAsync(NoeHookTrigger(trigger), runId, compactionOutcome, adopted: false, checkpoint, cancellationToken).ConfigureAwait(false); // NOE:
+        return compactionOutcome;
     }
 
     // A summary request of a compaction is an operation of the session: its usage is recorded when it answers, so
