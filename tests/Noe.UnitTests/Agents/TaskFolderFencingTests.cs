@@ -500,4 +500,315 @@ public sealed partial class StackedPrsTests
         Assert.Equal("refs/heads/replacement", Assert.Single(await manager.ListAsync(repo), wt => wt.Path == path).Branch);
         Assert.Empty(await leases.GetActiveLeasesAsync(path));
     }
+
+    private static TaskFolderProvisionRequest ProvisionRequest(WorkItemId id, string repo, LeaseMode mode, params string[] slugs) =>
+        new(id, WorkspaceId.New(), SandboxId.New(), ThreadId.New(), OwnerEpoch.New(),
+            [.. slugs.Select((slug, i) => new TaskFolderRepoProvisionSpec(ProjectId.New(), $"org/{slug}", slug, repo, "HEAD", i + 1))],
+            LeaseMode: mode);
+
+    [Theory]
+    [InlineData(LeaseMode.Write, false, false)]
+    [InlineData(LeaseMode.Write, true, true)]
+    [InlineData(LeaseMode.Read, false, true)]
+    [InlineData(LeaseMode.Read, true, false)]
+    public async Task TaskFolder_ReleaseAfterLeaseTtlLapsesRestoresGrantsInsteadOfLockingFolder(
+        LeaseMode mode, bool restart, bool reclaimed)
+    {
+        var repo = await InitRepoAsync("lapsed");
+        var leases = new WorktreeMutationLeaseManager(timeProvider: _time);
+        var manager = new GitWorktreeManager(_runner, leases: leases);
+        var folders = new MultiRepoTaskFolders(manager, Path.Combine(_temp.FullName, "root"));
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, folders, leases, timeProvider: _time);
+        var id = WorkItemId.New();
+        var folder = (await service.ProvisionFolderAsync(ProvisionRequest(id, repo, mode, "a", "b"))).Value;
+
+        // The 5-minute TTL lapses with no takeover. An idle store or an expiry sweep must not lose the folder.
+        _time.Advance(TimeSpan.FromMinutes(6));
+        foreach (var entry in folder.Repositories)
+        {
+            Assert.Empty(await leases.GetActiveLeasesAsync(entry.WorktreeId));
+            if (reclaimed)
+                Assert.Equal(entry.LeaseId?.Value, Assert.Single(await leases.ReclaimExpiredAsync(entry.WorktreeId)).LeaseId);
+        }
+
+        using var reopened = new SqliteTaskFolderStore(ConnectionString);
+        var releaser = restart ? new TaskFolderService(reopened, folders, leases, timeProvider: _time) : service;
+        var released = await releaser.ReleaseFolderAsync(id, CancellationToken.None);
+        Assert.True(released.IsSuccess, released.Error?.Message);
+        Assert.Null(await reopened.GetRecordAsync(id, default));
+        Assert.False(Directory.Exists(folder.FolderPath));
+        Assert.Single(await manager.ListAsync(repo));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskFolder_ReadModeReleaseWaitsForAnotherReaderInsteadOfLockingFolder(bool restart)
+    {
+        var repo = await InitRepoAsync("readers");
+        var leases = new WorktreeMutationLeaseManager();
+        var manager = new GitWorktreeManager(_runner, leases: leases);
+        var folders = new MultiRepoTaskFolders(manager, Path.Combine(_temp.FullName, "root"));
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, folders, leases);
+        var id = WorkItemId.New();
+        var folder = (await service.ProvisionFolderAsync(ProvisionRequest(id, repo, LeaseMode.Read, "a", "b"))).Value;
+        var observer = await leases.AcquireAsync(new WorktreeLeaseRequest(folder.Repositories[1].WorktreeId, ThreadId.New(), 1,
+            "observe") { Mode = LeaseMode.Read });
+
+        var blocked = await service.ReleaseFolderAsync(id, CancellationToken.None);
+        Assert.Equal(NoeErrorCode.Conflict, blocked.Error!.Code);
+        var record = (await store.GetRecordAsync(id, default))!;
+        Assert.True(record.Provisioned);
+        Assert.Null(record.ReleaseId);
+        foreach (var entry in folder.Repositories)
+        {
+            // No reader was exchanged for a writer, so the folder keeps every grant for the retry.
+            Assert.True(File.Exists(Path.Combine(entry.WorktreeId, "README.md")));
+            Assert.Contains(await leases.GetActiveLeasesAsync(entry.WorktreeId),
+                l => l.LeaseId == entry.LeaseId?.Value && l.Mode == LeaseMode.Read);
+        }
+
+        Assert.True(await leases.ReleaseAsync(observer));
+        using var reopened = new SqliteTaskFolderStore(ConnectionString);
+        var releaser = restart ? new TaskFolderService(reopened, folders, leases) : service;
+        Assert.True((await releaser.ReleaseFolderAsync(id, CancellationToken.None)).Value);
+        Assert.Null(await reopened.GetRecordAsync(id, default));
+        Assert.False(Directory.Exists(folder.FolderPath));
+        Assert.Single(await manager.ListAsync(repo));
+    }
+
+    [Fact]
+    public async Task TaskFolder_ReaderJoiningDuringHandoffPinDoesNotLeaveOwnershipUnconfirmed()
+    {
+        var repo = await InitRepoAsync("pin");
+        var shared = new InMemoryMutationLeaseStore();
+        var hooked = new ReadHookLeaseStore(shared);
+        var leases = new WorktreeMutationLeaseManager(hooked);
+        var other = new WorktreeMutationLeaseManager(shared);
+        var folders = new MultiRepoTaskFolders(new GitWorktreeManager(_runner, leases: leases), Path.Combine(_temp.FullName, "root"));
+        var store = new InMemoryTaskFolderStore();
+        var service = new TaskFolderService(store, folders, leases);
+        var id = WorkItemId.New();
+        var request = ProvisionRequest(id, repo, LeaseMode.Read, "api");
+        WorktreeMutationLease? observer = null;
+        hooked.AfterRead = async state =>
+        {
+            // The folder's reader was granted but not yet pinned when another reader joins.
+            if (observer is null && state.MutationLeaseId is null &&
+                state.Leases.Any(l => l.ThreadId == request.OwnerThreadId && l.Mode == LeaseMode.Read))
+                observer = await other.TryAcquireAsync(new WorktreeLeaseRequest(state.WorktreePath, ThreadId.New(), 1, "observe")
+                    { Mode = LeaseMode.Read });
+        };
+
+        var provisioned = await service.ProvisionFolderAsync(request);
+        Assert.True(provisioned.IsSuccess, provisioned.Error?.Message);
+        Assert.NotNull(observer);
+        Assert.True((await store.GetRecordAsync(id, default))!.Provisioned);
+
+        // The other reader still holds off cleanup, but only until it leaves.
+        Assert.Equal(NoeErrorCode.Conflict, (await service.ReleaseFolderAsync(id, CancellationToken.None)).Error!.Code);
+        Assert.True((await store.GetRecordAsync(id, default))!.Provisioned);
+        Assert.True(await other.ReleaseAsync(observer!));
+        Assert.True((await service.ReleaseFolderAsync(id, CancellationToken.None)).Value);
+        Assert.False(Directory.Exists(provisioned.Value.FolderPath));
+    }
+
+    private sealed class ReadHookLeaseStore(IMutationLeaseStore inner) : IMutationLeaseStore
+    {
+        public Func<WorktreeLeaseState, Task>? AfterRead { get; set; }
+
+        public async ValueTask<WorktreeLeaseState> GetAsync(string worktreePath, CancellationToken cancellationToken = default)
+        {
+            var state = await inner.GetAsync(worktreePath, cancellationToken);
+            if (AfterRead is { } hook)
+                await hook(state);
+            return state;
+        }
+
+        public ValueTask<bool> TryCommitAsync(WorktreeLeaseState next, CancellationToken cancellationToken = default) =>
+            inner.TryCommitAsync(next, cancellationToken);
+    }
+
+    [Theory]
+    [InlineData(false, "expired")]
+    [InlineData(true, "expired")]
+    [InlineData(false, "named")]
+    [InlineData(true, "named")]
+    [InlineData(true, "legacy")]
+    public async Task TaskFolder_ReleaseClaimLeftByCrashIsRecoverable(bool sqlite, string recovery)
+    {
+        using var durable = sqlite ? new SqliteTaskFolderStore(ConnectionString) : null;
+        ITaskFolderStore store = durable is null ? new InMemoryTaskFolderStore() : durable;
+        var service = new TaskFolderService(store, timeProvider: _time);
+        var id = (await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone)).WorkItemId;
+
+        // The process exits right after claiming the release. Nothing later reaches the store.
+        var crashing = Substitute.For<ITaskFolderStore>();
+        var writes = 0;
+        crashing.GetRecordAsync(id, Arg.Any<CancellationToken>()).Returns(_ => store.GetRecordAsync(id, default));
+        crashing.UpdateRecordAsync(id, Arg.Any<Func<StoredTaskFolder, StoredTaskFolder>>(), Arg.Any<CancellationToken>())
+            .Returns(call => ++writes == 1
+                ? store.UpdateRecordAsync(id, call.Arg<Func<StoredTaskFolder, StoredTaskFolder>>(), default)
+                : throw new OperationCanceledException("Process exited."));
+        crashing.TryFinishReleaseAsync(id, Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns<Task<bool>>(_ => throw new OperationCanceledException("Process exited."));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new TaskFolderService(crashing, timeProvider: _time).ReleaseFolderAsync(id, cleanupWorktrees: false));
+
+        var stuck = (await store.GetRecordAsync(id, default))!;
+        Assert.NotNull(stuck.ReleaseId);
+        Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(5), stuck.ReleaseExpiresAtUtc);
+        Assert.False((await service.ReleaseFolderAsync(id, CancellationToken.None)).IsSuccess);
+        // A live claim needs its name, and every recovery needs the reviewed version.
+        Assert.False((await service.RecoverReleaseClaimAsync(id, stuck.Version)).IsSuccess);
+        Assert.False((await service.RecoverReleaseClaimAsync(id, Guid.NewGuid(), stuck.ReleaseId)).IsSuccess);
+        Assert.False((await service.RecoverReleaseClaimAsync(id, stuck.Version, Guid.NewGuid())).IsSuccess);
+        Assert.Equal(stuck.Version, (await store.GetRecordAsync(id, default))!.Version);
+
+        if (recovery == "legacy")
+        {
+            await EditStoredMembersAsync(members => Assert.True(members[0]!.AsObject().Remove("releaseExpiresAtUtc")));
+            stuck = (await store.GetRecordAsync(id, default))!;
+            Assert.Null(stuck.ReleaseExpiresAtUtc);
+        }
+        if (recovery != "named")
+            _time.Advance(TimeSpan.FromMinutes(6));
+        if (recovery == "legacy")
+        {
+            // A claim persisted without an expiry never lapses. Only an operator who names it can clear it.
+            Assert.False((await service.ReleaseFolderAsync(id, CancellationToken.None)).IsSuccess);
+            Assert.False((await service.RecoverReleaseClaimAsync(id, stuck.Version)).IsSuccess);
+        }
+        if (recovery != "expired")
+        {
+            Assert.True((await service.RecoverReleaseClaimAsync(id, stuck.Version, stuck.ReleaseId)).Value);
+            var recovered = (await store.GetRecordAsync(id, default))!;
+            Assert.Null(recovered.ReleaseId);
+            Assert.Null(recovered.ReleaseExpiresAtUtc);
+        }
+        Assert.True((await service.ReleaseFolderAsync(id, CancellationToken.None)).Value);
+        Assert.Null(await store.GetRecordAsync(id, default));
+    }
+
+    [Theory]
+    [InlineData(LeaseMode.Write, false)]
+    [InlineData(LeaseMode.Read, true)]
+    public async Task TaskFolder_LostOwnershipCanBeDisownedWithoutTouchingTheReplacement(LeaseMode mode, bool takeoverLeaves)
+    {
+        var repo = await InitRepoAsync("disown");
+        var leases = new WorktreeMutationLeaseManager();
+        var folders = new MultiRepoTaskFolders(new GitWorktreeManager(_runner, leases: leases), Path.Combine(_temp.FullName, "root"));
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, folders, leases, timeProvider: _time);
+        var id = WorkItemId.New();
+        var path = (await service.ProvisionFolderAsync(ProvisionRequest(id, repo, mode, "api"))).Value.Repositories[0].WorktreeId;
+        var takeover = await leases.AcquireAsync(new WorktreeLeaseRequest(path, ThreadId.New(), 1, "replace") { TakeOver = true });
+        if (takeoverLeaves)
+            Assert.True(await leases.ReleaseAsync(takeover));
+
+        Assert.Equal(NoeErrorCode.Conflict, (await service.ReleaseFolderAsync(id, true, true)).Error!.Code);
+        Assert.Null((await store.GetRecordAsync(id, default))!.Provisioned);
+        Assert.Contains("Cleanup incomplete", (await new TaskFolderService(store, folders, leases)
+            .ReleaseFolderAsync(id, true, true)).Error!.Message, StringComparison.Ordinal);
+
+        // Outstanding merge evidence and a stale review both refuse to disown the worktrees.
+        var flagged = (await store.UpdateRecordAsync(id, r => r with { ReconciliationRequired = true }, default))!;
+        Assert.False((await service.DisownWorktreesAsync(id, flagged.Version)).IsSuccess);
+        Assert.True(await store.TryClearReconciliationRequiredAsync(id, flagged.Version, default));
+        Assert.False((await service.DisownWorktreesAsync(id, flagged.Version)).IsSuccess);
+        Assert.Null((await store.GetRecordAsync(id, default))!.Provisioned);
+
+        var reviewed = (await store.GetRecordAsync(id, default))!;
+        Assert.True((await service.DisownWorktreesAsync(id, reviewed.Version)).Value);
+        Assert.False((await store.GetRecordAsync(id, default))!.Provisioned);
+        Assert.True((await service.ReleaseFolderAsync(id, cleanupWorktrees: true, forceCleanup: true)).Value);
+        Assert.Null(await store.GetRecordAsync(id, default));
+        Assert.True(File.Exists(Path.Combine(path, "README.md")));
+        if (!takeoverLeaves)
+            Assert.Equal(takeover, Assert.Single(await leases.GetActiveLeasesAsync(path)));
+    }
+
+    [Theory]
+    [InlineData(LeaseMode.Write, false)]
+    [InlineData(LeaseMode.Write, true)]
+    [InlineData(LeaseMode.Read, false)]
+    [InlineData(LeaseMode.Read, true)]
+    public async Task TaskFolder_FreshServiceRefusesToCleanUpPathsATakeoverSuperseded(LeaseMode mode, bool takeoverLeaves)
+    {
+        var repo = await InitRepoAsync("fresh");
+        var leases = new WorktreeMutationLeaseManager();
+        var manager = new GitWorktreeManager(_runner, leases: leases);
+        var folders = new MultiRepoTaskFolders(manager, Path.Combine(_temp.FullName, "root"));
+        var id = WorkItemId.New();
+        TaskFolderDescriptor folder;
+        using (var store = new SqliteTaskFolderStore(ConnectionString))
+            folder = (await new TaskFolderService(store, folders, leases).ProvisionFolderAsync(ProvisionRequest(id, repo, mode, "a", "b"))).Value;
+
+        // The takeover replaces one worktree with its own checkout.
+        var path = folder.Repositories[1].WorktreeId;
+        var takeover = await leases.AcquireAsync(new WorktreeLeaseRequest(path, ThreadId.New(), 1, "replace") { TakeOver = true });
+        await GitAsync(repo, "worktree", "remove", "--force", "--", path);
+        await manager.AddAsync(repo, path, "HEAD", "replacement");
+        if (takeoverLeaves)
+            Assert.True(await leases.ReleaseAsync(takeover));
+
+        using var reopened = new SqliteTaskFolderStore(ConnectionString);
+        var result = await new TaskFolderService(reopened, folders, leases).ReleaseFolderAsync(id, cleanupWorktrees: true, forceCleanup: true);
+        Assert.Equal(NoeErrorCode.Conflict, result.Error!.Code);
+        Assert.Null((await reopened.GetRecordAsync(id, default))!.Provisioned);
+        Assert.All(folder.Repositories, entry => Assert.True(File.Exists(Path.Combine(entry.WorktreeId, "README.md"))));
+        Assert.Equal("refs/heads/replacement", Assert.Single(await manager.ListAsync(repo), wt => wt.Path == path).Branch);
+        Assert.Equal(3, (await manager.ListAsync(repo)).Count);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TaskFolder_RetryAfterStrayEntryFailureStillEnforcesLeaseOwnership(bool takeover, bool restart)
+    {
+        var repo = await InitRepoAsync("stray");
+        var leases = new WorktreeMutationLeaseManager();
+        var folders = new MultiRepoTaskFolders(new GitWorktreeManager(_runner, leases: leases), Path.Combine(_temp.FullName, "root"));
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, folders, leases);
+        var id = WorkItemId.New();
+        var folder = (await service.ProvisionFolderAsync(ProvisionRequest(id, repo, LeaseMode.Write, "api"))).Value;
+        var entry = folder.Repositories[0];
+        var stray = Path.Combine(folder.FolderPath, "notes.txt");
+        await File.WriteAllTextAsync(stray, "keep");
+
+        var failed = await service.ReleaseFolderAsync(id, cleanupWorktrees: true, forceCleanup: true);
+        Assert.Contains("outside the claimed worktrees", failed.Error!.Message, StringComparison.Ordinal);
+        Assert.True((await store.GetRecordAsync(id, default))!.Provisioned);
+        // The failed release kept the folder's grant instead of leaving the path to whoever comes next.
+        Assert.Equal(entry.LeaseId?.Value, Assert.Single(await leases.GetActiveLeasesAsync(entry.WorktreeId)).LeaseId);
+        File.Delete(stray);
+        if (takeover)
+        {
+            var other = await leases.AcquireAsync(new WorktreeLeaseRequest(entry.WorktreeId, ThreadId.New(), 1, "replace")
+                { TakeOver = true });
+            Assert.True(await leases.ReleaseAsync(other));
+        }
+
+        using var reopened = new SqliteTaskFolderStore(ConnectionString);
+        var retry = await (restart ? new TaskFolderService(reopened, folders, leases) : service)
+            .ReleaseFolderAsync(id, cleanupWorktrees: true, forceCleanup: true);
+        if (takeover)
+        {
+            Assert.Equal(NoeErrorCode.Conflict, retry.Error!.Code);
+            Assert.True(File.Exists(Path.Combine(entry.WorktreeId, "README.md")));
+            Assert.Null((await reopened.GetRecordAsync(id, default))!.Provisioned);
+        }
+        else
+        {
+            Assert.True(retry.IsSuccess, retry.Error?.Message);
+            Assert.False(Directory.Exists(folder.FolderPath));
+            Assert.Null(await reopened.GetRecordAsync(id, default));
+        }
+    }
 }
+

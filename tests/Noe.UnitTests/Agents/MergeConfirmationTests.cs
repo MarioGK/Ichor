@@ -761,4 +761,81 @@ public sealed partial class StackedPrsTests
         Assert.Empty(await leases.GetActiveLeasesAsync(path));
         Assert.Single(await manager.ListAsync(repo));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskFolder_ReleaseKeepsRecordWhileAnyMergeEvidenceIsOutstanding(bool sqlite)
+    {
+        using var durable = sqlite ? new SqliteTaskFolderStore(ConnectionString) : null;
+        ITaskFolderStore store = durable is null ? new InMemoryTaskFolderStore() : durable;
+        var service = new TaskFolderService(store, timeProvider: _time);
+        var request = await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone);
+        var id = request.WorkItemId;
+
+        async Task<StoredTaskFolder> AssertReleaseRefusedAsync(string evidence)
+        {
+            var before = (await store.GetRecordAsync(id, default))!;
+            var refused = await service.ReleaseFolderAsync(id, CancellationToken.None);
+            Assert.False(refused.IsSuccess, evidence);
+            Assert.Equal(NoeErrorCode.Conflict, refused.Error.Code);
+            Assert.False((await service.ReleaseFolderAsync(id, cleanupWorktrees: false)).IsSuccess, evidence);
+            Assert.False(await store.DeleteAsync(id, default), evidence);
+            // Neither a claim nor any other write touched the receipts and markers.
+            var after = (await store.GetRecordAsync(id, default))!;
+            Assert.Equal(before.Version, after.Version);
+            Assert.Null(after.ReleaseId);
+            Assert.Equal(before.Progress.OrderBy(p => p.Key.Value), after.Progress.OrderBy(p => p.Key.Value));
+            return after;
+        }
+
+        var first = await InterruptAfterFirstMergeAsync(service, request);
+        var member = (await store.GetAsync(id, default))!.Repositories[1];
+        var record = await AssertReleaseRefusedAsync("unfinished batch");
+        Assert.NotNull(record.ActiveBatchId);
+
+        // A lost submission response leaves only uncertainty: the PR may still land.
+        var submit = new StubMergeExecutor();
+        submit.ConfigurePr(2, _ => throw new IOException("Lost response after enrollment"));
+        await Assert.ThrowsAsync<IOException>(() => service.ExecuteMergeAsync(request, submit));
+        record = await AssertReleaseRefusedAsync("reconciliation");
+        Assert.True(record.ReconciliationRequired);
+        Assert.True(await store.TryClearReconciliationRequiredAsync(id, record.Version, default));
+        await AssertReleaseRefusedAsync("unfinished batch after reconciliation");
+
+        // NeedsYou after a definite failure keeps the batch, its receipts and its reservation.
+        submit.ConfigurePr(2, r => NoeResult<MergeOutcome>.Success(MergedOutcome(r, GitRevision.New()).Value with
+            { Status = MergeStatus.BlockedByChecks, MergeCommitSha = null }));
+        Assert.Equal(TaskFolderMergeStatus.PartialFailureNeedsYou, (await service.ExecuteMergeAsync(request, submit)).Value.Status);
+        await AssertReleaseRefusedAsync("needs you");
+
+        // A submission in flight holds a live claim and a pending marker. A queue receipt follows it.
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var respond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        submit.BeforeResult = async () =>
+        {
+            dispatched.SetResult();
+            await respond.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        };
+        submit.ConfigurePr(2, r => NoeResult<MergeOutcome>.Success(MergedOutcome(r, GitRevision.New()).Value with
+            { Status = MergeStatus.EnqueuedInMergeQueue, MergeCommitSha = null }));
+        var running = service.ExecuteMergeAsync(request, submit);
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await AssertReleaseRefusedAsync("submission in flight");
+        respond.SetResult();
+        Assert.Equal(TaskFolderMergeStatus.PendingMergeQueue, (await running).Value.Status);
+        record = await AssertReleaseRefusedAsync("queued");
+        Assert.Equal(MergeStatus.EnqueuedInMergeQueue, record.Progress[member.ProjectId].Outcome!.Status);
+
+        // Once the queue lands the PR, the batch is complete and the folder can go.
+        submit.BeforeResult = null;
+        var landed = GitRevision.New();
+        submit.ConfigurePr(2, r => MergedOutcome(r, landed));
+        var done = (await service.ExecuteMergeAsync(request, submit)).Value;
+        Assert.Equal(TaskFolderMergeStatus.AllMerged, done.Status);
+        Assert.Equal([first, landed], done.AlreadyMergedPrs.Select(m => m.MergeCommitSha));
+        Assert.True((await service.ReleaseFolderAsync(id, CancellationToken.None)).Value);
+        Assert.Null(await store.GetRecordAsync(id, default));
+    }
 }
+

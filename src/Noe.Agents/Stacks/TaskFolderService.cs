@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using Noe.Abstractions.Agents;
 using Noe.Contracts.Agents;
@@ -26,6 +27,9 @@ public sealed class TaskFolderService : ITaskFolderService
     private readonly TaskFolderServiceOptions _options;
 
     private readonly ConcurrentDictionary<WorkItemId, WorktreeLeaseGroup> _activeLeases = new();
+
+    /// <summary>How long a release claim fences the folder before another release may take it over.</summary>
+    private static readonly TimeSpan ReleaseClaimTtl = TimeSpan.FromMinutes(5);
 
     public TaskFolderService(
         ITaskFolderStore store,
@@ -197,7 +201,7 @@ public sealed class TaskFolderService : ITaskFolderService
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            async Task ConfirmOwnershipAsync(Action validateGrants)
+            async Task ConfirmOwnershipAsync(IReadOnlyList<WorktreeMutationLease> grants, Action validateGrants)
             {
                 var validated = false;
                 var confirmed = await _store.UpdateRecordAsync(request.WorkItemId, current =>
@@ -208,7 +212,9 @@ public sealed class TaskFolderService : ITaskFolderService
                         return current;
                     validateGrants();
                     validated = true;
-                    return current with { Provisioned = true };
+                    // Persist the exact grants. After a restart, their fence tokens tell a lapsed
+                    // grant apart from one that a takeover superseded, even after it has left.
+                    return current with { Provisioned = true, Grants = StoredTaskFolder.ToGrants(grants) };
                 }, timeout.Token).ConfigureAwait(false);
                 if (!validated || confirmed?.Provisioned != true || confirmed.Folder.CombinedLeaseId != saved.Value.CombinedLeaseId)
                     throw new WorktreeLeaseException(WorktreeLeaseFailure.Conflict,
@@ -271,6 +277,30 @@ public sealed class TaskFolderService : ITaskFolderService
         {
             var group = await _leaseManager.AcquireAllAsync(requests, waitTimeout ?? _options.DefaultLeaseWaitTimeout, ct)
                 .ConfigureAwait(false);
+
+            // A release restores the recorded grants, so record these before they replace the previous ones.
+            var grants = StoredTaskFolder.ToGrants(group.Leases);
+            var bound = false;
+            string? unbound = null;
+            try
+            {
+                var saved = await _store.UpdateRecordAsync(workItemId, current =>
+                    current.ReleaseId is null && current.Folder.CombinedLeaseId == folder.CombinedLeaseId
+                        ? current with { Grants = grants } : current, ct).ConfigureAwait(false);
+                bound = ReferenceEquals(saved?.Grants, grants);
+            }
+            catch (InvalidOperationException ex) when (ex is not WorktreeLeaseException)
+            {
+                unbound = ex.Message;
+            }
+            finally
+            {
+                if (!bound)
+                    await group.DisposeAsync().ConfigureAwait(false);
+            }
+            if (!bound)
+                return NoeResult<WorktreeLeaseGroup>.Failure(NoeErrorCode.Conflict,
+                    unbound ?? $"Task folder '{workItemId.Value}' changed or is being released.");
 
             if (_activeLeases.TryGetValue(workItemId, out var previous))
                 await previous.DisposeAsync().ConfigureAwait(false);
@@ -377,80 +407,241 @@ public sealed class TaskFolderService : ITaskFolderService
         var existing = await _store.GetRecordAsync(workItemId, ct).ConfigureAwait(false);
         if (existing is null)
             return NoeResult<bool>.Failure(NoeErrorCode.NotFound, $"Task folder '{workItemId.Value}' was not found.");
+        if (existing.ReleaseId is not null && existing.ReleaseExpiresAtUtc <= _timeProvider.GetUtcNow())
+        {
+            // An interrupted release left an expired claim. Take it over with every ownership check below.
+            if (!await _store.TryRecoverReleaseClaimAsync(workItemId, existing.Version, null, _timeProvider.GetUtcNow(), ct)
+                    .ConfigureAwait(false))
+                return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "Task folder changed or is already being released.");
+            existing = await _store.GetRecordAsync(workItemId, ct).ConfigureAwait(false);
+            if (existing is null)
+                return NoeResult<bool>.Failure(NoeErrorCode.NotFound, $"Task folder '{workItemId.Value}' was not found.");
+        }
         if (existing.Provisioned is null)
             return NoeResult<bool>.Failure(NoeErrorCode.Conflict,
                 "Cleanup incomplete. Task folder ownership is unconfirmed. Reconcile worktree ownership before release.");
+        if (existing.ReleaseBlocker(_timeProvider.GetUtcNow()) is { } blocked)
+            return NoeResult<bool>.Failure(blocked);
 
         var cleanup = cleanupWorktrees && existing.Provisioned.Value;
         if (cleanup && (_gitFolders is null || _gitFolders.GetTaskPath(workItemId.Value) != existing.Folder.FolderPath))
             return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "The configured Git root does not match the provisioned task folder.");
+        if (cleanup && _leaseManager is null)
+            return NoeResult<bool>.Failure(NoeErrorCode.CapabilityNotSupported,
+                "WorktreeMutationLeaseManager is required to verify worktree ownership before cleanup.");
 
         // Keep the path bound until Git finishes. A delayed release must never
         // dispose the replacement's grants or delete its descriptor.
         var releaseId = Guid.NewGuid();
+        NoeError? refused = null;
         var claimed = await _store.UpdateRecordAsync(workItemId, current =>
-            current.ReleaseId is null && current.Version == existing.Version && current.Provisioned == existing.Provisioned &&
-            current.Folder.CombinedLeaseId == existing.Folder.CombinedLeaseId && !current.HasUnconfirmedMerges
-                ? current with { ReleaseId = releaseId } : current, ct).ConfigureAwait(false);
+        {
+            if (current.ReleaseId is not null || current.Version != existing.Version || current.Provisioned != existing.Provisioned ||
+                current.Folder.CombinedLeaseId != existing.Folder.CombinedLeaseId)
+                return current;
+            // Check the merge evidence in the same write that claims the release.
+            var now = _timeProvider.GetUtcNow();
+            refused = current.ReleaseBlocker(now);
+            return refused is null ? current with { ReleaseId = releaseId, ReleaseExpiresAtUtc = now + ReleaseClaimTtl } : current;
+        }, ct).ConfigureAwait(false);
+        if (refused is not null)
+            return NoeResult<bool>.Failure(refused);
         if (claimed?.ReleaseId != releaseId)
             return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "Task folder changed or is already being released.");
 
         var deleted = false;
         var ownership = claimed.Provisioned;
-        _activeLeases.TryRemove(workItemId, out var leases);
+        var grants = new RecordedGrants(claimed.Grants);
         try
         {
-            await using var active = leases;
             if (cleanup)
             {
-                if (active is null)
-                    await _gitFolders!.CleanupAsync(workItemId.Value, forceCleanup, ct).ConfigureAwait(false);
-                else
-                    await RemoveLeasedWorktreesAsync(claimed.Folder, active, forceCleanup, ct).ConfigureAwait(false);
+                await RemoveOwnedWorktreesAsync(claimed, releaseId, forceCleanup, grants, ct).ConfigureAwait(false);
                 ownership = false;
             }
             deleted = await _store.TryFinishReleaseAsync(workItemId, releaseId, ct).ConfigureAwait(false);
-            return deleted ? NoeResult<bool>.Success(true) :
-                NoeResult<bool>.Failure(NoeErrorCode.Conflict, "Task folder release claim changed.");
+            if (!deleted)
+                return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "Task folder release claim changed.");
+            await ReleaseRemainingLeasesAsync(workItemId, claimed.Provisioned == true ? grants.Value.Values : [])
+                .ConfigureAwait(false);
+            return NoeResult<bool>.Success(true);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            // A lost grant must not turn into a path-only retry after restart.
-            if (ex is WorktreeLeaseException && leases is not null)
+            // Keep ownership through a lapsed TTL, another reader or a failed Git command, so a retry
+            // restores the same grants. Only a grant that a later holder superseded loses the folder.
+            if (ex is WorktreeLeaseException && cleanup && await OwnershipLostAsync(claimed.Folder, grants.Value).ConfigureAwait(false))
+            {
                 ownership = null;
+                _activeLeases.TryRemove(workItemId, out _);
+            }
             return NoeResult<bool>.Failure(NoeErrorCode.Conflict, $"Failed to clean up task folder worktrees: {ex.Message}");
         }
         finally
         {
             if (!deleted)
                 await _store.UpdateRecordAsync(workItemId, live => live.ReleaseId == releaseId
-                    ? live with { ReleaseId = null, Provisioned = ownership } : live, CancellationToken.None).ConfigureAwait(false);
+                    ? live with { ReleaseId = null, ReleaseExpiresAtUtc = null, Provisioned = ownership } : live,
+                    CancellationToken.None).ConfigureAwait(false);
         }
     }
 
-    private async Task RemoveLeasedWorktreesAsync(TaskFolderDescriptor folder, WorktreeLeaseGroup active,
-        bool force, CancellationToken ct)
+    /// <summary>
+    /// Clears a release claim that an interrupted release left behind, so the folder can be released again with
+    /// every ownership check. Only a claim of the reviewed record version is cleared, and only once it has expired
+    /// or when <paramref name="expectedReleaseId"/> names it. Claims persisted without an expiry must be named.
+    /// </summary>
+    public async Task<NoeResult<bool>> RecoverReleaseClaimAsync(
+        WorkItemId workItemId,
+        Guid expectedVersion,
+        Guid? expectedReleaseId = null,
+        CancellationToken ct = default)
     {
-        await using var upgraded = active.Leases[0].Mode == LeaseMode.Read
-            ? await _leaseManager!.UpgradeForRemovalAsync(active, ct).ConfigureAwait(false) : null;
-        var writes = upgraded ?? active;
+        ct.ThrowIfCancellationRequested();
+        if (await _store.TryRecoverReleaseClaimAsync(workItemId, expectedVersion, expectedReleaseId, _timeProvider.GetUtcNow(), ct)
+                .ConfigureAwait(false))
+            return NoeResult<bool>.Success(true);
+        return await _store.GetRecordAsync(workItemId, ct).ConfigureAwait(false) is null
+            ? NoeResult<bool>.Failure(NoeErrorCode.NotFound, $"Task folder '{workItemId.Value}' was not found.")
+            : NoeResult<bool>.Failure(NoeErrorCode.Conflict,
+                "The release claim is still live, was already cleared, or the folder changed since it was reviewed.");
+    }
+
+    /// <summary>
+    /// For a folder whose worktree ownership is unconfirmed or was lost to another holder. After the worktrees were
+    /// reconciled externally, the folder stops owning them: a later release deletes only the descriptor and never
+    /// touches a worktree on disk. Refused unless <paramref name="expectedVersion"/> is the live record version, and
+    /// while a release claim or any merge evidence is outstanding.
+    /// </summary>
+    public async Task<NoeResult<bool>> DisownWorktreesAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (await _store.TryDisownWorktreesAsync(workItemId, expectedVersion, _timeProvider.GetUtcNow(), ct).ConfigureAwait(false))
+        {
+            _activeLeases.TryRemove(workItemId, out _);
+            return NoeResult<bool>.Success(true);
+        }
+        var record = await _store.GetRecordAsync(workItemId, ct).ConfigureAwait(false);
+        if (record is null)
+            return NoeResult<bool>.Failure(NoeErrorCode.NotFound, $"Task folder '{workItemId.Value}' was not found.");
+        return NoeResult<bool>.Failure(record.ReleaseBlocker(_timeProvider.GetUtcNow()) ?? new NoeError(NoeErrorCode.Conflict,
+            "Only an unconfirmed folder of the reviewed version, with no release in progress, can disown its worktrees."));
+    }
+
+    private async Task RemoveOwnedWorktreesAsync(StoredTaskFolder record, Guid releaseId, bool force,
+        RecordedGrants grants, CancellationToken ct)
+    {
+        var folder = record.Folder;
         var manager = new GitWorktreeManager(new GitProcessRunner(), leases: _leaseManager);
-        var targets = new List<(string Repository, WorktreeMutationLease Grant)>();
+        var targets = new List<(string Path, WorktreeMutationLease Grant)>();
         foreach (var repo in folder.Repositories)
         {
-            var path = _gitFolders!.GetRepoPath(folder.WorkItemId.Value, repo.RelativePath);
-            SymlinkGuard.EnsureNoEscapingSymlinks(_gitFolders.Root, path);
-            var grant = writes.For(path);
-            await _leaseManager!.RequireValidLeaseAsync(grant, path, cancellationToken: ct).ConfigureAwait(false);
-            if (!force && await manager.GetDirtyStateAsync(path, ct).ConfigureAwait(false) is { IsDirty: true } dirty)
-                throw new WorktreeDirtyException(path, dirty);
-            targets.Add((await manager.GetRepositoryRootAsync(path, ct).ConfigureAwait(false), grant));
+            var location = _gitFolders!.GetRepoPath(folder.WorkItemId.Value, repo.RelativePath);
+            SymlinkGuard.EnsureNoEscapingSymlinks(_gitFolders.Root, location);
+            var path = WorktreePath.Canonicalize(location);
+            // An earlier attempt already removed this worktree. Nothing is left on disk to protect.
+            if (!Directory.Exists(path))
+                continue;
+            targets.Add((path, await RecordedGrantAsync(grants.Value, repo, path, ct).ConfigureAwait(false)));
         }
-        if (Directory.EnumerateFileSystemEntries(folder.FolderPath).Except(targets.Select(t => t.Grant.WorktreePath)).Any())
-            throw new IOException("The task folder contains entries outside the claimed worktrees.");
-        foreach (var (repository, grant) in targets)
-            await manager.RemoveAsync(repository, grant.WorktreePath, force, grant, ct).ConfigureAwait(false);
-        Directory.Delete(folder.FolderPath, recursive: false);
+
+        if (targets.Count > 0)
+        {
+            // Never clean up by path alone. A lapsed TTL or a restart does not forfeit the folder's grants,
+            // but any later grant or removal recorded on a path does.
+            var held = await _leaseManager!.RestoreAsync(targets.Select(t => t.Grant), ct).ConfigureAwait(false);
+            var repositories = new List<string>(targets.Count);
+            foreach (var (path, _) in targets)
+            {
+                if (!force && await manager.GetDirtyStateAsync(path, ct).ConfigureAwait(false) is { IsDirty: true } dirty)
+                    throw new WorktreeDirtyException(path, dirty);
+                repositories.Add(await manager.GetRepositoryRootAsync(path, ct).ConfigureAwait(false));
+            }
+            // Finish every read-only check before a reader becomes a writer.
+            if (Directory.EnumerateFileSystemEntries(folder.FolderPath).Except(targets.Select(t => t.Path)).Any())
+                throw new IOException("The task folder contains entries outside the claimed worktrees.");
+
+            var writes = held;
+            if (held.Leases.Any(l => l.Mode == LeaseMode.Read))
+            {
+                writes = await _leaseManager.UpgradeForRemovalAsync(held, ct).ConfigureAwait(false);
+                // Record the writers before using them, so a retry here or after a restart restores them.
+                var upgraded = grants.Value.SetItems(writes.Leases.Select(l => KeyValuePair.Create(l.WorktreePath, l)));
+                var saved = await _store.UpdateRecordAsync(folder.WorkItemId, live => live.ReleaseId == releaseId
+                    ? live with { Grants = upgraded } : live, CancellationToken.None).ConfigureAwait(false);
+                if (saved?.ReleaseId != releaseId)
+                {
+                    await writes.DisposeAsync().ConfigureAwait(false);
+                    throw new InvalidOperationException("Task folder release claim changed during cleanup.");
+                }
+                grants.Value = upgraded;
+                _activeLeases[folder.WorkItemId] = writes;
+            }
+            for (var i = 0; i < targets.Count; i++)
+                await manager.RemoveAsync(repositories[i], targets[i].Path, force, writes.For(targets[i].Path), ct)
+                    .ConfigureAwait(false);
+        }
+        if (Directory.Exists(folder.FolderPath))
+            Directory.Delete(folder.FolderPath, recursive: false);
+    }
+
+    /// <summary>The folder's grants as recorded so far during one release.</summary>
+    private sealed class RecordedGrants(ImmutableDictionary<string, WorktreeMutationLease> value)
+    {
+        public ImmutableDictionary<string, WorktreeMutationLease> Value { get; set; } = value;
+    }
+
+    private async Task<WorktreeMutationLease> RecordedGrantAsync(ImmutableDictionary<string, WorktreeMutationLease> grants,
+        TaskFolderRepoEntry repo, string path, CancellationToken ct)
+    {
+        if (grants.TryGetValue(path, out var grant))
+            return grant;
+        // Older records hold only the lease ID. Without its fence token, a reclaimed grant cannot be
+        // told apart from a takeover that has left, so adopt the grant only while it is still recorded.
+        if (repo.LeaseId is { } id && !string.IsNullOrEmpty(id.Value) &&
+            await _leaseManager!.FindLeaseAsync(path, id.Value, ct).ConfigureAwait(false) is { } recorded)
+            return recorded;
+        throw new WorktreeLeaseException(WorktreeLeaseFailure.Conflict,
+            $"No recorded grant proves that the task folder still owns '{path}'. Reconcile worktree ownership.");
+    }
+
+    // True only when a later grant or removal superseded a grant on a worktree that still exists.
+    // A probe that cannot decide keeps ownership: every retry restores the grants again first.
+    private async Task<bool> OwnershipLostAsync(TaskFolderDescriptor folder, ImmutableDictionary<string, WorktreeMutationLease> grants)
+    {
+        try
+        {
+            foreach (var repo in folder.Repositories)
+            {
+                var path = WorktreePath.Canonicalize(_gitFolders!.GetRepoPath(folder.WorkItemId.Value, repo.RelativePath));
+                if (Directory.Exists(path) && grants.TryGetValue(path, out var grant) &&
+                    await _leaseManager!.CheckOwnershipAsync(grant, CancellationToken.None).ConfigureAwait(false)
+                        is WorktreeLeaseFailure.NotFound or WorktreeLeaseFailure.StaleOwnerEpoch)
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+        }
+        return false;
+    }
+
+    private async Task ReleaseRemainingLeasesAsync(WorkItemId workItemId, IEnumerable<WorktreeMutationLease> grants)
+    {
+        // The descriptor is gone. Free its grants for others, but only the exact grants it held.
+        if (_leaseManager is not null)
+        {
+            foreach (var grant in grants)
+            {
+                try { await _leaseManager.ReleaseAsync(grant, CancellationToken.None).ConfigureAwait(false); }
+                catch (WorktreeLeaseException) { /* Best effort. The grant expires with its TTL. */ }
+            }
+        }
+        if (_activeLeases.TryRemove(workItemId, out var active))
+        {
+            try { await active.DisposeAsync().ConfigureAwait(false); }
+            catch (WorktreeLeaseException) { /* Best effort. The grant expires with its TTL. */ }
+        }
     }
 
     /// <summary>
