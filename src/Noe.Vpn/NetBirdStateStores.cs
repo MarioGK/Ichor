@@ -105,8 +105,15 @@ public sealed class NetBirdSetupKeyStore : INetBirdSetupKeyStore
         lock (_gate)
         {
             // A concurrent manual revocation can finish while the worker is rescheduling a pending key.
-            if (!entry.Revoked && entry.RescheduleGeneration > 0 && Get(entry.KeyId) is { Revoked: true })
-                return;
+            // Guard against regressing RescheduleGeneration on pending entries.
+            if (!entry.Revoked)
+            {
+                var existing = Get(entry.KeyId);
+                if (entry.RescheduleGeneration > 0 && existing is { Revoked: true })
+                    return;
+                if (existing is { Revoked: false } && existing.RescheduleGeneration > entry.RescheduleGeneration)
+                    return;
+            }
             if (_directory is null)
                 _keys[entry.KeyId] = entry;
             else

@@ -28,6 +28,7 @@ public static class QueueEngineServiceCollectionExtensions
             sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<INoeQueue>(sp => sp.GetRequiredService<SqliteQueueEngine>());
         services.TryAddSingleton<IQueueMaintenance>(sp => sp.GetRequiredService<SqliteQueueEngine>());
+        services.TryAddSingleton<IQueueDeadLetterMaintenance>(sp => sp.GetRequiredService<SqliteQueueEngine>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueEngineStartupHostedService>());
 
         return services;

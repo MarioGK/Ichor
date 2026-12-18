@@ -39,6 +39,7 @@ public interface IQueueMaintenance
     ValueTask<int> PurgeCompletedAsync(DateTimeOffset olderThan, int? maxRows = null, CancellationToken ct = default);
     ValueTask<bool> ReplayDeadLetterAsync(long itemId, DateTimeOffset? notBefore = null, CancellationToken ct = default);
     ValueTask<IReadOnlyList<DeadLetterItem>> ListDeadLettersAsync(QueueName queue, int limit = 100, CancellationToken ct = default);
+    ValueTask<DeadLetterItem?> TryGetDeadLetterAsync(long itemId, CancellationToken ct = default);
     ValueTask RecordDedupeReceiptAsync(
         string scope,
         string key,

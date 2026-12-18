@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
@@ -364,6 +365,241 @@ public sealed partial class NetBirdProviderTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SetupKeyStore_Save_DoesNotRegressRescheduleGeneration(bool persistent)
+    {
+        DirectoryInfo? directory = persistent ? Directory.CreateTempSubdirectory() : null;
+        try
+        {
+            var store = new NetBirdSetupKeyStore(directory?.FullName);
+            var revokeAt = DateTimeOffset.UtcNow.AddMinutes(15);
+            const string keyId = "key-monotonic";
+
+            store.Save(new NetBirdSetupKeyMetadata(keyId, ["grp-a"], revokeAt, Revoked: false) { RescheduleGeneration = 2 });
+            Assert.Equal(2, store.Get(keyId)!.RescheduleGeneration);
+
+            // Older generations must not overwrite a newer pending generation.
+            store.Save(new NetBirdSetupKeyMetadata(keyId, ["grp-a"], revokeAt, Revoked: false) { RescheduleGeneration = 1 });
+            store.Save(new NetBirdSetupKeyMetadata(keyId, ["grp-a"], revokeAt, Revoked: false) { RescheduleGeneration = 0 });
+            Assert.Equal(2, store.Get(keyId)!.RescheduleGeneration);
+
+            // Advancing generation still persists normally.
+            store.Save(new NetBirdSetupKeyMetadata(keyId, ["grp-a"], revokeAt, Revoked: false) { RescheduleGeneration = 3 });
+            Assert.Equal(3, store.Get(keyId)!.RescheduleGeneration);
+
+            // Once revoked, a later pending save cannot un-revoke or overwrite it.
+            store.Save(new NetBirdSetupKeyMetadata(keyId, ["grp-a"], revokeAt, Revoked: true) { RescheduleGeneration = 3 });
+            store.Save(new NetBirdSetupKeyMetadata(keyId, ["grp-a"], revokeAt, Revoked: false) { RescheduleGeneration = 4 });
+            var finalEntry = store.Get(keyId);
+            Assert.NotNull(finalEntry);
+            Assert.True(finalEntry.Revoked);
+            Assert.Equal(3, finalEntry.RescheduleGeneration);
+        }
+        finally
+        {
+            directory?.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeadLetterMaintenance_PointLookupAndDiRegistrationWorkWithoutReflection()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = Path.Combine(directory.FullName, "noe.db");
+            var clock = new FakeTimeProvider();
+            var notifier = new CommitNotifier();
+            var name = new QueueName("netbird-setup-key-revoke");
+
+            await using var writer = new MainSqliteWriterActor(db, notifier);
+            await writer.RunWithBarrierAsync((connection, ct) => QueueSchemaInitializer.InitializeAsync(connection, ct));
+
+            var services = new ServiceCollection();
+            services.AddSingleton<ISqliteWriteExecutor>(writer);
+            services.AddSingleton<ICommitNotifier>(notifier);
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddNoeQueueEngine(o => o.BackoffBase = TimeSpan.Zero);
+            await using var sp = services.BuildServiceProvider();
+
+            Assert.Same(sp.GetRequiredService<INoeQueue>(), sp.GetRequiredService<IQueueDeadLetterMaintenance>());
+
+            // Use an independent scheduler clock so explicit RecoverExpiredLeasesAsync is tested deterministically.
+            await using var manualScheduler = new DeadlineScheduler(new FakeTimeProvider(clock.GetUtcNow()));
+            using var engine = new SqliteQueueEngine(
+                writer,
+                notifier,
+                manualScheduler,
+                new QueueEngineOptions { BackoffBase = TimeSpan.Zero },
+                clock);
+            INoeQueue queue = engine;
+            IQueueDeadLetterMaintenance maintenance = engine;
+
+            var deadEnqueue = await queue.EnqueueAsync(name, new EnqueueRequest
+            {
+                IdempotencyKey = "netbird-revoke:k1:g0",
+                PayloadJson = "{}"
+            }, CancellationToken.None);
+            var leasedEnqueue = await queue.EnqueueAsync(name, new EnqueueRequest
+            {
+                IdempotencyKey = "netbird-revoke:k2:g0",
+                PayloadJson = "{}"
+            }, CancellationToken.None);
+
+            for (int attempt = 1; attempt <= 8; attempt++)
+            {
+                var lease = Assert.Single(await queue.DequeueAsync(name, QueueLane.Default, 1, TimeSpan.FromMinutes(1), CancellationToken.None));
+                Assert.Equal(deadEnqueue.ItemId, lease.Id);
+                var outcome = await queue.NackAsync(lease, new QueueFailure("offline"), CancellationToken.None);
+                Assert.Equal(attempt < 8 ? NackOutcome.Requeued : NackOutcome.DeadLettered, outcome);
+            }
+
+            // Dequeue second item and expire its lease.
+            var expiringLease = Assert.Single(await queue.DequeueAsync(name, QueueLane.Default, 1, TimeSpan.FromMinutes(1), CancellationToken.None));
+            Assert.Equal(leasedEnqueue.ItemId, expiringLease.Id);
+
+            var found = await maintenance.TryGetDeadLetterAsync(deadEnqueue.ItemId, CancellationToken.None);
+            Assert.NotNull(found);
+            Assert.Equal(deadEnqueue.ItemId, found.Value.Id);
+            Assert.Equal("netbird-revoke:k1:g0", found.Value.IdempotencyKey);
+            Assert.Equal("{}", found.Value.PayloadJson);
+            Assert.Equal(8, found.Value.Attempts);
+
+            Assert.Null(await maintenance.TryGetDeadLetterAsync(leasedEnqueue.ItemId, CancellationToken.None));
+            Assert.Null(await maintenance.TryGetDeadLetterAsync(999_999, CancellationToken.None));
+
+            clock.Advance(TimeSpan.FromMinutes(2));
+            Assert.Equal(1, await maintenance.RecoverExpiredLeasesAsync(CancellationToken.None));
+            Assert.Null(await maintenance.TryGetDeadLetterAsync(leasedEnqueue.ItemId, CancellationToken.None));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RevocationWorker_ResolvesMaintenanceFromDi_WhenQueueIsWrapped()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = Path.Combine(directory.FullName, "noe.db");
+            var clock = new FakeTimeProvider();
+            var options = CreateOptions(timeProvider: clock);
+            options.DataDirectory = directory.FullName;
+            var name = new QueueName("netbird-setup-key-revoke");
+            var engineOptions = new QueueEngineOptions { BackoffBase = TimeSpan.Zero };
+            var notifier = new CommitNotifier();
+            string keyId;
+
+            await using (var writer = new MainSqliteWriterActor(db, notifier))
+            await using (var scheduler = new DeadlineScheduler(clock))
+            using (var queue = new SqliteQueueEngine(writer, notifier, scheduler, engineOptions, clock))
+            {
+                await writer.RunWithBarrierAsync((connection, ct) => QueueSchemaInitializer.InitializeAsync(connection, ct));
+                var (issuer, _, _) = CreateSut(options, (_, _) => ToResponse(LoadFixture("netbird_setup_keys_create_200.json")), queue);
+                using var lifetime = issuer;
+                var request = new EnrollmentRequest(new SandboxId("ab12cd34ef"), 1, TimeSpan.FromMinutes(15));
+                keyId = (await issuer.CreateEnrollmentDetailedAsync(request, CancellationToken.None)).SetupKeyId;
+                clock.Advance(request.ExpiresIn);
+
+                for (int attempt = 1; attempt <= 8; attempt++)
+                {
+                    var lease = Assert.Single(await queue.DequeueAsync(name, QueueLane.Default, 1, TimeSpan.FromMinutes(1), CancellationToken.None));
+                    await queue.NackAsync(lease, new QueueFailure("offline"), CancellationToken.None);
+                }
+            }
+
+            var idle = new IdleNotifier();
+            await using var newWriter = new MainSqliteWriterActor(db, idle);
+            await using var newScheduler = new DeadlineScheduler(clock);
+            using var newQueue = new SqliteQueueEngine(newWriter, idle, newScheduler, engineOptions, clock);
+            await newQueue.RecoverAndSeedDeadlinesAsync();
+
+            var handler = new RecordingHandler((_, _) => ToResponse(LoadFixture("netbird_setup_keys_revoke_200.json")));
+            using var http = new HttpClient(handler);
+
+            var services = new ServiceCollection();
+            services.AddSingleton(options);
+            services.AddSingleton<INoeQueue>(new ForwardingQueue(newQueue));
+            services.AddSingleton<IQueueDeadLetterMaintenance>(newQueue);
+            services.AddNoeVpn();
+            services.AddSingleton(new NetBirdApiClient(http, options));
+            using var sp = services.BuildServiceProvider();
+            var worker = Assert.Single(sp.GetServices<IHostedService>().OfType<BackgroundService>());
+            await worker.StartAsync(CancellationToken.None);
+            try
+            {
+                var completion = await Task.WhenAny(idle.Idle.Task, worker.ExecuteTask!).WaitAsync(TimeSpan.FromSeconds(10));
+                await completion;
+            }
+            finally
+            {
+                await worker.StopAsync(CancellationToken.None);
+            }
+
+            Assert.Single(handler.Requests);
+            var stored = new NetBirdSetupKeyStore(directory.FullName).Get(keyId);
+            Assert.NotNull(stored);
+            Assert.True(stored.Revoked);
+            Assert.Equal(1, stored.RescheduleGeneration);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RevocationWorker_LogsWarningOnce_WhenQueueMaintenanceUnavailable()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = Path.Combine(directory.FullName, "noe.db");
+            var clock = new FakeTimeProvider();
+            var options = CreateOptions(timeProvider: clock);
+            options.DataDirectory = directory.FullName;
+            var idle = new IdleNotifier();
+            var logger = new RecordingLoggerProvider();
+
+            await using var writer = new MainSqliteWriterActor(db, idle);
+            await writer.RunWithBarrierAsync((connection, ct) => QueueSchemaInitializer.InitializeAsync(connection, ct));
+            await using var scheduler = new DeadlineScheduler(clock);
+            using var queue = new SqliteQueueEngine(writer, idle, scheduler, new QueueEngineOptions(), clock);
+            using var http = new HttpClient(new RecordingHandler((_, _) => ToResponse(LoadFixture("netbird_setup_keys_revoke_200.json"))));
+
+            var services = new ServiceCollection();
+            services.AddLogging(builder => builder.AddProvider(logger));
+            services.AddSingleton(options);
+            services.AddSingleton<INoeQueue>(new ForwardingQueue(queue));
+            services.AddNoeVpn();
+            services.AddSingleton(new NetBirdApiClient(http, options));
+            using var sp = services.BuildServiceProvider();
+            var worker = Assert.Single(sp.GetServices<IHostedService>().OfType<BackgroundService>());
+            await worker.StartAsync(CancellationToken.None);
+            try
+            {
+                var completion = await Task.WhenAny(idle.Idle.Task, worker.ExecuteTask!).WaitAsync(TimeSpan.FromSeconds(10));
+                await completion;
+            }
+            finally
+            {
+                await worker.StopAsync(CancellationToken.None);
+            }
+
+            var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
+            Assert.Contains(nameof(IQueueDeadLetterMaintenance), warning.Message);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task RunWorkerUntilIdleAsync(
         string db, NetBirdOptions options, QueueEngineOptions engineOptions, FakeTimeProvider clock, HttpClient http)
     {
@@ -388,6 +624,43 @@ public sealed partial class NetBirdProviderTests
         finally
         {
             await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed class ForwardingQueue(INoeQueue inner) : INoeQueue
+    {
+        public ValueTask<EnqueueResult> EnqueueAsync(QueueName queue, EnqueueRequest request, CancellationToken ct) =>
+            inner.EnqueueAsync(queue, request, ct);
+        public ValueTask<IReadOnlyList<EnqueueResult>> EnqueueBatchAsync(QueueName queue, IReadOnlyList<EnqueueRequest> batch, CancellationToken ct) =>
+            inner.EnqueueBatchAsync(queue, batch, ct);
+        public void Enqueue(IWriteUnit unit, QueueName queue, EnqueueRequest request) =>
+            inner.Enqueue(unit, queue, request);
+        public ValueTask<IReadOnlyList<QueueLease>> DequeueAsync(QueueName queue, QueueLane lane, int max, TimeSpan visibility, CancellationToken ct) =>
+            inner.DequeueAsync(queue, lane, max, visibility, ct);
+        public IAsyncEnumerable<QueueLease> ConsumeAsync(QueueName queue, QueueLane lane, ConsumeOptions options, CancellationToken ct) =>
+            inner.ConsumeAsync(queue, lane, options, ct);
+        public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct) =>
+            inner.AckAsync(lease, ct);
+        public ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct) =>
+            inner.NackAsync(lease, failure, ct);
+        public ValueTask<bool> ExtendAsync(QueueLease lease, TimeSpan visibility, CancellationToken ct) =>
+            inner.ExtendAsync(lease, visibility, ct);
+        public ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct) =>
+            inner.CancelByKeyAsync(queue, idempotencyKey, ct);
+    }
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
+        public void Dispose() { }
+
+        private sealed class RecordingLogger(List<(LogLevel Level, string Message)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                entries.Add((logLevel, formatter(state, exception)));
         }
     }
 
