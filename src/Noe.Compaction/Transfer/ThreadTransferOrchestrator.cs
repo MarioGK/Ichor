@@ -1,0 +1,294 @@
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Providers;
+using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Sandboxes;
+using Noe.Ledger;
+using Noe.Primitives;
+using Result = Noe.Primitives.NoeResult<Noe.Contracts.Providers.ThreadTransferRecord>;
+
+namespace Noe.Compaction.Transfer;
+
+public sealed class ThreadTransferOrchestrator(
+    ITransferStore store, ITransferSourceAgent source, ITransferDestinationAgent destination,
+    IAuthorityLog authority, IExecutionLedger ledger, TimeProvider clock,
+    ISandboxLifecycleArbiter? arbiter = null, Func<PeerId, SandboxId>? sandboxFor = null) : IThreadTransferService
+{
+    // Serialize participant calls across local service scopes. The durable store also
+    // compares versions, including the mutually exclusive abort/commit reservations.
+    private static readonly SemaphoreSlim[] Gates = Enumerable.Range(0, 127).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private enum Operation { Step, Run, Abort, Recover }
+
+    public ValueTask<Result> RequestAsync(TransferRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.FromPeer == request.ToPeer || request.TransferId == default || request.CommandId == default ||
+            request.ThreadId == default || request.FromPeer == default || request.ToPeer == default ||
+            request.FromEpoch.Value is 0 or long.MaxValue || !Enum.IsDefined(request.Trigger))
+            return ValueTask.FromResult(Result.Failure(NoeErrorCode.ValidationFailed, "Invalid transfer request or destination."));
+        if (!authority.IsAuthority) return ValueTask.FromResult(Unavailable());
+        return store.ReserveAsync(request, authority.CurrentTerm, ct);
+    }
+
+    public async ValueTask<ThreadTransferRecord?> GetAsync(TransferId transferId, CancellationToken ct = default) =>
+        (await store.ReadAsync(transferId, ct))?.Record;
+
+    public async ValueTask<TransferPackageManifest?> GetManifestAsync(TransferId transferId, CancellationToken ct = default) =>
+        (await store.ReadAsync(transferId, ct))?.Package?.Manifest;
+
+    public async ValueTask<ThreadTransferRecord?> LookupReceiptAsync(TransferId transferId, Sha256Digest packageDigest,
+        CancellationToken ct = default)
+    {
+        var row = await GetAsync(transferId, ct);
+        if (row == null || !row.MatchesReceipt(transferId, packageDigest)) return null;
+        var receipt = await destination.LookupReceiptAsync(transferId, packageDigest, ct);
+        return receipt != null && row.MatchesReceipt(receipt.TransferId, receipt.PackageDigest) ? row : null;
+    }
+
+    public ValueTask<Result> AdvanceAsync(TransferId transferId, CancellationToken ct = default) =>
+        DriveAsync(transferId, Operation.Step, null, ct);
+
+    /// <summary>Drive a requested transfer to completion under one pair of migration holds.</summary>
+    public ValueTask<Result> RunAsync(TransferId transferId, CancellationToken ct = default) =>
+        DriveAsync(transferId, Operation.Run, null, ct);
+
+    public ValueTask<Result> AbortAsync(TransferId transferId, string reason, CancellationToken ct = default) =>
+        DriveAsync(transferId, Operation.Abort, reason, ct);
+
+    public ValueTask<Result> RecoverTransferAsync(TransferId transferId, CancellationToken ct = default) =>
+        DriveAsync(transferId, Operation.Recover, "Interrupted before ownership commit.", ct);
+
+    private async ValueTask<Result> DriveAsync(TransferId id, Operation operation, string? reason, CancellationToken ct)
+    {
+        var gate = Gates[(uint)id.GetHashCode() % Gates.Length];
+        await gate.WaitAsync(ct);
+        try
+        {
+            var current = await store.ReadAsync(id, ct);
+            if (current == null) return Result.Failure(NoeErrorCode.NotFound, "Unknown transfer.");
+            var row = current.Record;
+            if (operation == Operation.Abort && TransferStateMachine.IsCommitted(row.State))
+                return Result.Failure(NoeErrorCode.PolicyDenied, "PointOfNoReturnPassed");
+            if (TransferStateMachine.IsTerminal(row.State))
+                return operation == Operation.Step ? Conflict("Terminal transfer.") : Result.Success(row);
+            if (!authority.IsAuthority) return Unavailable();
+            if (authority.CurrentTerm < row.AuthorityTerm) return Stale();
+            if (current.CommitPending && operation is Operation.Abort or Operation.Recover &&
+                store is SqliteTransferStore sqlite && await sqlite.TryCancelUnsubmittedAsync(current, ct))
+                current = current with { CommitPending = false, Version = current.Version + 1 };
+            if (operation == Operation.Abort && current.CommitPending)
+                return Conflict("Ownership outcome unknown. Resolve the original command before aborting.");
+            if (current.AbortReason != null || operation == Operation.Abort ||
+                (operation == Operation.Recover && !current.CommitPending && TransferStateMachine.CanAbort(row.State)))
+                return await RollBackAsync(current, current.AbortReason ?? reason ?? "Cancelled.", ct);
+
+            return await WithHoldsAsync(row, async () =>
+            {
+                while (true)
+                {
+                    if (!authority.IsAuthority) return Unavailable();
+                    var term = authority.CurrentTerm;
+                    if (term < current.Record.AuthorityTerm) return Stale();
+                    var result = await StepAsync(current, term, ct);
+                    if (!result.IsSuccess || operation == Operation.Step || TransferStateMachine.IsTerminal(result.Value.State))
+                        return result;
+                    current = (await store.ReadAsync(id, ct))!;
+                }
+            }, ct);
+        }
+        catch (StaleAuthorityTermException) { return Stale(); }
+        catch (EffectIntentConflictException) { return Mismatch(); }
+        catch (InvalidDataException e) { return Result.Failure(NoeErrorCode.ValidationFailed, e.Message); }
+        finally { gate.Release(); }
+    }
+
+    private async ValueTask<Result> WithHoldsAsync(ThreadTransferRecord row, Func<ValueTask<Result>> run, CancellationToken ct)
+    {
+        if (arbiter == null) return await run();
+        HoldRequest Request(PeerId peer) => new(sandboxFor?.Invoke(peer) ?? new SandboxId(peer.Value),
+            HoldKind.Migration, $"xfer:{row.TransferId}", authority.CurrentTerm, TimeSpan.FromMinutes(30), row.ThreadId);
+        var first = await arbiter.AcquireHoldAsync(Request(row.FromPeer), ct);
+        if (!first.IsSuccess) return Result.Failure(first.Error);
+        try
+        {
+            var second = await arbiter.AcquireHoldAsync(Request(row.ToPeer), ct);
+            if (!second.IsSuccess) return Result.Failure(second.Error);
+            try { return await run(); }
+            finally { await arbiter.ReleaseHoldAsync(second.Value.HoldId, CancellationToken.None); }
+        }
+        finally { await arbiter.ReleaseHoldAsync(first.Value.HoldId, CancellationToken.None); }
+    }
+
+    private async ValueTask<Result> RollBackAsync(TransferSnapshot current, string reason, CancellationToken ct)
+    {
+        var rollback = current.Record.Abort(authority.CurrentTerm, clock.GetUtcNow(), reason);
+        if (!rollback.IsSuccess) return rollback;
+        if (current.AbortReason == null)
+        {
+            var reserved = current with { AbortReason = reason };
+            if (!await store.TrySaveAsync(current, reserved, null, ct)) return Changed();
+            current = reserved with { Version = current.Version + 1 };
+        }
+        // Cleanup is repeatable even after a crash between a participant call and its state write.
+        // Keep the reservation until BOTH sides have acknowledged cleanup.
+        try
+        {
+            if (current.Record.State is TransferState.PackageDurable or TransferState.DestinationPrepared)
+                await destination.DiscardAsync(current.Request, ct);
+        }
+        finally { await source.UnfreezeAsync(current.Request, CancellationToken.None); }
+        if (current.Record.State == TransferState.DestinationPrepared)
+        {
+            var intent = ThreadTransferReconciler.Intent(current.Record);
+            await foreach (var effect in ledger.ListUnsettledAsync(ct))
+            {
+                if (effect.IntentKey != intent.IntentKey || effect.EffectKind != intent.EffectKind ||
+                    effect.PayloadJson != intent.PayloadJson) continue;
+                await ledger.FailAsync(effect.EffectId, new("Transfer cancelled before ownership commit."), ct);
+                break;
+            }
+        }
+        return await SaveAsync(current, current with { Record = rollback.Value }, ct);
+    }
+
+    private async ValueTask<Result> StepAsync(TransferSnapshot current, AuthorityTerm term, CancellationToken ct)
+    {
+        var row = current.Record;
+        var next = current;
+        if (current.Package != null && !current.Package.Matches(row)) return Mismatch();
+        TransferState target;
+        switch (row.State)
+        {
+            case TransferState.Requested:
+                var frozen = await source.FreezeAsync(current.Request, ct);
+                if (!frozen.IsSuccess) return Result.Failure(frozen.Error);
+                if (frozen.Value.ThreadId != row.ThreadId) return Mismatch();
+                next = current with { Frozen = frozen.Value };
+                target = TransferState.SourceFrozen;
+                break;
+
+            case TransferState.SourceFrozen:
+                var package = await source.ExportAsync(current.Request, current.Frozen!, ct);
+                if (!package.Matches(row) || package.Journal != current.Frozen) return Mismatch();
+                next = current with { Package = package };
+                target = TransferState.PackageDurable;
+                break;
+
+            case TransferState.PackageDurable:
+                var prepared = await PrepareAsync(row, current.Package!, ct);
+                if (!prepared.IsSuccess) return Result.Failure(prepared.Error);
+                if (!row.MatchesReceipt(prepared.Value.TransferId, prepared.Value.PackageDigest)) return Mismatch();
+                target = TransferState.DestinationPrepared;
+                break;
+
+            case TransferState.DestinationPrepared:
+            case TransferState.OwnershipCommitted:
+                var receipt = await destination.LookupReceiptAsync(row.TransferId, row.PackageDigest!.Value, ct);
+                if (receipt == null) return Conflict("Missing durable destination receipt.");
+                if (!row.MatchesReceipt(receipt.TransferId, receipt.PackageDigest)) return Mismatch();
+                if (row.State == TransferState.DestinationPrepared)
+                    return await CommitAsync(current, receipt, term, ct);
+
+                await ConfirmAsync(row, receipt, ct);
+                var activated = await destination.ActivateAsync(row, receipt, ct);
+                if (!activated.IsSuccess) return Result.Failure(activated.Error);
+                if (activated.Value == HandoffState.ConfirmedUnsent)
+                    return Conflict("Handoff confirmed unsent. Retry destination activation.");
+                if (activated.Value != HandoffState.Inline) return Conflict("Handoff delivery has not completed.");
+                target = TransferState.DestinationActivated;
+                break;
+
+            case TransferState.DestinationActivated:
+                await source.RetireAsync(row, ct);
+                target = TransferState.SourceRetired;
+                break;
+
+            default: return Conflict("Terminal transfer.");
+        }
+        var result = row.Advance(target, term, clock.GetUtcNow(), next.Package?.Manifest.PackageDigest);
+        if (!result.IsSuccess) return result;
+        return await SaveAsync(current, next with { Record = result.Value }, ct);
+    }
+
+    private async ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(ThreadTransferRecord row, TransferPackage package,
+        CancellationToken ct)
+    {
+        try { return await destination.PrepareAsync(row, package, ct); }
+        catch (Exception e) when (e is IOException or TimeoutException)
+        {
+            var receipt = await destination.LookupReceiptAsync(row.TransferId, row.PackageDigest!.Value, ct);
+            if (receipt == null) throw;
+            return NoeResult<DestinationReceipt>.Success(receipt);
+        }
+    }
+
+    private async ValueTask<Result> CommitAsync(TransferSnapshot current, DestinationReceipt receipt, AuthorityTerm term,
+        CancellationToken ct)
+    {
+        var row = current.Record;
+        var replay = current.CommitPending;
+        var effect = await ledger.PlanAsync(ThreadTransferReconciler.Intent(row), ct);
+        if (effect.EffectState == EffectState.Failed) return Conflict("Transfer effect already failed.");
+        if (effect.EffectState == EffectState.Planned)
+            effect = await ledger.MarkDispatchedAsync(effect.EffectId, term, ct);
+        if (!authority.IsAuthority || authority.CurrentTerm != term) return Stale();
+        if (!current.CommitPending)
+        {
+            var pending = current with { CommitPending = true };
+            if (!await store.TrySaveAsync(current, pending, null, ct)) return Changed();
+            current = pending with { Version = current.Version + 1 };
+        }
+
+        // A pending/ambiguous response must never reopen the source. Replaying the SAME
+        // command ID and payload obtains the original commit after a lost acknowledgement.
+        CommandResult result;
+        try { result = await authority.SubmitAsync(current.OwnershipCommand(), ct); }
+        catch
+        {
+            if (effect.EffectState == EffectState.Dispatched)
+                await ledger.MarkOutcomeUnknownAsync(effect.EffectId, "Ownership reply lost.", CancellationToken.None);
+            throw;
+        }
+        if (result.CommandId != current.Request.CommandId) return Mismatch();
+        if (result.Status == CommandStatus.Rejected)
+        {
+            // A rejected replay does not disprove an earlier, unacknowledged commit.
+            if (!replay && !await store.TrySaveAsync(current, current with { CommitPending = false }, null, CancellationToken.None))
+                return Changed();
+            return Result.Failure(result.Error!);
+        }
+        if (result.Commit is not { } entry) return Unavailable();
+        if (entry.Term < row.AuthorityTerm || (!replay && entry.Term < term)) return Stale();
+        var committed = current.Committed(entry);
+        if (!await store.TrySaveAsync(current, committed, entry, CancellationToken.None))
+        {
+            // Mode A may already have applied this projection in the log transaction.
+            var saved = await GetAsync(row.TransferId, CancellationToken.None);
+            if (saved != committed.Record) return Changed();
+        }
+        await ConfirmAsync(committed.Record, receipt, CancellationToken.None);
+        return Result.Success(committed.Record);
+    }
+
+    private async ValueTask ConfirmAsync(ThreadTransferRecord row, DestinationReceipt receipt, CancellationToken ct)
+    {
+        var effect = await ledger.PlanAsync(ThreadTransferReconciler.Intent(row), ct);
+        if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
+            await ledger.ConfirmAsync(effect.EffectId, ThreadTransferReconciler.Evidence(receipt), ct);
+    }
+
+    private async ValueTask<Result> SaveAsync(TransferSnapshot current, TransferSnapshot next, CancellationToken ct)
+    {
+        if (!authority.IsAuthority || authority.CurrentTerm != next.Record.AuthorityTerm) return Stale();
+        return await store.TrySaveAsync(current, next, null, ct) ? Result.Success(next.Record) : Changed();
+    }
+
+    private static Result Conflict(string reason) => Result.Failure(NoeErrorCode.Conflict, reason);
+    private static Result Changed() => Conflict("Concurrent transfer change.");
+    private static Result Unavailable() => Result.Failure(NoeErrorCode.AuthorityUnavailable, "Awaiting authority.");
+    private static Result Stale() => Result.Failure(NoeErrorCode.StaleTerm, "Stale authority term.");
+    private static Result Mismatch() => Result.Failure(NoeErrorCode.IdempotencyConflict, "Transfer identity or digest mismatch.");
+}
