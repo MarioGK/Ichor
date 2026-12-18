@@ -29,8 +29,15 @@ public sealed class ThreadTransferOrchestrator(
             request.ThreadId == default || request.FromPeer == default || request.ToPeer == default ||
             request.FromEpoch.Value is 0 or long.MaxValue || !Enum.IsDefined(request.Trigger))
             return ValueTask.FromResult(Result.Failure(NoeErrorCode.ValidationFailed, "Invalid transfer request or destination."));
+        // Never stamp a reservation with a successor's term read after a positive
+        // authority check. The in-memory store reserves synchronously. SQLite also
+        // checks the captured term and holder once its writer has been acquired.
+        var term = authority.CurrentTerm;
         if (!authority.IsAuthority) return ValueTask.FromResult(Unavailable());
-        return store.ReserveAsync(request, authority.CurrentTerm, ct);
+        if (authority.CurrentTerm != term) return ValueTask.FromResult(Stale());
+        return store is SqliteTransferStore sqlite
+            ? sqlite.ReserveAsync(request, term, authority, ct)
+            : store.ReserveAsync(request, term, ct);
     }
 
     public async ValueTask<ThreadTransferRecord?> GetAsync(TransferId transferId, CancellationToken ct = default) =>
@@ -61,6 +68,16 @@ public sealed class ThreadTransferOrchestrator(
     public ValueTask<Result> RecoverTransferAsync(TransferId transferId, CancellationToken ct = default) =>
         DriveAsync(transferId, Operation.Recover, "Interrupted before ownership commit.", ct);
 
+    /// <summary>Retry outstanding participant cleanup left by replicated ownership commits.</summary>
+    public async ValueTask<IReadOnlyList<Result>> RecoverAsync(CancellationToken ct = default)
+    {
+        if (store is not SqliteTransferStore sqlite) return [];
+        var results = new List<Result>();
+        foreach (var id in await sqlite.ListCleanupAsync(ct))
+            results.Add(await RecoverTransferAsync(id, ct));
+        return results;
+    }
+
     private async ValueTask<Result> DriveAsync(TransferId id, Operation operation, string? reason, CancellationToken ct)
     {
         var gate = Gates[(uint)id.GetHashCode() % Gates.Length];
@@ -72,6 +89,15 @@ public sealed class ThreadTransferOrchestrator(
             var row = current.Record;
             if (operation == Operation.Abort && TransferStateMachine.IsCommitted(row.State))
                 return Result.Failure(NoeErrorCode.PolicyDenied, "PointOfNoReturnPassed");
+            if (operation == Operation.Recover && row.State == TransferState.RolledBack &&
+                store is SqliteTransferStore durable && await durable.ReadCleanupAsync(current, ct) is { } cleanup)
+            {
+                if (!authority.IsAuthority) return Unavailable();
+                var fence = new TransferFence(cleanup, authority.CurrentTerm, authority, store);
+                await CleanupAsync(fence, ct);
+                await durable.CompleteCleanupAsync(fence, ct);
+                return Result.Success(row);
+            }
             if (TransferStateMachine.IsTerminal(row.State))
                 return operation == Operation.Step ? Conflict("Terminal transfer.") : Result.Success(row);
             if (!authority.IsAuthority) return Unavailable();
@@ -137,28 +163,34 @@ public sealed class ThreadTransferOrchestrator(
             current = reserved with { Version = current.Version + 1 };
             fence = new(current, term, authority, store);
         }
-        // Cleanup is repeatable even after a crash between a participant call and its state write.
-        // Keep the reservation until BOTH sides have acknowledged cleanup.
-        if (current.Record.State is TransferState.PackageDurable or TransferState.DestinationPrepared)
+        await CleanupAsync(fence, ct);
+        return await SaveAsync(fence, current with { Record = rollback.Value }, ct);
+    }
+
+    // Keep the reservation or supersession obligation until both participants
+    // and the ledger acknowledge cleanup. Each operation is scoped to this ID.
+    private async ValueTask CleanupAsync(TransferFence fence, CancellationToken ct)
+    {
+        if (fence.Record.State is TransferState.PackageDurable or TransferState.DestinationPrepared)
         {
-            await fence.RequireCurrentAsync(ct);
+            await fence.RequireCleanupAsync(ct);
             await destination.DiscardAsync(fence, ct);
         }
-        await fence.RequireCurrentAsync(ct);
+        await fence.RequireCleanupAsync(ct);
         await source.UnfreezeAsync(fence, ct);
-        if (current.Record.State == TransferState.DestinationPrepared)
+        if (fence.Record.State == TransferState.DestinationPrepared)
         {
-            var intent = ThreadTransferReconciler.Intent(current.Record);
+            var intent = ThreadTransferReconciler.Intent(fence.Record);
             await foreach (var effect in ledger.ListUnsettledAsync(ct))
             {
-                if (effect.IntentKey != intent.IntentKey || effect.EffectKind != intent.EffectKind ||
-                    effect.PayloadJson != intent.PayloadJson) continue;
-                await fence.RequireCurrentAsync(ct);
+                if (effect.IntentKey != intent.IntentKey) continue;
+                if (effect.EffectKind != intent.EffectKind || effect.PayloadJson != intent.PayloadJson)
+                    throw new EffectIntentConflictException(intent.IntentKey);
+                await fence.RequireCleanupAsync(ct);
                 await ledger.FailAsync(effect.EffectId, new("Transfer cancelled before ownership commit."), ct);
                 break;
             }
         }
-        return await SaveAsync(fence, current with { Record = rollback.Value }, ct);
     }
 
     private async ValueTask<Result> StepAsync(TransferSnapshot current, AuthorityTerm term, CancellationToken ct)
@@ -201,7 +233,7 @@ public sealed class ThreadTransferOrchestrator(
                 if (row.State == TransferState.DestinationPrepared)
                     return await CommitAsync(fence, receipt, ct);
 
-                await ConfirmAsync(row, receipt, ct);
+                await ConfirmAsync(current, receipt, ct);
                 await fence.RequireCurrentAsync(ct);
                 var activated = await destination.ActivateAsync(fence, receipt, ct);
                 if (!activated.IsSuccess) return Result.Failure(activated.Error);
@@ -284,22 +316,41 @@ public sealed class ThreadTransferOrchestrator(
             var saved = await GetAsync(row.TransferId, CancellationToken.None);
             if (saved != committed.Record) return Changed();
         }
-        await ConfirmAsync(committed.Record, receipt, CancellationToken.None);
+        await ConfirmAsync(committed, receipt, CancellationToken.None);
         return Result.Success(committed.Record);
     }
 
-    private async ValueTask ConfirmAsync(ThreadTransferRecord row, DestinationReceipt receipt, CancellationToken ct)
+    private async ValueTask ConfirmAsync(TransferSnapshot committed, DestinationReceipt receipt, CancellationToken ct)
     {
-        // A promoted follower can have a replicated commit without a local dispatch.
-        var intent = ThreadTransferReconciler.Intent(row);
+        var intent = ThreadTransferReconciler.Intent(committed.Record);
+        var evidence = ThreadTransferReconciler.Evidence(receipt);
         await foreach (var effect in ledger.ListUnsettledAsync(ct))
         {
             if (effect.IntentKey != intent.IntentKey) continue;
-            if (effect.EffectKind != intent.EffectKind || effect.PayloadJson != intent.PayloadJson)
+            if (effect.EffectKind != intent.EffectKind || effect.PayloadJson != intent.PayloadJson ||
+                effect.EffectState is not (EffectState.Dispatched or EffectState.OutcomeUnknown))
                 throw new EffectIntentConflictException(intent.IntentKey);
-            if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
-                await ledger.ConfirmAsync(effect.EffectId, ThreadTransferReconciler.Evidence(receipt), ct);
+            try { await ledger.ConfirmAsync(effect.EffectId, evidence, ct); }
+            catch (InvalidOperationException ex) when (ex is not (EffectIntentConflictException or StaleAuthorityTermException))
+            {
+                // Enumeration is a snapshot. Reconciliation may have won the race.
+                var settled = await ledger.PlanAsync(intent, ct);
+                if (settled.EffectState != EffectState.Confirmed) throw;
+                RequireEvidence(settled, effect.EffectId);
+            }
             return;
+        }
+        // A local commit always planned this intent before dispatch. Check even
+        // previously settled evidence on retries, but never plan on a follower
+        // that only received the replicated digest.
+        if (committed.Package != null) RequireEvidence(await ledger.PlanAsync(intent, ct));
+
+        void RequireEvidence(EffectRecord settled, EffectId? expected = null)
+        {
+            if ((expected != null && settled.EffectId != expected) || settled.IntentKey != intent.IntentKey ||
+                settled.EffectKind != intent.EffectKind || settled.PayloadJson != intent.PayloadJson ||
+                settled.EffectState != EffectState.Confirmed || settled.ReceiptJson != evidence.ReceiptJson)
+                throw new EffectIntentConflictException(intent.IntentKey);
         }
     }
 

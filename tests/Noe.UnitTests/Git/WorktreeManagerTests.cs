@@ -32,6 +32,38 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.NotEqual(0, Assert.IsType<System.ComponentModel.Win32Exception>(error.InnerException).NativeErrorCode);
     }
 
+    [Fact]
+    public void DirectorySyncStopsAtDurableBoundaryAndPropagatesFailuresInsideIt()
+    {
+        var target = Directory.CreateDirectory(Path.Combine(Root, "staging")).FullName;
+        var child = Directory.CreateDirectory(Path.Combine(target, "journal")).FullName;
+        var sync = new RecordingSync(_temp.FullName + Path.DirectorySeparatorChar, _temp.Parent!.FullName);
+        sync.SyncTree(target, default);
+        Assert.Equal([child, target, Root, _temp.FullName], sync.Synced);
+        foreach (var required in sync.Synced)
+        {
+            var failing = new RecordingSync(_temp.FullName, required);
+            Assert.Throws<IOException>(() => failing.SyncTree(target, default));
+            Assert.Equal(required, failing.Synced.Last());
+        }
+        var atBoundary = new RecordingSync(target, Root);
+        atBoundary.SyncAncestors(target);
+        Assert.Equal([target], atBoundary.Synced);
+        Assert.Throws<ArgumentException>(() => atBoundary.SyncAncestors(Root));
+        Assert.Equal([target], atBoundary.Synced);
+    }
+
+    private sealed class RecordingSync(string boundary, string denied) : DirectorySync(boundary)
+    {
+        public List<string> Synced { get; } = [];
+
+        public override void SyncDirectory(string directory)
+        {
+            Synced.Add(directory);
+            if (directory == denied) throw new IOException("Access denied.", new System.ComponentModel.Win32Exception(5));
+        }
+    }
+
     private async Task<string> GitAsync(string repo, params string[] args)
     {
         var result = await _runner.RunAsync(repo, args);
