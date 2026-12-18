@@ -102,7 +102,7 @@
 
             if (Page is not null)
             {
-                return $"/frag/p/{ProjectSlug}/pane/drive?page={Uri.EscapeDataString(Page.PageId)}";
+                return $"/frag/p/{Uri.EscapeDataString(ProjectSlug)}/pane/library?page={Uri.EscapeDataString(Page.PageId)}";
             }
 
             return null;

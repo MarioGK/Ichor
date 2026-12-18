@@ -4,7 +4,7 @@
      aria-label="@AriaLabel"
      focusable="false"
      @attributes="AdditionalAttributes">
-    <use href="/icons/sprite.svg#icon-@Name"></use>
+    <use href="@UseHref"></use>
 </svg>
 
 @code {
@@ -12,7 +12,11 @@
     [Parameter] public NoeSize Size { get; set; } = NoeSize.Md;
     [Parameter] public string? AriaLabel { get; set; }
     [Parameter] public string? Class { get; set; }
+    [Parameter] public bool? UseInlineSprite { get; set; }
+    [CascadingParameter(Name = "NoeInlineSvgSprite")] private bool CascadedInlineSvgSprite { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string UseHref => (UseInlineSprite ?? CascadedInlineSvgSprite) ? $"#icon-{Name}" : $"/icons/sprite.svg#icon-{Name}";
 
     private string? SizeClass => Size switch
     {

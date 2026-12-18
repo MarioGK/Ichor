@@ -35,19 +35,12 @@
                 <span class="noe-muted">@Chat.Visibility.ToString()</span>
             </div>
 
-            <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
-                @if (ViewerHasTakenOver)
-                {
+            @if (ViewerHasTakenOver)
+            {
+                <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
                     <NoeBadge Variant="NoeBadgeVariant.Waiting" Icon="lock" Text="Human takeover active" />
-                }
-                <button type="button"
-                        class="noe-btn noe-btn--ghost noe-btn--sm"
-                        style="height:24px;"
-                        data-on:click="@NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{Uri.EscapeDataString(Chat.ThreadId.Value)}/{(ViewerHasTakenOver ? "handback" : "takeover")}")">
-                    <NoeIcon Name="@(ViewerHasTakenOver ? "undo-2" : "lock")" Size="NoeSize.Xs" />
-                    <span>@(ViewerHasTakenOver ? "Hand back to bot" : "Take over thread")</span>
-                </button>
-            </div>
+                </div>
+            }
         </div>
     </HeaderExtra>
 </ProjectChatView>

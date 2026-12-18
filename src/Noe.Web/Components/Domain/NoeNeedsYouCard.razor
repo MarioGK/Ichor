@@ -1,4 +1,4 @@
-<article id="ny-@Model.Id"
+<article id="@($"{EffectiveDomIdPrefix}ny-{Model.Id}")"
          class="@CssClass"
          style="@NoeDisplayHelpers.BuildAccentStyle(Model.AccentHex)"
          data-kind="@KindKey"
@@ -62,11 +62,11 @@
               data-on:submit__prevent="@(secretSubmit.Length > 0 ? secretSubmit : null)"
               style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
             <div class="noe-field">
-                <label class="noe-label" for="secret-@Model.Id">
+                <label class="noe-label" for="@($"{EffectiveDomIdPrefix}secret-{Model.Id}")">
                     <NoeIcon Name="key" Size="NoeSize.Xs" />
                     <span>@(Model.SecretHint ?? "Secret value")</span>
                 </label>
-                <input id="secret-@Model.Id"
+                <input id="@($"{EffectiveDomIdPrefix}secret-{Model.Id}")"
                        name="@SecretFieldName"
                        type="password"
                        class="noe-input noe-secret-value"
@@ -89,8 +89,8 @@
               action="@SafeAnswerPath"
               data-on:submit__prevent="@AnswerFormSubmit"
               style="display:flex;align-items:center;gap:var(--noe-space-2);">
-            <label class="noe-sr-only" for="answer-@Model.Id">Answer for @Model.Title</label>
-            <input id="answer-@Model.Id"
+            <label class="noe-sr-only" for="@($"{EffectiveDomIdPrefix}answer-{Model.Id}")">Answer for @Model.Title</label>
+            <input id="@($"{EffectiveDomIdPrefix}answer-{Model.Id}")"
                    name="answer"
                    type="text"
                    class="noe-input"
@@ -195,8 +195,12 @@
 
 @code {
     [Parameter, EditorRequired] public NoeNeedsYouModel Model { get; set; } = new("0", NoeNeedsYouKind.Decision, NoeNeedsYouState.Open, "Decision needed", "");
+    [Parameter] public string DomIdPrefix { get; set; } = string.Empty;
+    [CascadingParameter(Name = "NoeNeedsYouDomIdPrefix")] private string? CascadedDomIdPrefix { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string EffectiveDomIdPrefix => !string.IsNullOrEmpty(DomIdPrefix) ? DomIdPrefix : CascadedDomIdPrefix ?? string.Empty;
 
     private string KindKey => Model.Kind switch
     {

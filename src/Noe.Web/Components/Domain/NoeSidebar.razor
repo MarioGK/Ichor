@@ -42,7 +42,7 @@
 
     @if (!string.IsNullOrWhiteSpace(Model.AddProjectHref))
     {
-        var addHref = NoeDisplayHelpers.SanitizeUrl(Model.AddProjectHref) ?? "/projects/new";
+        var addHref = NoeDisplayHelpers.SanitizeUrl(Model.AddProjectHref) ?? "/onboarding";
         var addGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.AddProjectFragUrl);
         <a class="noe-rail__add"
            href="@addHref"
