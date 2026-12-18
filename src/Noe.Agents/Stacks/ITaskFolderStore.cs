@@ -8,10 +8,21 @@ using Noe.Primitives;
 namespace Noe.Agents.Stacks;
 
 /// <summary>Per-PR progress. An unfinished member identifies the active ordered batch.</summary>
-public sealed record TaskRepoMergeProgress(Guid BatchId, string BaseBranch, MergeOutcome? Outcome = null);
+public sealed record TaskRepoMergeProgress(Guid BatchId, string BaseBranch, MergeOutcome? Outcome = null)
+{
+    // Older receipts are nested in the member's JSON and contain only PR, head and round.
+    public ProjectId? ProjectId { get; init; }
+    public string? RepositoryId { get; init; }
+    public GitRevision? BaseSha { get; init; }
+
+    internal bool Matches(TaskFolderRepoEntry member) =>
+        ((ProjectId is null && RepositoryId is null && BaseSha is null) ||
+         (ProjectId == member.ProjectId && RepositoryId == member.RepositoryId && BaseSha == member.BaseSha)) &&
+        Outcome is { } outcome && MergeConfirmation.Matches(outcome, member.PrNumber, member.HeadSha, member.ActiveRoundKey);
+}
 
 /// <summary>Persisted alongside the public descriptor, in the same atomic store update.</summary>
-public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool Provisioned)
+public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisioned)
 {
     public ImmutableDictionary<ProjectId, TaskRepoMergeProgress> Progress { get; init; } =
         ImmutableDictionary<ProjectId, TaskRepoMergeProgress>.Empty;
@@ -25,6 +36,61 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool Provisio
         expected.ProjectId == actual.ProjectId && expected.RepositoryId == actual.RepositoryId &&
         expected.PrNumber == actual.PrNumber && expected.HeadSha == actual.HeadSha &&
         expected.BaseSha == actual.BaseSha && expected.ActiveRoundKey == actual.ActiveRoundKey;
+
+    private bool Confirmed(TaskFolderRepoEntry member) =>
+        Progress.TryGetValue(member.ProjectId, out var saved) && saved.Matches(member) &&
+        saved.Outcome is { Status: MergeStatus.Merged } merged && MergeConfirmation.IsCommit(merged.MergeCommitSha);
+
+    internal bool HasUnconfirmedMerges => Folder.Repositories.Any(r => r.IsMerged && !Confirmed(r));
+
+    internal static NoeError UnconfirmedMerge => new(NoeErrorCode.ValidationFailed,
+        "A matching confirmed merge outcome is required to mark a PR merged.");
+
+    internal NoeError? ValidateUpdate(StoredTaskFolder next)
+    {
+        if (ReferenceEquals(next, this))
+            return null;
+        if (next.Folder.WorkItemId != Folder.WorkItemId)
+            return new(NoeErrorCode.ValidationFailed, "TaskFolder update cannot alter WorkItemId.");
+        if (next.HasUnconfirmedMerges)
+            return UnconfirmedMerge;
+
+        var active = ActiveBatchId;
+        var hasConfirmedMember = false;
+        foreach (var member in Folder.Repositories)
+        {
+            if (!Progress.TryGetValue(member.ProjectId, out var saved))
+                continue;
+            var queued = saved.Outcome?.Status == MergeStatus.EnqueuedInMergeQueue;
+            var completed = member.IsMerged && saved.BatchId == active;
+            if (!queued && !completed)
+                continue;
+
+            hasConfirmedMember |= completed;
+            var replacement = next.Folder.Repositories.FirstOrDefault(r => r.ProjectId == member.ProjectId);
+            if (replacement is null || !SamePr(member, replacement) || member.MergeOrder != replacement.MergeOrder ||
+                !next.Progress.TryGetValue(member.ProjectId, out var progress) || saved.BatchId != progress.BatchId ||
+                saved.BaseBranch != progress.BaseBranch ||
+                (member.IsMerged && (!replacement.IsMerged || saved != progress)) ||
+                (queued && !progress.Matches(replacement)))
+                return new(NoeErrorCode.Conflict, $"Cannot replace or remove {member.RepositoryId} during an active merge batch.");
+        }
+        // The last unfinished reservation anchors the batch across restarts. It must
+        // complete with a receipt, even when other members have already landed.
+        if (hasConfirmedMember && next.ActiveBatchId != active &&
+            Folder.Repositories.Any(r => !r.IsMerged && Progress.GetValueOrDefault(r.ProjectId)?.BatchId == active &&
+                !next.Folder.Repositories.Any(n => n.IsMerged && SamePr(r, n))))
+            return new(NoeErrorCode.Conflict, "Cannot discard the unfinished merge batch.");
+        return null;
+    }
+
+    internal StoredTaskFolder ApplyUpdate(Func<StoredTaskFolder, StoredTaskFolder> mutate)
+    {
+        var next = mutate(this);
+        if (ValidateUpdate(next) is { } error)
+            throw new InvalidOperationException(error.Message);
+        return next;
+    }
 
     internal StoredTaskFolder WithFolder(TaskFolderDescriptor updated)
     {
@@ -98,6 +164,8 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(descriptor);
+        if (descriptor.Repositories.Any(r => r.IsMerged))
+            return Task.FromResult(NoeResult<TaskFolderDescriptor>.Failure(StoredTaskFolder.UnconfirmedMerge));
         lock (_gate)
         {
             if (_byWorkItem.ContainsKey(descriptor.WorkItemId))
@@ -138,9 +206,7 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
             if (!_byWorkItem.TryGetValue(workItemId, out var existing))
                 return Task.FromResult<StoredTaskFolder?>(null);
 
-            var updated = mutate(existing);
-            if (updated.Folder.WorkItemId != existing.Folder.WorkItemId)
-                throw new InvalidOperationException("TaskFolder update cannot alter WorkItemId.");
+            var updated = existing.ApplyUpdate(mutate);
 
             _byWorkItem[workItemId] = updated;
             return Task.FromResult<StoredTaskFolder?>(updated);
@@ -152,7 +218,8 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            return Task.FromResult(_byWorkItem.Remove(workItemId));
+            return Task.FromResult(_byWorkItem.GetValueOrDefault(workItemId)?.Provisioned is not null &&
+                _byWorkItem.Remove(workItemId));
         }
     }
 }
@@ -220,6 +287,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
     public async Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
+        if (descriptor.Repositories.Any(r => r.IsMerged))
+            return NoeResult<TaskFolderDescriptor>.Failure(StoredTaskFolder.UnconfirmedMerge);
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -293,9 +362,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 return null;
             }
 
-            var updated = mutate(existing);
-            if (updated.Folder.WorkItemId != existing.Folder.WorkItemId)
-                throw new InvalidOperationException("TaskFolder update cannot alter WorkItemId.");
+            var updated = existing.ApplyUpdate(mutate);
 
             if (ReferenceEquals(updated, existing))
             {
@@ -339,7 +406,15 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         {
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM task_folders WHERE work_item_id = $id;";
+            // Check ownership in the delete itself, including direct store calls.
+            cmd.CommandText = """
+                DELETE FROM task_folders WHERE work_item_id = $id
+                AND json_type(repositories_json, '$[0].provisioned') IN ('true', 'false')
+                AND NOT EXISTS (
+                    SELECT 1 FROM json_each(repositories_json) AS repo
+                    WHERE json_type(repo.value, '$.provisioned') IS NOT json_type(repositories_json, '$[0].provisioned')
+                );
+                """;
             cmd.Parameters.AddWithValue("$id", workItemId.Value);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
@@ -403,8 +478,8 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         foreach (var repo in descriptor.Repositories)
         {
             var node = JsonSerializer.SerializeToNode(repo, JsonOptions)!;
-            if (record.Provisioned)
-                node["provisioned"] = true;
+            if (record.Provisioned is { } provisioned)
+                node["provisioned"] = provisioned;
             if (record.Progress.TryGetValue(repo.ProjectId, out var progress))
                 node["mergeProgress"] = JsonSerializer.SerializeToNode(progress, JsonOptions);
             repositories.Add(node);
@@ -426,16 +501,33 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         using var json = JsonDocument.Parse(reader.GetString(6));
         var repos = new List<TaskFolderRepoEntry>();
         var progress = ImmutableDictionary.CreateBuilder<ProjectId, TaskRepoMergeProgress>();
-        var provisioned = false;
+        bool? provisioned = null;
         foreach (var node in json.RootElement.EnumerateArray())
         {
             var repo = node.Deserialize<TaskFolderRepoEntry>(JsonOptions)
                 ?? throw new InvalidDataException("Invalid stored task folder repository.");
             repos.Add(repo);
-            provisioned |= node.TryGetProperty("provisioned", out var managed) && managed.GetBoolean();
+            bool? owned = node.TryGetProperty("provisioned", out var managed) &&
+                managed.ValueKind is JsonValueKind.True or JsonValueKind.False ? managed.GetBoolean() : null;
+            if (repos.Count == 1)
+                provisioned = owned;
+            else if (provisioned != owned)
+                provisioned = null;
             if (node.TryGetProperty("mergeProgress", out var merge))
-                progress.Add(repo.ProjectId, merge.Deserialize<TaskRepoMergeProgress>(JsonOptions)
-                    ?? throw new InvalidDataException("Invalid stored task folder merge progress."));
+            {
+                try
+                {
+                    if (merge.Deserialize<TaskRepoMergeProgress>(JsonOptions) is { } saved)
+                        progress.Add(repo.ProjectId, saved);
+                    else if (!repo.IsMerged)
+                        throw new InvalidDataException("Invalid stored task folder merge progress.");
+                }
+                catch (JsonException) when (repo.IsMerged)
+                {
+                    // An unreadable receipt (e.g. a malformed Git OID) is unconfirmed.
+                    // Keep the original row intact for reconciliation.
+                }
+            }
         }
 
         var folder = new TaskFolderDescriptor(

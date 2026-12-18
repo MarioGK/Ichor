@@ -12,7 +12,7 @@ using Noe.Primitives;
 
 namespace Noe.UnitTests.Agents;
 
-public sealed class StackedPrsTests : IDisposable
+public sealed partial class StackedPrsTests : IDisposable
 {
     private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("noe-a04-tests-");
     private readonly GitProcessRunner _runner = new();
@@ -762,6 +762,14 @@ public sealed class StackedPrsTests : IDisposable
         var first = await store.GetRecordAsync(request.WorkItemId, default);
         Assert.Single(first!.Progress.Values.Select(p => p.BatchId).Distinct());
         Assert.True(first.Folder.Repositories[0].IsMerged);
+
+        var originalMember = first.Folder.Repositories[0];
+        var replacement = originalMember with { IsMerged = false, HeadSha = GitRevision.New(), ActiveRoundKey = RoundKey.New() };
+        var update = await service.UpdateRepositoryStateAsync(request.WorkItemId, originalMember.ProjectId, replacement, default);
+        Assert.False(update.IsSuccess);
+        Assert.Equal(NoeErrorCode.Conflict, update.Error.Code);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(request.WorkItemId,
+            f => f with { Repositories = [f.Repositories[1]] }, default));
 
         using var reopened = sqlite ? new SqliteTaskFolderStore(connection) : null;
         var restarted = new TaskFolderService(reopened ?? store);
