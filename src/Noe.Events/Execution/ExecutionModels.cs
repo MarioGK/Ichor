@@ -367,6 +367,15 @@ public enum HandlerLeaseOutcome
 
     /// <summary>A duplicate or stale item: acknowledged without effect.</summary>
     Ignored,
+
+    /// <summary>
+    /// Not this executor's item (another consumer shares <c>handler_runs</c>): released unacknowledged, with
+    /// <see cref="DurableEventsOptions.ForeignItemRetryAfter"/>, for the consumer that owns it.
+    /// </summary>
+    Released,
+
+    /// <summary>An item that cannot be read (not a JSON object, or a known kind without its id): dead-lettered at once.</summary>
+    DeadLettered,
 }
 
 /// <summary>Where the durable execution stores live.</summary>
@@ -401,12 +410,33 @@ public sealed class DurableEventsOptions
     /// <summary>The current authority term stamped on runs and queue items (optional).</summary>
     public Func<AuthorityTerm>? CurrentTerm { get; set; }
 
+    /// <summary>
+    /// How long a <c>handler_runs</c> item the executor does not own (no recognized <c>kind</c>) stays invisible after
+    /// the executor releases it, so the consumer that owns it gets it first. Never acknowledged by the executor.
+    /// </summary>
+    public TimeSpan ForeignItemRetryAfter { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Whether <see cref="DurableHandlerWorkerHostedService"/> drains <c>handler_runs</c> in the background. A host that
+    /// pumps the queue itself (tests, a custom worker) turns it off.
+    /// </summary>
+    public bool RunHostedWorker { get; set; } = true;
+
+    /// <summary>How long the hosted worker sleeps when a pass found nothing to process.</summary>
+    public TimeSpan WorkerIdleDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How long the hosted worker backs off after a pass failed (it never stops on one bad pass).</summary>
+    public TimeSpan WorkerFaultBackoff { get; set; } = TimeSpan.FromSeconds(5);
+
     internal void Validate()
     {
         ArgumentNullException.ThrowIfNull(Limits);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(LeaseVisibility, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxQueueAttempts, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxDryRunResumes, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThan(ForeignItemRetryAfter, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(WorkerIdleDelay, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(WorkerFaultBackoff, TimeSpan.Zero);
     }
 }
 
@@ -490,6 +520,66 @@ public static class HandlerRunQueue
     public static string MergeOrderingKey(ProjectId projectId, string baseRef) => $"repo:{projectId.Value}:{baseRef}";
 
     public static string MergeRequestKey(LedgerCallIdentity identity) => "merge-request:" + identity.Value;
+}
+
+/// <summary>What a leased <c>handler_runs</c> item is to the durable executor.</summary>
+internal enum HandlerRunItemKind
+{
+    Run,
+    Resume,
+    WaitTimeout,
+
+    /// <summary>A JSON object without one of the executor's kinds: another consumer's item (e.g. a V01 router dispatch).</summary>
+    Foreign,
+
+    /// <summary>Not a JSON object, or one of the executor's kinds without its id: no consumer can use it.</summary>
+    Malformed,
+}
+
+/// <summary>A classified <c>handler_runs</c> item: <c>{"kind":"run"|"resume","handlerRunId":…}</c> or <c>{"kind":"wait_timeout","waitId":…}</c>.</summary>
+internal readonly record struct HandlerRunItem(HandlerRunItemKind Kind, HandlerRunId? RunId, string? WaitId, string? Problem)
+{
+    public static HandlerRunItem Parse(string payloadJson)
+    {
+        JsonObject? payload;
+        try
+        {
+            payload = JsonNode.Parse(payloadJson) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            payload = null;
+        }
+
+        if (payload is null)
+        {
+            return Malformed("A handler_runs item must be a JSON object.");
+        }
+
+        var kind = Text(payload, "kind");
+        switch (kind)
+        {
+            case HandlerRunQueue.RunLane or HandlerRunQueue.ResumeLane:
+                var runId = Text(payload, "handlerRunId");
+                return string.IsNullOrEmpty(runId)
+                    ? Malformed($"A handler_runs '{kind}' item needs a handlerRunId.")
+                    : new HandlerRunItem(kind == HandlerRunQueue.RunLane ? HandlerRunItemKind.Run : HandlerRunItemKind.Resume, new HandlerRunId(runId), null, null);
+
+            case HandlerRunQueue.WaitTimeoutLane:
+                var waitId = Text(payload, "waitId");
+                return string.IsNullOrEmpty(waitId)
+                    ? Malformed("A handler_runs 'wait_timeout' item needs a waitId.")
+                    : new HandlerRunItem(HandlerRunItemKind.WaitTimeout, null, waitId, null);
+
+            default:
+                return new HandlerRunItem(HandlerRunItemKind.Foreign, null, null, null);
+        }
+    }
+
+    private static HandlerRunItem Malformed(string problem) => new(HandlerRunItemKind.Malformed, null, null, problem);
+
+    private static string? Text(JsonObject payload, string name) =>
+        payload[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }
 
 /// <summary>A handler policy check denied a host call before anything was dispatched (fatal; scripts cannot catch it).</summary>

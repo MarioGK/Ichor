@@ -581,9 +581,9 @@ public sealed class EventBusTests : IAsyncLifetime
         var nonMatching = CreateEnvelope("checks.completed", """{"prNumber":99,"conclusion":"success"}""");
         await bus.PublishAsync(nonMatching);
         Assert.Equal(WaitSubscriptionStatus.Waiting, waitRegistry.GetRegistration(runId, spec.WaitKey)!.Status);
-        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Empty(await _queue.DequeueAsync(EventBusQueues.WaitResumes, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None));
 
-        // Matching event resolves the wait, cancels the timeout item, and wakes handler_runs resume lane!
+        // Matching event resolves the wait, cancels the timeout item, and wakes the wait_resumes resume lane!
         _time.Advance(TimeSpan.FromSeconds(30));
         var matching = CreateEnvelope("checks.completed", """{"prNumber":42,"conclusion":"success"}""");
         await bus.PublishAsync(matching);
@@ -593,7 +593,7 @@ public sealed class EventBusTests : IAsyncLifetime
         Assert.Equal(matching.EventId, updated.MatchedEventId);
         Assert.Equal(0, waitRegistry.ActiveWaitCount);
 
-        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.WaitResumes, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var resumeLease = Assert.Single(resumeLeases);
         var resumePayload = JsonSerializer.Deserialize<WaitResumePayload>(resumeLease.PayloadJson, NoeJsonConventions.Options)!;
         Assert.Equal(WaitForRegistry.ResumeLaneName, resumePayload.Lane);
@@ -640,7 +640,7 @@ public sealed class EventBusTests : IAsyncLifetime
         Assert.True(resolution.ResumeEnqueued);
         Assert.Equal(WaitSubscriptionStatus.TimedOut, resolution.Registration.Status);
 
-        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.WaitResumes, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var resumeLease = Assert.Single(resumeLeases);
         var resumePayload = JsonSerializer.Deserialize<WaitResumePayload>(resumeLease.PayloadJson, NoeJsonConventions.Options)!;
         Assert.Equal(WaitForRegistry.ResumeLaneName, resumePayload.Lane);
@@ -842,7 +842,7 @@ on("custom.start", async () => {
         Assert.True(timeoutResolution.ResumeEnqueued);
         Assert.Equal(WaitSubscriptionStatus.TimedOut, timeoutResolution.Registration.Status);
 
-        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.WaitResumes, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var timeoutResume = Assert.Single(resumeLeases);
         var timeoutResumePayload = JsonSerializer.Deserialize<WaitResumePayload>(timeoutResume.PayloadJson, NoeJsonConventions.Options)!;
         Assert.Equal(runIdTimeout, timeoutResumePayload.HandlerRunId);
@@ -858,7 +858,7 @@ on("custom.start", async () => {
         Assert.Equal(WaitSubscriptionStatus.Matched, matchReg!.Status);
         Assert.Equal(matchingSignal.EventId, matchReg.MatchedEventId);
 
-        var matchResumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var matchResumeLeases = await _queue.DequeueAsync(EventBusQueues.WaitResumes, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var matchResume = Assert.Single(matchResumeLeases);
         var matchResumePayload = JsonSerializer.Deserialize<WaitResumePayload>(matchResume.PayloadJson, NoeJsonConventions.Options)!;
         Assert.Equal(runIdMatch, matchResumePayload.HandlerRunId);
@@ -1052,7 +1052,7 @@ on("custom.start", async () => {
         Assert.Equal(WaitSubscriptionStatus.TimedOut, registration.Status);
         Assert.Null(registration.MatchedEventId);
 
-        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.HandlerRuns, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var resumeLeases = await _queue.DequeueAsync(EventBusQueues.WaitResumes, QueueLane.Control, 10, TimeSpan.FromSeconds(30), CancellationToken.None);
         var resumeLease = Assert.Single(resumeLeases);
         var resumePayload = JsonSerializer.Deserialize<WaitResumePayload>(resumeLease.PayloadJson, NoeJsonConventions.Options)!;
         Assert.True(resumePayload.TimedOut);

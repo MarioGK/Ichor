@@ -20,6 +20,14 @@ public static class EventBusQueues
     /// for its own deadline items, and two consumers of one lane would acknowledge (drop) each other's items (RNEW4-M16).
     /// </summary>
     public static readonly QueueName WaitTimeouts = new("wait_timeouts");
+
+    /// <summary>
+    /// <see cref="WaitResumePayload"/> items of <see cref="WaitForRegistry"/>. A queue of their own for the same reason as
+    /// <see cref="WaitTimeouts"/>: the durable executor owns the <c>handler_runs</c> <see cref="QueueLane.Control"/> lane
+    /// for its own resumes and releases any item it does not recognize, so a bus resume parked there would only bounce
+    /// between the two consumers until it was dead-lettered.
+    /// </summary>
+    public static readonly QueueName WaitResumes = new("wait_resumes");
     public static readonly QueueName CoalesceFlushes = new("events_coalesce");
     public static readonly QueueName ContextBuffer = new("bot_context");
 }
@@ -204,9 +212,14 @@ public sealed record PersistedCoalescingBucket(
     long Generation = 0);
 
 /// <summary>
-/// Queue payload enqueued to <see cref="EventBusQueues.HandlerRuns"/> (<c>resume</c> lane semantics)
+/// Queue payload enqueued to <see cref="EventBusQueues.WaitResumes"/> (<c>resume</c> lane semantics, <see cref="QueueLane.Control"/>)
 /// when a one-shot <see cref="WaitForSpec"/> matches an incoming event or times out.
 /// </summary>
+/// <param name="ResultRejected">
+/// The matched event carried secret-bearing data: the wait stored <see cref="Execution.WaitResultGuard.RedactedResult"/>
+/// instead of the event and <paramref name="MatchedEvent"/> is omitted. The consumer stops the run with
+/// <c>WaitResultRejected</c> rather than resuming it.
+/// </param>
 public sealed record WaitResumePayload(
     string Lane,
     HandlerRunId HandlerRunId,
@@ -217,7 +230,8 @@ public sealed record WaitResumePayload(
     bool TimedOut,
     DateTimeOffset ResolvedAt,
     string? StepKey = null,
-    string? ItemKey = null);
+    string? ItemKey = null,
+    bool ResultRejected = false);
 
 /// <summary>
 /// One-shot deadline queue payload scheduled in <see cref="EventBusQueues.WaitTimeouts"/>
@@ -251,8 +265,10 @@ public sealed record WaitRegistration(
 /// <summary>
 /// Result of resolving or timing out a one-shot wait subscription in <see cref="WaitForRegistry"/>.
 /// </summary>
+/// <param name="ResultRejected">The matched event was secret-bearing: only a redacted placeholder was persisted.</param>
 public sealed record WaitResolutionResult(
     WaitRegistration Registration,
     bool TimedOut,
     bool TimeoutItemCancelled,
-    bool ResumeEnqueued);
+    bool ResumeEnqueued,
+    bool ResultRejected = false);

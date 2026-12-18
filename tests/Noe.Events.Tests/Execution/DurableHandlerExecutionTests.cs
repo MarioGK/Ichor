@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Events;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Events;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
 using Noe.Events.Bus;
@@ -764,6 +766,12 @@ on("custom.trigger", async () => {
         Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_calls WHERE result_json LIKE $s", ("$s", "%" + secret + "%")));
         Assert.Equal(["announce"], _effects.Calls.Select(c => c.StepKey));
 
+        // FX-EVSEC2: the raw secret never reaches wait_subscriptions.result_json either; the wait keeps only a placeholder.
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM wait_subscriptions WHERE ifnull(result_json, '') LIKE $s", ("$s", "%" + secret + "%")));
+        Assert.Equal(WaitResultGuard.RedactedResult, await ScalarAsync("SELECT result_json FROM wait_subscriptions WHERE handler_run_id = $run", ("$run", run.RunId.Value)));
+        Assert.Equal("matched", await ScalarAsync("SELECT state FROM wait_subscriptions WHERE handler_run_id = $run", ("$run", run.RunId.Value)));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM queue_items WHERE payload_json LIKE $s", ("$s", "%" + secret + "%")));
+
         _time.Advance(TimeSpan.FromHours(2));
         Assert.Equal(0, await Executor.ProcessPendingAsync());
     }
@@ -878,6 +886,15 @@ on("custom.trigger", async () => {
         Assert.True(resolution.ResumeEnqueued);
         Assert.Equal("done", await QueueStatusAsync(busTimeoutKey));
         Assert.Equal(WaitSubscriptionStatus.TimedOut, bus.GetRegistration(busRun, "bus-wait")!.Status);
+
+        // FX-EVSEC2: the bus's resume item has its own queue too, so the executor never leases it (nor has to release it)
+        // and nobody has to consume it by hand to keep handler_runs clean.
+        var busResumeKey = WaitForRegistry.BuildResumeIdempotencyKey(busRun, "bus-wait");
+        Assert.Equal(EventBusQueues.WaitResumes.Value, await ScalarAsync("SELECT queue_name FROM queue_items WHERE idempotency_key = $key", ("$key", busResumeKey)));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM queue_items WHERE queue_name = 'handler_runs' AND status IN ('ready', 'leased')"));
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+        Assert.Equal("ready", await QueueStatusAsync(busResumeKey));
+        Assert.Equal(0L, await CountAsync("SELECT attempts FROM queue_items WHERE idempotency_key = $key", ("$key", busResumeKey)));
     }
 
     [Fact]
@@ -897,6 +914,257 @@ on("custom.trigger", async () => {
         Assert.Equal(2, viaPool.Count);
         Assert.Equal(await writerOnly.ListByRunAsync(run.RunId), viaPool);
         Assert.Equal(1, viaPool.Count(c => c.Completed));
+    }
+
+    // ---- Findings FX-EVSEC2 -----------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ModeBStyleLedgerWrapper_StillRecordsTheRunId_SoListByRunFindsTheCalls()
+    {
+        // RNEW4-M14: Mode B replaces IExecutionLedger with a wrapper around SqliteExecutionLedger. The call store asked for
+        // the concrete type, so under Mode B handler_calls.handler_run_id stayed empty and replay reads found nothing.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(wrapLedger: inner => new RunScopedForwardingLedger(inner));
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        var calls = await RecordedCallsAsync(run.RunId);
+        Assert.Equal(["bot.postSummary", "events.waitFor"], calls.Select(c => c.Validation.Operation).Order(StringComparer.Ordinal));
+        Assert.All(calls, c => Assert.Equal(run.RunId.Value, c.HandlerRunId));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_calls WHERE handler_run_id = ''"));
+
+        // The resumed attempt replays through the same store and completes.
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", Approved())));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Completed, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal(3, (await RecordedCallsAsync(run.RunId)).Count);
+
+        // Control: a wrapper without the capability can only use the identity overload, which records no run id.
+        await _stack.DisposeAsync();
+        _databaseName = "noe-plain-wrapper.db";
+        _stack = await OpenAsync(wrapLedger: inner => new ForwardingLedger(inner));
+        var plainVersion = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var plainRun = await Executor.RunAsync(plainVersion.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Empty(await RecordedCallsAsync(plainRun.RunId));
+        Assert.Equal(2L, await CountAsync("SELECT count(*) FROM handler_calls WHERE handler_run_id = ''"));
+    }
+
+    [Fact]
+    public async Task ForeignHandlerRunsItems_AreReleasedNotAcked_AndUnreadableItemsAreDeadLettered()
+    {
+        // A V01 router dispatch shares handler_runs/Default; the executor used to ack (drop) anything it did not know.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        async Task EnqueueAsync(string key, string payload, QueueLane lane) =>
+            await _stack.Queue.EnqueueAsync(HandlerRunQueue.Name, new EnqueueRequest { PayloadJson = payload, IdempotencyKey = key, Lane = lane }, CancellationToken.None);
+        await EnqueueAsync("v01-dispatch", """{"lane":"run","subscriptionId":"sub-1","handlerId":"other","events":[]}""", QueueLane.Default);
+        await EnqueueAsync("not-an-object", "[1,2,3]", QueueLane.Control);
+        await EnqueueAsync("run-without-id", """{"kind":"run","lane":"run"}""", QueueLane.Default);
+        await EnqueueAsync("timeout-without-id", """{"kind":"wait_timeout","lane":"wait_timeout"}""", QueueLane.Housekeeping);
+
+        // The executor's own run executes (the foreign item does not block it); the three unreadable items are its to
+        // dead-letter; the foreign one is released, not counted.
+        Assert.Equal(4, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(run.RunId))!.Status);
+        Assert.Equal("done", await QueueStatusAsync("run:" + run.RunId.Value));
+
+        Assert.Equal("ready", await QueueStatusAsync("v01-dispatch"));
+        Assert.Equal(1L, await CountAsync("SELECT attempts FROM queue_items WHERE idempotency_key = 'v01-dispatch'"));
+        Assert.Equal(Start.AddSeconds(5).ToUnixTimeMilliseconds(), await ScalarAsync("SELECT visible_at_ms FROM queue_items WHERE idempotency_key = 'v01-dispatch'"));
+        Assert.StartsWith("ForeignItem:", (string)(await ScalarAsync("SELECT last_error FROM queue_items WHERE idempotency_key = 'v01-dispatch'"))!, StringComparison.Ordinal);
+        Assert.Equal("dead", await QueueStatusAsync("not-an-object"));
+        Assert.Equal("dead", await QueueStatusAsync("run-without-id"));
+        Assert.Equal("dead", await QueueStatusAsync("timeout-without-id"));
+        Assert.StartsWith("MalformedItem:", (string)(await ScalarAsync("SELECT last_error FROM queue_items WHERE idempotency_key = 'run-without-id'"))!, StringComparison.Ordinal);
+
+        // Its owner can still take it; the executor releases it again rather than ever acknowledging it.
+        _time.Advance(TimeSpan.FromSeconds(6));
+        var foreign = Assert.Single(await _stack.Queue.DequeueAsync(HandlerRunQueue.Name, QueueLane.Default, 10, TimeSpan.FromMinutes(1), CancellationToken.None));
+        Assert.Equal("v01-dispatch", foreign.IdempotencyKey);
+        Assert.Equal(HandlerLeaseOutcome.Released, await Executor.ProcessLeaseAsync(foreign));
+        Assert.Equal("ready", await QueueStatusAsync("v01-dispatch"));
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+    }
+
+    [Fact]
+    public async Task InMemoryRegistry_RefusesASecondHandlerUnderAnActiveName_LikeTheSqliteStore()
+    {
+        // ux_handlers_project_name holds in SQLite (FX-EVSEC); the default in-memory registry must enforce it too.
+        var other = new ProjectId("proj-other");
+        var impostorId = new HandlerId("impostor");
+        HandlerVersionRecord Record(HandlerId handler, ProjectId project, int version = 1) =>
+            HandlerVersionRecord.FromScript(handler, HandlerVersionId.New(), project, ReleaseScript(version), EventHandlerStatus.Active, _time.GetUtcNow());
+
+        foreach (var store in new IHandlerRegistryStore[] { new InMemoryHandlerRegistryStore(_time), new SqliteHandlerRegistryStore(_stack.Writer, _time) })
+        {
+            var first = Record(Release, Project);
+            await store.RegisterVersionAsync(first);
+            await store.ActivateAsync(first.VersionId);
+            await store.RegisterVersionAsync(Record(Release, Project, version: 2));
+
+            var impostor = Record(impostorId, Project);
+            var conflict = await Assert.ThrowsAsync<HandlerNameConflictException>(() => store.RegisterVersionAsync(impostor).AsTask());
+            Assert.Equal(Release, conflict.ExistingHandlerId);
+            Assert.Equal(impostorId, conflict.HandlerId);
+            Assert.Equal("release-approval", conflict.Name);
+            Assert.Null(await store.GetVersionAsync(impostor.VersionId));
+            Assert.Equal(2, (await store.ListVersionsAsync(Project)).Count);
+
+            // The same name in another project belongs to nobody yet.
+            await store.RegisterVersionAsync(Record(impostorId, other));
+            Assert.Single(await store.ListVersionsAsync(other));
+        }
+    }
+
+    [Fact]
+    public async Task SecretBearingTextPattern_IsNeverWrittenToTheWaitSubscription()
+    {
+        // A recognizable raw credential without a tell-tale field name is refused the same way as a "token" field.
+        const string secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        var approved = Approved();
+        approved["note"] = secret;
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", approved)));
+
+        var failed = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Failed, failed.Status);
+        Assert.Equal("WaitResultRejected", failed.ErrorCode);
+        Assert.DoesNotContain(secret, failed.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(WaitResultGuard.RedactedResult, await ScalarAsync("SELECT result_json FROM wait_subscriptions WHERE handler_run_id = $run", ("$run", run.RunId.Value)));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM wait_subscriptions WHERE ifnull(result_json, '') LIKE $s", ("$s", "%" + secret + "%")));
+    }
+
+    [Fact]
+    public async Task RedactedWaitLeftByACrash_IsRejectedByRecovery_NeverResumedWithThePlaceholder()
+    {
+        // A crash between storing the placeholder and failing the run leaves a resolved wait of a Waiting run: recovery
+        // must reject it, never record the placeholder as the wait's result and resume the script with it.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        await ScalarAsync(
+            "UPDATE wait_subscriptions SET state = 'matched', result_json = $result, resolved_at_ms = $now WHERE handler_run_id = $run",
+            ("$result", WaitResultGuard.RedactedResult), ("$now", _time.GetUtcNow().ToUnixTimeMilliseconds()), ("$run", run.RunId.Value));
+
+        await Executor.RecoverAsync();
+        Assert.Equal(0, await Executor.ProcessPendingAsync());
+
+        var failed = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Failed, failed.Status);
+        Assert.Equal("WaitResultRejected", failed.ErrorCode);
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM handler_calls WHERE handler_run_id = $run AND completed = 1", ("$run", run.RunId.Value)));
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_calls WHERE ifnull(result_json, '') LIKE '%redacted%'"));
+        Assert.Equal(["announce"], _effects.Calls.Select(c => c.StepKey));
+    }
+
+    [Fact]
+    public async Task BusWaitRegistry_StoresOnlyARedactedResult_ForASecretBearingMatch()
+    {
+        const string secret = "tok-bus-secret-5678";
+        var store = new SqliteWaitSubscriptionStore(_stack.Writer);
+        var bus = new WaitForRegistry(_stack.Queue, _time, store);
+        var busRun = new HandlerRunId("bus-secret-run");
+        await bus.RegisterWaitAsync(busRun, Project, new WaitForSpec("bus-wait", "custom.bus.done", [], TimeSpan.FromMinutes(30), default, StepKey: "bus-wait"));
+
+        var resolution = Assert.Single(await bus.TryResolveMatchingWaitsAsync(Event("custom.bus.done", new JsonObject { ["token"] = secret })));
+        Assert.True(resolution.ResultRejected);
+        Assert.False(resolution.TimedOut);
+        Assert.Equal(WaitSubscriptionStatus.Matched, resolution.Registration.Status);
+
+        Assert.Equal(WaitResultGuard.RedactedResult, (await store.GetByKeyAsync(WaitForRegistry.BuildWaitLookupKey(busRun, "bus-wait")))!.ResultJson);
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM wait_subscriptions WHERE ifnull(result_json, '') LIKE $s", ("$s", "%" + secret + "%")));
+        var resume = JsonNode.Parse((string)(await ScalarAsync("SELECT payload_json FROM queue_items WHERE queue_name = 'wait_resumes'"))!)!;
+        Assert.True(resume["resultRejected"]!.GetValue<bool>());
+        Assert.Null(resume["matchedEvent"]);
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM queue_items WHERE payload_json LIKE $s", ("$s", "%" + secret + "%")));
+
+        // A clean event still stores the event itself.
+        var cleanRun = new HandlerRunId("bus-clean-run");
+        await bus.RegisterWaitAsync(cleanRun, Project, new WaitForSpec("bus-wait", "custom.bus.done", [], TimeSpan.FromMinutes(30), default, StepKey: "bus-wait"));
+        var clean = Assert.Single(await bus.TryResolveMatchingWaitsAsync(Event("custom.bus.done", new JsonObject { ["by"] = "owner" })));
+        Assert.False(clean.ResultRejected);
+        Assert.Contains("owner", (await store.GetByKeyAsync(WaitForRegistry.BuildWaitLookupKey(cleanRun, "bus-wait")))!.ResultJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HostedWorker_IsLazyUntilStarted_ThenRecoversDrainsAndStopsCleanly()
+    {
+        // RNEW4-L12: hosted services are constructed before NoeDbInitializer may run; neither the schema initializer nor
+        // the worker may resolve the writer (opening noe.db and taking its lock) until it starts.
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        // Lose the run's queue item: only the worker's startup recovery can bring the queued run back.
+        await ScalarAsync("DELETE FROM queue_items WHERE idempotency_key = $key", ("$key", "run:" + run.RunId.Value));
+
+        var writerResolutions = 0;
+        var services = new ServiceCollection()
+            .AddSingleton<TimeProvider>(_time)
+            .AddSingleton<ISqliteWriteExecutor>(_ =>
+            {
+                Interlocked.Increment(ref writerResolutions);
+                return new SharedWriter(_stack.Writer);
+            })
+            .AddSingleton<INoeQueue>(_stack.Queue)
+            .AddSingleton<IExecutionLedger>(_stack.Ledger)
+            .AddSingleton<IPolicyEngine>(_policy)
+            .AddSingleton<IEventHostBridge>(_effects)
+            .AddSingleton<IHandlerPolicyDigestSource>(_digests);
+        services.AddNoeDurableEvents(options =>
+        {
+            options.Storage = DurableEventsStorage.Sqlite;
+            options.CurrentTerm = () => Term;
+        });
+        await using var provider = services.BuildServiceProvider();
+
+        var hosted = provider.GetServices<IHostedService>().ToList();
+        var schema = Assert.Single(hosted.OfType<DurableEventsSchemaInitializer>());
+        var worker = Assert.Single(hosted.OfType<DurableHandlerWorkerHostedService>());
+        Assert.Equal(0, Volatile.Read(ref writerResolutions));
+
+        await schema.StartAsync(CancellationToken.None);
+        Assert.Equal(1, Volatile.Read(ref writerResolutions));
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(_stack, $"SELECT count(*) FROM handler_runs WHERE handler_run_id = '{run.RunId.Value}' AND status = 'waiting'", 1);
+        Assert.Equal(["announce"], _effects.Calls.Select(c => c.StepKey));
+        Assert.Equal("done", await QueueStatusAsync("run:" + run.RunId.Value));
+
+        await worker.StopAsync(CancellationToken.None);
+        Assert.NotNull(worker.ExecuteTask);
+        Assert.True(worker.ExecuteTask.IsCompletedSuccessfully, worker.ExecuteTask.Exception?.ToString());
+    }
+
+    [Fact]
+    public async Task HostedWorker_ExitsCleanly_WithoutAQueue_OrWhenTurnedOff()
+    {
+        var bare = new ServiceCollection().AddSingleton(Substitute.For<IPolicyEngine>());
+        bare.AddNoeDurableEvents();
+        await using (var provider = bare.BuildServiceProvider())
+        {
+            var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<DurableHandlerWorkerHostedService>());
+            await worker.StartAsync(CancellationToken.None);
+            await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.True(worker.ExecuteTask.IsCompletedSuccessfully);
+        }
+
+        var off = new ServiceCollection()
+            .AddSingleton(Substitute.For<IExecutionLedger>())
+            .AddSingleton(Substitute.For<INoeQueue>())
+            .AddSingleton(Substitute.For<IPolicyEngine>());
+        off.AddNoeDurableEvents(options => options.RunHostedWorker = false);
+        await using (var provider = off.BuildServiceProvider())
+        {
+            var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<DurableHandlerWorkerHostedService>());
+            await worker.StartAsync(CancellationToken.None);
+            await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.True(worker.ExecuteTask.IsCompletedSuccessfully);
+            await provider.GetRequiredService<INoeQueue>().DidNotReceiveWithAnyArgs().DequeueAsync(default, default, default, default, default);
+        }
     }
 
     private const string TwoWaitsScript = """
@@ -1018,7 +1286,7 @@ CREATE UNIQUE INDEX "ux_wait_subscriptions_wait_key" ON "wait_subscriptions" ("w
 
     // ---- Harness ---------------------------------------------------------------------------------------------------
 
-    private async Task<Stack> OpenAsync(string? preexistingSchemaSql = null)
+    private async Task<Stack> OpenAsync(string? preexistingSchemaSql = null, Func<SqliteExecutionLedger, IExecutionLedger>? wrapLedger = null)
     {
         var notifier = new CommitNotifier();
         var writer = new MainSqliteWriterActor(DatabasePath, notifier);
@@ -1046,7 +1314,7 @@ CREATE UNIQUE INDEX "ux_wait_subscriptions_wait_key" ON "wait_subscriptions" ("w
         var ledger = new SqliteExecutionLedger(writer, [], _time, () => Term);
         var readPool = new SqliteReadConnectionPool(DatabasePath);
         var executor = new DurableHandlerExecutor(
-            ledger,
+            wrapLedger?.Invoke(ledger) ?? ledger,
             queue,
             _policy,
             new SqliteHandlerRegistryStore(writer, _time),
@@ -1057,7 +1325,7 @@ CREATE UNIQUE INDEX "ux_wait_subscriptions_wait_key" ON "wait_subscriptions" ("w
             new SqliteLedgerCallReader(writer, readPool),
             new DurableEventsOptions { Storage = DurableEventsStorage.Sqlite, RetryAfter = TimeSpan.Zero, CurrentTerm = () => Term },
             _time);
-        return new Stack(writer, scheduler, queue, executor, readPool);
+        return new Stack(writer, scheduler, queue, executor, readPool, ledger);
     }
 
     /// <summary>
@@ -1212,12 +1480,15 @@ on("custom.release.candidate", async (ctx) => {
     }
 
     private sealed class Stack(
-        MainSqliteWriterActor writer, DeadlineScheduler scheduler, SqliteQueueEngine queue, DurableHandlerExecutor executor, SqliteReadConnectionPool readPool)
+        MainSqliteWriterActor writer, DeadlineScheduler scheduler, SqliteQueueEngine queue, DurableHandlerExecutor executor, SqliteReadConnectionPool readPool,
+        SqliteExecutionLedger ledger)
         : IAsyncDisposable
     {
         private int _disposed;
 
         public MainSqliteWriterActor Writer => writer;
+
+        public SqliteExecutionLedger Ledger => ledger;
 
         public SqliteQueueEngine Queue => queue;
 
@@ -1237,6 +1508,49 @@ on("custom.release.candidate", async (ctx) => {
             await readPool.DisposeAsync();
             await writer.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// A ledger that is not <see cref="SqliteExecutionLedger"/> but forwards to one, like Mode B's quorum ledger. It offers
+    /// only <see cref="IExecutionLedger"/>; <see cref="RunScopedForwardingLedger"/> also forwards the run-scoped overload.
+    /// </summary>
+    private class ForwardingLedger(SqliteExecutionLedger inner) : IExecutionLedger
+    {
+        protected SqliteExecutionLedger Inner => inner;
+
+        public ValueTask<EffectRecord> PlanAsync(EffectIntent intent, CancellationToken ct) => inner.PlanAsync(intent, ct);
+
+        public ValueTask<EffectRecord> MarkDispatchedAsync(EffectId id, AuthorityTerm term, CancellationToken ct) => inner.MarkDispatchedAsync(id, term, ct);
+
+        public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, CancellationToken ct) => inner.ConfirmAsync(id, receipt, ct);
+
+        public ValueTask<EffectRecord> FailAsync(EffectId id, EffectFailure failure, CancellationToken ct) => inner.FailAsync(id, failure, ct);
+
+        public ValueTask<EffectRecord> MarkOutcomeUnknownAsync(EffectId id, string reason, CancellationToken ct) => inner.MarkOutcomeUnknownAsync(id, reason, ct);
+
+        public ValueTask<ReconcileResult> ReconcileAsync(EffectId id, CancellationToken ct) => inner.ReconcileAsync(id, ct);
+
+        public IAsyncEnumerable<EffectRecord> ListUnsettledAsync(CancellationToken ct) => inner.ListUnsettledAsync(ct);
+
+        public ValueTask<CallReplay> BeginCallAsync(CallIdentity identity, StoredValidation validation, bool resumable, CancellationToken ct) =>
+            inner.BeginCallAsync(identity, validation, resumable, ct);
+
+        public ValueTask CompleteCallAsync(CallIdentity identity, CallResult result, CancellationToken ct) => inner.CompleteCallAsync(identity, result, ct);
+    }
+
+    /// <summary>The Mode B shape (<c>QuorumExecutionLedger</c>): a delegating wrapper that also offers <see cref="IRunScopedCallLedger"/>.</summary>
+    private sealed class RunScopedForwardingLedger(SqliteExecutionLedger inner) : ForwardingLedger(inner), IRunScopedCallLedger
+    {
+        public ValueTask<CallReplay> BeginCallAsync(HandlerRunId handlerRunId, string stepKey, string? itemKey,
+            StoredValidation validation, bool resumable, CancellationToken ct = default) =>
+            Inner.BeginCallAsync(handlerRunId, stepKey, itemKey, validation, resumable, ct);
+    }
+
+    /// <summary>A non-disposable view of the writer, so a test service provider never disposes the shared one.</summary>
+    private sealed class SharedWriter(ISqliteWriteExecutor inner) : ISqliteWriteExecutor
+    {
+        public ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, CancellationToken, ValueTask<T>> operation, CancellationToken ct = default) =>
+            inner.ExecuteAsync(operation, ct);
     }
 
     /// <summary>A policy digest source whose effective policy can be changed mid-run.</summary>

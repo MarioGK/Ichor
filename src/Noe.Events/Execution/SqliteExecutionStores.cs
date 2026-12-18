@@ -215,12 +215,32 @@ public static class DurableEventsSchemaSql
     }
 }
 
-/// <summary>Creates or reconciles the durable event-execution tables (idempotent); register after the <c>noe.db</c> writer.</summary>
-public sealed class DurableEventsSchemaInitializer(ISqliteWriteExecutor writer) : IHostedService
+/// <summary>
+/// Creates or reconciles the durable event-execution tables (idempotent); register after the <c>noe.db</c> writer. As a
+/// hosted service it resolves the writer only when it starts (RNEW4-L12): resolving <see cref="ISqliteWriteExecutor"/>
+/// opens the writer and takes <c>noe.db.lock</c>, which must wait for <c>NoeDbInitializer</c>, not happen whenever the
+/// host constructs its hosted services.
+/// </summary>
+public sealed class DurableEventsSchemaInitializer : IHostedService
 {
+    private readonly Func<ISqliteWriteExecutor> _writer;
+
+    public DurableEventsSchemaInitializer(ISqliteWriteExecutor writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        _writer = () => writer;
+    }
+
+    /// <summary>Resolve the writer through <paramref name="writer"/> on first use, not at construction.</summary>
+    public DurableEventsSchemaInitializer(Func<ISqliteWriteExecutor> writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        _writer = writer;
+    }
+
     public async ValueTask InitializeAsync(CancellationToken ct = default)
     {
-        await writer.ExecuteAsync((unit, _) =>
+        await _writer().ExecuteAsync((unit, _) =>
         {
             DurableEventsSchemaSql.Apply(unit.Connection, unit.Transaction);
             return ValueTask.FromResult(true);

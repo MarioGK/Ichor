@@ -123,6 +123,7 @@ public sealed class GitHubEventNormalizer
             {
                 case "pull_request":
                     WritePullRequest(w, c);
+                    WritePullRequestSummary(w, c);
                     WriteOptional(w, "before", c.String("before"));
                     WriteOptional(w, "after", c.String("after"));
                     bool merged = c.Bool("pull_request.merged") == true;
@@ -309,6 +310,19 @@ public sealed class GitHubEventNormalizer
         WriteOptional(w, "baseRef", c.String("pull_request.base.ref"));
         author.Write(w, "author");
         w.WriteEndObject();
+    }
+
+    /// <summary>
+    /// The flat fields the catalog's <c>pr.*</c> payloads use, which <c>DefaultPrFlow</c> filters on
+    /// (<c>/payload/draft</c>) and reads (<c>prNumber</c>, <c>headSha</c>, <c>baseSha</c>), written beside the unchanged
+    /// nested <c>pullRequest</c> object (T10 gap #3). Each is omitted when GitHub omitted its source field.
+    /// </summary>
+    private static void WritePullRequestSummary(Utf8JsonWriter w, JsonFieldCapture c)
+    {
+        WriteOptional(w, "prNumber", c.Int64("pull_request.number") ?? c.Int64("number"));
+        WriteOptional(w, "draft", c.Bool("pull_request.draft"));
+        WriteOptional(w, "headSha", c.String("pull_request.head.sha"));
+        WriteOptional(w, "baseSha", c.String("pull_request.base.sha"));
     }
 
     private static string? ExtractEffect(string? text) =>

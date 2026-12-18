@@ -868,6 +868,65 @@ public sealed class GitHubIngressTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PullRequestOpenedCarriesTheFlatFieldsDefaultPrFlowFiltersOnAndReads()
+    {
+        // T10 gap #3: pr.created nested its fields under pullRequest while DefaultPrFlow filters on /payload/draft and
+        // reads flat prNumber/headSha/baseSha, so a webhook-sourced pr.created never ran the default flow.
+        var synchronize = Encoding.UTF8.GetString(GitHubIngressPayloads.PullRequestSynchronize());
+        var opened = synchronize.Replace("\"action\":\"synchronize\"", "\"action\":\"opened\"", StringComparison.Ordinal);
+        var draft = opened.Replace("\"draft\":false", "\"draft\":true", StringComparison.Ordinal);
+        Assert.Equal(202, (await _f.SendAsync("d-open-1", "pull_request", Encoding.UTF8.GetBytes(opened))).StatusCode);
+        Assert.Equal(202, (await _f.SendAsync("d-open-2", "pull_request", Encoding.UTF8.GetBytes(draft))).StatusCode);
+
+        var items = _f.InboxItems();
+        var created = items["d-open-1"].Envelope;
+        Assert.Equal(EventCatalog.Git.PrCreated, created.EventType);
+        using (var payload = JsonDocument.Parse(created.PayloadJson))
+        {
+            var root = payload.RootElement;
+            Assert.Equal(7L, root.GetProperty("prNumber").GetInt64());
+            Assert.False(root.GetProperty("draft").GetBoolean());
+            Assert.Equal(GitHubIngressPayloads.HeadSha, root.GetProperty("headSha").GetString());
+            Assert.Equal(GitHubIngressPayloads.BaseSha, root.GetProperty("baseSha").GetString());
+
+            // Additive: the nested object is unchanged.
+            var pr = root.GetProperty("pullRequest");
+            Assert.Equal(7L, pr.GetProperty("number").GetInt64());
+            Assert.False(pr.GetProperty("draft").GetBoolean());
+            Assert.Equal(GitHubIngressPayloads.HeadSha, pr.GetProperty("headSha").GetString());
+            Assert.Equal(GitHubIngressPayloads.BaseSha, pr.GetProperty("baseSha").GetString());
+            Assert.Equal("main", pr.GetProperty("baseRef").GetString());
+        }
+
+        // The real default flow, through the executor's own filter evaluation (an isolated dry run: no effect, no store).
+        var executor = new Noe.Events.Execution.DurableHandlerExecutor(
+            NSubstitute.Substitute.For<Noe.Abstractions.Policy.IExecutionLedger>(), NSubstitute.Substitute.For<INoeQueue>(),
+            NSubstitute.Substitute.For<Noe.Abstractions.Policy.IPolicyEngine>(), new Noe.Events.Execution.InMemoryHandlerRegistryStore(_f.Clock),
+            new Noe.Events.Execution.InMemoryHandlerRunStore(), new Noe.Events.Execution.InMemoryWaitSubscriptionStore(),
+            NSubstitute.Substitute.For<Noe.Events.Runtime.IEventHostBridge>(), timeProvider: _f.Clock);
+        string[] grants = ["gates.run", "dispatch:qa", "dispatch:review", "dispatch:coding", "merge.request", "bot.postSummary", "bot.askUser", "emit:custom.release.*"];
+        var report = await executor.DryRunDetailedAsync(new EventDryRunRequest(created.ProjectId, Noe.Events.Runtime.DefaultHandlers.DefaultPrFlow, created, grants));
+
+        Assert.True(report.Result.Succeeded, string.Join("\n", report.Result.Diagnostics));
+        Assert.Equal([EventCatalog.Git.PrCreated], report.Result.MatchedEventTypes);
+        var rule = Assert.Single(report.FilterTrace);
+        Assert.Equal("/payload/draft", rule.Pointer);
+        Assert.True(rule.Matched);
+        var gates = Assert.Single(report.Steps, s => s.Operation == "gates.run");
+        Assert.Equal(7, gates.Arguments["prNumber"]!.GetValue<int>());
+        Assert.Equal(GitHubIngressPayloads.HeadSha, gates.Arguments["headSha"]!.GetValue<string>());
+        Assert.Equal(GitHubIngressPayloads.BaseSha, gates.Arguments["baseSha"]!.GetValue<string>());
+        Assert.Equal(["qa", "review"], report.Steps.Where(s => s.Operation == "specialist.dispatch").Select(s => s.StepKey).Order(StringComparer.Ordinal));
+        Assert.All(report.Steps, s => Assert.True(s.CapabilityAllowed));
+
+        // A draft PR is filtered out: no registration reacts, no call is planned.
+        var drafted = await executor.DryRunDetailedAsync(new EventDryRunRequest(created.ProjectId, Noe.Events.Runtime.DefaultHandlers.DefaultPrFlow, items["d-open-2"].Envelope, grants));
+        Assert.Empty(drafted.Result.MatchedEventTypes);
+        Assert.Empty(drafted.Steps);
+        Assert.False(Assert.Single(drafted.FilterTrace).Matched);
+    }
+
+    [Fact]
     public async Task ServiceRegistrationResolvesTheIngressGraphOverTheSharedWriter()
     {
         var services = new ServiceCollection()
