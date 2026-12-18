@@ -270,7 +270,7 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
         catch
         {
             // The App client may raise a provider-specific exception after sending the request.
-            await ledger.MarkOutcomeUnknownAsync(id, "GitHub submission interrupted.", CancellationToken.None);
+            await EnsureOutcomeUnknownAsync(request, effect, "GitHub submission interrupted.");
             throw;
         }
 
@@ -326,7 +326,7 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
 
     private async Task<Result> UnknownAsync(MergeRequest request, EffectRecord effect, int attempts, CancellationToken ct)
     {
-        await ledger.MarkOutcomeUnknownAsync(effect.EffectId, "GitHub did not confirm submission.", CancellationToken.None);
+        await EnsureOutcomeUnknownAsync(request, effect, "GitHub did not confirm submission.");
         ct.ThrowIfCancellationRequested();
         if (effect.EffectKind == GitHubMergeReconciler.Kind)
         {
@@ -339,6 +339,23 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
             }
         }
         return Outcome(request, MergeStatus.NeedsYou, "GitHub outcome unknown. Reconcile before retrying.", attempts);
+    }
+
+    private async ValueTask EnsureOutcomeUnknownAsync(MergeRequest request, EffectRecord effect, string reason)
+    {
+        try
+        {
+            await ledger.MarkOutcomeUnknownAsync(effect.EffectId, reason, CancellationToken.None);
+        }
+        catch (InvalidOperationException)
+        {
+            // Forced recovery (e.g. Mode A) may have already quarantined the in-flight effect to OutcomeUnknown.
+            // PlanAsync is an idempotent lookup by intent key; treat already-OutcomeUnknown idempotently without
+            // masking any other invalid transition.
+            var current = await ledger.PlanAsync(Intent(request, effect.EffectKind), CancellationToken.None);
+            if (current.EffectId != effect.EffectId || current.EffectState != EffectState.OutcomeUnknown)
+                throw;
+        }
     }
 
     private async Task<Result> CompleteAsync(MergeRequest request, EffectId id, GitRevision commit,

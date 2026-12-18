@@ -555,6 +555,8 @@ public sealed class NoeConfigTests : IDisposable
             noe_db_synchronous = "NORMAL"
             [sandboxes.agent37]
             guest_port = 7681
+            native_auto_sleep = false
+            native_idle_timeout_seconds = 600
             native_auto_wake = true
             native_auto_delete = true
             [[sandboxes.pools]]
@@ -575,6 +577,8 @@ public sealed class NoeConfigTests : IDisposable
             "authority.voters",
             "storage.noe_db_synchronous",
             "sandboxes.agent37.guest_port",
+            "sandboxes.agent37.native_auto_sleep",
+            "sandboxes.agent37.native_idle_timeout_seconds",
             "sandboxes.agent37.native_auto_wake",
             "sandboxes.agent37.native_auto_delete",
             "sandboxes.pools[0].trust_groups",
@@ -584,6 +588,30 @@ public sealed class NoeConfigTests : IDisposable
             "providers.flash.peak_windows_utc[0]",
         ];
         Assert.All(expected, path => Assert.Contains(errors, e => e.Path == path));
+    }
+
+    [Fact]
+    public void Validation_EnforcesAgent37NativeAutoSleepAndMinimumIdleTimeout()
+    {
+        var disabledErrors = ParseErrors("""
+            [sandboxes.agent37]
+            native_auto_sleep = false
+            """);
+        Assert.Contains(disabledErrors, e => e.Path == "sandboxes.agent37.native_auto_sleep");
+
+        var shortTimeoutErrors = ParseErrors("""
+            [sandboxes.agent37]
+            native_idle_timeout_seconds = 3599
+            """);
+        Assert.Contains(shortTimeoutErrors, e => e.Path == "sandboxes.agent37.native_idle_timeout_seconds");
+
+        var valid = ParseValid("""
+            [sandboxes.agent37]
+            native_auto_sleep = true
+            native_idle_timeout_seconds = 3600
+            """);
+        Assert.True(valid.Sandboxes.Agent37.NativeAutoSleep);
+        Assert.Equal(3600, valid.Sandboxes.Agent37.NativeIdleTimeoutSeconds);
     }
 
     [Theory]

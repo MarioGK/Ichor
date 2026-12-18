@@ -68,7 +68,7 @@ public sealed class GitTransferPackageTests : IDisposable
     {
         await Init(Source, format: format);
         await Git(Source, "branch", "child");
-        await Git(Source, "update-ref", "refs/noe/ckpt/one", "HEAD");
+        await Git(Source, "update-ref", "refs/noe/checkpoints/one", "HEAD");
         if (detached) await Git(Source, "switch", "--detach");
         await Edit(Source);
         var status = await Git(Source, "status", "--porcelain=v2", "--untracked-files=all");
@@ -93,7 +93,7 @@ public sealed class GitTransferPackageTests : IDisposable
         string work = result.WorktreePath;
         Assert.Empty(result.ConflictRefs);
         Assert.Equal(expectedHead, await Git(Destination, "rev-parse", "HEAD"));
-        Assert.Equal(expectedHead, await Git(work, "rev-parse", "refs/noe/ckpt/one"));
+        Assert.Equal(expectedHead, await Git(work, "rev-parse", "refs/noe/checkpoints/one"));
         Assert.Equal(expectedHead, await Git(work, "rev-parse", "refs/heads/child"));
         Assert.Equal(detached ? "" : "main", await Git(work, "branch", "--show-current"));
         Assert.Equal(expectedTree, await Git(work, "write-tree"));
@@ -245,7 +245,7 @@ public sealed class GitTransferPackageTests : IDisposable
         File.WriteAllText(Path.Combine(shallow, "split"), "checkpoint only");
         await Git(shallow, "add", "split");
         var tree = await Git(shallow, "write-tree");
-        await Git(shallow, "update-ref", "refs/noe/ckpt/tree", tree);
+        await Git(shallow, "update-ref", "refs/noe/checkpoints/tree", tree);
         await Git(shallow, "reset", "--hard");
         var package = await Exporter.ExportAsync(shallow, Package, _options with { SelfContained = true });
         Assert.Equal([id], package.Manifest.ShallowBoundaries);
@@ -254,7 +254,7 @@ public sealed class GitTransferPackageTests : IDisposable
         await Importer.ImportAsync(Package, Destination);
         Assert.Equal("true", await Git(Destination, "rev-parse", "--is-shallow-repository"));
         Assert.Equal(id, await Git(Destination, "rev-list", "HEAD"));
-        Assert.Equal("checkpoint only", await Git(Destination, "show", "refs/noe/ckpt/tree:split"));
+        Assert.Equal("checkpoint only", await Git(Destination, "show", "refs/noe/checkpoints/tree:split"));
         await Git(Destination, "fsck", "--full");
     }
 
@@ -322,18 +322,18 @@ public sealed class GitTransferPackageTests : IDisposable
         await Init(Source);
         await Git(_temp.FullName, "clone", Source, Destination);
         var oldTree = await Git(Destination, "write-tree");
-        await Git(Destination, "update-ref", "refs/noe/ckpt/a", oldTree);
+        await Git(Destination, "update-ref", "refs/noe/checkpoints/a", oldTree);
         File.WriteAllText(Path.Combine(Source, "split"), "staged");
         await Git(Source, "add", "split");
         var newTree = await Git(Source, "write-tree");
-        await Git(Source, "update-ref", "refs/noe/ckpt/a", newTree);
+        await Git(Source, "update-ref", "refs/noe/checkpoints/a", newTree);
         File.WriteAllText(Path.Combine(Source, "split"), new string('a', 1024));
         var package = await Exporter.ExportAsync(Source, Package, _options with { Limits = new(MaxFileBytes: 20) });
         Assert.Contains(new GitTransferCheckpointGap("split", "Oversized"), package.Manifest.CheckpointGaps);
         var result = await Importer.ImportAsync(Package, Destination);
         var conflict = Assert.Single(result.ConflictRefs);
         Assert.StartsWith("refs/noe/conflict/", conflict);
-        Assert.Equal(oldTree, await Git(Destination, "rev-parse", "refs/noe/ckpt/a"));
+        Assert.Equal(oldTree, await Git(Destination, "rev-parse", "refs/noe/checkpoints/a"));
         Assert.Equal(newTree, await Git(Destination, "rev-parse", conflict));
         Assert.Equal("staged", File.ReadAllText(Path.Combine(Destination, "split")));
         Assert.Equal(newTree, await Git(Destination, "write-tree"));

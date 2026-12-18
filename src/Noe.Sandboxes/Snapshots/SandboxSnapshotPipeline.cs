@@ -526,6 +526,7 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
 
             foreach (BaseSnapshotRecord record in orderedPool)
             {
+                ct.ThrowIfCancellationRequested();
                 SnapshotId snapId = record.Outcome.SnapshotId;
 
                 if (record.State == BaseSnapshotState.Active)
@@ -644,7 +645,7 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
                         await _artifactCleaner.DeleteSnapshotArtifactAsync(record.Outcome, ct).ConfigureAwait(false);
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     if (record.State != BaseSnapshotState.ReapPending)
                     {

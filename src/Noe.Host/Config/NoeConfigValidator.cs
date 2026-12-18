@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Noe.Contracts.Sandboxes;
 
 namespace Noe.Host.Config;
 
@@ -243,6 +244,11 @@ public static partial class NoeConfigValidator
             v.Add("sandboxes.agent37.guest_port", $"{a.GuestPort} is reserved by Agent 37 (reserved: {string.Join(", ", NoeAgent37Config.ReservedGuestPorts.Order())}).");
         }
 
+        if (!a.NativeAutoSleep)
+        {
+            v.Add("sandboxes.agent37.native_auto_sleep", "must be true: native auto-sleep is required as the safety net on managed Agent 37 sandboxes.");
+        }
+
         if (a.NativeAutoWake)
         {
             v.Add("sandboxes.agent37.native_auto_wake", "must be false: sandboxes wake only through an explicit POST /start.");
@@ -253,7 +259,7 @@ public static partial class NoeConfigValidator
             v.Add("sandboxes.agent37.native_auto_delete", "must be false: deletion needs a verified receipt from Noe.");
         }
 
-        v.Range("sandboxes.agent37.native_idle_timeout_seconds", a.NativeIdleTimeoutSeconds, 60, 7 * 86_400);
+        v.Range("sandboxes.agent37.native_idle_timeout_seconds", a.NativeIdleTimeoutSeconds, SandboxDefaults.NativeIdleTimeoutSeconds, 7 * 86_400);
         v.Range("sandboxes.agent37.idle_sleep_minutes", a.IdleSleepMinutes, 1, 24 * 60);
         v.Range("sandboxes.agent37.idle_delete_days", a.IdleDeleteDays, 1, 365);
         v.Range("sandboxes.agent37.heartbeat_minutes_while_held", a.HeartbeatMinutesWhileHeld, 1, 24 * 60);

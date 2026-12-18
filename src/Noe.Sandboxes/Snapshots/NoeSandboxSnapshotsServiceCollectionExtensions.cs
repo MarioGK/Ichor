@@ -78,7 +78,7 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
             sp.GetRequiredService<SnapshotPipelineOptions>(),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ISnapshotWarningSink>(),
-            sp.GetService<ISnapshotArtifactCleaner>(),
+            (ISnapshotArtifactCleaner?)sp.GetService<IConfirmedSnapshotArtifactCleaner>() ?? sp.GetService<ISnapshotArtifactCleaner>(),
             sp.GetRequiredService<IBuilderDeletionReceiptIssuer>(),
             sp.GetService<ILogger<SandboxSnapshotPipeline>>(),
             sp.GetRequiredService<IEphemeralSandboxRegistry>()));
