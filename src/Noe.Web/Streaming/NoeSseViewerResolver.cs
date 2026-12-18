@@ -21,10 +21,13 @@ namespace Noe.Web.Streaming;
 /// Production <see cref="INoeSseViewerResolver"/> (replaces U01b's default):
 /// <list type="number">
 /// <item>the viewer the host guards stored under <see cref="NoeWebStreamingOptions.ViewerItemKey"/> (a
-/// <see cref="NoeSseViewer"/> or the validated <see cref="DeviceSession"/>), else the authenticated principal's claims;</item>
+/// <see cref="NoeSseViewer"/> or the validated <see cref="DeviceSession"/>), the workspace-bound principal the guards
+/// resolved, else the authenticated principal's user and workspace claims;</item>
 /// <item>otherwise, only when <see cref="NoeWebOptions.AllowAnonymousLocalViewer"/> is on, the demo viewer
 /// (<see cref="NoeWebStreamingOptions.DemoUserId"/> in <see cref="NoeWebStreamingOptions.DemoWorkspaceId"/>).</item>
 /// </list>
+/// Outside the demo the viewer's role always comes from an authority (see <see cref="EvaluateAccessAsync"/>); a host
+/// with neither guard-resolved principals nor an <see cref="IIdentitySessionService"/> serves no non-demo viewer.
 /// Focus commands map <c>projectSlug</c> → <see cref="ProjectId"/> (and a project page to its Project Bot thread) through
 /// <see cref="NoeProjectDirectory"/>. The tab's route is recorded in <see cref="NoeTabRouteRegistry"/>; for the
 /// <c>/sse/app</c> request itself the initial focus comes from the route the page was rendered for (or the
@@ -84,6 +87,12 @@ public sealed class NoeSseViewerResolver(
     }
 
     /// <summary>The (workspace, user) of a request, or <see langword="null"/> when it has no usable viewer.</summary>
+    /// <remarks>
+    /// The workspace comes from the host's workspace claim, else from the principal the host guards resolved for a
+    /// workspace (<see cref="Principal.WorkspaceId"/>), else from a host-placed <see cref="NoeSseViewer"/>. Every source
+    /// that is present must agree on the user; a claimed workspace that differs from the guard-bound one is not trusted
+    /// for that binding (the membership is then looked up for the claimed workspace instead).
+    /// </remarks>
     public (WorkspaceId WorkspaceId, UserId UserId)? ResolveIdentity(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -103,8 +112,9 @@ public sealed class NoeSseViewerResolver(
             string? claim = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
             string? workspace = user.FindFirstValue(web.WorkspaceClaimType) ?? user.FindFirstValue("noe:workspace_id");
             UserId? trustedUser = principal?.UserId ?? session?.UserId ?? viewer?.UserId;
+            WorkspaceId? bound = principal?.WorkspaceId is { } own && own != default ? own : null;
             if (!UserId.TryParse(claim ?? trustedUser?.Value, out var uid)
-                || !WorkspaceId.TryParse(workspace ?? viewer?.WorkspaceId.Value, out var wid)
+                || !WorkspaceId.TryParse(workspace ?? bound?.Value ?? viewer?.WorkspaceId.Value, out var wid)
                 || (trustedUser is { } known && uid != known)
                 || (session is not null && uid != session.UserId)
                 || (viewer is not null && (uid != viewer.UserId || wid != viewer.WorkspaceId)))
@@ -125,58 +135,105 @@ public sealed class NoeSseViewerResolver(
         && context.User.Identity?.IsAuthenticated != true && context.GetNoePrincipal() is null
         && context.GetNoeSession() is null && !context.Items.ContainsKey(streamingOptions.Value.ViewerItemKey);
 
+    /// <summary>A verified viewer: <see cref="Actor"/> is bound to <see cref="WorkspaceId"/> with the role an authority confirmed.</summary>
     internal sealed record Access(WorkspaceId WorkspaceId, UserId UserId, Principal Actor, bool Demo);
 
-    internal async ValueTask<Access?> ResolveAccessAsync(HttpContext context, CancellationToken ct)
+    /// <summary>Why a request has no <see cref="Access"/>.</summary>
+    internal enum AccessDenial
     {
+        None,
+
+        /// <summary>No usable identity (answer 401).</summary>
+        Unauthenticated,
+
+        /// <summary>An identity, but no active membership in the workspace (answer 403).</summary>
+        Forbidden,
+
+        /// <summary>
+        /// An identity, but no authoritative, workspace-bound membership source to verify it against: neither a principal
+        /// the host guards resolved for this workspace nor an <see cref="IIdentitySessionService"/> (answer 503).
+        /// </summary>
+        Unavailable,
+    }
+
+    internal readonly record struct AccessResult(Access? Access, AccessDenial Denial)
+    {
+        public static AccessResult Denied(AccessDenial denial) => new(null, denial);
+    }
+
+    internal async ValueTask<Access?> ResolveAccessAsync(HttpContext context, CancellationToken ct) =>
+        (await EvaluateAccessAsync(context, ct).ConfigureAwait(false)).Access;
+
+    /// <summary>
+    /// Resolves the viewer and the role it holds in its workspace. Outside the loopback demo a role is only taken from an
+    /// authority: the host guards' principal resolved for this very workspace
+    /// (<see cref="IdentitySessionService.ResolvePrincipalAsync"/>), a live membership lookup through
+    /// <see cref="IIdentitySessionService"/>, or a <see cref="NoeSseViewer"/> the host placed (read-only). Role claims on
+    /// <see cref="HttpContext.User"/> never grant anything on their own.
+    /// </summary>
+    internal async ValueTask<AccessResult> EvaluateAccessAsync(HttpContext context, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         if (ResolveIdentity(context) is not { } identity)
-            return null;
+            return AccessResult.Denied(AccessDenial.Unauthenticated);
 
         var (workspace, user) = identity;
         IServiceProvider services = context.RequestServices;
         bool demo = IsDemo(context);
+        var seeded = services.GetService<INoeProjectionReader>() as SeededNoeProjectionReader;
+        if (demo)
+        {
+            WorkspaceRole demoRole = seeded?.GetWorkspaceDetail().Members.FirstOrDefault(m => m.UserId == user)?.Role ?? WorkspaceRole.Viewer;
+            if (!Enum.IsDefined(demoRole))
+                return AccessResult.Denied(AccessDenial.Forbidden);
+            var demoActor = new Principal(PrincipalKind.User, user, demoRole, WorkspaceId: workspace);
+            return new AccessResult(new Access(workspace, user, demoActor, Demo: true), AccessDenial.None);
+        }
+
+        // The seeded projections only hold the demo workspace.
+        if (seeded is not null && workspace.Value != streamingOptions.Value.DemoWorkspaceId)
+            return AccessResult.Denied(AccessDenial.Forbidden);
+
         context.Items.TryGetValue(streamingOptions.Value.ViewerItemKey, out object? item);
+        Principal? guarded = context.GetNoePrincipal();
         DeviceSession? session = context.GetNoeSession() ?? item as DeviceSession;
-        Principal actor = context.GetNoePrincipal() ?? (session is not null
+        Principal actor = guarded ?? (session is not null
             ? IdentitySessionService.ToPrincipal(session)
             : new Principal(PrincipalKind.User, user));
         if (actor.SessionId is null && context.User.Identity?.IsAuthenticated == true
             && SessionId.TryParse(context.User.FindFirstValue("noe:session_id"), out var sid))
             actor = actor with { SessionId = sid };
-        WorkspaceRole? role = actor.WorkspaceRole;
-        if (!demo && services.GetService<INoeProjectionReader>() is SeededNoeProjectionReader
-            && workspace.Value != streamingOptions.Value.DemoWorkspaceId)
-            return null;
-        if (demo)
+
+        WorkspaceRole? role;
+        if (guarded is { WorkspaceId: { } bound, WorkspaceRole: { } boundRole } && bound == workspace && guarded.UserId == user)
         {
-            role = (services.GetService<INoeProjectionReader>() as SeededNoeProjectionReader)?
-                .GetWorkspaceDetail().Members.FirstOrDefault(m => m.UserId == user)?.Role ?? WorkspaceRole.Viewer;
+            // Resolved for this request and this workspace by NoeHostGuardsMiddleware from the identity store.
+            role = boundRole;
         }
         else if (services.GetService<IIdentitySessionService>() is { } sessions)
         {
-            var members = await sessions.ListMembersAsync(actor, workspace, ct).ConfigureAwait(false);
-            if (!members.IsSuccess)
-                return null;
+            // Strip any role or workspace the actor carried: they are about to be re-derived for this workspace.
+            Principal lookup = actor with { WorkspaceRole = null, WorkspaceId = null };
+            var members = await sessions.ListMembersAsync(lookup, workspace, ct).ConfigureAwait(false);
+            if (members is not { IsSuccess: true })
+                return AccessResult.Denied(members?.Error?.Code is NoeErrorCode.AuthorityUnavailable
+                    ? AccessDenial.Unavailable
+                    : AccessDenial.Forbidden);
             role = members.Value.FirstOrDefault(m => m.UserId == user && m.WorkspaceId == workspace && m.RemovedAt is null)?.Role;
         }
-        else if (role is null && context.User.Identity?.IsAuthenticated == true)
+        else if (item is NoeSseViewer)
         {
-            role = context.User.FindFirstValue(ClaimTypes.Role)?.ToLowerInvariant() switch
-            {
-                "owner" => WorkspaceRole.Owner,
-                "collaborator" => WorkspaceRole.Collaborator,
-                "viewer" => WorkspaceRole.Viewer,
-                _ => null,
-            };
-        }
-        else if (role is null && item is NoeSseViewer)
-        {
+            // A viewer the host itself placed for this workspace: read-only.
             role = WorkspaceRole.Viewer;
+        }
+        else
+        {
+            return AccessResult.Denied(AccessDenial.Unavailable);
         }
 
         return role is { } active && Enum.IsDefined(active)
-            ? new Access(workspace, user, actor with { WorkspaceRole = active }, demo)
-            : null;
+            ? new AccessResult(new Access(workspace, user, actor with { WorkspaceId = workspace, WorkspaceRole = active }, Demo: false), AccessDenial.None)
+            : AccessResult.Denied(AccessDenial.Forbidden);
     }
 
     public static TopicSet BaseTopics(WorkspaceId workspaceId, UserId userId) =>

@@ -577,6 +577,33 @@ public sealed class StreamingAndPagesEndpointTests
         Assert.IsType<InMemoryNoeEventStream>(host.Services.GetRequiredService<IEventStream>());
     }
 
+    /// <summary>
+    /// An identity authority confirming Mario's <paramref name="role"/> in the seeded workspace. Outside the loopback demo
+    /// a signed-in request is only granted a role an authority confirmed; claims alone get <c>503</c>.
+    /// </summary>
+    internal static IIdentitySessionService MembershipAuthority(WorkspaceRole role = WorkspaceRole.Owner)
+    {
+        var sessions = Substitute.For<IIdentitySessionService>();
+        sessions.ListMembersAsync(Arg.Any<Principal>(), SeededIds.Workspace, Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromResult(NoeResult<IReadOnlyList<WorkspaceMember>>.Success(
+                [new WorkspaceMember(SeededIds.Workspace, SeededIds.UserMario, role, null, DateTimeOffset.UtcNow)])));
+        return sessions;
+    }
+
+    private static Action<IServiceCollection> WithAuthority(WorkspaceRole role = WorkspaceRole.Owner, Action<IServiceCollection>? more = null) => s =>
+    {
+        s.AddSingleton(MembershipAuthority(role));
+        more?.Invoke(s);
+    };
+
+    private static IPolicyEngine AllowAllPolicy()
+    {
+        var policy = Substitute.For<IPolicyEngine>();
+        policy.AuthorizeAsync(Arg.Any<Principal>(), Arg.Any<Capability>(), Arg.Any<ResourceRef>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(new Decision(Allowed: true, Reason: "test")));
+        return policy;
+    }
+
     private static void SignIn(HttpContext context, WorkspaceRole role = WorkspaceRole.Owner,
         bool workspace = true, bool steppedUp = false)
     {
@@ -651,7 +678,7 @@ public sealed class StreamingAndPagesEndpointTests
         const string Path = "/cmd/threads/thr-noe-bot/messages";
         const string Body = """{"text":"Only once","clientCommandId":"retry-id"}""";
         Assert.Equal(HttpStatusCode.Accepted, (await host.PostJsonAsync(Path, Body)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync("/cmd/secrets/set", "{}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync("/cmd/secrets/rotate", "{}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync("/cmd/share/create", """{"publicRoute":true}""")).StatusCode);
         member = member with { Role = WorkspaceRole.Viewer };
         Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync(Path, Body)).StatusCode);
@@ -674,7 +701,7 @@ public sealed class StreamingAndPagesEndpointTests
     [InlineData("/api/uploads")]
     public async Task Viewer_CannotMutateEvenWhenUserIdMatchesSeededOwner(string path)
     {
-        await using var host = await AppTestHost.StartAsync(prepare: c => SignIn(c, WorkspaceRole.Viewer));
+        await using var host = await AppTestHost.StartAsync(WithAuthority(WorkspaceRole.Viewer), c => SignIn(c, WorkspaceRole.Viewer));
         Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync(path, "{}", ("X-Noe-Csrf", "1"))).StatusCode);
         Assert.Equal(0, host.Events.HeadSeq);
     }
@@ -682,7 +709,7 @@ public sealed class StreamingAndPagesEndpointTests
     [Fact]
     public async Task Production_UnknownAndUnconfiguredOperationsFailClosed()
     {
-        await using var host = await AppTestHost.StartAsync(prepare: c => SignIn(c), demo: false);
+        await using var host = await AppTestHost.StartAsync(WithAuthority(), c => SignIn(c), demo: false);
         host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
         Assert.Equal(HttpStatusCode.NotFound, (await host.PostJsonAsync("/cmd/unknown", "{}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync("/cmd/secrets/rotate", "{}")).StatusCode);
@@ -703,9 +730,10 @@ public sealed class StreamingAndPagesEndpointTests
         source.LoadAsync(Arg.Any<Principal>(), Arg.Is<ShareSnapshotRequest>(r => r.SourceRef == BotThread), Arg.Any<CancellationToken>())
             .Returns(ValueTask.FromResult<ShareSnapshotSourceDocument?>(new() { Title = "Frozen version", SourceRef = BotThread }));
         var shares = new ShareSnapshotService(new(), store, new InMemoryShareSnapshotContentStore(), source,
-            keys, new ShareSnapshotFreezer(), audit);
+            keys, new ShareSnapshotFreezer(allowUnredactedForTesting: true), audit);
         await using var host = await AppTestHost.StartAsync(s =>
         {
+            s.AddSingleton(MembershipAuthority());
             s.AddSingleton<IShareSnapshotService>(shares);
             s.AddSingleton<IShareSnapshotStore>(store);
             s.Configure<NoeWebStreamingOptions>(o => o.ResolveSurface = c => c.Request.Query.ContainsKey("public")
@@ -745,7 +773,7 @@ public sealed class StreamingAndPagesEndpointTests
             });
         vault.RotateGenerationAsync(Arg.Any<Principal>(), TimeSpan.FromHours(72), Arg.Any<CancellationToken>())
             .Returns(ValueTask.FromResult(NoeResult<VaultKeyId>.Success(VaultKeyId.New())));
-        await using var host = await AppTestHost.StartAsync(s => s.AddSingleton(vault), c => SignIn(c, steppedUp: true), demo: false);
+        await using var host = await AppTestHost.StartAsync(WithAuthority(more: s => s.AddSingleton(vault)), c => SignIn(c, steppedUp: true), demo: false);
         host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
         for (int i = 0; i < 2; i++)
         {
@@ -831,7 +859,7 @@ public sealed class StreamingAndPagesEndpointTests
     {
         await using var host = await AppTestHost.StartAsync();
         string history = await host.Client.GetStringAsync($"/frag/threads/{BotThread}/history?before=104&limit=1");
-        Assert.Contains("data: selector #messages", history, StringComparison.Ordinal);
+        Assert.Contains("data: selector noe-stream-scroll[thread-id=\"thr-noe-bot\"] #messages", history, StringComparison.Ordinal);
         Assert.Contains("data: mode prepend", history, StringComparison.Ordinal);
         Assert.Contains("blk-noe-103", history, StringComparison.Ordinal);
         Assert.DoesNotContain("blk-noe-102", history, StringComparison.Ordinal);
@@ -856,15 +884,20 @@ public sealed class StreamingAndPagesEndpointTests
     }
 
     [Theory]
-    [InlineData("approve", "answered")]
-    [InlineData("dismiss", "dismissed")]
-    public async Task NeedsYou_ReportsTheActualResolution(string action, string state)
+    [InlineData("req-noe-protected-path", "approve", "answered")] // an Approval (claimed by Elena: the owner releases it first)
+    [InlineData("req-noe-auth-freeze", "dismiss", "dismissed")]
+    public async Task NeedsYou_ReportsTheActualResolution(string request, string action, string state)
     {
         await using var host = await AppTestHost.StartAsync();
-        using var response = await host.PostJsonAsync($"/cmd/needs-you/req-noe-auth-freeze/{action}", "{}", ("X-Noe-Csrf", "1"));
+        host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
+        if (action == "approve")
+            Assert.Equal(HttpStatusCode.Accepted, (await host.PostJsonAsync($"/cmd/needs-you/{request}/release", "{}")).StatusCode);
+        long before = host.Events.HeadSeq;
+        using var response = await host.PostJsonAsync($"/cmd/needs-you/{request}/{action}", "{}");
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.Contains(state, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
-        Assert.Contains(state, Assert.Single(host.Events.Snapshot()).PayloadJson, StringComparison.Ordinal);
+        Assert.Equal(before + 1, host.Events.HeadSeq);
+        Assert.Contains(state, host.Events.Snapshot()[^1].PayloadJson, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -941,7 +974,10 @@ public sealed class StreamingAndPagesEndpointTests
             await using var host = await AppTestHost.StartAsync(s =>
             {
                 if (!demo)
+                {
                     s.AddSingleton(store);
+                    s.AddSingleton(MembershipAuthority());
+                }
             }, c =>
             {
                 if (!demo)
@@ -986,9 +1022,13 @@ public sealed class StreamingAndPagesEndpointTests
             });
         var session = SessionId.New();
         var now = DateTimeOffset.UtcNow;
-        var actor = new Principal(PrincipalKind.User, SeededIds.UserMario, WorkspaceRole.Owner, session, now);
+        // The test's own vault calls run as an instance administrator; the HTTP caller is a workspace owner.
+        var actor = new Principal(PrincipalKind.User, SeededIds.UserMario, WorkspaceRole.Owner, session, now,
+            WorkspaceId: SeededIds.Workspace, IsInstanceAdmin: true);
         await using var host = await AppTestHost.StartAsync(s =>
         {
+            s.AddSingleton(MembershipAuthority());
+            s.AddSingleton(AllowAllPolicy());
             s.AddNoeVaultService();
             s.AddSingleton(multiplayer);
         }, c =>
@@ -1000,12 +1040,20 @@ public sealed class StreamingAndPagesEndpointTests
 
         var vault = host.Services.GetRequiredService<VaultService>();
         host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
-        using var write = await host.PostJsonAsync("/cmd/secrets/set", """{"name":"DEMO_KEY","value":"value-for-vault"}""");
+        string project = SeededIds.ProjectNoe.Value;
+        // A global secret needs an instance administrator; a workspace owner writes project secrets.
+        using var global = await host.PostJsonAsync("/cmd/secrets/set", """{"name":"DEMO_KEY","value":"value-for-vault"}""");
+        Assert.Equal(HttpStatusCode.Forbidden, global.StatusCode);
+        using var write = await host.PostJsonAsync("/cmd/secrets/set",
+            $$"""{"name":"DEMO_KEY","value":"value-for-vault","scope":"project","scopeId":"{{project}}"}""");
         Assert.Equal(HttpStatusCode.Accepted, write.StatusCode);
-        var stored = Assert.Single((await vault.ListAsync(actor, SecretScope.Global, null, default)).Value);
+        var stored = Assert.Single((await vault.ListAsync(actor, SecretScope.Project, project, default)).Value);
+        // Delete by id alone: the endpoint resolves the authoritative scope instead of assuming a global row.
         using var delete = await host.PostJsonAsync($"/cmd/secrets/{stored.SecretId.Value}/delete", "{}");
         Assert.Equal(HttpStatusCode.Accepted, delete.StatusCode);
-        Assert.Empty((await vault.ListAsync(actor, SecretScope.Global, null, default)).Value);
+        Assert.Empty((await vault.ListAsync(actor, SecretScope.Project, project, default)).Value);
+        using var gone = await host.PostJsonAsync($"/cmd/secrets/{stored.SecretId.Value}/delete", "{}");
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
 
         var target = new SecretRequestTarget(requestId, 3, SeededIds.UserMario, session, SeededIds.ProjectNoe,
             "test", SeededIds.ThreadNoeBot, RunId.New(), PeerId.New(), now.AddMinutes(5));
@@ -1029,7 +1077,7 @@ public sealed class StreamingAndPagesEndpointTests
         vault.RotateGenerationAsync(Arg.Any<Principal>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
             .Returns(ValueTask.FromResult(NoeResult<VaultKeyId>.Failure(NoeErrorCode.AuthorityUnavailable, "sensitive")),
                 ValueTask.FromResult(NoeResult<VaultKeyId>.Success(VaultKeyId.New())));
-        await using var host = await AppTestHost.StartAsync(s => s.AddSingleton(vault), c => SignIn(c, steppedUp: true), demo: false);
+        await using var host = await AppTestHost.StartAsync(WithAuthority(more: s => s.AddSingleton(vault)), c => SignIn(c, steppedUp: true), demo: false);
         host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
         host.Client.DefaultRequestHeaders.Add("Idempotency-Key", "retry");
         using var first = await host.PostJsonAsync("/cmd/secrets/rotate", "{}");

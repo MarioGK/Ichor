@@ -27,12 +27,22 @@ public sealed class NoeHostGuardsMiddlewareOptions
 
     /// <summary>When set, unauthenticated top-level HTML navigations are redirected here instead of receiving 401.</summary>
     public string? LoginPath { get; set; }
+
+    /// <summary>
+    /// The workspace a session request acts in (for example from the listener, the route or the host's single
+    /// workspace). Membership is always verified against the identity store; <see langword="null"/> leaves the principal
+    /// without workspace privileges. Unset: the user's only active membership, if it has exactly one.
+    /// </summary>
+    public Func<HttpContext, DeviceSession, WorkspaceId?>? ResolveWorkspace { get; set; }
 }
 
 /// <summary>
 /// Request gate in front of every Noe endpoint: <c>Host</c> allow-list (DNS rebinding, 421), same-origin <c>Origin</c>
 /// and <c>Datastar-Request</c>/<c>X-Noe-Csrf</c> on unsafe methods (403), and the device-session cookie (401).
 /// A resolved session is attached to <see cref="HttpContext.Items"/>; read it with <see cref="NoeHostGuards.GetNoeSession"/>.
+/// Its principal (<see cref="NoeHostGuards.GetNoePrincipal"/>) is resolved through
+/// <see cref="IdentitySessionService.ResolvePrincipalAsync"/>: bound to a workspace (with the stored membership role) only
+/// when the workspace is known and the membership is active, otherwise holding no workspace privileges.
 /// Nothing here logs cookies, tokens, codes or request paths (paths can carry invite tokens).
 /// </summary>
 public sealed partial class NoeHostGuardsMiddleware
@@ -46,14 +56,20 @@ public sealed partial class NoeHostGuardsMiddleware
     private readonly IDeviceSessionTokenService? _sessions;
     private readonly IMeshProvider? _mesh;
     private readonly ILogger _logger;
+    private readonly IdentitySessionService? _identity;
+    private readonly IIdentityStore? _store;
 
+    /// <param name="identity">Resolves workspace-bound principals; defaults to <paramref name="sessions"/> when that is the identity service.</param>
+    /// <param name="store">Finds a user's single active membership when <see cref="NoeHostGuardsMiddlewareOptions.ResolveWorkspace"/> is unset.</param>
     public NoeHostGuardsMiddleware(
         RequestDelegate next,
         HostOriginCsrfGuard guard,
         NoeHostGuardsMiddlewareOptions options,
         IDeviceSessionTokenService? sessions = null,
         IMeshProvider? mesh = null,
-        ILogger<NoeHostGuardsMiddleware>? logger = null)
+        ILogger<NoeHostGuardsMiddleware>? logger = null,
+        IdentitySessionService? identity = null,
+        IIdentityStore? store = null)
     {
         ArgumentNullException.ThrowIfNull(next);
         ArgumentNullException.ThrowIfNull(guard);
@@ -64,6 +80,8 @@ public sealed partial class NoeHostGuardsMiddleware
         _sessions = sessions;
         _mesh = mesh;
         _logger = logger ?? NullLogger<NoeHostGuardsMiddleware>.Instance;
+        _identity = identity ?? sessions as IdentitySessionService;
+        _store = store;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -105,6 +123,7 @@ public sealed partial class NoeHostGuardsMiddleware
         }
 
         DeviceSession? session = null;
+        Principal? principal = null;
         string cookieName = NoeHostGuards.SessionCookieNameFor(request.IsHttps, guardOptions);
         // Without a session service nothing can be authenticated (fail closed), but the cookie is left alone.
         if (_sessions is not null && request.Cookies.TryGetValue(cookieName, out var token) && !string.IsNullOrEmpty(token))
@@ -117,18 +136,22 @@ public sealed partial class NoeHostGuardsMiddleware
             if (result.IsSuccess)
             {
                 session = result.Value;
+                principal = await ResolvePrincipalAsync(context, session, context.RequestAborted);
+                if (principal is null)
+                    session = null;
             }
-            else
+
+            if (session is null)
             {
                 Log.SessionRejected(_logger);
                 NoeHostGuards.DeleteSessionCookie(context, guardOptions);
             }
         }
 
-        if (session is not null)
+        if (session is not null && principal is not null)
         {
             context.Items[NoeHostGuards.SessionKey] = session;
-            context.Items[NoeHostGuards.PrincipalKey] = IdentitySessionService.ToPrincipal(session);
+            context.Items[NoeHostGuards.PrincipalKey] = principal;
         }
         else if (decision.Session == SessionRequirement.Required)
         {
@@ -141,6 +164,55 @@ public sealed partial class NoeHostGuardsMiddleware
         }
 
         await _next(context);
+    }
+
+    /// <summary>
+    /// The principal <paramref name="session"/> acts as: bound to the request's workspace with its stored membership role
+    /// when that workspace is known and the membership is active; otherwise without workspace privileges (fail closed).
+    /// <see langword="null"/> when the identity store no longer accepts the session.
+    /// </summary>
+    private async ValueTask<Principal?> ResolvePrincipalAsync(HttpContext context, DeviceSession session, CancellationToken ct)
+    {
+        if (_identity is null)
+            return IdentitySessionService.ToPrincipal(session); // no membership source: no workspace privileges
+
+        WorkspaceId? target = _options.ResolveWorkspace is { } resolve
+            ? resolve(context, session)
+            : await SoleActiveWorkspaceAsync(session.UserId, ct);
+        if (target is { } workspace && workspace != default)
+        {
+            var scoped = await _identity.ResolvePrincipalAsync(session, workspace, ct);
+            if (scoped.IsSuccess)
+                return scoped.Value;
+            if (scoped.Error.Code != NoeErrorCode.NotFound)
+                return null; // the session itself was refused
+            Log.WorkspaceMembershipMissing(_logger);
+        }
+
+        var unscoped = await _identity.ResolvePrincipalAsync(session, null, ct);
+        return unscoped.IsSuccess ? unscoped.Value : null;
+    }
+
+    /// <summary>The user's workspace when it has exactly one active membership in an existing workspace; never a guess between several.</summary>
+    private async ValueTask<WorkspaceId?> SoleActiveWorkspaceAsync(UserId user, CancellationToken ct)
+    {
+        if (_store is null)
+            return null;
+
+        return await _store.ExecuteAsync<WorkspaceId?>(tx =>
+        {
+            WorkspaceId? sole = null;
+            foreach (var membership in tx.ListMemberships(user))
+            {
+                if (membership.RemovedAt is not null || membership.UserId != user || tx.FindWorkspace(membership.WorkspaceId) is null)
+                    continue;
+                if (sole is { } seen && seen != membership.WorkspaceId)
+                    return null;
+                sole = membership.WorkspaceId;
+            }
+
+            return sole;
+        }, ct);
     }
 
     private async ValueTask<PeerId?> ResolvePeerAsync(IPAddress? remote, CancellationToken ct)
@@ -204,6 +276,9 @@ public sealed partial class NoeHostGuardsMiddleware
 
         [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Mesh peer resolution failed.")]
         public static partial void MeshResolveFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 4, Level = LogLevel.Information, Message = "Session has no active membership in the request's workspace; acting without workspace privileges.")]
+        public static partial void WorkspaceMembershipMissing(ILogger logger);
     }
 }
 
@@ -303,7 +378,9 @@ public static class NoeHostGuardsApplicationBuilderExtensions
             options,
             services.GetService<IDeviceSessionTokenService>(),
             services.GetService<IMeshProvider>(),
-            services.GetService<ILogger<NoeHostGuardsMiddleware>>()).InvokeAsync);
+            services.GetService<ILogger<NoeHostGuardsMiddleware>>(),
+            services.GetService<IdentitySessionService>(),
+            services.GetService<IIdentityStore>()).InvokeAsync);
         return app.Use(middleware);
     }
 }

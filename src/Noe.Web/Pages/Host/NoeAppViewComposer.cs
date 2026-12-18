@@ -33,17 +33,22 @@ public sealed record NoeMainModel(
     ThreadId? ThreadId = null);
 
 /// <summary>Everything <see cref="AppPageHost"/> needs to render a full page.</summary>
+/// <param name="Revision">The stream position the page was rendered at, or <see langword="null"/> when the event stream
+/// cannot report one (never conflated with a real revision 0 of an empty stream).</param>
 public sealed record NoeAppPageModel(
     NoeMainModel Main,
     string Theme,
     string Cid,
-    long Rev,
+    long? Revision,
     string WorkspaceSlug,
     string SignalsJson,
     RenderFragment Sidebar,
     RenderFragment Overlays)
 {
     public string Title => Main.Title == "Noe" ? "Noe" : $"{Main.Title} · Noe";
+
+    /// <summary>The shell's <c>rev</c> attribute: <see cref="Revision"/>, or 0 when unknown (the server cursor for the tab wins on reconnect).</summary>
+    public long Rev => Revision ?? 0;
 }
 
 /// <summary>
@@ -92,15 +97,18 @@ public sealed class NoeAppViewComposer(
         };
     }
 
-    /// <summary>The stream head a page is rendered at (its <c>rev</c>), when the event stream can tell.</summary>
-    public long CurrentStreamHead() => services.GetService<IEventStream>() is INoeStreamPosition position ? position.HeadSeq : 0;
+    /// <summary>
+    /// The stream head a page is rendered at (its <c>rev</c>), or <see langword="null"/> when the event stream cannot
+    /// report one. A real head of 0 (empty stream) stays distinct from "unknown".
+    /// </summary>
+    public long? CurrentStreamHead() => services.GetService<IEventStream>() is INoeStreamPosition position ? position.HeadSeq : null;
 
     public async ValueTask<NoeAppPageModel> ComposePageAsync(NoeAppRoute route, ViewerContext viewer, string cid, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(viewer);
 
-        long rev = CurrentStreamHead();
+        long? rev = CurrentStreamHead();
         ShellProjection shell = await reader.GetShellAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
         NoeMainModel main = await ComposeMainAsync(route, viewer, ct).ConfigureAwait(false);
         RenderFragment drawer = ComposeNeedsYouDrawer(shell, viewer, filter: "all", open: route.Kind == NoeAppPageKind.NeedsYou, preserveOpenState: true);
@@ -266,7 +274,7 @@ public sealed class NoeAppViewComposer(
     /// <param name="preserveOpenState">Live re-renders must not close a drawer the user opened (or open one they closed).</param>
     public RenderFragment ComposeNeedsYouDrawer(ShellProjection shell, ViewerContext viewer, string filter, bool open, bool preserveOpenState)
     {
-        IReadOnlyList<NeedsYouSummary> items = WithDismissals(shell.Sidebar.NeedsYou);
+        IReadOnlyList<NeedsYouSummary> items = shell.Sidebar.NeedsYou;
         Dictionary<RequestId, SeededNeedsYouMeta> meta = [];
         if (Seeded is { } seeded)
         {
@@ -312,13 +320,15 @@ public sealed class NoeAppViewComposer(
 
     /// <summary>The side pane (<c>#pane</c>) of a project's thread, or <see langword="null"/> for an unknown project.</summary>
     /// <param name="autoOpen">Opens the popover after the patch (full-page twin); clicks open it natively.</param>
+    /// <param name="pow">Renders this proof of work (a revision the caller already located in the thread) instead of the thread's latest.</param>
     public async ValueTask<RenderFragment?> ComposePaneAsync(
         string projectSlug,
         string? tab,
         string? threadId,
         ViewerContext viewer,
         bool autoOpen,
-        CancellationToken ct)
+        CancellationToken ct,
+        PowSummary? pow = null)
     {
         ProjectBotSummary? project = await projects.FindBySlugAsync(viewer.WorkspaceId, projectSlug, ct).ConfigureAwait(false);
         if (project is null)
@@ -330,6 +340,14 @@ public sealed class NoeAppViewComposer(
         ChatPageProjection? chat = await reader.GetChatPageAsync(project.ProjectId, thread, null, 50, ct).ConfigureAwait(false);
         if (chat is null || chat.ProjectId != project.ProjectId || chat.ThreadId != thread)
             return null;
+
+        SidePaneProjection? sidePane = chat.SidePane;
+        if (pow is not null)
+        {
+            sidePane = sidePane is null
+                ? new SidePaneProjection(SidePaneTabs.Diffs, chat.Title, pow, [], chat.Crew, chat.Revision)
+                : sidePane with { Pow = pow };
+        }
 
         var member = chat.Crew.FirstOrDefault(m => m.ThreadId == thread);
         var transcript = new PaneThreadContext(thread, chat.Title, ProjectionViewModelMapper.ToBotStatus(chat.Status),
@@ -345,7 +363,7 @@ public sealed class NoeAppViewComposer(
             (nameof(SidePaneContainer.ThreadId), thread),
             (nameof(SidePaneContainer.ActiveTab), SidePaneTabs.Normalize(tab)),
             (nameof(SidePaneContainer.Open), true),
-            (nameof(SidePaneContainer.Projection), chat.SidePane),
+            (nameof(SidePaneContainer.Projection), sidePane),
             (nameof(SidePaneContainer.Detail), Seeded?.GetSidePaneDetail(thread)),
             (nameof(SidePaneContainer.ViewerRole), viewer.Role),
             (nameof(SidePaneContainer.IsOwner), viewer.Role == WorkspaceRole.Owner),
@@ -370,11 +388,13 @@ public sealed class NoeAppViewComposer(
         return builder => builder.AddMarkupContent(0, markup);
     }
 
-    internal static RenderFragment History(ChatPageProjection chat, int limit) => builder =>
+    /// <param name="pane">The page is for the side pane's transcript (its "load earlier" link keeps targeting the pane).</param>
+    internal static RenderFragment History(ChatPageProjection chat, int limit, bool pane = false) => builder =>
     {
         if (chat.HasMoreHistory && chat.Blocks.Count > 0)
         {
-            string url = FormattableString.Invariant($"/frag/threads/{Uri.EscapeDataString(chat.ThreadId.Value)}/history?before={chat.Blocks[0].Seq}&limit={limit}");
+            string url = FormattableString.Invariant($"/frag/threads/{Uri.EscapeDataString(chat.ThreadId.Value)}/history?before={chat.Blocks[0].Seq}&limit={limit}")
+                + (pane ? "&target=pane" : string.Empty);
             builder.OpenElement(0, "button");
             builder.AddAttribute(1, "type", "button");
             builder.AddAttribute(2, "data-on:click", $"@get('{url}')");
@@ -405,13 +425,9 @@ public sealed class NoeAppViewComposer(
             builder.CloseElement();
         }, StatusCode: 404);
 
-    private NeedsYouSummary[] WithDismissals(IReadOnlyList<NeedsYouSummary> items) =>
-        items.Select(item => demo.IsDismissed(item.RequestId) ? item with { State = NeedsYouState.Dismissed } : item).ToArray();
-
     private async ValueTask<NoeMainModel> ComposeHomeAsync(NoeAppRoute route, ViewerContext viewer, CancellationToken ct)
     {
         ShellProjection shell = await reader.GetShellAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
-        shell = shell with { Sidebar = shell.Sidebar with { NeedsYou = WithDismissals(shell.Sidebar.NeedsYou) } };
         List<SwarmSummary> swarms = [];
         Dictionary<ProjectId, int> crew = [];
         Dictionary<ProjectId, string> stacks = [];
@@ -516,7 +532,7 @@ public sealed class NoeAppViewComposer(
 
     private static string NormalizeFilter(string? filter) => filter is "unclaimed" or "mine" or "resolved" ? filter : "all";
 
-    private static string InitialSignals(string theme, long rev, int openNeedsYou)
+    private static string InitialSignals(string theme, long? rev, int openNeedsYou)
     {
         byte[] json = NoeStreamDom.WriteSignals(w =>
         {
@@ -524,7 +540,8 @@ public sealed class NoeAppViewComposer(
             w.WriteString("_theme", theme);
             w.WriteString("_conn", "live");
             w.WriteBoolean("_resync", false);
-            w.WriteNumber("_rev", rev);
+            if (rev is { } known)
+                w.WriteNumber("_rev", known);
             w.WriteStartObject("_swarm");
             w.WriteEndObject();
             w.WriteStartObject("_presence");
