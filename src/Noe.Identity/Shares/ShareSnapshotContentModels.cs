@@ -39,7 +39,17 @@ public sealed class ShareSnapshotSourceDocument
     public required string Title { get; init; }
     public required string SourceRef { get; init; }
     public IList<ShareSnapshotSourceItem> Items { get; init; } = [];
+
+    /// <summary>
+    /// Ignored. Caller-rendered HTML could carry stripped asides, private notes or secrets, so the frozen page is
+    /// always rendered from the filtered <see cref="Items"/>.
+    /// </summary>
     public string? HtmlBody { get; init; }
+
+    /// <summary>
+    /// Only its presence matters: when set, a JSON view rendered from the filtered <see cref="Items"/> is frozen
+    /// alongside the HTML. The caller-supplied text itself is never stored.
+    /// </summary>
     public string? JsonBody { get; init; }
 }
 

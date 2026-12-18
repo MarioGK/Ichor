@@ -493,6 +493,28 @@ public sealed class PolicyServiceTests
     }
 
     [Fact]
+    public async Task AuthorizeAsync_UserRoleOnlyAppliesInsideItsOwnWorkspace()
+    {
+        var h = CreateHarness();
+        var home = WorkspaceId.New();
+        var foreign = WorkspaceId.New();
+        var owner = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New(),
+            StepUpVerifiedAt: h.Clock.GetUtcNow(), WorkspaceId: home);
+        var cap = new Capability("project.read");
+
+        Assert.True((await h.Engine.AuthorizeAsync(owner, cap, new ResourceRef("project", "p", WorkspaceId: home), CancellationToken.None)).Allowed);
+        Assert.False((await h.Engine.AuthorizeAsync(owner, cap, new ResourceRef("project", "p", WorkspaceId: foreign), CancellationToken.None)).Allowed);
+        Assert.False((await h.Engine.AuthorizeAsync(owner, new Capability("secret.rotate"),
+            new ResourceRef("vault", "keys", WorkspaceId: foreign), CancellationToken.None)).Allowed);
+
+        // No workspace claim cannot satisfy a workspace-bound resource; an instance admin may cross workspaces.
+        var unscoped = owner with { WorkspaceId = null };
+        Assert.False((await h.Engine.AuthorizeAsync(unscoped, cap, new ResourceRef("project", "p", WorkspaceId: home), CancellationToken.None)).Allowed);
+        var instanceAdmin = owner with { IsInstanceAdmin = true };
+        Assert.True((await h.Engine.AuthorizeAsync(instanceAdmin, cap, new ResourceRef("project", "p", WorkspaceId: foreign), CancellationToken.None)).Allowed);
+    }
+
+    [Fact]
     public async Task AuthorizeAsync_ViewerIsReadOnly_AndCannotMutateOrReadSecrets()
     {
         var h = CreateHarness();

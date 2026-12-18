@@ -504,6 +504,127 @@ public sealed class IdentitySessionTests
         Assert.True(Ok(await h.Service.RequireFreshStepUpAsync(SystemActor, Ct)));
     }
 
+    [Fact]
+    public async Task SignIn_LocksOutAfterRepeatedFailures_DoublesTheLockout_AndResetsOnSuccess()
+    {
+        var h = new Harness();
+        Assert.Equal(Math.Max(2, Environment.ProcessorCount / 2), h.Settings.MaxConcurrentPassphraseHashes);
+        var alice = await h.CreateUserAsync("alice");
+        var bob = await h.CreateUserAsync("bob");
+        ValueTask<NoeResult<IssuedDeviceSession>> SignIn(UserAccount user, string passphrase) =>
+            h.Service.OpenSessionWithTokenAsync(user.UserId, passphrase.AsMemory(), Device, Ua, null, Ct);
+
+        for (var i = 0; i < 5; i++)
+            Fails(await SignIn(alice, "wrong passphrase"), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+
+        // Locked: even the right passphrase is refused, by id and by handle. Other accounts are unaffected.
+        Fails(await SignIn(alice, Passphrase), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        Fails(await h.Service.OpenSessionByHandleWithTokenAsync("alice", Passphrase.AsMemory(), Device, Ua, null, Ct),
+            NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        Ok(await SignIn(bob, Passphrase));
+
+        h.Time.Advance(TimeSpan.FromSeconds(29));
+        Fails(await SignIn(alice, Passphrase), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        h.Time.Advance(TimeSpan.FromSeconds(1));
+
+        // The next failure doubles the lockout to 60 seconds.
+        Fails(await SignIn(alice, "wrong passphrase"), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        h.Time.Advance(TimeSpan.FromSeconds(59));
+        Fails(await SignIn(alice, Passphrase), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        h.Time.Advance(TimeSpan.FromSeconds(1));
+        var session = Ok(await SignIn(alice, Passphrase));
+
+        // Success resets the count: four fresh failures do not lock.
+        for (var i = 0; i < 4; i++)
+            Fails(await SignIn(alice, "wrong passphrase"), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        Ok(await SignIn(alice, Passphrase));
+
+        // Step-up shares the account's counter.
+        var actor = IdentitySessionService.ToPrincipal(session.Session);
+        for (var i = 0; i < 5; i++)
+            Fails(await h.Service.StepUpAsync(actor, "wrong passphrase".AsMemory(), Ct), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        Fails(await h.Service.StepUpAsync(actor, Passphrase.AsMemory(), Ct), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        Fails(await SignIn(alice, Passphrase), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+    }
+
+    [Fact]
+    public async Task SignIn_UnknownHandlesLockOutLikeRealAccounts_AndLockoutIsCapped()
+    {
+        var h = new Harness(o => o.MaxSignInLockout = TimeSpan.FromMinutes(1));
+        for (var i = 0; i < 5; i++)
+            Fails(await h.Service.OpenSessionByHandleWithTokenAsync("ghost", Passphrase.AsMemory(), Device, Ua, null, Ct),
+                NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        Fails(await h.Service.OpenSessionByHandleWithTokenAsync("ghost", Passphrase.AsMemory(), Device, Ua, null, Ct),
+            NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+
+        // Doubling never passes the configured cap, and retrying the moment a capped lockout ends keeps it at the cap.
+        ValueTask<NoeResult<IssuedDeviceSession>> Guess() =>
+            h.Service.OpenSessionByHandleWithTokenAsync("ghost", "nope".AsMemory(), Device, Ua, null, Ct);
+        h.Time.Advance(TimeSpan.FromSeconds(30));
+        Fails(await Guess(), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        for (var round = 0; round < 3; round++)
+        {
+            h.Time.Advance(TimeSpan.FromSeconds(59));
+            Fails(await Guess(), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+            h.Time.Advance(TimeSpan.FromSeconds(1));
+            Fails(await Guess(), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+            Fails(await Guess(), NoeErrorCode.RateLimited, IdentitySessionErrors.TooManyAttempts);
+        }
+
+        // Only a quiet period longer than the cap forgives the earlier failures.
+        h.Time.Advance(TimeSpan.FromMinutes(2));
+        Fails(await Guess(), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+        Fails(await Guess(), NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
+    }
+
+    [Fact]
+    public async Task InstanceAdmin_ComesOnlyFromBootstrapOrExplicitGrant_NeverFromCreatingAWorkspace()
+    {
+        var h = new Harness();
+        var (_, rootIssued, _) = await h.SignedInAsync("root");
+        var (bobUser, bobIssued, bob) = await h.SignedInAsync("bob");
+        var workspace = Ok(await h.Service.CreateWorkspaceAsync(bob, "Bob's team", "#112233", Ct));
+
+        var bobInWorkspace = Ok(await h.Service.ResolvePrincipalAsync(bobIssued.Session, workspace.WorkspaceId, Ct));
+        Assert.Equal(WorkspaceRole.Owner, bobInWorkspace.WorkspaceRole);
+        Assert.Equal(workspace.WorkspaceId, bobInWorkspace.WorkspaceId);
+        Assert.False(bobInWorkspace.IsInstanceAdmin);
+        Assert.True(Ok(await h.Service.ResolvePrincipalAsync(rootIssued.Session, null, Ct)).IsInstanceAdmin);
+        Fails(await h.Service.ResolvePrincipalAsync(rootIssued.Session, workspace.WorkspaceId, Ct), NoeErrorCode.NotFound);
+        Assert.True(await h.Service.IsActiveMemberAsync(bobUser.UserId, workspace.WorkspaceId, WorkspaceRole.Owner, Ct));
+        Assert.False(await h.Service.IsActiveMemberAsync(bobUser.UserId, workspace.WorkspaceId, WorkspaceRole.Collaborator, Ct));
+
+        // A workspace owner cannot promote itself, even after step-up.
+        var bobStepped = await h.StepUpAsync(bob);
+        Fails(await h.Service.SetInstanceAdminAsync(bobStepped, bobUser.UserId, true, Ct), NoeErrorCode.PolicyDenied);
+
+        // The vault refuses a reserved global secret to the non-admin workspace creator.
+        var policy = NSubstitute.Substitute.For<IPolicyEngine>();
+        NSubstitute.SubstituteExtensions.Returns(
+            policy.AuthorizeAsync(NSubstitute.Arg.Any<Principal>(), NSubstitute.Arg.Any<Capability>(), NSubstitute.Arg.Any<ResourceRef>(),
+                NSubstitute.Arg.Any<CancellationToken>()),
+            ValueTask.FromResult(new Decision(true)));
+        var keys = new Noe.Secrets.Crypto.VaultKeyRing(Noe.Secrets.Crypto.VaultKeyMaterial.Generate(clock: h.Time), h.Time);
+        using var vault = new Noe.Secrets.Service.VaultService(keys, clock: h.Time, policy: policy, membership: h.Service);
+        var reserved = Ok(await vault.WriteAsync(SystemActor, SecretScope.Global, null, "github_app_private_key", "pem-bytes"u8.ToArray(), Ct));
+        var steppedOwner = bobInWorkspace with { StepUpVerifiedAt = h.Time.GetUtcNow() };
+        Fails(await vault.ReadAsync(steppedOwner, reserved.Scope, null, reserved.SecretId, _ => { }, Ct), NoeErrorCode.PolicyDenied);
+
+        // An explicit grant by trusted code makes an instance admin; the last one cannot be demoted.
+        Ok(await h.Service.SetInstanceAdminAsync(SystemActor, bobUser.UserId, true, Ct));
+        var bobAdmin = Ok(await h.Service.ResolvePrincipalAsync(bobIssued.Session, workspace.WorkspaceId, Ct));
+        Assert.True(bobAdmin.IsInstanceAdmin);
+        Assert.True((await vault.ReadAsync(bobAdmin with { StepUpVerifiedAt = h.Time.GetUtcNow() }, reserved.Scope, null,
+            reserved.SecretId, _ => { }, Ct)).IsSuccess);
+        Ok(await h.Service.SetInstanceAdminAsync(SystemActor, bobUser.UserId, false, Ct));
+        var root = Ok(await h.Service.ResolvePrincipalAsync(rootIssued.Session, null, Ct));
+        Fails(await h.Service.SetInstanceAdminAsync(SystemActor, root.UserId!.Value, false, Ct), NoeErrorCode.Conflict);
+
+        var carol = Ok(await h.Service.CreateUserAsync(SystemActor, "Carol", "carol", Passphrase.AsMemory(), instanceAdmin: true, Ct));
+        var carolSession = Ok(await h.Service.OpenSessionWithTokenAsync(carol.UserId, Passphrase.AsMemory(), Device, Ua, null, Ct));
+        Assert.True(Ok(await h.Service.ResolvePrincipalAsync(carolSession.Session, null, Ct)).IsInstanceAdmin);
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Desktop bootstrap exchange (§18.8)
     // ---------------------------------------------------------------------------------------------------------------

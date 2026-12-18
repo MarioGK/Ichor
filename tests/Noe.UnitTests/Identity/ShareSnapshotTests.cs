@@ -12,14 +12,19 @@ public sealed class ShareSnapshotTests
 {
     private static readonly DateTimeOffset BaseTime = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
-    private static Principal Owner(UserId? userId = null) =>
-        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Owner);
+    private static readonly WorkspaceId Workspace = WorkspaceId.New();
 
-    private static Principal Collaborator(UserId? userId = null) =>
-        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Collaborator);
+    private static Principal Owner(UserId? userId = null, WorkspaceId? workspaceId = null) =>
+        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Owner,
+            WorkspaceId: workspaceId ?? Workspace);
 
-    private static Principal Viewer(UserId? userId = null) =>
-        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Viewer);
+    private static Principal Collaborator(UserId? userId = null, WorkspaceId? workspaceId = null) =>
+        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Collaborator,
+            WorkspaceId: workspaceId ?? Workspace);
+
+    private static Principal Viewer(UserId? userId = null, WorkspaceId? workspaceId = null) =>
+        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Viewer,
+            WorkspaceId: workspaceId ?? Workspace);
 
     private static (
         ShareSnapshotService Service,
@@ -42,7 +47,8 @@ public sealed class ShareSnapshotTests
         var auditSink = new InMemoryShareSnapshotAuditSink();
         var keyProvider = new StaticShareSigningKeyProvider(RandomNumberGenerator.GetBytes(32));
         var timeProvider = new FakeTimeProvider(BaseTime);
-        var freezer = new ShareSnapshotFreezer(redactor);
+        // Tests without a redactor opt in explicitly; production fails closed without one.
+        var freezer = new ShareSnapshotFreezer(redactor, allowUnredactedForTesting: redactor is null);
 
         var service = new ShareSnapshotService(
             options,
@@ -80,7 +86,7 @@ public sealed class ShareSnapshotTests
     {
         var (service, store, _, auditSink, _, timeProvider, _) = CreateHarness();
         var owner = Owner();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
 
         var frozen = await service.FreezeAsync(
             owner,
@@ -134,7 +140,7 @@ public sealed class ShareSnapshotTests
     {
         var (service, _, _, _, keyProvider, timeProvider, _) = CreateHarness();
         var owner = Owner();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
 
         var frozen = await service.FreezeAsync(
             owner,
@@ -316,7 +322,7 @@ public sealed class ShareSnapshotTests
 
         var frozenResult = await service.FreezeAsync(
             Owner(),
-            new ShareSnapshotRequest(WorkspaceId.New(), ShareSnapshotKind.ThreadExcerpt, "thread:live"),
+            new ShareSnapshotRequest(Workspace, ShareSnapshotKind.ThreadExcerpt, "thread:live"),
             liveSource,
             CancellationToken.None);
 
@@ -371,7 +377,7 @@ public sealed class ShareSnapshotTests
     public async Task PublicRoute_DefaultFalseRejectsPublicListener_TrueAllowsOnlyPublicEligibleSnapshots()
     {
         var owner = Owner();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
 
         // Default config: PublicRouteEnabled == false.
         var (defaultService, _, _, _, _, _, defaultOptions) = CreateHarness();
@@ -431,7 +437,7 @@ public sealed class ShareSnapshotTests
     public async Task AuthorizationAndExpiryCaps_AreEnforced()
     {
         var (service, _, _, _, _, _, _) = CreateHarness();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         var collaborator = Collaborator();
         var viewer = Viewer();
 
@@ -478,6 +484,145 @@ public sealed class ShareSnapshotTests
     }
 
     [Fact]
+    public async Task CrossWorkspaceActors_CannotFreezeIssueTokensOrRevoke()
+    {
+        var (service, _, _, _, _, _, _) = CreateHarness();
+        var owner = Owner();
+        var foreignOwner = Owner(workspaceId: WorkspaceId.New());
+        var unscopedOwner = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner);
+
+        var frozen = await service.FreezeAsync(
+            owner,
+            new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Report, "report:ws"),
+            SampleDocument(),
+            CancellationToken.None);
+        Assert.True(frozen.IsSuccess);
+
+        foreach (var outsider in new[] { foreignOwner, unscopedOwner })
+        {
+            var token = await service.CreateTokenAsync(outsider, frozen.Value.SnapshotId, BaseTime.AddDays(1), CancellationToken.None);
+            Assert.False(token.IsSuccess);
+            Assert.Equal(NoeErrorCode.PolicyDenied, token.Error.Code);
+
+            var revoke = await service.RevokeAsync(outsider, frozen.Value.SnapshotId, CancellationToken.None);
+            Assert.False(revoke.IsSuccess);
+            Assert.Equal(NoeErrorCode.PolicyDenied, revoke.Error.Code);
+
+            var freeze = await service.FreezeAsync(
+                outsider,
+                new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Report, "report:foreign"),
+                SampleDocument(),
+                CancellationToken.None);
+            Assert.False(freeze.IsSuccess);
+            Assert.Equal(NoeErrorCode.PolicyDenied, freeze.Error.Code);
+        }
+
+        // The snapshot's own workspace owner still can.
+        Assert.True((await service.CreateTokenAsync(owner, frozen.Value.SnapshotId, BaseTime.AddDays(1), CancellationToken.None)).IsSuccess);
+        Assert.True((await service.RevokeAsync(owner, frozen.Value.SnapshotId, CancellationToken.None)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task Freeze_IgnoresCallerRenderedBodies_AndRendersFromFilteredItems()
+    {
+        const string secret = "sk_live_caller_rendered_42";
+        var (service, _, _, _, _, _, _) = CreateHarness(redactor: new StreamingSecretMaskerRedactor([secret]));
+        var source = new ShareSnapshotSourceDocument
+        {
+            Title = "Excerpt",
+            SourceRef = "thread:render",
+            HtmlBody = $"<script>steal()</script><p>Private aside: {secret}</p>",
+            JsonBody = $"{{\"aside\":\"Private aside\",\"raw\":\"{secret}\"}}",
+            Items =
+            [
+                new ShareSnapshotSourceItem { Kind = ShareSnapshotItemKind.Message, Author = "Alice", Body = "Visible", CreatedAt = BaseTime },
+                new ShareSnapshotSourceItem { Kind = ShareSnapshotItemKind.Aside, Author = "Bob", Body = "Private aside", CreatedAt = BaseTime },
+            ]
+        };
+
+        var frozen = await service.FreezeAsync(
+            Owner(),
+            new ShareSnapshotRequest(Workspace, ShareSnapshotKind.ThreadExcerpt, "thread:render"),
+            source,
+            CancellationToken.None);
+        Assert.True(frozen.IsSuccess);
+        var content = await service.GetFrozenContentAsync(frozen.Value, CancellationToken.None);
+        Assert.NotNull(content);
+
+        foreach (var rendered in new[] { content.FrozenHtml, content.FrozenJson! })
+        {
+            Assert.Contains("Visible", rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("steal()", rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("Private aside", rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"raw\"", rendered, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Freeze_WithoutConfiguredRedactor_FailsClosed()
+    {
+        Assert.False(NoOpSecretRedactor.Instance.IsConfigured);
+        var freezer = new ShareSnapshotFreezer();
+        Assert.False(freezer.CanFreeze);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await freezer.FreezeAsync(
+            ShareSnapshotId.New(), Workspace, ShareSnapshotKind.Page, SampleDocument(), BaseTime, CancellationToken.None));
+
+        var service = new ShareSnapshotService(
+            new ShareSnapshotOptions(),
+            new InMemoryShareSnapshotStore(),
+            new InMemoryShareSnapshotContentStore(),
+            EmptyShareSnapshotSourceProvider.Instance,
+            new StaticShareSigningKeyProvider(RandomNumberGenerator.GetBytes(32)),
+            new ShareSnapshotFreezer(NoOpSecretRedactor.Instance),
+            new InMemoryShareSnapshotAuditSink(),
+            new FakeTimeProvider(BaseTime));
+        var result = await service.FreezeAsync(
+            Owner(),
+            new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Page, "page:unredacted"),
+            SampleDocument(),
+            CancellationToken.None);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(NoeErrorCode.CapabilityNotSupported, result.Error.Code);
+    }
+
+    [Fact]
+    public async Task ServiceCollectionExtensions_RedactWithRegisteredMasker_AndFailClosedWithoutOne()
+    {
+        const string secret = "sk_live_registered_masker_7";
+        var withMasker = new ServiceCollection();
+        withMasker.AddTransient(_ => new Noe.Secrets.Masking.StreamingSecretMasker([secret]));
+        withMasker.AddSingleton<TimeProvider>(new FakeTimeProvider(BaseTime));
+        withMasker.AddNoeShareSnapshots();
+        await using (var provider = withMasker.BuildServiceProvider())
+        {
+            var redactor = provider.GetRequiredService<ISecretRedactor>();
+            Assert.True(redactor.IsConfigured);
+            Assert.Equal("key=***", await redactor.RedactAsync($"key={secret}", CancellationToken.None));
+            var frozen = await provider.GetRequiredService<ShareSnapshotService>().FreezeAsync(
+                Owner(),
+                new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Page, "page:di"),
+                SampleDocument(),
+                CancellationToken.None);
+            Assert.True(frozen.IsSuccess);
+        }
+
+        var withoutMasker = new ServiceCollection();
+        withoutMasker.AddNoeShareSnapshots();
+        await using (var provider = withoutMasker.BuildServiceProvider())
+        {
+            Assert.False(provider.GetRequiredService<ISecretRedactor>().IsConfigured);
+            var refused = await provider.GetRequiredService<ShareSnapshotService>().FreezeAsync(
+                Owner(),
+                new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Page, "page:none"),
+                SampleDocument(),
+                CancellationToken.None);
+            Assert.False(refused.IsSuccess);
+            Assert.Equal(NoeErrorCode.CapabilityNotSupported, refused.Error.Code);
+        }
+    }
+
+    [Fact]
     public void SecurityHeaders_ContainRequiredDirectives()
     {
         var headers = ShareSnapshotSecurityHeaders.GetHeaders();
@@ -510,7 +655,7 @@ public sealed class ShareSnapshotTests
 
             var frozen = await service.FreezeAsync(
                 owner,
-                new ShareSnapshotRequest(WorkspaceId.New(), ShareSnapshotKind.Pow, "thread:disk"),
+                new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Pow, "thread:disk"),
                 SampleDocument(),
                 CancellationToken.None);
             Assert.True(frozen.IsSuccess);

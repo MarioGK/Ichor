@@ -121,6 +121,21 @@ public sealed class MultiplayerService : IMultiplayerService
                 ct).ConfigureAwait(false);
         }
 
+        // A caller cannot name a foreign workspace to borrow its 'workspace:{id}' provider grants (T15-H1).
+        if (!actor.IsInWorkspace(workspace))
+        {
+            return await DenyRunAsAsync(
+                actor,
+                workspace,
+                projectId,
+                provider,
+                policy,
+                grant,
+                term,
+                $"{MultiplayerConstants.RunAsEscalationDeniedPrefix}: principal is not scoped to workspace '{workspace.Value}'.",
+                ct).ConfigureAwait(false);
+        }
+
         switch (policy)
         {
             case RunAsPolicy.Actor:
@@ -249,6 +264,13 @@ public sealed class MultiplayerService : IMultiplayerService
                 "Only workspace owners or collaborators may grant access to their own provider accounts.");
         }
 
+        if (!actor.IsInWorkspace(workspace))
+        {
+            return NoeResult<ProviderGrantRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Principal is not scoped to workspace '{workspace.Value}'.");
+        }
+
         if (string.IsNullOrWhiteSpace(grantee))
         {
             return NoeResult<ProviderGrantRecord>.Failure(NoeErrorCode.ValidationFailed, "Grantee is required.");
@@ -259,6 +281,14 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<ProviderGrantRecord>.Failure(
                 NoeErrorCode.ValidationFailed,
                 "Grantee must be formatted as 'user:{id}' or 'workspace:{id}'.");
+        }
+
+        if (grantee.StartsWith("workspace:", StringComparison.Ordinal)
+            && !string.Equals(grantee.Trim(), MultiplayerConstants.WorkspaceGrantee(workspace), StringComparison.Ordinal))
+        {
+            return NoeResult<ProviderGrantRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                "A workspace grant may only name the workspace it is created in.");
         }
 
         if (string.IsNullOrWhiteSpace(scope))
@@ -307,13 +337,23 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<ProviderGrantRecord>.Failure(NoeErrorCode.PolicyDenied, "Viewer cannot revoke provider grants.");
         }
 
+        if (!actor.IsInWorkspace(workspace))
+        {
+            return NoeResult<ProviderGrantRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Principal is not scoped to workspace '{workspace.Value}'.");
+        }
+
         ProviderGrantRecord? existing = await _store.GetProviderGrantAsync(grantId, ct).ConfigureAwait(false);
         if (existing is null)
         {
             return NoeResult<ProviderGrantRecord>.Failure(NoeErrorCode.NotFound, $"Provider grant '{grantId.Value}' was not found.");
         }
 
-        if (existing.OwnerUserId != actorUserId && actor.WorkspaceRole != WorkspaceRole.Owner)
+        // The workspace-owner override reaches only grants made to this workspace, never another workspace's grants.
+        bool ownerOfGrantWorkspace = actor.WorkspaceRole == WorkspaceRole.Owner
+            && string.Equals(existing.Grantee, MultiplayerConstants.WorkspaceGrantee(workspace), StringComparison.Ordinal);
+        if (existing.OwnerUserId != actorUserId && !ownerOfGrantWorkspace)
         {
             return NoeResult<ProviderGrantRecord>.Failure(
                 NoeErrorCode.PolicyDenied,
@@ -346,7 +386,7 @@ public sealed class MultiplayerService : IMultiplayerService
         string text,
         CancellationToken ct)
     {
-        NoeResult<AsideMessageRecord> result = await PostAsideMessageAsync(actor, UnscopedWorkspace, thread, text, ct)
+        NoeResult<AsideMessageRecord> result = await PostAsideMessageAsync(actor, ActorWorkspace(actor), thread, text, ct)
             .ConfigureAwait(false);
         return result.IsSuccess
             ? NoeResult<EventId>.Success(result.Value.EventId)
@@ -373,9 +413,25 @@ public sealed class MultiplayerService : IMultiplayerService
                 "Viewers are read-only and cannot post aside messages.");
         }
 
+        if (!actor.IsInWorkspace(workspace))
+        {
+            return NoeResult<AsideMessageRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Principal is not scoped to workspace '{workspace.Value}'.");
+        }
+
         if (string.IsNullOrWhiteSpace(text))
         {
             return NoeResult<AsideMessageRecord>.Failure(NoeErrorCode.ValidationFailed, "Aside message text cannot be empty.");
+        }
+
+        // A thread lives in one workspace: never mix asides from another workspace into it.
+        IReadOnlyList<AsideMessageRecord> existingAsides = await _store.ListAsideMessagesAsync(thread, ct).ConfigureAwait(false);
+        if (existingAsides.Any(m => m.WorkspaceId != workspace))
+        {
+            return NoeResult<AsideMessageRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Thread '{thread.Value}' belongs to another workspace.");
         }
 
         // Deliberately NEVER touches _queue: aside messages must never wake the bot or enter turn context.
@@ -408,8 +464,10 @@ public sealed class MultiplayerService : IMultiplayerService
                 "Only workspace members may read aside messages.");
         }
 
+        // Only asides of the caller's own workspace, so a foreign thread ID reveals nothing (T15-H1).
         IReadOnlyList<AsideMessageRecord> messages = await _store.ListAsideMessagesAsync(thread, ct).ConfigureAwait(false);
-        return NoeResult<IReadOnlyList<AsideMessageRecord>>.Success(messages);
+        IReadOnlyList<AsideMessageRecord> visible = [.. messages.Where(m => actor.IsInWorkspace(m.WorkspaceId))];
+        return NoeResult<IReadOnlyList<AsideMessageRecord>>.Success(visible);
     }
 
     public async ValueTask<NoeResult<EventId>> PromoteAsideAsync(
@@ -424,6 +482,14 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<EventId>.Failure(
                 NoeErrorCode.PolicyDenied,
                 "Only workspace owners or collaborators may promote an aside message to the bot.");
+        }
+
+        AsideMessageRecord? candidate = await _store.GetAsideMessageAsync(aside, ct).ConfigureAwait(false);
+        if (candidate is not null && !actor.IsInWorkspace(candidate.WorkspaceId))
+        {
+            return NoeResult<EventId>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Principal is not scoped to the workspace of aside '{aside.Value}'.");
         }
 
         var promotedId = EventId.New();
@@ -514,6 +580,11 @@ public sealed class MultiplayerService : IMultiplayerService
                 "Viewer or unprivileged principal cannot claim NeedsYou requests.");
         }
 
+        if (await RequestOutsideActorWorkspaceAsync(actor, requestId, ct).ConfigureAwait(false) is { } foreignClaim)
+        {
+            return foreignClaim;
+        }
+
         TimeSpan effectiveTtl = ttl ?? _options.DefaultClaimTtl;
         DateTimeOffset now = _timeProvider.GetUtcNow();
         if (effectiveTtl <= TimeSpan.Zero || effectiveTtl > DateTimeOffset.MaxValue - now)
@@ -562,6 +633,11 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<NeedsYouClaimResult>.Failure(
                 NoeErrorCode.PolicyDenied,
                 "Viewer or unprivileged principal cannot release NeedsYou requests.");
+        }
+
+        if (await RequestOutsideActorWorkspaceAsync(actor, requestId, ct).ConfigureAwait(false) is { } foreignRelease)
+        {
+            return foreignRelease;
         }
 
         bool isOwner = actor.WorkspaceRole == WorkspaceRole.Owner;
@@ -614,6 +690,11 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<NeedsYouClaimResult>.Failure(
                 NoeErrorCode.NotFound,
                 $"NeedsYou request '{requestId.Value}' was not found.");
+        }
+
+        if (!actor.IsInWorkspace(request.WorkspaceId))
+        {
+            return ForeignRequest(requestId);
         }
 
         string answerRef;
@@ -811,7 +892,7 @@ public sealed class MultiplayerService : IMultiplayerService
         CancellationToken ct) =>
         SubmitLearningProposalAsync(
             actor,
-            UnscopedWorkspace,
+            ActorWorkspace(actor),
             project,
             path,
             baseVersion,
@@ -839,6 +920,13 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<DriveLearningProposal>.Failure(
                 NoeErrorCode.PolicyDenied,
                 "Viewers cannot submit Drive learning proposals.");
+        }
+
+        if (!actor.IsInWorkspace(workspace))
+        {
+            return NoeResult<DriveLearningProposal>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Principal is not scoped to workspace '{workspace.Value}'.");
         }
 
         if (string.IsNullOrWhiteSpace(path) || path.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(path))
@@ -903,7 +991,7 @@ public sealed class MultiplayerService : IMultiplayerService
         string proposalId,
         bool approve,
         CancellationToken ct) =>
-        DecideLearningProposalAsync(actor, proposalId, approve, UnscopedWorkspace, ct);
+        DecideLearningProposalAsync(actor, proposalId, approve, ActorWorkspace(actor), ct);
 
     public async ValueTask<NoeResult<DriveLearningProposal>> DecideLearningProposalAsync(
         Principal actor,
@@ -923,6 +1011,13 @@ public sealed class MultiplayerService : IMultiplayerService
             return NoeResult<DriveLearningProposal>.Failure(
                 NoeErrorCode.PolicyDenied,
                 "Only a workspace owner may approve or reject Drive learning proposals.");
+        }
+
+        if (!actor.IsInWorkspace(workspace))
+        {
+            return NoeResult<DriveLearningProposal>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Principal is not scoped to workspace '{workspace.Value}'.");
         }
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
@@ -992,7 +1087,7 @@ public sealed class MultiplayerService : IMultiplayerService
         [EnumeratorCancellation] CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(actor);
-        if (!CanRead(actor))
+        if (!CanRead(actor) || !actor.IsInWorkspace(workspace))
         {
             yield break;
         }
@@ -1022,7 +1117,14 @@ public sealed class MultiplayerService : IMultiplayerService
                 "Only workspace members may query the audit log.");
         }
 
-        IReadOnlyList<AuditRecord> records = await _store.QueryAuditAsync(filter, ct).ConfigureAwait(false);
+        if (ScopeAuditFilter(actor, filter) is not { } scoped)
+        {
+            return NoeResult<IReadOnlyList<AuditRecord>>.Failure(
+                NoeErrorCode.PolicyDenied,
+                "Principal may only query its own workspace's audit log.");
+        }
+
+        IReadOnlyList<AuditRecord> records = await _store.QueryAuditAsync(scoped, ct).ConfigureAwait(false);
         return NoeResult<IReadOnlyList<AuditRecord>>.Success(records);
     }
 
@@ -1040,13 +1142,58 @@ public sealed class MultiplayerService : IMultiplayerService
                 "Only workspace members may export the audit log.");
         }
 
-        string jsonl = await _store.ExportJsonlAsync(filter, ct).ConfigureAwait(false);
+        if (ScopeAuditFilter(actor, filter) is not { } scoped)
+        {
+            return NoeResult<string>.Failure(
+                NoeErrorCode.PolicyDenied,
+                "Principal may only export its own workspace's audit log.");
+        }
+
+        string jsonl = await _store.ExportJsonlAsync(scoped, ct).ConfigureAwait(false);
         return NoeResult<string>.Success(jsonl);
     }
 
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /// <summary>The workspace an interface call without an explicit workspace acts in; unscoped principals get none of theirs.</summary>
+    private static WorkspaceId ActorWorkspace(Principal actor) =>
+        actor.WorkspaceId is { } workspace && workspace != default ? workspace : UnscopedWorkspace;
+
+    /// <summary>
+    /// Restricts an audit query to the caller's workspace. System and instance administrators may query any workspace;
+    /// anyone else gets their own workspace filled in, or null when they ask for another one.
+    /// </summary>
+    private static AuditQueryFilter? ScopeAuditFilter(Principal actor, AuditQueryFilter filter)
+    {
+        if (actor.Kind == PrincipalKind.System || actor.IsInstanceAdmin)
+        {
+            return filter;
+        }
+
+        if (filter.WorkspaceId is { } requested)
+        {
+            return actor.IsInWorkspace(requested) ? filter : null;
+        }
+
+        return actor.WorkspaceId is { } own && own != default ? filter with { WorkspaceId = own } : null;
+    }
+
+    /// <summary>A refusal when the request exists in a workspace the actor is not scoped to; null otherwise.</summary>
+    private async ValueTask<NoeResult<NeedsYouClaimResult>?> RequestOutsideActorWorkspaceAsync(
+        Principal actor,
+        RequestId requestId,
+        CancellationToken ct)
+    {
+        NeedsYouRequestRecord? request = await _store.GetNeedsYouRequestAsync(requestId, ct).ConfigureAwait(false);
+        return request is not null && !actor.IsInWorkspace(request.WorkspaceId) ? ForeignRequest(requestId) : null;
+    }
+
+    private static NoeResult<NeedsYouClaimResult> ForeignRequest(RequestId requestId) =>
+        NoeResult<NeedsYouClaimResult>.Failure(
+            NoeErrorCode.PolicyDenied,
+            $"Principal is not scoped to the workspace of NeedsYou request '{requestId.Value}'.");
 
     private bool TryGetAsidePoster(Principal actor, out UserId userId)
     {

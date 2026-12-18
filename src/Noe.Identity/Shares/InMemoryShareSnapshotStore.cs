@@ -261,9 +261,15 @@ public sealed class StaticShareSigningKeyProvider : IShareSigningKeyProvider, ID
 /// <summary>
 /// Default pass-through <see cref="ISecretRedactor"/> when no secret values are registered.
 /// </summary>
+/// <summary>
+/// UNSAFE placeholder that redacts nothing. It reports <see cref="IsConfigured"/> as false, so
+/// <see cref="ShareSnapshotFreezer"/> refuses to freeze with it unless a test opts in explicitly.
+/// </summary>
 public sealed class NoOpSecretRedactor : ISecretRedactor
 {
     public static NoOpSecretRedactor Instance { get; } = new();
+
+    public bool IsConfigured => false;
 
     public ValueTask<string> RedactAsync(string input, CancellationToken ct) => ValueTask.FromResult(input);
 }

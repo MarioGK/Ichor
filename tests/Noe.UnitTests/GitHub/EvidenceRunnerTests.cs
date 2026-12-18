@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Agents;
 using Noe.Abstractions.Policy;
 using Noe.Contracts.Agents;
+using Noe.Contracts.Policy;
 using Noe.Data.Journals;
 using Noe.Git.Runner;
 using Noe.Git.Worktrees;
@@ -12,6 +13,7 @@ using Noe.GitHub.Verification;
 using Noe.Policy.Service;
 using Noe.Primitives;
 using Noe.Secrets.Masking;
+using Noe.Secrets.Service;
 using NSubstitute;
 
 namespace Noe.UnitTests.GitHub;
@@ -545,5 +547,49 @@ public sealed class EvidenceRunnerTests : IDisposable
     {
         _services?.Dispose();
         _root.Delete(recursive: true);
+    }
+}
+
+public sealed class EvidenceMaskerRegistrationTests
+{
+    private static string Mask(StreamingSecretMasker masker, string text) => masker.ProcessChunk(text) + masker.Flush();
+
+    [Fact]
+    public void WithoutAnyVaultTheEvidenceMaskerHasNothingToMask()
+    {
+        using var services = new ServiceCollection().AddNoeEvidenceRunner().BuildServiceProvider();
+        Assert.Equal("plain output", Mask(services.GetRequiredService<Func<StreamingSecretMasker>>()(), "plain output"));
+    }
+
+    [Fact]
+    public async Task EvidenceMaskerMasksVaultValuesAndTheirEncodedForms()
+    {
+        const string secret = "sk_evidence_secret_42";
+        var policy = Substitute.For<IPolicyEngine>();
+        policy.AuthorizeAsync(Arg.Any<Principal>(), Arg.Any<Capability>(), Arg.Any<ResourceRef>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(new Decision(true)));
+        using var services = new ServiceCollection()
+            .AddSingleton(policy)
+            .AddNoeVaultService()
+            .AddNoeEvidenceRunner()
+            .BuildServiceProvider();
+        var vault = services.GetRequiredService<Noe.Secrets.Service.VaultService>();
+        Assert.True((await vault.WriteAsync(new Principal(PrincipalKind.System), SecretScope.Global, null, "ci_token",
+            System.Text.Encoding.UTF8.GetBytes(secret), CancellationToken.None)).IsSuccess);
+
+        var base64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(secret));
+        var masker = services.GetRequiredService<Func<StreamingSecretMasker>>()();
+        Assert.Equal("raw=*** b64=*** url=***", Mask(masker, $"raw={secret} b64={base64} url={Uri.EscapeDataString(secret)}"));
+    }
+
+    [Fact]
+    public void AVaultThatCannotSupplyAMaskerFailsClosed()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton(Substitute.For<IVaultService>())
+            .AddNoeEvidenceRunner()
+            .BuildServiceProvider();
+        var factory = services.GetRequiredService<Func<StreamingSecretMasker>>();
+        Assert.Throws<InvalidOperationException>(() => factory());
     }
 }

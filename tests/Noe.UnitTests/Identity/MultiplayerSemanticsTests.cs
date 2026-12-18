@@ -19,14 +19,20 @@ public sealed class MultiplayerSemanticsTests
 {
     private static readonly DateTimeOffset BaseTime = new(2026, 12, 18, 17, 0, 0, TimeSpan.Zero);
 
-    private static Principal Owner(UserId? userId = null) =>
-        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Owner);
+    /// <summary>The workspace every helper principal belongs to unless a test says otherwise.</summary>
+    private static readonly WorkspaceId Workspace = WorkspaceId.New();
 
-    private static Principal Collaborator(UserId? userId = null) =>
-        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Collaborator);
+    private static Principal Owner(UserId? userId = null, WorkspaceId? workspaceId = null) =>
+        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Owner,
+            WorkspaceId: workspaceId ?? Workspace);
 
-    private static Principal Viewer(UserId? userId = null) =>
-        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Viewer);
+    private static Principal Collaborator(UserId? userId = null, WorkspaceId? workspaceId = null) =>
+        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Collaborator,
+            WorkspaceId: workspaceId ?? Workspace);
+
+    private static Principal Viewer(UserId? userId = null, WorkspaceId? workspaceId = null) =>
+        new(PrincipalKind.User, UserId: userId ?? UserId.New(), WorkspaceRole: WorkspaceRole.Viewer,
+            WorkspaceId: workspaceId ?? Workspace);
 
     private static NeedsYouRequestRecord OpenRequest(
         WorkspaceId workspaceId,
@@ -136,7 +142,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task T23_InMemory_ClaimRace_32ConcurrentTasks_ExactlyOneWinner()
     {
         var (service, _, _, _, _) = CreateInMemoryHarness();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         var projectId = ProjectId.New();
         NeedsYouRequestRecord request = OpenRequest(workspaceId, projectId);
         await service.RegisterNeedsYouRequestAsync(request);
@@ -172,7 +178,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task T23_Sqlite_ClaimRace_32ConcurrentTasks_ExactlyOneWinner_UniqueConstraintEnforced()
     {
         await using SqliteHarness harness = await SqliteHarness.CreateAsync();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         var projectId = ProjectId.New();
         NeedsYouRequestRecord request = OpenRequest(workspaceId, projectId);
         await harness.Service.RegisterNeedsYouRequestAsync(request);
@@ -231,7 +237,7 @@ public sealed class MultiplayerSemanticsTests
         await using var scheduler = new DeadlineScheduler(harness.Time);
         using var queue = new SqliteQueueEngine(harness.Writer, new CommitNotifier(), scheduler, timeProvider: harness.Time);
         var service = new MultiplayerService(new MultiplayerOptions(), harness.Store, queue: queue, timeProvider: harness.Time);
-        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        var request = OpenRequest(Workspace, ProjectId.New());
         var actor = Collaborator();
         await service.RegisterNeedsYouRequestAsync(request);
         harness.Time.Advance(TimeSpan.FromTicks(1234)); // SQLite and queue_items store millisecond timestamps.
@@ -283,7 +289,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task NeedsYou_InMemory_RejectsEarlyAndStaleDeadlinesAndReopensOnRead()
     {
         var (service, store, time, queue, _) = CreateInMemoryHarness();
-        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        var request = OpenRequest(Workspace, ProjectId.New());
         await service.RegisterNeedsYouRequestAsync(request);
         var actor = Collaborator();
         var first = (await service.ClaimNeedsYouAsync(request.RequestId, actor)).Value;
@@ -319,7 +325,7 @@ public sealed class MultiplayerSemanticsTests
     {
         await using var harness = await SqliteHarness.CreateAsync();
         var service = harness.Service;
-        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        var request = OpenRequest(Workspace, ProjectId.New());
         await service.RegisterNeedsYouRequestAsync(request);
         var actor = Collaborator();
 
@@ -364,7 +370,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task NeedsYou_InMemory_FailedDeadlineAndCancelledReleaseLeaveStateAndAuditTogether()
     {
         var (service, store, time, queue, _) = CreateInMemoryHarness();
-        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        var request = OpenRequest(Workspace, ProjectId.New());
         await service.RegisterNeedsYouRequestAsync(request);
         var actor = Collaborator();
         queue.EnqueueAsync(NeedsYouClaimDeadline.Queue, Arg.Any<EnqueueRequest>(), Arg.Any<CancellationToken>())
@@ -387,7 +393,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task NeedsYou_InvalidTtlOrCancellationDoesNotMutateOrAudit()
     {
         var (service, store, _, queue, _) = CreateInMemoryHarness();
-        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        var request = OpenRequest(Workspace, ProjectId.New());
         await service.RegisterNeedsYouRequestAsync(request);
         var actor = Collaborator();
         foreach (var ttl in new[] { TimeSpan.Zero, TimeSpan.FromTicks(-1), TimeSpan.MaxValue, DateTimeOffset.MaxValue - BaseTime + TimeSpan.FromTicks(1) })
@@ -412,7 +418,7 @@ public sealed class MultiplayerSemanticsTests
         Principal alice = Collaborator();
         Principal bob = Collaborator();
         Principal owner = Owner();
-        NeedsYouRequestRecord req = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        NeedsYouRequestRecord req = OpenRequest(Workspace, ProjectId.New());
         await service.RegisterNeedsYouRequestAsync(req);
 
         // Alice claims
@@ -457,7 +463,7 @@ public sealed class MultiplayerSemanticsTests
         await using SqliteHarness harness = await SqliteHarness.CreateAsync();
         Principal alice = Collaborator();
         Principal bob = Collaborator();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         NeedsYouRequestRecord req = OpenRequest(workspaceId, ProjectId.New(), NeedsYouKind.Approval);
         await harness.Service.RegisterNeedsYouRequestAsync(req);
 
@@ -496,7 +502,7 @@ public sealed class MultiplayerSemanticsTests
     {
         var (service, store, _, queue, _) = CreateInMemoryHarness();
         Principal alice = Collaborator();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         NeedsYouRequestRecord req = OpenRequest(workspaceId, ProjectId.New(), NeedsYouKind.Secret);
         await service.RegisterNeedsYouRequestAsync(req);
 
@@ -523,7 +529,7 @@ public sealed class MultiplayerSemanticsTests
     {
         var (service, _, _, queue, _) = CreateInMemoryHarness();
         Principal alice = Collaborator();
-        NeedsYouRequestRecord req = OpenRequest(WorkspaceId.New(), ProjectId.New(), NeedsYouKind.Secret);
+        NeedsYouRequestRecord req = OpenRequest(Workspace, ProjectId.New(), NeedsYouKind.Secret);
         await service.RegisterNeedsYouRequestAsync(req);
 
         var claim = await service.ClaimNeedsYouAsync(req.RequestId, alice, TimeSpan.FromMinutes(10));
@@ -551,7 +557,7 @@ public sealed class MultiplayerSemanticsTests
         await using SqliteHarness harness = await SqliteHarness.CreateAsync();
         Principal collab = Collaborator();
         Principal viewer = Viewer();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         var threadId = ThreadId.New();
 
         var posted = await harness.Service.PostAsideMessageAsync(collab, workspaceId, threadId, "aside check with Ana before telling bot");
@@ -597,7 +603,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task T23_RunAs_EscalationRefusal_Grants_Revocation_Expiry_AndViewerBlock()
     {
         await using SqliteHarness harness = await SqliteHarness.CreateAsync();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         var projectId = ProjectId.New();
         var otherProjectId = ProjectId.New();
         var provider = new ProviderInstanceId("claude-personal-mario");
@@ -685,6 +691,66 @@ public sealed class MultiplayerSemanticsTests
         Assert.Equal(NoeErrorCode.PolicyDenied, deniedAfterRevoke.Error!.Code);
     }
 
+    [Fact]
+    public async Task CrossWorkspaceActors_CannotRunAsRevokeGrantsUseAsidesOrTouchNeedsYou()
+    {
+        var (service, _, _, _, _) = CreateInMemoryHarness();
+        var foreignWs = WorkspaceId.New();
+        var provider = new ProviderInstanceId("claude-team");
+        Principal owner = Owner();
+        Principal outsider = Owner(workspaceId: foreignWs);
+        Principal unscoped = Collaborator() with { WorkspaceId = null };
+
+        // runAs: naming another workspace never borrows its principal or its workspace grants.
+        foreach (var stranger in new[] { outsider, unscoped })
+        {
+            var runAs = await service.ResolveRunAsAsync(stranger, Workspace, provider, RunAsPolicy.BotDefault, null, CancellationToken.None);
+            Assert.False(runAs.IsSuccess);
+            Assert.Equal(NoeErrorCode.PolicyDenied, runAs.Error!.Code);
+        }
+
+        var workspaceGrant = await service.CreateProviderGrantAsync(
+            owner, Workspace, provider, MultiplayerConstants.WorkspaceGrantee(Workspace), scope: "turns:execute", ttl: TimeSpan.FromHours(1));
+        Assert.True(workspaceGrant.IsSuccess);
+        var borrowed = await service.ResolveRunAsForUserAsync(
+            outsider, Workspace, owner.UserId!.Value, provider, RunAsPolicy.ExplicitGrant, workspaceGrant.Value.GrantId);
+        Assert.False(borrowed.IsSuccess);
+        Assert.Equal(NoeErrorCode.PolicyDenied, borrowed.Error!.Code);
+
+        // Grants: no granting to, or revoking from, another workspace.
+        var foreignGrantee = await service.CreateProviderGrantAsync(
+            owner, Workspace, provider, MultiplayerConstants.WorkspaceGrantee(foreignWs), scope: "turns:execute");
+        Assert.Equal(NoeErrorCode.PolicyDenied, foreignGrantee.Error!.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await service.RevokeProviderGrantAsync(outsider, Workspace, workspaceGrant.Value.GrantId)).Error!.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await service.RevokeProviderGrantAsync(outsider, foreignWs, workspaceGrant.Value.GrantId)).Error!.Code);
+
+        // Asides: a thread belongs to one workspace; outsiders neither post, read nor promote there.
+        var thread = ThreadId.New();
+        var aside = await service.PostAsideMessageAsync(owner, Workspace, thread, "internal note");
+        Assert.True(aside.IsSuccess);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await service.PostAsideMessageAsync(outsider, Workspace, thread, "x")).Error!.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await service.PostAsideMessageAsync(outsider, foreignWs, thread, "x")).Error!.Code);
+        Assert.Empty((await service.ListAsideMessagesAsync(outsider, thread)).Value);
+        Assert.Single((await service.ListAsideMessagesAsync(owner, thread)).Value);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await service.PromoteAsideAsync(outsider, thread, aside.Value.EventId, CancellationToken.None)).Error!.Code);
+
+        // Needs you: claim, release and answer stay inside the request's workspace.
+        var request = OpenRequest(Workspace, ProjectId.New());
+        await service.RegisterNeedsYouRequestAsync(request);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await service.ClaimNeedsYouAsync(request.RequestId, outsider)).Error!.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await service.ClaimNeedsYouAsync(request.RequestId, unscoped)).Error!.Code);
+        var claim = await service.ClaimNeedsYouAsync(request.RequestId, owner);
+        Assert.True(claim.IsSuccess);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await service.ReleaseNeedsYouAsync(request.RequestId, outsider, claim.Value.Version)).Error!.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await service.AnswerNeedsYouAsync(request.RequestId, outsider, """{"approved":true}""")).Error!.Code);
+        Assert.True((await service.AnswerNeedsYouAsync(request.RequestId, owner, """{"approved":true}""")).IsSuccess);
+    }
+
     // -------------------------------------------------------------------------
     // Private notes isolation
     // -------------------------------------------------------------------------
@@ -738,7 +804,7 @@ public sealed class MultiplayerSemanticsTests
         Principal owner = Owner();
         Principal collab = Collaborator();
         var soloWs = WorkspaceId.New();
-        var teamWs = WorkspaceId.New();
+        var teamWs = Workspace;
         var projectId = ProjectId.New();
 
         Assert.False(harness.Service.ShouldRequireLearningApproval(1));
@@ -751,7 +817,7 @@ public sealed class MultiplayerSemanticsTests
 
         // 1-member workspace allows direct apply.
         var soloProposal = await harness.Service.SubmitLearningProposalAsync(
-            collab, soloWs, projectId, "BOT.md", 1, "+Always run unit tests.");
+            collab with { WorkspaceId = soloWs }, soloWs, projectId, "BOT.md", 1, "+Always run unit tests.");
         Assert.True(soloProposal.IsSuccess);
         Assert.Equal(LearningProposalState.Approved, soloProposal.Value.State);
 
@@ -783,7 +849,7 @@ public sealed class MultiplayerSemanticsTests
     public async Task AuditLog_FilterByActorProjectKind_AndExportDeterministicJsonl()
     {
         await using SqliteHarness harness = await SqliteHarness.CreateAsync();
-        var workspaceId = WorkspaceId.New();
+        var workspaceId = Workspace;
         var projectA = ProjectId.New();
         var projectB = ProjectId.New();
         Principal alice = Collaborator();

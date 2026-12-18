@@ -1,13 +1,55 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Noe.Contracts.Policy;
 using Noe.Primitives;
 using Noe.Secrets.Masking;
 
 namespace Noe.Identity.Shares;
+
+/// <summary>
+/// <see cref="ISecretRedactor"/> over a masker factory, such as the vault's snapshot masker
+/// (<c>VaultService.CreateSnapshotMasker</c>), so every vault value and its encoded forms are redacted.
+/// One masker per input keeps chunk carry state from leaking across fields.
+/// </summary>
+public sealed class DelegateSecretRedactor : ISecretRedactor
+{
+    private readonly Func<StreamingSecretMasker> _createMasker;
+    private readonly int _chunkSize;
+
+    public DelegateSecretRedactor(Func<StreamingSecretMasker> createMasker, int chunkSize = 4096)
+    {
+        _createMasker = createMasker ?? throw new ArgumentNullException(nameof(createMasker));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkSize);
+        _chunkSize = chunkSize;
+    }
+
+    public ValueTask<string> RedactAsync(string input, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(input))
+        {
+            return ValueTask.FromResult(input);
+        }
+
+        var masker = _createMasker();
+        var builder = new StringBuilder(input.Length);
+        ReadOnlySpan<char> remaining = input.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            int take = Math.Min(_chunkSize, remaining.Length);
+            builder.Append(masker.ProcessChunk(remaining[..take]));
+            remaining = remaining[take..];
+        }
+
+        builder.Append(masker.Flush());
+        return ValueTask.FromResult(builder.ToString());
+    }
+}
 
 /// <summary>
 /// <see cref="ISecretRedactor"/> adapter backed by <see cref="StreamingSecretMasker"/>.
@@ -72,13 +114,23 @@ public sealed class StreamingSecretMaskerRedactor : ISecretRedactor
 /// </summary>
 public sealed class ShareSnapshotFreezer
 {
+    public const string RedactorNotConfiguredMessage =
+        "Share snapshots cannot be frozen without a configured secret redactor.";
+
     private static readonly byte[] DigestDomainTag = "Noe.ShareSnapshot.Content.v1"u8.ToArray();
     private readonly ISecretRedactor _redactor;
+    private readonly bool _allowUnredactedForTesting;
 
-    public ShareSnapshotFreezer(ISecretRedactor? redactor = null)
+    /// <param name="redactor">The secret redactor. Without a configured one, freezing fails closed.</param>
+    /// <param name="allowUnredactedForTesting">Test-only opt-in that permits an unconfigured redactor. Never set it in production.</param>
+    public ShareSnapshotFreezer(ISecretRedactor? redactor = null, bool allowUnredactedForTesting = false)
     {
         _redactor = redactor ?? NoOpSecretRedactor.Instance;
+        _allowUnredactedForTesting = allowUnredactedForTesting;
     }
+
+    /// <summary>Whether <see cref="FreezeAsync"/> will run: a configured redactor, or the explicit test opt-in.</summary>
+    public bool CanFreeze => _redactor.IsConfigured || _allowUnredactedForTesting;
 
     public async ValueTask<FrozenShareSnapshotContent> FreezeAsync(
         ShareSnapshotId snapshotId,
@@ -89,6 +141,10 @@ public sealed class ShareSnapshotFreezer
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(source);
+        if (!CanFreeze)
+        {
+            throw new InvalidOperationException(RedactorNotConfiguredMessage);
+        }
 
         string title = await _redactor.RedactAsync(source.Title ?? string.Empty, ct).ConfigureAwait(false);
         string sourceRef = await _redactor.RedactAsync(source.SourceRef ?? string.Empty, ct).ConfigureAwait(false);
@@ -134,13 +190,13 @@ public sealed class ShareSnapshotFreezer
 
         ImmutableArray<FrozenShareSnapshotItem> items = frozenItems.ToImmutable();
 
+        // Never trust caller-rendered bodies: they bypass item stripping. Render from the filtered, redacted items,
+        // then redact the rendered output once more in case encoding produced a registered form (T15-M2).
         string? frozenJson = source.JsonBody is null
             ? null
-            : await _redactor.RedactAsync(source.JsonBody, ct).ConfigureAwait(false);
+            : await _redactor.RedactAsync(RenderReadOnlyJson(title, items), ct).ConfigureAwait(false);
 
-        string frozenHtml = source.HtmlBody is not null
-            ? await _redactor.RedactAsync(source.HtmlBody, ct).ConfigureAwait(false)
-            : RenderReadOnlyHtml(title, items);
+        string frozenHtml = await _redactor.RedactAsync(RenderReadOnlyHtml(title, items), ct).ConfigureAwait(false);
 
         Sha256Digest contentDigest = ComputeContentDigest(
             kind,
@@ -200,6 +256,38 @@ public sealed class ShareSnapshotFreezer
 
         sb.Append("</body></html>");
         return sb.ToString();
+    }
+
+    private static string RenderReadOnlyJson(string title, ImmutableArray<FrozenShareSnapshotItem> items)
+    {
+        var buffer = new ArrayBufferWriter<byte>(512);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("title", title);
+            writer.WriteStartArray("items");
+            foreach (FrozenShareSnapshotItem item in items)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("kind", item.Kind.ToString());
+                writer.WriteString("author", item.Author);
+                writer.WriteString("body", item.Body);
+                writer.WriteString("createdAt", item.CreatedAt.ToUniversalTime());
+                writer.WriteStartObject("metadata");
+                foreach (string key in item.Metadata.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+                {
+                    writer.WriteString(key, item.Metadata[key]);
+                }
+
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
     private static Sha256Digest ComputeContentDigest(

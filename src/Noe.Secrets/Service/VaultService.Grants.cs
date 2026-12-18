@@ -33,15 +33,22 @@ public sealed partial class VaultService
             ttl <= TimeSpan.Zero || ttl > TimeSpan.FromHours(12))
             return Invalid<ExecutionGrant>();
 
-        if (!Admin(actor))
+        if (!(InstanceAdmin(actor) || WorkspaceOwner(actor)) || !await MembershipConfirmed(actor, ct))
             return Denied<ExecutionGrant>();
         long generation;
+        WorkspaceId? owner;
         lock (_gate)
         {
             CheckOpen();
             generation = Generation(peer);
+            if (!_state.Records.TryGetValue(secret, out var located))
+                return Missing<ExecutionGrant>();
+            // A workspace owner may grant only secrets its own workspace owns (T15-H1).
+            if (!MayUse(actor, located))
+                return Denied<ExecutionGrant>();
+            owner = located.OwnerWorkspaceId;
         }
-        var resource = new ResourceRef("secret", secret.Value, project);
+        var resource = new ResourceRef("secret", secret.Value, project, owner);
         if (!await Allowed(actor, "vault.grant", resource, ct) ||
             !await Allowed(recipient, "credential.execution_grant", resource, ct))
             return Denied<ExecutionGrant>();
@@ -52,7 +59,7 @@ public sealed partial class VaultService
             if (!_state.Records.TryGetValue(secret, out var row))
                 return Missing<ExecutionGrant>();
             // Authorization may have crossed a peer revocation. Never promote a stale request.
-            if (generation != Generation(peer) || !CanGrant(row, tier, project, provider))
+            if (generation != Generation(peer) || !MayUse(actor, row) || !CanGrant(row, tier, project, provider))
                 return Denied<ExecutionGrant>();
 
             var now = _clock.GetUtcNow();
@@ -90,7 +97,7 @@ public sealed partial class VaultService
     {
         if (peer == default)
             return Invalid<long>();
-        if (!Admin(actor) || !await Allowed(actor, "peer.revoke", new("peer", peer.Value), ct) || !SteppedUp(actor))
+        if (!InstanceAdmin(actor) || !await Allowed(actor, "peer.revoke", new("peer", peer.Value), ct) || !SteppedUp(actor))
             return Denied<long>();
 
         lock (_gate)

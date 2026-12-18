@@ -215,7 +215,7 @@ public sealed partial class GitHubWebhookIngress : IWebhookIngress
         GitHubInboxCommitResult committed;
         try
         {
-            committed = await _inbox.CommitAsync(record, ct).ConfigureAwait(false);
+            committed = await _inbox.CommitAsync(record, ct, _options.PayloadReplayWindow).ConfigureAwait(false);
         }
         catch (Noe.Queues.Engine.QueueIdempotencyConflictException)
         {
@@ -242,6 +242,8 @@ public sealed partial class GitHubWebhookIngress : IWebhookIngress
                 LogAccepted(_logger, context.DeliveryId, context.EventName, normalized.Envelope.EventType, context.ContentLength);
                 return new GitHubIngressResult(202, committed.Receipt);
             case GitHubInboxCommitStatus.Duplicate:
+                if (committed.Receipt is { } original && original.DeliveryId != context.DeliveryId)
+                    LogRejected(_logger, context.DeliveryId, 200, "payload_replay");
                 return new GitHubIngressResult(200, committed.Receipt);
             default:
                 LogRejected(_logger, context.DeliveryId, 409, "digest_conflict");

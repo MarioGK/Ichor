@@ -29,7 +29,12 @@ public sealed record MergePolicy(
 public sealed record ExternalCheck(string Name, string App);
 public sealed record OutboundDestination(string AllowlistId, string Scheme, string Host, int Port);
 
-/// <summary>Resolved by the trusted host. Missing role and trust level convey no privileges.</summary>
+/// <summary>
+/// Resolved by the trusted host. Missing role and trust level convey no privileges.
+/// <see cref="WorkspaceRole"/> applies only inside <see cref="WorkspaceId"/>: a role without a workspace grants
+/// nothing workspace-scoped. <see cref="IsInstanceAdmin"/> is the distinct instance-level administrator flag; a
+/// workspace <see cref="Noe.Primitives.WorkspaceRole.Owner"/> is never an instance administrator by virtue of that role.
+/// </summary>
 public sealed record Principal(
     [property: JsonRequired] PrincipalKind Kind,
     UserId? UserId = null,
@@ -43,7 +48,26 @@ public sealed record Principal(
     string? DeviceId = null,
     string? SpecialistRole = null,
     RunId? RunId = null,
-    string? ExternalLogin = null);
+    string? ExternalLogin = null,
+    WorkspaceId? WorkspaceId = null,
+    bool IsInstanceAdmin = false);
+
+/// <summary>Workspace scoping shared by every authorization surface.</summary>
+public static class PrincipalWorkspaceScope
+{
+    /// <summary>
+    /// True when <paramref name="principal"/> may act on resources of <paramref name="workspace"/>: trusted
+    /// <see cref="PrincipalKind.System"/> code, an instance-administrator user, or a principal resolved for that
+    /// workspace. A principal without a workspace is never in scope, and only users carry the instance flag.
+    /// </summary>
+    public static bool IsInWorkspace(this Principal principal, WorkspaceId workspace)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        return principal.Kind == PrincipalKind.System
+            || (principal.Kind == PrincipalKind.User && principal.IsInstanceAdmin)
+            || (principal.WorkspaceId is { } own && own != default && own == workspace);
+    }
+}
 
 /// <summary>For example, "http:status" has name "http" and qualifier "status".</summary>
 public sealed record Capability(string Name, string? Qualifier = null);

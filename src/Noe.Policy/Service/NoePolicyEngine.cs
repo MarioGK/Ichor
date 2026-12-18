@@ -183,7 +183,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
 
         return principal.Kind switch
         {
-            PrincipalKind.User => AuthorizeUser(principal, capKey),
+            PrincipalKind.User => AuthorizeUser(principal, capKey, resource),
             PrincipalKind.Peer => AuthorizePeer(principal, capKey),
             PrincipalKind.Handler => principal.HandlerVersionId is { } handlerVersion
                 ? await AuthorizeHandlerAsync(handlerVersion, capability, resource, ct).ConfigureAwait(false)
@@ -591,11 +591,17 @@ public sealed class NoePolicyEngine : IPolicyEngine
         return merged;
     }
 
-    private Decision AuthorizeUser(Principal principal, string capKey)
+    private Decision AuthorizeUser(Principal principal, string capKey, ResourceRef resource)
     {
         if (principal.WorkspaceRole is not { } role)
         {
             return new Decision(false, "User principal is missing WorkspaceRole.");
+        }
+
+        // A workspace role means nothing outside its workspace. Only an instance administrator crosses workspaces.
+        if (resource.WorkspaceId is { } resourceWorkspace && !principal.IsInWorkspace(resourceWorkspace))
+        {
+            return new Decision(false, $"User principal is not scoped to workspace '{resourceWorkspace.Value}' for '{capKey}'.");
         }
 
         if (StepUpCapabilities.Contains(capKey))

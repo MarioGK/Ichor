@@ -47,8 +47,17 @@ public sealed class GitHubIngressOptions
 
     public int MaxDeliveryIdLength { get; set; } = 128;
 
-    /// <summary>Root of the content-addressed payload store and its staging directory.</summary>
-    public string PayloadDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "noe-github-payloads");
+    /// <summary>
+    /// Root of the content-addressed payload store and its staging directory, created owner-only (0700). Defaults to
+    /// <c>$NOE_HOME/github-payloads</c>; with <c>NOE_HOME</c> unset it must be configured. Never a shared temp directory.
+    /// </summary>
+    public string PayloadDirectory { get; set; } = DefaultPayloadDirectory();
+
+    /// <summary>
+    /// A signed body seen again under a different delivery ID within this window is a replay and is deduplicated
+    /// against the original receipt. <see cref="TimeSpan.Zero"/> disables the check.
+    /// </summary>
+    public TimeSpan PayloadReplayWindow { get; set; } = TimeSpan.FromDays(7);
 
     /// <summary>Webhook HMAC secrets. The first is current; later entries are accepted during rotation overlap.</summary>
     public List<string> WebhookSecrets { get; set; } = [];
@@ -118,7 +127,9 @@ public sealed class GitHubIngressOptions
             throw new ArgumentOutOfRangeException(nameof(ReconcileMaxPages), ReconcileMaxPages, "ReconcileMaxPages must be between 1 and 100.");
         if (ReconcileMaxActions is < 1 or > 10_000)
             throw new ArgumentOutOfRangeException(nameof(ReconcileMaxActions), ReconcileMaxActions, "ReconcileMaxActions must be between 1 and 10000.");
-        ArgumentException.ThrowIfNullOrWhiteSpace(PayloadDirectory);
+        if (PayloadReplayWindow < TimeSpan.Zero || PayloadReplayWindow > ReceiptRetention)
+            throw new ArgumentOutOfRangeException(nameof(PayloadReplayWindow), PayloadReplayWindow, "PayloadReplayWindow must be between 0 and ReceiptRetention.");
+        RequirePrivatePayloadDirectory(PayloadDirectory);
         if (!IdTextIsOpaque(UnboundProjectId) || !IdTextIsOpaque(DefaultWorkspaceId))
             throw new ArgumentException("UnboundProjectId and DefaultWorkspaceId must be valid identifiers.");
         foreach (var name in AllowedEvents)
@@ -144,6 +155,26 @@ public sealed class GitHubIngressOptions
     }
 
     private static bool IdTextIsOpaque(string? value) => ProjectId.TryParse(value, out _);
+
+    /// <summary><c>$NOE_HOME/github-payloads</c>, or empty when <c>NOE_HOME</c> is unset.</summary>
+    public static string DefaultPayloadDirectory() =>
+        Environment.GetEnvironmentVariable("NOE_HOME") is { Length: > 0 } home && !string.IsNullOrWhiteSpace(home)
+            ? Path.Combine(home, "github-payloads")
+            : string.Empty;
+
+    /// <summary>Refuses an unset payload directory or the bare system temp directory (T15-L3).</summary>
+    internal static string RequirePrivatePayloadDirectory(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+            throw new InvalidOperationException(
+                "The GitHub payload directory is not configured. Set GitHubIngressOptions.PayloadDirectory or NOE_HOME.");
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(full, temp, comparison) || string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetPathRoot(full) ?? string.Empty), comparison))
+            throw new InvalidOperationException("The GitHub payload directory must be a dedicated directory, not the temp or root directory.");
+        return full;
+    }
 }
 
 /// <summary>GitHub App REST/GraphQL client settings.</summary>
@@ -182,6 +213,17 @@ public sealed class GitHubAppClientOptions
 
     public int MaxPages { get; set; } = 10;
 
+    /// <summary>Repository names (without owner) every installation token is narrowed to by default. Empty: not narrowed.</summary>
+    public List<string> InstallationTokenRepositories { get; set; } = [];
+
+    /// <summary>Repository IDs every installation token is narrowed to by default. Empty: not narrowed.</summary>
+    public List<long> InstallationTokenRepositoryIds { get; set; } = [];
+
+    /// <summary>Permissions (name to read/write/admin) every installation token is narrowed to by default. Empty: not narrowed.</summary>
+    public Dictionary<string, string> InstallationTokenPermissions { get; set; } = new(StringComparer.Ordinal);
+
+    internal GitHubInstallationTokenScope DefaultTokenScope { get; private set; } = GitHubInstallationTokenScope.Unrestricted;
+
     public GitHubAppClientOptions Validate()
     {
         ArgumentNullException.ThrowIfNull(ApiBase);
@@ -200,6 +242,8 @@ public sealed class GitHubAppClientOptions
         if (MaxPages is < 1 or > 100)
             throw new ArgumentOutOfRangeException(nameof(MaxPages), MaxPages, "MaxPages must be between 1 and 100.");
         ArgumentException.ThrowIfNullOrWhiteSpace(UserAgent);
+        DefaultTokenScope = new GitHubInstallationTokenScope(
+            InstallationTokenRepositories, InstallationTokenRepositoryIds, InstallationTokenPermissions);
         return this;
     }
 

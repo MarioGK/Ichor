@@ -42,6 +42,24 @@ public sealed class IdentitySessionOptions
     /// </summary>
     public bool EnforceMeshPeerBinding { get; set; }
 
+    /// <summary>Failed passphrase checks per account before it is locked out (sign-in and step-up share the count).</summary>
+    public int MaxFailedSignInAttempts { get; set; } = 5;
+
+    /// <summary>First lockout. Each further failure doubles it, up to <see cref="MaxSignInLockout"/>. A success resets.</summary>
+    public TimeSpan InitialSignInLockout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Longest lockout. Earlier failures are forgotten after twice this long without a failure.</summary>
+    public TimeSpan MaxSignInLockout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Upper bound on remembered account keys, so unknown-handle sprays cannot grow memory without limit.</summary>
+    public int MaxTrackedSignInKeys { get; set; } = 10_000;
+
+    /// <summary>Concurrent PBKDF2 operations allowed process-wide.</summary>
+    public int MaxConcurrentPassphraseHashes { get; set; } = Math.Max(2, Environment.ProcessorCount / 2);
+
+    /// <summary>How long a passphrase check waits for a PBKDF2 slot before failing as rate limited.</summary>
+    public TimeSpan PassphraseHashQueueTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
     internal void Validate()
     {
         static void Positive(TimeSpan value, string name)
@@ -62,6 +80,17 @@ public sealed class IdentitySessionOptions
             throw new ArgumentOutOfRangeException(nameof(PassphraseIterations), PassphraseIterations, "Too few PBKDF2 iterations.");
         if (MinPassphraseLength is < 1 or > 256)
             throw new ArgumentOutOfRangeException(nameof(MinPassphraseLength), MinPassphraseLength, "Must be between 1 and 256.");
+        if (MaxFailedSignInAttempts is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(MaxFailedSignInAttempts), MaxFailedSignInAttempts, "Must be between 1 and 100.");
+        Positive(InitialSignInLockout, nameof(InitialSignInLockout));
+        if (MaxSignInLockout < InitialSignInLockout || MaxSignInLockout > TimeSpan.FromDays(1))
+            throw new ArgumentOutOfRangeException(nameof(MaxSignInLockout), MaxSignInLockout, "Must be at least the initial lockout and at most one day.");
+        if (MaxTrackedSignInKeys is < 16 or > 10_000_000)
+            throw new ArgumentOutOfRangeException(nameof(MaxTrackedSignInKeys), MaxTrackedSignInKeys, "Must be between 16 and 10,000,000.");
+        if (MaxConcurrentPassphraseHashes is < 1 or > 1024)
+            throw new ArgumentOutOfRangeException(nameof(MaxConcurrentPassphraseHashes), MaxConcurrentPassphraseHashes, "Must be between 1 and 1024.");
+        if (PassphraseHashQueueTimeout <= TimeSpan.Zero || PassphraseHashQueueTimeout > TimeSpan.FromMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(PassphraseHashQueueTimeout), PassphraseHashQueueTimeout, "Must be positive and at most 5 minutes.");
     }
 }
 
@@ -119,6 +148,8 @@ public static class IdentitySessionErrors
     public const string LastOwner = "A workspace must keep at least one owner.";
     public const string NotAuthenticated = "An authenticated user session is required.";
     public const string NotPermitted = "Not permitted.";
+    public const string TooManyAttempts = "Too many failed attempts. Try again later.";
+    public const string Busy = "Sign-in is busy. Try again shortly.";
 
     /// <summary>Whether <paramref name="error"/> asks the caller to run <c>StepUpAsync</c> and retry.</summary>
     public static bool IsStepUpRequired(NoeError? error) =>

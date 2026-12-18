@@ -18,7 +18,10 @@ public sealed class VaultServiceTests : IDisposable
     private const string Value = "sk_sample_private_payload";
     private static readonly byte[] Payload = Encoding.UTF8.GetBytes(Value);
     private static readonly Principal Admin = new(PrincipalKind.System);
-    private static readonly Principal User = new(PrincipalKind.User, UserId.New(), WorkspaceRole.Collaborator, SessionId.New());
+    private static readonly WorkspaceId WorkspaceA = WorkspaceId.New();
+    private static readonly WorkspaceId WorkspaceB = WorkspaceId.New();
+    private static readonly Principal User = new(PrincipalKind.User, UserId.New(), WorkspaceRole.Collaborator, SessionId.New(),
+        WorkspaceId: WorkspaceA);
     private static readonly ProjectId Project = new("p1");
     private static readonly ProviderInstanceId Provider = new("provider1");
     private static readonly Principal Peer = new(PrincipalKind.Peer, PeerId: PeerId.New(),
@@ -33,7 +36,16 @@ public sealed class VaultServiceTests : IDisposable
     public VaultServiceTests()
     {
         _keys = new(VaultKeyMaterial.Generate(clock: _clock), _clock);
-        _vault = new(_keys, _store, _clock);
+        _vault = new(_keys, _store, _clock, AllowAll());
+    }
+
+    /// <summary>The vault fails closed without a policy engine, so tests that exercise vault rules supply one that allows.</summary>
+    private static IPolicyEngine AllowAll()
+    {
+        var policy = Substitute.For<IPolicyEngine>();
+        policy.AuthorizeAsync(Arg.Any<Principal>(), Arg.Any<Capability>(), Arg.Any<ResourceRef>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(new Decision(true)));
+        return policy;
     }
 
     public void Dispose()
@@ -137,7 +149,7 @@ public sealed class VaultServiceTests : IDisposable
             SecretMetadata metadata;
             var target = Target();
             string reference;
-            using (var vault = new VaultService(_keys, store, _clock))
+            using (var vault = new VaultService(_keys, store, _clock, AllowAll()))
             {
                 metadata = (await vault.WriteAsync(Admin, SecretScope.Global, null, "key", Payload, default)).Value;
                 await vault.CreateSecretRequestBindingAsync(Admin, target, default);
@@ -149,7 +161,7 @@ public sealed class VaultServiceTests : IDisposable
             Assert.DoesNotContain(reference, json);
             Assert.DoesNotContain(target.RequestId.Value, json);
             Assert.Single(folder.GetFiles());
-            using var reopened = new VaultService(_keys, new FileVaultStore(path), _clock);
+            using var reopened = new VaultService(_keys, new FileVaultStore(path), _clock, AllowAll());
             Assert.Equal(metadata, Assert.Single((await reopened.ListAsync(Admin, SecretScope.Global, null, default)).Value));
             Assert.Equal("***", Mask(reopened.CreateMasker(), Value));
         }
@@ -182,7 +194,10 @@ public sealed class VaultServiceTests : IDisposable
     [Fact]
     public async Task DiResolvesSharedVaultAndPerStreamMasksWithIndependentRegistrations()
     {
-        using var services = new ServiceCollection().AddNoeVaultService().BuildServiceProvider();
+        using var services = new ServiceCollection()
+            .AddSingleton(AllowAll())
+            .AddSingleton<TimeProvider>(_clock)
+            .AddNoeVaultService().BuildServiceProvider();
         var vault = services.GetRequiredService<VaultService>();
         Assert.Same(vault, services.GetRequiredService<IVaultService>());
         Assert.Same(services.GetRequiredService<OAuthRefreshCoordinator>(), services.GetRequiredService<OAuthRefreshCoordinator>());
@@ -193,6 +208,9 @@ public sealed class VaultServiceTests : IDisposable
         var snapshot = services.GetRequiredService<StreamingSecretMasker>();
         Assert.Equal("***", snapshot.ProcessChunk(Value) + snapshot.Flush());
         await vault.DeleteAsync(Admin, SecretScope.Global, null, two.SecretId, default);
+        // A deleted value stays masked for the retirement grace, then is released.
+        Assert.Equal("***", Mask(vault.CreateMasker(), Value));
+        _clock.Advance(TimeSpan.FromHours(24));
         Assert.Equal(Value, Mask(vault.CreateMasker(), Value));
     }
 
@@ -310,7 +328,7 @@ public sealed class VaultServiceTests : IDisposable
     {
         var store = new FailOnceStore();
         var saved = new HashSet<string>();
-        using var vault = new VaultService(_keys, store, _clock, persistKey: key => saved.Add(key.KeyId));
+        using var vault = new VaultService(_keys, store, _clock, AllowAll(), persistKey: key => saved.Add(key.KeyId));
         var row = (await vault.WriteAsync(Admin, SecretScope.Global, null, "key", Payload, default)).Value;
         store.FailNext = true;
         await Assert.ThrowsAsync<IOException>(() => vault.RotateKeyAsync(Admin).AsTask());
@@ -348,10 +366,10 @@ public sealed class VaultServiceTests : IDisposable
     [Fact]
     public async Task ReadRequiresOwnerStepUpAndPolicyCanDenyOtherwiseAuthorizedOperations()
     {
-        var m = (await _vault.WriteAsync(User, SecretScope.Global, null, "key", Payload, default)).Value;
+        var m = (await _vault.WriteAsync(User, SecretScope.Project, Project.Value, "key", Payload, default)).Value;
         var owner = User with { WorkspaceRole = WorkspaceRole.Owner };
         ValueTask<NoeResult<SecretMetadata>> Reveal(Principal actor) =>
-            _vault.ReadAsync(actor, m.Scope, null, m.SecretId, _ => { }, default);
+            _vault.ReadAsync(actor, m.Scope, m.ScopeId, m.SecretId, _ => { }, default);
         Assert.False((await Reveal(User)).IsSuccess);
         Assert.False((await Reveal(owner)).IsSuccess);
         owner = owner with { StepUpVerifiedAt = _clock.GetUtcNow() };
@@ -366,6 +384,122 @@ public sealed class VaultServiceTests : IDisposable
         var denied = await guarded.WriteAsync(Admin, SecretScope.Global, null, "key", Payload, default);
         Assert.Equal(NoeErrorCode.PolicyDenied, denied.Error?.Code);
         Assert.DoesNotContain(Value, denied.Error!.Message);
+    }
+
+    private Principal OwnerIn(WorkspaceId workspace, bool instanceAdmin = false) =>
+        new(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner, SessionId.New(), StepUpVerifiedAt: _clock.GetUtcNow(),
+            WorkspaceId: workspace, IsInstanceAdmin: instanceAdmin);
+
+    [Fact]
+    public async Task WorkspaceOwnerCannotReachAnotherWorkspacesSecrets()
+    {
+        var ownerA = OwnerIn(WorkspaceA);
+        var ownerB = OwnerIn(WorkspaceB);
+        var row = (await _vault.WriteAsync(ownerA, SecretScope.Project, Project.Value, "deploy_token", Payload, default)).Value;
+
+        string? revealed = null;
+        var foreignRead = await _vault.ReadAsync(ownerB, row.Scope, row.ScopeId, row.SecretId,
+            b => revealed = Encoding.UTF8.GetString(b), default);
+        Assert.Equal(NoeErrorCode.PolicyDenied, foreignRead.Error?.Code);
+        Assert.Null(revealed);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.WriteAsync(ownerB, SecretScope.Project, Project.Value, "deploy_token", "evil"u8.ToArray(), default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.DeleteAsync(ownerB, row.Scope, row.ScopeId, row.SecretId, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.IssueGrantAsync(ownerB, row.SecretId, Peer, Project, Provider, Ttl, default)).Error?.Code);
+        Assert.Empty((await _vault.ListAsync(ownerB, SecretScope.Project, Project.Value, default)).Value);
+
+        // A principal claiming no workspace is not an owner of anything.
+        var unscoped = ownerA with { WorkspaceId = null };
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.ReadAsync(unscoped, row.Scope, row.ScopeId, row.SecretId, _ => { }, default)).Error?.Code);
+
+        // The owning workspace and an instance admin still can.
+        Assert.True((await _vault.ReadAsync(ownerA, row.Scope, row.ScopeId, row.SecretId,
+            b => revealed = Encoding.UTF8.GetString(b), default)).IsSuccess);
+        Assert.Equal(Value, revealed);
+        Assert.Equal(["deploy_token"], (await _vault.ListAsync(ownerA, SecretScope.Project, Project.Value, default)).Value.Select(m => m.Name));
+        Assert.True((await _vault.ReadAsync(OwnerIn(WorkspaceB, instanceAdmin: true), row.Scope, row.ScopeId, row.SecretId,
+            _ => { }, default)).IsSuccess);
+        Assert.True((await _vault.IssueGrantAsync(ownerA, row.SecretId, Peer, Project, Provider, Ttl, default)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task NonAdminWorkspaceOwnerCannotTouchReservedOrGlobalSecrets()
+    {
+        var reserved = (await _vault.WriteAsync(Admin, SecretScope.Global, null, "github_app_private_key", Payload, default)).Value;
+        var global = (await _vault.WriteAsync(Admin, SecretScope.Global, null, "shared_api", Payload, default)).Value;
+        var creator = OwnerIn(WorkspaceB);
+
+        foreach (var row in new[] { reserved, global })
+        {
+            string? leaked = null;
+            var read = await _vault.ReadAsync(creator, row.Scope, row.ScopeId, row.SecretId, b => leaked = Encoding.UTF8.GetString(b), default);
+            Assert.Equal(NoeErrorCode.PolicyDenied, read.Error?.Code);
+            Assert.Null(leaked);
+            Assert.Equal(NoeErrorCode.PolicyDenied, (await _vault.DeleteAsync(creator, row.Scope, row.ScopeId, row.SecretId, default)).Error?.Code);
+            Assert.Equal(NoeErrorCode.PolicyDenied,
+                (await _vault.IssueGrantAsync(creator, row.SecretId, Peer, Project, Provider, Ttl, default)).Error?.Code);
+        }
+
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.WriteAsync(creator, SecretScope.Global, null, "github_app_private_key", "evil"u8.ToArray(), default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.WriteAsync(creator, SecretScope.Project, Project.Value, "vault_master", Payload, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.WriteAsync(creator, SecretScope.Project, Project.Value, "pinned", Payload, adminOnly: true, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await _vault.ListAsync(creator, SecretScope.Global, null, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await _vault.RotateKeyAsync(creator)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await _vault.RevokePeerGrantsAsync(creator, Peer.PeerId!.Value, default)).Error?.Code);
+
+        // An instance admin needs step-up too.
+        var admin = OwnerIn(WorkspaceB, instanceAdmin: true);
+        Assert.True((await _vault.ReadAsync(admin, reserved.Scope, null, reserved.SecretId, _ => { }, default)).IsSuccess);
+        _clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await _vault.ReadAsync(admin, reserved.Scope, null, reserved.SecretId, _ => { }, default)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task MembershipCheckerRevokesStaleWorkspaceClaims()
+    {
+        var membership = Substitute.For<IWorkspaceMembershipChecker>();
+        var ownerA = OwnerIn(WorkspaceA);
+        membership.IsActiveMemberAsync(ownerA.UserId!.Value, WorkspaceA, WorkspaceRole.Owner, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(true));
+        using var vault = new VaultService(_keys, new InMemoryVaultStore(), _clock, AllowAll(), membership: membership);
+        var row = (await vault.WriteAsync(ownerA, SecretScope.Project, Project.Value, "ci_token", Payload, default)).Value;
+        Assert.True((await vault.ReadAsync(ownerA, row.Scope, row.ScopeId, row.SecretId, _ => { }, default)).IsSuccess);
+
+        membership.IsActiveMemberAsync(ownerA.UserId!.Value, WorkspaceA, WorkspaceRole.Owner, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(false));
+        Assert.Equal(NoeErrorCode.PolicyDenied,
+            (await vault.ReadAsync(ownerA, row.Scope, row.ScopeId, row.SecretId, _ => { }, default)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task MissingPolicyEngineFailsClosed()
+    {
+        using var unguarded = new VaultService(_keys, new InMemoryVaultStore(), _clock);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await unguarded.WriteAsync(Admin, SecretScope.Global, null, "key", Payload, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await unguarded.ListAsync(Admin, SecretScope.Global, null, default)).Error?.Code);
+        Assert.Equal(NoeErrorCode.PolicyDenied, (await unguarded.RotateKeyAsync(Admin)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task OverwrittenValueStaysMaskedForTheRetirementGrace()
+    {
+        var row = await Write();
+        await _vault.WriteAsync(Admin, row.Scope, row.ScopeId, row.Name, "replacement-value"u8.ToArray(), default);
+        Assert.Equal("***", Mask(_vault.CreateMasker(), Value));
+        Assert.Equal("***", Mask(_vault.CreateMasker(), "replacement-value"));
+
+        _clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
+        Assert.Equal("***", Mask(_vault.CreateMasker(), Value));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(Value, Mask(_vault.CreateMasker(), Value));
+        Assert.Equal("***", Mask(_vault.CreateMasker(), "replacement-value"));
     }
 
     [Fact]
@@ -483,5 +617,44 @@ public sealed class VaultServiceTests : IDisposable
         Assert.IsType<RefreshFailed>(failure);
         Assert.DoesNotContain(Value, failure.ToString());
         Assert.IsType<Refreshed>(await coordinator.RefreshIfAuthorityAsync(grant, anchor, _ => Task.CompletedTask));
+    }
+
+    [Fact]
+    public async Task OAuthHungExchangeTimesOutAndFreesTheFlightForARetry()
+    {
+        var coordinator = new OAuthRefreshCoordinator(_clock);
+        var grant = new OAuthGrantId("hung");
+        var anchor = PeerId.New();
+        coordinator.RegisterAuthority(grant, anchor);
+        var hung = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = CancellationToken.None;
+        var calls = 0;
+
+        var first = coordinator.RefreshIfAuthorityAsync(grant, anchor, token =>
+        {
+            Interlocked.Increment(ref calls);
+            observed = token;
+            return hung.Task; // Ignores the token, like a stuck upstream.
+        });
+        var joined = coordinator.RefreshIfAuthorityAsync(grant, anchor, _ => Task.CompletedTask);
+        Assert.False(first.IsCompleted);
+        Assert.Equal(1, calls);
+
+        _clock.Advance(OAuthRefreshCoordinator.DefaultExchangeTimeout - TimeSpan.FromMilliseconds(1));
+        Assert.False(first.IsCompleted);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.IsType<RefreshFailed>(await first.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.IsType<RefreshFailed>(await joined.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(observed.IsCancellationRequested);
+
+        Assert.IsType<Refreshed>(await coordinator.RefreshIfAuthorityAsync(grant, anchor, _ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.CompletedTask;
+        }));
+        Assert.Equal(2, calls);
+        hung.SetException(new InvalidOperationException(Value)); // A late fault of the abandoned exchange is observed.
+        Assert.True(await coordinator.TransferAuthorityAsync(grant, anchor, PeerId.New()));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OAuthRefreshCoordinator(_clock, TimeSpan.Zero));
     }
 }

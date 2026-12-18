@@ -19,7 +19,7 @@ public sealed partial class VaultService
     public async ValueTask<NoeResult<VaultKeyId>> RotateKeyAsync(
         Principal actor, TimeSpan? overlap = null, CancellationToken ct = default)
     {
-        if (!Admin(actor) || !await Allowed(actor, "secret.rotate", new("vault", "keys"), ct) || !SteppedUp(actor))
+        if (!InstanceAdmin(actor) || !await Allowed(actor, "secret.rotate", new("vault", "keys"), ct) || !SteppedUp(actor))
             return Denied<VaultKeyId>();
         var duration = overlap ?? VaultKeyRing.DefaultOverlap;
         lock (_gate)
@@ -139,6 +139,7 @@ public sealed partial class VaultService
     {
         _deadline = _requests.Values.Select(r => (DateTimeOffset?)r.Target.ExpiresAt)
             .Concat(_grants.Values.Select(g => (DateTimeOffset?)g.Grant.ExpiresAt))
+            .Concat(_expiringMasks.Values.Select(until => (DateTimeOffset?)until))
             .Append(_keys.OverlapEndsAt).Min();
         var due = _deadline - _clock.GetUtcNow();
         _timer.Change(due is null ? Timeout.InfiniteTimeSpan :

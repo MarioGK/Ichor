@@ -46,6 +46,7 @@ public static class GitHubIngressSchemaSql
             expires_at_ms INTEGER NOT NULL
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_received ON github_inbox_deliveries(received_at_ms);
+        CREATE INDEX IF NOT EXISTS ix_github_inbox_deliveries_payload ON github_inbox_deliveries(payload_digest, event_name, received_at_ms);
         """;
 }
 
@@ -102,7 +103,14 @@ public sealed class GitHubInboxStore
         }
     }
 
-    public async ValueTask<GitHubInboxCommitResult> CommitAsync(GitHubInboxRecord record, CancellationToken ct = default)
+    /// <param name="record">The delivery to commit.</param>
+    /// <param name="payloadReplayWindow">
+    /// When positive, a new delivery ID whose event and payload digest match a delivery received within this window is
+    /// a replay of a captured signed body: it is deduplicated against the original receipt and enqueues nothing.
+    /// </param>
+    /// <param name="ct">Cancellation.</param>
+    public async ValueTask<GitHubInboxCommitResult> CommitAsync(GitHubInboxRecord record, CancellationToken ct = default,
+        TimeSpan? payloadReplayWindow = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
@@ -113,6 +121,14 @@ public sealed class GitHubInboxStore
             token.ThrowIfCancellationRequested();
             // Sample the term under the writer: a deposed authority must not admit work.
             var term = _currentTerm?.Invoke() ?? default;
+            if (payloadReplayWindow is { } window && window > TimeSpan.Zero && ReadReceiptStatus(unit, deliveryId) is null &&
+                FindPayloadReplayOriginal(unit, delivery, window) is { } original)
+            {
+                // Same signed bytes under a fresh delivery ID: a replay, never a new event (T15-L2).
+                return ValueTask.FromResult(new GitHubInboxCommitResult(
+                    GitHubInboxCommitStatus.Duplicate, ReadReceipt(unit, original, deduplicated: true)));
+            }
+
             bool isNew;
             try
             {
@@ -212,6 +228,19 @@ public sealed class GitHubInboxStore
         }
 
         return found;
+    }
+
+    private static string? FindPayloadReplayOriginal(IWriteUnit unit, GitHubDeliveryContext delivery, TimeSpan window)
+    {
+        long since = (delivery.ReceivedAt - window).ToUnixTimeMilliseconds();
+        using var query = Command(unit, """
+            SELECT d.delivery_id FROM github_inbox_deliveries d
+            JOIN inbox_receipts r ON r.source = $source AND r.delivery_id = d.delivery_id
+            WHERE d.payload_digest = $digest AND d.event_name = $name AND d.delivery_id <> $delivery AND d.received_at_ms >= $since
+            ORDER BY d.received_at_ms LIMIT 1
+            """, ("$source", Source), ("$digest", delivery.PayloadDigest.Value), ("$name", delivery.EventName),
+            ("$delivery", delivery.DeliveryId), ("$since", since));
+        return query.ExecuteScalar() as string;
     }
 
     private static string? ReadReceiptStatus(IWriteUnit unit, string deliveryId)

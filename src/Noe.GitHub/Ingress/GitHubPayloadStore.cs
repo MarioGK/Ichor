@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Noe.Primitives;
 
 namespace Noe.GitHub.Ingress;
@@ -6,6 +7,7 @@ namespace Noe.GitHub.Ingress;
 /// Content-addressed store for verified webhook bodies: <c>{root}/sha256/{aa}/{digest}.json</c>. A payload is
 /// flushed to disk before the receipt that references it commits (write, fsync, then reference). Staging files
 /// for in-flight requests live in <c>{root}/staging</c> on the same volume so promotion is an atomic rename.
+/// The root is owner-only (0700 on Unix), and a stored file is re-hashed before it is trusted or served.
 /// </summary>
 public sealed class GitHubPayloadStore
 {
@@ -17,8 +19,24 @@ public sealed class GitHubPayloadStore
     public GitHubPayloadStore(GitHubIngressOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _root = Path.GetFullPath(options.PayloadDirectory);
+        _root = GitHubIngressOptions.RequirePrivatePayloadDirectory(options.PayloadDirectory);
         StagingDirectory = Path.Combine(_root, "staging");
+        CreatePrivateDirectory(_root);
+    }
+
+    private static void CreatePrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+            return;
+        }
+
+        const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(path, OwnerOnly);
+        // CreateDirectory leaves an existing directory's mode alone; tighten it too.
+        if (File.GetUnixFileMode(path) != OwnerOnly)
+            File.SetUnixFileMode(path, OwnerOnly);
     }
 
     public string StagingDirectory { get; }
@@ -43,14 +61,59 @@ public sealed class GitHubPayloadStore
 
     public bool Exists(Sha256Digest digest) => File.Exists(PathFor(digest));
 
-    /// <summary>Opens a stored payload for reading, or null when it is not present.</summary>
+    /// <summary>
+    /// Opens a stored payload for reading, or null when it is not present. The bytes are re-hashed first; a file
+    /// that no longer matches its content address throws <see cref="InvalidDataException"/> rather than being served.
+    /// </summary>
     public Stream? OpenRead(Sha256Digest digest)
     {
         var path = PathFor(digest);
-        if (!File.Exists(path))
+        FileStream stream;
+        try
+        {
+            // FileShare.Read keeps writers out between the integrity check and the caller's read.
+            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
             return null;
-        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+
+        try
+        {
+            if (!Matches(stream, digest))
+                throw new InvalidDataException($"Stored GitHub payload {digest.Value} failed its integrity check.");
+            stream.Position = 0;
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Whether the stored file for <paramref name="digest"/> exists and still hashes to it.</summary>
+    public bool Verify(Sha256Digest digest)
+    {
+        try
+        {
+            using var stream = new FileStream(PathFor(digest), FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
+                FileOptions.SequentialScan);
+            return Matches(stream, digest);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    private static bool Matches(Stream stream, Sha256Digest digest)
+    {
+        Span<byte> actual = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(stream, actual);
+        return string.Equals(Convert.ToHexStringLower(actual), digest.Value, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Durably stores a verified body and returns its storage reference.</summary>
@@ -59,8 +122,14 @@ public sealed class GitHubPayloadStore
         ArgumentNullException.ThrowIfNull(body);
         var target = PathFor(body.Digest);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        // An existing file is trusted only if it still hashes to its address; a tampered one is replaced.
+        bool replaceTampered = false;
         if (File.Exists(target))
-            return FormatRef(body.Digest);
+        {
+            if (Verify(body.Digest))
+                return FormatRef(body.Digest);
+            replaceTampered = true;
+        }
 
         string staged;
         if (body.IsInline)
@@ -92,9 +161,9 @@ public sealed class GitHubPayloadStore
 
         try
         {
-            File.Move(staged, target, overwrite: false);
+            File.Move(staged, target, overwrite: replaceTampered);
         }
-        catch (IOException) when (File.Exists(target))
+        catch (IOException) when (!replaceTampered && File.Exists(target))
         {
             // A concurrent delivery of identical bytes won the rename. Content addressing makes them equal.
             GitHubWebhookBodySpooler.TryDelete(staged);

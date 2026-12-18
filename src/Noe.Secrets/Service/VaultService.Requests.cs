@@ -29,8 +29,11 @@ public sealed partial class VaultService
     public async ValueTask<NoeResult<SecretRequestBinding>> CreateSecretRequestBindingAsync(
         Principal actor, SecretRequestTarget target, CancellationToken ct)
     {
-        if (!Admin(actor) || !await Allowed(actor, "vault.request",
-                new("request", target.RequestId.Value, target.ProjectId), ct))
+        // A workspace owner may only open requests for projects a registered ownership source places in its workspace.
+        if (!(InstanceAdmin(actor) || WorkspaceOwner(actor)) || !await MembershipConfirmed(actor, ct) ||
+            !await ScopeOwnedByActor(actor, SecretScope.Project, target.ProjectId.Value, required: true, ct) ||
+            !await Allowed(actor, "vault.request", new("request", target.RequestId.Value, target.ProjectId,
+                InstanceAdmin(actor) ? null : actor.WorkspaceId), ct))
             return Denied<SecretRequestBinding>();
         if (target.RequestId == default || target.Version < 1 || target.Claimant == default ||
             target.SessionId == default || target.ProjectId == default || string.IsNullOrWhiteSpace(target.Operation) ||

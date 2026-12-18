@@ -592,6 +592,79 @@ public sealed class GitHubIngressTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SameSignedBodyUnderANewDeliveryIdIsAReplayWithinTheWindow()
+    {
+        var body = GitHubIngressPayloads.PullRequestSynchronize(title: "replayed");
+
+        var first = await _f.SendAsync("d-replay-original", "pull_request", body);
+        var replay = await _f.SendAsync("d-replay-copy", "pull_request", body);
+
+        Assert.Equal(202, first.StatusCode);
+        Assert.Equal(200, replay.StatusCode);
+        Assert.True(replay.Duplicate);
+        Assert.Equal(first.Receipt!.WebhookId, replay.Receipt!.WebhookId);
+        Assert.Equal("d-replay-original", replay.Receipt.DeliveryId);
+        Assert.Equal(1L, _f.Receipts);
+        Assert.Equal(1L, _f.QueueItems);
+
+        // Outside the window the same bytes are a new delivery again.
+        _f.Clock.Advance(_f.Options.PayloadReplayWindow + TimeSpan.FromSeconds(1));
+        var later = await _f.SendAsync("d-replay-later", "pull_request", body);
+        Assert.Equal(202, later.StatusCode);
+        Assert.Equal(2L, _f.QueueItems);
+    }
+
+    [Fact]
+    public async Task StoredPayloadsAreOwnerOnlyAndReHashedBeforeTheyAreTrusted()
+    {
+        var body = GitHubIngressPayloads.PullRequestSynchronize(title: "integrity");
+        var first = await _f.SendAsync("d-integrity-1", "pull_request", body);
+        Assert.Equal(202, first.StatusCode);
+        var digest = first.Receipt!.PayloadDigest;
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(_f.Options.PayloadDirectory));
+        }
+
+        using (var intact = _f.Payloads.OpenRead(digest))
+        {
+            Assert.NotNull(intact);
+            using var copy = new MemoryStream();
+            intact.CopyTo(copy);
+            Assert.Equal(body, copy.ToArray());
+        }
+
+        var path = _f.Payloads.PathFor(digest);
+        var tampered = body.ToArray();
+        tampered[^2] ^= 0x01;
+        File.WriteAllBytes(path, tampered);
+        Assert.False(_f.Payloads.Verify(digest));
+        Assert.Throws<InvalidDataException>(() => _f.Payloads.OpenRead(digest));
+
+        // A redelivery of the genuine bytes replaces the tampered file instead of trusting it.
+        var redelivered = await _f.SendAsync("d-integrity-1", "pull_request", body);
+        Assert.Equal(200, redelivered.StatusCode);
+        Assert.True(_f.Payloads.Verify(digest));
+        Assert.Equal(body, File.ReadAllBytes(path));
+        Assert.Null(_f.Payloads.OpenRead(Sha256Digest.Compute("never stored")));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("/")]
+    [InlineData("TEMP")]
+    public void PayloadDirectoryMustBeAnExplicitPrivateLocation(string directory)
+    {
+        var configured = directory == "TEMP" ? Path.GetTempPath() : directory;
+        var options = new GitHubIngressOptions { PayloadDirectory = configured, WebhookSecrets = [GitHubIngressFixture.Secret], AppId = 777 };
+
+        Assert.Throws<InvalidOperationException>(() => options.Validate());
+        Assert.Throws<InvalidOperationException>(() => new GitHubPayloadStore(options));
+    }
+
+    [Fact]
     public async Task HeadersAreValidatedBeforeTheBodyIsRead()
     {
         var body = GitHubIngressPayloads.PullRequestSynchronize();
@@ -1082,6 +1155,38 @@ public sealed class GitHubIngressAppClientTests : IDisposable
         _clock.Advance(TimeSpan.FromMinutes(6)); // Within 5 minutes of expiry: refresh.
         await client.GetPullRequestAsync(Repo, 7);
         Assert.Equal(2, _github.Requests.Count(r => r.Path == "/app/installations/42/access_tokens"));
+    }
+
+    [Fact]
+    public async Task InstallationTokensAreNarrowedToTheConfiguredRepositoriesAndPermissions()
+    {
+        _github.Route("GET /repos/octo/repo/pulls/7", _ => Json(HttpStatusCode.OK, PullRequestJson()));
+        using (var unrestricted = Client())
+        {
+            await unrestricted.GetPullRequestAsync(Repo, 7);
+        }
+
+        Assert.Equal("{}", Assert.Single(_github.Requests, r => r.Path == "/app/installations/42/access_tokens").Body);
+
+        using var narrowed = Client(configure: o =>
+        {
+            o.InstallationTokenRepositories.Add("repo");
+            o.InstallationTokenRepositoryIds.Add(1296269);
+            o.InstallationTokenPermissions["pull_requests"] = "read";
+            o.InstallationTokenPermissions["contents"] = "write";
+        });
+        await narrowed.GetPullRequestAsync(Repo, 7);
+
+        var exchange = _github.Requests.Where(r => r.Path == "/app/installations/42/access_tokens").Last();
+        using var json = JsonDocument.Parse(exchange.Body!);
+        Assert.Equal(["repo"], json.RootElement.GetProperty("repositories").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal([1296269L], json.RootElement.GetProperty("repository_ids").EnumerateArray().Select(e => e.GetInt64()));
+        var permissions = json.RootElement.GetProperty("permissions");
+        Assert.Equal("read", permissions.GetProperty("pull_requests").GetString());
+        Assert.Equal("write", permissions.GetProperty("contents").GetString());
+
+        Assert.Throws<ArgumentException>(() => Client(configure: o => o.InstallationTokenPermissions["contents"] = "owner"));
+        Assert.Throws<ArgumentException>(() => Client(configure: o => o.InstallationTokenRepositories.Add("octo/repo")));
     }
 
     [Fact]

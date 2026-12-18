@@ -130,6 +130,13 @@ public sealed class ShareSnapshotService : IShareSnapshotService
             return NoeResult<string>.Failure(NoeErrorCode.NotFound, "Share snapshot not found or revoked.");
         }
 
+        if (!actor.IsInWorkspace(stored.Record.WorkspaceId))
+        {
+            return NoeResult<string>.Failure(
+                NoeErrorCode.PolicyDenied,
+                "Share tokens may only be issued by members of the snapshot's workspace.");
+        }
+
         if (stored.Record.PublicRoute && actor.WorkspaceRole != WorkspaceRole.Owner)
         {
             return NoeResult<string>.Failure(
@@ -302,6 +309,13 @@ public sealed class ShareSnapshotService : IShareSnapshotService
             return NoeResult<ShareSnapshotRecord>.Failure(NoeErrorCode.NotFound, "Share snapshot not found.");
         }
 
+        if (!actor.IsInWorkspace(stored.Record.WorkspaceId))
+        {
+            return NoeResult<ShareSnapshotRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                "Share snapshots may only be revoked by members of their workspace.");
+        }
+
         if (actor.WorkspaceRole != WorkspaceRole.Owner && stored.Record.CreatedBy != actor.UserId)
         {
             return NoeResult<ShareSnapshotRecord>.Failure(
@@ -346,6 +360,13 @@ public sealed class ShareSnapshotService : IShareSnapshotService
         ShareSnapshotSourceDocument source,
         CancellationToken ct)
     {
+        if (!_freezer.CanFreeze)
+        {
+            return NoeResult<ShareSnapshotRecord>.Failure(
+                NoeErrorCode.CapabilityNotSupported,
+                ShareSnapshotFreezer.RedactorNotConfiguredMessage);
+        }
+
         DateTimeOffset now = _timeProvider.GetUtcNow();
         DateTimeOffset expiresAt = request.ExpiresAt ?? now.AddDays(_options.DefaultExpiryDays);
 
@@ -415,6 +436,13 @@ public sealed class ShareSnapshotService : IShareSnapshotService
             return NoeResult<ShareSnapshotRecord>.Failure(
                 NoeErrorCode.PolicyDenied,
                 "Only workspace owners and collaborators may freeze share snapshots.");
+        }
+
+        if (!actor.IsInWorkspace(request.WorkspaceId))
+        {
+            return NoeResult<ShareSnapshotRecord>.Failure(
+                NoeErrorCode.PolicyDenied,
+                "Share snapshots may only be frozen by members of the target workspace.");
         }
 
         if (request.PublicRoute && actor.WorkspaceRole != WorkspaceRole.Owner)
