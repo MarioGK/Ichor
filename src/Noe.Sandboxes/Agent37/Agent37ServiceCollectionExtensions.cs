@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 
 namespace Noe.Sandboxes.Agent37;
@@ -85,16 +86,14 @@ public static class Agent37ServiceCollectionExtensions
             return new Agent37WebhookVerifier(timeProvider, opts.WebhookReplayWindow);
         });
 
-        services.AddSingleton(sp =>
-        {
-            IDeletionReceiptVerifier verifier = ResolveDeletionReceiptVerifier(sp);
-            return new Agent37SandboxProvider(
-                sp.GetRequiredService<Agent37ManagementClient>(),
-                sp.GetRequiredService<Agent37GuestClient>(),
-                sp.GetRequiredService<Agent37ClientOptions>(),
-                verifier,
-                sp.GetRequiredService<TimeProvider>());
-        });
+        // The lifecycle verifier also depends on the writer. Neither should take noe.db.lock before migration.
+        services.AddSingleton(sp => new Agent37SandboxProvider(
+            sp.GetRequiredService<Agent37ManagementClient>(),
+            sp.GetRequiredService<Agent37GuestClient>(),
+            sp.GetRequiredService<Agent37ClientOptions>(),
+            () => ResolveDeletionReceiptVerifier(sp),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<ISqliteWriteExecutor>));
 
         services.AddSingleton<ISandboxProvider>(sp => sp.GetRequiredService<Agent37SandboxProvider>());
 

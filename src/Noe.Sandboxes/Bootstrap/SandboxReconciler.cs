@@ -40,6 +40,35 @@ public sealed class SandboxReconciler
         _logger = logger ?? NullLogger<SandboxReconciler>.Instance;
     }
 
+    internal static Dictionary<string, string> ManagedMetadata(
+        IReadOnlyDictionary<string, string>? additional = null, string? intentId = null)
+    {
+        var filter = additional is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(additional, StringComparer.Ordinal);
+        filter[SandboxBootstrapOptions.DefaultManagedMetadataKey] = SandboxBootstrapOptions.DefaultManagedMetadataValue;
+        if (intentId is not null)
+            filter[Agent37MetadataKeys.IntentId] = intentId;
+        return filter;
+    }
+
+    internal static async Task<SandboxInfo?> FindManagedCreateAsync(
+        ISandboxProvider provider, string intentId, CancellationToken ct)
+    {
+        var filter = ManagedMetadata(intentId: intentId);
+        var matches = await provider.ListByMetadataAsync(filter, ct).ConfigureAwait(false);
+        SandboxInfo? existing = null;
+        foreach (var match in matches)
+        {
+            if (match.State == SandboxState.Deleted)
+                continue;
+            if (existing is not null)
+                throw new InvalidOperationException("Multiple managed sandboxes match the create intent.");
+            existing = match;
+        }
+        return existing;
+    }
+
     /// <summary>
     /// Inspects provider instances matching <c>{"noe_managed":"true", ...}</c> and mesh peers against known registry rows,
     /// flagging orphaned instances, orphaned NetBird/mesh peers, and state drift without issuing any destructive deletes.
@@ -48,19 +77,8 @@ public sealed class SandboxReconciler
         IReadOnlyDictionary<string, string>? additionalMetadataFilter = null,
         CancellationToken ct = default)
     {
-        var filter = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [SandboxBootstrapOptions.DefaultManagedMetadataKey] = SandboxBootstrapOptions.DefaultManagedMetadataValue
-        };
-
-        if (additionalMetadataFilter is not null)
-        {
-            foreach ((string key, string value) in additionalMetadataFilter)
-                filter[key] = value;
-        }
-
         IReadOnlyList<SandboxInfo> providerInstances = await _sandboxProvider
-            .ListByMetadataAsync(filter, ct)
+            .ListByMetadataAsync(ManagedMetadata(additionalMetadataFilter), ct)
             .ConfigureAwait(false);
 
         IReadOnlyList<MeshPeer> meshPeers = await _meshProvider

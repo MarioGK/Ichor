@@ -1,13 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
+using Noe.Data;
+using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
+using Noe.Sandboxes.Lifecycle;
 
 namespace Noe.UnitTests.Sandboxes;
 
@@ -216,6 +220,127 @@ public sealed class Agent37ClientTests
         Assert.Equal(200, outcome.HttpStatusCode);
         Assert.Equal(expectedState, outcome.Sandbox.State);
         Assert.Equal(TestInstanceId, outcome.Sandbox.ExternalId.Value);
+    }
+
+    private static object ListedInstance(string id, string intent = "test", string managed = "true", string sandbox = "sbx-01947c9e") =>
+        new
+        {
+            id, type = "default", region = "us", status = "running", created = FixedNow.ToUnixTimeSeconds(),
+            resources = new { cpu = 4, memory = 16, disk = 40 },
+            metadata = new { noe_managed = managed, noe_intent_id = intent, noe_sandbox_id = sandbox }
+        };
+
+    [Fact]
+    public async Task T19_M1_LostCreateReconcilesAtOriginalWindowBoundaryAfterRestart()
+    {
+        var directory = Directory.CreateTempSubdirectory("noe-create-");
+        var clock = new FakeTimeProvider(FixedNow);
+        var request = CreateDefaultRequest() with { Metadata = null, GuestPort = 18421 };
+        const string key = "sbx-create-test";
+        ServiceProvider Open(HttpMessageHandler handler)
+        {
+            var services = new ServiceCollection().AddSingleton<TimeProvider>(clock)
+                .AddNoeSqliteWriters(directory.FullName).AddNoeAgent37(CreateOptions()).AddNoeSandboxLifecycle();
+            services.AddHttpClient(Agent37ManagementClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+            return services.BuildServiceProvider();
+        }
+
+        try
+        {
+            var lost = new FakeHttpMessageHandler(_ => throw new HttpRequestException("Lost response"));
+            await using (var services = Open(lost))
+            {
+                // Resolving the provider must leave noe.db.lock available to migrations.
+                var provider = services.GetRequiredService<ISandboxProvider>();
+                await new NoeDbInitializer().InitializeAsync(Path.Combine(directory.FullName, "noe.db"), directory.FullName);
+                await Assert.ThrowsAsync<HttpRequestException>(() => provider.CreateAsync(request, key, default));
+                clock.Advance(SandboxDefaults.IdempotencyWindow - TimeSpan.FromSeconds(1));
+                await Assert.ThrowsAsync<HttpRequestException>(() => provider.CreateAsync(request, key, default));
+                Assert.Equal([HttpMethod.Post, HttpMethod.Post], lost.Requests.Select(r => r.Method));
+                Assert.Equal(lost.Requests[0].Body, lost.Requests[1].Body);
+                using var body = JsonDocument.Parse(lost.Requests[0].Body!);
+                var metadata = body.RootElement.GetProperty("metadata");
+                Assert.Equal("true", metadata.GetProperty("noe_managed").GetString());
+                Assert.Equal("test", metadata.GetProperty("noe_intent_id").GetString());
+            }
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            var lookup = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new[] { ListedInstance("other", "different"), ListedInstance("unmanaged", managed: "false"),
+                    ListedInstance(TestInstanceId) })
+            });
+            await using var restarted = Open(lookup);
+            var recovered = restarted.GetRequiredService<ISandboxProvider>();
+            var changedKey = await Assert.ThrowsAsync<Agent37ApiException>(() => recovered.CreateAsync(request, "test", default));
+            Assert.Equal(Agent37ErrorCode.IdempotencyKeyReused, changedKey.Code);
+            var changedBody = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+                recovered.CreateAsync(request with { DiskGb = request.DiskGb + 1 }, key, default));
+            Assert.Equal(Agent37ErrorCode.IdempotencyKeyReused, changedBody.Code);
+            Assert.Empty(lookup.Requests);
+
+            var result = await recovered.CreateAsync(request, key, default);
+            Assert.Equal(HttpMethod.Get, Assert.Single(lookup.Requests).Method);
+            Assert.True(result.Replayed);
+            Assert.Equal(TestInstanceId, result.Sandbox.ExternalId.Value);
+            Assert.Equal(request.SandboxId, result.Sandbox.SandboxId);
+            Assert.Equal(request.GuestPort, result.Sandbox.GuestPort);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("ambiguous")]
+    [InlineData("mismatch")]
+    [InlineData("unavailable")]
+    public async Task T19_M1_ExpiredCreateOnlyRepeatsPostAfterConfirmedAbsence(string scenario)
+    {
+        var clock = new FakeTimeProvider(FixedNow);
+        var options = CreateOptions();
+        using var fixture = LoadFixture("agent37_create_201.json");
+        var handler = new FakeHttpMessageHandler(message =>
+        {
+            if (clock.GetUtcNow() == FixedNow)
+                throw new HttpRequestException("Lost response");
+            if (message.Method == HttpMethod.Post)
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"));
+            object[] matches = scenario switch
+            {
+                "absent" => [],
+                "ambiguous" => [ListedInstance("one"), ListedInstance("two")],
+                "mismatch" => [ListedInstance("one", sandbox: "another")],
+                _ => throw new HttpRequestException("Lookup failed")
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(matches) };
+        });
+        var provider = new Agent37SandboxProvider(new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options), options, timeProvider: clock);
+        var request = CreateDefaultRequest() with
+        {
+            Metadata = new Dictionary<string, string> { ["noe_managed"] = "false", ["noe_intent_id"] = "other" }
+        };
+        Task<SandboxCreateOutcome> Create() => provider.CreateAsync(request, "sbx-create-test", default);
+        await Assert.ThrowsAsync<HttpRequestException>(Create);
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body!);
+        var metadata = body.RootElement.GetProperty("metadata");
+        Assert.Equal("true", metadata.GetProperty("noe_managed").GetString());
+        Assert.Equal("test", metadata.GetProperty("noe_intent_id").GetString());
+        clock.Advance(TimeSpan.FromHours(25));
+        if (scenario == "absent")
+        {
+            Assert.False((await Create()).Replayed);
+            Assert.Equal([HttpMethod.Post, HttpMethod.Get, HttpMethod.Post], handler.Requests.Select(r => r.Method));
+            Assert.Equal(handler.Requests[0].Body, handler.Requests[2].Body);
+        }
+        else
+        {
+            if (scenario == "unavailable")
+                await Assert.ThrowsAsync<HttpRequestException>(Create);
+            else
+                await Assert.ThrowsAsync<InvalidOperationException>(Create);
+            Assert.Equal([HttpMethod.Post, HttpMethod.Get], handler.Requests.Select(r => r.Method));
+        }
     }
 
     [Theory]

@@ -11,6 +11,7 @@ using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Sandboxes;
+using Noe.Data;
 using Noe.Data.Entities;
 using Noe.Data.Writers;
 using Noe.Primitives;
@@ -407,6 +408,7 @@ public sealed class SandboxBootstrapTests
             .AddNoeSandboxBootstrap().BuildServiceProvider();
         try
         {
+            await new NoeDbInitializer().InitializeAsync(Path.Combine(directory.FullName, "noe.db"), directory.FullName);
             BootstrapTokenIssuance issued;
             await using (var services = Open())
             {
@@ -927,6 +929,7 @@ public sealed class SandboxBootstrapTests
         var external = new SandboxExternalId(TestExternalIdValue);
         try
         {
+            await new NoeDbInitializer().InitializeAsync(Path.Combine(directory.FullName, "noe.db"), directory.FullName);
             await using (var services = Open())
             {
                 var failingTracker = Substitute.For<ISandboxStateTracker>();
@@ -935,7 +938,7 @@ public sealed class SandboxBootstrapTests
                 var inbox = services.GetRequiredService<IAgent37InboxReceiptStore>();
                 var handler = new Agent37WebhookHandler(new(time), inbox, failingTracker, CreateFastOptions(() => secret), time);
                 await Assert.ThrowsAsync<IOException>(() => handler.HandleAsync(headers, body));
-                Assert.NotNull(await inbox.GetByWebhookIdAsync(headers["webhook-id"]));
+                Assert.Equal("pending_projection", (await inbox.GetByWebhookIdAsync(headers["webhook-id"]))?.Status);
                 Assert.False(await inbox.IsProjectedAsync(headers["webhook-id"], default));
             }
             await using (var services = Open())
@@ -947,6 +950,8 @@ public sealed class SandboxBootstrapTests
             {
                 var handler = services.GetRequiredService<Agent37WebhookHandler>();
                 Assert.True((await handler.HandleAsync(headers, body)).Deduplicated);
+                var inbox = services.GetRequiredService<IAgent37InboxReceiptStore>();
+                Assert.Equal("projected", (await inbox.GetByWebhookIdAsync(headers["webhook-id"]))?.Status);
                 var state = services.GetRequiredService<ISandboxStateTracker>();
                 var stored = await state.GetAsync(external);
                 Assert.True(stored!.MemoryNotRestored);
@@ -1040,7 +1045,7 @@ public sealed class SandboxBootstrapTests
             timeProvider: new FakeTimeProvider(FixedNow));
 
         SandboxReconciliationReport report = await reconciler.ReconcileAsync(
-            new Dictionary<string, string> { ["noe_pool"] = "default" });
+            new Dictionary<string, string> { ["noe_pool"] = "default", ["noe_managed"] = "false" });
 
         Assert.NotNull(capturedMetadataFilter);
         Assert.Equal("true", capturedMetadataFilter["noe_managed"]);

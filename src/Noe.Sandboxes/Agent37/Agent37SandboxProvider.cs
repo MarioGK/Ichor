@@ -1,10 +1,15 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Sandboxes.Bootstrap;
 using Noe.Sandboxes.Snapshots;
 
 namespace Noe.Sandboxes.Agent37;
@@ -35,8 +40,11 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
     private readonly Agent37ManagementClient _managementClient;
     private readonly Agent37GuestClient _guestClient;
     private readonly Agent37ClientOptions _options;
-    private readonly IDeletionReceiptVerifier _deletionReceiptVerifier;
+    private readonly Lazy<IDeletionReceiptVerifier> _deletionReceiptVerifier;
     private readonly TimeProvider _timeProvider;
+    private readonly Func<ISqliteWriteExecutor?>? _writer;
+    private readonly ConcurrentDictionary<string, CreateDispatch> _standaloneCreates = new(StringComparer.Ordinal);
+    private sealed record CreateDispatch(DateTimeOffset FirstDispatchedAt, Sha256Digest DispatchDigest);
 
     public Agent37SandboxProvider(
         Agent37ManagementClient managementClient,
@@ -44,12 +52,25 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         Agent37ClientOptions options,
         IDeletionReceiptVerifier? deletionReceiptVerifier = null,
         TimeProvider? timeProvider = null)
+        : this(managementClient, guestClient, options, () => deletionReceiptVerifier ?? RejectAllDeletionReceiptVerifier.Instance,
+            timeProvider, null)
+    {
+    }
+
+    internal Agent37SandboxProvider(
+        Agent37ManagementClient managementClient,
+        Agent37GuestClient guestClient,
+        Agent37ClientOptions options,
+        Func<IDeletionReceiptVerifier> deletionReceiptVerifier,
+        TimeProvider? timeProvider,
+        Func<ISqliteWriteExecutor?>? writer)
     {
         _managementClient = managementClient ?? throw new ArgumentNullException(nameof(managementClient));
         _guestClient = guestClient ?? throw new ArgumentNullException(nameof(guestClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _deletionReceiptVerifier = deletionReceiptVerifier ?? RejectAllDeletionReceiptVerifier.Instance;
+        _deletionReceiptVerifier = new(deletionReceiptVerifier);
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _writer = writer;
     }
 
     public string Name => ProviderName;
@@ -107,14 +128,11 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
                 nameof(request));
         }
 
-        var metadata = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (request.Metadata is not null)
-        {
-            foreach ((string key, string value) in request.Metadata)
-                metadata[key] = value;
-        }
-
-        metadata.TryAdd(Agent37MetadataKeys.SandboxId, request.SandboxId.Value);
+        const string createPrefix = "sbx-create-";
+        string intentId = validKey.StartsWith(createPrefix, StringComparison.Ordinal) && validKey.Length > createPrefix.Length
+            ? validKey[createPrefix.Length..] : validKey;
+        var metadata = SandboxReconciler.ManagedMetadata(request.Metadata, intentId);
+        metadata[Agent37MetadataKeys.SandboxId] = request.SandboxId.Value;
         metadata.TryAdd(Agent37MetadataKeys.Pool, request.PoolName);
 
         NoeResult<IReadOnlyDictionary<string, string>?> builderEnvResult =
@@ -178,6 +196,33 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
             JsonSerializer.Serialize(wireRequest, Agent37Json.Options));
         Sha256Digest requestDigest = Sha256Digest.Compute(canonicalRequest);
 
+        // A custom key and a canonical sbx-create- key can identify the same metadata intent.
+        // Only an identical key AND body receive Agent 37's native replay protection.
+        var dispatchDigest = Sha256Digest.Compute($"{validKey}\n{requestDigest.Value}");
+        var dispatch = await RememberCreateAsync(intentId, dispatchDigest, ct).ConfigureAwait(false);
+        if (dispatch.DispatchDigest != dispatchDigest)
+            throw Agent37ErrorMapper.CreateProtocolException(HttpStatusCode.Conflict, Agent37ErrorCode.IdempotencyKeyReused,
+                "idempotency_key_reused", "The create intent is already bound to a different request.");
+
+        var elapsed = _timeProvider.GetUtcNow() - dispatch.FirstDispatchedAt;
+        if (elapsed >= SandboxDefaults.IdempotencyWindow || elapsed < TimeSpan.Zero)
+        {
+            var existing = await SandboxReconciler.FindManagedCreateAsync(this, intentId, ct).ConfigureAwait(false);
+            if (existing is not null)
+            {
+                if (existing.Metadata?.TryGetValue(Agent37MetadataKeys.SandboxId, out string? id) == true &&
+                    id != request.SandboxId.Value)
+                    throw new InvalidOperationException("The managed create intent belongs to a different sandbox.");
+                return SandboxCreateOutcome.ReplayedFrom(existing with
+                {
+                    SandboxId = request.SandboxId,
+                    PoolName = request.PoolName,
+                    GuestPort = request.GuestPort,
+                    SourceSnapshotId = request.FromSnapshotId ?? existing.SourceSnapshotId
+                }, validKey, requestDigest, _timeProvider.GetUtcNow());
+            }
+        }
+
         Agent37CreateInstanceResponse response = await _managementClient
             .CreateInstanceAsync(wireRequest, validKey, ct)
             .ConfigureAwait(false);
@@ -194,6 +239,39 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         return response.Replayed
             ? SandboxCreateOutcome.ReplayedFrom(info, validKey, requestDigest, recordedAt)
             : SandboxCreateOutcome.Created(info, validKey, requestDigest, recordedAt);
+    }
+
+    // Commit before POST, including when the response is lost. Retries never slide the 24-hour window.
+    // Persist only the digest, never the wire body containing one-use credentials.
+    private ValueTask<CreateDispatch> RememberCreateAsync(string intentId, Sha256Digest digest, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var now = _timeProvider.GetUtcNow();
+        if (_writer?.Invoke() is not { } writer)
+            return ValueTask.FromResult(_standaloneCreates.GetOrAdd(intentId, new CreateDispatch(now, digest)));
+
+        return writer.ExecuteAsync((unit, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = """
+                CREATE TABLE IF NOT EXISTS agent37_create_intents (
+                    intent_id TEXT PRIMARY KEY, first_dispatched_at_ms INTEGER NOT NULL, dispatch_digest TEXT NOT NULL
+                );
+                INSERT INTO agent37_create_intents (intent_id, first_dispatched_at_ms, dispatch_digest)
+                VALUES ($intent, $now, $digest) ON CONFLICT(intent_id) DO NOTHING;
+                SELECT first_dispatched_at_ms, dispatch_digest FROM agent37_create_intents WHERE intent_id = $intent;
+                """;
+            command.Parameters.Add(new SqliteParameter("$intent", intentId));
+            command.Parameters.Add(new SqliteParameter("$now", now.ToUnixTimeMilliseconds()));
+            command.Parameters.Add(new SqliteParameter("$digest", digest.Value));
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+                throw new InvalidOperationException("Missing Agent 37 create dispatch.");
+            return ValueTask.FromResult(new CreateDispatch(
+                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)), new(reader.GetString(1))));
+        }, ct);
     }
 
     public async Task<SandboxInfo?> GetAsync(SandboxExternalId id, CancellationToken ct)
@@ -300,7 +378,8 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
                 $"Deletion of sandbox '{id.Value}' refused: a non-empty verified DeletionReceiptId is required.");
         }
 
-        if (_deletionReceiptVerifier is IGenerationBoundDeletionReceiptVerifier boundVerifier)
+        var verifier = _deletionReceiptVerifier.Value;
+        if (verifier is IGenerationBoundDeletionReceiptVerifier boundVerifier)
         {
             DeletionReceiptVerification auth = await boundVerifier
                 .VerifyAuthorizationAsync(id, receipt, ct)
@@ -320,7 +399,7 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         }
         else
         {
-            bool verified = await _deletionReceiptVerifier.IsVerifiedAsync(id, receipt, ct).ConfigureAwait(false);
+            bool verified = await verifier.IsVerifiedAsync(id, receipt, ct).ConfigureAwait(false);
             if (!verified)
             {
                 throw new Agent37DeletionRefusedException(

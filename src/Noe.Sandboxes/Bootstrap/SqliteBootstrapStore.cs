@@ -40,7 +40,6 @@ internal sealed class SqliteBootstrapStore(ISqliteWriteExecutor writer) : Sandbo
         protected override void OnModelCreating(ModelBuilder model)
         {
             model.ApplyConfiguration(new InboxReceiptEntityConfiguration());
-            model.Entity<InboxReceiptEntity>().Property<string?>("status");
             model.Entity<TokenRow>().ToTable("sandbox_bootstrap_tokens").HasKey(x => x.SandboxId);
             model.Entity<CleanupRow>().ToTable("sandbox_bootstrap_cleanups").HasKey(x => x.TokenHash);
             model.Entity<CleanupRow>().Property(x => x.SetupKeyRevocation).HasColumnName("setup_key_revocation");
@@ -163,7 +162,8 @@ internal sealed class SqliteBootstrapStore(ISqliteWriteExecutor writer) : Sandbo
     {
         if (db.Set<InboxReceiptEntity>().Find(receipt.Source, receipt.DeliveryId) is not null)
             return false;
-        db.Add(receipt).Property<string>("status").CurrentValue = "pending_projection";
+        receipt.Status = "pending_projection";
+        db.Add(receipt);
         return true;
     }, ct);
 
@@ -172,12 +172,12 @@ internal sealed class SqliteBootstrapStore(ISqliteWriteExecutor writer) : Sandbo
 
     public ValueTask<bool> IsProjectedAsync(string webhookId, CancellationToken ct) =>
         Write(db => db.Set<InboxReceiptEntity>().Any(x => x.Source == Agent37WebhookHandler.WebhookSource &&
-            x.DeliveryId == webhookId && EF.Property<string>(x, "status") == "projected"), ct);
+            x.DeliveryId == webhookId && x.Status == "projected"), ct);
 
     public async ValueTask MarkProjectedAsync(string webhookId, CancellationToken ct) => await Write(db =>
     {
         var row = db.Set<InboxReceiptEntity>().Find(Agent37WebhookHandler.WebhookSource, webhookId)!;
-        db.Entry(row).Property<string>("status").CurrentValue = "projected";
+        row.Status = "projected";
         return true;
     }, ct);
 }
