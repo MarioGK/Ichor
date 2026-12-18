@@ -70,6 +70,20 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
     internal static byte[] Encode(PeerId holder, AuthoritativeCommand command, long committedAtMs) =>
         JsonSerializer.SerializeToUtf8Bytes(new Proposal(holder, command, committedAtMs), StorageJson);
 
+    internal static bool IsValid(AuthoritativeCommand command) =>
+        command.CommandId != default &&
+        command.PayloadDigest != default &&
+        !string.IsNullOrWhiteSpace(command.Kind) &&
+        (command.Ownership is not { } owner || (owner.ThreadId != default && owner.OwnerPeerId != default)) &&
+        command.Payload.ValueKind != JsonValueKind.Undefined &&
+        command.PayloadDigest == Sha256Digest.Compute(command.Payload.GetRawText());
+
+    internal static bool SameIdentity(AuthoritativeCommand committed, AuthoritativeCommand candidate) =>
+        committed.CommandId == candidate.CommandId &&
+        committed.PayloadDigest == candidate.PayloadDigest &&
+        string.Equals(committed.Kind, candidate.Kind, StringComparison.Ordinal) &&
+        committed.Ownership == candidate.Ownership;
+
     internal CommittedCommand? Find(CommandId id)
     {
         lock (_gate)
@@ -86,6 +100,8 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
         var reader = new Utf8JsonReader(payload);
         var proposal = JsonSerializer.Deserialize<Proposal>(ref reader, StorageJson)
             ?? throw new InvalidDataException("Invalid Raft command.");
+        if (proposal.Command is null || !IsValid(proposal.Command))
+            throw new InvalidDataException("Invalid Raft command or payload digest.");
         var commit = new CommittedCommand(entry.Index, new AuthorityTerm(entry.Term),
             proposal.HolderPeerId, proposal.Command, proposal.CommittedAtMs);
         return ApplyCommandAsync(commit, token);
@@ -214,8 +230,9 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
         long latest = 0;
         foreach (var commit in history)
         {
-            if (commit.Index <= latest || !byId.TryAdd(commit.Command.CommandId, commit))
-                throw new InvalidDataException("Invalid authority snapshot ordering or duplicate command ID.");
+            if (commit is null || commit.Index <= latest || !IsValid(commit.Command) ||
+                !byId.TryAdd(commit.Command.CommandId, commit))
+                throw new InvalidDataException("Invalid authority snapshot ordering, payload digest, or duplicate command ID.");
             latest = commit.Index;
         }
 

@@ -200,9 +200,9 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
         if (_node is not { } node || Ticket(node) is not { } ticket)
             return pending;
 
-        if (id == default || command.PayloadDigest == default || string.IsNullOrWhiteSpace(command.Kind)
-            || command.Payload.ValueKind == JsonValueKind.Undefined)
-            return new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.ValidationFailed, "Invalid command."));
+        if (!NoeRaftStateMachine.IsValid(command))
+            return new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.ValidationFailed,
+                "Invalid command or payload digest."));
 
         if (command.Kind == "xfer.commit" && _projection is null)
             return new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.AuthorityUnavailable,
@@ -230,10 +230,10 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
             }
             if (commit is null || Ticket(node)?.Term != ticket.Term)
                 return pending;
-            return commit.Command.PayloadDigest == command.PayloadDigest
+            return NoeRaftStateMachine.SameIdentity(commit.Command, command)
                 ? new CommandResult(id, CommandStatus.Committed, commit)
                 : new CommandResult(id, CommandStatus.Rejected, error: new(NoeErrorCode.IdempotencyConflict,
-                    "The command ID was committed with a different payload digest."));
+                    "The command ID was committed with a different payload digest, kind, or ownership."));
         }
         catch (Exception e) when (LeadershipLost(e))
         {
