@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Endpoints;
 
 namespace Noe.Web.Push;
 
@@ -25,8 +26,10 @@ public static class PushEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
 
         endpoints.MapGet(VapidPublicKeyRoute, GetVapidPublicKeyAsync);
-        endpoints.MapPost(SubscribeRoute, SubscribeAsync);
-        endpoints.MapDelete(UnsubscribeRoute, UnsubscribeAsync);
+        endpoints.MapPost(SubscribeRoute, SubscribeAsync)
+            .AddEndpointFilter(NoeAppEndpoints.GuardBrowserMutationAsync);
+        endpoints.MapDelete(UnsubscribeRoute, UnsubscribeAsync)
+            .AddEndpointFilter(NoeAppEndpoints.GuardBrowserMutationAsync);
 
         return endpoints;
     }

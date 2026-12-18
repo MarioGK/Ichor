@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Noe.Web.Endpoints;
 
 namespace Noe.Web.Pty;
 
@@ -27,6 +28,7 @@ public static class PtyEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
 
         endpoints.MapPost(IssueTicketRoute, IssueTicketAsync)
+            .AddEndpointFilter(NoeAppEndpoints.GuardBrowserMutationAsync)
             .WithDisplayName("Noe PTY ticket issuer");
 
         endpoints.MapGet(WebSocketRoute, ConnectWebSocketAsync)

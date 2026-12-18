@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http;
+using Noe.Identity.Sessions;
 using Noe.Web.Projections;
 
 namespace Noe.Web.Streaming;
@@ -30,6 +32,9 @@ public sealed class NoeWebStreamingOptions
     /// authenticated <see cref="Noe.Web.Sse.NoeSseViewer"/> or <see cref="Noe.Contracts.Policy.DeviceSession"/>.
     /// </summary>
     public string ViewerItemKey { get; set; } = "noe.viewer";
+
+    /// <summary>Host listener tags for share capabilities. Unknown remote listeners are public.</summary>
+    public Func<HttpContext, NoeRequestSurface>? ResolveSurface { get; set; }
 
     /// <summary>Session cookie set by <c>POST /auth/bootstrap</c>.</summary>
     public string SessionCookieName { get; set; } = "noe_session";
