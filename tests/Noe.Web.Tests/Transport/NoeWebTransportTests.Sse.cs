@@ -1,8 +1,14 @@
 using System.Net;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Noe.Abstractions.Queues;
+using Noe.Abstractions.Ui;
 using Noe.Primitives;
+using Noe.Web.Endpoints;
 using Noe.Web.Sse;
 
 namespace Noe.Web.Tests.Transport;
@@ -306,5 +312,27 @@ public sealed partial class NoeWebTransportTests
         using HttpResponseMessage ready = await host.Client.GetAsync("/_noe/readyz");
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         Assert.Equal("ready", await ready.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Health_SkippedWhenMapHealthEndpointsIsFalse()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddSingleton<IEventStream>(new FakeEventStream());
+        builder.Services.AddSingleton<ITopicConnectionManager>(new FakeTopicConnectionManager());
+        builder.Services.AddNoeWebCore(o => o.AllowAnonymousLocalViewer = true);
+
+        await using WebApplication app = builder.Build();
+        app.MapNoeWebCore(mapHealthEndpoints: false);
+        await app.StartAsync();
+
+        HttpClient client = app.GetTestClient();
+        using HttpResponseMessage live = await client.GetAsync("/_noe/livez");
+        Assert.Equal(HttpStatusCode.NotFound, live.StatusCode);
+        using HttpResponseMessage ready = await client.GetAsync("/_noe/readyz");
+        Assert.Equal(HttpStatusCode.NotFound, ready.StatusCode);
     }
 }

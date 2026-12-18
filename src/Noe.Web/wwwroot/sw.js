@@ -2,7 +2,7 @@
  * Strictly bypasses real-time streams, commands, uploads, webhooks, APIs, auth, and all non-GET requests.
  */
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const SHELL_CACHE = `noe-shell-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
@@ -10,6 +10,7 @@ const SHELL_ASSETS = [
   '/css/tokens.css',
   '/css/noe.css',
   '/js/datastar-1.0.5.js',
+  '/js/offline.js',
   '/offline.html',
   '/icons/icon.svg',
   '/icons/icon-maskable.svg',
@@ -24,6 +25,8 @@ const BYPASS_PREFIXES = [
   '/auth/',
   '/upload/',
   '/frag/',
+  '/s/',
+  '/_noe/',
 ];
 
 const SHELL_PREFIXES = [

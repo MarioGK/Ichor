@@ -345,6 +345,9 @@ public sealed partial class SettingsPagesTests
         Assert.Contains("OLED #000000", html, StringComparison.Ordinal);
         Assert.Contains("data-theme-choice=\"oled\"", html, StringComparison.Ordinal);
         Assert.Contains("data-theme-choice=\"light\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-theme-value=\"oled\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-theme-value=\"light\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-noe-theme-toggle", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/settings/theme?theme=oled')", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/settings/theme?theme=light')", html, StringComparison.Ordinal);
 
@@ -362,11 +365,11 @@ public sealed partial class SettingsPagesTests
             Assert.Contains($"data-model-profile=\"{profile}\"", html, StringComparison.Ordinal);
         }
 
-        // Web Push user gesture + 3-minute escalation note.
+        // Web Push user gesture + 3-minute escalation note (handled via noe.js, no duplicate empty Datastar POST).
         Assert.Contains("data-noe-push-subscribe", html, StringComparison.Ordinal);
         Assert.Contains("3-minute escalation", html, StringComparison.Ordinal);
         Assert.Contains("iOS", html, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/push/subscribe')", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("@post('/cmd/push/subscribe')", html, StringComparison.Ordinal);
 
         // Active device sessions & revoke.
         Assert.Contains("Workstation Desktop", html, StringComparison.Ordinal);

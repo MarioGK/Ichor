@@ -282,11 +282,13 @@
   padding-right: env(safe-area-inset-right);
 }
 
+html[data-sidebar="collapsed"] .noe-shell,
 .noe-shell[data-list-collapsed="true"],
 .noe-shell.is-list-collapsed {
   grid-template-columns: var(--noe-rail-width) 0px minmax(0, 1fr);
 }
 
+html[data-sidebar="collapsed"] .noe-list,
 .noe-shell[data-list-collapsed="true"] .noe-list,
 .noe-shell.is-list-collapsed .noe-list {
   width: 0;
@@ -428,7 +430,7 @@
   border-radius: var(--noe-radius-pill);
   border: 2px solid var(--noe-surface-1);
   background: var(--noe-needs-you);
-  color: var(--noe-text-on-accent-dark);
+  color: var(--noe-needs-you-contrast);
   font-size: 10px;
   font-weight: 700;
   line-height: 12px;
@@ -2022,7 +2024,7 @@
   padding: 1px 7px;
   border-radius: var(--noe-radius-pill);
   background: var(--noe-needs-you);
-  color: var(--noe-text-on-accent-dark);
+  color: var(--noe-needs-you-contrast);
   font-size: var(--noe-text-2xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;

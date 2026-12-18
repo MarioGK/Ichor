@@ -46,7 +46,103 @@ try {
 } catch { /* storage disabled */ }
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest?.("[data-noe-theme-toggle]")) toggleTheme();
+  const btn = e.target.closest?.("[data-noe-theme-toggle]");
+  if (!btn) return;
+  const explicit = btn.getAttribute("data-theme-value") || btn.getAttribute("data-theme-choice");
+  if (THEMES.includes(explicit)) setTheme(explicit);
+  else toggleTheme();
+});
+
+// --- Service worker & Web Push subscription (plan §18.9) ---------------------------------------------------
+
+function isSecureOrLoopback() {
+  const { protocol, hostname } = window.location;
+  return (
+    protocol === "https:" ||
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]"
+  );
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !isSecureOrLoopback()) return;
+  navigator.serviceWorker.register("/sw.js").catch((err) => {
+    console.warn("noe: service worker registration failed", err?.message ?? err);
+  });
+}
+
+if (document.readyState === "complete") registerServiceWorker();
+else window.addEventListener("load", registerServiceWorker, { once: true });
+
+function base64UrlToUint8Array(base64Url) {
+  const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+function readCsrfHeaderValue() {
+  const meta = document.querySelector('meta[name="noe-csrf"]')?.getAttribute("content");
+  if (meta) return meta;
+  const match = /(?:^|;\s*)noe_csrf=([^;]+)/.exec(document.cookie || "");
+  if (match) return decodeURIComponent(match[1]);
+  return "1";
+}
+
+let pushSubscribeInFlight = false;
+
+async function subscribeToWebPush(button) {
+  if (pushSubscribeInFlight) return;
+  if (
+    typeof Notification === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !isSecureOrLoopback()
+  ) {
+    return;
+  }
+
+  pushSubscribeInFlight = true;
+  if (button) button.disabled = true;
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return;
+
+    const reg = await navigator.serviceWorker.ready;
+    const keyRes = await fetch("/api/push/vapid-public-key", { credentials: "same-origin" });
+    if (!keyRes.ok) return;
+    const keyBody = await keyRes.json();
+    if (!keyBody?.publicKey) return;
+
+    const applicationServerKey = base64UrlToUint8Array(keyBody.publicKey);
+    const subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey,
+    });
+
+    await fetch("/cmd/push/subscribe", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Noe-Csrf": readCsrfHeaderValue(),
+      },
+      body: JSON.stringify(subscription.toJSON()),
+    });
+  } catch (err) {
+    console.warn("noe: push subscription failed", err?.message ?? err);
+  } finally {
+    pushSubscribeInFlight = false;
+    if (button) button.disabled = false;
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest?.("[data-noe-push-subscribe]");
+  if (btn) subscribeToWebPush(btn);
 });
 
 // --- Desktop-active heartbeat: POST /cmd/ui/heartbeat at most once per 60 s, only while visible --------------

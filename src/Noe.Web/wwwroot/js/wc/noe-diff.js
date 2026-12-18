@@ -51,6 +51,13 @@ function severityClass(severity) {
   return "is-low";
 }
 
+function unescapeInlineScriptText(raw) {
+  if (!raw) return "";
+  return String(raw)
+    .replace(/<\\\/(script)/gi, "</$1")
+    .replace(/<\\!--/g, "<!--");
+}
+
 function parseUnifiedDiff(raw) {
   const text = String(raw || "").replace(/\r\n/g, "\n");
   if (!text.trim()) return [];
@@ -940,7 +947,7 @@ export class NoeDiffElement extends HTMLElement {
     if (!this._hasExplicitDiff) {
       const diffScript = this.querySelector('script[type="text/plain"]');
       if (diffScript) {
-        const next = diffScript.textContent || "";
+        const next = unescapeInlineScriptText(diffScript.textContent || "");
         if (next !== this._rawDiff) {
           this._rawDiff = next;
           this._parseAndInitCollapse();

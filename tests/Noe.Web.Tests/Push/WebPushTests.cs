@@ -463,6 +463,100 @@ public sealed class WebPushTests
     }
 
     [Fact]
+    public async Task PartialRetry_SkipsAlreadyDeliveredSubscriptions_AndClearsStateOnSuccess()
+    {
+        var queue = new FakeNoeQueue();
+        var store = new InMemoryPushSubscriptionStore();
+        var attempt = 0;
+        var sender = new FakeWebPushSender(req =>
+        {
+            if (req.Subscription.Endpoint == ValidFcmEndpoint)
+            {
+                return PushDeliveryResult.Sent();
+            }
+
+            // Second endpoint fails transiently on first attempt, succeeds on retry.
+            return Volatile.Read(ref attempt) == 0
+                ? PushDeliveryResult.Retryable(HttpStatusCode.ServiceUnavailable, TimeSpan.FromSeconds(5))
+                : PushDeliveryResult.Sent();
+        });
+
+        var service = new WebPushNotificationService(store, sender, queue);
+        var user = new UserId("u-partial");
+        await service.SubscribeAsync(new PushSubscriptionRecord(user, ValidFcmEndpoint, SampleP256dh, SampleAuth));
+        await service.SubscribeAsync(new PushSubscriptionRecord(user, ValidMozillaEndpoint, SampleP256dh, SampleAuth));
+
+        var item = new PushEscalationItem
+        {
+            RequestId = "req-partial-1",
+            TargetUserIds = [user.Value],
+            Payload = PushPayload.Create("Partial", "Test retry", "/"),
+            ScheduledAt = DateTimeOffset.UtcNow
+        };
+        await queue.EnqueueAsync(
+            new QueueName("notifications"),
+            new EnqueueRequest { PayloadJson = JsonSerializer.Serialize(item, WebPushJsonContext.Default.PushEscalationItem) },
+            CancellationToken.None);
+
+        QueueLease lease = queue.LeaseLast();
+        PushEscalationProcessResult first = await service.ProcessEscalationAsync(lease);
+        Assert.Equal(PushEscalationOutcome.RetryableFailure, first.Outcome);
+        Assert.Equal(1, first.Batch.Sent);
+        Assert.Equal(1, first.Batch.RetryableFailures);
+        Assert.Equal(2, sender.SentRequests.Count);
+
+        sender.SentRequests.Clear();
+        Volatile.Write(ref attempt, 1);
+
+        PushEscalationProcessResult second = await service.ProcessEscalationAsync(lease);
+        Assert.Equal(PushEscalationOutcome.Sent, second.Outcome);
+        Assert.Equal(1, second.Batch.Sent);
+        Assert.Equal(0, second.Batch.RetryableFailures);
+
+        // Only the previously failed endpoint should be attempted on retry.
+        PushSendRequest retried = Assert.Single(sender.SentRequests);
+        Assert.Equal(ValidMozillaEndpoint, retried.Subscription.Endpoint);
+        Assert.Contains(lease.Id, queue.AckedIds);
+    }
+
+    [Fact]
+    public async Task AllPermanentFailure_ReturnsPermanentFailureAndDeadLettersQueueItem()
+    {
+        var queue = new FakeNoeQueue();
+        var store = new InMemoryPushSubscriptionStore();
+        var sender = new FakeWebPushSender(_ => PushDeliveryResult.Permanent(HttpStatusCode.BadRequest, "bad payload"));
+
+        var service = new WebPushNotificationService(store, sender, queue);
+        var user = new UserId("u-perm");
+        await service.SubscribeAsync(new PushSubscriptionRecord(user, ValidFcmEndpoint, SampleP256dh, SampleAuth));
+
+        var item = new PushEscalationItem
+        {
+            RequestId = "req-perm-1",
+            TargetUserIds = [user.Value],
+            Payload = PushPayload.Create("Alert", "Permanent fail", "/"),
+            ScheduledAt = DateTimeOffset.UtcNow
+        };
+        await queue.EnqueueAsync(
+            new QueueName("notifications"),
+            new EnqueueRequest { PayloadJson = JsonSerializer.Serialize(item, WebPushJsonContext.Default.PushEscalationItem) },
+            CancellationToken.None);
+
+        QueueLease lease = queue.LeaseLast();
+        PushEscalationProcessResult result = await service.ProcessEscalationAsync(lease);
+
+        Assert.Equal(PushEscalationOutcome.PermanentFailure, result.Outcome);
+        Assert.Equal(0, result.Batch.Sent);
+        Assert.Equal(1, result.Batch.PermanentFailures);
+        Assert.Equal(NackOutcome.DeadLettered, result.NackOutcome);
+        Assert.DoesNotContain(lease.Id, queue.AckedIds);
+
+        (long id, QueueFailure failure) = Assert.Single(queue.Nacked);
+        Assert.Equal(lease.Id, id);
+        Assert.True(failure.Permanent);
+    }
+
+    [Fact]
     public void LibNetWebPushSender_ClassifyException_MapsStatusCodesAccurately()
     {
         Assert.Equal(

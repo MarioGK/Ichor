@@ -138,6 +138,8 @@ public sealed partial class ChatPagesTests
         Assert.Contains("href=\"/sandboxes\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/events\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/sandboxes#recoverability\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-frag=\"/frag/sandboxes?tab=recoverability\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-scroll-target=\"recoverability\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

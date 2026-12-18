@@ -80,6 +80,10 @@ public sealed partial class SandboxesPagesTests
         Assert.Contains("@get('/frag/sandboxes?tab=mesh')", html, StringComparison.Ordinal);
         Assert.Contains("@get('/frag/sandboxes?tab=recoverability')", html, StringComparison.Ordinal);
         Assert.Contains("@get('/frag/sandboxes?tab=snapshots')", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/settings#authority\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-frag=\"/frag/settings\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-scroll-target=\"authority\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("/frag/settings#authority", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/sandboxes/sbx-us-01/sleep')", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/sandboxes/sbx-eu-vm-02/wake')", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/sandboxes/sbx-us-01/evacuate')", html, StringComparison.Ordinal);

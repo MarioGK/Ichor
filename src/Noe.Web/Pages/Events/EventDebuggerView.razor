@@ -46,7 +46,7 @@
                                 <select id="dbg-handler-select"
                                         class="noe-select noe-mono"
                                         name="handlerId"
-                                        data-bind="_dbgHandlerId">
+                                        data-bind="dbgHandlerId">
                                     @foreach (var h in HandlerRows)
                                     {
                                         var selected = string.Equals(h.HandlerId.Value, EffectiveHandlerId, StringComparison.Ordinal);
@@ -66,7 +66,7 @@
                                     <select id="dbg-delivery-select"
                                             class="noe-select noe-mono"
                                             name="deliveryId"
-                                            data-bind="_dbgDeliveryId">
+                                            data-bind="dbgDeliveryId">
                                         <option value="" selected="@(string.IsNullOrWhiteSpace(SelectedDeliveryId) ? true : null)">Sample pr.opened payload</option>
                                         @if (Deliveries is not null)
                                         {
@@ -90,7 +90,7 @@
                                           name="payloadJson"
                                           rows="12"
                                           spellcheck="false"
-                                          data-bind="_dbgPayload"
+                                          data-bind="dbgPayload"
                                           style="background:var(--noe-bg);font-size:var(--noe-text-xs);line-height:1.5;min-height:220px;">@EffectivePayloadJson</textarea>
                             </div>
 
@@ -116,7 +116,7 @@
                             <select id="dbg-run-select"
                                     class="noe-select noe-mono"
                                     name="runId"
-                                    data-bind="_dbgRunId">
+                                    data-bind="dbgRunId">
                                 @foreach (var run in RunOptions)
                                 {
                                     var isSel = string.Equals(run.RunId.Value, EffectiveRunId, StringComparison.Ordinal);
@@ -479,7 +479,14 @@
     }
 
     private string SignalsInit =>
-        $"{{_dbgHandlerId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(EffectiveHandlerId)}',_dbgDeliveryId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(SelectedDeliveryId ?? string.Empty)}',_dbgRunId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(EffectiveRunId)}'}}";
+        $"{{dbgHandlerId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(EffectiveHandlerId)}',dbgDeliveryId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(SelectedDeliveryId ?? string.Empty)}',dbgPayload:'{EscapeJsSingleQuotedPreserveNewlines(EffectivePayloadJson)}',dbgRunId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(EffectiveRunId)}'}}";
+
+    private static string EscapeJsSingleQuotedPreserveNewlines(string value) =>
+        value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("'", "\\'", StringComparison.Ordinal)
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal);
 
     private string RootCssClass => ShowStandaloneHeader ? "noe-page" : "noe-debugger-embed";
     private string InnerCssClass => ShowStandaloneHeader ? "noe-page__inner" : "noe-section";

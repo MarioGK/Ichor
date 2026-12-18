@@ -47,6 +47,13 @@ public sealed partial class EventsPagesTests
         Assert.Contains("Emit custom.* event", decoded, StringComparison.Ordinal);
         Assert.Contains("id=\"emit-custom-event-dialog\"", html, StringComparison.Ordinal);
         Assert.Contains("data-on:click=\"@post('/cmd/events/emit')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("emitEventType:'custom.release.candidate'", decoded, StringComparison.Ordinal);
+        Assert.Contains("emitPayload:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("emitReason:''", decoded, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"emitEventType\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"emitPayload\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"emitReason\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-bind=\"_emit", html, StringComparison.Ordinal);
         Assert.Contains("Open Debugger", decoded, StringComparison.Ordinal);
         Assert.Contains("@get('/frag/events/debugger')", decoded, StringComparison.Ordinal);
         Assert.Contains("Handlers", decoded, StringComparison.Ordinal);
@@ -199,8 +206,17 @@ public sealed partial class EventsPagesTests
         Assert.Contains("StoredValidation", decoded, StringComparison.Ordinal);
         Assert.Contains("Run Dry-Run (0 side effects)", decoded, StringComparison.Ordinal);
         Assert.Contains("Replay from Ledger", decoded, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/events/dry-run')", decoded, StringComparison.Ordinal);
+        Assert.Contains("data-on:click=\"@post('/cmd/events/dry-run')\"", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/events/replay')", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgHandlerId:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgDeliveryId:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgPayload:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgRunId:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgHandlerId\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgDeliveryId\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgPayload\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgRunId\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-bind=\"_dbg", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -297,8 +313,17 @@ public sealed partial class EventsPagesTests
         Assert.Contains("pr.opened", decoded, StringComparison.Ordinal);
         Assert.Contains("Run Dry-Run (0 side effects)", decoded, StringComparison.Ordinal);
         Assert.Contains("Replay from Ledger", decoded, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/events/dry-run')", decoded, StringComparison.Ordinal);
+        Assert.Contains("data-on:click=\"@post('/cmd/events/dry-run')\"", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/events/replay')", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgHandlerId:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgDeliveryId:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgPayload:'", decoded, StringComparison.Ordinal);
+        Assert.Contains("dbgRunId:'hrn-replay-divergence-9'", decoded, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgHandlerId\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgDeliveryId\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgPayload\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-bind=\"dbgRunId\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-bind=\"_dbg", html, StringComparison.Ordinal);
         Assert.Contains("data-replay-divergence=\"true\"", html, StringComparison.Ordinal);
         Assert.Contains("data-divergence-kind=\"policy\"", html, StringComparison.Ordinal);
         Assert.Contains("policy digest changed", decoded, StringComparison.Ordinal);

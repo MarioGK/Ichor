@@ -49,12 +49,7 @@ function saveScroll() {
   history.replaceState(state, "");
 }
 
-function restoreScroll(state) {
-  const apply = () => {
-    const main = scroller();
-    if (main) main.scrollTop = state?.mt || 0;
-    scrollTo(state?.sx || 0, state?.sy || 0);
-  };
+function waitForMainPatch(apply) {
   // Wait for the fragment patch to land in #main, then apply once (2 s cap).
   const main = scroller();
   if (!main) return requestAnimationFrame(apply);
@@ -63,6 +58,29 @@ function restoreScroll(state) {
   const mo = new MutationObserver(finish);
   mo.observe(main, { childList: true, subtree: true });
   const t = setTimeout(finish, 2_000);
+}
+
+function restoreScroll(state) {
+  waitForMainPatch(() => {
+    const main = scroller();
+    if (main) main.scrollTop = state?.mt || 0;
+    scrollTo(state?.sx || 0, state?.sy || 0);
+  });
+}
+
+function decodeHashId(rawHash) {
+  if (!rawHash) return "";
+  const id = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
+  if (!id) return "";
+  try { return decodeURIComponent(id); } catch { return id; }
+}
+
+function scrollToTargetAfterPatch(targetId) {
+  if (!targetId) return;
+  waitForMainPatch(() => {
+    const el = document.getElementById(targetId);
+    if (el) el.scrollIntoView({ behavior: "auto" });
+  });
 }
 
 /** Marks the sidebar/rail link that best matches the current path with aria-current="page". */
@@ -95,13 +113,18 @@ export function reportFocus(pathname = location.pathname) {
   });
 }
 
-const fragFor = (url, link) => link?.dataset.frag || "/frag" + (url.pathname === "/" ? "/home" : url.pathname) + url.search;
+const fragFor = (url, link) => {
+  const raw = link?.dataset.frag || "/frag" + (url.pathname === "/" ? "/home" : url.pathname) + url.search;
+  const hashIdx = raw.indexOf("#");
+  return hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+};
 
 /** Pushes a navigation entry (and optionally asks the sink to fetch its fragment). */
 export function navigate(href, { link = null, fetchFragment = true } = {}) {
   const url = new URL(href, location.href);
   if (url.origin !== location.origin) { location.assign(url); return; }
   const frag = fragFor(url, link);
+  const scrollTarget = link?.dataset.scrollTarget || decodeHashId(url.hash);
   if (url.href !== location.href) {
     saveScroll();
     history.pushState({ noe: true, frag, sx: 0, sy: 0, mt: 0 }, "", url);
@@ -111,6 +134,7 @@ export function navigate(href, { link = null, fetchFragment = true } = {}) {
   reportFocus(url.pathname);
   const main = scroller();
   if (main) main.scrollTop = 0;
+  if (scrollTarget) scrollToTargetAfterPatch(scrollTarget);
 }
 
 document.addEventListener("click", (e) => {

@@ -47,7 +47,7 @@ public static class SidePaneTabs
         return normalized switch
         {
             Thread => Thread,
-            Subagents => Subagents,
+            Subagents or "inspect" => Subagents,
             Diffs or "diff" or "pow" => Diffs,
             Terminal or "pty" => Terminal,
             Drive => Drive,

@@ -18,10 +18,10 @@ public static class NoeWebEndpoints
     public const string ReadinessPattern = "/_noe/readyz";
 
     /// <summary>
-    /// Maps <c>GET /sse/app</c>, <c>POST /cmd/ui/focus</c>, <c>POST /cmd/ui/heartbeat</c>, <c>GET /_noe/livez</c> and
-    /// <c>GET /_noe/readyz</c>. Requires <see cref="NoeWebServiceCollectionExtensions.AddNoeWebCore"/>.
+    /// Maps <c>GET /sse/app</c>, <c>POST /cmd/ui/focus</c>, <c>POST /cmd/ui/heartbeat</c>, and optionally
+    /// <c>GET /_noe/livez</c> and <c>GET /_noe/readyz</c>. Requires <see cref="NoeWebServiceCollectionExtensions.AddNoeWebCore"/>.
     /// </summary>
-    public static IEndpointRouteBuilder MapNoeWebCore(this IEndpointRouteBuilder endpoints)
+    public static IEndpointRouteBuilder MapNoeWebCore(this IEndpointRouteBuilder endpoints, bool mapHealthEndpoints = true)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
@@ -38,17 +38,20 @@ public static class NoeWebEndpoints
                 context.RequestServices.GetRequiredService<NoeUiCommandHandler>().HandleHeartbeatAsync(context))
             .WithDisplayName("Noe UI heartbeat");
 
-        endpoints.MapGet(LivenessPattern, static context => WritePlainAsync(context, StatusCodes.Status200OK, "ok"))
-            .WithDisplayName("Noe liveness");
+        if (mapHealthEndpoints)
+        {
+            endpoints.MapGet(LivenessPattern, static context => WritePlainAsync(context, StatusCodes.Status200OK, "ok"))
+                .WithDisplayName("Noe liveness");
 
-        endpoints.MapGet(ReadinessPattern, static context =>
-            {
-                bool ready = context.RequestServices.GetService<PooledFragmentRenderer>() is not { IsDisposed: true };
-                return ready
-                    ? WritePlainAsync(context, StatusCodes.Status200OK, "ready")
-                    : WritePlainAsync(context, StatusCodes.Status503ServiceUnavailable, "renderer unavailable");
-            })
-            .WithDisplayName("Noe readiness");
+            endpoints.MapGet(ReadinessPattern, static context =>
+                {
+                    bool ready = context.RequestServices.GetService<PooledFragmentRenderer>() is not { IsDisposed: true };
+                    return ready
+                        ? WritePlainAsync(context, StatusCodes.Status200OK, "ready")
+                        : WritePlainAsync(context, StatusCodes.Status503ServiceUnavailable, "renderer unavailable");
+                })
+                .WithDisplayName("Noe readiness");
+        }
 
         return endpoints;
     }

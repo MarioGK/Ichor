@@ -290,6 +290,7 @@ public sealed class MultiplayerSemanticsTests
             new QueueName(MultiplayerOptions.DefaultPushEscalationQueueName),
             MultiplayerConstants.PushEscalationIdempotencyKey(req.RequestId),
             Arg.Any<CancellationToken>());
+        Assert.Equal("notifications", MultiplayerOptions.DefaultPushEscalationQueueName);
 
         // Answering again fails as terminal state
         var secondAnswer = await harness.Service.AnswerNeedsYouAsync(req.RequestId, alice, """{"approved":false}""");

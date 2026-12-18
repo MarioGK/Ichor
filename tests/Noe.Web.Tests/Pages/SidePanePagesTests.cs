@@ -447,6 +447,13 @@ public sealed partial class SidePanePagesTests
         Assert.Contains("No preview artifacts yet", emptyPreviewHtml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void SidePaneTabs_Normalize_MapsInspectAliasToSubagents()
+    {
+        Assert.Equal(SidePaneTabs.Subagents, SidePaneTabs.Normalize("inspect"));
+        Assert.Equal(SidePaneTabs.Subagents, SidePaneTabs.Normalize("  INSPECT "));
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
