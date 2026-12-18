@@ -59,7 +59,7 @@ public class SqliteCommandReceiptStore : IHostedService
         ArgumentNullException.ThrowIfNull(writerResolver);
         _writer = new Lazy<ISqliteWriteExecutor>(
             () => writerResolver() ?? throw new InvalidOperationException("ISqliteWriteExecutor resolver returned null."),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _database = database;
     }
 

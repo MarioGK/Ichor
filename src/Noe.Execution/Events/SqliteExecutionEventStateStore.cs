@@ -145,7 +145,7 @@ public sealed class SqliteExecutionEventStateStore : IRunAttemptStore, IRunFactS
         ArgumentNullException.ThrowIfNull(writerResolver);
         _writer = new Lazy<ISqliteWriteExecutor>(
             () => writerResolver() ?? throw new InvalidOperationException("ISqliteWriteExecutor resolver returned null."),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _time = timeProvider ?? TimeProvider.System;
     }
 

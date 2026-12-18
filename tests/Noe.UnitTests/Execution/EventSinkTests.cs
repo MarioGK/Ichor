@@ -1640,6 +1640,304 @@ public sealed class EventSinkTests
         Assert.Empty(o.Handler(QueueLane.Turns).Dispatched);
     }
 
+    [Fact]
+    public async Task RReexec3M2_AddNoeExecutionEvents_WithoutServiceProviderIsService_SelectsSqliteStore()
+    {
+        var dir = Directory.CreateTempSubdirectory("noe-exec-m2-");
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<TimeProvider>(new FakeTimeProvider(T0));
+            services.AddNoeSqliteWriters(dir.FullName);
+            services.AddNoeQueueEngine();
+            services.AddNoeExecutionEvents(o => o.HostOutboxWorkers = false);
+
+            var optionalStoreDescriptor = Assert.Single(services,
+                d => d.ServiceType.Name == "OptionalSqliteExecutionStateStore" && d.ImplementationFactory is not null);
+
+            // Part A: standard DI provider WITH IServiceProviderIsService stays 100% lazy (no eager ISqliteWriteExecutor call).
+            int eagerWriterCalls = 0;
+            var lazyServices = new ServiceCollection();
+            lazyServices.AddSingleton<TimeProvider>(new FakeTimeProvider(T0));
+            lazyServices.AddSingleton<ISqliteWriteExecutor>(_ =>
+            {
+                Interlocked.Increment(ref eagerWriterCalls);
+                return Substitute.For<ISqliteWriteExecutor>();
+            });
+            lazyServices.AddNoeExecutionEvents(o => o.HostOutboxWorkers = false);
+            await using (var sp = lazyServices.BuildServiceProvider())
+            {
+                var attemptStore = sp.GetRequiredService<IRunAttemptStore>();
+                Assert.IsType<SqliteExecutionEventStateStore>(attemptStore);
+                Assert.Equal(0, Volatile.Read(ref eagerWriterCalls));
+            }
+
+            // Part B: minimal custom IServiceProvider lacking IServiceProviderIsService still picks SqliteExecutionEventStateStore.
+            await using var realSp = services.BuildServiceProvider();
+            var minimalWithWriter = new MinimalServiceProviderWithoutIsService(realSp, includeWriter: true);
+            var optionalWithWriter = optionalStoreDescriptor.ImplementationFactory!(minimalWithWriter);
+            var storeProp = optionalWithWriter.GetType().GetProperty("Store")!;
+            Assert.IsType<SqliteExecutionEventStateStore>(storeProp.GetValue(optionalWithWriter));
+
+            // Part C: minimal custom IServiceProvider lacking both IServiceProviderIsService and ISqliteWriteExecutor falls back cleanly.
+            var minimalWithoutWriter = new MinimalServiceProviderWithoutIsService(realSp, includeWriter: false);
+            var optionalWithoutWriter = optionalStoreDescriptor.ImplementationFactory!(minimalWithoutWriter);
+            Assert.Null(storeProp.GetValue(optionalWithoutWriter));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RReexec3L5_LeaseKeeper_GuardsOverlappingExtendAndMonotonicExpiry()
+    {
+        // Part A: EnsureValidBeforeDispatchAsync waits on an in-flight Tick ExtendAsync instead of overlapping.
+        var time = new FakeTimeProvider(T0);
+        var visibility = TimeSpan.FromSeconds(10);
+        var queue = new ControlledExtendQueue(time);
+        var options = new FourLaneOutboxOptions
+        {
+            VisibilityTimeout = visibility,
+            Control = new OutboxLaneLimits(Soft: 1, HardCap: 1, SlotWait: TimeSpan.FromSeconds(5)),
+        };
+
+        var permitHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePermit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int call = 0;
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry([
+                new RecordingHandler("control.test", async (_, ct) =>
+                {
+                    if (Interlocked.Increment(ref call) == 1)
+                    {
+                        permitHeld.TrySetResult();
+                        await releasePermit.Task.WaitAsync(ct);
+                    }
+                    return OutboxEffectResult.Success;
+                }),
+            ]),
+            ProcessIncarnation.Boot(time),
+            new OwnerEpochTracker(),
+            options,
+            timeProvider: time);
+
+        await outbox.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "control.test",
+            Lane = QueueLane.Control,
+            ThreadId = ThreadId.New(),
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, CancellationToken.None);
+        await outbox.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "control.test",
+            Lane = QueueLane.Control,
+            ThreadId = ThreadId.New(),
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, CancellationToken.None);
+
+        var leases = await queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Control, 2, visibility, CancellationToken.None);
+        Assert.Equal(2, leases.Count);
+
+        var firstTask = outbox.ProcessLeaseAsync(leases[0], CancellationToken.None).AsTask();
+        await permitHeld.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var tickStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tickRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.OnExtendAsync = async (lease, _) =>
+        {
+            if (lease.Id == leases[1].Id)
+            {
+                tickStarted.TrySetResult();
+                return await tickRelease.Task;
+            }
+            return true;
+        };
+
+        var secondTask = outbox.ProcessLeaseAsync(leases[1], CancellationToken.None).AsTask();
+        await WaitUntilAsync(() => outbox.GetLaneSnapshot(QueueLane.Control).WaitingForPermit == 1, "second lease waiting for permit");
+
+        // Trigger Tick() on second lease's LeaseKeeper while it is waiting for the permit.
+        time.Advance(visibility / 2);
+        await tickStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Release first lease so second enters EnsureValidBeforeDispatchAsync while Tick()'s ExtendAsync is in flight.
+        releasePermit.TrySetResult();
+        await firstTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(50);
+
+        Assert.Equal(1, queue.MaxConcurrentExtends);
+        Assert.Equal(1, queue.ExtendCallsFor(leases[1].Id));
+        Assert.False(secondTask.IsCompleted);
+
+        tickRelease.TrySetResult(true);
+        Assert.Equal(OutboxDispatchOutcome.Acked, await secondTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, queue.MaxConcurrentExtends);
+
+        // Part B: If Tick()'s in-flight ExtendAsync returns false, EnsureValidBeforeDispatchAsync fails closed without re-extending.
+        var lostTickStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lostTickRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holdPermit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dropPermit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int lostDispatches = 0;
+        var outboxB = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry([
+                new RecordingHandler("control.lost", async (_, ct) =>
+                {
+                    if (Interlocked.Increment(ref lostDispatches) == 1)
+                    {
+                        holdPermit.TrySetResult();
+                        await dropPermit.Task.WaitAsync(ct);
+                    }
+                    return OutboxEffectResult.Success;
+                }),
+            ]),
+            ProcessIncarnation.Boot(time),
+            new OwnerEpochTracker(),
+            options,
+            timeProvider: time);
+
+        await outboxB.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "control.lost",
+            Lane = QueueLane.Control,
+            ThreadId = ThreadId.New(),
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, CancellationToken.None);
+        await outboxB.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "control.lost",
+            Lane = QueueLane.Control,
+            ThreadId = ThreadId.New(),
+            OwnerEpoch = new OwnerEpoch(1),
+            PayloadJson = "{}",
+        }, CancellationToken.None);
+
+        var lostLeases = await queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Control, 2, visibility, CancellationToken.None);
+        queue.OnExtendAsync = async (lease, _) =>
+        {
+            if (lease.Id == lostLeases[1].Id)
+            {
+                lostTickStarted.TrySetResult();
+                return await lostTickRelease.Task;
+            }
+            return true;
+        };
+
+        var holderB = outboxB.ProcessLeaseAsync(lostLeases[0], CancellationToken.None).AsTask();
+        await holdPermit.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var loserB = outboxB.ProcessLeaseAsync(lostLeases[1], CancellationToken.None).AsTask();
+        await WaitUntilAsync(() => outboxB.GetLaneSnapshot(QueueLane.Control).WaitingForPermit == 1, "loser lease waiting for permit");
+
+        time.Advance(visibility / 2);
+        await lostTickStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        dropPermit.TrySetResult();
+        await holderB.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(50);
+
+        lostTickRelease.TrySetResult(false);
+        Assert.Equal(OutboxDispatchOutcome.LeaseLost, await loserB.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, lostDispatches);
+        Assert.Equal(1, queue.ExtendCallsFor(lostLeases[1].Id));
+
+        // Part C: _expiresAtMs is strictly monotonic even if clock steps backward between replies.
+        var clock = new MutableTimeProvider(T0);
+        var keeperQueue = new ControlledExtendQueue(clock) { OnExtendAsync = (_, _) => Task.FromResult(true) };
+        var keeperLease = new QueueLease(
+            999, 999, FourLaneOutbox.QueueName, QueueLane.Turns, "{}", Sha256Digest.Compute("{}"),
+            1, 3, 1, "test", T0 + TimeSpan.FromSeconds(30), null, null, default);
+        var keeperType = typeof(FourLaneOutbox).GetNestedType("LeaseKeeper", BindingFlags.NonPublic)!;
+        using var keeper = (IDisposable)Activator.CreateInstance(keeperType, keeperQueue, keeperLease, TimeSpan.FromSeconds(30), clock)!;
+        var ensureMethod = keeperType.GetMethod("EnsureValidBeforeDispatchAsync")!;
+        var expiresProp = keeperType.GetProperty("ExpiresAt")!;
+
+        clock.Now = T0 + TimeSpan.FromSeconds(20);
+        Assert.True(await (ValueTask<bool>)ensureMethod.Invoke(keeper, [CancellationToken.None])!);
+        var highWater = (DateTimeOffset)expiresProp.GetValue(keeper)!;
+        Assert.Equal(T0 + TimeSpan.FromSeconds(50), highWater);
+
+        // Simulate an earlier reply arriving after a later one (clock moves back 10s).
+        clock.Now = T0 + TimeSpan.FromSeconds(10);
+        Assert.True(await (ValueTask<bool>)ensureMethod.Invoke(keeper, [CancellationToken.None])!);
+        Assert.Equal(highWater, (DateTimeOffset)expiresProp.GetValue(keeper)!);
+    }
+
+    private sealed class MinimalServiceProviderWithoutIsService(IServiceProvider inner, bool includeWriter) : IServiceProvider
+    {
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == typeof(IServiceProviderIsService))
+                return null;
+            if (!includeWriter && serviceType == typeof(ISqliteWriteExecutor))
+                return null;
+            return inner.GetService(serviceType);
+        }
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class ControlledExtendQueue(TimeProvider time) : INoeQueue
+    {
+        private readonly FakeQueue _inner = new(time);
+        private readonly ConcurrentDictionary<long, int> _extendCalls = new();
+        private int _activeExtends;
+        private int _maxConcurrentExtends;
+
+        public Func<QueueLease, CancellationToken, Task<bool>>? OnExtendAsync { get; set; }
+        public int MaxConcurrentExtends => Volatile.Read(ref _maxConcurrentExtends);
+        public int ExtendCallsFor(long leaseId) => _extendCalls.GetValueOrDefault(leaseId);
+
+        public ValueTask<EnqueueResult> EnqueueAsync(QueueName queue, EnqueueRequest request, CancellationToken ct) =>
+            _inner.EnqueueAsync(queue, request, ct);
+        public ValueTask<IReadOnlyList<EnqueueResult>> EnqueueBatchAsync(QueueName queue, IReadOnlyList<EnqueueRequest> batch, CancellationToken ct) =>
+            _inner.EnqueueBatchAsync(queue, batch, ct);
+        public void Enqueue(IWriteUnit unit, QueueName queue, EnqueueRequest request) =>
+            _inner.Enqueue(unit, queue, request);
+        public ValueTask<IReadOnlyList<QueueLease>> DequeueAsync(QueueName queue, QueueLane lane, int max, TimeSpan visibility, CancellationToken ct) =>
+            _inner.DequeueAsync(queue, lane, max, visibility, ct);
+        public IAsyncEnumerable<QueueLease> ConsumeAsync(QueueName queue, QueueLane lane, ConsumeOptions options, CancellationToken ct) =>
+            _inner.ConsumeAsync(queue, lane, options, ct);
+        public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct) =>
+            _inner.AckAsync(lease, ct);
+        public ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct) =>
+            _inner.NackAsync(lease, failure, ct);
+        public ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct) =>
+            _inner.CancelByKeyAsync(queue, idempotencyKey, ct);
+
+        public async ValueTask<bool> ExtendAsync(QueueLease lease, TimeSpan visibility, CancellationToken ct)
+        {
+            _extendCalls.AddOrUpdate(lease.Id, 1, static (_, c) => c + 1);
+            int active = Interlocked.Increment(ref _activeExtends);
+            int seen;
+            do
+            {
+                seen = Volatile.Read(ref _maxConcurrentExtends);
+            } while (active > seen && Interlocked.CompareExchange(ref _maxConcurrentExtends, active, seen) != seen);
+
+            try
+            {
+                if (OnExtendAsync is not null)
+                    return await OnExtendAsync(lease, ct);
+                return await _inner.ExtendAsync(lease, visibility, ct);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeExtends);
+            }
+        }
+    }
+
     private sealed class InMemoryPendingEventStore : IExecutionPendingEventStore
     {
         private readonly ConcurrentDictionary<(ThreadId, RunId), ExecutionRunStateSnapshot> _items = new();

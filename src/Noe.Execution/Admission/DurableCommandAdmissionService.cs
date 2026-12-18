@@ -57,11 +57,11 @@ public sealed class DurableCommandAdmissionService : ICommandAdmissionService
         ArgumentNullException.ThrowIfNull(queueResolver);
         _writer = new Lazy<ISqliteWriteExecutor>(
             () => writerResolver() ?? throw new InvalidOperationException("ISqliteWriteExecutor resolver returned null."),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _receipts = receipts ?? throw new ArgumentNullException(nameof(receipts));
         _queue = new Lazy<INoeQueue>(
             () => queueResolver() ?? throw new InvalidOperationException("INoeQueue resolver returned null."),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+            LazyThreadSafetyMode.PublicationOnly);
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _localPeerId = localPeerId;
         _currentTerm = currentTerm ?? throw new ArgumentNullException(nameof(currentTerm));

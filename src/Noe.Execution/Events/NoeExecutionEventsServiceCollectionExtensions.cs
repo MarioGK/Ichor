@@ -60,7 +60,9 @@ public static class NoeExecutionEventsServiceCollectionExtensions
             sp.GetService<TimeProvider>()));
         services.TryAddSingleton(sp =>
         {
-            bool hasWriter = sp.GetService<IServiceProviderIsService>()?.IsService(typeof(ISqliteWriteExecutor)) == true;
+            bool hasWriter = sp.GetService<IServiceProviderIsService>() is { } isService
+                ? isService.IsService(typeof(ISqliteWriteExecutor))
+                : sp.GetService<ISqliteWriteExecutor>() is not null;
             return new OptionalSqliteExecutionStateStore(
                 hasWriter
                     ? new SqliteExecutionEventStateStore(
