@@ -389,6 +389,91 @@ public sealed partial class StackedPrsTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
+    public async Task TaskFolder_NeedsYouPreservesUncertaintyWithoutRevertingFirstMerge(bool queued, bool removed)
+    {
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, timeProvider: _time);
+        var request = await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone);
+        var commit = await InterruptAfterFirstMergeAsync(service, request);
+        var submit = new StubMergeExecutor();
+        submit.ConfigurePr(2, r => NoeResult<MergeOutcome>.Success(MergedOutcome(r, GitRevision.New()).Value with
+        {
+            Status = queued ? MergeStatus.EnqueuedInMergeQueue : MergeStatus.NeedsYou, MergeCommitSha = null
+        }));
+        var result = (await service.ExecuteMergeAsync(request, submit)).Value;
+        if (queued)
+        {
+            Assert.Equal(TaskFolderMergeStatus.PendingMergeQueue, result.Status);
+            var observer = Substitute.For<IMergeExecutor, IQueuedMergeReconciler>();
+            ((IQueuedMergeReconciler)observer).ReconcileQueuedMergeAsync(Arg.Any<MergeRequest>(), Arg.Any<CancellationToken>())
+                .Returns(call => new QueuedMergeObservation(MergedOutcome(call.Arg<MergeRequest>(), GitRevision.New()).Value with
+                    { Status = MergeStatus.NeedsYou, MergeCommitSha = null }, RemovedWithoutMerge: removed));
+            result = (await service.ExecuteMergeAsync(request, observer)).Value;
+        }
+
+        Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, result.Status);
+        Assert.True(result.RaisesNeedsYou);
+        Assert.Empty(result.RevertActions);
+        var landed = Assert.Single(result.AlreadyMergedPrs);
+        Assert.Equal(commit, landed.MergeCommitSha);
+        Assert.Null(landed.RevertAction);
+        using var reopened = new SqliteTaskFolderStore(ConnectionString);
+        var saved = (await reopened.GetRecordAsync(request.WorkItemId, default))!;
+        Assert.True(saved.ReconciliationRequired);
+        if (queued)
+            Assert.Equal(MergeStatus.EnqueuedInMergeQueue, saved.Progress[saved.Folder.Repositories[1].ProjectId].Outcome!.Status);
+        else
+            await EditStoredMembersAsync(members => Assert.NotNull(members[0]!["orderedBatch"]!["pendingSubmission"]));
+        var blocked = new StubMergeExecutor();
+        var retry = (await new TaskFolderService(reopened).ExecuteMergeAsync(request, blocked)).Value;
+        Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, retry.Status);
+        Assert.Empty(retry.RevertActions);
+        Assert.Empty(blocked.Requests);
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("null")]
+    [InlineData("recorded")]
+    public async Task TaskFolder_ExpiredLegacyClaimRequiresReconciliationBeforeReverts(string marker)
+    {
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, timeProvider: _time);
+        var request = await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone);
+        await InterruptAfterFirstMergeAsync(service, request);
+        await EditStoredMembersAsync(members =>
+        {
+            var batch = members[0]!["orderedBatch"]!.AsObject();
+            var claim = new JsonObject { ["id"] = Guid.NewGuid(), ["expiresAtUtc"] = _time.GetUtcNow().AddMinutes(-1) };
+            batch["claim"] = claim;
+            if (marker == "absent")
+                batch.Remove("pendingSubmission");
+            if (marker == "recorded")
+                claim["pendingSubmissionRecorded"] = true;
+        });
+
+        using var reopened = new SqliteTaskFolderStore(ConnectionString);
+        var restarted = new TaskFolderService(reopened, timeProvider: _time);
+        var blocked = new StubMergeExecutor();
+        if (marker != "recorded")
+        {
+            var uncertain = (await restarted.ExecuteMergeAsync(request, blocked)).Value;
+            Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, uncertain.Status);
+            Assert.Empty(uncertain.RevertActions);
+            Assert.Empty(blocked.Requests);
+            var saved = (await reopened.GetRecordAsync(request.WorkItemId, default))!;
+            Assert.True(saved.ReconciliationRequired);
+            Assert.True(await reopened.TryClearReconciliationRequiredAsync(request.WorkItemId, saved.Version, default));
+        }
+        var failed = (await restarted.ExecuteMergeAsync(request, blocked)).Value;
+        Assert.Equal(TaskFolderMergeStatus.PartialFailureNeedsYou, failed.Status);
+        Assert.Equal(1, Assert.Single(failed.RevertActions).OriginalPrNumber);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
     public async Task TaskFolder_RestartCannotSubmitShortenedOrderedBatch(bool sqlite, bool legacy)
     {
         using var original = sqlite ? new SqliteTaskFolderStore(ConnectionString) : null;
