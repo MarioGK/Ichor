@@ -200,12 +200,10 @@ public sealed class ThreadJournalStore
             }
 
             var tip = storedFrames[^1];
-            await _referenceStore.CommitReferenceAsync(
+            await _referenceStore.CommitFramesAsync(
                 threadId,
                 generation,
-                tip.Frame.Seq,
-                tip.ByteEnd,
-                tip.LineDigest,
+                ToFrameReferences(storedFrames, recoveredOrphan: false),
                 ct).ConfigureAwait(false);
 
             var committedRef = new JournalReference(threadId, generation, tip.Frame.Seq, tip.ByteEnd, tip.LineDigest);
@@ -334,12 +332,10 @@ public sealed class ThreadJournalStore
             }
 
             var tip = storedFrames[^1];
-            await _referenceStore.CommitReferenceAsync(
+            await _referenceStore.CommitFramesAsync(
                 threadId,
                 generation,
-                tip.Frame.Seq,
-                tip.ByteEnd,
-                tip.LineDigest,
+                ToFrameReferences(storedFrames, recoveredOrphan: false),
                 ct).ConfigureAwait(false);
 
             var committedRef = new JournalReference(threadId, generation, tip.Frame.Seq, tip.ByteEnd, tip.LineDigest);
@@ -710,13 +706,17 @@ public sealed class ThreadJournalStore
             var finalRef = lastRef;
             if (adoptOrphanedValidFrames && orphanedValid.Count > 0)
             {
+                // H04: an orphan was written by a writer that crashed before its own fsync + reference commit, so its
+                // bytes may still sit only in the page cache. Flush the journal to stable storage BEFORE the reference
+                // commits, on the clean-tail path too (the quarantine path's truncate flush covers only that branch).
+                if (!hadQuarantine)
+                    FlushJournalToDisk(journalPath);
+
                 var tip = orphanedValid[^1];
-                await _referenceStore.CommitReferenceAsync(
+                await _referenceStore.CommitFramesAsync(
                     threadId,
                     generation,
-                    tip.Frame.Seq,
-                    tip.ByteEnd,
-                    tip.LineDigest,
+                    ToFrameReferences(orphanedValid, recoveredOrphan: true),
                     ct).ConfigureAwait(false);
 
                 adopted = true;
@@ -746,6 +746,27 @@ public sealed class ThreadJournalStore
 
     private SemaphoreSlim GetLock(ThreadId threadId, JournalGeneration generation)
         => _locks.GetOrAdd((threadId, generation), static _ => new SemaphoreSlim(1, 1));
+
+    private static JournalFrameReference[] ToFrameReferences(IReadOnlyList<StoredJournalFrame> frames, bool recoveredOrphan)
+    {
+        var references = new JournalFrameReference[frames.Count];
+        for (int i = 0; i < frames.Count; i++)
+            references[i] = JournalFrameReference.FromStoredFrame(frames[i], recoveredOrphan);
+        return references;
+    }
+
+    private void FlushJournalToDisk(string journalPath)
+    {
+        JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, journalPath);
+        // Write access is required for FileStream.Flush(flushToDisk: true) to fsync; Open never truncates.
+        var flushOptions = JournalPathGuard.CreateFileStreamOptions(
+            FileMode.Open,
+            FileAccess.Write,
+            FileShare.Read);
+
+        using var stream = new FileStream(journalPath, flushOptions);
+        stream.Flush(flushToDisk: true);
+    }
 
     private async Task CopyTailToQuarantineAsync(
         string journalPath,

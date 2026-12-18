@@ -248,12 +248,21 @@ public sealed record RebuildableCacheMarker(
 /// <summary>
 /// Context passed to <see cref="IRestoreQuarantineHook.OnRestoredAsync"/> after artifacts and SQL quarantine updates complete.
 /// </summary>
+/// <param name="TargetDataDir">
+/// Directory holding the restored data while the hook runs: the hidden staging directory that is published atomically
+/// as <see cref="PublishTargetDataDir"/> after the hook and the integrity checks succeed. Changes the hook makes here
+/// are published with the restore; a hook failure aborts the restore and leaves the target untouched.
+/// </param>
 public sealed record RestoreQuarantineContext(
     string TargetDataDir,
     BackupManifest Manifest,
     PeerIncarnationId NewIncarnation,
     RestoreQuarantineState QuarantineState,
-    int QuarantinedEffectsCount);
+    int QuarantinedEffectsCount)
+{
+    /// <summary>The restore target the staged <see cref="TargetDataDir"/> is published as; null when restoring in place.</summary>
+    public string? PublishTargetDataDir { get; init; }
+}
 
 /// <summary>
 /// Optional integration hook invoked during <see cref="RestoreService.RestoreAsync"/> so host subsystems

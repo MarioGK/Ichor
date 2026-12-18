@@ -341,6 +341,12 @@ public sealed class ProviderGrantEntity
     /// <summary><c>scope</c>: Grant scope.</summary>
     public string Scope { get; set; } = "";
 
+    /// <summary>
+    /// <c>project_id</c>: Project the grant is confined to; null for a grant that is not project-scoped.
+    /// Added by <c>AddAlignedStoreColumns</c> (schema v2) so the multiplayer store's project-scoped grants persist (RSEC-H1).
+    /// </summary>
+    public string? ProjectId { get; set; }
+
     /// <summary><c>created_at_ms</c>: Unix ms of issue.</summary>
     public long CreatedAtMs { get; set; }
 

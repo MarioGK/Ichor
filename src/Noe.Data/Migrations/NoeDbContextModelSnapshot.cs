@@ -14,7 +14,7 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218000001_InitialCreate";
+    public override string LastMigrationId => "20261218000002_AddAlignedStoreColumns";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1717,6 +1717,10 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnName("effect_state");
 
+                b.Property<string>("ExternalIdempotencyKey")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("external_idempotency_key");
+
                 b.Property<string>("FailureReason")
                     .HasColumnType("TEXT")
                     .HasColumnName("failure_reason");
@@ -1725,6 +1729,10 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT")
                     .HasColumnName("intent_key");
+
+                b.Property<string>("PayloadDigest")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("payload_digest");
 
                 b.Property<string>("PayloadJson")
                     .IsRequired()
@@ -2441,11 +2449,15 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("delivery_id");
 
                 b.Property<long>("AuthorityTerm")
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER")
+                    .HasDefaultValue(0L)
                     .HasColumnName("authority_term");
 
                 b.Property<long>("ContentLength")
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER")
+                    .HasDefaultValue(0L)
                     .HasColumnName("content_length");
 
                 b.Property<string>("EventId")
@@ -2454,8 +2466,14 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("EventName")
                     .IsRequired()
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT")
+                    .HasDefaultValue("")
                     .HasColumnName("event_name");
+
+                b.Property<long?>("ExpiresAtMs")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("expires_at_ms");
 
                 b.Property<string>("OriginEffectId")
                     .HasColumnType("TEXT")
@@ -2475,12 +2493,20 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("received_at_ms");
 
                 b.Property<bool>("SignatureVerified")
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER")
+                    .HasDefaultValue(false)
                     .HasColumnName("signature_verified");
+
+                b.Property<string>("Status")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("status");
 
                 b.Property<string>("WebhookId")
                     .IsRequired()
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT")
+                    .HasDefaultValue("")
                     .HasColumnName("webhook_id");
 
                 b.HasKey("Source", "DeliveryId");
@@ -3859,6 +3885,10 @@ partial class NoeDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT")
                     .HasColumnName("owner_user_id");
+
+                b.Property<string>("ProjectId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("project_id");
 
                 b.Property<string>("ProviderAccountId")
                     .IsRequired()

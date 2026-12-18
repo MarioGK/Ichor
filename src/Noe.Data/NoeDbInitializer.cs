@@ -17,7 +17,11 @@ namespace Noe.Data;
 /// <param name="SchemaVersionAfter"><c>PRAGMA user_version</c> after migrating.</param>
 /// <param name="AppliedMigrations">Migrations applied by this call, oldest first. Empty when the schema was current.</param>
 /// <param name="BackupPath">Pre-migration backup written by this call, if any.</param>
-/// <param name="PrunedBackups">Older pre-migration backups deleted to keep the newest <see cref="NoeDbInitializer.BackupsToKeep"/>.</param>
+/// <param name="PrunedBackups">
+/// Files this call deleted from the backup directory: older pre-migration backups beyond the newest
+/// <see cref="NoeDbInitializer.BackupsToKeep"/>, plus leftovers of interrupted backups (<c>.partial</c> files, their
+/// SQLite sidecars, and sidecars whose backup no longer exists).
+/// </param>
 /// <param name="NeedsIncrementalVacuum">
 /// The database predates <c>auto_vacuum=INCREMENTAL</c> and needs a one-time <c>VACUUM</c> (never run at startup).
 /// </param>
@@ -105,14 +109,15 @@ public sealed partial class NoeDbInitializer
         bool hadSchema = await HasSchemaAsync(connection, ct).ConfigureAwait(false);
         var pending = (await db.Database.GetPendingMigrationsAsync(ct).ConfigureAwait(false)).ToList();
 
-        // 2. Back up an existing database before its schema changes.
+        // 2. Scavenge leftovers of backups interrupted by a crash (.partial files and every SQLite sidecar), then back
+        //    up an existing database before its schema changes.
+        var pruned = new List<string>(ScavengeIncompleteBackups(backups));
         string? backupPath = null;
-        IReadOnlyList<string> pruned = [];
         if (hadSchema && pending.Count > 0)
         {
             backupPath = Path.Combine(backups, BackupFileName(versionBefore, _timeProvider.GetUtcNow()));
             await CreateBackupAsync(connection, backupPath, ct).ConfigureAwait(false);
-            pruned = PruneBackups(backups);
+            pruned.AddRange(PruneBackups(backups));
             LogBackedUp(path, backupPath, pending.Count);
         }
 
@@ -188,10 +193,36 @@ public sealed partial class NoeDbInitializer
         return new NoeIntegrityCheckResult(messages is ["ok"], messages);
     }
 
+    /// <summary>SQLite sidecar suffixes of a database file: write-ahead log, shared memory and rollback journal.</summary>
+    public static IReadOnlyList<string> SqliteSidecarSuffixes { get; } = ["-wal", "-shm", "-journal"];
+
+    /// <summary>
+    /// Deletes the SQLite database file at <paramref name="dbPath"/> and its <c>-wal</c>, <c>-shm</c> and <c>-journal</c>
+    /// sidecars, whichever exist. The single cleanup path for partial and pruned backups (RDUR-L1).
+    /// </summary>
+    /// <returns>Full paths of the deleted files.</returns>
+    public static IReadOnlyList<string> DeleteDatabaseFiles(string dbPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
+        string full = Path.GetFullPath(dbPath);
+        var deleted = new List<string>(4);
+        string[] files = [full, .. SqliteSidecarSuffixes.Select(suffix => full + suffix)];
+        foreach (string file in files)
+        {
+            if (!File.Exists(file))
+                continue;
+            File.Delete(file);
+            deleted.Add(file);
+        }
+
+        return deleted;
+    }
+
     /// <summary>
     /// Copies the database behind the open <paramref name="source"/> connection to <paramref name="destPath"/> with
     /// <see cref="SqliteConnection.BackupDatabase(SqliteConnection)"/>. The copy is written to <c>&lt;destPath&gt;.partial</c>
-    /// and renamed when complete, so <paramref name="destPath"/> only ever holds a whole backup. Reused by D14.
+    /// and renamed when complete, so <paramref name="destPath"/> only ever holds a whole backup; the partial file and its
+    /// SQLite sidecars are removed on every path. Reused by D14.
     /// </summary>
     /// <exception cref="IOException"><paramref name="destPath"/> already exists.</exception>
     public static async Task CreateBackupAsync(SqliteConnection source, string destPath, CancellationToken ct = default)
@@ -207,7 +238,7 @@ public sealed partial class NoeDbInitializer
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
         string partial = target + ".partial";
-        File.Delete(partial);
+        DeleteDatabaseFiles(partial);
         try
         {
             await Task.Run(() =>
@@ -223,18 +254,59 @@ public sealed partial class NoeDbInitializer
                     throw new InvalidOperationException($"Could not take backup '{target}' out of WAL mode.");
             }, ct).ConfigureAwait(false);
             File.Move(partial, target);
+            // The copy was closed in rollback-journal mode, so no sidecar should remain; never leave one orphaned.
+            DeleteDatabaseFiles(partial);
         }
         catch
         {
-            File.Delete(partial);
+            DeleteDatabaseFiles(partial);
             throw;
         }
     }
 
     /// <summary>
+    /// Deletes what interrupted backups left in <paramref name="backupDir"/>: every <c>noe-v&lt;n&gt;-&lt;timestamp&gt;.db.partial</c>
+    /// with its <c>-wal</c>/<c>-shm</c>/<c>-journal</c> sidecars, and sidecars of a backup whose <c>.db</c> file no longer
+    /// exists. Complete backups and files that are not pre-migration backups are never touched. Runs at every
+    /// <see cref="InitializeAsync"/>.
+    /// </summary>
+    /// <returns>Full paths of the deleted files.</returns>
+    public static IReadOnlyList<string> ScavengeIncompleteBackups(string backupDir)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupDir);
+        var directory = new DirectoryInfo(Path.GetFullPath(backupDir));
+        if (!directory.Exists)
+            return [];
+
+        var deleted = new List<string>();
+        foreach (var file in directory.EnumerateFiles("noe-v*").ToList())
+        {
+            var match = BackupNamePattern().Match(file.Name);
+            if (!match.Success)
+                continue;
+
+            bool isPartial = match.Groups["partial"].Success;
+            bool isSidecar = match.Groups["sidecar"].Success;
+            string dbFile = isSidecar ? file.FullName[..^match.Groups["sidecar"].Length] : file.FullName;
+            if (isPartial)
+            {
+                deleted.AddRange(DeleteDatabaseFiles(dbFile));
+            }
+            else if (isSidecar && !File.Exists(dbFile) && File.Exists(file.FullName))
+            {
+                File.Delete(file.FullName);
+                deleted.Add(file.FullName);
+            }
+        }
+
+        return deleted;
+    }
+
+    /// <summary>
     /// Deletes pre-migration backups (<c>noe-v&lt;n&gt;-&lt;timestamp&gt;.db</c>) beyond the newest <paramref name="keep"/>, ordered by
-    /// the timestamp in their name, with their <c>-wal</c>/<c>-shm</c>/<c>-journal</c> sidecars, plus <c>.partial</c> leftovers of
-    /// interrupted backups. Other files are never touched.
+    /// the timestamp in their name, with their <c>-wal</c>/<c>-shm</c>/<c>-journal</c> sidecars, plus everything
+    /// <see cref="ScavengeIncompleteBackups"/> removes (<c>.partial</c> leftovers with their sidecars, orphaned sidecars).
+    /// Other files are never touched.
     /// </summary>
     /// <returns>Full paths of the deleted files.</returns>
     public static IReadOnlyList<string> PruneBackups(string backupDir, int keep = BackupsToKeep)
@@ -245,19 +317,13 @@ public sealed partial class NoeDbInitializer
         if (!directory.Exists)
             return [];
 
-        var deleted = new List<string>();
+        var deleted = new List<string>(ScavengeIncompleteBackups(directory.FullName));
         var backups = new List<(FileInfo File, string Timestamp, long Version)>();
-        foreach (var file in directory.EnumerateFiles("noe-v*"))
+        foreach (var file in directory.EnumerateFiles("noe-v*").ToList())
         {
             var match = BackupNamePattern().Match(file.Name);
-            if (!match.Success)
+            if (!match.Success || match.Groups["partial"].Success || match.Groups["sidecar"].Success)
                 continue;
-            if (match.Groups["partial"].Success)
-            {
-                file.Delete();
-                deleted.Add(file.FullName);
-                continue;
-            }
 
             backups.Add((file, match.Groups["ts"].Value, long.Parse(match.Groups["ver"].Value, CultureInfo.InvariantCulture)));
         }
@@ -267,13 +333,7 @@ public sealed partial class NoeDbInitializer
                      .ThenByDescending(b => b.Version)
                      .Skip(keep))
         {
-            foreach (string path in new[] { file.FullName, file.FullName + "-wal", file.FullName + "-shm", file.FullName + "-journal" })
-            {
-                if (!File.Exists(path))
-                    continue;
-                File.Delete(path);
-                deleted.Add(path);
-            }
+            deleted.AddRange(DeleteDatabaseFiles(file.FullName));
         }
 
         return deleted;
@@ -366,7 +426,7 @@ public sealed partial class NoeDbInitializer
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    [GeneratedRegex(@"^noe-v(?<ver>\d+)-(?<ts>\d{8}T\d{9}Z)\.db(?<partial>\.partial)?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^noe-v(?<ver>\d+)-(?<ts>\d{8}T\d{9}Z)\.db(?<partial>\.partial)?(?<sidecar>-wal|-shm|-journal)?$", RegexOptions.CultureInvariant)]
     private static partial Regex BackupNamePattern();
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Backed up {Database} to {Backup} before applying {Count} migration(s).")]

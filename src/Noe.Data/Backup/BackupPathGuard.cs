@@ -178,6 +178,81 @@ internal static class BackupPathGuard
         }
     }
 
+    /// <summary>Maximum symlinks followed while canonicalizing one path (Linux <c>MAXSYMLINKS</c>).</summary>
+    private const int MaxSymlinkFollows = 40;
+
+    /// <summary>
+    /// Canonical absolute form of <paramref name="path"/>: every existing component resolved through symlinks/junctions
+    /// (<see cref="FileSystemInfo.LinkTarget"/>), <c>.</c>/<c>..</c> collapsed, and a non-existent tail appended verbatim.
+    /// Two paths name the same location exactly when their canonical forms are equal.
+    /// </summary>
+    /// <exception cref="IOException">More than 40 symlinks had to be followed (a link loop).</exception>
+    public static string ResolveCanonicalPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        int follows = 0;
+        string pending = Path.GetFullPath(path);
+
+        while (true)
+        {
+            string root = Path.GetPathRoot(pending)!;
+            var parts = pending[root.Length..].Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+
+            string current = root;
+            string? restart = null;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string next = Path.Combine(current, parts[i]);
+                FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+                string? linkTarget = info.LinkTarget;
+                if (linkTarget is not null)
+                {
+                    if (++follows > MaxSymlinkFollows)
+                        throw new IOException($"Too many levels of symbolic links while resolving '{path}'.");
+
+                    string resolved = Path.IsPathRooted(linkTarget) ? linkTarget : Path.Combine(current, linkTarget);
+                    restart = Path.GetFullPath(Path.Combine([resolved, .. parts[(i + 1)..]]));
+                    break;
+                }
+
+                if (!info.Exists)
+                {
+                    // Nothing below a missing component can be a link: append the rest as written.
+                    return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine([next, .. parts[(i + 1)..]])));
+                }
+
+                current = next;
+            }
+
+            if (restart is null)
+                return Path.TrimEndingDirectorySeparator(current);
+
+            pending = restart;
+        }
+    }
+
+    /// <summary>
+    /// True when canonical path <paramref name="candidate"/> equals <paramref name="root"/> or lies below it. Case-insensitive
+    /// on Windows and macOS, whose default filesystems are.
+    /// </summary>
+    public static bool IsSameOrDescendant(string candidate, string root)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var normalizedCandidate = Path.TrimEndingDirectorySeparator(candidate);
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(root);
+        if (string.Equals(normalizedCandidate, normalizedRoot, comparison))
+            return true;
+
+        var rootWithSeparator = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedRoot
+            : normalizedRoot + Path.DirectorySeparatorChar;
+        return normalizedCandidate.StartsWith(rootWithSeparator, comparison);
+    }
+
     public static void EnsureNoEscapingSymlinks(string root, string targetPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);

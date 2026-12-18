@@ -12,7 +12,8 @@ namespace Noe.Data;
 /// <remarks>
 /// <para><c>queue_items</c>, <c>dedupe_receipts</c> (D05) and <c>ui_outbox</c> (D06) are raw <c>STRICT</c> SQLite tables.
 /// They are not part of this model; <c>InitialCreate</c> creates them with <c>migrationBuilder.Sql</c>, so
-/// <c>noe.db</c> holds 100 domain tables in all.</para>
+/// <c>noe.db</c> holds 100 domain tables in all. <c>AddAlignedStoreColumns</c> (schema v2) also creates the companion
+/// store tables listed in <see cref="NoeSchemaMetadata.CompanionStoreTableNames"/>, which are not domain tables.</para>
 /// <para>Open databases through <see cref="NoeDbInitializer"/> first: it applies the creation-time PRAGMAs, refuses
 /// newer schemas, backs up before migrating, and runs the migrations.</para>
 /// </remarks>

@@ -8,16 +8,32 @@ public sealed class InboxReceiptEntity
 {
     public string Source { get; set; } = "";
     public string DeliveryId { get; set; } = "";
+
+    /// <summary><c>webhook_id</c>: store default <c>''</c> (schema v2) so generic ledger receipts that carry no webhook still insert.</summary>
     public string WebhookId { get; set; } = "";
+
+    /// <summary><c>event_name</c>: store default <c>''</c> (schema v2).</summary>
     public string EventName { get; set; } = "";
     public string PayloadDigest { get; set; } = "";
     public string? PayloadRef { get; set; }
+
+    /// <summary><c>content_length</c>: store default <c>0</c> (schema v2).</summary>
     public long ContentLength { get; set; }
+
+    /// <summary><c>signature_verified</c>: store default <c>0</c> (schema v2).</summary>
     public bool SignatureVerified { get; set; }
     public string? EventId { get; set; }
     public string? OriginEffectId { get; set; }
+
+    /// <summary><c>authority_term</c>: store default <c>0</c> (schema v2).</summary>
     public long AuthorityTerm { get; set; }
     public long ReceivedAtMs { get; set; }
+
+    /// <summary><c>status</c>: ledger receipt status (D07 <c>SqliteExecutionLedger</c>); null for webhook-only rows (schema v2).</summary>
+    public string? Status { get; set; }
+
+    /// <summary><c>expires_at_ms</c>: Unix ms after which the ledger may forget the receipt; null when it never expires (schema v2).</summary>
+    public long? ExpiresAtMs { get; set; }
 }
 
 /// <summary>
@@ -206,6 +222,12 @@ public sealed class EffectEntity
     public long CreatedAtMs { get; set; }
     public long UpdatedAtMs { get; set; }
     public long? ConfirmedAtMs { get; set; }
+
+    /// <summary><c>payload_digest</c>: SHA-256 of <see cref="PayloadJson"/> recorded by the D07 ledger (schema v2).</summary>
+    public string? PayloadDigest { get; set; }
+
+    /// <summary><c>external_idempotency_key</c>: key sent to the external system so retries dedupe there (schema v2).</summary>
+    public string? ExternalIdempotencyKey { get; set; }
 }
 
 /// <summary>
