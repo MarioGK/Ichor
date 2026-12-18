@@ -885,9 +885,11 @@ public sealed class SqliteStreamEngineTests(ITestOutputHelper output) : IDisposa
         long seq1 = await stream.AppendAsync(new StreamAppend(topic, ws, "async.event", "{\"seq\":1}", clock.GetUtcNow()), cts.Token);
         Assert.Equal(1L, seq1);
         Assert.True(bypassDone);
+        Assert.Equal(2L, stream.HeadSeq);
 
         long seq3 = await stream.AppendAsync(new StreamAppend(topic, ws, "async.event", "{\"seq\":3}", clock.GetUtcNow()), cts.Token);
         Assert.Equal(3L, seq3);
+        Assert.Equal(3L, stream.HeadSeq);
 
         var sub = new StreamSubscription(ws, TopicSet.From(topic), IncludeRetentionFloorReset: false);
         List<StreamEntry> afterOne = await ReadEntriesAsync(stream, sub, afterSeq: 1L, expectedCount: 2);
@@ -896,6 +898,68 @@ public sealed class SqliteStreamEngineTests(ITestOutputHelper output) : IDisposa
 
         List<StreamEntry> fromStart = await ReadEntriesAsync(stream, sub, afterSeq: 0L, expectedCount: 3);
         Assert.Equal([1L, 2L, 3L], fromStart.Select(e => e.Seq).ToArray());
+    }
+
+    [Fact]
+    public async Task HeadSeq_TracksSnapshotCommitPendingAndBypass_WithoutBreakingBypassFallback()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        string path = DbPath("noe-stream-headseq.db");
+        var ws = new WorkspaceId("ws-headseq");
+        var topic = new TopicKey("thread:headseq:events");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 16, 0, 0, TimeSpan.Zero));
+
+        await using (var seedConn = await OpenConfiguredAsync(path, fullDurability: false))
+        {
+            await StreamSchemaSql.InitializeStreamDbAsync(seedConn);
+            await using var cmd = seedConn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO stream_events (
+                  stream_seq, topic, workspace_id, kind, payload_json, created_at_ms
+                ) VALUES (
+                  10, @topic, @ws, 'seed.event', '{"seq":10}', @now
+                );
+                """;
+            cmd.Parameters.AddWithValue("@topic", topic.Value);
+            cmd.Parameters.AddWithValue("@ws", ws.Value);
+            cmd.Parameters.AddWithValue("@now", clock.GetUtcNow().ToUnixTimeMilliseconds());
+            await cmd.ExecuteNonQueryAsync(cts.Token);
+        }
+
+        var notifier = new CommitNotifier();
+        await using var writer = new StreamSqliteWriterActor(path, notifier, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero });
+        await using var readPool = new SqliteReadConnectionPool(path);
+        var stream = new SqliteEventStream(
+            writer,
+            notifier,
+            async ct => await readPool.OpenAsync(ct),
+            new StreamEngineOptions { InMemoryRingCapacity = 16 },
+            clock);
+
+        Assert.Equal(0L, stream.HeadSeq);
+
+        // 1. InitializeFromSnapshot seeds HeadSeq from durable max seq.
+        await stream.InitializeAsync(cts.Token);
+        Assert.Equal(10L, stream.HeadSeq);
+
+        // 2. Normal AppendAsync / CommitPending advances HeadSeq.
+        long seq11 = await stream.AppendAsync(new StreamAppend(topic, ws, "async.event", "{\"seq\":11}", clock.GetUtcNow()), cts.Token);
+        Assert.Equal(11L, seq11);
+        Assert.Equal(11L, stream.HeadSeq);
+
+        // 3. Direct Append bypass advances HeadSeq while preserving SQLite fallback for readers before seq 12.
+        await writer.ExecuteAsync((unit, _) =>
+        {
+            stream.Append(unit, new StreamAppend(topic, ws, "bypass.event", "{\"seq\":12}", clock.GetUtcNow()));
+            return ValueTask.FromResult(0);
+        }, cts.Token);
+        Assert.Equal(12L, stream.HeadSeq);
+
+        long readsBefore = stream.SqliteReplayReads;
+        var sub = new StreamSubscription(ws, TopicSet.From(topic), IncludeRetentionFloorReset: false);
+        List<StreamEntry> replayed = await ReadEntriesAsync(stream, sub, afterSeq: 10L, expectedCount: 2);
+        Assert.Equal([11L, 12L], replayed.Select(e => e.Seq).ToArray());
+        Assert.True(stream.SqliteReplayReads > readsBefore);
     }
 
     private sealed class InterceptingStreamWriteExecutor(

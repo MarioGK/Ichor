@@ -47,6 +47,11 @@ public sealed class SandboxContractsTests
         Assert.False(SandboxDefaults.IsValidGuestPath("/%68ealth/"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/%2fhealth"));
         Assert.False(SandboxDefaults.IsValidGuestPath("/a/../%68ealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%2568ealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%2568ealth/"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%252568ealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%252fhealth"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/../%2568ealth"));
 
         foreach (int reservedPort in new[] { 22022, 22023, 3737, 7681 })
             Assert.True(SandboxDefaults.IsReservedGuestPort(reservedPort));

@@ -75,7 +75,16 @@ public static class SandboxDefaults
 
         if (Uri.TryCreate($"https://localhost{path}", UriKind.Absolute, out Uri? parsed))
         {
-            string uriPath = CollapseSlashes(Uri.UnescapeDataString(parsed.AbsolutePath)).TrimEnd('/');
+            string unescaped = parsed.AbsolutePath;
+            for (int i = 0; i < 4; i++)
+            {
+                string next = Uri.UnescapeDataString(unescaped);
+                if (string.Equals(next, unescaped, StringComparison.Ordinal))
+                    break;
+                unescaped = next;
+            }
+
+            string uriPath = CollapseSlashes(unescaped).TrimEnd('/');
             if (string.Equals(uriPath, "/health", StringComparison.OrdinalIgnoreCase))
                 return false;
         }

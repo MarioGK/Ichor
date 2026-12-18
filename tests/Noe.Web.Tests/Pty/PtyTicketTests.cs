@@ -24,6 +24,7 @@ using Noe.Identity.Sessions;
 using Noe.Primitives;
 using Noe.Web.Middleware;
 using Noe.Web.Pty;
+using NSubstitute;
 
 namespace Noe.Web.Tests.Pty;
 
@@ -534,6 +535,77 @@ public sealed class PtyTicketTests
             new PtyAccessRequest(badRoleCtx, "sb-1", "pty-1", RequestedReadOnly: false));
         Assert.False(badRoleDecision.Allowed);
         Assert.Equal(StatusCodes.Status403Forbidden, badRoleDecision.FailureStatusCode);
+    }
+
+    [Fact]
+    public async Task DefaultPtyAccessAuthorizer_DeniesWhenIdentityMembershipLookupFails_AndKeepsViewerFallbackOnlyWhenServiceNull()
+    {
+        var wsId = new WorkspaceId("ws-fail-closed");
+        var userId = new UserId("user-lookup-fail");
+        object principalKey = typeof(NoeHostGuards)
+            .GetField("PrincipalKey", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(null)!;
+
+        DefaultHttpContext CreateHostPrincipalContext()
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("noe:workspace", wsId.Value)], "NoeSession"));
+            ctx.Items[principalKey] = new Principal(PrincipalKind.User, UserId: userId, WorkspaceRole: null);
+            return ctx;
+        }
+
+        DefaultHttpContext CreateClaimsContext() =>
+            CreateAuthenticatedContext(userId.Value, wsId.Value, role: null);
+
+        (NoeErrorCode Code, int ExpectedStatus)[] cases =
+        [
+            (NoeErrorCode.NotFound, StatusCodes.Status403Forbidden),
+            (NoeErrorCode.PolicyDenied, StatusCodes.Status403Forbidden),
+            (NoeErrorCode.AuthorityUnavailable, StatusCodes.Status503ServiceUnavailable),
+        ];
+
+        foreach ((NoeErrorCode errorCode, int expectedStatus) in cases)
+        {
+            var identitySessions = Substitute.For<IIdentitySessionService>();
+            identitySessions
+                .ListMembersAsync(Arg.Any<Principal>(), wsId, Arg.Any<CancellationToken>())
+                .Returns(NoeResult<IReadOnlyList<WorkspaceMember>>.Failure(errorCode, $"simulated {errorCode}"));
+
+            var authorizer = new DefaultPtyAccessAuthorizer(new PtyTicketOptions(), identitySessions);
+
+            PtyAccessDecision hostDecision = await authorizer.AuthorizeAsync(
+                new PtyAccessRequest(CreateHostPrincipalContext(), "sb-1", "pty-1", RequestedReadOnly: false));
+            Assert.False(hostDecision.Allowed);
+            Assert.Equal(expectedStatus, hostDecision.FailureStatusCode);
+
+            PtyAccessDecision claimsDecision = await authorizer.AuthorizeAsync(
+                new PtyAccessRequest(CreateClaimsContext(), "sb-1", "pty-1", RequestedReadOnly: false));
+            Assert.False(claimsDecision.Allowed);
+            Assert.Equal(expectedStatus, claimsDecision.FailureStatusCode);
+        }
+
+        // Unexpected null value on success also fails closed with 503.
+        var nullValueSessions = Substitute.For<IIdentitySessionService>();
+        nullValueSessions
+            .ListMembersAsync(Arg.Any<Principal>(), wsId, Arg.Any<CancellationToken>())
+            .Returns(NoeResult<IReadOnlyList<WorkspaceMember>>.Success(null!));
+        var nullValueAuthorizer = new DefaultPtyAccessAuthorizer(new PtyTicketOptions(), nullValueSessions);
+        PtyAccessDecision nullValueDecision = await nullValueAuthorizer.AuthorizeAsync(
+            new PtyAccessRequest(CreateHostPrincipalContext(), "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.False(nullValueDecision.Allowed);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, nullValueDecision.FailureStatusCode);
+
+        // When IIdentitySessionService is not configured (null), keep least-privilege Viewer (read-only) fallback.
+        var fallbackAuthorizer = new DefaultPtyAccessAuthorizer(new PtyTicketOptions(), identitySessions: null);
+        PtyAccessDecision hostFallback = await fallbackAuthorizer.AuthorizeAsync(
+            new PtyAccessRequest(CreateHostPrincipalContext(), "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.True(hostFallback.Allowed);
+        Assert.True(hostFallback.ReadOnly);
+
+        PtyAccessDecision claimsFallback = await fallbackAuthorizer.AuthorizeAsync(
+            new PtyAccessRequest(CreateClaimsContext(), "sb-1", "pty-1", RequestedReadOnly: false));
+        Assert.True(claimsFallback.Allowed);
+        Assert.True(claimsFallback.ReadOnly);
     }
 
     // -------------------------------------------------------------------------

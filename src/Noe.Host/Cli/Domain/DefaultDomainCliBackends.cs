@@ -818,8 +818,11 @@ public sealed class DefaultImageCliBackend(
             else
             {
                 string rawSha = shaEl.GetString()?.Trim() ?? string.Empty;
-                if (!string.IsNullOrEmpty(rawSha)
-                    && !string.Equals(rawSha, ToolchainLockInspector.PlaceholderToken, StringComparison.OrdinalIgnoreCase)
+                if (string.IsNullOrEmpty(rawSha))
+                {
+                    issues.Add($"Artifact '{artifactPath}' has empty or whitespace 'sha256'.");
+                }
+                else if (!string.Equals(rawSha, ToolchainLockInspector.PlaceholderToken, StringComparison.OrdinalIgnoreCase)
                     && !Sha256Digest.TryParse(rawSha, out _))
                 {
                     issues.Add($"Artifact '{artifactPath}' has malformed 'sha256' digest (expected 64 hex characters).");
