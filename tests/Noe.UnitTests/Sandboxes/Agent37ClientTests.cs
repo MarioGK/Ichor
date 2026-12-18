@@ -468,7 +468,12 @@ public sealed class Agent37ClientTests
 
         Assert.Equal(SnapshotMode.Filesystem, outcome.Mode);
         Assert.False(outcome.CredentialFreeVerified);
-        Assert.Equal("noe-golden-default-us-40g@1", outcome.ExternalSnapshotRef);
+        Assert.Equal(new SnapshotId("sn_4c91e7b2a0f5d8312a9e"), outcome.SnapshotId);
+        Assert.Equal("sn_4c91e7b2a0f5d8312a9e", outcome.ExternalSnapshotRef);
+        Assert.Equal(4831838208L, outcome.StoredBytes);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(HttpMethod.Post, handler.Requests[0].Method);
+        Assert.Equal(HttpMethod.Get, handler.Requests[1].Method);
 
         Agent37Template? ready = await mgmt.GetTemplateAsync("noe-golden-default-us-40g", CancellationToken.None);
         Assert.NotNull(ready);
@@ -478,6 +483,196 @@ public sealed class Agent37ClientTests
         Assert.Equal("sn_4c91e7b2a0f5d8312a9e", rev.SnapshotId);
         Assert.Equal(4831838208L, rev.SizeBytes);
         Assert.Equal("filesystem", rev.Mode);
+    }
+
+    [Fact]
+    public async Task SnapshotAsync_PollsSavingUntilReady_AndFailsClosedOnFailureTimeoutMissingSizeOrWrongMode()
+    {
+        using var fixture = LoadFixture("agent37_snapshot_201_filesystem.json");
+        var timeProvider = new FakeTimeProvider(FixedNow);
+
+        // 1. Multi-poll saving -> saving -> ready resolves actual positive size_bytes and snapshot_id with zero real sleep
+        int getCount = 0;
+        var multiPollHandler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/snapshot", StringComparison.Ordinal))
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"));
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath.EndsWith("/templates/noe-golden-default-us-40g", StringComparison.Ordinal))
+            {
+                getCount++;
+                if (getCount < 3)
+                {
+                    // Still saving on first 2 polls
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            fixture.RootElement.GetProperty("response").GetProperty("body").GetRawText(),
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                }
+
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("ready_get_response"));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        var fastOptions = CreateOptions();
+        fastOptions.SnapshotReadyPollInterval = TimeSpan.Zero;
+        fastOptions.SnapshotReadyMaxPollAttempts = 5;
+
+        var multiPollProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(multiPollHandler), fastOptions),
+            new Agent37GuestClient(new HttpClient(multiPollHandler), fastOptions, timeProvider),
+            fastOptions,
+            timeProvider: timeProvider);
+
+        SnapshotOutcome polledOutcome = await multiPollProvider.SnapshotAsync(
+            new SandboxExternalId(TestInstanceId),
+            "noe-golden-default-us-40g",
+            "multi-poll test",
+            SnapshotMode.Filesystem,
+            CancellationToken.None);
+
+        Assert.Equal(3, getCount);
+        Assert.Equal(new SnapshotId("sn_4c91e7b2a0f5d8312a9e"), polledOutcome.SnapshotId);
+        Assert.Equal(4831838208L, polledOutcome.StoredBytes);
+        Assert.Equal(SnapshotMode.Filesystem, polledOutcome.Mode);
+
+        // 2. Terminal "failed" status fails closed immediately
+        var failedHandler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post)
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"));
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"name":"noe-golden-default-us-40g","status":"failed","revision":1,"public":false,"created":1797612000,"updated":1797612010}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var failedProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(failedHandler), fastOptions),
+            new Agent37GuestClient(new HttpClient(failedHandler), fastOptions, timeProvider),
+            fastOptions,
+            timeProvider: timeProvider);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            failedProvider.SnapshotAsync(
+                new SandboxExternalId(TestInstanceId),
+                "noe-golden-default-us-40g",
+                null,
+                SnapshotMode.Filesystem,
+                CancellationToken.None));
+
+        // 3. Exhausted bounded retries while stuck in "saving" fails closed with TimeoutException
+        var stuckSavingHandler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post)
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"));
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    fixture.RootElement.GetProperty("response").GetProperty("body").GetRawText(),
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var boundedOptions = CreateOptions();
+        boundedOptions.SnapshotReadyPollInterval = TimeSpan.Zero;
+        boundedOptions.SnapshotReadyMaxPollAttempts = 3;
+
+        var stuckProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(stuckSavingHandler), boundedOptions),
+            new Agent37GuestClient(new HttpClient(stuckSavingHandler), boundedOptions, timeProvider),
+            boundedOptions,
+            timeProvider: timeProvider);
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            stuckProvider.SnapshotAsync(
+                new SandboxExternalId(TestInstanceId),
+                "noe-golden-default-us-40g",
+                null,
+                SnapshotMode.Filesystem,
+                CancellationToken.None));
+        Assert.Equal(4, stuckSavingHandler.Requests.Count); // 1 POST + 3 bounded GET polls
+
+        // 4. TimeProvider timeout trips before max attempts when virtual clock advances past SnapshotReadyTimeout
+        var clockTime = new FakeTimeProvider(FixedNow);
+        var timeoutHandler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post)
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"));
+
+            clockTime.Advance(TimeSpan.FromMinutes(2));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    fixture.RootElement.GetProperty("response").GetProperty("body").GetRawText(),
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var clockOptions = CreateOptions();
+        clockOptions.SnapshotReadyPollInterval = TimeSpan.Zero;
+        clockOptions.SnapshotReadyMaxPollAttempts = 10;
+        clockOptions.SnapshotReadyTimeout = TimeSpan.FromMinutes(3);
+
+        var clockProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(timeoutHandler), clockOptions),
+            new Agent37GuestClient(new HttpClient(timeoutHandler), clockOptions, clockTime),
+            clockOptions,
+            timeProvider: clockTime);
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            clockProvider.SnapshotAsync(
+                new SandboxExternalId(TestInstanceId),
+                "noe-golden-default-us-40g",
+                null,
+                SnapshotMode.Filesystem,
+                CancellationToken.None));
+        Assert.Equal(3, timeoutHandler.Requests.Count); // 1 POST + 2 GETs (4 min >= 3 min timeout before 3rd poll)
+
+        // 5. Ready response with missing/zero size_bytes OR wrong mode fails closed
+        string[] invalidReadyPayloads =
+        [
+            """{"name":"noe-golden-default-us-40g","status":"ready","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612045,"revisions":[{"revision":1,"created":1797612000,"snapshot_id":"sn_zero","size_bytes":0,"mode":"filesystem"}]}""",
+            """{"name":"noe-golden-default-us-40g","status":"ready","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612045,"revisions":[{"revision":1,"created":1797612000,"snapshot_id":"sn_nullsize","size_bytes":null,"mode":"filesystem"}]}""",
+            """{"name":"noe-golden-default-us-40g","status":"ready","revision":1,"mode":"full","public":false,"created":1797612000,"updated":1797612045,"revisions":[{"revision":1,"created":1797612000,"snapshot_id":"sn_wrongmode","size_bytes":4831838208,"mode":"full"}]}"""
+        ];
+
+        foreach (string payload in invalidReadyPayloads)
+        {
+            var badReadyHandler = new FakeHttpMessageHandler(req =>
+                req.Method == HttpMethod.Post
+                    ? BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"))
+                    : new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(payload, Encoding.UTF8, "application/json")
+                    });
+
+            var badReadyProvider = new Agent37SandboxProvider(
+                new Agent37ManagementClient(new HttpClient(badReadyHandler), fastOptions),
+                new Agent37GuestClient(new HttpClient(badReadyHandler), fastOptions, timeProvider),
+                fastOptions,
+                timeProvider: timeProvider);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                badReadyProvider.SnapshotAsync(
+                    new SandboxExternalId(TestInstanceId),
+                    "noe-golden-default-us-40g",
+                    null,
+                    SnapshotMode.Filesystem,
+                    CancellationToken.None));
+        }
     }
 
     [Fact]

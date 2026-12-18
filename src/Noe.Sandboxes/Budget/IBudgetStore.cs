@@ -67,6 +67,14 @@ public interface IBudgetStore
         DateTimeOffset nowUtc,
         CancellationToken ct);
 
+    ValueTask<bool> ExtendAtomicAsync(
+        LeaseId reservationId,
+        TimeSpan additionalTtl,
+        DateTimeOffset? minimumExpiresAtUtc,
+        SandboxBudgetPolicy policy,
+        DateTimeOffset nowUtc,
+        CancellationToken ct);
+
     ValueTask<BudgetStoreAccrualResult> RecordAccrualAsync(
         SandboxCostEstimate accrual,
         SandboxId? sandboxId,

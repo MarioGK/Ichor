@@ -80,6 +80,7 @@ public static class NoeSandboxBudgetServiceCollectionExtensions
             sp.GetService<IBudgetAlertSink>()));
 
         services.AddSingleton<ISandboxBudgetService>(sp => sp.GetRequiredService<SandboxBudgetService>());
+        services.AddSingleton<IExtendableSandboxBudgetService>(sp => sp.GetRequiredService<SandboxBudgetService>());
 
         return services;
     }

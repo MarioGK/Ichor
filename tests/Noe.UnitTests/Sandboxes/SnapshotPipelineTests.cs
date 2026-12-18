@@ -1,10 +1,14 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
+using Noe.Data;
 using Noe.Primitives;
+using Noe.Sandboxes.Agent37;
 using Noe.Sandboxes.Snapshots;
 
 namespace Noe.UnitTests.Sandboxes;
@@ -753,6 +757,221 @@ public sealed class SnapshotPipelineTests
             TryDeleteFile(dbPath + "-wal");
             TryDeleteFile(dbPath + "-shm");
         }
+    }
+
+    [Fact]
+    public async Task BuildGoldenSnapshot_RejectsZeroSizeSnapshot_AndEnforces15GbCapAfterAgent37ReadyPoll()
+    {
+        // 1. Direct provider returning StoredBytes == 0 fails closed with ValidationFailed (never promoted)
+        var zeroProvider = new FakeSandboxProvider { NextSnapshotSizeBytes = 0L };
+        var zeroPipeline = CreatePipeline(zeroProvider);
+        SnapshotStamp zeroStamp = BuildValidStamp(noeVersion: "2.1.0");
+
+        NoeResult<SnapshotOutcome> zeroRes = await zeroPipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", zeroStamp),
+            CancellationToken.None);
+        Assert.False(zeroRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, zeroRes.Error.Code);
+        Assert.Null(await zeroPipeline.FindByStampAsync(zeroStamp.ComputeDigest(), CancellationToken.None));
+
+        // 2. End-to-end Agent37SandboxProvider: saving (unknown size) -> ready (15.2 GB) triggers F04 15 GB hard cap!
+        int templatePolls = 0;
+        var fakeHttp = new InlineHttpHandler(req =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Post && path == "/v1/instances")
+            {
+                return JsonResponse(HttpStatusCode.Created,
+                    """{"id":"ab12cd34ef","status":"running","type":"default","region":"us","resources":{"cpu":4,"memory":16,"disk":40},"auto_sleep":true,"idle_timeout_seconds":3600,"auto_wake":false,"auto_delete_seconds":null,"network":"allow-all","past_due":false,"created":1797612000}""");
+            }
+
+            if (req.Method == HttpMethod.Post && path == "/v1/instances/ab12cd34ef/exec")
+            {
+                return JsonResponse(HttpStatusCode.OK,
+                    """{"exit_code":0,"stdout":"synced","stderr":"","truncated":false}""");
+            }
+
+            if (req.Method == HttpMethod.Post && path == "/v1/instances/ab12cd34ef/snapshot")
+            {
+                return JsonResponse(HttpStatusCode.Created,
+                    """{"name":"noe-snap-ab12cd34ef-filesystem","scope":"workspace","status":"saving","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612000}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/v1/templates/noe-snap-ab12cd34ef-filesystem")
+            {
+                templatePolls++;
+                if (templatePolls == 1)
+                {
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"name":"noe-snap-ab12cd34ef-filesystem","scope":"workspace","status":"saving","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612010}""");
+                }
+
+                return JsonResponse(HttpStatusCode.OK,
+                    """{"name":"noe-snap-ab12cd34ef-filesystem","scope":"workspace","status":"ready","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612045,"revisions":[{"revision":1,"created":1797612000,"snapshot_id":"sn_oversized_15gb","size_bytes":15200000000,"mode":"filesystem"}]}""");
+            }
+
+            if (req.Method == HttpMethod.Delete && path == "/v1/instances/ab12cd34ef")
+            {
+                return JsonResponse(HttpStatusCode.OK, """{"id":"ab12cd34ef","deleted":true}""");
+            }
+
+            throw new InvalidOperationException($"Unexpected HTTP request: {req.Method} {req.RequestUri}");
+        });
+
+        var time = new FakeTimeProvider(BaseUtc);
+        var a37Options = new Agent37ClientOptions
+        {
+            ApiKeyProvider = () => "sk_live_test_redacted",
+            GuestTokenProvider = _ => "guest-token",
+            SnapshotReadyPollInterval = TimeSpan.Zero,
+            SnapshotReadyMaxPollAttempts = 5
+        };
+        var a37Provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(fakeHttp), a37Options),
+            new Agent37GuestClient(new HttpClient(fakeHttp), a37Options, time),
+            a37Options,
+            timeProvider: time);
+
+        var a37Pipeline = CreatePipeline(a37Provider, timeProvider: time);
+        SnapshotStamp bigStamp = BuildValidStamp(noeVersion: "2.2.0");
+
+        NoeResult<SnapshotOutcome> bigResult = await a37Pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", bigStamp),
+            CancellationToken.None);
+
+        Assert.Equal(2, templatePolls);
+        Assert.False(bigResult.IsSuccess);
+        Assert.Equal(NoeErrorCode.PolicyDenied, bigResult.Error.Code);
+        Assert.Contains("15", bigResult.Error.Message, StringComparison.Ordinal);
+        Assert.Null(await a37Pipeline.FindByStampAsync(bigStamp.ComputeDigest(), CancellationToken.None));
+
+        BaseSnapshotRecord? quarantined = await a37Pipeline.GetRecordAsync(new SnapshotId("sn_oversized_15gb"));
+        Assert.NotNull(quarantined);
+        Assert.Equal(BaseSnapshotState.Quarantined, quarantined!.State);
+        Assert.Equal(15_200_000_000L, quarantined.Outcome.StoredBytes);
+    }
+
+    [Fact]
+    public async Task SqliteBaseSnapshotStore_FailedRebuildLeavesOriginalActiveSnapshotFindableByExactStampDigest()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-snap-m10-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(BaseUtc);
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            await using var store = new SqliteBaseSnapshotStore(dbPath);
+            var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 5_000_000_000L };
+
+            bool failHygiene = false;
+            var pipeline = CreatePipeline(
+                provider,
+                store: store,
+                timeProvider: time,
+                probeRunner: new DelegateHygieneProbeRunner((child, _, label) =>
+                    failHygiene
+                        ? CleanProbe(child.ExternalId, label, overridePeerId: "duplicate-leaked-peer")
+                        : CleanProbe(child.ExternalId, label)));
+
+            SnapshotStamp stamp = BuildValidStamp(noeVersion: "3.0.0");
+            Sha256Digest exactDigest = stamp.ComputeDigest();
+
+            // 1. Build and promote healthy active snapshot S1
+            NoeResult<SnapshotOutcome> s1Res = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", stamp),
+                CancellationToken.None);
+            Assert.True(s1Res.IsSuccess, s1Res.Error?.Message);
+            SnapshotId s1Id = s1Res.Value.SnapshotId;
+
+            // 2. Trigger a ForceRebuild that fails two-child hygiene (S2 -> FailedHygiene)
+            time.Advance(TimeSpan.FromMinutes(5));
+            failHygiene = true;
+            NoeResult<SnapshotOutcome> s2Res = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", stamp),
+                new SnapshotBuildOptions(ForceRebuild: true),
+                CancellationToken.None);
+            Assert.False(s2Res.IsSuccess);
+            Assert.Equal(NoeErrorCode.PolicyDenied, s2Res.Error.Code);
+
+            // Original active snapshot S1 MUST still be immediately findable by exact stamp_digest!
+            SnapshotOutcome? activeAfterHygieneFail = await pipeline.FindByStampAsync(exactDigest, CancellationToken.None);
+            Assert.NotNull(activeAfterHygieneFail);
+            Assert.Equal(s1Id, activeAfterHygieneFail!.SnapshotId);
+            Assert.Equal(exactDigest.Value, await QueryRawStampDigestAsync(dbPath, s1Id));
+
+            // 3. Trigger a ForceRebuild that fails the 15 GB size hard cap (S3 -> Quarantined)
+            time.Advance(TimeSpan.FromMinutes(5));
+            failHygiene = false;
+            provider.NextSnapshotSizeBytes = 15_500_000_000L;
+            NoeResult<SnapshotOutcome> s3Res = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", stamp),
+                new SnapshotBuildOptions(ForceRebuild: true),
+                CancellationToken.None);
+            Assert.False(s3Res.IsSuccess);
+            Assert.Equal(NoeErrorCode.PolicyDenied, s3Res.Error.Code);
+
+            // Original active snapshot S1 MUST STILL own the exact canonical stamp_digest untouched!
+            SnapshotOutcome? activeAfterSizeFail = await pipeline.FindByStampAsync(exactDigest, CancellationToken.None);
+            Assert.NotNull(activeAfterSizeFail);
+            Assert.Equal(s1Id, activeAfterSizeFail!.SnapshotId);
+            Assert.Equal(exactDigest.Value, await QueryRawStampDigestAsync(dbPath, s1Id));
+
+            // 4. Subsequent clean ForceRebuild (S4) atomically promotes S4 and supersedes S1
+            time.Advance(TimeSpan.FromMinutes(5));
+            provider.NextSnapshotSizeBytes = 4_800_000_000L;
+            NoeResult<SnapshotOutcome> s4Res = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", stamp),
+                new SnapshotBuildOptions(ForceRebuild: true),
+                CancellationToken.None);
+            Assert.True(s4Res.IsSuccess, s4Res.Error?.Message);
+            SnapshotId s4Id = s4Res.Value.SnapshotId;
+            Assert.NotEqual(s1Id, s4Id);
+
+            SnapshotOutcome? activeAfterSuccess = await pipeline.FindByStampAsync(exactDigest, CancellationToken.None);
+            Assert.NotNull(activeAfterSuccess);
+            Assert.Equal(s4Id, activeAfterSuccess!.SnapshotId);
+            Assert.Equal(exactDigest.Value, await QueryRawStampDigestAsync(dbPath, s4Id));
+
+            BaseSnapshotRecord? supersededS1 = await store.GetByIdAsync(s1Id, CancellationToken.None);
+            Assert.NotNull(supersededS1);
+            Assert.Equal(BaseSnapshotState.Superseded, supersededS1!.State);
+            Assert.Equal(exactDigest, supersededS1.Outcome.StampDigest);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static async Task<string?> QueryRawStampDigestAsync(string dbPath, SnapshotId snapshotId)
+    {
+        await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Pooling = false
+        }.ToString());
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT stamp_digest FROM base_snapshots WHERE snapshot_id = @id;";
+        cmd.Parameters.AddWithValue("@id", snapshotId.Value);
+        return (string?)await cmd.ExecuteScalarAsync();
+    }
+
+    private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json) =>
+        new(statusCode)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        };
+
+    private sealed class InlineHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
     }
 
     // -------------------------------------------------------------------------

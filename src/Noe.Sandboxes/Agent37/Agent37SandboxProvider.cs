@@ -299,20 +299,28 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         string validName = Agent37IdValidator.ValidateResourceId(snapshotName, nameof(snapshotName));
         string wireMode = ToWireSnapshotMode(mode);
 
-        Agent37Template template = await _managementClient.CreateSnapshotAsync(
+        Agent37Template initialTemplate = await _managementClient.CreateSnapshotAsync(
             id,
             new Agent37SnapshotRequest(validName, description, wireMode),
             ct).ConfigureAwait(false);
 
-        Agent37TemplateRevision? latestRevision = template.Revisions is { Count: > 0 }
-            ? template.Revisions[^1]
-            : null;
+        string templateName = string.IsNullOrWhiteSpace(initialTemplate.Name) ? validName : initialTemplate.Name;
+        int targetRevision = initialTemplate.Revision;
 
-        string externalRef = latestRevision?.SnapshotId
-            ?? string.Create(CultureInfo.InvariantCulture, $"{template.Name}@{template.Revision}");
+        (Agent37Template readyTemplate, Agent37TemplateRevision readyRevision) = await WaitForReadySnapshotRevisionAsync(
+            initialTemplate,
+            templateName,
+            targetRevision,
+            wireMode,
+            ct).ConfigureAwait(false);
+
+        string externalRef = readyRevision.SnapshotId!;
         SnapshotId snapshotId = new(externalRef);
-        Sha256Digest stampDigest = ParseOrComputeDigest(template.ImageDigest, externalRef);
-        long storedBytes = latestRevision?.SizeBytes ?? 0L;
+        Sha256Digest stampDigest = ParseOrComputeDigest(
+            readyRevision.ImageDigest ?? readyTemplate.ImageDigest,
+            externalRef);
+        long storedBytes = readyRevision.SizeBytes!.Value;
+        long createdUnix = readyRevision.Created > 0 ? readyRevision.Created : readyTemplate.Created;
 
         return new SnapshotOutcome(
             SnapshotId: snapshotId,
@@ -324,8 +332,171 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
             StoredBytes: storedBytes,
             StampDigest: stampDigest,
             CredentialFreeVerified: false,
-            CreatedAtUtc: DateTimeOffset.FromUnixTimeSeconds(template.Created),
+            CreatedAtUtc: DateTimeOffset.FromUnixTimeSeconds(createdUnix),
             ExternalSnapshotRef: externalRef);
+    }
+
+    private async Task<(Agent37Template Template, Agent37TemplateRevision Revision)> WaitForReadySnapshotRevisionAsync(
+        Agent37Template initialTemplate,
+        string templateName,
+        int targetRevision,
+        string expectedWireMode,
+        CancellationToken ct)
+    {
+        if (TryValidateReadyTemplate(initialTemplate, targetRevision, expectedWireMode, out Agent37TemplateRevision? readyRevision, out string? terminalError))
+            return (initialTemplate, readyRevision!);
+
+        if (terminalError is not null)
+            throw new InvalidOperationException(terminalError);
+
+        DateTimeOffset startedUtc = _timeProvider.GetUtcNow();
+        Agent37Template currentTemplate = initialTemplate;
+
+        for (int attempt = 1; attempt <= _options.SnapshotReadyMaxPollAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (_timeProvider.GetUtcNow() - startedUtc >= _options.SnapshotReadyTimeout)
+            {
+                throw new TimeoutException(
+                    $"Timed out after {_options.SnapshotReadyTimeout} waiting for Agent 37 snapshot template '{templateName}' revision {targetRevision} to reach 'ready' with positive size_bytes (last status: '{currentTemplate.Status}').");
+            }
+
+            Agent37Template? polled = await _managementClient.GetTemplateAsync(templateName, ct).ConfigureAwait(false);
+            if (polled is null)
+            {
+                throw new InvalidOperationException(
+                    $"Agent 37 snapshot template '{templateName}' revision {targetRevision} returned 404 while waiting for readiness.");
+            }
+
+            currentTemplate = polled;
+
+            if (TryValidateReadyTemplate(currentTemplate, targetRevision, expectedWireMode, out readyRevision, out terminalError))
+                return (currentTemplate, readyRevision!);
+
+            if (terminalError is not null)
+                throw new InvalidOperationException(terminalError);
+
+            if (attempt == _options.SnapshotReadyMaxPollAttempts)
+            {
+                throw new TimeoutException(
+                    $"Agent 37 snapshot template '{templateName}' revision {targetRevision} did not reach 'ready' with positive size_bytes after {_options.SnapshotReadyMaxPollAttempts} poll attempts (last status: '{currentTemplate.Status}').");
+            }
+
+            TimeSpan delay = ComputeSnapshotPollDelay(attempt);
+            if (delay > TimeSpan.Zero)
+            {
+                TimeSpan remaining = _options.SnapshotReadyTimeout - (_timeProvider.GetUtcNow() - startedUtc);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    throw new TimeoutException(
+                        $"Timed out after {_options.SnapshotReadyTimeout} waiting for Agent 37 snapshot template '{templateName}' revision {targetRevision} to reach 'ready' with positive size_bytes (last status: '{currentTemplate.Status}').");
+                }
+
+                if (delay > remaining)
+                    delay = remaining;
+
+                await Task.Delay(delay, _timeProvider, ct).ConfigureAwait(false);
+            }
+        }
+
+        throw new TimeoutException(
+            $"Agent 37 snapshot template '{templateName}' revision {targetRevision} did not reach 'ready' with positive size_bytes.");
+    }
+
+    private TimeSpan ComputeSnapshotPollDelay(int attempt)
+    {
+        if (_options.SnapshotReadyPollInterval <= TimeSpan.Zero)
+            return TimeSpan.Zero;
+
+        long baseTicks = _options.SnapshotReadyPollInterval.Ticks;
+        long maxTicks = Math.Max(baseTicks, _options.SnapshotReadyMaxPollInterval.Ticks);
+        int shift = Math.Min(Math.Max(0, attempt - 1), 10);
+        double scaledTicks = baseTicks * (double)(1 << shift);
+        long boundedTicks = scaledTicks >= maxTicks ? maxTicks : (long)scaledTicks;
+        return TimeSpan.FromTicks(boundedTicks);
+    }
+
+    private static bool TryValidateReadyTemplate(
+        Agent37Template template,
+        int targetRevision,
+        string expectedWireMode,
+        out Agent37TemplateRevision? readyRevision,
+        out string? terminalError)
+    {
+        readyRevision = null;
+        terminalError = null;
+
+        string normalizedStatus = template.Status?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (normalizedStatus is "failed" or "error" or "deleted")
+        {
+            terminalError =
+                $"Agent 37 snapshot template '{template.Name}' revision {targetRevision} entered terminal failure status '{template.Status}'.";
+            return false;
+        }
+
+        if (!string.Equals(normalizedStatus, "ready", StringComparison.Ordinal))
+            return false;
+
+        Agent37TemplateRevision? matched = null;
+        if (template.Revisions is { Count: > 0 })
+        {
+            if (targetRevision > 0)
+            {
+                for (int i = template.Revisions.Count - 1; i >= 0; i--)
+                {
+                    if (template.Revisions[i].Revision == targetRevision)
+                    {
+                        matched = template.Revisions[i];
+                        break;
+                    }
+                }
+
+                // If an earlier revision is still marked ready while targetRevision is being saved, keep polling.
+                if (matched is null && template.Revision < targetRevision)
+                    return false;
+            }
+            else
+            {
+                matched = template.Revisions[^1];
+            }
+        }
+        else if (targetRevision > 0 && template.Revision < targetRevision)
+        {
+            return false;
+        }
+
+        if (matched is null)
+        {
+            terminalError =
+                $"Agent 37 snapshot template '{template.Name}' reached 'ready' for revision {targetRevision} without a matching revision entry.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(matched.SnapshotId))
+        {
+            terminalError =
+                $"Agent 37 snapshot template '{template.Name}' revision {matched.Revision} reached 'ready' without a valid snapshot_id.";
+            return false;
+        }
+
+        if (matched.SizeBytes is not > 0)
+        {
+            terminalError =
+                $"Agent 37 snapshot template '{template.Name}' revision {matched.Revision} ('{matched.SnapshotId}') reached 'ready' without a positive size_bytes (reported: {matched.SizeBytes?.ToString(CultureInfo.InvariantCulture) ?? "null"}).";
+            return false;
+        }
+
+        string? actualMode = !string.IsNullOrWhiteSpace(matched.Mode) ? matched.Mode : template.Mode;
+        if (!string.Equals(actualMode?.Trim(), expectedWireMode, StringComparison.OrdinalIgnoreCase))
+        {
+            terminalError =
+                $"Agent 37 snapshot template '{template.Name}' revision {matched.Revision} ('{matched.SnapshotId}') reported mode '{actualMode ?? "null"}' instead of required '{expectedWireMode}'.";
+            return false;
+        }
+
+        readyRevision = matched;
+        return true;
     }
 
     public async Task<ExecOutcome> RunFixedRecoveryAsync(

@@ -9,7 +9,7 @@ namespace Noe.Sandboxes.Budget;
 /// Sandbox budget engine implementing projected-cost reservations, soft (80%) vs hard dispatch (100%)
 /// cap enforcement, $0.08/GB-mo disk and snapshot accrual, and UTC calendar-month reconciliation (§10.10, S08).
 /// </summary>
-public sealed class SandboxBudgetService : ISandboxBudgetService
+public sealed class SandboxBudgetService : ISandboxBudgetService, IExtendableSandboxBudgetService
 {
     private readonly IBudgetStore _store;
     private readonly TimeProvider _timeProvider;
@@ -205,6 +205,32 @@ public sealed class SandboxBudgetService : ISandboxBudgetService
 
     public ValueTask<bool> ReleaseAsync(LeaseId reservationId, CancellationToken ct = default) =>
         ReleaseReservationAsync(reservationId, ct);
+
+    public ValueTask<bool> ExtendReservationAsync(
+        LeaseId reservationId,
+        DateTimeOffset newExpiresAtUtc,
+        CancellationToken ct = default) =>
+        _store.ExtendAtomicAsync(
+            reservationId,
+            TimeSpan.Zero,
+            newExpiresAtUtc,
+            _options.Policy,
+            _timeProvider.GetUtcNow(),
+            ct);
+
+    public ValueTask<bool> ExtendReservationAsync(
+        LeaseId reservationId,
+        TimeSpan additionalTtl,
+        CancellationToken ct = default) =>
+        additionalTtl <= TimeSpan.Zero
+            ? ValueTask.FromResult(false)
+            : _store.ExtendAtomicAsync(
+                reservationId,
+                additionalTtl,
+                minimumExpiresAtUtc: null,
+                _options.Policy,
+                _timeProvider.GetUtcNow(),
+                ct);
 
     /// <summary>
     /// Reconciles actual billed spend against a reservation and releases its hold atomically.

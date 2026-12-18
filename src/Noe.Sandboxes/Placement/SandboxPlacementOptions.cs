@@ -56,6 +56,11 @@ public sealed class SandboxPlacementOptions
     public int PreWakePriority { get; set; } = 10;
 
     /// <summary>
+    /// Independent bounded timeout used to release a reserved budget lease if placement commit fails or is cancelled (RMERGE-M9).
+    /// </summary>
+    public TimeSpan BudgetRollbackTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// Default canonical pools matching §24.1 (<c>default</c> 4x16 40 GB, <c>public</c> 4x16 40 GB, <c>vm</c> 4x32 80 GB &lt;= 100 GB).
     /// </summary>
     public static IReadOnlyList<SandboxPoolConfig> CreateDefaultPools() =>
@@ -129,6 +134,9 @@ public sealed class SandboxPlacementOptions
 
         if (string.IsNullOrWhiteSpace(LifecycleQueueName.Value))
             return NoeResult<SandboxPlacementOptions>.Failure(NoeErrorCode.ValidationFailed, "LifecycleQueueName is required.");
+
+        if (BudgetRollbackTimeout <= TimeSpan.Zero)
+            return NoeResult<SandboxPlacementOptions>.Failure(NoeErrorCode.ValidationFailed, "BudgetRollbackTimeout must be positive.");
 
         return NoeResult<SandboxPlacementOptions>.Success(this);
     }

@@ -1,3 +1,4 @@
+using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
 
@@ -191,6 +192,23 @@ public sealed record BudgetAlertEvent(
     ProjectId? ProjectId = null,
     SandboxId? SandboxId = null,
     BudgetWorkClass? WorkClass = null);
+
+/// <summary>
+/// Optional capability interface implemented by <see cref="ISandboxBudgetService"/> implementations
+/// that support extending active budget reservation TTLs in lockstep with placement lease extensions (RMERGE-H15).
+/// </summary>
+public interface IExtendableSandboxBudgetService : ISandboxBudgetService
+{
+    ValueTask<bool> ExtendReservationAsync(
+        LeaseId reservationId,
+        DateTimeOffset newExpiresAtUtc,
+        CancellationToken ct = default);
+
+    ValueTask<bool> ExtendReservationAsync(
+        LeaseId reservationId,
+        TimeSpan additionalTtl,
+        CancellationToken ct = default);
+}
 
 /// <summary>
 /// Optional sink receiving budget alert signals (e.g., push notifications, SSE badges, audit logs).

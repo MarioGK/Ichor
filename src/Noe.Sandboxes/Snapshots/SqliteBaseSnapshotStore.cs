@@ -198,6 +198,10 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
                 supersedeCmd.CommandText = """
                     UPDATE base_snapshots
                     SET state = 'superseded',
+                        stamp_digest = CASE
+                            WHEN instr(stamp_digest, '#') > 0 THEN stamp_digest
+                            ELSE stamp_digest || '#' || snapshot_id
+                        END,
                         updated_at_ms = @nowMs,
                         retired_at_ms = COALESCE(retired_at_ms, @nowMs)
                     WHERE pool_name = @pool
@@ -240,6 +244,10 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             cmd.CommandText = """
                 UPDATE base_snapshots
                 SET state = @state,
+                    stamp_digest = CASE
+                        WHEN @archiveStamp = 1 AND instr(stamp_digest, '#') = 0 THEN stamp_digest || '#' || snapshot_id
+                        ELSE stamp_digest
+                    END,
                     updated_at_ms = @nowMs,
                     retired_at_ms = COALESCE(@retiredAtMs, retired_at_ms),
                     hygiene_passed = COALESCE(@hygienePassed, hygiene_passed),
@@ -250,6 +258,7 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
                 WHERE snapshot_id = @id;
                 """;
             AddParam(cmd, "@state", FormatState(newState));
+            AddParam(cmd, "@archiveStamp", newState != BaseSnapshotState.Active ? 1 : 0);
             AddParam(cmd, "@nowMs", utcNow.ToUnixTimeMilliseconds());
             AddParam(cmd, "@retiredAtMs", retiredAtUtc is { } r ? r.ToUniversalTime().ToUnixTimeMilliseconds() : DBNull.Value);
             AddParam(cmd, "@hygienePassed", hygieneReport is not null ? (hygieneReport.Passed ? 1 : 0) : DBNull.Value);
@@ -382,19 +391,30 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         BaseSnapshotRecord record,
         CancellationToken ct)
     {
-        // Preserve audit rows when a different snapshot_id replaces a previously failed/retired stamp digest.
-        await using (var archiveConflict = conn.CreateCommand())
+        // RMERGE-M10: Active rows own the exact immutable canonical stamp_digest so exact-digest lookup
+        // never loses an active snapshot during a rebuild. Non-active rows (building/quarantined/failed_hygiene/
+        // superseded/deprecated/reaped) are keyed by "{stampDigest}#{snapshotId}" so they never collide with or
+        // mutate an active row under ux_base_snapshots_stamp_digest.
+        string persistedStampDigest = record.State == BaseSnapshotState.Active
+            ? record.Outcome.StampDigest.Value
+            : $"{record.Outcome.StampDigest.Value}#{record.Outcome.SnapshotId.Value}";
+
+        if (record.State == BaseSnapshotState.Active)
         {
-            archiveConflict.Transaction = tx;
-            archiveConflict.CommandText = """
+            // Archive only non-active legacy rows that may still occupy the bare stamp_digest slot;
+            // never mutate another active row outside PromoteActiveAsync's atomic supersession.
+            await using var archiveNonActive = conn.CreateCommand();
+            archiveNonActive.Transaction = tx;
+            archiveNonActive.CommandText = """
                 UPDATE base_snapshots
                 SET stamp_digest = stamp_digest || '#' || snapshot_id
                 WHERE stamp_digest = @stamp
-                  AND snapshot_id <> @id;
+                  AND snapshot_id <> @id
+                  AND state <> 'active';
                 """;
-            AddParam(archiveConflict, "@stamp", record.Outcome.StampDigest.Value);
-            AddParam(archiveConflict, "@id", record.Outcome.SnapshotId.Value);
-            await archiveConflict.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            AddParam(archiveNonActive, "@stamp", record.Outcome.StampDigest.Value);
+            AddParam(archiveNonActive, "@id", record.Outcome.SnapshotId.Value);
+            await archiveNonActive.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
         string cliVersionsJson = JsonSerializer.Serialize(record.Stamp.CliVersions, NoeJsonConventions.Options);
@@ -443,7 +463,7 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             """;
 
         AddParam(cmd, "@snapshotId", record.Outcome.SnapshotId.Value);
-        AddParam(cmd, "@stampDigest", record.Outcome.StampDigest.Value);
+        AddParam(cmd, "@stampDigest", persistedStampDigest);
         AddParam(cmd, "@poolName", record.PoolName);
         AddParam(cmd, "@mode", record.Outcome.Mode == SnapshotMode.Full ? "full" : "filesystem");
         AddParam(cmd, "@runtimeType", FormatRuntimeType(record.Outcome.RuntimeType));

@@ -308,6 +308,51 @@ public sealed class InMemoryBudgetStore : IBudgetStore
         }
     }
 
+    public ValueTask<bool> ExtendAtomicAsync(
+        LeaseId reservationId,
+        TimeSpan additionalTtl,
+        DateTimeOffset? minimumExpiresAtUtc,
+        SandboxBudgetPolicy policy,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ct.ThrowIfCancellationRequested();
+
+        if (additionalTtl < TimeSpan.Zero || (additionalTtl == TimeSpan.Zero && minimumExpiresAtUtc is null))
+            return ValueTask.FromResult(false);
+
+        lock (_gate)
+        {
+            EnsureActivePeriodAndReclaimExpired_NoLock(policy, nowUtc);
+
+            if (!_reservations.TryGetValue(reservationId, out var existing) ||
+                existing.State != BudgetReservationState.Active)
+            {
+                return ValueTask.FromResult(false);
+            }
+
+            var utcNow = nowUtc.ToUniversalTime();
+            var targetExpiry = existing.Reservation.ExpiresAtUtc + additionalTtl;
+            if (minimumExpiresAtUtc is { } minExpiry)
+            {
+                var utcMin = minExpiry.ToUniversalTime();
+                if (utcMin > targetExpiry)
+                    targetExpiry = utcMin;
+            }
+
+            if (targetExpiry <= utcNow)
+                return ValueTask.FromResult(false);
+
+            _reservations[reservationId] = existing with
+            {
+                Reservation = existing.Reservation with { ExpiresAtUtc = targetExpiry }
+            };
+
+            return ValueTask.FromResult(true);
+        }
+    }
+
     public ValueTask<BudgetStoreAccrualResult> RecordAccrualAsync(
         SandboxCostEstimate accrual,
         SandboxId? sandboxId,
