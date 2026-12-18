@@ -43,6 +43,15 @@ docs/
 deploy/
 scripts/
 
+# Databases & SQLite sidecars
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-*
+*.sqlite3*
+
 # Local runtime state & editors
 .vs/
 .vscode/

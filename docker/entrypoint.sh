@@ -33,7 +33,7 @@ NOE_SHUTDOWN_TIMEOUT_SECONDS="${NOE_SHUTDOWN_TIMEOUT_SECONDS:-25}"
 NOE_DOCKERD_SHUTDOWN_TIMEOUT_SECONDS="${NOE_DOCKERD_SHUTDOWN_TIMEOUT_SECONDS:-15}"
 NOE_NETBIRD_SHUTDOWN_TIMEOUT_SECONDS="${NOE_NETBIRD_SHUTDOWN_TIMEOUT_SECONDS:-10}"
 NOE_NETBIRD_WAIT_SECONDS="${NOE_NETBIRD_WAIT_SECONDS:-10}"
-NOE_RUN_AS_USER="${NOE_RUN_AS_USER:-}"
+NOE_RUN_AS_USER="${NOE_RUN_AS_USER:-node}"
 
 NETBIRD_PID=""
 DOCKERD_PID=""
@@ -375,6 +375,7 @@ seed_playwright_browsers() {
   fi
 
   mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}"
+  ensure_node_ownership "${PLAYWRIGHT_BROWSERS_PATH}"
   if [[ -n "$(ls -A "${PLAYWRIGHT_BROWSERS_PATH}" 2>/dev/null || true)" ]]; then
     return 0
   fi
@@ -406,6 +407,7 @@ run_home_migrations() {
     current_version="$(tr -d '[:space:]' < "${version_file}")"
   fi
   touch "${applied_file}"
+  ensure_node_ownership "${applied_file}"
 
   if [[ -d "${NOE_MIGRATIONS_DIR}" ]]; then
     local mig
@@ -463,7 +465,20 @@ init_persistent_home() {
   ensure_node_ownership "${NOE_HOME}/repos"
   ensure_node_ownership "${NOE_HOME}/worktrees"
   ensure_node_ownership "${NOE_HOME}/.caches"
+  ensure_node_ownership "${NOE_HOME}/.caches/dotnet"
+  ensure_node_ownership "${NOE_HOME}/.caches/nuget"
+  ensure_node_ownership "${NOE_HOME}/.caches/go"
+  ensure_node_ownership "${NOE_HOME}/.caches/go-build"
+  ensure_node_ownership "${NOE_HOME}/.caches/npm"
+  ensure_node_ownership "${NOE_HOME}/.caches/pnpm"
+  ensure_node_ownership "${NOE_HOME}/.caches/uv"
+  ensure_node_ownership "${NOE_HOME}/.caches/pip"
+  ensure_node_ownership "${NOE_HOME}/.caches/tmp"
   ensure_node_ownership "${NOE_HOME}/.noe"
+  ensure_node_ownership "${NOE_HOME}/.noe/state"
+  ensure_node_ownership "${NOE_HOME}/.noe/logs"
+  ensure_node_ownership "${NOE_HOME}/.noe/projects"
+  ensure_node_ownership "${NOE_NETBIRD_STATE_DIR}"
 
   if command -v dockerd >/dev/null 2>&1; then
     mkdir -p "${DOCKER_DATA_ROOT}" "${DOCKER_DATA_ROOT}/containerd"
@@ -749,9 +764,9 @@ main() {
 
   if [[ -n "${NOE_RUN_AS_USER}" && "$(id -u)" -eq 0 && "${NOE_RUN_AS_USER}" != "root" ]]; then
     if command -v runuser >/dev/null 2>&1; then
-      runuser -u "${NOE_RUN_AS_USER}" -- "${NOE_BIN}" "${noe_args[@]}" &
+      runuser -u "${NOE_RUN_AS_USER}" -- env HOME="${NOE_HOME}" "${NOE_BIN}" "${noe_args[@]}" &
     elif command -v su >/dev/null 2>&1; then
-      su -s /bin/bash "${NOE_RUN_AS_USER}" -c 'exec "$@"' -- _ "${NOE_BIN}" "${noe_args[@]}" &
+      su -s /bin/bash "${NOE_RUN_AS_USER}" -c 'exec "$@"' -- _ env HOME="${NOE_HOME}" "${NOE_BIN}" "${noe_args[@]}" &
     else
       log "ERROR" "Neither runuser nor su available to run as ${NOE_RUN_AS_USER}"
       exit 1
