@@ -92,17 +92,12 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
             {
                 MembershipLookupResult membership = await ResolveMembershipRoleAsync(hostUserId, workspaceId.Value, ct)
                     .ConfigureAwait(false);
-                if (membership.Status == MembershipLookupStatus.NotActiveMember)
+                if (membership.Status != MembershipLookupStatus.Found)
                 {
-                    return PtyAccessDecision.Deny(
-                        StatusCodes.Status403Forbidden,
-                        "Authenticated principal is not an active member of this workspace.");
+                    return MapMembershipDenial(membership.Status);
                 }
 
-                if (membership.Status == MembershipLookupStatus.Found)
-                {
-                    resolvedRole = membership.Role;
-                }
+                resolvedRole = membership.Role;
             }
 
             WorkspaceRole role = resolvedRole ?? WorkspaceRole.Viewer;
@@ -140,17 +135,12 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
             {
                 MembershipLookupResult membership = await ResolveMembershipRoleAsync(userId, workspaceId.Value, ct)
                     .ConfigureAwait(false);
-                if (membership.Status == MembershipLookupStatus.NotActiveMember)
+                if (membership.Status != MembershipLookupStatus.Found)
                 {
-                    return PtyAccessDecision.Deny(
-                        StatusCodes.Status403Forbidden,
-                        "Authenticated principal is not an active member of this workspace.");
+                    return MapMembershipDenial(membership.Status);
                 }
 
-                if (membership.Status == MembershipLookupStatus.Found)
-                {
-                    resolvedRole = membership.Role;
-                }
+                resolvedRole = membership.Role;
             }
 
             WorkspaceRole role = resolvedRole ?? WorkspaceRole.Viewer;
@@ -178,17 +168,37 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
 
     private enum MembershipLookupStatus
     {
-        Unavailable,
-        NotActiveMember,
         Found,
+        NotActiveMember,
+        NotFound,
+        Unauthorized,
+        TransientError,
     }
 
     private readonly record struct MembershipLookupResult(MembershipLookupStatus Status, WorkspaceRole Role = default)
     {
-        public static MembershipLookupResult Unavailable => new(MembershipLookupStatus.Unavailable);
-        public static MembershipLookupResult NotActiveMember => new(MembershipLookupStatus.NotActiveMember);
         public static MembershipLookupResult Found(WorkspaceRole role) => new(MembershipLookupStatus.Found, role);
+        public static MembershipLookupResult NotActiveMember => new(MembershipLookupStatus.NotActiveMember);
+        public static MembershipLookupResult NotFound => new(MembershipLookupStatus.NotFound);
+        public static MembershipLookupResult Unauthorized => new(MembershipLookupStatus.Unauthorized);
+        public static MembershipLookupResult TransientError => new(MembershipLookupStatus.TransientError);
     }
+
+    private static PtyAccessDecision MapMembershipDenial(MembershipLookupStatus status) => status switch
+    {
+        MembershipLookupStatus.NotActiveMember => PtyAccessDecision.Deny(
+            StatusCodes.Status403Forbidden,
+            "Authenticated principal is not an active member of this workspace."),
+        MembershipLookupStatus.NotFound => PtyAccessDecision.Deny(
+            StatusCodes.Status403Forbidden,
+            "Authenticated principal's workspace was not found."),
+        MembershipLookupStatus.Unauthorized => PtyAccessDecision.Deny(
+            StatusCodes.Status403Forbidden,
+            "Authenticated principal is not authorized to access this workspace."),
+        _ => PtyAccessDecision.Deny(
+            StatusCodes.Status503ServiceUnavailable,
+            "Workspace membership lookup is temporarily unavailable."),
+    };
 
     private async ValueTask<MembershipLookupResult> ResolveMembershipRoleAsync(
         UserId userId,
@@ -197,7 +207,7 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
     {
         if (_identitySessions is null)
         {
-            return MembershipLookupResult.Unavailable;
+            return MembershipLookupResult.TransientError;
         }
 
         NoeResult<IReadOnlyList<WorkspaceMember>> membersResult = await _identitySessions
@@ -206,7 +216,12 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
 
         if (!membersResult.IsSuccess || membersResult.Value is null)
         {
-            return MembershipLookupResult.Unavailable;
+            return membersResult.Error?.Code switch
+            {
+                NoeErrorCode.NotFound => MembershipLookupResult.NotFound,
+                NoeErrorCode.PolicyDenied => MembershipLookupResult.Unauthorized,
+                _ => MembershipLookupResult.TransientError,
+            };
         }
 
         foreach (WorkspaceMember member in membersResult.Value)

@@ -131,6 +131,8 @@ public sealed class SqliteEventStream : IEventStream
 
     public long RetentionFloor => Volatile.Read(ref _retentionFloor);
 
+    public long HeadSeq => _ring.HeadSeq;
+
     public long RingHits => Interlocked.Read(ref _ringHits);
 
     public long SqliteReplayReads => Interlocked.Read(ref _sqliteReplayReads);

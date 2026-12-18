@@ -979,6 +979,23 @@ public sealed class CliDomainTests
             Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("vendorClis.opencode", StringComparison.Ordinal));
             Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("vendorClis.opencode.v1CompatibilityPin", StringComparison.Ordinal));
             Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("vmExtras.runc", StringComparison.Ordinal));
+
+            // 6. Empty and whitespace sha256 values fail instead of being skipped.
+            var emptyShaPath = Path.Combine(tempDir, "empty-sha.lock.json");
+            await File.WriteAllTextAsync(emptyShaPath, """
+                {
+                  "manifestVersion": 1,
+                  "toolchains": {
+                    "empty": { "version": "1.0.0", "sha256": "" },
+                    "whitespace": { "version": "1.0.0", "sha256": "   " }
+                  }
+                }
+                """);
+            var emptyShaRes = await new DefaultImageCliBackend(lockFilePath: emptyShaPath).VerifyLockAsync(CancellationToken.None);
+            Assert.True(emptyShaRes.IsSuccess);
+            Assert.False(emptyShaRes.Value.Valid);
+            Assert.Contains(emptyShaRes.Value.Issues, i => i.Contains("Artifact 'toolchains.empty' has empty or whitespace 'sha256'.", StringComparison.Ordinal));
+            Assert.Contains(emptyShaRes.Value.Issues, i => i.Contains("Artifact 'toolchains.whitespace' has empty or whitespace 'sha256'.", StringComparison.Ordinal));
         }
         finally
         {

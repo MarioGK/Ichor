@@ -20,6 +20,7 @@ internal sealed class StreamRingBuffer
     private long _coverageFloor = long.MaxValue;
     private long _pendingBypassFloor;
     private long _publishedMaxSeq;
+    private long _headSeq;
 
     public StreamRingBuffer(int capacity)
     {
@@ -62,6 +63,17 @@ internal sealed class StreamRingBuffer
         }
     }
 
+    public long HeadSeq
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _headSeq;
+            }
+        }
+    }
+
     public void InitializeFromSnapshot(IReadOnlyList<StreamEntry> tailEntries, long dbMaxSeq, long retentionFloor, bool truncated)
     {
         lock (_gate)
@@ -75,6 +87,10 @@ internal sealed class StreamRingBuffer
             {
                 _coverageFloor = Math.Max(dbMaxSeq, retentionFloor);
                 _publishedMaxSeq = dbMaxSeq;
+                if (_publishedMaxSeq > _headSeq)
+                {
+                    _headSeq = _publishedMaxSeq;
+                }
                 ApplyPendingBypassFloorUnlocked();
                 return;
             }
@@ -98,6 +114,11 @@ internal sealed class StreamRingBuffer
             {
                 _coverageFloor = Math.Max(dbMaxSeq, retentionFloor);
                 _publishedMaxSeq = dbMaxSeq;
+            }
+
+            if (_publishedMaxSeq > _headSeq)
+            {
+                _headSeq = _publishedMaxSeq;
             }
 
             ApplyPendingBypassFloorUnlocked();
@@ -130,6 +151,11 @@ internal sealed class StreamRingBuffer
     {
         lock (_gate)
         {
+            if (entry.Seq > _headSeq)
+            {
+                _headSeq = entry.Seq;
+            }
+
             _pendingSeqs.Remove(entry.Seq);
             if (_pendingSeqs.Count == 0 || entry.Seq < _pendingSeqs.Min)
             {
@@ -153,6 +179,11 @@ internal sealed class StreamRingBuffer
             for (int i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
+                if (entry.Seq > _headSeq)
+                {
+                    _headSeq = entry.Seq;
+                }
+
                 _pendingSeqs.Remove(entry.Seq);
                 _stagedEntries[entry.Seq] = entry;
             }
@@ -197,6 +228,11 @@ internal sealed class StreamRingBuffer
     {
         lock (_gate)
         {
+            if (seq > _headSeq)
+            {
+                _headSeq = seq;
+            }
+
             if (_coverageFloor == long.MaxValue)
             {
                 if (seq > _pendingBypassFloor)
@@ -335,6 +371,10 @@ internal sealed class StreamRingBuffer
             {
                 _publishedMaxSeq = entry.Seq;
             }
+            if (entry.Seq > _headSeq)
+            {
+                _headSeq = entry.Seq;
+            }
             return;
         }
 
@@ -355,6 +395,11 @@ internal sealed class StreamRingBuffer
         if (entry.Seq > _publishedMaxSeq)
         {
             _publishedMaxSeq = entry.Seq;
+        }
+
+        if (entry.Seq > _headSeq)
+        {
+            _headSeq = entry.Seq;
         }
     }
 
