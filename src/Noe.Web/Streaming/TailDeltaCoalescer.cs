@@ -89,6 +89,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     private readonly Dictionary<TailKey, Pending> _pending = [];
     private readonly ITimer _timer;
     private long _nextOrder;
+    private long _nextRetryOrder = long.MinValue;
     private bool _timerArmed;
     private bool _flushing;
     private DateTimeOffset? _retryAt;
@@ -305,8 +306,8 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             _flushing = true;
             foreach (var (key, pending) in _pending)
             {
-                // A failed suffix is a barrier, including for targeted overflow/lifecycle flushes.
-                if (pending.Order > 0 && (!match(key) || (dueOnly && pending.DueAt > now)))
+                // Retries take priority only within the requested scope.
+                if (!match(key) || (pending.Order > 0 && dueOnly && pending.DueAt > now))
                     continue;
 
                 var flush = new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason)
@@ -348,12 +349,16 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         {
             lock (_gate)
             {
-                _retryAt = delivered < batch.Count ? _time.GetUtcNow() + Window : null;
+                if (delivered < batch.Count)
+                    _retryAt = _time.GetUtcNow() + Window;
+                else if (_retryAt is not null && !_pending.Values.Any(static p => p.Order < 0))
+                    _retryAt = null;
+
                 for (int i = delivered; i < batch.Count; i++)
                 {
-                    // Negative positions preserve the exact suffix order across repeated failures,
-                    // even if a targeted retry later expands into a flush of all keys.
-                    _pending[batch[i].Key].Order = i - batch.Count;
+                    // Independent scoped failures can coexist. Preserve their order on wider retries.
+                    var item = batch[i];
+                    _pending[item.Key].Order = item.Order < 0 ? item.Order : _nextRetryOrder++;
                 }
 
                 _flushing = false;
@@ -440,8 +445,21 @@ internal sealed class CoalescerSinkGate
         using var linked = ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token) : null;
         CancellationToken token = linked?.Token ?? _shutdown.Token;
         await _gate.WaitAsync(token).ConfigureAwait(false);
-        await DeliverAsync(deliver, token).WaitAsync(token).ConfigureAwait(false);
+        // The sink may block before returning a task. Always start the worker so its finally releases the gate.
+        Task delivery = Task.Run(() => DeliverAsync(deliver, token), CancellationToken.None);
+        try
+        {
+            await delivery.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _ = ObserveCompletionAsync(delivery);
+            throw;
+        }
     }
+
+    private static async Task ObserveCompletionAsync(Task delivery) =>
+        await delivery.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     private async Task DeliverAsync(Func<CancellationToken, Task> deliver, CancellationToken ct)
     {
@@ -464,7 +482,7 @@ internal sealed class CoalescerSinkGate
         CancellationToken token = _shutdown.Token;
         try
         {
-            await Task.Run(async () => await flush(token).ConfigureAwait(false), token).WaitAsync(token).ConfigureAwait(false);
+            await flush(token).ConfigureAwait(false);
         }
         finally
         {
