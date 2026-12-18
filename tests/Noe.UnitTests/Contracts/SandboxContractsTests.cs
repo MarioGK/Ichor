@@ -84,10 +84,24 @@ public sealed class SandboxContractsTests
         Assert.False(SandboxDefaults.IsValidGuestPath(deepNested20Health));
         Assert.False(SandboxDefaults.IsValidGuestPath(deepNested20Benign));
 
+        // R-REMPCLAIM Medium 1: pre-dot-folding unescaping catches encoded segments before Uri.TryCreate folds '..'
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%2f/../health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%252f/../health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%252e/../health"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%3f/../_noe/livez"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%23/../_noe/livez"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%00/../_noe/livez"));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/a/%5c/../_noe/livez"));
+        string deepNested20BeforeDotDot = "/a/%" + string.Concat(Enumerable.Repeat("25", 20)) + "61/../_noe/livez";
+        Assert.False(SandboxDefaults.IsValidGuestPath(deepNested20BeforeDotDot));
+        Assert.False(SandboxDefaults.IsValidGuestPath("/%2568ealth/%2f/.."));
+
         // Legitimate paths remain valid
+        Assert.True(SandboxDefaults.IsValidGuestPath("/"));
         Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/livez"));
         Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/livez?v=1"));
         Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/readyz"));
+        Assert.True(SandboxDefaults.IsValidGuestPath("/_noe/health"));
 
         foreach (int reservedPort in new[] { 22022, 22023, 3737, 7681 })
             Assert.True(SandboxDefaults.IsReservedGuestPort(reservedPort));

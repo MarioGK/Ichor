@@ -44,6 +44,7 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
     private readonly TimeProvider _timeProvider;
     private readonly Func<ISqliteWriteExecutor?>? _writer;
     private readonly ConcurrentDictionary<string, CreateDispatch> _standaloneCreates = new(StringComparer.Ordinal);
+    private volatile bool _createIntentsSchemaReady;
     private sealed record CreateDispatch(DateTimeOffset FirstDispatchedAt, Sha256Digest DispatchDigest);
 
     public Agent37SandboxProvider(
@@ -68,7 +69,10 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         _managementClient = managementClient ?? throw new ArgumentNullException(nameof(managementClient));
         _guestClient = guestClient ?? throw new ArgumentNullException(nameof(guestClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _deletionReceiptVerifier = new(deletionReceiptVerifier);
+        ArgumentNullException.ThrowIfNull(deletionReceiptVerifier);
+        _deletionReceiptVerifier = new Lazy<IDeletionReceiptVerifier>(
+            deletionReceiptVerifier,
+            LazyThreadSafetyMode.PublicationOnly);
         _timeProvider = timeProvider ?? TimeProvider.System;
         _writer = writer;
     }
@@ -243,26 +247,34 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
 
     // Commit before POST, including when the response is lost. Retries never slide the 24-hour window.
     // Persist only the digest, never the wire body containing one-use credentials.
-    private ValueTask<CreateDispatch> RememberCreateAsync(string intentId, Sha256Digest digest, CancellationToken ct)
+    private async ValueTask<CreateDispatch> RememberCreateAsync(string intentId, Sha256Digest digest, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
         if (_writer?.Invoke() is not { } writer)
-            return ValueTask.FromResult(_standaloneCreates.GetOrAdd(intentId, new CreateDispatch(now, digest)));
+            return _standaloneCreates.GetOrAdd(intentId, new CreateDispatch(now, digest));
 
-        return writer.ExecuteAsync((unit, token) =>
+        bool ranDdl = false;
+        CreateDispatch dispatch = await writer.ExecuteAsync((unit, token) =>
         {
             token.ThrowIfCancellationRequested();
             using var command = unit.Connection.CreateCommand();
             command.Transaction = unit.Transaction;
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS agent37_create_intents (
-                    intent_id TEXT PRIMARY KEY, first_dispatched_at_ms INTEGER NOT NULL, dispatch_digest TEXT NOT NULL
-                );
-                INSERT INTO agent37_create_intents (intent_id, first_dispatched_at_ms, dispatch_digest)
-                VALUES ($intent, $now, $digest) ON CONFLICT(intent_id) DO NOTHING;
-                SELECT first_dispatched_at_ms, dispatch_digest FROM agent37_create_intents WHERE intent_id = $intent;
-                """;
+            ranDdl = !_createIntentsSchemaReady;
+            command.CommandText = ranDdl
+                ? """
+                  CREATE TABLE IF NOT EXISTS agent37_create_intents (
+                      intent_id TEXT PRIMARY KEY, first_dispatched_at_ms INTEGER NOT NULL, dispatch_digest TEXT NOT NULL
+                  ) STRICT;
+                  INSERT INTO agent37_create_intents (intent_id, first_dispatched_at_ms, dispatch_digest)
+                  VALUES ($intent, $now, $digest) ON CONFLICT(intent_id) DO NOTHING;
+                  SELECT first_dispatched_at_ms, dispatch_digest FROM agent37_create_intents WHERE intent_id = $intent;
+                  """
+                : """
+                  INSERT INTO agent37_create_intents (intent_id, first_dispatched_at_ms, dispatch_digest)
+                  VALUES ($intent, $now, $digest) ON CONFLICT(intent_id) DO NOTHING;
+                  SELECT first_dispatched_at_ms, dispatch_digest FROM agent37_create_intents WHERE intent_id = $intent;
+                  """;
             command.Parameters.Add(new SqliteParameter("$intent", intentId));
             command.Parameters.Add(new SqliteParameter("$now", now.ToUnixTimeMilliseconds()));
             command.Parameters.Add(new SqliteParameter("$digest", digest.Value));
@@ -271,7 +283,12 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
                 throw new InvalidOperationException("Missing Agent 37 create dispatch.");
             return ValueTask.FromResult(new CreateDispatch(
                 DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)), new(reader.GetString(1))));
-        }, ct);
+        }, ct).ConfigureAwait(false);
+
+        if (ranDdl)
+            _createIntentsSchemaReady = true;
+
+        return dispatch;
     }
 
     public async Task<SandboxInfo?> GetAsync(SandboxExternalId id, CancellationToken ct)

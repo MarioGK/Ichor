@@ -1,10 +1,13 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
 using Noe.Data;
@@ -1796,6 +1799,155 @@ public sealed class Agent37ClientTests
         Agent37ClientOptions lowTimeoutOpts = CreateOptions();
         lowTimeoutOpts.Provider = new Agent37ProviderOptions(NativeIdleTimeoutSeconds: 600);
         Assert.False(lowTimeoutOpts.Validate().IsSuccess);
+    }
+
+    [Fact]
+    public async Task DeleteAsync_TransientVerifierResolutionFailure_IsNotPermanentlyCached()
+    {
+        using var fixture = LoadFixture("agent37_delete_200.json");
+        int httpCallCount = 0;
+        var handler = new FakeHttpMessageHandler(_ =>
+            ++httpCallCount == 1
+                ? BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"))
+                : BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("repeat_response")));
+
+        var id = new SandboxExternalId(TestInstanceId);
+        var receipt = new DeletionReceiptId("rcpt-verified-retry-001");
+        var stubVerifier = new StubDeletionReceiptVerifier();
+        stubVerifier.Approve(id, receipt);
+
+        int resolutionAttempts = 0;
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(new FakeTimeProvider(FixedNow));
+        services.AddNoeAgent37(CreateOptions());
+        services.AddHttpClient(Agent37ManagementClient.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => handler);
+        services.AddSingleton<IDeletionReceiptVerifier>(_ =>
+        {
+            if (Interlocked.Increment(ref resolutionAttempts) == 1)
+                throw new InvalidOperationException("Transient deletion verifier initialization failure.");
+
+            return stubVerifier;
+        });
+
+        await using ServiceProvider sp = services.BuildServiceProvider();
+        ISandboxProvider provider = sp.GetRequiredService<ISandboxProvider>();
+
+        // First attempt throws during lazy verifier resolution; zero HTTP calls made.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.DeleteAsync(id, receipt, CancellationToken.None));
+        Assert.Equal(1, Volatile.Read(ref resolutionAttempts));
+        Assert.Empty(handler.Requests);
+
+        // Second attempt retries verifier resolution (LazyThreadSafetyMode.PublicationOnly) and succeeds.
+        await provider.DeleteAsync(id, receipt, CancellationToken.None);
+        Assert.Equal(2, Volatile.Read(ref resolutionAttempts));
+        Assert.Single(handler.Requests);
+
+        // Third attempt reuses the published verifier instance without invoking the factory again.
+        await provider.DeleteAsync(id, receipt, CancellationToken.None);
+        Assert.Equal(2, Volatile.Read(ref resolutionAttempts));
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task CreateAsync_CreateIntentsTable_IsStrictAndSchemaDdlRunsOncePostCommit()
+    {
+        using var fixture = LoadFixture("agent37_create_201.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var writer = new FailFirstCommitSqliteWriteExecutor(connection);
+
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(new FakeTimeProvider(FixedNow));
+        services.AddSingleton<ISqliteWriteExecutor>(writer);
+        services.AddNoeAgent37(CreateOptions());
+        services.AddHttpClient(Agent37ManagementClient.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => handler);
+
+        await using ServiceProvider sp = services.BuildServiceProvider();
+        ISandboxProvider provider = sp.GetRequiredService<ISandboxProvider>();
+
+        // 1. First CreateAsync rolls back before commit -> schema must NOT be marked ready.
+        await Assert.ThrowsAsync<IOException>(() =>
+            provider.CreateAsync(CreateDefaultRequest(), "sbx-create-strict-1", CancellationToken.None));
+        Assert.Empty(handler.Requests);
+        Assert.Null(await QueryTableSqlAsync(connection, "agent37_create_intents"));
+
+        // 2. Second CreateAsync commits -> DDL runs with STRICT and commits.
+        SandboxCreateOutcome created1 = await provider.CreateAsync(
+            CreateDefaultRequest(), "sbx-create-strict-1", CancellationToken.None);
+        Assert.Equal(SandboxCreateStatus.Created, created1.Status);
+
+        string? tableSql = await QueryTableSqlAsync(connection, "agent37_create_intents");
+        Assert.NotNull(tableSql);
+        Assert.Contains("STRICT", tableSql, StringComparison.OrdinalIgnoreCase);
+
+        // Verify SQLite actually enforces STRICT column typing on the created table.
+        await using (SqliteCommand badTypeCmd = connection.CreateCommand())
+        {
+            badTypeCmd.CommandText = """
+                INSERT INTO agent37_create_intents (intent_id, first_dispatched_at_ms, dispatch_digest)
+                VALUES ('bad-type', 'not-an-integer', 'abc');
+                """;
+            await Assert.ThrowsAsync<SqliteException>(() => badTypeCmd.ExecuteNonQueryAsync());
+        }
+
+        // 3. Subsequent CreateAsync succeeds normally with DDL gated off post-commit.
+        SandboxCreateOutcome created2 = await provider.CreateAsync(
+            CreateDefaultRequest(), "sbx-create-strict-2", CancellationToken.None);
+        Assert.Equal(SandboxCreateStatus.Created, created2.Status);
+
+        // 4. Proves DDL is truly skipped after post-commit flag is set: dropping the table causes INSERT to fail instead of recreating it.
+        await using (SqliteCommand dropCmd = connection.CreateCommand())
+        {
+            dropCmd.CommandText = "DROP TABLE agent37_create_intents;";
+            await dropCmd.ExecuteNonQueryAsync();
+        }
+
+        await Assert.ThrowsAsync<SqliteException>(() =>
+            provider.CreateAsync(CreateDefaultRequest(), "sbx-create-strict-3", CancellationToken.None));
+    }
+
+    private static async Task<string?> QueryTableSqlAsync(SqliteConnection connection, string tableName)
+    {
+        await using SqliteCommand cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $name;";
+        cmd.Parameters.AddWithValue("$name", tableName);
+        object? result = await cmd.ExecuteScalarAsync();
+        return result is null || result == DBNull.Value ? null : Convert.ToString(result, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private sealed class FailFirstCommitSqliteWriteExecutor(SqliteConnection connection) : ISqliteWriteExecutor
+    {
+        private int _calls;
+
+        public async ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, CancellationToken, ValueTask<T>> operation, CancellationToken ct = default)
+        {
+            int call = Interlocked.Increment(ref _calls);
+            await using DbTransaction tx = await connection.BeginTransactionAsync(ct);
+            var unit = new SimpleWriteUnit(connection, tx);
+            T result = await operation(unit, ct);
+            if (call == 1)
+            {
+                await tx.RollbackAsync(ct);
+                throw new IOException("Simulated commit failure before transaction commit.");
+            }
+
+            await tx.CommitAsync(ct);
+            return result;
+        }
+
+        private sealed class SimpleWriteUnit(DbConnection connection, DbTransaction transaction) : IWriteUnit
+        {
+            public DbConnection Connection { get; } = connection;
+            public DbTransaction Transaction { get; } = transaction;
+            public long PostCommitCommitSeq { get; set; }
+            public void RegisterPostCommitTopic(TopicKey topic) { }
+        }
     }
 
     private sealed class AsyncFakeHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder)
