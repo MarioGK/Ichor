@@ -16,8 +16,10 @@ namespace Noe.Events.Bus;
 /// Schedules each timeout as a one-shot delayed queue item (<c>visible_at_ms = ExpiresAt</c>) on its own
 /// <see cref="EventBusQueues.WaitTimeouts"/> queue (zero polling; never shared with the durable executor's
 /// <c>handler_runs</c> deadline items, so neither consumer acknowledges the other's items, RNEW4-M16), optionally persists subscriptions via <see cref="IWaitSubscriptionStore"/> for restart recovery
-/// (RMERGE-H10), enforces atomic deadline checks (RMERGE-M5), wakes the waiting <c>handler_runs</c> <c>resume</c> lane
-/// when a matching event arrives or the deadline elapses, and cancels the timeout item by idempotency key.
+/// (RMERGE-H10), enforces atomic deadline checks (RMERGE-M5), wakes the waiting run through a <c>resume</c> item on its
+/// own <see cref="EventBusQueues.WaitResumes"/> queue (never the executor's <c>handler_runs</c> lanes) when a matching
+/// event arrives or the deadline elapses, and cancels the timeout item by idempotency key. A matched event that carries
+/// secret-bearing data is never written to <c>wait_subscriptions.result_json</c> (<see cref="WaitResultGuard"/>).
 /// </summary>
 public sealed class WaitForRegistry
 {
@@ -239,12 +241,14 @@ public sealed class WaitForRegistry
                 }
             }
 
+            // The envelope carries its payload as an embedded JSON string: check both documents (WaitResultGuard).
+            var rejected = !expired && IsSecretBearing(envelope);
             if (_waitStore is not null)
             {
                 var targetState = expired ? WaitSubscriptionState.TimedOut : WaitSubscriptionState.Matched;
                 var resultJson = expired
                     ? TimedOutResultJson
-                    : JsonSerializer.Serialize(envelope, NoeJsonConventions.Options);
+                    : rejected ? WaitResultGuard.RedactedResult : JsonSerializer.Serialize(envelope, NoeJsonConventions.Options);
                 var matchedEventId = expired ? null : envelope.EventId.Value;
 
                 bool won;
@@ -294,14 +298,16 @@ public sealed class WaitForRegistry
                 matchedEvent: expired ? null : envelope,
                 timedOut: expired,
                 resolvedAt: resolvedAt,
-                ct).ConfigureAwait(false);
+                ct,
+                resultRejected: rejected).ConfigureAwait(false);
 
             resolved ??= [];
             resolved.Add(new WaitResolutionResult(
                 registration!,
                 TimedOut: expired,
                 TimeoutItemCancelled: cancelled,
-                ResumeEnqueued: resumeEnqueued));
+                ResumeEnqueued: resumeEnqueued,
+                ResultRejected: rejected));
         }
 
         return resolved is null ? Array.Empty<WaitResolutionResult>() : resolved;
@@ -782,27 +788,35 @@ public sealed class WaitForRegistry
         _ => WaitSubscriptionStatus.Waiting,
     };
 
+    private static bool IsSecretBearing(NoeEventEnvelope envelope) =>
+        WaitResultGuard.IsSecretBearing(JsonSerializer.Serialize(envelope, NoeJsonConventions.Options))
+        || (!string.IsNullOrEmpty(envelope.PayloadJson) && WaitResultGuard.IsSecretBearing(envelope.PayloadJson));
+
     private async ValueTask<bool> EnqueueResumeAsync(
         ActiveWaitEntry entry,
         NoeEventEnvelope? matchedEvent,
         bool timedOut,
         DateTimeOffset resolvedAt,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool resultRejected = false)
     {
+        // A refused (secret-bearing) event is not copied into the resume item either: the consumer only learns the wait
+        // matched and that its result was rejected.
         var resumePayload = new WaitResumePayload(
             Lane: ResumeLaneName,
             HandlerRunId: entry.HandlerRunId,
             ProjectId: entry.ProjectId,
             WaitKey: entry.Spec.WaitKey,
             MatchedEventId: matchedEvent?.EventId,
-            MatchedEvent: matchedEvent,
+            MatchedEvent: resultRejected ? null : matchedEvent,
             TimedOut: timedOut,
             ResolvedAt: resolvedAt,
             StepKey: entry.Spec.StepKey,
-            ItemKey: entry.Spec.ItemKey);
+            ItemKey: entry.Spec.ItemKey,
+            ResultRejected: resultRejected);
 
         var enqueueResult = await _queue.EnqueueAsync(
-            EventBusQueues.HandlerRuns,
+            EventBusQueues.WaitResumes,
             new EnqueueRequest
             {
                 PayloadJson = JsonSerializer.Serialize(resumePayload, NoeJsonConventions.Options),

@@ -8,7 +8,6 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Agents;
@@ -22,7 +21,7 @@ using Noe.Contracts.Events;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
-using Noe.Data.Configurations;
+using Noe.Data;
 using Noe.Data.Journals;
 using Noe.Data.Writers;
 using Noe.Events.Bus;
@@ -108,12 +107,6 @@ internal sealed class PrFlowHarness : IAsyncDisposable
         return rsa.ExportRSAPrivateKeyPem();
     });
 
-    private static readonly Lazy<string> VerificationAndMergeDdl = new(() =>
-    {
-        using var model = new VerificationAndMergeSchema();
-        return model.Database.GenerateCreateScript();
-    });
-
     private readonly DirectoryInfo _root;
     private readonly PrFlowOptions _options;
     private readonly HashSet<EventId> _routed = [];
@@ -196,9 +189,57 @@ internal sealed class PrFlowHarness : IAsyncDisposable
         static () => Task.Run(static () => EventScriptCompiler.Compile(DefaultHandlers.DefaultPrFlow)),
         LazyThreadSafetyMode.ExecutionAndPublication);
 
+    /// <summary>
+    /// One <c>noe.db</c> created and fully migrated by the real <see cref="NoeDbInitializer"/>, once per test process.
+    /// Running the whole D02 migration again for every parallel harness costs seconds of the suite's budget, so each
+    /// harness starts from a page-exact copy of it (<see cref="SeedMigratedDatabaseAsync"/>) and still opens its own
+    /// database through <see cref="NoeDbInitializer"/>, exactly as a restart does (no pending migration).
+    /// </summary>
+    private static readonly Lazy<Task<string>> MigratedTemplate = new(static () => Task.Run(static async () =>
+    {
+        var directory = Directory.CreateTempSubdirectory("noe-t10-template-");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                directory.Delete(recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        };
+        var path = Path.Combine(directory.FullName, NoeDataPaths.MainDatabase);
+        await new NoeDbInitializer().InitializeAsync(path, Path.Combine(directory.FullName, NoeDataPaths.BackupsDirectory));
+        // Fold the WAL into the main file once, while nothing else has the template open: every harness then copies
+        // the file bytes and never opens the template, so parallel seeding cannot race on its WAL recovery.
+        await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+        {
+            await connection.OpenAsync();
+            await using var checkpoint = connection.CreateCommand();
+            checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            await checkpoint.ExecuteNonQueryAsync();
+        }
+
+        return path;
+    }), LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>
+    /// Copies the checkpointed template's file into <paramref name="databasePath"/>. The template is read-only once
+    /// created and never opened again, so parallel harnesses copy it without taking any SQLite lock.
+    /// </summary>
+    internal static async Task SeedMigratedDatabaseAsync(string databasePath)
+    {
+        var template = await MigratedTemplate.Value;
+        File.Copy(template, databasePath);
+    }
+
     public static async Task<PrFlowHarness> CreateAsync(PrFlowOptions? options = null)
     {
         var transpiled = FlowTranspile.Value;
+        _ = MigratedTemplate.Value;
         var harness = new PrFlowHarness(options ?? new PrFlowOptions());
         try
         {
@@ -454,7 +495,7 @@ internal sealed class PrFlowHarness : IAsyncDisposable
             if (envelope.Routing != EventRouting.Ignore)
             {
                 if (envelope.EventType == EventCatalog.Git.PrCreated)
-                    envelope = await ProjectPullRequestOpenedAsync(envelope, ct);
+                    await OpenRoundForPullRequestAsync(envelope, ct);
                 await PublishTrustedAsync(envelope, ct);
             }
 
@@ -466,25 +507,17 @@ internal sealed class PrFlowHarness : IAsyncDisposable
     }
 
     /// <summary>
-    /// The normalizer nests PR fields under <c>pullRequest</c>; the catalog's <c>pr.created</c> (and DefaultPrFlow)
-    /// reads flat <c>prNumber/headSha/baseSha/baseRef/draft</c>. No production projector exists yet (reported gap), so
-    /// the harness projects here — and, as the trusted host, opens the VerificationRound before any handler runs.
+    /// The trusted host opens the VerificationRound before any handler runs. The normalizer's <c>pr.created</c> already
+    /// carries the flat <c>prNumber/headSha/baseSha/draft</c> DefaultPrFlow filters on and reads (T10 gap #3 closed), so
+    /// the envelope is published exactly as G01 normalized it; this reads only those flat fields.
     /// </summary>
-    private async Task<NoeEventEnvelope> ProjectPullRequestOpenedAsync(NoeEventEnvelope envelope, CancellationToken ct)
+    private async Task OpenRoundForPullRequestAsync(NoeEventEnvelope envelope, CancellationToken ct)
     {
         var payload = JsonNode.Parse(envelope.PayloadJson)!.AsObject();
-        var pr = payload["pullRequest"]!.AsObject();
-        var number = pr["number"]!.GetValue<int>();
-        var head = pr["headSha"]!.GetValue<string>();
-        var @base = pr["baseSha"]!.GetValue<string>();
-        payload["prNumber"] = number;
-        payload["headSha"] = head;
-        payload["baseSha"] = @base;
-        payload["baseRef"] = pr["baseRef"]!.GetValue<string>();
-        payload["headRef"] = pr["headRef"]!.GetValue<string>();
-        payload["draft"] = pr["draft"]?.GetValue<bool>() ?? false;
+        var number = payload["prNumber"]?.GetValue<int>() ?? throw new InvalidOperationException("pr.created lacks the flat prNumber.");
+        var head = payload["headSha"]?.GetValue<string>() ?? throw new InvalidOperationException("pr.created lacks the flat headSha.");
+        var @base = payload["baseSha"]?.GetValue<string>() ?? throw new InvalidOperationException("pr.created lacks the flat baseSha.");
         await OpenRoundAsync(number, new GitRevision(head), new GitRevision(@base), ct);
-        return envelope with { PayloadJson = payload.ToJsonString() };
     }
 
     public async Task<EventRoutingResult> PublishTrustedAsync(NoeEventEnvelope envelope, CancellationToken ct = default)
@@ -820,22 +853,6 @@ internal sealed class PrFlowHarness : IAsyncDisposable
         Convert.ToInt64(await ScalarAsync(sql, args), CultureInfo.InvariantCulture);
 
     internal static string PrivateKey => PrivateKeyPem.Value;
-
-    internal static string VerificationAndMergeCreateScript => VerificationAndMergeDdl.Value;
-
-    /// <summary>The EF tables behind <c>AddNoeSqliteVerificationRounds</c> (G02b) and the G02c merge intents.</summary>
-    private sealed class VerificationAndMergeSchema : DbContext
-    {
-        protected override void OnConfiguring(DbContextOptionsBuilder builder) => builder.UseSqlite("Data Source=:memory:");
-
-        protected override void OnModelCreating(ModelBuilder builder) => builder
-            .ApplyConfiguration(new VerificationRoundEntityConfiguration())
-            .ApplyConfiguration(new CheckAttemptEntityConfiguration())
-            .ApplyConfiguration(new EvidenceRecordEntityConfiguration())
-            .ApplyConfiguration(new ReviewFindingEntityConfiguration())
-            .ApplyConfiguration(new ApprovalRecordEntityConfiguration())
-            .ApplyConfiguration(new MergeIntentEntityConfiguration());
-    }
 }
 
 internal sealed record WebhookResponse(int StatusCode, string Body);
@@ -950,24 +967,19 @@ internal sealed class PrFlowStack : IAsyncDisposable
         self = services;
         try
         {
-            // Each runtime store creates its own tables (idempotent). The EF-only G02b/G02c tables come from the EF model,
-            // as D02 would create them. The full D02 migration is not run: its handler_versions table predates V03's store.
+            // Production order: D02's NoeDbInitializer migrates noe.db first (it holds noe.db.lock, so before any writer
+            // opens), then each runtime store reconciles its own tables in place (idempotent; V03 upgrades the EF-created
+            // handler tables, FX-EVSEC). A new harness starts from the process's migrated template (the full D02 schema,
+            // not a subset); every open, first or after a simulated crash, then runs the real initializer on the file.
+            if (!File.Exists(harness.DatabasePath))
+                await PrFlowHarness.SeedMigratedDatabaseAsync(harness.DatabasePath);
+            await new NoeDbInitializer(timeProvider: harness.Clock).InitializeAsync(
+                harness.DatabasePath, Path.Combine(harness.DataDirectory, NoeDataPaths.BackupsDirectory));
             var writer = services.GetRequiredService<MainSqliteWriterActor>();
             await services.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
             await writer.ExecuteAsync(async (unit, ct) =>
             {
                 await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, ct);
-                using var exists = unit.Connection.CreateCommand();
-                exists.Transaction = unit.Transaction;
-                exists.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'verification_rounds'";
-                if (Convert.ToInt64(exists.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
-                {
-                    using var create = unit.Connection.CreateCommand();
-                    create.Transaction = unit.Transaction;
-                    create.CommandText = PrFlowHarness.VerificationAndMergeCreateScript;
-                    create.ExecuteNonQuery();
-                }
-
                 return true;
             });
             await new DurableEventsSchemaInitializer(writer).InitializeAsync();

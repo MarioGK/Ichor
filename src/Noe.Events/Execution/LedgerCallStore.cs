@@ -127,9 +127,11 @@ public sealed class LedgerCallStore : ICallStore
         var identity = LedgerIdentity(_runId, record.StepKey, record.ItemKey);
         var validation = ToLedgerValidation(record.Validation);
 
-        // The run-aware overload also records handler_run_id, which the replay debugger lists calls by.
-        var replay = _ledger is SqliteExecutionLedger sqlite
-            ? await sqlite.BeginCallAsync(_runId, record.StepKey, record.ItemKey, validation, record.Resumable, cancellationToken).ConfigureAwait(false)
+        // The run-aware overload also records handler_run_id, which the replay debugger lists calls by. Ask for the
+        // capability, not the concrete SQLite ledger: Mode B wraps it in a quorum ledger that forwards the same overload
+        // (RNEW4-M14).
+        var replay = _ledger is IRunScopedCallLedger runScoped
+            ? await runScoped.BeginCallAsync(_runId, record.StepKey, record.ItemKey, validation, record.Resumable, cancellationToken).ConfigureAwait(false)
             : await _ledger.BeginCallAsync(identity, validation, record.Resumable, cancellationToken).ConfigureAwait(false);
 
         switch (replay.Status)
@@ -266,10 +268,16 @@ public sealed class LedgerCallStore : ICallStore
 
     /// <summary>
     /// Record a resolved wait's result. The ledger refusing the result itself (secret-bearing data) is terminal: no
-    /// replay could ever settle the call (RNEW4-M12).
+    /// replay could ever settle the call (RNEW4-M12). A subscription that stored <see cref="WaitResultGuard.RedactedResult"/>
+    /// in place of a secret-bearing result is the same refusal: the placeholder is never recorded as the call's result.
     /// </summary>
     private async ValueTask CompleteWaitAsync(LedgerCallIdentity identity, string stepKey, string? itemKey, string? resultJson, CancellationToken cancellationToken)
     {
+        if (WaitResultGuard.IsRedacted(resultJson))
+        {
+            throw new WaitResultRejectedException(stepKey, itemKey);
+        }
+
         try
         {
             await _ledger.CompleteCallAsync(identity, new CallResult(CallResultEnvelope.Ok(resultJson)), cancellationToken).ConfigureAwait(false);

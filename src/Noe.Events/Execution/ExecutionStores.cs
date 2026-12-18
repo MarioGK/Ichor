@@ -73,13 +73,19 @@ public interface ILedgerCallReader
     ValueTask<IReadOnlyList<RecordedCall>> ListByRunAsync(HandlerRunId runId, CancellationToken ct = default);
 }
 
-/// <summary>Thread-safe in-memory <see cref="IHandlerRegistryStore"/> (the default).</summary>
+/// <summary>
+/// Thread-safe in-memory <see cref="IHandlerRegistryStore"/> (the default). Like the SQLite store's <c>handlers</c> row
+/// (<c>ux_handlers_project_name</c>), a handler claims its project-unique name with its first version: another handler
+/// registering a version under that name is a <see cref="HandlerNameConflictException"/>.
+/// </summary>
 public sealed class InMemoryHandlerRegistryStore(TimeProvider? timeProvider = null) : IHandlerRegistryStore
 {
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly Lock _gate = new();
     private readonly Dictionary<HandlerVersionId, HandlerVersionRecord> _versions = [];
     private readonly Dictionary<HandlerId, HandlerVersionId> _active = [];
+    private readonly Dictionary<HandlerId, (ProjectId Project, string Name)> _handlerNames = [];
+    private readonly Dictionary<(ProjectId Project, string Name), HandlerId> _nameOwners = [];
 
     public ValueTask RegisterVersionAsync(HandlerVersionRecord record, CancellationToken ct = default)
     {
@@ -95,6 +101,21 @@ public sealed class InMemoryHandlerRegistryStore(TimeProvider? timeProvider = nu
                 }
 
                 return ValueTask.CompletedTask;
+            }
+
+            // The handler's first version claims (project, name), exactly once, as the SQLite handlers row does: the same
+            // handler registering again keeps its claim; another handler holding the name is a conflict, never a second
+            // handler under one name.
+            if (!_handlerNames.ContainsKey(record.HandlerId))
+            {
+                var key = (record.ProjectId, record.Name);
+                if (_nameOwners.TryGetValue(key, out var owner) && owner != record.HandlerId)
+                {
+                    throw new HandlerNameConflictException(record.ProjectId, record.Name, record.HandlerId, owner);
+                }
+
+                _nameOwners[key] = record.HandlerId;
+                _handlerNames[record.HandlerId] = key;
             }
 
             _versions.Add(record.VersionId, record);

@@ -283,19 +283,22 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
 
     /// <summary>
     /// Drain visible <c>handler_runs</c> items (wait timeouts, then resumes, then runs) one at a time, honoring the
-    /// per-ordering-key FIFO. Returns the number of items processed.
+    /// per-ordering-key FIFO. Returns the number of this executor's items processed: a foreign item another consumer
+    /// owns is released for it (<see cref="HandlerLeaseOutcome.Released"/>) and not counted, though it still counts
+    /// towards <paramref name="maxItems"/> leases taken.
     /// </summary>
     public async ValueTask<int> ProcessPendingAsync(int maxItems = 256, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxItems, 1);
         string[] lanes = [HandlerRunQueue.WaitTimeoutLane, HandlerRunQueue.ResumeLane, HandlerRunQueue.RunLane];
         var processed = 0;
-        while (processed < maxItems)
+        var leased = 0;
+        while (leased < maxItems)
         {
             var progressed = false;
             foreach (var lane in lanes)
             {
-                if (processed >= maxItems)
+                if (leased >= maxItems)
                 {
                     break;
                 }
@@ -303,9 +306,13 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
                 var leases = await _queue.DequeueAsync(HandlerRunQueue.Name, HandlerRunQueue.Physical(lane), 1, _options.LeaseVisibility, ct).ConfigureAwait(false);
                 foreach (var lease in leases)
                 {
-                    await ProcessLeaseAsync(lease, ct).ConfigureAwait(false);
-                    processed++;
+                    var outcome = await ProcessLeaseAsync(lease, ct).ConfigureAwait(false);
+                    leased++;
                     progressed = true;
+                    if (outcome != HandlerLeaseOutcome.Released)
+                    {
+                        processed++;
+                    }
                 }
             }
 
@@ -318,28 +325,41 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         return processed;
     }
 
-    /// <summary>Process one leased <c>handler_runs</c> item and acknowledge it (or release it for a retry).</summary>
+    /// <summary>
+    /// Process one leased <c>handler_runs</c> item and acknowledge it (or release it for a retry). An item that is not
+    /// this executor's (no recognized <c>kind</c>: another consumer shares the queue) is never acknowledged: it is
+    /// released with <see cref="DurableEventsOptions.ForeignItemRetryAfter"/> for its owner
+    /// (<see cref="HandlerLeaseOutcome.Released"/>). One that cannot be read at all (not a JSON object, or one of this
+    /// executor's kinds without its id) is dead-lettered at once (<see cref="HandlerLeaseOutcome.DeadLettered"/>).
+    /// </summary>
     public async ValueTask<HandlerLeaseOutcome> ProcessLeaseAsync(QueueLease lease, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(lease);
+        var item = HandlerRunItem.Parse(lease.PayloadJson);
+        switch (item.Kind)
+        {
+            case HandlerRunItemKind.Foreign:
+                await _queue.NackAsync(lease, new QueueFailure(
+                    "not a durable handler executor item; released for the consumer that owns it", "ForeignItem",
+                    RetryAfter: _options.ForeignItemRetryAfter), CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.Released;
+
+            case HandlerRunItemKind.Malformed:
+                await _queue.NackAsync(lease, new QueueFailure(
+                    item.Problem ?? "malformed handler_runs item", "MalformedItem", Permanent: true), CancellationToken.None).ConfigureAwait(false);
+                return HandlerLeaseOutcome.DeadLettered;
+        }
+
         HandlerLeaseOutcome outcome;
         string? retryReason = null;
-        HandlerRunId? executedRun = null;
+        var executedRun = item.Kind is HandlerRunItemKind.Run or HandlerRunItemKind.Resume ? item.RunId : null;
         try
         {
-            var payload = JsonNode.Parse(lease.PayloadJson) as JsonObject ?? throw new InvalidDataException("A handler_runs item must be a JSON object.");
-            var kind = payload["kind"] is JsonValue k && k.TryGetValue<string>(out var text) ? text : null;
-            if (kind is HandlerRunQueue.RunLane or HandlerRunQueue.ResumeLane)
+            outcome = item.Kind switch
             {
-                executedRun = RunIdOf(payload);
-            }
-
-            outcome = kind switch
-            {
-                HandlerRunQueue.RunLane => await ExecuteRunAsync(RunIdOf(payload), resume: false, ct).ConfigureAwait(false),
-                HandlerRunQueue.ResumeLane => await ExecuteRunAsync(RunIdOf(payload), resume: true, ct).ConfigureAwait(false),
-                HandlerRunQueue.WaitTimeoutLane => await FireWaitTimeoutAsync(payload["waitId"]?.GetValue<string>() ?? string.Empty, ct).ConfigureAwait(false),
-                _ => HandlerLeaseOutcome.Ignored,
+                HandlerRunItemKind.Run => await ExecuteRunAsync(item.RunId!.Value, resume: false, ct).ConfigureAwait(false),
+                HandlerRunItemKind.Resume => await ExecuteRunAsync(item.RunId!.Value, resume: true, ct).ConfigureAwait(false),
+                _ => await FireWaitTimeoutAsync(item.WaitId!, ct).ConfigureAwait(false),
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -377,9 +397,6 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
 
         return outcome;
     }
-
-    private static HandlerRunId RunIdOf(JsonObject payload) =>
-        new(payload["handlerRunId"]?.GetValue<string>() ?? throw new InvalidDataException("A handler_runs item needs a handlerRunId."));
 
     private async ValueTask InterruptExhaustedRunAsync(HandlerRunId runId, int attempts, string? lastError)
     {
@@ -779,16 +796,21 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         return HandlerLeaseOutcome.Ignored;
     }
 
-    /// <summary>Compare-and-set the subscription, then settle it (ledger result, timeout cancel, resume).</summary>
+    /// <summary>
+    /// Compare-and-set the subscription, then settle it (ledger result, timeout cancel, resume). A secret-bearing result
+    /// is never written to <c>wait_subscriptions.result_json</c>: the subscription stores
+    /// <see cref="WaitResultGuard.RedactedResult"/> and settling stops the run with <c>WaitResultRejected</c>.
+    /// </summary>
     private async ValueTask<bool> ResolveWaitAsync(WaitSubscription subscription, WaitSubscriptionState state, string resultJson, string? matchedEventId, CancellationToken ct)
     {
         var now = NowMs;
-        if (!await _waits.TryResolveAsync(subscription.WaitId, state, resultJson, matchedEventId, now, ct).ConfigureAwait(false))
+        var stored = WaitResultGuard.Sanitize(resultJson);
+        if (!await _waits.TryResolveAsync(subscription.WaitId, state, stored, matchedEventId, now, ct).ConfigureAwait(false))
         {
             return false;
         }
 
-        await SettleResolvedWaitAsync(subscription with { State = state, ResultJson = resultJson, MatchedEventId = matchedEventId, ResolvedAtMs = now }, ct).ConfigureAwait(false);
+        await SettleResolvedWaitAsync(subscription with { State = state, ResultJson = stored, MatchedEventId = matchedEventId, ResolvedAtMs = now }, ct).ConfigureAwait(false);
         return true;
     }
 
@@ -831,12 +853,18 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
 
     /// <summary>
     /// Record a resolved wait's result on its begun <c>events.waitFor</c> ledger call. Returns <c>false</c> only when the
-    /// ledger refused the result itself (D07 rejects secret-bearing data): replaying could never settle the call, so the
+    /// result was refused (D07 rejects secret-bearing data, and a redacted subscription stored none): replaying could never settle the call, so the
     /// run must stop rather than retry. A missing call (a wait registered outside a script call: the resumed attempt
     /// settles it when it reaches the call) or an already-settled one is not a refusal (RNEW4-M12).
     /// </summary>
     private async ValueTask<bool> TryCompleteWaitCallAsync(WaitSubscription subscription, CancellationToken ct)
     {
+        if (WaitResultGuard.IsRedacted(subscription.ResultJson))
+        {
+            // The result was refused before it was stored: the placeholder is never recorded as the call's result.
+            return false;
+        }
+
         try
         {
             await _ledger.CompleteCallAsync(subscription.CallIdentity, new CallResult(CallResultEnvelope.Ok(subscription.ResultJson)), ct).ConfigureAwait(false);
