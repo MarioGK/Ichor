@@ -152,22 +152,43 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
-        await _lifetime.CancelAsync().ConfigureAwait(false);
-        await CloseTransportAsync().ConfigureAwait(false);
         try
         {
-            await _readerTask.WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-        }
-        catch (OperationCanceledException)
-        {
-        }
+            try
+            {
+                await _lifetime.CancelAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // A throwing CancellationToken callback (e.g. from an inbound handler) must never abort teardown.
+            }
 
-        Complete(null);
-        await _transport.DisposeAsync().ConfigureAwait(false);
-        _lifetime.Dispose();
+            await CloseTransportAsync().ConfigureAwait(false);
+            try
+            {
+                await _readerTask.WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
+            Complete(null);
+        }
+        finally
+        {
+            try
+            {
+                await _transport.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+
+            _lifetime.Dispose();
+        }
     }
 
     private async Task<long> SendRequestCoreAsync(string method, JsonNode? parameters, PendingRequest pending, CancellationToken ct)
@@ -375,8 +396,9 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         {
             await _transport.CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception)
         {
+            // Never let transport close failures prevent Complete(fault) from failing pending prompts.
         }
     }
 

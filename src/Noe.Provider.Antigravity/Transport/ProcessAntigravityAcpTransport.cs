@@ -17,6 +17,10 @@ namespace Noe.Provider.Antigravity.Transport;
 public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
 {
     private const int MaxCapturedStderrChars = 32 * 1024;
+    private const int MaxTrackedDescendants = 4096;
+    private static readonly TimeSpan DescendantSnapshotInitialDelay = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan DescendantSnapshotInterval = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan DescendantSnapshotMinGap = TimeSpan.FromMilliseconds(250);
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly Process _process;
@@ -25,11 +29,17 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Lock _stderrLock = new();
     private readonly Lock _lifecycleLock = new();
+    private readonly Lock _descendantsLock = new();
+    private readonly HashSet<ProcessIdentity> _knownDescendants = [];
     private readonly StringBuilder _stderr = new();
     private readonly TaskCompletionSource<int> _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _stderrDrainTask;
     private readonly BoundedLineReader _stdout;
+    private readonly ITimer? _descendantTimer;
     private int _closed;
+    private int _snapshotInFlight;
+    private int _hasSnapshotted;
+    private long _lastSnapshotTimestamp;
     private Task? _closeTask;
     private Task? _disposeTask;
 
@@ -42,7 +52,17 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         _process.Exited += OnProcessExited;
         _stderrDrainTask = DrainStderrAsync();
         if (_process.HasExited)
+        {
             OnProcessExited(_process, EventArgs.Empty);
+        }
+        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            _descendantTimer = _timeProvider.CreateTimer(
+                static state => ((ProcessAntigravityAcpTransport)state!).TryRecordDescendants(force: true),
+                this,
+                DescendantSnapshotInitialDelay,
+                DescendantSnapshotInterval);
+        }
     }
 
     public bool IsClosed => Volatile.Read(ref _closed) != 0 || _exitTcs.Task.IsCompleted;
@@ -114,12 +134,19 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
+            TryRecordDescendants(force: false);
             await _process.StandardInput.WriteAsync(string.Concat(jsonLine, "\n").AsMemory(), ct).ConfigureAwait(false);
             await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
         }
         finally
         {
-            _writeLock.Release();
+            try
+            {
+                _writeLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 
@@ -147,6 +174,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
 
             if (line is null)
                 yield break;
+            TryRecordDescendants(force: false);
             if (line.Length == 0)
                 continue;
             yield return line;
@@ -177,72 +205,199 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     private async Task CloseCoreAsync(CancellationToken ct)
     {
         Interlocked.Exchange(ref _closed, 1);
+        StopDescendantTimer();
 
         // Snapshot before closing stdin: agy may exit on EOF and orphan its children immediately.
-        IReadOnlyList<ProcessIdentity> descendants = _exitTcs.Task.IsCompleted ? [] : ProcessTree.CaptureDescendants(_process);
+        // Merge with snapshots captured while agy was alive so orphans are still killed if agy already crashed.
+        var descendants = CollectDescendantsForShutdown();
 
         try
         {
-            _process.StandardInput.Close();
-        }
-        catch (IOException)
-        {
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-
-        if (!_exitTcs.Task.IsCompleted)
-        {
-            TrySendSignal(_process, isKill: false);
-            if (_shutdownGracePeriod > TimeSpan.Zero)
-            {
-                try
-                {
-                    await _exitTcs.Task.WaitAsync(_shutdownGracePeriod, _timeProvider, ct).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    // Escalate to SIGKILL below.
-                }
-                catch (OperationCanceledException)
-                {
-                    // Escalate to SIGKILL below so no child leaks.
-                }
-            }
-        }
-
-        if (!_exitTcs.Task.IsCompleted)
-        {
-            TrySendSignal(_process, isKill: true);
             try
             {
-                await _exitTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), _timeProvider, CancellationToken.None).ConfigureAwait(false);
+                _process.StandardInput.Close();
             }
-            catch (TimeoutException)
+            catch (Exception)
             {
-                // Best-effort wait after SIGKILL.
+                // E.g. InvalidOperationException if a blocked >64 KiB write still holds StandardInput.
+            }
+
+            if (!_exitTcs.Task.IsCompleted)
+            {
+                TrySendSignal(_process, isKill: false);
+                if (_shutdownGracePeriod > TimeSpan.Zero)
+                {
+                    try
+                    {
+                        await _exitTcs.Task.WaitAsync(_shutdownGracePeriod, _timeProvider, ct).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        // Escalate to SIGKILL below.
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Escalate to SIGKILL below so no child leaks.
+                    }
+                }
             }
         }
-
-        // agy is gone (or was killed with its live tree); anything it started that is still running is an orphan.
-        ProcessTree.KillSurvivors(descendants);
+        finally
+        {
+            try
+            {
+                if (!_exitTcs.Task.IsCompleted)
+                {
+                    TrySendSignal(_process, isKill: true);
+                    try
+                    {
+                        await _exitTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), _timeProvider, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        // Best-effort wait after SIGKILL.
+                    }
+                }
+            }
+            finally
+            {
+                // agy is gone (or was killed with its live tree); anything it started that is still running is an orphan.
+                ProcessTree.KillSurvivors(descendants);
+            }
+        }
 
         try
         {
             await _stderrDrainTask.WaitAsync(TimeSpan.FromMilliseconds(500), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (TimeoutException)
+        catch (Exception)
         {
         }
     }
 
     private async Task DisposeCoreAsync()
     {
-        await CloseAsync(CancellationToken.None).ConfigureAwait(false);
-        _process.Exited -= OnProcessExited;
-        _process.Dispose();
-        _writeLock.Dispose();
+        try
+        {
+            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                _descendantTimer?.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                _process.Exited -= OnProcessExited;
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                _process.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                _writeLock.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private void StopDescendantTimer()
+    {
+        try
+        {
+            _descendantTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void TryRecordDescendants(bool force)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return;
+        if (Volatile.Read(ref _closed) != 0 || _exitTcs.Task.IsCompleted)
+            return;
+
+        var now = _timeProvider.GetTimestamp();
+        if (!force && Volatile.Read(ref _hasSnapshotted) != 0)
+        {
+            var last = Interlocked.Read(ref _lastSnapshotTimestamp);
+            if (_timeProvider.GetElapsedTime(last, now) < DescendantSnapshotMinGap)
+                return;
+        }
+
+        if (Interlocked.CompareExchange(ref _snapshotInFlight, 1, 0) != 0)
+            return;
+
+        try
+        {
+            if (Volatile.Read(ref _closed) != 0 || _exitTcs.Task.IsCompleted)
+                return;
+
+            var captured = ProcessTree.CaptureDescendants(_process);
+            Interlocked.Exchange(ref _lastSnapshotTimestamp, _timeProvider.GetTimestamp());
+            Volatile.Write(ref _hasSnapshotted, 1);
+
+            if (captured.Count == 0)
+                return;
+
+            lock (_descendantsLock)
+            {
+                if (_knownDescendants.Count + captured.Count > MaxTrackedDescendants)
+                    _knownDescendants.RemoveWhere(static id => !ProcessTree.IsSameProcessAlive(id));
+
+                foreach (var identity in captured)
+                {
+                    if (_knownDescendants.Count >= MaxTrackedDescendants)
+                        break;
+                    _knownDescendants.Add(identity);
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _snapshotInFlight, 0);
+        }
+    }
+
+    private IReadOnlyList<ProcessIdentity> CollectDescendantsForShutdown()
+    {
+        var live = _exitTcs.Task.IsCompleted ? [] : ProcessTree.CaptureDescendants(_process);
+        lock (_descendantsLock)
+        {
+            if (_knownDescendants.Count == 0)
+                return live;
+
+            var merged = new HashSet<ProcessIdentity>(_knownDescendants);
+            foreach (var identity in live)
+            {
+                if (merged.Count >= MaxTrackedDescendants)
+                    break;
+                merged.Add(identity);
+            }
+
+            return [.. merged];
+        }
     }
 
     private static void EnsurePrivateDirectory(string path)
@@ -296,6 +451,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
             exitCode = -1;
         }
 
+        StopDescendantTimer();
         _exitTcs.TrySetResult(exitCode);
     }
 
@@ -314,10 +470,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
             if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
                 _ = PosixKill(process.Id, 15);
         }
-        catch (InvalidOperationException)
-        {
-        }
-        catch (Win32Exception)
+        catch (Exception)
         {
         }
     }
@@ -349,6 +502,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
                         return _line.Length > 0 ? Take() : null;
 
                     _pos = 0;
+                    _length = 0;
                     _length = await reader.ReadAsync(_buffer.AsMemory(), ct).ConfigureAwait(false);
                     if (_length == 0)
                     {
@@ -424,7 +578,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
                     return [];
                 rootPid = root.Id;
             }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
             {
                 return [];
             }
@@ -454,9 +608,9 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
                     using var process = Process.GetProcessById(descendant.Pid);
                     process.Kill(entireProcessTree: true);
                 }
-                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+                catch (Exception)
                 {
-                    // Exited (or became unreachable) between the identity check and the kill.
+                    // Exited, became unreachable, or partially failed (e.g. AggregateException) between check and kill.
                 }
             }
         }
@@ -520,7 +674,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
             return result;
         }
 
-        private static bool IsSameProcessAlive(ProcessIdentity identity)
+        public static bool IsSameProcessAlive(ProcessIdentity identity)
         {
             if (OperatingSystem.IsLinux())
                 return TryReadLinuxStat(identity.Pid, out _, out var start, out var zombie) && !zombie && start == identity.StartTime;

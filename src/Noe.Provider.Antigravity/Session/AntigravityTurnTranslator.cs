@@ -164,7 +164,8 @@ internal sealed class AntigravityTurnTranslator(EventStamper stamp, AntigravityC
             var sb = new StringBuilder();
             foreach (var block in content.EnumerateArray())
             {
-                if (block.ValueKind == JsonValueKind.Object && block.TryGetProperty("content", out var inner) && ContentText(inner) is { } t)
+                if (block.ValueKind == JsonValueKind.Object && block.TryGetProperty("content", out var inner)
+                    && inner.ValueKind == JsonValueKind.Object && ContentText(inner) is { } t)
                     sb.Append(t);
             }
 
@@ -178,6 +179,8 @@ internal sealed class AntigravityTurnTranslator(EventStamper stamp, AntigravityC
 
     private static string? ContentText(JsonElement element)
     {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
         var content = element.TryGetProperty("content", out var c) ? c : element;
         return content.ValueKind == JsonValueKind.Object && Str(content, "type") == "text" ? Str(content, "text") : null;
     }

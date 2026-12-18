@@ -77,6 +77,8 @@ public sealed class CompactionAdaptersTests
         public TaskCompletionSource? Adopting { get; set; }
         public Action? BeforePublish { get; set; }
         public bool SkipPublish { get; set; }
+        public AgentAdoptionStatus? OverrideStatusAfterPublish { get; set; }
+        public Exception? ThrowAfterPublish { get; set; }
         public int Adoptions { get; private set; }
         public AgentCompactionSnapshot CaptureCompactionSnapshot() =>
             new Snapshot(State.Session, CompactionGeneration, State.SnapshotMessages());
@@ -104,6 +106,10 @@ public sealed class CompactionAdaptersTests
             if (!SkipPublish && !publisher.TryPublish(cursor,
                     current => [new(DirectApiRole.System, "summary"), .. current.Skip(cut)], 250))
                 return new(AgentAdoptionStatus.Stale, CompactionGeneration);
+            if (ThrowAfterPublish != null)
+                throw ThrowAfterPublish;
+            if (OverrideStatusAfterPublish is { } status)
+                return new(status, CompactionGeneration);
             return new(AgentAdoptionStatus.Adopted, ++CompactionGeneration, live.Count - snapshot.MessageCount, 900, 250);
         }
     }
@@ -281,6 +287,39 @@ public sealed class CompactionAdaptersTests
 
         Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
         Assert.Equal(["one", "two", "keep"], agent.State.SnapshotMessages().Select(m => m.Content));
+    }
+
+    [Theory]
+    [InlineData(AgentAdoptionStatus.Stale)]
+    [InlineData(AgentAdoptionStatus.DoesNotFit)]
+    public async Task Direct_published_swap_followed_by_non_adopted_status_throws_uncertain(AgentAdoptionStatus status)
+    {
+        var agent = new Agent { OverrideStatusAfterPublish = status };
+        using var adapter = await DirectAsync(agent);
+        var bridge = new DirectApiSpeculativeCompactionBridge(adapter);
+        var session = agent.State.Session;
+        var handle = (await bridge.PrepareAsync(session, Request, None)).Value;
+
+        await Assert.ThrowsAsync<CompactionOutcomeUncertainException>(() =>
+            bridge.AdoptAsync(session, handle, Intent(handle), None));
+
+        Assert.Equal(["summary", "keep"], agent.State.SnapshotMessages().Select(m => m.Content));
+    }
+
+    [Fact]
+    public async Task Direct_published_swap_followed_by_exception_throws_uncertain()
+    {
+        var agent = new Agent { ThrowAfterPublish = new InvalidOperationException("post-publish failure") };
+        using var adapter = await DirectAsync(agent);
+        var bridge = new DirectApiSpeculativeCompactionBridge(adapter);
+        var session = agent.State.Session;
+        var handle = (await bridge.PrepareAsync(session, Request, None)).Value;
+
+        var error = await Assert.ThrowsAsync<CompactionOutcomeUncertainException>(() =>
+            bridge.AdoptAsync(session, handle, Intent(handle), None));
+
+        Assert.IsType<InvalidOperationException>(error.InnerException);
+        Assert.Equal(["summary", "keep"], agent.State.SnapshotMessages().Select(m => m.Content));
     }
 
     [Fact]
@@ -489,18 +528,23 @@ public sealed class CompactionAdaptersTests
         public ValueTask DisposeAsync() => new(CloseAsync());
     }
 
-    private sealed class PiFixture(string reply, FakeTimeProvider clock, bool observed = true)
+    private sealed class PiFixture(string reply, FakeTimeProvider clock, bool observed = true, TimeSpan? rpcResponseTimeout = null)
         : IPiRpcTransportFactory, IAsyncDisposable
     {
         public const string End = """
             {"type":"compaction_end","aborted":false,"result":{"summary":"prepared","firstKeptEntryId":"b","tokensBefore":900,"estimatedTokensAfter":250}}
             """;
 
-        private readonly PiProviderOptions _options = new() { QueryStateOnOpen = false };
+        private readonly PiProviderOptions _options = new()
+        {
+            QueryStateOnOpen = false,
+            RpcResponseTimeout = rpcResponseTimeout ?? TimeSpan.FromSeconds(30)
+        };
         public Transport Live { get; } = new("noe-", reply);
         public Transport Helper { get; } = new("noe-h-", "success");
         public PiProviderAdapter Adapter { get; private set; } = null!;
         public PiCompactionCoordinator Coordinator { get; private set; } = null!;
+        public IPiRpcTransportFactory ObservedTransport { get; private set; } = null!;
         public Owner Owner { get; private set; } = null!;
         public ProviderSession Session => Owner.Current.Session;
 
@@ -510,6 +554,7 @@ public sealed class CompactionAdaptersTests
             cli.GetVersionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<CancellationToken>()).Returns(new PiVersionCommandResult(true, 0, "pi 1.4.0", ""));
             IPiRpcTransportFactory transport = observed ? new PiCompactionTransportFactory(this) : this;
+            ObservedTransport = transport;
             Adapter = new(_options, transport, cli, clock);
             Assert.Equal(ProbeStatus.Ready, (await Adapter.ProbeAsync(None)).Status);
             var session = await Adapter.OpenSessionAsync(Open("/pi/live"), None);
@@ -611,6 +656,35 @@ public sealed class CompactionAdaptersTests
         pi.Live.Emit(PiFixture.End);
 
         var outcome = await adoption.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        Assert.Equal(handle.CutIndex, outcome.ContextBoundaryOrdinal);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1_728_000_000L)] // 20 days: valid for PiRpcConnection, but 4x (80 days) exceeds CancellationTokenSource limit
+    [InlineData(long.MaxValue)]
+    public async Task Pi_infinite_or_large_rpc_response_timeout_does_not_throw(long timeoutKind)
+    {
+        var timeout = timeoutKind switch
+        {
+            -1 => Timeout.InfiniteTimeSpan,
+            long.MaxValue => TimeSpan.MaxValue,
+            _ => TimeSpan.FromMilliseconds(timeoutKind)
+        };
+        // Keep PiRpcConnection's own timeout valid when testing TimeSpan.MaxValue on PiCompactionCoordinator.
+        var adapterTimeout = timeout == TimeSpan.MaxValue ? TimeSpan.FromSeconds(30) : timeout;
+        await using var pi = new PiFixture("success", _clock, rpcResponseTimeout: adapterTimeout);
+        await pi.StartAsync();
+        var coordinator = timeout == TimeSpan.MaxValue
+            ? new PiCompactionCoordinator(pi.Adapter, pi.Owner, _clock,
+                new PiProviderOptions { RpcResponseTimeout = timeout }, pi.ObservedTransport)
+            : pi.Coordinator;
+        var session = pi.Session;
+        var handle = (await coordinator.PrepareAsync(session, Request, None)).Value;
+
+        var outcome = await coordinator.AdoptAsync(session, handle, Intent(handle), None);
+
         Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
         Assert.Equal(handle.CutIndex, outcome.ContextBoundaryOrdinal);
     }

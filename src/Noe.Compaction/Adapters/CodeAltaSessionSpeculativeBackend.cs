@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Noe.Compaction.Background;
 using Noe.Contracts.Providers;
 using Noe.Primitives;
 using Noe.Providers.DirectApi;
@@ -170,14 +171,25 @@ public sealed class CodeAltaSessionSpeculativeBackend(
         // turns arriving while CodeAlta is journaling the checkpoint. The session publishes through a
         // compare-and-swap on the transport cursor, which fails if any message landed after it validated.
         var publisher = new AgentCompactionPublisher(state, session);
-        var result = await stage.Agent.TryAdoptCompaction(stage.Prepared, publisher, ct);
-        return result.Status switch
+        AgentAdoptionResult result;
+        try
         {
-            AgentAdoptionStatus.Adopted when publisher.Published => new(CompactionOutcomeKind.Compacted,
-                result.TokensBefore, result.TokensAfter, handle.CutIndex, null, null),
-            AgentAdoptionStatus.Adopted or AgentAdoptionStatus.Stale => CompactionProvider.Reject("StaleCursor"),
-            _ => CompactionProvider.Reject(result.Status.ToString())
-        };
+            result = await stage.Agent.TryAdoptCompaction(stage.Prepared, publisher, ct);
+        }
+        catch (Exception ex) when (publisher.Published && ex is not CompactionOutcomeUncertainException)
+        {
+            throw new CompactionOutcomeUncertainException(
+                "Speculative compaction published live messages before the agent failed.", ex);
+        }
+
+        if (result.Status == AgentAdoptionStatus.Adopted && publisher.Published)
+            return new(CompactionOutcomeKind.Compacted, result.TokensBefore, result.TokensAfter, handle.CutIndex, null, null);
+        if (publisher.Published)
+            throw new CompactionOutcomeUncertainException(
+                $"Speculative compaction published live messages but the agent returned {result.Status}.");
+        return result.Status is AgentAdoptionStatus.Adopted or AgentAdoptionStatus.Stale
+            ? CompactionProvider.Reject("StaleCursor")
+            : CompactionProvider.Reject(result.Status.ToString());
     }
 
     public Task DiscardAsync(PreparedCompactionHandle handle, CancellationToken ct)
