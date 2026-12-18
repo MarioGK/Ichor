@@ -1,18 +1,61 @@
+using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Noe.Contracts.Agents;
 using Noe.Primitives;
 
 namespace Noe.Agents.Stacks;
 
+/// <summary>Per-PR progress. An unfinished member identifies the active ordered batch.</summary>
+public sealed record TaskRepoMergeProgress(Guid BatchId, string BaseBranch, MergeOutcome? Outcome = null);
+
+/// <summary>Persisted alongside the public descriptor, in the same atomic store update.</summary>
+public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool Provisioned)
+{
+    public ImmutableDictionary<ProjectId, TaskRepoMergeProgress> Progress { get; init; } =
+        ImmutableDictionary<ProjectId, TaskRepoMergeProgress>.Empty;
+
+    public Guid? ActiveBatchId => Folder.Repositories
+        .Where(r => !r.IsMerged)
+        .Select(r => Progress.GetValueOrDefault(r.ProjectId)?.BatchId)
+        .FirstOrDefault(id => id.HasValue);
+
+    internal static bool SamePr(TaskFolderRepoEntry expected, TaskFolderRepoEntry actual) =>
+        expected.ProjectId == actual.ProjectId && expected.RepositoryId == actual.RepositoryId &&
+        expected.PrNumber == actual.PrNumber && expected.HeadSha == actual.HeadSha &&
+        expected.BaseSha == actual.BaseSha && expected.ActiveRoundKey == actual.ActiveRoundKey;
+
+    internal StoredTaskFolder WithFolder(TaskFolderDescriptor updated)
+    {
+        var progress = Progress;
+        foreach (var previous in Folder.Repositories)
+        {
+            if (!progress.TryGetValue(previous.ProjectId, out var saved))
+                continue;
+            var next = updated.Repositories.FirstOrDefault(r => r.ProjectId == previous.ProjectId);
+            if (next is null || !SamePr(previous, next))
+            {
+                // A replacement may still occupy an unfinished batch slot, but never inherits a result.
+                progress = previous.IsMerged || next is null
+                    ? progress.Remove(previous.ProjectId)
+                    : progress.SetItem(previous.ProjectId, new TaskRepoMergeProgress(saved.BatchId, string.Empty));
+            }
+        }
+        return this with { Folder = updated, Progress = progress };
+    }
+}
+
 /// <summary>
 /// Persistence seam for <see cref="TaskFolderService"/> (in-memory default; SQLite <c>task_folders</c> implementation plugs in here).
 /// </summary>
 public interface ITaskFolderStore
 {
+    Task<StoredTaskFolder?> GetRecordAsync(WorkItemId workItemId, CancellationToken ct);
+    Task<StoredTaskFolder?> UpdateRecordAsync(WorkItemId workItemId, Func<StoredTaskFolder, StoredTaskFolder> mutate, CancellationToken ct);
     Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct);
     Task<IReadOnlyList<TaskFolderDescriptor>> ListByWorkspaceAsync(WorkspaceId workspaceId, CancellationToken ct);
-    Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct);
+    Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false);
     Task<TaskFolderDescriptor?> UpdateAsync(WorkItemId workItemId, Func<TaskFolderDescriptor, TaskFolderDescriptor> mutate, CancellationToken ct);
     Task<bool> DeleteAsync(WorkItemId workItemId, CancellationToken ct);
 }
@@ -24,9 +67,12 @@ public interface ITaskFolderStore
 public sealed class InMemoryTaskFolderStore : ITaskFolderStore
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<WorkItemId, TaskFolderDescriptor> _byWorkItem = [];
+    private readonly Dictionary<WorkItemId, StoredTaskFolder> _byWorkItem = [];
 
-    public Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct)
+    public async Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct) =>
+        (await GetRecordAsync(workItemId, ct).ConfigureAwait(false))?.Folder;
+
+    public Task<StoredTaskFolder?> GetRecordAsync(WorkItemId workItemId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
@@ -40,7 +86,7 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            IReadOnlyList<TaskFolderDescriptor> items = _byWorkItem.Values
+            IReadOnlyList<TaskFolderDescriptor> items = _byWorkItem.Values.Select(r => r.Folder)
                 .Where(f => f.WorkspaceId == workspaceId)
                 .OrderBy(f => f.WorkItemId.Value, StringComparer.Ordinal)
                 .ToArray();
@@ -48,7 +94,7 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         }
     }
 
-    public Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct)
+    public Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -62,22 +108,27 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
             }
 
             if (_byWorkItem.Values.Any(f =>
-                f.SandboxId == descriptor.SandboxId &&
-                string.Equals(f.FolderPath, descriptor.FolderPath, StringComparison.Ordinal)))
+                f.Folder.SandboxId == descriptor.SandboxId &&
+                string.Equals(f.Folder.FolderPath, descriptor.FolderPath, StringComparison.Ordinal)))
             {
                 return Task.FromResult(NoeResult<TaskFolderDescriptor>.Failure(
                     NoeErrorCode.Conflict,
                     $"Task folder path '{descriptor.FolderPath}' is already bound on sandbox '{descriptor.SandboxId.Value}'."));
             }
 
-            _byWorkItem[descriptor.WorkItemId] = descriptor;
+            _byWorkItem[descriptor.WorkItemId] = new StoredTaskFolder(descriptor, provisioned);
             return Task.FromResult(NoeResult<TaskFolderDescriptor>.Success(descriptor));
         }
     }
 
-    public Task<TaskFolderDescriptor?> UpdateAsync(
+    public async Task<TaskFolderDescriptor?> UpdateAsync(
+        WorkItemId workItemId, Func<TaskFolderDescriptor, TaskFolderDescriptor> mutate, CancellationToken ct) =>
+        (await UpdateRecordAsync(workItemId, current => current.WithFolder(mutate(current.Folder)), ct)
+            .ConfigureAwait(false))?.Folder;
+
+    public Task<StoredTaskFolder?> UpdateRecordAsync(
         WorkItemId workItemId,
-        Func<TaskFolderDescriptor, TaskFolderDescriptor> mutate,
+        Func<StoredTaskFolder, StoredTaskFolder> mutate,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -85,14 +136,14 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         lock (_gate)
         {
             if (!_byWorkItem.TryGetValue(workItemId, out var existing))
-                return Task.FromResult<TaskFolderDescriptor?>(null);
+                return Task.FromResult<StoredTaskFolder?>(null);
 
             var updated = mutate(existing);
-            if (updated.WorkItemId != existing.WorkItemId)
+            if (updated.Folder.WorkItemId != existing.Folder.WorkItemId)
                 throw new InvalidOperationException("TaskFolder update cannot alter WorkItemId.");
 
             _byWorkItem[workItemId] = updated;
-            return Task.FromResult<TaskFolderDescriptor?>(updated);
+            return Task.FromResult<StoredTaskFolder?>(updated);
         }
     }
 
@@ -123,7 +174,10 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         _connectionString = connectionString;
     }
 
-    public async Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct)
+    public async Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct) =>
+        (await GetRecordAsync(workItemId, ct).ConfigureAwait(false))?.Folder;
+
+    public async Task<StoredTaskFolder?> GetRecordAsync(WorkItemId workItemId, CancellationToken ct)
     {
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
         await using var conn = await OpenAsync(ct).ConfigureAwait(false);
@@ -136,7 +190,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
             """;
         cmd.Parameters.AddWithValue("$id", workItemId.Value);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadDescriptor(reader) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRecord(reader) : null;
     }
 
     public async Task<IReadOnlyList<TaskFolderDescriptor>> ListByWorkspaceAsync(WorkspaceId workspaceId, CancellationToken ct)
@@ -157,13 +211,13 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            items.Add(ReadDescriptor(reader));
+            items.Add(ReadRecord(reader).Folder);
         }
 
         return items;
     }
 
-    public async Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct)
+    public async Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
@@ -180,7 +234,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                     $workItemId, $workspaceId, $sandboxId, $folderPath, $mergePolicy,
                     $combinedLeaseId, $reposJson, $createdAtMs, $updatedAtMs);
                 """;
-            BindParameters(cmd, descriptor);
+            BindParameters(cmd, new StoredTaskFolder(descriptor, provisioned));
             try
             {
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -200,8 +254,13 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
     }
 
     public async Task<TaskFolderDescriptor?> UpdateAsync(
+        WorkItemId workItemId, Func<TaskFolderDescriptor, TaskFolderDescriptor> mutate, CancellationToken ct) =>
+        (await UpdateRecordAsync(workItemId, current => current.WithFolder(mutate(current.Folder)), ct)
+            .ConfigureAwait(false))?.Folder;
+
+    public async Task<StoredTaskFolder?> UpdateRecordAsync(
         WorkItemId workItemId,
-        Func<TaskFolderDescriptor, TaskFolderDescriptor> mutate,
+        Func<StoredTaskFolder, StoredTaskFolder> mutate,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(mutate);
@@ -212,7 +271,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-            TaskFolderDescriptor? existing = null;
+            StoredTaskFolder? existing = null;
             await using (var select = conn.CreateCommand())
             {
                 select.Transaction = tx;
@@ -225,7 +284,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 select.Parameters.AddWithValue("$id", workItemId.Value);
                 await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 if (await reader.ReadAsync(ct).ConfigureAwait(false))
-                    existing = ReadDescriptor(reader);
+                    existing = ReadRecord(reader);
             }
 
             if (existing is null)
@@ -235,8 +294,14 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
             }
 
             var updated = mutate(existing);
-            if (updated.WorkItemId != existing.WorkItemId)
+            if (updated.Folder.WorkItemId != existing.Folder.WorkItemId)
                 throw new InvalidOperationException("TaskFolder update cannot alter WorkItemId.");
+
+            if (ReferenceEquals(updated, existing))
+            {
+                await tx.RollbackAsync(ct).ConfigureAwait(false);
+                return existing;
+            }
 
             await using (var update = conn.CreateCommand())
             {
@@ -330,34 +395,59 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         return conn;
     }
 
-    private static void BindParameters(SqliteCommand cmd, TaskFolderDescriptor descriptor)
+    private static void BindParameters(SqliteCommand cmd, StoredTaskFolder record)
     {
+        var descriptor = record.Folder;
+        // Preserve the original repositories_json array shape for older descriptor readers.
+        var repositories = new JsonArray();
+        foreach (var repo in descriptor.Repositories)
+        {
+            var node = JsonSerializer.SerializeToNode(repo, JsonOptions)!;
+            if (record.Provisioned)
+                node["provisioned"] = true;
+            if (record.Progress.TryGetValue(repo.ProjectId, out var progress))
+                node["mergeProgress"] = JsonSerializer.SerializeToNode(progress, JsonOptions);
+            repositories.Add(node);
+        }
+
         cmd.Parameters.AddWithValue("$workItemId", descriptor.WorkItemId.Value);
         cmd.Parameters.AddWithValue("$workspaceId", descriptor.WorkspaceId.Value);
         cmd.Parameters.AddWithValue("$sandboxId", descriptor.SandboxId.Value);
         cmd.Parameters.AddWithValue("$folderPath", descriptor.FolderPath);
         cmd.Parameters.AddWithValue("$mergePolicy", descriptor.MergePolicy.ToString());
         cmd.Parameters.AddWithValue("$combinedLeaseId", descriptor.CombinedLeaseId.Value);
-        cmd.Parameters.AddWithValue("$reposJson", JsonSerializer.Serialize(descriptor.Repositories, JsonOptions));
+        cmd.Parameters.AddWithValue("$reposJson", repositories.ToJsonString(JsonOptions));
         cmd.Parameters.AddWithValue("$createdAtMs", descriptor.CreatedAtUtc.ToUnixTimeMilliseconds());
         cmd.Parameters.AddWithValue("$updatedAtMs", descriptor.UpdatedAtUtc.ToUnixTimeMilliseconds());
     }
 
-    private static TaskFolderDescriptor ReadDescriptor(SqliteDataReader reader)
+    private static StoredTaskFolder ReadRecord(SqliteDataReader reader)
     {
-        var reposJson = reader.GetString(6);
-        var repos = JsonSerializer.Deserialize<TaskFolderRepoEntry[]>(reposJson, JsonOptions)
-            ?? throw new InvalidDataException("Stored task_folders repositories_json could not be deserialized.");
+        using var json = JsonDocument.Parse(reader.GetString(6));
+        var repos = new List<TaskFolderRepoEntry>();
+        var progress = ImmutableDictionary.CreateBuilder<ProjectId, TaskRepoMergeProgress>();
+        var provisioned = false;
+        foreach (var node in json.RootElement.EnumerateArray())
+        {
+            var repo = node.Deserialize<TaskFolderRepoEntry>(JsonOptions)
+                ?? throw new InvalidDataException("Invalid stored task folder repository.");
+            repos.Add(repo);
+            provisioned |= node.TryGetProperty("provisioned", out var managed) && managed.GetBoolean();
+            if (node.TryGetProperty("mergeProgress", out var merge))
+                progress.Add(repo.ProjectId, merge.Deserialize<TaskRepoMergeProgress>(JsonOptions)
+                    ?? throw new InvalidDataException("Invalid stored task folder merge progress."));
+        }
 
-        return new TaskFolderDescriptor(
+        var folder = new TaskFolderDescriptor(
             new WorkItemId(reader.GetString(0)),
             new WorkspaceId(reader.GetString(1)),
             new SandboxId(reader.GetString(2)),
             reader.GetString(3),
             Enum.Parse<StackMergePolicy>(reader.GetString(4), ignoreCase: true),
             new LeaseId(reader.GetString(5)),
-            Array.AsReadOnly(repos),
+            repos.AsReadOnly(),
             DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(7)),
             DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(8)));
+        return new StoredTaskFolder(folder, provisioned) { Progress = progress.ToImmutable() };
     }
 }

@@ -436,6 +436,93 @@ public sealed class ProjectBotDriveTests : IDisposable
         Assert.Equal(owner, storedProposal.DecidedByUserId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Drive_InterruptedApprovalLeavesProposalOpenAndRetryable(bool cancel)
+    {
+        var clock = new ApprovalClock();
+        var (_, drive, context) = CreateStack(timeProvider: clock);
+        var project = ProjectId.New();
+        var owner = UserId.New();
+        var author = UserId.New();
+        context.SetMemberRole(project, owner, WorkspaceRole.Owner);
+        context.SetMemberRole(project, author, WorkspaceRole.Collaborator);
+        var proposal = new DriveLearningProposal(RequestId.New(), project, "TEAM.md", DriveDocumentKind.TeamMd,
+            0, Sha256Digest.Compute(""), "new rules", "retro", author, ThreadId.ForProjectBot(project),
+            NeedsYouKind.LearningProposal, NeedsYouState.Open, DateTimeOffset.UtcNow);
+        Assert.True((await drive.ProposeLearningAsync(proposal, default)).IsSuccess);
+
+        using var stop = new CancellationTokenSource();
+        if (cancel)
+        {
+            clock.OnRead = stop.Cancel; // Immediately after the approval role check, before Write.
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                drive.ApproveLearningProposalAsync(proposal.ProposalId, owner, stop.Token));
+        }
+        else
+        {
+            clock.OnRead = () => clock.OnRead = () => throw new IOException("Write timestamp unavailable");
+            await Assert.ThrowsAsync<IOException>(() => drive.ApproveLearningProposalAsync(proposal.ProposalId, owner));
+        }
+
+        clock.OnRead = null;
+        var pending = await drive.GetLearningProposalAsync(proposal.ProposalId);
+        Assert.Equal(NeedsYouState.Open, pending!.State);
+        Assert.Null(pending.DecidedByUserId);
+        Assert.Null(await drive.ReadAsync(project, "TEAM.md", owner, default));
+        Assert.True((await drive.ApproveLearningProposalAsync(proposal.ProposalId, owner)).IsSuccess);
+        Assert.Equal(NeedsYouState.Answered, (await drive.GetLearningProposalAsync(proposal.ProposalId))!.State);
+        Assert.Single(await drive.GetRevisionsAsync(project, "TEAM.md", owner, default));
+    }
+
+    private sealed class ApprovalClock : TimeProvider
+    {
+        public Action? OnRead { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            OnRead?.Invoke();
+            return DateTimeOffset.UnixEpoch;
+        }
+    }
+
+    [Fact]
+    public async Task Drive_ConflictCopiesForMaximumLengthPathsStayUniqueValidAndReadable()
+    {
+        var (_, drive, _) = CreateStack(timeProvider: new ApprovalClock());
+        var project = ProjectId.New();
+        var user = UserId.New();
+        var paths = new[]
+        {
+            "pages/" + new string('a', 503) + ".md",
+            "pages/" + new string('a', 502) + "b.md",
+            new string('d', 510) + "/a",
+            "a." + new string('z', 510)
+        };
+        var copies = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            Assert.Equal(DrivePathValidator.MaxPathLength, path.Length);
+            var request = new DriveWriteRequest(project, path, DriveDocumentKind.Page, 0, "winner",
+                false, null, user, RequestId.New());
+            Assert.True((await drive.WriteAsync(request, default)).IsSuccess);
+            for (var i = 0; i < 2; i++)
+            {
+                var stale = await drive.WriteAsync(request with { RequestId = RequestId.New(), Content = $"draft-{i}" }, default);
+                Assert.True(stale.IsSuccess);
+                var copy = stale.Value.ConflictCopyPath!;
+                Assert.True(copies.Add(copy));
+                Assert.True(DrivePathValidator.TryValidate(copy, out _, out _));
+                Assert.Contains(".conflict-", copy, StringComparison.Ordinal);
+                Assert.Contains(Sha256Digest.Compute(path).Value[..12], copy, StringComparison.Ordinal);
+                var stored = await drive.ReadAsync(project, copy, user, default);
+                Assert.Equal(path, stored!.ConflictOfPath);
+                Assert.Equal($"draft-{i}", stored.Content);
+            }
+        }
+    }
+
     // ---------- Nested Sticky AGENTS.md Loader ----------
 
     [Fact]

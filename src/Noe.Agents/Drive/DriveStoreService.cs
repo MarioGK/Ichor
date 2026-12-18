@@ -82,28 +82,31 @@ public sealed class DriveStoreService : IDriveStore
         }
     }
 
-    public Task<NoeResult<DriveWriteOutcome>> WriteAsync(DriveWriteRequest request, CancellationToken ct)
+    public Task<NoeResult<DriveWriteOutcome>> WriteAsync(DriveWriteRequest request, CancellationToken ct) =>
+        Task.FromResult(Write(request, ct));
+
+    private NoeResult<DriveWriteOutcome> Write(DriveWriteRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(request);
 
         if (!DrivePathValidator.TryValidate(request.Path, out var normalized, out var pathError))
-            return Task.FromResult(NoeResult<DriveWriteOutcome>.Failure(pathError!));
+            return NoeResult<DriveWriteOutcome>.Failure(pathError!);
 
         if (request.IsPrivate)
         {
             if (request.OwnerUserId is null)
             {
-                return Task.FromResult(NoeResult<DriveWriteOutcome>.Failure(
+                return NoeResult<DriveWriteOutcome>.Failure(
                     NoeErrorCode.ValidationFailed,
-                    "Private Drive documents must specify OwnerUserId."));
+                    "Private Drive documents must specify OwnerUserId.");
             }
 
             if (request.OwnerUserId.Value != request.ActorUserId)
             {
-                return Task.FromResult(NoeResult<DriveWriteOutcome>.Failure(
+                return NoeResult<DriveWriteOutcome>.Failure(
                     NoeErrorCode.PolicyDenied,
-                    "Private Drive notes can only be written by their owner."));
+                    "Private Drive notes can only be written by their owner.");
             }
         }
 
@@ -121,9 +124,9 @@ public sealed class DriveStoreService : IDriveStore
             // Prevent overwriting a private document belonging to a different user even under any unexpected path.
             if (existing is not null && existing.IsPrivate && existing.OwnerUserId != request.ActorUserId)
             {
-                return Task.FromResult(NoeResult<DriveWriteOutcome>.Failure(
+                return NoeResult<DriveWriteOutcome>.Failure(
                     NoeErrorCode.PolicyDenied,
-                    "Cannot modify another user's private Drive document."));
+                    "Cannot modify another user's private Drive document.");
             }
 
             var currentVersion = existing?.Version ?? 0;
@@ -147,18 +150,21 @@ public sealed class DriveStoreService : IDriveStore
                 _documents[key] = updated;
                 AppendRevision(key, updated, currentVersion == 0 ? null : currentVersion, request.RequestId);
 
-                return Task.FromResult(NoeResult<DriveWriteOutcome>.Success(DriveWriteOutcome.Applied(updated)));
+                return NoeResult<DriveWriteOutcome>.Success(DriveWriteOutcome.Applied(updated));
             }
 
             // Version mismatch: never silently overwrite or lose data.
             if (!request.CreateConflictCopyOnMismatch)
             {
-                return Task.FromResult(NoeResult<DriveWriteOutcome>.Failure(
+                return NoeResult<DriveWriteOutcome>.Failure(
                     NoeErrorCode.Conflict,
-                    $"Drive CAS mismatch for '{normalized}': expected version {request.ExpectedVersion}, current version is {currentVersion}."));
+                    $"Drive CAS mismatch for '{normalized}': expected version {request.ExpectedVersion}, current version is {currentVersion}.");
             }
 
             var conflictPath = AllocateUniqueConflictPath(request, normalized, now);
+            if (!DrivePathValidator.TryValidate(conflictPath, out _, out var conflictError))
+                return NoeResult<DriveWriteOutcome>.Failure(conflictError!);
+
             var conflictKey = request.IsPrivate
                 ? DocumentKey.Private(request.ProjectId, conflictPath, request.OwnerUserId!.Value)
                 : DocumentKey.Shared(request.ProjectId, conflictPath);
@@ -200,8 +206,8 @@ public sealed class DriveStoreService : IDriveStore
                 now,
                 request.RequestId));
 
-            return Task.FromResult(NoeResult<DriveWriteOutcome>.Success(
-                DriveWriteOutcome.ConflictCopy(conflictDoc, currentVersion, winningDigest)));
+            return NoeResult<DriveWriteOutcome>.Success(
+                DriveWriteOutcome.ConflictCopy(conflictDoc, currentVersion, winningDigest));
         }
     }
 
@@ -462,7 +468,8 @@ public sealed class DriveStoreService : IDriveStore
             }
         }
 
-        // Transition Open -> Answered atomically before applying so concurrent approvers cannot double-apply.
+        // Write and decide under the same reentrant lock. A failed or cancelled write leaves the
+        // proposal open, and concurrent approvers cannot see an answer before its document exists.
         lock (_gate)
         {
             if (!_proposals.TryGetValue(proposalId, out var current) || current.State != NeedsYouState.Open)
@@ -472,38 +479,22 @@ public sealed class DriveStoreService : IDriveStore
                     $"Learning proposal '{proposalId.Value}' is already decided.");
             }
 
-            _proposals[proposalId] = current with
+            var result = Write(new DriveWriteRequest(
+                current.ProjectId, current.TargetPath, current.TargetKind, current.BaseVersion,
+                current.ProposedContent, isPrivate: false, ownerUserId: null, approverUserId,
+                current.ProposalId, createConflictCopyOnMismatch: true), ct);
+            if (result.IsSuccess)
             {
-                State = NeedsYouState.Answered,
-                DecidedByUserId = approverUserId,
-                DecidedAtUtc = now,
-            };
-        }
-
-        var writeResult = await WriteAsync(
-            new DriveWriteRequest(
-                proposal.ProjectId,
-                proposal.TargetPath,
-                proposal.TargetKind,
-                proposal.BaseVersion,
-                proposal.ProposedContent,
-                isPrivate: false,
-                ownerUserId: null,
-                approverUserId,
-                proposal.ProposalId,
-                createConflictCopyOnMismatch: true),
-            ct);
-
-        if (!writeResult.IsSuccess)
-        {
-            // Roll back state to Open if CAS application failed for a non-conflict reason.
-            lock (_gate)
-            {
-                _proposals[proposalId] = proposal;
+                _proposals[proposalId] = current with
+                {
+                    State = NeedsYouState.Answered,
+                    DecidedByUserId = approverUserId,
+                    DecidedAtUtc = now,
+                };
             }
-        }
 
-        return writeResult;
+            return result;
+        }
     }
 
     public Task<DriveLearningProposal?> GetLearningProposalAsync(RequestId proposalId, CancellationToken ct = default)

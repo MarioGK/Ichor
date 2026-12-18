@@ -1,8 +1,11 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Agents;
 using Noe.Agents.Stacks;
 using Noe.Contracts.Agents;
+using Noe.Data;
 using Noe.Git.Runner;
 using Noe.Git.Worktrees;
 using Noe.Primitives;
@@ -685,6 +688,243 @@ public sealed class StackedPrsTests : IDisposable
         Assert.All(secondPass.Value.UpdatedFolder.Repositories, r => Assert.True(r.IsMerged));
     }
 
+    [Theory]
+    [InlineData(StackMergePolicy.AllOrNone)]
+    [InlineData(StackMergePolicy.Independent)]
+    public async Task TaskFolder_QueueWaitsForConfirmedCommit_AndOrderedMergesSuspend(StackMergePolicy policy)
+    {
+        var store = new InMemoryTaskFolderStore();
+        var executor = new StubMergeExecutor();
+        var service = new TaskFolderService(store, mergeExecutor: executor);
+        var request = await CreateVerifiedPairAsync(service, policy);
+        executor.ConfigurePr(1, r => NoeResult<MergeOutcome>.Success(
+            MergedOutcome(r, GitRevision.New()).Value with { Status = MergeStatus.EnqueuedInMergeQueue }));
+        executor.ConfigurePr(2, r => MergedOutcome(r, GitRevision.New()));
+
+        var pending = (await service.ExecuteMergeAsync(request)).Value;
+        Assert.Equal(TaskFolderMergeStatus.PendingMergeQueue, pending.Status);
+        Assert.False(pending.UpdatedFolder.Repositories[0].IsMerged);
+        Assert.DoesNotContain(pending.AlreadyMergedPrs, m => m.PrNumber == 1);
+        Assert.Equal(policy == StackMergePolicy.Independent, pending.UpdatedFolder.Repositories[1].IsMerged);
+        Assert.Equal(policy == StackMergePolicy.Independent ? 2 : 1, executor.Requests.Count);
+        var stored = await store.GetRecordAsync(request.WorkItemId, default);
+        var queued = stored!.Progress[pending.UpdatedFolder.Repositories[0].ProjectId].Outcome;
+        Assert.Equal(MergeStatus.EnqueuedInMergeQueue, queued!.Status);
+        Assert.Null(queued.MergeCommitSha);
+
+        var sha = GitRevision.New();
+        executor.ConfigurePr(1, r => MergedOutcome(r, sha));
+        var resumed = (await new TaskFolderService(store).ExecuteMergeAsync(request, executor)).Value;
+        Assert.Equal(TaskFolderMergeStatus.AllMerged, resumed.Status);
+        Assert.Equal(sha, resumed.AlreadyMergedPrs.Single(m => m.PrNumber == 1).MergeCommitSha);
+        Assert.Single(executor.Requests, r => r.PrNumber == 2);
+    }
+
+    [Theory]
+    [InlineData(StackMergePolicy.AllOrNone, false)]
+    [InlineData(StackMergePolicy.Independent, true)]
+    public async Task TaskFolder_MissingCommitNeverFallsBackToHead(StackMergePolicy policy, bool empty)
+    {
+        var service = new TaskFolderService(new InMemoryTaskFolderStore());
+        var request = await CreateVerifiedPairAsync(service, policy);
+        var executor = new StubMergeExecutor();
+        executor.ConfigurePr(1, r => NoeResult<MergeOutcome>.Success(
+            MergedOutcome(r, GitRevision.New()).Value with { MergeCommitSha = empty ? default(GitRevision) : null }));
+
+        var outcome = (await service.ExecuteMergeAsync(request, executor)).Value;
+        Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, outcome.Status);
+        Assert.True(outcome.RaisesNeedsYou);
+        Assert.Empty(outcome.AlreadyMergedPrs);
+        Assert.Single(executor.Requests);
+        Assert.All(outcome.UpdatedFolder.Repositories, r => Assert.False(r.IsMerged));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskFolder_InterruptedBatchResumesWithPersistedRevertTarget(bool sqlite)
+    {
+        var connection = $"Data Source={Path.Combine(_temp.FullName, "batch.db")};Pooling=False";
+        using var original = sqlite ? new SqliteTaskFolderStore(connection) : null;
+        ITaskFolderStore store = original is null ? new InMemoryTaskFolderStore() : original;
+        var service = new TaskFolderService(store);
+        var request = await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone);
+        var executor = new StubMergeExecutor();
+        using var stop = new CancellationTokenSource();
+        var sha = GitRevision.New();
+        executor.ConfigurePr(1, r =>
+        {
+            stop.Cancel();
+            return MergedOutcome(r, sha);
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ExecuteMergeAsync(request with { DefaultBaseBranch = "release" }, executor, stop.Token));
+        var first = await store.GetRecordAsync(request.WorkItemId, default);
+        Assert.Single(first!.Progress.Values.Select(p => p.BatchId).Distinct());
+        Assert.True(first.Folder.Repositories[0].IsMerged);
+
+        using var reopened = sqlite ? new SqliteTaskFolderStore(connection) : null;
+        var restarted = new TaskFolderService(reopened ?? store);
+        executor.ConfigurePr(2, _ => NoeResult<MergeOutcome>.Failure(NoeErrorCode.Conflict, "conflict"));
+        var failure = (await restarted.ExecuteMergeAsync(request, executor)).Value;
+        Assert.Equal(TaskFolderMergeStatus.PartialFailureNeedsYou, failure.Status);
+        Assert.Equal([1, 2], executor.Requests.Select(r => r.PrNumber));
+        Assert.Equal(sha, Assert.Single(failure.AlreadyMergedPrs).MergeCommitSha);
+        var revert = Assert.Single(failure.RevertActions);
+        Assert.Equal(sha, revert.MergeCommitSha);
+        Assert.Equal("release", revert.BaseBranch);
+        Assert.Contains(sha.Value, revert.Body, StringComparison.Ordinal);
+        Assert.Equal(2, failure.FailedPr!.PrNumber);
+
+        // A completed batch must not contribute reverts to an unrelated replacement.
+        executor.ConfigurePr(2, r => MergedOutcome(r, GitRevision.New()));
+        var done = (await restarted.ExecuteMergeAsync(request, executor)).Value;
+        var next = done.UpdatedFolder.Repositories[1] with { PrNumber = 3, IsMerged = false, ActiveRoundKey = RoundKey.New() };
+        Assert.True((await restarted.UpdateRepositoryStateAsync(request.WorkItemId, next.ProjectId, next, default)).IsSuccess);
+        var newFailure = (await restarted.ExecuteMergeAsync(request, executor)).Value;
+        Assert.Equal(TaskFolderMergeStatus.FailedBeforeAnyMerge, newFailure.Status);
+        Assert.Empty(newFailure.RevertActions);
+    }
+
+    [Theory]
+    [InlineData(StackMergePolicy.AllOrNone, "round")]
+    [InlineData(StackMergePolicy.AllOrNone, "number")]
+    [InlineData(StackMergePolicy.Independent, "head")]
+    [InlineData(StackMergePolicy.Independent, "repository")]
+    public async Task TaskFolder_InflightMergeDoesNotOverwriteReplacement(StackMergePolicy policy, string change)
+    {
+        var service = new TaskFolderService(new InMemoryTaskFolderStore());
+        var request = await CreateVerifiedPairAsync(service, policy);
+        var original = (await service.GetFolderAsync(request.WorkItemId, default))!.Repositories[0];
+        var replacement = change switch
+        {
+            "round" => original with { ActiveRoundKey = RoundKey.New() },
+            "number" => original with { PrNumber = 101 },
+            "head" => original with { HeadSha = GitRevision.New() },
+            _ => original with { RepositoryId = "org/other" }
+        };
+        var executor = new StubMergeExecutor();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        executor.BeforeResult = async () =>
+        {
+            started.TrySetResult();
+            await resume.Task;
+        };
+        executor.ConfigurePr(1, r => MergedOutcome(r, GitRevision.New()));
+        var running = service.ExecuteMergeAsync(request, executor);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var update = await service.UpdateRepositoryStateAsync(request.WorkItemId, original.ProjectId, replacement, default);
+        resume.SetResult();
+        Assert.True(update.IsSuccess);
+
+        var stale = (await running).Value;
+        Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, stale.Status);
+        Assert.Equal(replacement, stale.UpdatedFolder.Repositories[0]);
+        Assert.Equal(replacement, (await service.GetFolderAsync(request.WorkItemId, default))!.Repositories[0]);
+        Assert.Single(executor.Requests);
+    }
+
+    [Fact]
+    public async Task TaskFolder_FailedCleanupKeepsTargetAcrossRestart()
+    {
+        var repo = await InitRepoAsync("dirty");
+        var leases = new WorktreeMutationLeaseManager();
+        var manager = new GitWorktreeManager(_runner, leases: leases);
+        var folders = new MultiRepoTaskFolders(manager, Path.Combine(_temp.FullName, "root"));
+        var connection = $"Data Source={Path.Combine(_temp.FullName, "cleanup.db")};Pooling=False";
+        var work = WorkItemId.New();
+        using var store = new SqliteTaskFolderStore(connection);
+        var service = new TaskFolderService(store, folders, leases);
+        var result = await service.ProvisionFolderAsync(new TaskFolderProvisionRequest(
+            work, WorkspaceId.New(), SandboxId.New(), ThreadId.New(), OwnerEpoch.New(),
+            [new TaskFolderRepoProvisionSpec(ProjectId.New(), "org/api", "api", repo, "HEAD", 1)]));
+        var path = result.Value.Repositories[0].WorktreeId;
+        await File.WriteAllTextAsync(Path.Combine(path, "untracked.txt"), "keep");
+        Assert.False((await service.ReleaseFolderAsync(work, CancellationToken.None)).IsSuccess);
+        Assert.NotNull(await store.GetAsync(work, default));
+
+        using var reopened = new SqliteTaskFolderStore(connection);
+        var restarted = new TaskFolderService(reopened, folders, leases);
+        Assert.False((await restarted.ReleaseFolderAsync(work, CancellationToken.None)).IsSuccess);
+        Assert.True(Directory.Exists(path));
+        Assert.True((await restarted.ReleaseFolderAsync(work, cleanupWorktrees: true, forceCleanup: true)).Value);
+        Assert.Null(await reopened.GetAsync(work, default));
+        Assert.False(Directory.Exists(path));
+        Assert.Single(await manager.ListAsync(repo));
+    }
+
+    private async Task<TaskFolderMergeRequest> CreateVerifiedPairAsync(TaskFolderService service, StackMergePolicy policy)
+    {
+        var digest = Sha256Digest.Compute("policy");
+        var work = WorkItemId.New();
+        var result = await service.CreateFolderAsync(new TaskFolderDescriptor(
+            work, WorkspaceId.New(), SandboxId.New(), _temp.FullName, policy, LeaseId.New(),
+            [
+                MakeRepoEntry(ProjectId.New(), "org/core", "core", 1, 1, VerificationState.Verified, digest),
+                MakeRepoEntry(ProjectId.New(), "org/web", "web", 2, 2, VerificationState.Verified, digest)
+            ], _time.GetUtcNow(), _time.GetUtcNow()), default);
+        Assert.True(result.IsSuccess);
+        return new TaskFolderMergeRequest(work, AuthorityTerm.New(), digest);
+    }
+
+    [Fact]
+    public async Task SqlitePrStackStore_UsesInitialCreateChainColumnsAndImportsLegacyOnlyOnce()
+    {
+        var path = Path.Combine(_temp.FullName, "noe.db");
+        await new NoeDbInitializer(timeProvider: _time).InitializeAsync(path, Path.Combine(_temp.FullName, "backups"), default);
+        var connection = $"Data Source={path};Pooling=False";
+        await using var db = new SqliteConnection(connection);
+        await db.OpenAsync();
+        var legacy = BuildThreeNodeStack();
+        await using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE pr_stacks (work_item_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
+                repository_id TEXT NOT NULL, descriptor_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL);
+            INSERT INTO pr_stacks VALUES ($work, $project, $repo, $descriptor, 0);
+            """;
+        cmd.Parameters.AddWithValue("$work", legacy.WorkItemId.Value);
+        cmd.Parameters.AddWithValue("$project", legacy.ProjectId.Value);
+        cmd.Parameters.AddWithValue("$repo", legacy.RepositoryId);
+        cmd.Parameters.AddWithValue("$descriptor", JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web));
+        await cmd.ExecuteNonQueryAsync();
+
+        using var store = new SqlitePrStackStore(connection);
+        var imported = await store.GetAsync(legacy.WorkItemId, default);
+        Assert.Equal(legacy.Nodes, imported!.Nodes);
+        Assert.True(await store.DeleteAsync(legacy.WorkItemId, default));
+        var stack = BuildThreeNodeStack(WorkItemId.New());
+        await store.SaveAsync(stack, default);
+
+        cmd.Parameters.Clear();
+        cmd.CommandText = """
+            SELECT chain_id, root_base_branch, merge_policy, nodes_json, state, authority_term, created_at_ms, updated_at_ms
+            FROM stacked_pr_chains;
+            """;
+        await using (var reader = await cmd.ExecuteReaderAsync())
+        {
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(stack.WorkItemId.Value, reader.GetString(0));
+            Assert.Equal(stack.RootBaseBranch, reader.GetString(1));
+            Assert.Equal("all_or_none", reader.GetString(2));
+            Assert.Equal(stack.Nodes, JsonSerializer.Deserialize<PrStackNode[]>(reader.GetString(3), JsonSerializerOptions.Web));
+            Assert.Equal("open", reader.GetString(4));
+            Assert.Equal(0, reader.GetInt64(5));
+            Assert.Equal(stack.UpdatedAtUtc.ToUnixTimeMilliseconds(), reader.GetInt64(6));
+            Assert.Equal(reader.GetInt64(6), reader.GetInt64(7));
+            Assert.False(await reader.ReadAsync());
+        }
+
+        cmd.CommandText = "UPDATE stacked_pr_chains SET chain_id='existing', authority_term=9, created_at_ms=42;";
+        await cmd.ExecuteNonQueryAsync();
+        using var reopened = new SqlitePrStackStore(connection);
+        Assert.Null(await reopened.GetAsync(legacy.WorkItemId, default));
+        await reopened.UpdateAsync(stack.WorkItemId, s => s with { RootBaseBranch = "release" }, default);
+        Assert.Equal("release", Assert.Single(await reopened.ListByProjectAsync(stack.ProjectId, default)).RootBaseBranch);
+        cmd.CommandText = "SELECT COUNT(*) FROM stacked_pr_chains WHERE chain_id='existing' AND authority_term=9 AND created_at_ms=42;";
+        Assert.Equal(1L, await cmd.ExecuteScalarAsync());
+    }
+
     // ---------- 7. SQLite Hooks & DI Registration ----------
 
     [Fact]
@@ -803,16 +1043,20 @@ public sealed class StackedPrsTests : IDisposable
         public void ConfigurePr(int prNumber, Func<MergeRequest, NoeResult<MergeOutcome>> handler) =>
             _handlers[prNumber] = handler;
 
-        public Task<NoeResult<MergeOutcome>> ExecuteMergeAsync(MergeRequest request, CancellationToken ct)
+        public Func<Task>? BeforeResult { get; set; }
+
+        public async Task<NoeResult<MergeOutcome>> ExecuteMergeAsync(MergeRequest request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Requests.Add(request);
+            if (BeforeResult is not null)
+                await BeforeResult();
             if (_handlers.TryGetValue(request.PrNumber, out var handler))
-                return Task.FromResult(handler(request));
+                return handler(request);
 
-            return Task.FromResult(NoeResult<MergeOutcome>.Failure(
+            return NoeResult<MergeOutcome>.Failure(
                 NoeErrorCode.Conflict,
-                $"No stub merge handler configured for PR #{request.PrNumber}."));
+                $"No stub merge handler configured for PR #{request.PrNumber}.");
         }
 
         public Task<NoeResult<CleanupOutcome>> CleanupAfterMergeAsync(

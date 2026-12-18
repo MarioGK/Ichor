@@ -529,6 +529,174 @@ public sealed class FanOutOrchestrationTests
         Assert.Equal(1, qRes.Value.Failed);
     }
 
+    [Theory]
+    [InlineData(ContractRole.Qa, "failed")]
+    [InlineData(ContractRole.Review, "cancelled")]
+    [InlineData(ContractRole.Qa, "missing")]
+    [InlineData(ContractRole.Review, "malformed")]
+    [InlineData(ContractRole.Qa, "unknown")]
+    [InlineData(ContractRole.Review, "null")]
+    [InlineData(ContractRole.Qa, "error")]
+    [InlineData(ContractRole.Review, "fault")]
+    [InlineData(ContractRole.Review, "pass")]
+    public async Task WorkItemOrchestrator_RequiresTwoCleanPasses(ContractRole role, string result)
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var registry = SpecialistRegistryService.CreateDefault(time);
+        var runner = new DelegateBranchRunner((ctx, _) => Task.FromResult(ctx.Branch.Role switch
+        {
+            ContractRole.Pm => new BranchRunResult("", OutputPort: "ready"),
+            ContractRole.Coding => new BranchRunResult("", OutputPort: "pr_ready"),
+            var other when other != role => new BranchRunResult("", OutputPort: "pass"),
+            _ => result switch
+            {
+                "failed" => new BranchRunResult("", Succeeded: false, OutputPort: "pass"),
+                "cancelled" => throw new OperationCanceledException(),
+                "missing" => new BranchRunResult(""),
+                "malformed" => new BranchRunResult("```json\n{invalid}\n```"),
+                "unknown" => new BranchRunResult("", OutputPort: "unknown"),
+                "null" => null!,
+                "error" => new BranchRunResult("", OutputPort: "pass", ErrorMessage: "failed to run"),
+                "fault" => new BranchRunResult("", OutputPort: "pass", FaultKind: FaultKind.Environment),
+                _ => new BranchRunResult("", OutputPort: "pass")
+            }
+        }));
+        var dispatcher = new FanOutDispatcher(registry, FlashRouter.CreateDefault(time),
+            new WorktreeMutationLeaseManager(timeProvider: time), runner, timeProvider: time);
+        var item = new WorkItemDescriptor(
+            WorkItemId.New(), WorkspaceId.New(), ProjectId.New(), [], ThreadId.New(),
+            "Fix bug", "Fix null ref", WorkItemState.Open, null, null, null, null,
+            OwnerEpoch.New(), time.GetUtcNow(), time.GetUtcNow());
+
+        var run = await new WorkItemOrchestrator(registry, dispatcher, timeProvider: time).RunAsync(item, "Fix bug");
+        Assert.Equal(result == "pass" ? WorkItemState.ReadyToMerge : WorkItemState.NeedsYou, run.FinalState);
+        Assert.Equal(result == "pass" ? WorkItemOutcomeKind.Completed : WorkItemOutcomeKind.EscalatedToNeedsYou, run.Outcome);
+    }
+
+    private static FanOutRequest SingleWriter(TimeProvider time) => new(
+        RequestId.New(), WorkItemId.New(), ProjectId.New(), ThreadId.New(), OwnerEpoch.New(),
+        FanOutBranchMode.Parallel, FanOutCompletionMode.All, null, 3, 1,
+        [new FanOutBranchSpec("writer", ContractRole.Coding, BuiltInModelProfiles.FlashCode, "edit",
+            FanOutIsolation.Fresh, null, ["**"], ["**"], false, 1)], time.GetUtcNow());
+
+    [Fact]
+    public async Task FanOutDispatcher_RenewsWriterAcrossTtl_AndCancelsOnRevocation()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var leases = new WorktreeMutationLeaseManager(timeProvider: time);
+        var entered = new TaskCompletionSource<BranchRunContext>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new DelegateBranchRunner(async (ctx, ct) =>
+        {
+            entered.SetResult(ctx);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new BranchRunResult("", OutputPort: "pr_ready");
+        });
+        var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), FlashRouter.CreateDefault(time),
+            leases, runner, new FanOutDispatcherOptions { DefaultLeaseTtl = TimeSpan.FromSeconds(3) }, timeProvider: time);
+
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var running = dispatcher.DispatchDetailedAsync(SingleWriter(time), ct: watchdog.Token);
+        var context = await entered.Task.WaitAsync(watchdog.Token);
+        var lease = context.Lease!;
+        var competitor = new WorktreeLeaseRequest(lease.WorktreePath, ThreadId.New(), 1, "competing writer");
+        for (var i = 1; i <= 4; i++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            while ((await context.RequireMutationLeaseAsync(watchdog.Token)).ExpiresAt < lease.ExpiresAt.AddSeconds(i))
+                await Task.Delay(1, watchdog.Token);
+        }
+        Assert.True(time.GetUtcNow() > lease.ExpiresAt);
+        Assert.Null(await leases.TryAcquireAsync(competitor));
+
+        var takeover = await leases.AcquireAsync(competitor with { TakeOver = true });
+        await Assert.ThrowsAsync<WorktreeLeaseException>(() => context.RequireMutationLeaseAsync(watchdog.Token));
+        time.Advance(TimeSpan.FromSeconds(1));
+        var stopped = await running.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(stopped.Value.Status.Succeeded);
+        Assert.Equal(1, stopped.Value.Cancelled);
+        Assert.Equal(takeover, Assert.Single(await leases.GetActiveLeasesAsync(lease.WorktreePath)));
+        await leases.ReleaseAsync(takeover);
+    }
+
+    [Fact]
+    public async Task FanOutDispatcher_LostLeasePreventsMalformedOutputRetry()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var leases = new WorktreeMutationLeaseManager(timeProvider: time);
+        var attempts = 0;
+        var runner = new DelegateBranchRunner(async (ctx, ct) =>
+        {
+            attempts++;
+            await leases.ReleaseAsync(ctx.Lease!, ct);
+            return new BranchRunResult("```json\n{invalid}\n```");
+        });
+        var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), FlashRouter.CreateDefault(time),
+            leases, runner, timeProvider: time);
+
+        var result = await dispatcher.DispatchDetailedAsync(SingleWriter(time));
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, result.Value.Failed);
+        Assert.False(result.Value.Status.Succeeded);
+    }
+
+    [Fact]
+    public async Task FanOutDispatcher_ChildReleasesTurnOnProviderCancellation()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var semaphore = new ForegroundReservedSemaphore(1, 0, time);
+        var governor = new AimdConcurrencyGovernor(new AimdGovernorOptions { DefaultMaxConcurrency = 1 }, time);
+        var router = FlashRouter.CreateDefault(time);
+        var endpoint = router.Route(new RoutingRequest
+        {
+            Role = Noe.Providers.Profiles.SpecialistRole.Coding,
+            Profile = BuiltInModelProfiles.FlashCode,
+            FanOutSiblings = 1
+        }).Wire.Endpoint;
+        using var blocker = await governor.AcquireAsync(endpoint);
+        var runner = new DelegateBranchRunner((_, _) => throw new InvalidOperationException("Unexpected branch start."));
+        var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), router,
+            new WorktreeMutationLeaseManager(timeProvider: time), runner,
+            turnSemaphore: semaphore, aimdGovernor: governor, timeProvider: time);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var running = dispatcher.DispatchDetailedAsync(SingleWriter(time), ct: stop.Token);
+        Assert.Equal(1, semaphore.ActiveTotal);
+        stop.Cancel();
+        var cancelled = await running.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, cancelled.Value.Cancelled);
+        Assert.Equal(0, semaphore.ActiveTotal);
+    }
+
+    [Fact]
+    public async Task FanOutDispatcher_ParentReacquiresTurnFirst_AndReleasesItOnProviderCancellation()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        var semaphore = new ForegroundReservedSemaphore(1, 0, time);
+        var governor = new AimdConcurrencyGovernor(new AimdGovernorOptions { DefaultMaxConcurrency = 1 }, time);
+        using var parentTurn = await semaphore.AcquireAsync(TurnPriority.Background);
+        using var parentProvider = await governor.AcquireAsync("parent-provider");
+        var blocked = new TaskCompletionSource<PermitLease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new DelegateBranchRunner(async (_, ct) =>
+        {
+            blocked.SetResult(await governor.AcquireAsync("parent-provider", ct));
+            return new BranchRunResult("", OutputPort: "pr_ready");
+        });
+        var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), FlashRouter.CreateDefault(time),
+            new WorktreeMutationLeaseManager(timeProvider: time), runner,
+            turnSemaphore: semaphore, aimdGovernor: governor, timeProvider: time);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var running = dispatcher.DispatchDetailedAsync(SingleWriter(time),
+            parentSemaphoreLease: parentTurn, parentPermitLease: parentProvider, ct: stop.Token);
+        using var blocker = await blocked.Task.WaitAsync(stop.Token);
+        while (!parentTurn.IsHeld)
+            await Task.Delay(1, stop.Token);
+        Assert.False(parentProvider.IsHeld);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(parentTurn.IsHeld);
+        Assert.Equal(0, semaphore.ActiveTotal);
+    }
+
     [Fact]
     public async Task WorkItemOrchestrator_MaxReturnsReviewToCoding_ThirdReworkEscalatesToNeedsYou()
     {
@@ -772,6 +940,51 @@ public sealed class FanOutOrchestrationTests
         finally
         {
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task CheckpointRollbackService_MismatchedTreeRetainsSafetyRefWithoutSuccessAudit()
+    {
+        var root = Directory.CreateTempSubdirectory("noe-rollback-mismatch-");
+        try
+        {
+            var repo = root.FullName;
+            var git = new GitProcessRunner();
+            await RunGit(git, repo, "init", "-b", "main");
+            await RunGit(git, repo, "config", "user.email", "test@noe.invalid");
+            await RunGit(git, repo, "config", "user.name", "Noe Test");
+            await File.WriteAllTextAsync(Path.Combine(repo, "app.txt"), "tracked");
+            await RunGit(git, repo, "add", ".");
+            await RunGit(git, repo, "commit", "-m", "initial");
+            var leases = new WorktreeMutationLeaseManager();
+            var audit = new List<CheckpointAuditEvent>();
+            var service = new CheckpointRollbackService(new GitCheckpointManager(git, leases), leases,
+                new CheckpointRollbackOptions { OnAuditEvent = audit.Add });
+            var thread = ThreadId.New();
+            var epoch = OwnerEpoch.New();
+            var target = (await service.CreateAsync(thread, repo, 1, epoch, false, default)).Value;
+
+            // Rollback leaves the live index intact. An ignored, untracked file cannot be
+            // re-added to the verification tree even though checkout restores its contents.
+            await RunGit(git, repo, "rm", "--cached", "app.txt");
+            await File.AppendAllTextAsync(Path.Combine(repo, ".git", "info", "exclude"), "\napp.txt\n");
+            var result = await service.RollbackAsync(new RollbackRequest(
+                RequestId.New(), thread, repo, target.Ordinal, 0, epoch, UserId.New(), true), default);
+
+            Assert.False(result.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, result.Error.Code);
+            Assert.Contains("tree mismatch", result.Error.Message, StringComparison.Ordinal);
+            var safety = Assert.Single(await service.ListAsync(thread, default), c => c.IsPreRollback);
+            Assert.Contains(safety.RefName, result.Error.Message, StringComparison.Ordinal);
+            var failure = Assert.Single(audit, e => e.Kind == "checkpoint.rollback.failed");
+            Assert.Equal(safety.RefName, failure.RefName);
+            Assert.DoesNotContain(audit, e => e.Kind == "checkpoint.rollback.completed");
+            Assert.Empty(await leases.GetActiveLeasesAsync(repo));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
         }
     }
 

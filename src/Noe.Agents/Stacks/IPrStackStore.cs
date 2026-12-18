@@ -91,11 +91,16 @@ public sealed class InMemoryPrStackStore : IPrStackStore
 
 /// <summary>
 /// SQLite-backed <see cref="IPrStackStore"/> persistence hook storing serialized <see cref="PrStackDescriptor"/> rows
-/// in the <c>pr_stacks</c> table.
+/// in the <c>stacked_pr_chains</c> table.
 /// </summary>
 public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private const string SelectStack = """
+        SELECT work_item_id, project_id, repository_id, root_base_branch, merge_policy, nodes_json, updated_at_ms
+        FROM stacked_pr_chains
+        """;
 
     private readonly string _connectionString;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -112,10 +117,7 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
         await using var conn = await OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT descriptor_json FROM pr_stacks WHERE work_item_id = $id;";
-        cmd.Parameters.AddWithValue("$id", workItemId.Value);
-        var json = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
-        return json is null ? null : Deserialize(json);
+        return await ReadAsync(cmd, workItemId, ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<PrStackDescriptor>> ListByProjectAsync(ProjectId projectId, CancellationToken ct)
@@ -123,19 +125,14 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
         await using var conn = await OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT descriptor_json
-            FROM pr_stacks
-            WHERE project_id = $projectId
-            ORDER BY work_item_id ASC;
-            """;
+        cmd.CommandText = SelectStack + " WHERE project_id = $projectId ORDER BY work_item_id ASC;";
         cmd.Parameters.AddWithValue("$projectId", projectId.Value);
 
         var list = new List<PrStackDescriptor>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            list.Add(Deserialize(reader.GetString(0)));
+            list.Add(ReadStack(reader));
         }
 
         return list;
@@ -170,22 +167,19 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-            string? existingJson;
+            PrStackDescriptor? existing;
             await using (var select = conn.CreateCommand())
             {
                 select.Transaction = tx;
-                select.CommandText = "SELECT descriptor_json FROM pr_stacks WHERE work_item_id = $id;";
-                select.Parameters.AddWithValue("$id", workItemId.Value);
-                existingJson = await select.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+                existing = await ReadAsync(select, workItemId, ct).ConfigureAwait(false);
             }
 
-            if (existingJson is null)
+            if (existing is null)
             {
                 await tx.RollbackAsync(ct).ConfigureAwait(false);
                 return null;
             }
 
-            var existing = Deserialize(existingJson);
             var updated = mutate(existing);
             if (updated.WorkItemId != existing.WorkItemId)
                 throw new InvalidOperationException("PrStack update cannot alter WorkItemId.");
@@ -208,7 +202,7 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
         {
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM pr_stacks WHERE work_item_id = $id;";
+            cmd.CommandText = "DELETE FROM stacked_pr_chains WHERE work_item_id = $id;";
             cmd.Parameters.AddWithValue("$id", workItemId.Value);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
@@ -232,18 +226,49 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
                 return;
 
             await using var conn = await OpenAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS pr_stacks (
-                    work_item_id TEXT PRIMARY KEY,
+                CREATE TABLE IF NOT EXISTS stacked_pr_chains (
+                    chain_id TEXT NOT NULL PRIMARY KEY,
+                    work_item_id TEXT NOT NULL,
                     project_id TEXT NOT NULL,
                     repository_id TEXT NOT NULL,
-                    descriptor_json TEXT NOT NULL,
+                    root_base_branch TEXT NOT NULL,
+                    merge_policy TEXT NOT NULL,
+                    nodes_json TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    authority_term INTEGER NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
                     updated_at_ms INTEGER NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS ix_pr_stacks_project ON pr_stacks(project_id);
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_stacked_pr_chains_work_item_id ON stacked_pr_chains(work_item_id);
+                CREATE INDEX IF NOT EXISTS ix_stacked_pr_chains_project_repo ON stacked_pr_chains(project_id, repository_id);
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pr_stacks';";
+            if (await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is not null)
+            {
+                // Import once. Preserve canonical rows and archive the source so deleted stacks stay deleted.
+                cmd.CommandText = """
+                    SELECT descriptor_json FROM pr_stacks
+                    WHERE work_item_id NOT IN (SELECT work_item_id FROM stacked_pr_chains);
+                    """;
+                var legacy = new List<PrStackDescriptor>();
+                await using (var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                        legacy.Add(JsonSerializer.Deserialize<PrStackDescriptor>(reader.GetString(0), JsonOptions)
+                            ?? throw new InvalidDataException("Invalid legacy PR stack."));
+                }
+                foreach (var stack in legacy)
+                    await UpsertCoreAsync(conn, tx, stack, ct).ConfigureAwait(false);
+
+                cmd.CommandText = "ALTER TABLE pr_stacks RENAME TO pr_stacks_legacy;";
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             _initialized = true;
         }
         finally
@@ -268,23 +293,48 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO pr_stacks (work_item_id, project_id, repository_id, descriptor_json, updated_at_ms)
-            VALUES ($id, $projectId, $repoId, $json, $updatedAtMs)
+            INSERT INTO stacked_pr_chains (
+                chain_id, work_item_id, project_id, repository_id, root_base_branch, merge_policy,
+                nodes_json, state, authority_term, created_at_ms, updated_at_ms)
+            VALUES ($id, $id, $projectId, $repoId, $root, $policy, $nodes, $state, 0, $updatedAtMs, $updatedAtMs)
             ON CONFLICT(work_item_id) DO UPDATE SET
                 project_id = excluded.project_id,
                 repository_id = excluded.repository_id,
-                descriptor_json = excluded.descriptor_json,
+                root_base_branch = excluded.root_base_branch,
+                merge_policy = excluded.merge_policy,
+                nodes_json = excluded.nodes_json,
+                state = excluded.state,
                 updated_at_ms = excluded.updated_at_ms;
             """;
+        // Descriptors have no chain id, creation timestamp or authority term. Seed them on insert
+        // only, leaving any authoritative values in an existing chain intact.
         cmd.Parameters.AddWithValue("$id", stack.WorkItemId.Value);
         cmd.Parameters.AddWithValue("$projectId", stack.ProjectId.Value);
         cmd.Parameters.AddWithValue("$repoId", stack.RepositoryId);
-        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(stack, JsonOptions));
+        cmd.Parameters.AddWithValue("$root", stack.RootBaseBranch);
+        cmd.Parameters.AddWithValue("$policy", stack.MergePolicy == StackMergePolicy.AllOrNone ? "all_or_none" : "independent");
+        cmd.Parameters.AddWithValue("$nodes", JsonSerializer.Serialize(stack.Nodes, JsonOptions));
+        cmd.Parameters.AddWithValue("$state", stack.Nodes.Count > 0 && stack.Nodes.All(n => n.IsMerged) ? "merged" : "open");
         cmd.Parameters.AddWithValue("$updatedAtMs", stack.UpdatedAtUtc.ToUnixTimeMilliseconds());
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    private static PrStackDescriptor Deserialize(string json) =>
-        JsonSerializer.Deserialize<PrStackDescriptor>(json, JsonOptions)
-        ?? throw new InvalidDataException("Stored PR stack JSON could not be deserialized.");
+    private static async Task<PrStackDescriptor?> ReadAsync(SqliteCommand cmd, WorkItemId id, CancellationToken ct)
+    {
+        cmd.CommandText = SelectStack + " WHERE work_item_id = $id;";
+        cmd.Parameters.AddWithValue("$id", id.Value);
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadStack(reader) : null;
+    }
+
+    private static PrStackDescriptor ReadStack(SqliteDataReader reader) => new(
+        new WorkItemId(reader.GetString(0)),
+        new ProjectId(reader.GetString(1)),
+        reader.GetString(2),
+        reader.GetString(3),
+        reader.GetString(4) == "all_or_none" ? StackMergePolicy.AllOrNone
+            : Enum.Parse<StackMergePolicy>(reader.GetString(4), ignoreCase: true),
+        JsonSerializer.Deserialize<PrStackNode[]>(reader.GetString(5), JsonOptions)
+            ?? throw new InvalidDataException("Stored PR stack nodes could not be deserialized."),
+        DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(6)));
 }

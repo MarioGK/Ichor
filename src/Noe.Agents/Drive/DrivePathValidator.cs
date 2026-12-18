@@ -121,7 +121,20 @@ public static class DrivePathValidator
         var ts = timestampUtc.ToUniversalTime().ToString("yyyyMMdd'T'HHmmssfff'Z'", CultureInfo.InvariantCulture);
         var suffix = disambiguator > 0 ? $"-{disambiguator.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
 
-        return $"{directory}{stem}.conflict-{shortActor}-v{expectedVersion.ToString(CultureInfo.InvariantCulture)}-{ts}{suffix}{extension}";
+        var marker = $".conflict-{shortActor}-v{expectedVersion.ToString(CultureInfo.InvariantCulture)}-{ts}{suffix}";
+        if (originalPath.Length + marker.Length <= MaxPathLength)
+            return $"{directory}{stem}{marker}{extension}";
+
+        // Hash the entire path to distinguish stems with the same retained prefix. Even the
+        // directory or extension alone may consume the available space.
+        var hash = Sha256Digest.Compute(originalPath).Value[..12];
+        var available = MaxPathLength - marker.Length - hash.Length - 1;
+        if (extension.Length >= available)
+            extension = string.Empty;
+        var keep = Math.Min(directory.Length + stem.Length, available - extension.Length);
+        if (keep > 0 && char.IsHighSurrogate(originalPath[keep - 1]))
+            keep--;
+        return $"{originalPath[..keep]}-{hash}{marker}{extension}";
     }
 
     public static DriveDocumentKind InferKind(string normalizedPath)

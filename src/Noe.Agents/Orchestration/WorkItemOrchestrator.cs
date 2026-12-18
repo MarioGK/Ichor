@@ -60,6 +60,14 @@ public sealed class WorkItemOrchestrator
         FanOutBatchSnapshot? lastBatch = null;
         var targetWorktree = worktreeId ?? $"wt:{workItem.WorkItemId.Value}:main";
 
+        WorkItemRunResult Escalate(string reason)
+        {
+            escalations.Add(reason);
+            return new WorkItemRunResult(
+                workItem.WorkItemId, WorkItemOutcomeKind.EscalatedToNeedsYou, WorkItemState.NeedsYou,
+                reason, returnCounts, totalCost, totalTokens, escalations, lastBatch);
+        }
+
         // 1. PM planning step.
         var pmContract = RequireSpecialist(ContractRole.Pm);
         var pmReq = CreateSingleBranchRequest(
@@ -81,7 +89,10 @@ public sealed class WorkItemOrchestrator
         lastBatch = pmResult.Value;
         totalCost += lastBatch.CostUsd;
         totalTokens += lastBatch.TotalTokens;
-        var pmBranch = lastBatch.Status.Branches[0];
+        var pmBranch = lastBatch.Status.Branches.FirstOrDefault();
+        if (!lastBatch.Status.Succeeded || pmBranch is not
+            { Status: FanOutBranchStatus.Completed, OutputPort: "ready" or "needs_input" or "split" })
+            return Escalate("Planning did not complete with a valid decision.");
         reads.Add(new ContextRead("pm", pmBranch.Summary ?? pmBranch.OutputPort ?? ""));
 
         if (pmBranch.OutputPort == "needs_input")
@@ -144,10 +155,13 @@ public sealed class WorkItemOrchestrator
             lastBatch = codingResult.Value;
             totalCost += lastBatch.CostUsd;
             totalTokens += lastBatch.TotalTokens;
-            var codingBranch = lastBatch.Status.Branches[0];
+            var codingBranch = lastBatch.Status.Branches.FirstOrDefault();
+            if (!lastBatch.Status.Succeeded || codingBranch is not
+                { Status: FanOutBranchStatus.Completed, OutputPort: "pr_ready" or "rework_done" or "blocked" })
+                return Escalate("Coding did not complete with a valid decision.");
             reads.Add(new ContextRead("coding", codingBranch.Summary ?? codingBranch.OutputPort ?? ""));
 
-            if (codingBranch.Status != FanOutBranchStatus.Completed || codingBranch.OutputPort == "blocked")
+            if (codingBranch.OutputPort == "blocked")
             {
                 return new WorkItemRunResult(
                     workItem.WorkItemId, WorkItemOutcomeKind.Blocked, WorkItemState.Blocked,
@@ -196,8 +210,16 @@ public sealed class WorkItemOrchestrator
             totalCost += lastBatch.CostUsd;
             totalTokens += lastBatch.TotalTokens;
 
-            var qaOutcome = lastBatch.Status.Branches.First(b => b.BranchKey.StartsWith("qa-", StringComparison.Ordinal));
-            var reviewOutcome = lastBatch.Status.Branches.First(b => b.BranchKey.StartsWith("review-", StringComparison.Ordinal));
+            var qaOutcome = lastBatch.Status.Branches.FirstOrDefault(b => b.BranchKey == verifyReq.Branches[0].BranchKey);
+            var reviewOutcome = lastBatch.Status.Branches.FirstOrDefault(b => b.BranchKey == verifyReq.Branches[1].BranchKey);
+            if (!lastBatch.Status.Succeeded || qaOutcome is not
+                { Status: FanOutBranchStatus.Completed, OutputPort: "pass" or "fail" or "blocked" } ||
+                reviewOutcome is not { Status: FanOutBranchStatus.Completed, OutputPort: "pass" or "rework" })
+            {
+                return Escalate($"Verification incomplete. QA returned {qaOutcome?.Status} ({qaOutcome?.OutputPort ?? "no port"}), "
+                    + $"Review returned {reviewOutcome?.Status} ({reviewOutcome?.OutputPort ?? "no port"}).");
+            }
+
             reads.Add(new ContextRead("qa", qaOutcome.Summary ?? qaOutcome.OutputPort ?? ""));
             reads.Add(new ContextRead("review", reviewOutcome.Summary ?? reviewOutcome.OutputPort ?? ""));
 
@@ -243,6 +265,10 @@ public sealed class WorkItemOrchestrator
                     + "\n" + taskPrompt;
                 continue;
             }
+
+            if (qaOutcome is not { OutputPort: "pass", FaultKind: null } ||
+                reviewOutcome is not { OutputPort: "pass", FaultKind: null })
+                return Escalate("Both QA and Review must pass without faults.");
 
             return new WorkItemRunResult(
                 workItem.WorkItemId, WorkItemOutcomeKind.Completed, WorkItemState.ReadyToMerge,

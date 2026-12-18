@@ -356,6 +356,17 @@ public sealed class CheckpointRollbackService : ICheckpointService
                 request.ExpectedOwnerEpoch.Value,
                 (_, prev) => Math.Max(prev, request.ExpectedOwnerEpoch.Value));
 
+            if (!result.TreeMatches)
+            {
+                var reason = $"Rollback tree mismatch: expected {result.RestoredTo.TreeSha}, got {result.ResultTreeSha}. "
+                    + $"Safety checkpoint: {safetyRecord?.RefName ?? "unavailable"}.";
+                await EmitAuditAsync(new CheckpointAuditEvent(
+                    "checkpoint.rollback.failed", request.ThreadId, request.WorktreeId, request.TargetOrdinal,
+                    safetyRecord?.RefName, null, safetyRecord?.Ordinal, null, request.ActorUserId, reason,
+                    _time.GetUtcNow()), ct).ConfigureAwait(false);
+                return NoeResult<RollbackOutcome>.Failure(NoeErrorCode.Conflict, reason);
+            }
+
             var effectKey = $"rollback:{request.ThreadId.Value}:{request.TargetOrdinal}";
             var outcome = new RollbackOutcome(
                 Status: RollbackStatus.RolledBack,

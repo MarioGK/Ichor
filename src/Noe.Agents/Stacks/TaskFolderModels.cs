@@ -64,7 +64,9 @@ public enum TaskFolderMergeStatus
     PartiallyMergedIndependent,
     HeldWaitingForVerification,
     FailedBeforeAnyMerge,
-    PartialFailureNeedsYou
+    PartialFailureNeedsYou,
+    PendingMergeQueue,
+    ReconciliationRequired
 }
 
 /// <summary>
