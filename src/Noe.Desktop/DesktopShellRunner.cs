@@ -171,9 +171,24 @@ public static class DesktopShellRunner
         }
         else
         {
-            Directory.CreateDirectory(
-                userDataRoot,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+            Directory.CreateDirectory(userDataRoot, ownerOnly);
+
+            try
+            {
+                var info = new DirectoryInfo(userDataRoot);
+                var attributes = info.Attributes;
+                if (info.LinkTarget is null
+                    && (attributes == (FileAttributes)(-1) || (attributes & FileAttributes.ReparsePoint) == 0)
+                    && File.GetUnixFileMode(userDataRoot) != ownerOnly)
+                {
+                    File.SetUnixFileMode(userDataRoot, ownerOnly);
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                // Directory may not be owned/writable by this user; leave existing mode untouched.
+            }
         }
     }
 }

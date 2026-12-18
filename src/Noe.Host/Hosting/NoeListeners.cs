@@ -119,7 +119,7 @@ public static class NoeListeners
                     bodySize.MaxRequestBodySize = publicBodyLimit;
                 }
             }
-            else if (path.StartsWithSegments(HooksPathPrefix, StringComparison.Ordinal))
+            else if (path.StartsWithSegments(HooksPathPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return Task.CompletedTask;

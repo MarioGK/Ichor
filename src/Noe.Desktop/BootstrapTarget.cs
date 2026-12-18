@@ -256,17 +256,45 @@ public sealed class BootstrapTarget
         }
 
         var fullPath = Path.GetFullPath(filePath);
-        if (!File.Exists(fullPath))
+        FileInfo info;
+        FileAttributes attributes;
+        try
+        {
+            info = new FileInfo(fullPath);
+            attributes = info.Attributes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            code = null;
+            error = $"Failed to inspect bootstrap code file '{fullPath}': {ex.Message}";
+            return false;
+        }
+
+        if (info.LinkTarget is not null || IsReparsePoint(attributes))
+        {
+            code = null;
+            error = $"Bootstrap code file must not be a symbolic link or reparse point: '{fullPath}'.";
+            return false;
+        }
+
+        if (attributes != (FileAttributes)(-1) && (attributes & FileAttributes.Directory) != 0)
+        {
+            code = null;
+            error = $"Bootstrap code file path is a directory: '{fullPath}'.";
+            return false;
+        }
+
+        if (!info.Exists)
         {
             code = null;
             error = $"Bootstrap code file not found: '{fullPath}'.";
             return false;
         }
 
+        var shouldWipeAndDelete = false;
         byte[]? buffer = null;
         try
         {
-            var info = new FileInfo(fullPath);
             if (info.Length > MaxBootstrapCodeFileBytes)
             {
                 code = null;
@@ -274,7 +302,29 @@ public sealed class BootstrapTarget
                 return false;
             }
 
-            buffer = File.ReadAllBytes(fullPath);
+            using (var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (stream.Length > MaxBootstrapCodeFileBytes)
+                {
+                    code = null;
+                    error = $"Bootstrap code file exceeds maximum allowed size of {MaxBootstrapCodeFileBytes} bytes.";
+                    return false;
+                }
+
+                var openedInfo = new FileInfo(fullPath);
+                if (openedInfo.LinkTarget is not null || IsReparsePoint(openedInfo.Attributes))
+                {
+                    code = null;
+                    error = $"Bootstrap code file must not be a symbolic link or reparse point: '{fullPath}'.";
+                    return false;
+                }
+
+                buffer = new byte[stream.Length];
+                stream.ReadExactly(buffer);
+            }
+
+            shouldWipeAndDelete = true;
+
             var raw = Encoding.UTF8.GetString(buffer);
             if (!TryValidateBootstrapCode(raw, out var validated, out error))
             {
@@ -299,7 +349,10 @@ public sealed class BootstrapTarget
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer);
             }
 
-            ZeroAndDeleteFileBestEffort(fullPath);
+            if (shouldWipeAndDelete)
+            {
+                ZeroAndDeleteFileBestEffort(fullPath);
+            }
         }
     }
 
@@ -364,7 +417,7 @@ public sealed class BootstrapTarget
             return $"{uri.Scheme}:<redacted>";
         }
 
-        var sb = new StringBuilder(pathPart);
+        var sb = new StringBuilder(StripAuthorityUserInfo(pathPart));
         if (hasQuery)
         {
             sb.Append("?<redacted>");
@@ -379,7 +432,7 @@ public sealed class BootstrapTarget
     }
 
     /// <summary>
-    /// Redacts raw URI text without parsing errors or leaking fragments/query values.
+    /// Redacts raw URI text without parsing errors or leaking credentials, fragments, or query values.
     /// </summary>
     public static string RedactUriTextForLog(string rawUri)
     {
@@ -401,10 +454,10 @@ public sealed class BootstrapTarget
 
         if (cutIndex < 0)
         {
-            return rawUri;
+            return StripAuthorityUserInfo(rawUri);
         }
 
-        var prefix = rawUri[..cutIndex];
+        var prefix = StripAuthorityUserInfo(rawUri[..cutIndex]);
         var sb = new StringBuilder(prefix);
         if (queryIndex >= 0 && (hashIndex < 0 || queryIndex < hashIndex))
         {
@@ -417,6 +470,31 @@ public sealed class BootstrapTarget
         }
 
         return sb.ToString();
+    }
+
+    private static string StripAuthorityUserInfo(string prefix)
+    {
+        var schemeEnd = prefix.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0)
+        {
+            return prefix;
+        }
+
+        var authorityStart = schemeEnd + 3;
+        var authorityEnd = prefix.IndexOfAny(['/', '\\'], authorityStart);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = prefix.Length;
+        }
+
+        var authority = prefix.AsSpan(authorityStart, authorityEnd - authorityStart);
+        var atIndex = authority.LastIndexOf('@');
+        if (atIndex < 0)
+        {
+            return prefix;
+        }
+
+        return string.Concat(prefix.AsSpan(0, authorityStart), authority[(atIndex + 1)..], prefix.AsSpan(authorityEnd));
     }
 
     /// <summary>Never exposes the raw bootstrap credential or URL fragment.</summary>
@@ -440,11 +518,16 @@ public sealed class BootstrapTarget
             || fragment.Contains("&c=", StringComparison.Ordinal);
     }
 
+    private static bool IsReparsePoint(FileAttributes attributes) =>
+        attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0;
+
     private static void ZeroAndDeleteFileBestEffort(string fullPath)
     {
         try
         {
-            if (!File.Exists(fullPath))
+            var info = new FileInfo(fullPath);
+            var attributes = info.Attributes;
+            if (!info.Exists || info.LinkTarget is not null || IsReparsePoint(attributes) || (attributes & FileAttributes.Directory) != 0)
             {
                 return;
             }
