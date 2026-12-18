@@ -66,6 +66,20 @@ public sealed partial class NetBirdProviderTests
     }
 
     [Theory]
+    [InlineData("[]")]
+    [InlineData("""[{"domain":"other.example.com","supports_private":true,"validated":true}]""")]
+    [InlineData("""[{"domain":"example.com","supports_private":true,"validated":false}]""")]
+    [InlineData("""[{"domain":"example.com","supports_private":true,"validated":true},{"domain":"noe.example.com","supports_private":false,"validated":true}]""")]
+    public async Task EnsureRoute_RequiresValidatedPrivateDomainBeforeServiceLookup(string domains)
+    {
+        var (provider, handler, _) = CreateSut(CreateOptions(), (_, _) => JsonResponse(domains));
+        using var lifetime = provider;
+        var route = new RouteSpec(RouteKind.PrivateUi, "noe.proxy.noe.example.com", "/");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.EnsureRouteAsync(route, CancellationToken.None));
+        Assert.Equal("/api/reverse-proxies/domains", Assert.Single(handler.Requests).Path);
+    }
+
+    [Theory]
     [InlineData("target_id", "\"other-peer\"")]
     [InlineData("target_type", "\"network\"")]
     [InlineData("host", "\"100.64.0.11\"")]

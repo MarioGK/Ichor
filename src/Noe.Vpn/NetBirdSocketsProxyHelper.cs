@@ -49,7 +49,8 @@ public static class NetBirdSocketsProxyHelper
         ArgumentNullException.ThrowIfNull(options);
         var handler = new SocketsHttpHandler
         {
-            AllowAutoRedirect = false
+            AllowAutoRedirect = false,
+            UseCookies = false
         };
 
         if (options.UseNetstackMode)

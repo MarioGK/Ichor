@@ -46,8 +46,8 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         _cliRunner = cliRunner ?? throw new ArgumentNullException(nameof(cliRunner));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? NullLogger<NetBirdMeshProvider>.Instance;
-        _bindings = identityBindingStore ?? new NetBirdIdentityBindingStore(options.DataDirectory);
-        _issuedKeys = setupKeyStore ?? new NetBirdSetupKeyStore(options.DataDirectory);
+        _bindings = identityBindingStore ?? new NetBirdIdentityBindingStore(options.StateDirectory);
+        _issuedKeys = setupKeyStore ?? new NetBirdSetupKeyStore(options.StateDirectory);
         _queue = queue;
     }
 
@@ -202,6 +202,8 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (_queue is null)
+            throw new InvalidOperationException("NetBird enrollment requires an INoeQueue for durable setup key revocation.");
 
         var autoGroups = _options.AutoGroups.ToImmutableArray();
         var issuedAt = _options.TimeProvider.GetUtcNow();
@@ -228,8 +230,7 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         try
         {
             _issuedKeys.Save(metadata);
-            if (_queue is not null)
-                await NetBirdSetupKeyRevocationWorker.ScheduleAsync(_queue, metadata, ct);
+            await NetBirdSetupKeyRevocationWorker.ScheduleAsync(_queue, metadata, ct);
             if (_options.SetupKeySecretSink is not null)
                 await _options.SetupKeySecretSink(setupKeyRef, created.Key, ct);
         }
@@ -281,12 +282,24 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
     private async Task<NetBirdSetupKeyRevocationResult> RevokeTrackedKeyAsync(
         string keyId, IReadOnlyList<string> groups, NetBirdSetupKeyMetadata? metadata, CancellationToken ct)
     {
-        var revoked = await _apiClient.RevokeSetupKeyAsync(keyId, groups, ct);
-        if (revoked.Id != keyId)
-            throw new InvalidDataException("NetBird returned a different setup key than requested.");
-        if (revoked.Revoked && metadata is not null)
+        string state;
+        try
+        {
+            var response = await _apiClient.RevokeSetupKeyAsync(keyId, groups, ct);
+            if (response.Id != keyId)
+                throw new InvalidDataException("NetBird returned a different setup key than requested.");
+            if (!response.Revoked && !string.Equals(response.State, "expired", StringComparison.OrdinalIgnoreCase))
+                return new NetBirdSetupKeyRevocationResult(keyId, false, response.State);
+            state = response.State;
+        }
+        catch (NetBirdApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // The exact key no longer exists, so there is nothing left to revoke.
+            state = "not_found";
+        }
+        if (metadata is not null)
             _issuedKeys.Save(metadata with { Revoked = true });
-        return new NetBirdSetupKeyRevocationResult(revoked.Id, revoked.Revoked, revoked.State);
+        return new NetBirdSetupKeyRevocationResult(keyId, true, state);
     }
 
     public async Task<MeshJoinResult> UpAsync(MeshUpOptions options, CancellationToken ct)
@@ -321,13 +334,30 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
                 throw new InvalidOperationException($"netbird up failed with exit code {result.ExitCode}{detail}");
             }
 
-            var after = await ReadStatusAsync(forJoin: true, ct);
-            if (!after.Connected || after.LocalPeer is null)
-                throw new InvalidOperationException("netbird up succeeded but status did not report an active peer identity.");
+            try
+            {
+                var after = await ReadStatusAsync(forJoin: true, ct);
+                if (!after.Connected || after.LocalPeer is null)
+                    throw new InvalidOperationException("netbird up succeeded but status did not report an active peer identity.");
 
-            _bindings.Bind(options.PeerId, after.LocalPeer.ExternalPeerId);
-            _activeJoinedPeerId = options.PeerId;
-            return new MeshJoinResult(after.LocalPeer, AlreadyJoined: false);
+                _bindings.Bind(options.PeerId, after.LocalPeer.ExternalPeerId);
+                _activeJoinedPeerId = options.PeerId;
+                return new MeshJoinResult(after.LocalPeer, AlreadyJoined: false);
+            }
+            catch
+            {
+                // We still hold the lifecycle gate. Never disconnect a peer that was already connected.
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await DisconnectAsync(cleanup.Token);
+                }
+                catch (Exception)
+                {
+                    _logger.LogError("Could not disconnect NetBird after rejecting a newly joined peer.");
+                }
+                throw;
+            }
         }
         finally
         {
@@ -359,19 +389,20 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         await EnterLifecycleAsync(ct);
         try
         {
-            var result = await _cliRunner.RunAsync(["down", "--config", _options.Client.ResolvedConfigFilePath], ct: ct);
-            if (!result.Succeeded)
-            {
-                throw new InvalidOperationException(
-                    $"netbird down failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
-            }
-
-            _activeJoinedPeerId = null;
+            await DisconnectAsync(ct);
         }
         finally
         {
             ExitLifecycle(acquired: true);
         }
+    }
+
+    private async Task DisconnectAsync(CancellationToken ct)
+    {
+        var result = await _cliRunner.RunAsync(["down", "--config", _options.Client.ResolvedConfigFilePath], ct: ct);
+        if (!result.Succeeded)
+            throw new InvalidOperationException($"netbird down failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
+        _activeJoinedPeerId = null;
     }
 
     private async Task EnterLifecycleAsync(CancellationToken ct)

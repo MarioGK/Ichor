@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
@@ -526,8 +527,29 @@ public sealed class SandboxBudgetService : ISandboxBudgetService, IExtendableSan
 
     private async ValueTask EmitAlertAsync(BudgetAlertEvent alert, CancellationToken ct)
     {
-        BudgetAlertRaised?.Invoke(alert);
-        if (_alertSink is not null)
+        // The ledger has committed. Even cancellation of a notification must not hide a lease or settlement.
+        foreach (var handler in Delegate.EnumerateInvocationList(BudgetAlertRaised))
+        {
+            try
+            {
+                handler(alert);
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
+            {
+                Trace.TraceWarning("Budget alert handler failed for {0} ({1}).", alert.Kind, ex.GetType().Name);
+            }
+        }
+
+        if (_alertSink is null)
+            return;
+
+        try
+        {
             await _alertSink.OnBudgetAlertAsync(alert, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
+        {
+            Trace.TraceWarning("Budget alert sink failed for {0} ({1}).", alert.Kind, ex.GetType().Name);
+        }
     }
 }

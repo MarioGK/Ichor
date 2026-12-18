@@ -16,7 +16,11 @@ public interface INetBirdIdentityBindingStore
 
 /// <summary>Contains only management metadata, never the setup key itself.</summary>
 public sealed record NetBirdSetupKeyMetadata(
-    string KeyId, ImmutableArray<string> OriginalGroups, DateTimeOffset RevokeAtUtc, bool Revoked);
+    string KeyId, ImmutableArray<string> OriginalGroups, DateTimeOffset RevokeAtUtc, bool Revoked)
+{
+    // Metadata written before generation-aware recovery starts at generation zero.
+    public long RescheduleGeneration { get; init; }
+}
 
 public interface INetBirdSetupKeyStore
 {
@@ -25,13 +29,18 @@ public interface INetBirdSetupKeyStore
     IReadOnlyList<NetBirdSetupKeyMetadata> ListPending();
 }
 
-/// <summary>In-memory by default. A data directory enables atomic, restart-safe bindings.</summary>
-public sealed class NetBirdIdentityBindingStore(string? dataDirectory = null) : INetBirdIdentityBindingStore
+/// <summary>Atomic, restart-safe bindings. Explicit construction without a directory selects memory.</summary>
+public sealed class NetBirdIdentityBindingStore : INetBirdIdentityBindingStore
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, string> _bindings = new(StringComparer.Ordinal);
-    private readonly string? _path = dataDirectory is null ? null
-        : Path.Combine(NetBirdStateFiles.DirectoryPath(dataDirectory), "identity-bindings.json");
+    private readonly string? _path;
+
+    public NetBirdIdentityBindingStore(string? dataDirectory = null)
+        : this(dataDirectory is null ? null : NetBirdStateFiles.DirectoryPath(dataDirectory)) { }
+
+    internal NetBirdIdentityBindingStore(DirectoryInfo? directory) =>
+        _path = directory is null ? null : Path.Combine(directory.FullName, "identity-bindings.json");
 
     public string? Get(PeerId noePeerId)
     {
@@ -45,6 +54,8 @@ public sealed class NetBirdIdentityBindingStore(string? dataDirectory = null) : 
         lock (_gate)
         {
             // Serialize the read/compare/replace across providers sharing a directory too.
+            if (_path is not null)
+                NetBirdStateFiles.EnsureDirectory(Path.GetDirectoryName(_path)!);
             using var writer = _path is null ? null
                 : File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var bindings = Read();
@@ -65,10 +76,16 @@ public sealed class NetBirdIdentityBindingStore(string? dataDirectory = null) : 
 }
 
 /// <summary>One replaceable file per key when persistent, so unrelated updates cannot overwrite one another.</summary>
-public sealed class NetBirdSetupKeyStore(string? dataDirectory = null) : INetBirdSetupKeyStore
+public sealed class NetBirdSetupKeyStore : INetBirdSetupKeyStore
 {
+    private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<string, NetBirdSetupKeyMetadata> _keys = new(StringComparer.Ordinal);
-    private readonly string? _directory = dataDirectory is null ? null : NetBirdStateFiles.DirectoryPath(dataDirectory);
+    private readonly string? _directory;
+
+    public NetBirdSetupKeyStore(string? dataDirectory = null)
+        : this(dataDirectory is null ? null : NetBirdStateFiles.DirectoryPath(dataDirectory)) { }
+
+    internal NetBirdSetupKeyStore(DirectoryInfo? directory) => _directory = directory?.FullName;
 
     public NetBirdSetupKeyMetadata? Get(string keyId)
     {
@@ -83,16 +100,28 @@ public sealed class NetBirdSetupKeyStore(string? dataDirectory = null) : INetBir
 
     public void Save(NetBirdSetupKeyMetadata entry)
     {
-        if (_directory is null)
-            _keys[entry.KeyId] = entry;
-        else
-            NetBirdStateFiles.Write(KeyPath(entry.KeyId), entry, NetBirdJsonContext.Default.NetBirdSetupKeyMetadata);
+        lock (_gate)
+        {
+            // A concurrent manual revocation can finish while the worker is rescheduling a pending key.
+            if (!entry.Revoked && entry.RescheduleGeneration > 0 && Get(entry.KeyId) is { Revoked: true })
+                return;
+            if (_directory is null)
+                _keys[entry.KeyId] = entry;
+            else
+            {
+                NetBirdStateFiles.EnsureDirectory(_directory);
+                NetBirdStateFiles.Write(KeyPath(entry.KeyId), entry, NetBirdJsonContext.Default.NetBirdSetupKeyMetadata);
+            }
+        }
     }
 
     public IReadOnlyList<NetBirdSetupKeyMetadata> ListPending()
     {
         if (_directory is null)
             return _keys.Values.Where(k => !k.Revoked).ToArray();
+
+        if (!Directory.Exists(_directory))
+            return [];
 
         List<NetBirdSetupKeyMetadata> pending = [];
         foreach (var path in Directory.EnumerateFiles(_directory, "setup-key-*.json"))
@@ -109,15 +138,18 @@ public sealed class NetBirdSetupKeyStore(string? dataDirectory = null) : INetBir
 
 internal static class NetBirdStateFiles
 {
-    public static string DirectoryPath(string dataDirectory)
+    public static DirectoryInfo DirectoryPath(string dataDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
-        var path = Path.Combine(Path.GetFullPath(dataDirectory), "netbird");
+        return new DirectoryInfo(Path.Combine(dataDirectory, "netbird"));
+    }
+
+    public static void EnsureDirectory(string path)
+    {
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(path);
         else
             Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return path;
     }
 
     public static T? Read<T>(string path, JsonTypeInfo<T> type) where T : class
@@ -129,6 +161,10 @@ internal static class NetBirdStateFiles
                 ?? throw new InvalidDataException("NetBird state file contains no data.");
         }
         catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
         {
             return null;
         }

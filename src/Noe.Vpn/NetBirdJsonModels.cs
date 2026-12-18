@@ -93,7 +93,10 @@ internal sealed record NetBirdSetupKey(
     [property: JsonPropertyName("updated_at")] string? UpdatedAt,
     [property: JsonPropertyName("usage_limit")] int UsageLimit,
     [property: JsonPropertyName("ephemeral")] bool Ephemeral,
-    [property: JsonPropertyName("allow_extra_dns_labels")] bool AllowExtraDnsLabels);
+    [property: JsonPropertyName("allow_extra_dns_labels")] bool AllowExtraDnsLabels)
+{
+    public override string ToString() => $"NetBirdSetupKey {{ Id = {Id}, Key = [REDACTED] }}";
+}
 
 internal sealed record NetBirdPeerGroup(
     [property: JsonPropertyName("id")] string Id,

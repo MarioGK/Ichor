@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Serialization;
 using Noe.Contracts.Mesh;
 using Noe.Primitives;
 
@@ -44,8 +45,13 @@ public sealed class NetBirdOptions
 
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Optional root for persistent identity bindings and setup key metadata. Defaults to memory.</summary>
+    /// <summary>Root for persistent NetBird state. When unset, keep state beside the CLI configuration.</summary>
     public string? DataDirectory { get; set; }
+
+    internal DirectoryInfo StateDirectory => string.IsNullOrWhiteSpace(DataDirectory)
+        ? new FileInfo(Client.ResolvedConfigFilePath).Directory
+            ?? throw new InvalidOperationException("NetBird requires a CLI configuration file or a data directory.")
+        : NetBirdStateFiles.DirectoryPath(DataDirectory);
 
     /// <summary>
     /// Optional secret sink invoked once when NetBird returns a newly created setup key's plaintext value.
@@ -124,7 +130,7 @@ public sealed record NetBirdDeploymentValidation(
 public sealed record NetBirdIssuedEnrollment(
     MeshEnrollment Enrollment,
     string SetupKeyId,
-    string PlaintextKey,
+    [property: JsonIgnore] string PlaintextKey,
     DateTimeOffset ActiveRevokeDeadline,
     IReadOnlyList<string> AutoGroups)
 {

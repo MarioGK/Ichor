@@ -107,6 +107,19 @@ public sealed class SandboxBudgetTests
     }
 
     [Theory]
+    [InlineData(-10, 1)]
+    [InlineData(0, 1)]
+    [InlineData(1, -10)]
+    [InlineData(1, 0)]
+    public void ResolveMonthlyComputeRate_RejectsNonPositiveShapesEvenWithConfiguredRate(int vCpus, int memoryGb)
+    {
+        var pool = CreateDefaultPool() with { Shape = new SandboxShape(vCpus, memoryGb) };
+        Assert.Throws<ArgumentOutOfRangeException>(() => SandboxCostCalculator.ResolveMonthlyComputeRateUsd(pool));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SandboxCostCalculator.ResolveMonthlyComputeRateUsd(
+            pool with { EstimatedComputeUsdPerMonth = 1m }));
+    }
+
+    [Theory]
     // default (gVisor, 1x compute): $0.80/vCPU-mo + $0.70/GB-RAM-mo
     [InlineData(SandboxPoolType.Default, "us", 2, 4, 4, "4.40", "4.72")]
     [InlineData(SandboxPoolType.Default, "us", 4, 8, 6, "8.80", "9.28")]
@@ -225,6 +238,42 @@ public sealed class SandboxBudgetTests
         var janService = new SandboxBudgetService(timeProvider: janTime);
         var fullJanCompute = await janService.RecordComputeAccrualAsync(sandboxId, CreateDefaultPool(40), TimeSpan.FromHours(744));
         Assert.Equal(14.40m, fullJanCompute.ComputeUsd);
+    }
+
+    [Fact]
+    public async Task AlertFailures_DoNotHideCommittedReservationOrSettlement()
+    {
+        var sink = new ThrowingAlertSink();
+        var service = new SandboxBudgetService(new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+            timeProvider: new FakeTimeProvider(AprilStartUtc), alertSink: sink);
+        List<BudgetAlertKind> observed = [];
+        service.BudgetAlertRaised += _ => throw new InvalidOperationException("subscriber failed");
+        service.BudgetAlertRaised += alert => observed.Add(alert.Kind);
+
+        var reservation = await service.ReserveAsync(CreateRequest(50m));
+        Assert.True(reservation.IsSuccess);
+        var id = reservation.Value.ReservationId;
+        Assert.Equal(id, Assert.Single(await service.GetActiveReservationsAsync()).ReservationId);
+        Assert.Equal(BudgetAlertKind.SoftCapWarning, Assert.Single(sink.Attempts));
+
+        var settled = await service.SettleAsync(id, 60m);
+        Assert.True(settled.IsSuccess);
+        Assert.Equal(id, settled.Value.ReservationId);
+        Assert.Equal(60m, settled.Value.Snapshot.TotalAccruedUsd);
+        Assert.Empty(await service.GetActiveReservationsAsync());
+        Assert.Equal([BudgetAlertKind.SoftCapWarning, BudgetAlertKind.DispatchCapReached], sink.Attempts);
+        Assert.Equal(sink.Attempts, observed);
+    }
+
+    private sealed class ThrowingAlertSink : IBudgetAlertSink
+    {
+        public List<BudgetAlertKind> Attempts { get; } = [];
+
+        public ValueTask OnBudgetAlertAsync(BudgetAlertEvent alert, CancellationToken ct)
+        {
+            Attempts.Add(alert.Kind);
+            return ValueTask.FromException(new IOException("alert delivery failed"));
+        }
     }
 
     [Fact]
