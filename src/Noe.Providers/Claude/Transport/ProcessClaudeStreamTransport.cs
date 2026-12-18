@@ -200,16 +200,7 @@ public sealed class ProcessClaudeStreamTransport : IClaudeStreamTransport
         }
 
         // stream-json input mode exits on stdin EOF; this is the graceful path.
-        try
-        {
-            _process.StandardInput.Close();
-        }
-        catch (IOException)
-        {
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        TryCloseStandardInput(() => _process.StandardInput.Close());
 
         if (!_exit.Task.IsCompleted && _spec.ShutdownGracePeriod > TimeSpan.Zero)
         {
@@ -241,6 +232,25 @@ public sealed class ProcessClaudeStreamTransport : IClaudeStreamTransport
             _process.Exited -= OnExited;
             _process.Dispose();
             _writeLock.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Closes stdin on a best-effort basis, absorbing <see cref="InvalidOperationException"/> (raised on .NET when a
+    /// write is blocked on a full pipe), <see cref="IOException"/>, and <see cref="ObjectDisposedException"/> so close
+    /// always continues through the grace period and <see cref="KillTree"/>.
+    /// </summary>
+    internal static bool TryCloseStandardInput(Action close)
+    {
+        ArgumentNullException.ThrowIfNull(close);
+        try
+        {
+            close();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            return false;
         }
     }
 

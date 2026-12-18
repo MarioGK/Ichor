@@ -28,6 +28,8 @@ public sealed class ClaudeCachePolicy
     private readonly TimeProvider _timeProvider;
     private readonly Lock _lock = new();
     private DateTimeOffset? _expiry;
+    private long? _recordedTimestamp;
+    private TimeSpan? _recordedRemaining;
 
     public ClaudeCachePolicy(TimeProvider? timeProvider = null, bool useExtendedTtl = false)
     {
@@ -57,14 +59,25 @@ public sealed class ClaudeCachePolicy
     {
         if (cacheReadTokens <= 0 && cacheWriteTokens <= 0)
             return;
-        var now = _timeProvider.GetUtcNow();
+        var nowUtc = _timeProvider.GetUtcNow();
+        var nowTimestamp = _timeProvider.GetTimestamp();
         // Never trust an anchor from the future: clamp it to now.
-        var anchor = requestAnchorUtc > now ? now : requestAnchorUtc;
+        var anchor = requestAnchorUtc > nowUtc ? nowUtc : requestAnchorUtc;
         var expiry = anchor + EffectiveTtl;
+        var remainingAtRecord = EffectiveTtl - (nowUtc - anchor);
         lock (_lock)
         {
-            if (_expiry is not { } current || expiry > current)
+            var currentRemaining = GetRemainingBeforeExpiryLocked(nowTimestamp);
+            if (_recordedTimestamp is null || remainingAtRecord > currentRemaining)
+            {
+                _recordedTimestamp = nowTimestamp;
+                _recordedRemaining = remainingAtRecord;
                 _expiry = expiry;
+            }
+            else if (_expiry is not { } current || expiry > current)
+            {
+                _expiry = expiry;
+            }
         }
     }
 
@@ -72,7 +85,11 @@ public sealed class ClaudeCachePolicy
     public void Invalidate()
     {
         lock (_lock)
+        {
             _expiry = null;
+            _recordedTimestamp = null;
+            _recordedRemaining = null;
+        }
     }
 
     /// <summary>True while the cache has more than <see cref="CompactionSafetyMargin"/> left.</summary>
@@ -80,16 +97,33 @@ public sealed class ClaudeCachePolicy
 
     public ClaudeCacheWarmth Snapshot()
     {
-        var expiry = CacheExpiryAtUtc;
+        var nowTimestamp = _timeProvider.GetTimestamp();
+        DateTimeOffset? expiry;
+        TimeSpan remainingBeforeExpiry;
+        lock (_lock)
+        {
+            expiry = _expiry;
+            remainingBeforeExpiry = GetRemainingBeforeExpiryLocked(nowTimestamp);
+        }
         if (expiry is not { } at)
             return new ClaudeCacheWarmth(false, null, TimeSpan.Zero, EffectiveTtl);
-        var remaining = at - CompactionSafetyMargin - _timeProvider.GetUtcNow();
-        // A wall clock stepped backwards must never report warmth beyond what one TTL can provide.
+        var remaining = remainingBeforeExpiry - CompactionSafetyMargin;
+        // Clamp defensively so warmth can never exceed one TTL minus the safety margin.
         var ceiling = EffectiveTtl - CompactionSafetyMargin;
         if (remaining > ceiling)
             remaining = ceiling;
         return remaining > TimeSpan.Zero
             ? new ClaudeCacheWarmth(true, at, remaining, EffectiveTtl)
             : new ClaudeCacheWarmth(false, at, TimeSpan.Zero, EffectiveTtl);
+    }
+
+    private TimeSpan GetRemainingBeforeExpiryLocked(long nowTimestamp)
+    {
+        if (_recordedTimestamp is not { } start || _recordedRemaining is not { } budget)
+            return TimeSpan.Zero;
+        var elapsed = _timeProvider.GetElapsedTime(start, nowTimestamp);
+        if (elapsed < TimeSpan.Zero)
+            elapsed = TimeSpan.Zero;
+        return budget - elapsed;
     }
 }
