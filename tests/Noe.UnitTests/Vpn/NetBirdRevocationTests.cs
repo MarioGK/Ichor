@@ -170,6 +170,227 @@ public sealed partial class NetBirdProviderTests
         }
     }
 
+    [Fact]
+    public async Task RevocationWorker_RecoversLegacyDeadLetterWithoutPriorMetadata_AndDoesNotReimportAfterRestart()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = Path.Combine(directory.FullName, "noe.db");
+            var clock = new FakeTimeProvider();
+            var options = CreateOptions(timeProvider: clock);
+            options.DataDirectory = directory.FullName;
+            var name = new QueueName("netbird-setup-key-revoke");
+            var engineOptions = new QueueEngineOptions { BackoffBase = TimeSpan.Zero };
+            const string keyId = "2531583362";
+            var legacyMeta = new NetBirdSetupKeyMetadata(keyId, ["grp-sandbox"], clock.GetUtcNow(), Revoked: false);
+
+            // Seed a pre-FX-VPNBUD dead-letter row with NO persistent metadata file in NetBirdSetupKeyStore.
+            var notifier = new CommitNotifier();
+            await using (var writer = new MainSqliteWriterActor(db, notifier))
+            await using (var scheduler = new DeadlineScheduler(clock))
+            using (var queue = new SqliteQueueEngine(writer, notifier, scheduler, engineOptions, clock))
+            {
+                await writer.RunWithBarrierAsync((connection, ct) => QueueSchemaInitializer.InitializeAsync(connection, ct));
+                var legacyPayload = $$"""{"KeyId":"{{keyId}}","OriginalGroups":["grp-sandbox"],"RevokeAtUtc":"{{legacyMeta.RevokeAtUtc:O}}","Revoked":false}""";
+                await queue.EnqueueAsync(name, new EnqueueRequest
+                {
+                    IdempotencyKey = $"revoke:{keyId}",
+                    NotBefore = legacyMeta.RevokeAtUtc,
+                    PayloadJson = legacyPayload
+                }, CancellationToken.None);
+
+                for (int attempt = 1; attempt <= 8; attempt++)
+                {
+                    var lease = Assert.Single(await queue.DequeueAsync(name, QueueLane.Default, 1,
+                        TimeSpan.FromMinutes(1), CancellationToken.None));
+                    var outcome = await queue.NackAsync(lease, new QueueFailure("offline"), CancellationToken.None);
+                    Assert.Equal(attempt < 8 ? NackOutcome.Requeued : NackOutcome.DeadLettered, outcome);
+                }
+
+                Assert.Single(await queue.ListDeadLettersAsync(name));
+            }
+
+            Assert.Empty(new NetBirdSetupKeyStore(directory.FullName).ListPending());
+            Assert.Null(new NetBirdSetupKeyStore(directory.FullName).Get(keyId));
+
+            // First startup after upgrade: discovers the orphaned dead-letter, restores metadata, schedules g1, revokes.
+            int calls = 0;
+            var handler = new RecordingHandler((_, _) =>
+            {
+                calls++;
+                return ToResponse(LoadFixture("netbird_setup_keys_revoke_200.json"));
+            });
+            using var http = new HttpClient(handler);
+            await RunWorkerUntilIdleAsync(db, options, engineOptions, clock, http);
+
+            Assert.Equal(1, calls);
+            var stored = new NetBirdSetupKeyStore(directory.FullName).Get(keyId);
+            Assert.NotNull(stored);
+            Assert.True(stored.Revoked);
+            Assert.Equal(1, stored.RescheduleGeneration);
+
+            // Second startup with metadata present as Revoked=true: must not call revoke again.
+            await RunWorkerUntilIdleAsync(db, options, engineOptions, clock, http);
+            Assert.Equal(1, calls);
+
+            // Third startup even if setup-key metadata file was removed (handled-dead-letters.json remains):
+            // must NOT re-import the already-handled legacy dead-letter row endlessly.
+            var stateDir = Path.Combine(directory.FullName, "netbird");
+            foreach (var file in Directory.EnumerateFiles(stateDir, "setup-key-*.json"))
+                File.Delete(file);
+            Assert.Null(new NetBirdSetupKeyStore(directory.FullName).Get(keyId));
+
+            await RunWorkerUntilIdleAsync(db, options, engineOptions, clock, http);
+            Assert.Equal(1, calls);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RevocationWorker_ReschedulesImmediately_WhenFinalAttemptExceedsVisibilityTimeoutAndNackReturnsLeaseLost()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = Path.Combine(directory.FullName, "noe.db");
+            var clock = new FakeTimeProvider();
+            var options = CreateOptions(timeProvider: clock);
+            options.DataDirectory = directory.FullName;
+            var name = new QueueName("netbird-setup-key-revoke");
+            var engineOptions = new QueueEngineOptions { BackoffBase = TimeSpan.Zero };
+            var notifier = new CommitNotifier();
+            string keyId;
+
+            await using (var writer = new MainSqliteWriterActor(db, notifier))
+            await using (var scheduler = new DeadlineScheduler(clock))
+            using (var queue = new SqliteQueueEngine(writer, notifier, scheduler, engineOptions, clock))
+            {
+                await writer.RunWithBarrierAsync((connection, ct) => QueueSchemaInitializer.InitializeAsync(connection, ct));
+                var (issuer, _, _) = CreateSut(options, (_, _) => ToResponse(LoadFixture("netbird_setup_keys_create_200.json")), queue);
+                using var lifetime = issuer;
+                var request = new EnrollmentRequest(new SandboxId("ab12cd34ef"), 1, TimeSpan.FromMinutes(15));
+                keyId = (await issuer.CreateEnrollmentDetailedAsync(request, CancellationToken.None)).SetupKeyId;
+
+                clock.Advance(request.ExpiresIn);
+            }
+
+            // Startup bumps g0 -> g1. Attempts 1..7 on g1 return 503; attempt 8 advances the clock past the
+            // worker's 2-minute visibility timeout so NackAsync returns LeaseLost instead of DeadLettered.
+            int calls = 0;
+            var handler = new RecordingHandler((_, _) =>
+            {
+                int call = ++calls;
+                if (call <= 7)
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                if (call == 8)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(3));
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                }
+                return ToResponse(LoadFixture("netbird_setup_keys_revoke_200.json"));
+            });
+            using var http = new HttpClient(handler);
+            await RunWorkerUntilIdleAsync(db, options, engineOptions, clock, http);
+
+            // Without restarting the worker, generation 2 must have been scheduled and succeeded on call 9.
+            Assert.Equal(9, calls);
+            var stored = new NetBirdSetupKeyStore(directory.FullName).Get(keyId);
+            Assert.NotNull(stored);
+            Assert.True(stored.Revoked);
+            Assert.Equal(2, stored.RescheduleGeneration);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RevocationWorker_DoesNotDoubleSchedule_WhenLeaseLostButItemIsStillLeasedOrReady()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = Path.Combine(directory.FullName, "noe.db");
+            var clock = new FakeTimeProvider();
+            var options = CreateOptions(timeProvider: clock);
+            options.DataDirectory = directory.FullName;
+            var name = new QueueName("netbird-setup-key-revoke");
+            var engineOptions = new QueueEngineOptions { BackoffBase = TimeSpan.Zero };
+            var notifier = new CommitNotifier();
+            string keyId;
+
+            await using (var writer = new MainSqliteWriterActor(db, notifier))
+            await using (var scheduler = new DeadlineScheduler(clock))
+            using (var queue = new SqliteQueueEngine(writer, notifier, scheduler, engineOptions, clock))
+            {
+                await writer.RunWithBarrierAsync((connection, ct) => QueueSchemaInitializer.InitializeAsync(connection, ct));
+                var (issuer, _, _) = CreateSut(options, (_, _) => ToResponse(LoadFixture("netbird_setup_keys_create_200.json")), queue);
+                using var lifetime = issuer;
+                var request = new EnrollmentRequest(new SandboxId("ab12cd34ef"), 1, TimeSpan.FromMinutes(15));
+                keyId = (await issuer.CreateEnrollmentDetailedAsync(request, CancellationToken.None)).SetupKeyId;
+                clock.Advance(request.ExpiresIn);
+            }
+
+            // Startup bumps g0 -> g1. Attempt 1 exceeds the visibility timeout (attempts=1 < max_attempts=8),
+            // so NackAsync returns LeaseLost and RecoverExpiredLeases moves it back to ready (NOT dead).
+            // The worker must NOT bump to g2; it retries g1 attempt 2 and succeeds.
+            int calls = 0;
+            var handler = new RecordingHandler((_, _) =>
+            {
+                if (++calls == 1)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(3));
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                }
+                return ToResponse(LoadFixture("netbird_setup_keys_revoke_200.json"));
+            });
+            using var http = new HttpClient(handler);
+            await RunWorkerUntilIdleAsync(db, options, engineOptions, clock, http);
+
+            Assert.Equal(2, calls);
+            var stored = new NetBirdSetupKeyStore(directory.FullName).Get(keyId);
+            Assert.NotNull(stored);
+            Assert.True(stored.Revoked);
+            Assert.Equal(1, stored.RescheduleGeneration);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task RunWorkerUntilIdleAsync(
+        string db, NetBirdOptions options, QueueEngineOptions engineOptions, FakeTimeProvider clock, HttpClient http)
+    {
+        var idle = new IdleNotifier();
+        await using var writer = new MainSqliteWriterActor(db, idle);
+        await using var scheduler = new DeadlineScheduler(clock);
+        using var queue = new SqliteQueueEngine(writer, idle, scheduler, engineOptions, clock);
+        await queue.RecoverAndSeedDeadlinesAsync();
+        var services = new ServiceCollection();
+        services.AddSingleton(options);
+        services.AddSingleton<INoeQueue>(queue);
+        services.AddNoeVpn();
+        services.AddSingleton(new NetBirdApiClient(http, options));
+        using var sp = services.BuildServiceProvider();
+        var worker = Assert.Single(sp.GetServices<IHostedService>().OfType<BackgroundService>());
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            var completion = await Task.WhenAny(idle.Idle.Task, worker.ExecuteTask!).WaitAsync(TimeSpan.FromSeconds(10));
+            await completion;
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
     private sealed class IdleNotifier : ICommitNotifier
     {
         private readonly CommitNotifier _inner = new();

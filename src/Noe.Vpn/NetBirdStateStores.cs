@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Noe.Primitives;
@@ -80,6 +81,7 @@ public sealed class NetBirdSetupKeyStore : INetBirdSetupKeyStore
 {
     private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<string, NetBirdSetupKeyMetadata> _keys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _handledDeadLetters = new(StringComparer.Ordinal);
     private readonly string? _directory;
 
     public NetBirdSetupKeyStore(string? dataDirectory = null)
@@ -132,6 +134,47 @@ public sealed class NetBirdSetupKeyStore : INetBirdSetupKeyStore
         }
         return pending;
     }
+
+    internal IReadOnlySet<long> GetHandledDeadLetterIds()
+    {
+        lock (_gate)
+        {
+            var handled = ReadHandledDeadLetters();
+            var ids = new HashSet<long>(handled.Count);
+            foreach (var raw in handled.Keys)
+            {
+                if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long id))
+                    ids.Add(id);
+            }
+            return ids;
+        }
+    }
+
+    internal void MarkDeadLettersHandled(IEnumerable<(long Id, string KeyId)> entries)
+    {
+        lock (_gate)
+        {
+            var handled = ReadHandledDeadLetters();
+            bool changed = false;
+            foreach (var (id, keyId) in entries)
+            {
+                if (handled.TryAdd(id.ToString(CultureInfo.InvariantCulture), keyId))
+                    changed = true;
+            }
+            if (!changed || _directory is null)
+                return;
+
+            NetBirdStateFiles.EnsureDirectory(_directory);
+            NetBirdStateFiles.Write(HandledDeadLettersPath, handled, NetBirdJsonContext.Default.DictionaryStringString);
+        }
+    }
+
+    private Dictionary<string, string> ReadHandledDeadLetters() => _directory is null
+        ? _handledDeadLetters
+        : NetBirdStateFiles.Read(HandledDeadLettersPath, NetBirdJsonContext.Default.DictionaryStringString)
+            ?? new(StringComparer.Ordinal);
+
+    private string HandledDeadLettersPath => Path.Combine(_directory!, "handled-dead-letters.json");
 
     private string KeyPath(string id) => Path.Combine(_directory!, $"setup-key-{Sha256Digest.Compute(id).Value}.json");
 }
