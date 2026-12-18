@@ -53,14 +53,23 @@ public sealed class NoeFatMorphProvider(
     public async ValueTask<byte[]> RenderAsync(FatMorphContext context, long head, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
-        NoeAppRoute route = tabs.TryGet(context.ConnectionId, out NoeTabFocus focus) ? focus.Route : NoeAppRoute.Home;
+        if (!tabs.TryGet(context.Viewer.UserId, context.ConnectionId, out NoeTabFocus focus))
+        {
+            logger.LogInformation(
+                "SSE {ConnectionId}: unknown route on fat morph at {Head} ({Reason}); requesting client reload.",
+                context.ConnectionId, head, context.Reason);
+            return DatastarSseFormatter.FormatPatchSignals(ReloadSignals.Span, onlyIfMissing: false, head);
+        }
+
+        NoeAppRoute route = focus.Route;
         string theme = NoeThemeSelection.Resolve(context.HttpContext.Request);
         ViewerContext viewer = composer.CreateViewer(context.Viewer.WorkspaceId, context.Viewer.UserId, theme);
 
         NoeMainModel main = await composer.ComposeMainAsync(route, viewer, ct).ConfigureAwait(false);
         byte[] mainPatch = await frames.RenderMainPatchAsync(main, head, refreshStream: true, ct).ConfigureAwait(false);
 
-        RenderFragment drawer = await composer.ComposeNeedsYouDrawerAsync(viewer, "all", open: false, preserveOpenState: true, ct).ConfigureAwait(false);
+        string filter = tabs.GetNeedsYouFilter(context.Viewer.UserId, context.ConnectionId) ?? route.Get("filter") ?? "all";
+        RenderFragment drawer = await composer.ComposeNeedsYouDrawerAsync(viewer, filter, open: false, preserveOpenState: true, ct).ConfigureAwait(false);
         byte[] drawerPatch = await frames.RenderFragmentPatchAsync(drawer, "#needs-you-drawer", PatchMode.Outer, head, ct).ConfigureAwait(false);
 
         byte[] signals = DatastarSseFormatter.FormatPatchSignals(NoeStreamDom.WriteSignals(w =>

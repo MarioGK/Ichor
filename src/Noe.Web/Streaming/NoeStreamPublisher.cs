@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
@@ -23,14 +22,11 @@ namespace Noe.Web.Streaming;
 /// </summary>
 public sealed class NoeStreamPublisher : IAsyncDisposable
 {
-    private const int MaxTrackedThreads = 16_384;
-
     private readonly IEventStream _events;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly TailDeltaCoalescer _tail;
     private readonly BadgeSignalCoalescer _badges;
-    private readonly ConcurrentDictionary<string, ThreadScope> _scopes = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _shutdown = new();
 
     public NoeStreamPublisher(
@@ -87,11 +83,8 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
     }
 
     /// <summary>Buffers a hot token delta for a focused thread (published as coalesced <c>token.delta</c> entries).</summary>
-    public void AppendDelta(WorkspaceId workspaceId, ProjectId? projectId, ThreadId threadId, string? blockId, string text)
-    {
-        Track(threadId, workspaceId, projectId);
-        _tail.Add(threadId.Value, blockId, text);
-    }
+    public void AppendDelta(WorkspaceId workspaceId, ProjectId? projectId, ThreadId threadId, string? blockId, string text) =>
+        _tail.Add(threadId.Value, blockId, text, workspaceId, projectId);
 
     /// <summary>Flushes the block's tail, then appends <c>block.final</c> (rendered once, immutable afterwards).</summary>
     public async ValueTask<long> FinalizeBlockAsync(
@@ -102,7 +95,6 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
         string markdown,
         CancellationToken ct = default)
     {
-        Track(threadId, workspaceId, projectId);
         await _tail.FlushAsync(threadId.Value, blockId, TailFlushReason.BlockFinal, ct).ConfigureAwait(false);
         return await PublishAsync(
             NoeStreamKinds.BlockFinal,
@@ -129,11 +121,8 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
     }
 
     /// <summary>Records a swarm's latest counters (published as a coalesced <c>swarm.status</c> on the workspace topic).</summary>
-    public void UpdateSwarm(WorkspaceId workspaceId, ProjectId? projectId, ThreadId parentThreadId, SwarmBadge badge)
-    {
-        Track(parentThreadId, workspaceId, projectId);
-        _badges.Update(parentThreadId.Value, badge);
-    }
+    public void UpdateSwarm(WorkspaceId workspaceId, ProjectId? projectId, ThreadId parentThreadId, SwarmBadge badge) =>
+        _badges.Update(parentThreadId.Value, badge, workspaceId, projectId);
 
     public async ValueTask DisposeAsync()
     {
@@ -146,29 +135,25 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
         _shutdown.Dispose();
     }
 
-    private void Track(ThreadId threadId, WorkspaceId workspaceId, ProjectId? projectId)
-    {
-        if (_scopes.Count >= MaxTrackedThreads && !_scopes.ContainsKey(threadId.Value))
-            _scopes.Clear(); // coarse bound; scopes are re-learned on the next delta
-
-        _scopes[threadId.Value] = new ThreadScope(workspaceId, projectId);
-    }
-
     private async ValueTask PublishTailAsync(TailDeltaFlush flush, CancellationToken ct)
     {
-        if (!_scopes.TryGetValue(flush.ThreadId, out ThreadScope? scope) || !ThreadId.TryParse(flush.ThreadId, out var threadId))
+        if (flush.WorkspaceId is not { } workspaceId || !ThreadId.TryParse(flush.ThreadId, out var threadId))
         {
-            _logger.LogDebug("Dropping tail flush for unknown thread {ThreadId}.", flush.ThreadId);
+            _logger.LogDebug("Dropping tail flush for thread {ThreadId} without workspace scope.", flush.ThreadId);
             return;
         }
 
         await PublishAsync(NoeStreamKinds.TokenDelta, flush.ToPayload(), NoeStreamingJsonContext.Default.TokenDeltaPayload,
-            scope.WorkspaceId, scope.ProjectId, threadId, ct: ct).ConfigureAwait(false);
+            workspaceId, flush.ProjectId, threadId, ct: ct).ConfigureAwait(false);
     }
 
     private async ValueTask PublishBadgesAsync(BadgeSignalFlush flush, CancellationToken ct)
     {
-        foreach (var group in flush.Swarm.GroupBy(p => _scopes.TryGetValue(p.Key, out ThreadScope? s) ? s.WorkspaceId : (WorkspaceId?)null))
+        IReadOnlyDictionary<string, WorkspaceId>? workspaces = flush.Workspaces;
+        if (workspaces is null || workspaces.Count == 0)
+            return;
+
+        foreach (var group in flush.Swarm.GroupBy(p => workspaces.TryGetValue(p.Key, out WorkspaceId ws) ? ws : (WorkspaceId?)null))
         {
             if (group.Key is not { } workspaceId)
                 continue;
@@ -178,6 +163,4 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
                 workspaceId, ct: ct).ConfigureAwait(false);
         }
     }
-
-    private sealed record ThreadScope(WorkspaceId WorkspaceId, ProjectId? ProjectId);
 }

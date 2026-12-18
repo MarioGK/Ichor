@@ -31,6 +31,12 @@ public enum TailFlushReason
 /// </summary>
 public sealed record TailDeltaFlush(string ThreadId, string? BlockId, string Text, int DeltaCount, TailFlushReason Reason)
 {
+    /// <summary>Optional immutable workspace scope carried with the buffered delta so routing never depends on a volatile lookup table.</summary>
+    public WorkspaceId? WorkspaceId { get; init; }
+
+    /// <summary>Optional immutable project scope carried with the buffered delta.</summary>
+    public ProjectId? ProjectId { get; init; }
+
     /// <summary><c>blk-{thread}-{block}</c>, or the shared <c>blk-{thread}-tail</c> when the block is unknown.</summary>
     public string TargetDomId => BlockId is null ? NoeStreamDom.TailDomId(ThreadId) : NoeStreamDom.BlockDomId(ThreadId, BlockId);
 
@@ -76,11 +82,15 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     private readonly Func<TailDeltaFlush, CancellationToken, ValueTask> _sink;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
+    private readonly int _maxBufferedChars;
+    private readonly int _maxPendingKeys;
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _sinkGate = new(1, 1);
     private readonly Dictionary<(string Thread, string? Block), Pending> _pending = [];
     private readonly ITimer _timer;
+    private long _nextOrder;
     private bool _timerArmed;
+    private int _timerFlushRunning;
     private int _disposed;
 
     public TailDeltaCoalescer(
@@ -88,20 +98,39 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         TimeSpan? window = null,
         TimeProvider? timeProvider = null,
         ILogger? logger = null)
+        : this(sink, window, MaxBufferedChars, MaxPendingKeys, timeProvider, logger)
+    {
+    }
+
+    public TailDeltaCoalescer(
+        Func<TailDeltaFlush, CancellationToken, ValueTask> sink,
+        TimeSpan? window,
+        int maxBufferedChars,
+        int maxPendingKeys,
+        TimeProvider? timeProvider = null,
+        ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(sink);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBufferedChars, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxPendingKeys, 1);
         TimeSpan w = window ?? DefaultWindow;
         if (w < MinWindow || w > MaxWindow)
             throw new ArgumentOutOfRangeException(nameof(window), w, "The tail coalescing window must be 30–60 ms.");
 
         _sink = sink;
         Window = w;
+        _maxBufferedChars = maxBufferedChars;
+        _maxPendingKeys = maxPendingKeys;
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
         _timer = _time.CreateTimer(static state => ((TailDeltaCoalescer)state!).OnTimer(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     public TimeSpan Window { get; }
+
+    public int ConfiguredMaxBufferedChars => _maxBufferedChars;
+
+    public int ConfiguredMaxPendingKeys => _maxPendingKeys;
 
     /// <summary>Buffered <c>(thread, block)</c> keys awaiting a flush.</summary>
     public int PendingCount
@@ -113,8 +142,27 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         }
     }
 
+    /// <summary>Total buffered characters across all pending keys.</summary>
+    public int PendingChars
+    {
+        get
+        {
+            lock (_gate)
+            {
+                int total = 0;
+                foreach (Pending p in _pending.Values)
+                    total += p.Text.Length;
+                return total;
+            }
+        }
+    }
+
     /// <summary>Buffers one delta. The window starts with the first delta of a key and is never extended.</summary>
-    public void Add(string threadId, string? blockId, string text)
+    public void Add(string threadId, string? blockId, string text) =>
+        Add(threadId, blockId, text, workspaceId: null, projectId: null);
+
+    /// <summary>Buffers one delta carrying immutable scope metadata, applying backpressure when hard limits are reached.</summary>
+    public void Add(string threadId, string? blockId, string text, WorkspaceId? workspaceId, ProjectId? projectId)
     {
         ArgumentException.ThrowIfNullOrEmpty(threadId);
         ArgumentNullException.ThrowIfNull(text);
@@ -122,23 +170,74 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         if (text.Length == 0)
             return;
 
-        bool flushNow;
-        lock (_gate)
+        string? normalizedBlock = string.IsNullOrEmpty(blockId) ? null : blockId;
+        var key = (threadId, normalizedBlock);
+
+        int offset = 0;
+        while (offset < text.Length)
         {
-            var key = (threadId, string.IsNullOrEmpty(blockId) ? null : blockId);
-            if (!_pending.TryGetValue(key, out Pending? pending))
+            int chunkLen = Math.Min(_maxBufferedChars, text.Length - offset);
+            string chunk = offset == 0 && chunkLen == text.Length ? text : text.Substring(offset, chunkLen);
+
+            if (!TryBufferOrPrepareOverflow(key, chunk, workspaceId, projectId, out bool mustFlushSynchronously, out bool flushAllKeys))
             {
-                pending = new Pending(_time.GetUtcNow() + Window);
-                _pending.Add(key, pending);
+                if (flushAllKeys)
+                    FlushWhereAsync(static _ => true, TailFlushReason.Overflow, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                else
+                    FlushWhereAsync(k => k.Equals(key), TailFlushReason.Overflow, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+                // Retry buffering the same chunk now that space has been freed.
+                continue;
             }
 
-            pending.Text.Append(text);
-            pending.Count++;
-            flushNow = pending.Text.Length >= MaxBufferedChars || _pending.Count > MaxPendingKeys;
-            if (flushNow)
-                pending.DueAt = DateTimeOffset.MinValue;
+            offset += chunkLen;
+            if (mustFlushSynchronously)
+            {
+                FlushWhereAsync(k => k.Equals(key), TailFlushReason.Overflow, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            }
+        }
+    }
 
-            ArmUnsafe(flushNow ? TimeSpan.Zero : Window);
+    /// <summary>Async backpressure-aware append: awaits a flush before exceeding hard buffer or key limits.</summary>
+    public async ValueTask AddAsync(
+        string threadId,
+        string? blockId,
+        string text,
+        WorkspaceId? workspaceId = null,
+        ProjectId? projectId = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(threadId);
+        ArgumentNullException.ThrowIfNull(text);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (text.Length == 0)
+            return;
+
+        string? normalizedBlock = string.IsNullOrEmpty(blockId) ? null : blockId;
+        var key = (threadId, normalizedBlock);
+
+        int offset = 0;
+        while (offset < text.Length)
+        {
+            ct.ThrowIfCancellationRequested();
+            int chunkLen = Math.Min(_maxBufferedChars, text.Length - offset);
+            string chunk = offset == 0 && chunkLen == text.Length ? text : text.Substring(offset, chunkLen);
+
+            if (!TryBufferOrPrepareOverflow(key, chunk, workspaceId, projectId, out bool mustFlushSynchronously, out bool flushAllKeys))
+            {
+                if (flushAllKeys)
+                    await FlushWhereAsync(static _ => true, TailFlushReason.Overflow, ct).ConfigureAwait(false);
+                else
+                    await FlushWhereAsync(k => k.Equals(key), TailFlushReason.Overflow, ct).ConfigureAwait(false);
+
+                continue;
+            }
+
+            offset += chunkLen;
+            if (mustFlushSynchronously)
+            {
+                await FlushWhereAsync(k => k.Equals(key), TailFlushReason.Overflow, ct).ConfigureAwait(false);
+            }
         }
     }
 
@@ -175,7 +274,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         await _sinkGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            List<TailDeltaFlush> due = [];
+            List<DrainedItem> due = [];
             lock (_gate)
             {
                 _timerArmed = false;
@@ -186,7 +285,14 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                     if (pending.DueAt <= now)
                     {
                         TailFlushReason reason = pending.DueAt == DateTimeOffset.MinValue ? TailFlushReason.Overflow : TailFlushReason.Window;
-                        due.Add(new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason));
+                        due.Add(new DrainedItem(
+                            new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason)
+                            {
+                                WorkspaceId = pending.WorkspaceId,
+                                ProjectId = pending.ProjectId,
+                            },
+                            pending.Order,
+                            pending.DueAt));
                     }
                     else if (next is null || pending.DueAt < next)
                     {
@@ -194,8 +300,10 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                     }
                 }
 
-                foreach (TailDeltaFlush flush in due)
-                    _pending.Remove((flush.ThreadId, flush.BlockId));
+                due.Sort(static (a, b) => a.Order.CompareTo(b.Order));
+
+                foreach (DrainedItem item in due)
+                    _pending.Remove((item.Flush.ThreadId, item.Flush.BlockId));
 
                 if (next is { } at && Volatile.Read(ref _disposed) == 0)
                     ArmUnsafe(at - now);
@@ -228,26 +336,98 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         }
     }
 
+    private bool TryBufferOrPrepareOverflow(
+        (string Thread, string? Block) key,
+        string chunk,
+        WorkspaceId? workspaceId,
+        ProjectId? projectId,
+        out bool flushKeyAfterAppend,
+        out bool flushAllKeysBeforeInsert)
+    {
+        flushKeyAfterAppend = false;
+        flushAllKeysBeforeInsert = false;
+
+        lock (_gate)
+        {
+            if (!_pending.TryGetValue(key, out Pending? pending))
+            {
+                if (_pending.Count >= _maxPendingKeys)
+                {
+                    // Hard key limit reached: force callers to drain before admitting a new key.
+                    foreach (Pending existing in _pending.Values)
+                        existing.DueAt = DateTimeOffset.MinValue;
+                    flushAllKeysBeforeInsert = true;
+                    return false;
+                }
+
+                pending = new Pending(_time.GetUtcNow() + Window, ++_nextOrder, workspaceId, projectId);
+                _pending.Add(key, pending);
+            }
+            else
+            {
+                if (pending.WorkspaceId is null && workspaceId is not null)
+                    pending.WorkspaceId = workspaceId;
+                if (pending.ProjectId is null && projectId is not null)
+                    pending.ProjectId = projectId;
+
+                if (pending.Text.Length + chunk.Length > _maxBufferedChars)
+                {
+                    // Hard per-key char limit would be exceeded: flush existing buffered text first.
+                    pending.DueAt = DateTimeOffset.MinValue;
+                    return false;
+                }
+            }
+
+            pending.Text.Append(chunk);
+            pending.Count++;
+            if (pending.Text.Length >= _maxBufferedChars)
+            {
+                pending.DueAt = DateTimeOffset.MinValue;
+                flushKeyAfterAppend = true;
+                ArmUnsafe(TimeSpan.Zero);
+            }
+            else
+            {
+                ArmUnsafe(Window);
+            }
+
+            return true;
+        }
+    }
+
     private async ValueTask FlushWhereAsync(Func<(string Thread, string? Block), bool> match, TailFlushReason reason, CancellationToken ct)
     {
         await _sinkGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            List<TailDeltaFlush> flushes = [];
+            List<DrainedItem> flushes = [];
             lock (_gate)
             {
                 foreach (var (key, pending) in _pending)
                 {
                     if (match(key))
-                        flushes.Add(new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason));
+                    {
+                        flushes.Add(new DrainedItem(
+                            new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason)
+                            {
+                                WorkspaceId = pending.WorkspaceId,
+                                ProjectId = pending.ProjectId,
+                            },
+                            pending.Order,
+                            pending.DueAt));
+                    }
                 }
 
-                foreach (TailDeltaFlush flush in flushes)
-                    _pending.Remove((flush.ThreadId, flush.BlockId));
+                foreach (DrainedItem item in flushes)
+                    _pending.Remove((item.Flush.ThreadId, item.Flush.BlockId));
             }
 
-            // The shared tail (block null) precedes a numbered block in the DOM: deliver it first.
-            flushes.Sort(static (a, b) => (a.BlockId is null ? 0 : 1).CompareTo(b.BlockId is null ? 0 : 1));
+            // The shared tail (block null) precedes a numbered block in the DOM; preserve insertion order within each tier.
+            flushes.Sort(static (a, b) =>
+            {
+                int tier = (a.Flush.BlockId is null ? 0 : 1).CompareTo(b.Flush.BlockId is null ? 0 : 1);
+                return tier != 0 ? tier : a.Order.CompareTo(b.Order);
+            });
             await DeliverAsync(flushes, ct).ConfigureAwait(false);
         }
         finally
@@ -256,10 +436,57 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         }
     }
 
-    private async ValueTask DeliverAsync(List<TailDeltaFlush> flushes, CancellationToken ct)
+    private async ValueTask DeliverAsync(List<DrainedItem> flushes, CancellationToken ct)
     {
-        foreach (TailDeltaFlush flush in flushes)
-            await _sink(flush, ct).ConfigureAwait(false);
+        for (int i = 0; i < flushes.Count; i++)
+        {
+            try
+            {
+                await _sink(flushes[i].Flush, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                RequeueUndelivered(flushes, i);
+                throw;
+            }
+        }
+    }
+
+    private void RequeueUndelivered(List<DrainedItem> flushes, int failedIndex)
+    {
+        lock (_gate)
+        {
+            DateTimeOffset retryAt = _time.GetUtcNow() + Window;
+            for (int j = failedIndex; j < flushes.Count; j++)
+            {
+                DrainedItem item = flushes[j];
+                TailDeltaFlush flush = item.Flush;
+                var key = (flush.ThreadId, flush.BlockId);
+                if (_pending.TryGetValue(key, out Pending? newer))
+                {
+                    // Prepend undelivered text ahead of newly arrived deltas for the same key.
+                    newer.Text.Insert(0, flush.Text);
+                    newer.Count += flush.DeltaCount;
+                    newer.Order = Math.Min(newer.Order, item.Order);
+                    newer.WorkspaceId ??= flush.WorkspaceId;
+                    newer.ProjectId ??= flush.ProjectId;
+                    if (retryAt < newer.DueAt)
+                        newer.DueAt = retryAt;
+                }
+                else
+                {
+                    var restored = new Pending(retryAt, item.Order, flush.WorkspaceId, flush.ProjectId)
+                    {
+                        Count = flush.DeltaCount,
+                    };
+                    restored.Text.Append(flush.Text);
+                    _pending.Add(key, restored);
+                }
+            }
+
+            if (_pending.Count > 0 && Volatile.Read(ref _disposed) == 0)
+                ArmUnsafe(Window);
+        }
     }
 
     private void ArmUnsafe(TimeSpan dueIn)
@@ -276,6 +503,9 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         if (Volatile.Read(ref _disposed) != 0)
             return;
 
+        if (Interlocked.CompareExchange(ref _timerFlushRunning, 1, 0) != 0)
+            return;
+
         _ = FlushFromTimerAsync();
     }
 
@@ -289,12 +519,48 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         {
             _logger.LogWarning(ex, "Tail coalescer: window flush failed.");
         }
+        finally
+        {
+            Interlocked.Exchange(ref _timerFlushRunning, 0);
+            bool rearm = false;
+            TimeSpan delay = Window;
+            lock (_gate)
+            {
+                if (_pending.Count > 0 && !_timerArmed && Volatile.Read(ref _disposed) == 0)
+                {
+                    DateTimeOffset now = _time.GetUtcNow();
+                    DateTimeOffset earliest = DateTimeOffset.MaxValue;
+                    foreach (Pending p in _pending.Values)
+                    {
+                        if (p.DueAt < earliest)
+                            earliest = p.DueAt;
+                    }
+
+                    delay = earliest <= now ? TimeSpan.Zero : earliest - now;
+                    rearm = true;
+                }
+            }
+
+            if (rearm)
+            {
+                lock (_gate)
+                {
+                    if (!_timerArmed && Volatile.Read(ref _disposed) == 0)
+                        ArmUnsafe(delay);
+                }
+            }
+        }
     }
 
-    private sealed class Pending(DateTimeOffset dueAt)
+    private readonly record struct DrainedItem(TailDeltaFlush Flush, long Order, DateTimeOffset DueAt);
+
+    private sealed class Pending(DateTimeOffset dueAt, long order, WorkspaceId? workspaceId, ProjectId? projectId)
     {
         public StringBuilder Text { get; } = new();
         public int Count { get; set; }
         public DateTimeOffset DueAt { get; set; } = dueAt;
+        public long Order { get; set; } = order;
+        public WorkspaceId? WorkspaceId { get; set; } = workspaceId;
+        public ProjectId? ProjectId { get; set; } = projectId;
     }
 }

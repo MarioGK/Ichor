@@ -69,7 +69,7 @@ public sealed class InMemoryNoeEventStream(int capacity = InMemoryNoeEventStream
         ArgumentNullException.ThrowIfNull(subscription);
         long cursor = afterSeq;
         int max = Math.Max(1, subscription.MaxBatchSize);
-        bool floorReported = !subscription.IncludeRetentionFloorReset;
+        long lastReportedFloor = subscription.IncludeRetentionFloorReset ? 0 : long.MaxValue;
 
         while (true)
         {
@@ -99,9 +99,9 @@ public sealed class InMemoryNoeEventStream(int capacity = InMemoryNoeEventStream
             }
 
             bool behind = floor > 0 && cursor < floor - 1;
-            if (behind && !floorReported)
+            if (behind && floor > lastReportedFloor)
             {
-                floorReported = true;
+                lastReportedFloor = floor;
                 yield return new StreamBatch(batch, scannedTo + 1, BehindRetentionFloor: true, floor);
                 cursor = scannedTo;
                 continue;

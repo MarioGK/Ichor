@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -90,7 +91,7 @@ public sealed class NoeSseFrameWriter(
     private ValueTask<ReadOnlyMemory<byte>> TokenDeltaAsync(StreamEntry entry, NoeSseFrameContext context, CancellationToken ct)
     {
         TokenDeltaPayload payload = Parse(entry, NoeStreamingJsonContext.Default.TokenDeltaPayload);
-        if (!IsFocusedOn(context.ConnectionId, payload.ThreadId))
+        if (!IsFocusedOn(context.Viewer.UserId, context.ConnectionId, payload.ThreadId))
             return ValueTask.FromResult(ReadOnlyMemory<byte>.Empty); // unfocused tabs never pay for hot tokens
 
         return cache.GetOrRenderAsync(new SseFrameKey(entry.Seq, "tail"), (entry.Seq, payload), static (s, _) =>
@@ -116,8 +117,9 @@ public sealed class NoeSseFrameWriter(
     private async ValueTask<ReadOnlyMemory<byte>> MessageCreatedAsync(StreamEntry entry, CancellationToken ct)
     {
         MessageCreatedPayload p = Parse(entry, NoeStreamingJsonContext.Default.MessageCreatedPayload);
+        string domBlockId = NoeStreamDom.BlockDomId(p.ThreadId, p.BlockId);
         var block = new MessageBlockProjection(
-            p.BlockId,
+            domBlockId,
             p.Seq,
             p.AuthorRole,
             p.AuthorLabel,
@@ -128,18 +130,18 @@ public sealed class NoeSseFrameWriter(
             IsImmutable: !p.IsStreaming,
             p.CreatedAt,
             entry.Revision ?? entry.Seq);
-        var meta = new SeededMessageMeta(p.BlockId, RunAs: p.RunAs, DeliveryState: p.DeliveryState ?? (p.IsAside ? "Aside" : null));
+        var meta = new SeededMessageMeta(domBlockId, RunAs: p.RunAs, DeliveryState: p.DeliveryState ?? (p.IsAside ? "Aside" : null));
         string slug = p.ProjectSlug ?? string.Empty;
         NoeMessageModel model = ProjectionViewModelMapper.ToMessageModel(
             block,
             authorAccentHex: p.AuthorRole is "assistant" or "bot" ? p.AccentHex : null,
             meta: meta,
-            replyHref: slug.Length > 0 ? $"/p/{Uri.EscapeDataString(slug)}/t/{Uri.EscapeDataString(p.ThreadId)}#msg-{p.BlockId}" : null,
+            replyHref: slug.Length > 0 ? $"/p/{Uri.EscapeDataString(slug)}/t/{Uri.EscapeDataString(p.ThreadId)}#msg-{domBlockId}" : null,
             replyFragUrl: slug.Length > 0
-                ? $"/frag/p/{Uri.EscapeDataString(slug)}/pane/thread?threadId={Uri.EscapeDataString(p.ThreadId)}&anchor={Uri.EscapeDataString(p.BlockId)}"
+                ? $"/frag/p/{Uri.EscapeDataString(slug)}/pane/thread?threadId={Uri.EscapeDataString(p.ThreadId)}&anchor={Uri.EscapeDataString(domBlockId)}"
                 : null);
 
-        // A streaming row with no text yet renders an empty <div id="{BlockId}" class="noe-msg-tail">: the delta target.
+        // A streaming row with no text yet renders an empty <div id="{domBlockId}" class="noe-msg-tail">: the delta target.
 
         string role = p.IsAside ? "aside" : p.AuthorRole.ToLowerInvariant() switch
         {
@@ -152,7 +154,7 @@ public sealed class NoeSseFrameWriter(
         {
             [nameof(NoeMessageRow.Model)] = model,
             ["data-role"] = role,
-            ["data-seq"] = p.Seq.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["data-seq"] = p.Seq.ToString(CultureInfo.InvariantCulture),
             ["data-timestamp"] = model.TimestampLabel,
             ["data-client-command-id"] = p.ClientCommandId,
         });
@@ -216,10 +218,10 @@ public sealed class NoeSseFrameWriter(
         }), entry.Seq);
     }
 
-    private static ValueTask<ReadOnlyMemory<byte>> TypingAsync(StreamEntry entry, CancellationToken ct)
+    private async ValueTask<ReadOnlyMemory<byte>> TypingAsync(StreamEntry entry, CancellationToken ct)
     {
         TypingPayload p = Parse(entry, NoeStreamingJsonContext.Default.TypingPayload);
-        return Signals(NoeStreamDom.WriteSignals(w =>
+        byte[] signals = DatastarSseFormatter.FormatPatchSignals(NoeStreamDom.WriteSignals(w =>
         {
             w.WriteStartObject("_presence");
             w.WriteStartObject(p.ThreadId);
@@ -231,7 +233,31 @@ public sealed class NoeSseFrameWriter(
             w.WriteEndObject();
             w.WriteEndObject();
             w.WriteEndObject();
-        }), entry.Seq);
+
+            w.WriteStartObject("_typing");
+            if (p.Typing)
+                w.WriteString(p.ThreadId, p.DisplayName);
+            else
+                w.WriteNull(p.ThreadId);
+            w.WriteEndObject();
+        }), onlyIfMissing: false, entry.Seq);
+
+        string selector = NoeStreamDom.IdSelector("typing-" + p.ThreadId);
+        byte[] indicatorPatch;
+        if (p.Typing && !string.IsNullOrWhiteSpace(p.DisplayName))
+        {
+            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(NoeTypingIndicator.Names)] = (IReadOnlyList<string>)[p.DisplayName],
+            });
+            indicatorPatch = await RenderPatchAsync<NoeTypingIndicator>(parameters, selector, PatchMode.Inner, entry.Seq, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            indicatorPatch = DatastarSseFormatter.FormatPatchElements(ReadOnlySpan<byte>.Empty, selector, PatchMode.Inner, useViewTransition: false, entry.Seq);
+        }
+
+        return Concat(signals, indicatorPatch);
     }
 
     // ---- low-frequency, per-viewer kinds --------------------------------------------------------------------------
@@ -240,25 +266,101 @@ public sealed class NoeSseFrameWriter(
     {
         NeedsYouPayload payload = Parse(entry, NoeStreamingJsonContext.Default.NeedsYouPayload);
         NoeSseViewer viewer = context.Viewer;
+        string rawFilter = tabs.GetNeedsYouFilter(viewer.UserId, context.ConnectionId)
+            ?? (tabs.TryGet(viewer.UserId, context.ConnectionId, out NoeTabFocus focus) ? focus.Route.Get("filter") : null)
+            ?? "all";
+        string filter = rawFilter is "unclaimed" or "mine" or "resolved" ? rawFilter : "all";
+
         return cache.GetOrRenderAsync(
-            new SseFrameKey(entry.Seq, $"needs-you:{viewer.WorkspaceId.Value}:{viewer.UserId.Value}"),
-            (entry.Seq, payload.OpenCount, Viewer: viewer),
+            new SseFrameKey(entry.Seq, $"needs-you:{viewer.WorkspaceId.Value}:{viewer.UserId.Value}:{filter}"),
+            (entry.Seq, Payload: payload, Filter: filter, Viewer: viewer),
             async (s, token) =>
             {
                 ViewerContext viewerContext = composer.CreateViewer(s.Viewer.WorkspaceId, s.Viewer.UserId);
-                RenderFragment drawer = await composer
-                    .ComposeNeedsYouDrawerAsync(viewerContext, "all", open: false, preserveOpenState: true, token)
-                    .ConfigureAwait(false);
-                byte[] patch = await RenderFragmentPatchAsync(drawer, "#needs-you-drawer", PatchMode.Outer, s.Seq, token).ConfigureAwait(false);
+                ShellProjection shell = await composer.Reader.GetShellAsync(viewerContext.WorkspaceId, token).ConfigureAwait(false);
+                int openCount = s.Payload.OpenCount >= 0 ? s.Payload.OpenCount : shell.OpenNeedsYouCount;
+
+                RenderFragment drawer = composer.ComposeNeedsYouDrawer(shell, viewerContext, s.Filter, open: false, preserveOpenState: true);
+                byte[] drawerPatch = await RenderFragmentPatchAsync(drawer, "#needs-you-drawer", PatchMode.Outer, s.Seq, token).ConfigureAwait(false);
+
+                // Patch the inline Needs-you card directly by #ny-{id} using Replace (it lives inside data-ignore-morph).
+                byte[] inlineCardPatch = [];
+                NeedsYouSummary? matched = shell.Sidebar.NeedsYou.FirstOrDefault(
+                    n => string.Equals(n.RequestId.Value, s.Payload.RequestId, StringComparison.Ordinal));
+                if (matched is not null)
+                {
+                    NoeNeedsYouModel cardModel = BuildViewerNeedsYouCardModel(shell, matched, viewerContext);
+                    var cardParameters = ParameterView.FromDictionary(new Dictionary<string, object?>
+                    {
+                        [nameof(NoeNeedsYouCard.Model)] = cardModel,
+                    });
+                    inlineCardPatch = await RenderPatchAsync<NoeNeedsYouCard>(
+                        cardParameters,
+                        NoeStreamDom.IdSelector("ny-" + matched.RequestId.Value),
+                        PatchMode.Replace,
+                        s.Seq,
+                        token).ConfigureAwait(false);
+                }
+
+                // Update sidebar Needs-you count badge element directly alongside reactive signals.
+                byte[] countBytes = Encoding.UTF8.GetBytes(openCount.ToString(CultureInfo.InvariantCulture));
+                byte[] sidebarCountPatch = DatastarSseFormatter.FormatPatchElements(
+                    countBytes,
+                    ".noe-needs-you-pill__count",
+                    PatchMode.Inner,
+                    useViewTransition: false,
+                    s.Seq);
+
                 byte[] signals = DatastarSseFormatter.FormatPatchSignals(NoeStreamDom.WriteSignals(w =>
                 {
                     w.WriteStartObject("_needsYou");
-                    w.WriteNumber("open", s.OpenCount);
+                    w.WriteNumber("open", openCount);
+                    w.WriteStartObject("byProject");
+                    foreach (ProjectBotSummary project in shell.Sidebar.Projects)
+                        w.WriteNumber(project.Slug, project.OpenNeedsYouCount);
+                    w.WriteEndObject();
                     w.WriteEndObject();
                 }), onlyIfMissing: false, s.Seq);
-                return (ReadOnlyMemory<byte>)Concat(patch, signals);
+
+                return (ReadOnlyMemory<byte>)Concat(drawerPatch, inlineCardPatch, sidebarCountPatch, signals);
             },
             ct);
+    }
+
+    private NoeNeedsYouModel BuildViewerNeedsYouCardModel(ShellProjection shell, NeedsYouSummary item, ViewerContext viewer)
+    {
+        SeededNeedsYouMeta? meta = (composer.Reader as SeededNoeProjectionReader)?.GetNeedsYouMeta(item.RequestId);
+        string? accent = shell.Sidebar.Projects
+            .FirstOrDefault(p => string.Equals(p.Slug, item.ProjectSlug, StringComparison.OrdinalIgnoreCase))
+            ?.AccentColor;
+
+        NoeNeedsYouModel baseModel = ProjectionViewModelMapper.ToNeedsYouModel(item, accent, meta);
+        bool isClaimedByMe = item.State == NeedsYouState.Claimed && item.ClaimedByUserId == viewer.UserId;
+        bool isClaimedByOther = item.State == NeedsYouState.Claimed && item.ClaimedByUserId is not null && item.ClaimedByUserId != viewer.UserId;
+        bool canViewerAct = !isClaimedByOther || viewer.Role == WorkspaceRole.Owner;
+        bool isSecret = item.Kind is NeedsYouKind.Secret or NeedsYouKind.OAuth;
+
+        string id = Uri.EscapeDataString(item.RequestId.Value);
+        string? claimantLabel = meta?.ClaimantLabel ?? item.ClaimedByUserId?.Value;
+        if (isClaimedByMe)
+            claimantLabel = string.IsNullOrWhiteSpace(claimantLabel) ? "You" : $"{claimantLabel} (you)";
+
+        string? answerUrl = !canViewerAct
+            ? null
+            : isSecret && item.State is NeedsYouState.Open or NeedsYouState.Claimed
+                ? $"/cmd/secrets/request-fulfill?requestId={id}"
+                : baseModel.AnswerActionUrl;
+
+        return baseModel with
+        {
+            ClaimantLabel = claimantLabel,
+            ClaimActionUrl = item.State == NeedsYouState.Open ? $"/cmd/needs-you/{id}/claim" : null,
+            ReleaseActionUrl = item.State == NeedsYouState.Claimed && canViewerAct ? $"/cmd/needs-you/{id}/release" : null,
+            AnswerActionUrl = answerUrl,
+            DismissActionUrl = item.State is NeedsYouState.Open or NeedsYouState.Claimed && canViewerAct ? $"/cmd/needs-you/{id}/dismiss" : null,
+            SecretInputName = isSecret ? "secretValue" : null,
+            SecretHint = isSecret ? $"Provide {item.Title} (transmitted once, never rendered)" : null,
+        };
     }
 
     private ValueTask<ReadOnlyMemory<byte>> MainForFocusedTabAsync(StreamEntry entry, NoeSseFrameContext context, CancellationToken ct)
@@ -267,7 +369,7 @@ public sealed class NoeSseFrameWriter(
             ? Parse(entry, NoeStreamingJsonContext.Default.PowVerifiedPayload).ThreadId
             : Parse(entry, NoeStreamingJsonContext.Default.CardUpsertPayload).ThreadId;
 
-        if (!tabs.TryGet(context.ConnectionId, out NoeTabFocus focus) || focus.ThreadId is not { } focused || focused.Value != threadId)
+        if (!tabs.TryGet(context.Viewer.UserId, context.ConnectionId, out NoeTabFocus focus) || focus.ThreadId is not { } focused || focused.Value != threadId)
             return CursorFrameAsync(entry.Seq, ct);
 
         NoeSseViewer viewer = context.Viewer;
@@ -287,9 +389,9 @@ public sealed class NoeSseFrameWriter(
 
     /// <summary>
     /// Renders <see cref="MainRegion"/> around <paramref name="main"/> as one <c>outer</c> patch of <c>#main</c>.
-    /// With <paramref name="refreshStream"/>, the conversation island (<c>noe-stream-scroll</c>) is re-synced too: its
-    /// <c>data-ignore-morph</c> marker is dropped from this payload only, so the morph refreshes the message list while
-    /// the composer island (typed text, focus) is still preserved.
+    /// With <paramref name="refreshStream"/>, the conversation island (<c>noe-stream-scroll</c>) is also updated via a
+    /// targeted <c>replace</c> patch so <c>data-ignore-morph</c> remains permanently intact on the DOM element while the
+    /// composer island (typed text, focus) stays untouched.
     /// </summary>
     internal async ValueTask<byte[]> RenderMainPatchAsync(NoeMainModel main, long? eventId, bool refreshStream, CancellationToken ct)
     {
@@ -302,8 +404,17 @@ public sealed class NoeSseFrameWriter(
 
         using PooledHtml html = await renderer.RenderToBufferAsync<MainRegion>(parameters, ct).ConfigureAwait(false);
         ReadOnlySpan<byte> body = html.Span;
-        byte[]? rewritten = refreshStream ? UnfreezeStreamIsland(body) : null;
-        return DatastarSseFormatter.FormatPatchElements(rewritten ?? body, "#main", PatchMode.Outer, useViewTransition: false, eventId);
+        byte[] mainPatch = DatastarSseFormatter.FormatPatchElements(body, "#main", PatchMode.Outer, useViewTransition: false, eventId);
+        if (!refreshStream)
+            return mainPatch;
+
+        ReadOnlySpan<byte> streamIsland = ExtractStreamIsland(body);
+        if (streamIsland.IsEmpty)
+            return mainPatch;
+
+        // PatchMode.Replace executes el.replaceWith(newEl), bypassing data-ignore-morph while keeping data-ignore-morph on the new element.
+        byte[] streamPatch = DatastarSseFormatter.FormatPatchElements(streamIsland, "#main noe-stream-scroll", PatchMode.Replace, useViewTransition: false, eventId);
+        return Concat(mainPatch, streamPatch);
     }
 
     internal async ValueTask<byte[]> RenderFragmentPatchAsync(RenderFragment fragment, string? selector, PatchMode mode, long? eventId, CancellationToken ct)
@@ -329,26 +440,20 @@ public sealed class NoeSseFrameWriter(
         return result;
     }
 
-    private static readonly byte[] FrozenStreamIsland = "<noe-stream-scroll data-ignore-morph=\"\""u8.ToArray();
-    private static readonly byte[] ResyncedStreamIsland = "<noe-stream-scroll data-noe-resynced=\"\""u8.ToArray();
+    private static readonly byte[] StreamIslandOpenTag = "<noe-stream-scroll"u8.ToArray();
+    private static readonly byte[] StreamIslandCloseTag = "</noe-stream-scroll>"u8.ToArray();
 
-    private static byte[]? UnfreezeStreamIsland(ReadOnlySpan<byte> html)
+    private static ReadOnlySpan<byte> ExtractStreamIsland(ReadOnlySpan<byte> html)
     {
-        int index = html.IndexOf(FrozenStreamIsland);
-        if (index < 0)
-            return null;
+        int start = html.IndexOf(StreamIslandOpenTag);
+        if (start < 0)
+            return ReadOnlySpan<byte>.Empty;
 
-        var output = new ArrayBufferWriter<byte>(html.Length);
-        while (index >= 0)
-        {
-            output.Write(html[..index]);
-            output.Write(ResyncedStreamIsland);
-            html = html[(index + FrozenStreamIsland.Length)..];
-            index = html.IndexOf(FrozenStreamIsland);
-        }
+        int closeRel = html[start..].IndexOf(StreamIslandCloseTag);
+        if (closeRel < 0)
+            return ReadOnlySpan<byte>.Empty;
 
-        output.Write(html);
-        return output.WrittenSpan.ToArray();
+        return html.Slice(start, closeRel + StreamIslandCloseTag.Length);
     }
 
     private async ValueTask<byte[]> RenderPatchAsync<TComponent>(ParameterView parameters, string? selector, PatchMode mode, long? eventId, CancellationToken ct)
@@ -371,8 +476,8 @@ public sealed class NoeSseFrameWriter(
                 Encoding.UTF8.GetBytes($"{{\"_seq\":{s}}}"), onlyIfMissing: false, s)), ct);
 
     /// <summary>Unknown tabs are assumed focused (the topic subscription already filtered); known tabs must show the thread.</summary>
-    private bool IsFocusedOn(string connectionId, string threadId) =>
-        !tabs.TryGet(connectionId, out NoeTabFocus focus) || (focus.ThreadId is { } focused && focused.Value == threadId);
+    private bool IsFocusedOn(UserId viewerId, string connectionId, string threadId) =>
+        !tabs.TryGet(viewerId, connectionId, out NoeTabFocus focus) || (focus.ThreadId is { } focused && focused.Value == threadId);
 
     private static ValueTask<ReadOnlyMemory<byte>> Signals(byte[] json, long seq) =>
         ValueTask.FromResult<ReadOnlyMemory<byte>>(DatastarSseFormatter.FormatPatchSignals(json, onlyIfMissing: false, seq));

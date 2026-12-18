@@ -82,7 +82,7 @@
 
     @if (ResolvedMessages.Count > 0)
     {
-        <div role="feed" aria-label="Thread transcript" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+        <div role="feed" aria-label="Thread transcript" data-thread-id="@ThreadId.Value" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
             @foreach (var msg in ResolvedMessages)
             {
                 <NoeMessageRow Model="@msg" />
@@ -96,7 +96,7 @@
                        Icon="bot" />
     }
 
-    @if (Context?.Messages is { Count: > 0 } && ResolvedLogs.Count > 0)
+    @if (ScopedContext?.Messages is { Count: > 0 } && ResolvedLogs.Count > 0)
     {
         <details class="noe-card" style="padding:var(--noe-space-2) var(--noe-space-3);">
             <summary style="cursor:pointer;font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text-muted);">
@@ -123,17 +123,23 @@
     [Parameter] public PaneThreadContext? Context { get; set; }
     [Parameter] public IReadOnlyList<SeededThreadLogEntry>? Logs { get; set; }
     [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter] public string? ViewerLabel { get; set; }
+    [Parameter] public bool IncludeAsides { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
-    private string ResolvedTitle => !string.IsNullOrWhiteSpace(Context?.Title) ? Context.Title : $"Thread {ThreadId.Value}";
-    private NoeBotStatus ResolvedStatus => Context?.Status ?? NoeBotStatus.Idle;
-    private string ResolvedModel => !string.IsNullOrWhiteSpace(Context?.ModelProfile) ? Context.ModelProfile : "DeepSeek-V4.1-Flash-1214";
-    private long ResolvedEpoch => Context?.OwnerEpoch.Value ?? 1;
-    private bool IsTakenOver => Context?.IsTakenOver ?? false;
-    private string TakenOverBadgeText => !string.IsNullOrWhiteSpace(Context?.TakenOverBy) ? $"Taken over · {Context.TakenOverBy}" : "Taken over";
-    private bool HasMoreHistory => Context?.HasMoreHistory ?? false;
-    private IReadOnlyList<SeededThreadLogEntry> ResolvedLogs => Context?.Logs ?? Logs ?? [];
+    private PaneThreadContext? ScopedContext => Context is not null && Context.ThreadId == ThreadId ? Context : null;
+    private string ResolvedTitle => !string.IsNullOrWhiteSpace(ScopedContext?.Title) ? ScopedContext.Title : $"Thread {ThreadId.Value}";
+    private NoeBotStatus ResolvedStatus => ScopedContext?.Status ?? NoeBotStatus.Idle;
+    private string ResolvedModel => !string.IsNullOrWhiteSpace(ScopedContext?.ModelProfile) ? ScopedContext.ModelProfile : "DeepSeek-V4.1-Flash-1214";
+    private long ResolvedEpoch => ScopedContext?.OwnerEpoch.Value ?? 1;
+    private bool IsTakenOver => ScopedContext?.IsTakenOver ?? false;
+    private string TakenOverBadgeText => !string.IsNullOrWhiteSpace(ScopedContext?.TakenOverBy) ? $"Taken over · {ScopedContext.TakenOverBy}" : "Taken over";
+    private bool HasMoreHistory => ScopedContext?.HasMoreHistory ?? false;
+    private IReadOnlyList<SeededThreadLogEntry> ResolvedLogs =>
+        (ScopedContext?.Logs ?? Logs ?? [])
+            .Where(static entry => !string.Equals(entry.Kind, "chat.aside", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
     private string SafeThreadDomId => SidePaneFormatting.SafeDomId(ThreadId.Value, "thread");
     private string EscThreadId => SidePaneFormatting.EscapeSegment(ThreadId.Value);
 
@@ -141,9 +147,9 @@
     {
         get
         {
-            if (Context?.Messages is { Count: > 0 } messages)
+            if (ScopedContext?.Messages is { Count: > 0 } messages)
             {
-                return messages;
+                return messages.Where(IsMessageVisibleToViewer).ToArray();
             }
 
             if (ResolvedLogs.Count == 0)
@@ -161,6 +167,24 @@
                 Markdown: $"`{entry.Kind}` — {entry.Summary}",
                 ShowActions: false)).ToArray();
         }
+    }
+
+    private bool IsMessageVisibleToViewer(NoeMessageModel message)
+    {
+        if (message.Kind != NoeMessageKind.Aside)
+            return true;
+
+        if (!IncludeAsides || IsViewer)
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(ViewerLabel)
+            && !string.Equals(message.AuthorLabel, ViewerLabel, StringComparison.OrdinalIgnoreCase)
+            && ViewerRole != WorkspaceRole.Owner)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private string TakeOverAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{EscThreadId}/takeover");

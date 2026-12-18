@@ -65,7 +65,7 @@
                 <span>Needs you</span>
                 @if (ResolvedNeedsYouCount > 0)
                 {
-                    <span class="noe-mono">@ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
+                    <span class="noe-mono" data-text="@($"$_needsYou?.open ?? {ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)}")">@ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
                 }
             </button>
 
@@ -113,7 +113,7 @@
             <button type="button"
                     class="noe-btn noe-btn--ghost noe-btn--sm"
                     aria-label="Create read-only share snapshot"
-                    data-on:click="@@post('/cmd/share/create')">
+                    data-on:click="@ShareAction">
                 <NoeIcon Name="share-2" Size="NoeSize.Xs" />
                 <span>Share</span>
             </button>
@@ -233,13 +233,21 @@
 
             @foreach (var block in Chat.Blocks)
             {
-                var meta = Enrichment?.MessageMeta is not null && Enrichment.MessageMeta.TryGetValue(block.BlockId, out var mm) ? mm : null;
+                var normalizedBlockId = Noe.Web.Streaming.NoeStreamDom.BlockDomId(Chat.ThreadId.Value, block.BlockId);
+                var normalizedBlock = string.Equals(normalizedBlockId, block.BlockId, StringComparison.Ordinal)
+                    ? block
+                    : block with { BlockId = normalizedBlockId };
+                var meta = Enrichment?.MessageMeta is not null
+                    && (Enrichment.MessageMeta.TryGetValue(block.BlockId, out var mm)
+                        || Enrichment.MessageMeta.TryGetValue(normalizedBlockId, out mm))
+                    ? mm
+                    : null;
                 var msgModel = ProjectionViewModelMapper.ToMessageModel(
-                    block,
+                    normalizedBlock,
                     authorAccentHex: block.AuthorRole is "assistant" or "bot" ? AccentHex : null,
                     meta: meta,
-                    replyHref: $"/p/{Chat.ProjectSlug}/t/{Chat.ThreadId.Value}#msg-{block.BlockId}",
-                    replyFragUrl: $"/frag/p/{Chat.ProjectSlug}/pane/thread?threadId={Uri.EscapeDataString(Chat.ThreadId.Value)}&anchor={Uri.EscapeDataString(block.BlockId)}");
+                    replyHref: $"/p/{Chat.ProjectSlug}/t/{Chat.ThreadId.Value}#msg-{normalizedBlockId}",
+                    replyFragUrl: $"/frag/p/{Chat.ProjectSlug}/pane/thread?threadId={Uri.EscapeDataString(Chat.ThreadId.Value)}&anchor={Uri.EscapeDataString(normalizedBlockId)}");
                 var roleAttr = block.IsAside
                     ? "aside"
                     : block.AuthorRole.ToLowerInvariant() switch
@@ -328,12 +336,14 @@
         </div>
     </noe-stream-scroll>
 
-    @if (TypingNames.Count > 0)
-    {
-        <div style="width:100%;max-width:var(--noe-chat-max);margin:0 auto;padding:0 var(--noe-space-4) var(--noe-space-1);">
+    <div id="typing-@Chat.ThreadId.Value"
+         data-typing-thread="@Chat.ThreadId.Value"
+         style="width:100%;max-width:var(--noe-chat-max);margin:0 auto;padding:0 var(--noe-space-4) var(--noe-space-1);">
+        @if (TypingNames.Count > 0)
+        {
             <NoeTypingIndicator Names="@TypingNames" />
-        </div>
-    }
+        }
+    </div>
 
     <div class="noe-composer-dock">
         <noe-composer data-ignore-morph=""
@@ -381,8 +391,16 @@
     private int ResolvedNeedsYouCount => Math.Max(OpenNeedsYouCount, InlineNeedsYouItems.Count);
     private bool ShowWakeBanner => SandboxSleeping || (Enrichment?.Wake is { IsWaking: true });
 
+    private string ShareAction => NoeDisplayHelpers.BuildDatastarAction(
+        "post",
+        string.IsNullOrWhiteSpace(Chat.ProjectSlug)
+            ? $"/cmd/share/create?threadId={Uri.EscapeDataString(Chat.ThreadId.Value)}"
+            : $"/cmd/share/create?threadId={Uri.EscapeDataString(Chat.ThreadId.Value)}&project={Uri.EscapeDataString(Chat.ProjectSlug)}");
+
     private string SettleAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{Uri.EscapeDataString(Chat.ThreadId.Value)}/settle");
-    private string TakeoverAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{Uri.EscapeDataString(Chat.ThreadId.Value)}/takeover");
+    private string TakeoverAction => NoeDisplayHelpers.BuildDatastarAction(
+        "post",
+        $"/cmd/threads/{Uri.EscapeDataString(Chat.ThreadId.Value)}/{(ViewerHasTakenOver ? "handback" : "takeover")}");
 
     private string ComposerPlaceholder => IsSpecialistThread
         ? $"Reply in {Chat.Title} or press A for team aside..."

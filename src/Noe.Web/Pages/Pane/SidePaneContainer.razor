@@ -46,7 +46,7 @@
                     <PaneThreadTab ProjectSlug="@ProjectSlug"
                                    ThreadId="@ThreadId"
                                    Context="@ThreadContext"
-                                   Logs="@Detail?.Logs"
+                                   Logs="@ScopedThreadLogs"
                                    ViewerRole="@ViewerRole" />
                     break;
 
@@ -181,11 +181,17 @@
         Open ? "is-open" : null,
         Class) ?? "noe-pane";
 
+    private IReadOnlyList<SeededThreadLogEntry>? ScopedThreadLogs =>
+        Detail is not null && Detail.ThreadId == ThreadId ? Detail.Logs : null;
+
     private IReadOnlyList<NoeTabItem> TabItems
     {
         get
         {
             var safeSlug = SidePaneFormatting.EscapeSegment(ProjectSlug);
+            var threadQuery = !string.IsNullOrWhiteSpace(ThreadId.Value)
+                ? $"?threadId={SidePaneFormatting.EscapeSegment(ThreadId.Value)}"
+                : string.Empty;
             var list = new NoeTabItem[SidePaneTabs.All.Count];
             for (var i = 0; i < SidePaneTabs.All.Count; i++)
             {
@@ -193,8 +199,8 @@
                 list[i] = new NoeTabItem(
                     Id: tab.Id,
                     Label: tab.Label,
-                    Href: $"/p/{safeSlug}/pane/{tab.Id}",
-                    FragUrl: $"/frag/p/{safeSlug}/pane/{tab.Id}",
+                    Href: $"/p/{safeSlug}/pane/{tab.Id}{threadQuery}",
+                    FragUrl: $"/frag/p/{safeSlug}/pane/{tab.Id}{threadQuery}",
                     PanelId: "pane-tabpanel",
                     Icon: tab.Icon,
                     Count: GetTabCount(tab.Id),

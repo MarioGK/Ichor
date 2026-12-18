@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Globalization;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,6 +8,7 @@ using Noe.Abstractions.Queues;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Ui;
+using Noe.Web.Streaming;
 
 namespace Noe.Web.Sse;
 
@@ -145,14 +147,19 @@ public sealed class NoeSseAppHandler
 
         focus ??= new NoeSseFocus(null, null, viewer.BaseTopics);
 
-        if (TryParseCursor(request.Headers["Last-Event-ID"], out long lastEventId))
+        if (TryParseCursor(request.Headers["Last-Event-ID"]) is { } lastEventId)
             return (lastEventId, NoeSseResumeSource.LastEventId, focus);
 
         if (serverCursor is { } server)
             return (server, NoeSseResumeSource.ServerCursor, focus);
 
-        if (TryParseCursor(request.Query["rev"], out long rev) && rev > 0)
+        // Distinguish an explicit valid cursor 0 (?rev=0 or ?cursor=0) from an absent cursor (null):
+        // SSR-to-SSE handoff at revision 0 must replay events committed after revision 0 instead of dropping them.
+        if (TryParseCursor(request.Query["rev"]) is { } rev)
             return (rev, NoeSseResumeSource.Revision, focus);
+
+        if (TryParseCursor(request.Query["cursor"]) is { } queryCursor)
+            return (queryCursor, NoeSseResumeSource.Revision, focus);
 
         return (0, NoeSseResumeSource.None, focus);
     }
@@ -187,17 +194,16 @@ public sealed class NoeSseAppHandler
         }
     }
 
-    private static bool TryParseCursor(string? value, out long cursor)
+    private static long? TryParseCursor(string? value)
     {
         if (!string.IsNullOrWhiteSpace(value)
-            && long.TryParse(value.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out cursor)
+            && long.TryParse(value.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long cursor)
             && cursor >= 0)
         {
-            return true;
+            return cursor;
         }
 
-        cursor = 0;
-        return false;
+        return null;
     }
 
     private static async Task WriteStatusAsync(HttpContext context, int statusCode, string message)
@@ -222,7 +228,9 @@ public sealed class NoeSseAppHandler
         private readonly NoeSseFrameContext _frameContext = new(connection.ConnectionId, connection.Viewer);
         private readonly long _requestedCursor = initialCursor;
         private long _cursor = initialCursor;
+        private long _morphedHeadSeq;
         private bool _skipping;
+        private bool _awaitingPostResetDrain;
         private FatMorphReason? _pendingMorph;
         private long _lagEvents;
         private long _lagBytes;
@@ -236,9 +244,9 @@ public sealed class NoeSseAppHandler
             {
                 // A tab with no usable position renders fresh state: jump to the head, replay nothing, morph nothing.
                 _skipping = true;
-                _cursor = Math.Max(_cursor, floor - 1);
+                _cursor = Math.Max(_cursor, Math.Max(0, floor - 1));
             }
-            else if (_cursor < floor - 1)
+            else if (floor > 0 && _cursor < floor - 1)
             {
                 BeginSkip(FatMorphReason.BehindRetentionFloor);
                 _cursor = floor - 1;
@@ -269,7 +277,24 @@ public sealed class NoeSseAppHandler
                     {
                         moveNext ??= batches.MoveNextAsync().AsTask();
                         if (_skipping && !moveNext.IsCompleted)
+                        {
+                            if (_awaitingPostResetDrain)
+                            {
+                                _awaitingPostResetDrain = false;
+                                await Task.Yield();
+                                if (moveNext.IsCompleted)
+                                    continue;
+                            }
+
                             await FinishSkipAsync(topics).ConfigureAwait(false); // the subscription is waiting: at the head
+                        }
+
+                        if (!_skipping && !moveNext.IsCompleted)
+                        {
+                            // Truly caught up at the head: reset accumulated lag counters only now (never on a short partial batch).
+                            _lagEvents = 0;
+                            _lagBytes = 0;
+                        }
 
                         tick ??= timer.WaitForNextTickAsync(ct).AsTask();
                         if (tick.IsCompleted)
@@ -294,7 +319,11 @@ public sealed class NoeSseAppHandler
                         bool hasBatch = await moveNext.ConfigureAwait(false);
                         moveNext = null;
                         if (!hasBatch)
+                        {
+                            if (_skipping)
+                                await FinishSkipAsync(topics).ConfigureAwait(false);
                             return; // the stream ended (shutdown): close; the client reconnects and resumes
+                        }
 
                         await ProcessBatchAsync(batches.Current, topics).ConfigureAwait(false);
                     }
@@ -323,19 +352,65 @@ public sealed class NoeSseAppHandler
 
         private async ValueTask ProcessBatchAsync(StreamBatch batch, TopicSet topics)
         {
-            if (batch.BehindRetentionFloor && !_skipping)
+            if (batch.BehindRetentionFloor)
             {
-                BeginSkip(FatMorphReason.BehindRetentionFloor);
-                _cursor = Math.Max(_cursor, batch.RetentionFloor - 1);
+                if (!_skipping)
+                    BeginSkip(FatMorphReason.BehindRetentionFloor);
+
+                _cursor = Math.Max(_cursor, Math.Max(0, batch.RetentionFloor - 1));
             }
 
             IReadOnlyList<StreamEntry> entries = batch.Entries;
+            if (batch.BehindRetentionFloor && entries.Count == 0)
+            {
+                // Empty retention-floor reset batch (e.g. SqliteEventStream): drain retained entries up to head before morphing.
+                if (batch.NextSeq > 0)
+                    _cursor = Math.Max(_cursor, batch.NextSeq - 1);
+                if (owner._events is INoeStreamPosition pos)
+                    _cursor = Math.Max(_cursor, pos.HeadSeq);
+
+                _awaitingPostResetDrain = true;
+                AdvanceCursor();
+                return;
+            }
+
+            _awaitingPostResetDrain = false;
+
+            // Count lag in UTF-8 bytes and evaluate lag thresholds BEFORE writing this batch.
+            if (!_skipping && entries.Count > 0)
+            {
+                long batchEvents = 0;
+                long batchUtf8Bytes = 0;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    StreamEntry entry = entries[i];
+                    if (entry.Seq <= _cursor || entry.Seq <= _morphedHeadSeq)
+                        continue;
+
+                    batchEvents++;
+                    batchUtf8Bytes += Encoding.UTF8.GetByteCount(entry.PayloadJson);
+                }
+
+                if (batchEvents > 0)
+                {
+                    if (_lagEvents + batchEvents > owner._options.MaxLagEvents
+                        || _lagBytes + batchUtf8Bytes > owner._options.MaxLagBytes)
+                    {
+                        BeginSkip(FatMorphReason.LagExceeded);
+                    }
+                    else
+                    {
+                        _lagEvents += batchEvents;
+                        _lagBytes += batchUtf8Bytes;
+                    }
+                }
+            }
+
             int written = 0;
-            long bytes = 0;
             for (int i = 0; i < entries.Count; i++)
             {
                 StreamEntry entry = entries[i];
-                if (entry.Seq <= _cursor)
+                if (entry.Seq <= _cursor || entry.Seq <= _morphedHeadSeq)
                     continue;
 
                 if (!_skipping && topics.Matches(entry.Topic))
@@ -344,37 +419,16 @@ public sealed class NoeSseAppHandler
                     written++;
                 }
 
-                bytes += entry.PayloadJson.Length;
                 _cursor = entry.Seq;
             }
 
             if (batch.NextSeq > 0)
                 _cursor = Math.Max(_cursor, batch.NextSeq - 1);
 
-            bool full = entries.Count >= BatchSize;
-            if (!_skipping)
-            {
-                if (full)
-                {
-                    _lagEvents += entries.Count;
-                    _lagBytes += bytes;
-                    if (_lagEvents > owner._options.MaxLagEvents || _lagBytes > owner._options.MaxLagBytes)
-                        BeginSkip(FatMorphReason.LagExceeded);
-                }
-                else
-                {
-                    _lagEvents = 0;
-                    _lagBytes = 0;
-                }
-            }
+            AdvanceCursor();
 
             if (written > 0)
                 await stream.FlushAsync(ct).ConfigureAwait(false);
-
-            AdvanceCursor();
-
-            if (_skipping && !full)
-                await FinishSkipAsync(topics).ConfigureAwait(false);
         }
 
         private void BeginSkip(FatMorphReason reason)
@@ -387,9 +441,14 @@ public sealed class NoeSseAppHandler
 
         private async ValueTask FinishSkipAsync(TopicSet topics)
         {
+            if (owner._events is INoeStreamPosition pos)
+                _cursor = Math.Max(_cursor, pos.HeadSeq);
+
             _skipping = false;
+            _awaitingPostResetDrain = false;
             _lagEvents = 0;
             _lagBytes = 0;
+            _morphedHeadSeq = Math.Max(_morphedHeadSeq, _cursor);
             AdvanceCursor();
 
             if (_pendingMorph is not { } reason)

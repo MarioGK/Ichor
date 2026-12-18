@@ -19,7 +19,7 @@ const DEFAULT_SLASH_COMMANDS = [
   { name: "clear", description: "Clear the current composer draft" },
 ];
 
-const DELIVERY_MODES = new Set(["steer", "interrupt", "queue"]);
+const DELIVERY_MODES = new Set(["steer", "interrupt", "queue", "queued", "send"]);
 
 function generateUuidV7() {
   const bytes = new Uint8Array(16);
@@ -1078,17 +1078,21 @@ export class NoeComposerElement extends HTMLElement {
     const normalized = Array.isArray(items)
       ? items
           .filter((item) => item && typeof item === "object")
-          .map((item) => ({
-            clientCommandId: String(item.clientCommandId ?? item.id ?? generateUuidV7()),
-            threadId: String(item.threadId ?? threadId),
-            text: String(item.text ?? item.content ?? ""),
-            mode: "queue",
-            aside: Boolean(item.aside || item.kind === "aside"),
-            kind: item.aside || item.kind === "aside" ? "aside" : "message",
-            attachments: Array.isArray(item.attachments) ? item.attachments : [],
-            status: String(item.status ?? "queued"),
-            error: typeof item.error === "string" ? item.error : "",
-          }))
+          .map((item) => {
+            const commandId = String(item.clientCommandId ?? item.messageId ?? item.id ?? generateUuidV7());
+            return {
+              clientCommandId: commandId,
+              messageId: String(item.messageId ?? commandId),
+              threadId: String(item.threadId ?? threadId),
+              text: String(item.text ?? item.content ?? ""),
+              mode: "queued",
+              aside: Boolean(item.aside || item.kind === "aside"),
+              kind: item.aside || item.kind === "aside" ? "aside" : "message",
+              attachments: Array.isArray(item.attachments) ? item.attachments : [],
+              status: String(item.status ?? "queued"),
+              error: typeof item.error === "string" ? item.error : "",
+            };
+          })
       : [];
     this._queuesByThread.set(threadId, normalized);
     this._renderQueue();
@@ -1889,12 +1893,15 @@ export class NoeComposerElement extends HTMLElement {
     const [item] = queue.splice(idx, 1);
     this._renderQueue();
 
+    const reusedCommandId = item.clientCommandId || item.messageId || generateUuidV7();
+    const reusedMessageId = item.messageId || reusedCommandId;
     const payload = {
-      clientCommandId: generateUuidV7(),
-      promoteFromCommandId: item.clientCommandId,
+      clientCommandId: reusedCommandId,
+      messageId: reusedMessageId,
+      promoteFromCommandId: reusedCommandId,
       threadId: item.threadId || this.threadId,
       text: item.text,
-      mode: "steer",
+      mode: "send",
       aside: item.aside,
       kind: item.aside ? "aside" : "message",
       attachments: item.attachments,
@@ -1981,7 +1988,8 @@ export class NoeComposerElement extends HTMLElement {
       return;
     }
 
-    const mode = DELIVERY_MODES.has(requestedMode) ? requestedMode : "steer";
+    const isQueued = requestedMode === "queue" || requestedMode === "queued";
+    const mode = isQueued ? "queued" : DELIVERY_MODES.has(requestedMode) ? requestedMode : "steer";
     let text = this._els.textarea.value;
     let aside = this._aside;
 
@@ -1998,8 +2006,10 @@ export class NoeComposerElement extends HTMLElement {
 
     if (!trimmed && readyAttachments.length === 0) return;
 
+    const commandId = generateUuidV7();
     const payload = {
-      clientCommandId: generateUuidV7(),
+      clientCommandId: commandId,
+      messageId: commandId,
       threadId: this.threadId,
       text: trimmed,
       mode,
@@ -2013,7 +2023,7 @@ export class NoeComposerElement extends HTMLElement {
     this._closePopup();
     this._clearError();
 
-    if (mode === "queue") {
+    if (isQueued) {
       const queue = this._getQueue(this.threadId);
       queue.push({ ...payload, status: "queued", error: "" });
       this._renderQueue();
@@ -2022,7 +2032,7 @@ export class NoeComposerElement extends HTMLElement {
 
     const ok = await this._dispatchAndSubmit(payload);
 
-    if (ok && mode !== "queue") {
+    if (ok && !isQueued) {
       this.clearDraft();
       if (this._aside && prefixMatch) {
         this._renderAsideState();
@@ -2064,6 +2074,7 @@ export class NoeComposerElement extends HTMLElement {
         },
         body: JSON.stringify({
           clientCommandId: payload.clientCommandId,
+          messageId: payload.messageId ?? payload.clientCommandId,
           promoteFromCommandId: payload.promoteFromCommandId,
           text: payload.text,
           mode: payload.mode,
@@ -2079,7 +2090,7 @@ export class NoeComposerElement extends HTMLElement {
         throw new Error(`Send failed (HTTP ${response.status})`);
       }
 
-      if (payload.mode === "queue") {
+      if (payload.mode === "queue" || payload.mode === "queued") {
         const queue = this._getQueue(payload.threadId);
         const item = queue.find((q) => q.clientCommandId === payload.clientCommandId);
         if (item) {
@@ -2094,6 +2105,7 @@ export class NoeComposerElement extends HTMLElement {
           composed: true,
           detail: {
             clientCommandId: payload.clientCommandId,
+            messageId: payload.messageId ?? payload.clientCommandId,
             threadId: payload.threadId,
             mode: payload.mode,
             status: response.status,
@@ -2104,7 +2116,7 @@ export class NoeComposerElement extends HTMLElement {
     } catch (err) {
       if (err?.name === "AbortError") return false;
       const message = err instanceof Error ? err.message : "Failed to send message";
-      if (payload.mode === "queue") {
+      if (payload.mode === "queue" || payload.mode === "queued") {
         const queue = this._getQueue(payload.threadId);
         const item = queue.find((q) => q.clientCommandId === payload.clientCommandId);
         if (item) {

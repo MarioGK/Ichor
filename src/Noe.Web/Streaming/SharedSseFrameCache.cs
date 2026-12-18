@@ -24,28 +24,42 @@ public sealed class SharedSseFrameCache
 {
     public const int DefaultMaxEntries = 4096;
     public const long DefaultMaxBytes = 16L * 1024 * 1024;
+    public const int DefaultMaxInFlight = 256;
 
     private readonly Lock _gate = new();
     private readonly Dictionary<SseFrameKey, Entry> _entries = [];
     private readonly LinkedList<SseFrameKey> _order = new();
+    private readonly SemaphoreSlim _inFlightGate;
     private readonly int _maxEntries;
     private readonly long _maxBytes;
+    private readonly int _maxInFlight;
     private long _bytes;
     private long _renders;
     private long _hits;
 
     public SharedSseFrameCache(int maxEntries = DefaultMaxEntries, long maxBytes = DefaultMaxBytes)
+        : this(maxEntries, maxBytes, Math.Clamp(maxEntries, 1, DefaultMaxInFlight))
+    {
+    }
+
+    public SharedSseFrameCache(int maxEntries, long maxBytes, int maxInFlight)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxInFlight, 1);
         _maxEntries = maxEntries;
         _maxBytes = maxBytes;
+        _maxInFlight = Math.Min(maxInFlight, maxEntries);
+        _inFlightGate = new SemaphoreSlim(_maxInFlight, _maxInFlight);
     }
 
     public SharedSseFrameCache(IOptions<NoeWebStreamingOptions> options)
         : this(options.Value.FrameCacheMaxEntries, options.Value.FrameCacheMaxBytes)
     {
     }
+
+    /// <summary>Maximum concurrent in-flight renders permitted before callers wait for admission.</summary>
+    public int MaxInFlight => _maxInFlight;
 
     /// <summary>Renders started (cache misses).</summary>
     public long Renders => Interlocked.Read(ref _renders);
@@ -106,39 +120,133 @@ public sealed class SharedSseFrameCache
         ArgumentNullException.ThrowIfNull(key.Kind);
         ArgumentNullException.ThrowIfNull(render);
 
-        Entry? entry;
-        bool owner = false;
         lock (_gate)
         {
-            if (_entries.TryGetValue(key, out entry))
+            if (_entries.TryGetValue(key, out Entry? existing))
             {
                 Interlocked.Increment(ref _hits);
+                if (existing.Task.IsCompletedSuccessfully)
+                    return ValueTask.FromResult(existing.Task.Result);
+
+                existing.Waiters++;
+                return WaitForEntryAsync(existing, ct);
             }
-            else
+        }
+
+        return GetOrRenderMissAsync(key, state, render, ct);
+    }
+
+    public void Clear()
+    {
+        List<CancellationTokenSource>? toCancel = null;
+        lock (_gate)
+        {
+            foreach (Entry entry in _entries.Values)
             {
-                entry = new Entry(_order.AddLast(key));
-                _entries.Add(key, entry);
-                owner = true;
-                Interlocked.Increment(ref _renders);
+                if (!entry.Completed && entry.Waiters == 0)
+                    (toCancel ??= []).Add(entry.RenderCts);
             }
+
+            _entries.Clear();
+            _order.Clear();
+            _bytes = 0;
+        }
+
+        if (toCancel is not null)
+        {
+            foreach (CancellationTokenSource cts in toCancel)
+            {
+                try { cts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private async ValueTask<ReadOnlyMemory<byte>> GetOrRenderMissAsync<TState>(
+        SseFrameKey key,
+        TState state,
+        Func<TState, CancellationToken, ValueTask<ReadOnlyMemory<byte>>> render,
+        CancellationToken ct)
+    {
+        await _inFlightGate.WaitAsync(ct).ConfigureAwait(false);
+
+        Entry? entry = null;
+        bool owner = false;
+        bool releaseSlotImmediately = false;
+        try
+        {
+            lock (_gate)
+            {
+                if (_entries.TryGetValue(key, out Entry? existing))
+                {
+                    releaseSlotImmediately = true;
+                    Interlocked.Increment(ref _hits);
+                    if (existing.Task.IsCompletedSuccessfully)
+                        return existing.Task.Result;
+
+                    existing.Waiters++;
+                    entry = existing;
+                }
+                else
+                {
+                    // Make room within _maxEntries before admitting the new in-flight slot.
+                    EvictForAdmissionUnsafe();
+                    entry = new Entry(_order.AddLast(key)) { Waiters = 1 };
+                    _entries.Add(key, entry);
+                    owner = true;
+                    Interlocked.Increment(ref _renders);
+                }
+            }
+        }
+        finally
+        {
+            if (releaseSlotImmediately)
+                _inFlightGate.Release();
         }
 
         if (owner)
             _ = RenderAsync(key, entry, state, render);
 
-        Task<ReadOnlyMemory<byte>> task = entry.Task;
-        return task.IsCompletedSuccessfully
-            ? ValueTask.FromResult(task.Result)
-            : new ValueTask<ReadOnlyMemory<byte>>(task.WaitAsync(ct));
+        return await WaitForEntryAsync(entry, ct).ConfigureAwait(false);
     }
 
-    public void Clear()
+    private async ValueTask<ReadOnlyMemory<byte>> WaitForEntryAsync(Entry entry, CancellationToken ct)
     {
-        lock (_gate)
+        bool decremented = false;
+        try
         {
-            _entries.Clear();
-            _order.Clear();
-            _bytes = 0;
+            return await entry.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            CancellationTokenSource? toCancel = null;
+            lock (_gate)
+            {
+                decremented = true;
+                if (entry.Waiters > 0)
+                    entry.Waiters--;
+                if (entry.Waiters == 0 && !entry.Completed)
+                    toCancel = entry.RenderCts;
+            }
+
+            if (toCancel is not null)
+            {
+                try { await toCancel.CancelAsync().ConfigureAwait(false); }
+                catch (ObjectDisposedException) { }
+            }
+
+            throw;
+        }
+        finally
+        {
+            if (!decremented)
+            {
+                lock (_gate)
+                {
+                    if (entry.Waiters > 0)
+                        entry.Waiters--;
+                }
+            }
         }
     }
 
@@ -148,37 +256,85 @@ public sealed class SharedSseFrameCache
         TState state,
         Func<TState, CancellationToken, ValueTask<ReadOnlyMemory<byte>>> render)
     {
-        ReadOnlyMemory<byte> frame;
         try
         {
-            frame = await render(state, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
+            ReadOnlyMemory<byte> frame;
+            try
+            {
+                frame = await render(state, entry.RenderCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException oce)
+            {
+                RemoveEntryLocked(key, entry);
+                entry.Completion.TrySetCanceled(oce.CancellationToken);
+                return;
+            }
+            catch (Exception ex)
+            {
+                RemoveEntryLocked(key, entry);
+                entry.Completion.TrySetException(ex);
+                return;
+            }
+
             lock (_gate)
             {
+                entry.Completed = true;
                 if (_entries.TryGetValue(key, out Entry? current) && ReferenceEquals(current, entry))
                 {
-                    _entries.Remove(key);
-                    _order.Remove(entry.Node);
+                    if (frame.Length > _maxBytes)
+                    {
+                        // Oversized single frame: deliver to waiters without violating _maxBytes.
+                        _entries.Remove(key);
+                        _order.Remove(entry.Node);
+                    }
+                    else
+                    {
+                        entry.Size = frame.Length;
+                        _bytes += frame.Length;
+                        EvictUnsafe();
+                    }
                 }
             }
 
-            entry.Completion.TrySetException(ex);
-            return;
+            entry.Completion.TrySetResult(frame);
         }
+        finally
+        {
+            _inFlightGate.Release();
+            entry.RenderCts.Dispose();
+        }
+    }
 
+    private void RemoveEntryLocked(SseFrameKey key, Entry entry)
+    {
         lock (_gate)
         {
+            entry.Completed = true;
             if (_entries.TryGetValue(key, out Entry? current) && ReferenceEquals(current, entry))
             {
-                entry.Size = frame.Length;
-                _bytes += frame.Length;
-                EvictUnsafe();
+                _entries.Remove(key);
+                _order.Remove(entry.Node);
+                if (entry.Size > 0)
+                    _bytes -= entry.Size;
             }
         }
+    }
 
-        entry.Completion.TrySetResult(frame);
+    private void EvictForAdmissionUnsafe()
+    {
+        LinkedListNode<SseFrameKey>? node = _order.First;
+        while (node is not null && _entries.Count >= _maxEntries)
+        {
+            LinkedListNode<SseFrameKey>? next = node.Next;
+            if (_entries.TryGetValue(node.Value, out Entry? victim) && victim.Size >= 0)
+            {
+                _entries.Remove(node.Value);
+                _order.Remove(node);
+                _bytes -= victim.Size;
+            }
+
+            node = next;
+        }
     }
 
     private void EvictUnsafe()
@@ -203,6 +359,9 @@ public sealed class SharedSseFrameCache
         public TaskCompletionSource<ReadOnlyMemory<byte>> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<ReadOnlyMemory<byte>> Task => Completion.Task;
         public LinkedListNode<SseFrameKey> Node { get; } = node;
+        public CancellationTokenSource RenderCts { get; } = new();
+        public int Waiters { get; set; }
+        public bool Completed { get; set; }
         public int Size { get; set; } = -1;
     }
 }
