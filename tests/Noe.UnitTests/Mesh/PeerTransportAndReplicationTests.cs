@@ -12,7 +12,7 @@ using Noe.Primitives;
 
 namespace Noe.UnitTests.Mesh;
 
-public sealed class PeerTransportAndReplicationTests : IDisposable
+public sealed partial class PeerTransportAndReplicationTests : IDisposable
 {
     private readonly string _tempRoot;
 
@@ -1056,7 +1056,7 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         var threadId = new ThreadId("thread-h20");
         var sameGen = new JournalGeneration(1);
 
-        await formerStore.AppendAsync(threadId, sameGen, new OwnerEpoch(1), """{"writer":"former"}""");
+        var formerTip = await formerStore.AppendAsync(threadId, sameGen, new OwnerEpoch(1), """{"writer":"former"}""");
         var staleChunk = await formerStore.ReadChunkAsync(threadId, sameGen, 0, maxBytes: 4096);
 
         await currentStore.AppendAsync(threadId, sameGen, new OwnerEpoch(2), """{"writer":"current"}""");
@@ -1113,10 +1113,17 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         var validRes = await dstRep.PutChunkAsync(validFrame, CancellationToken.None);
         Assert.True(validRes.IsSuccess);
 
-        // Historical recovery path explicitly accepts older-epoch frames up to local authoritative epoch.
+        // Historical recovery accepts old epochs only within the registered committed prefix.
         var (histDstStore, histDstCas, histDstRefs) = CreateNodeStorage("dst-h20-hist");
         var histRep = new JournalAttachmentReplicator(anchor.PeerId, histDstStore, histDstCas, histDstRefs, ownershipResolver: resolver);
         histRep.RegisterExpectedGeneration(threadId, sameGen);
+        var unregistered = await histRep.PutChunkAsync(staleFrame, isHistoricalRecovery: true);
+        Assert.False(unregistered.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, unregistered.Error.Code);
+        Assert.Null(await histDstRefs.GetReferenceAsync(threadId, sameGen));
+
+        histRep.RegisterHistoricalBoundary(threadId, sameGen,
+            new CommittedHistoricalBoundary(formerTip.Reference.ByteEnd, formerTip.Reference.Sha256, new OwnerEpoch(1)));
         var histRes = await histRep.PutChunkAsync(staleFrame, isHistoricalRecovery: true, CancellationToken.None);
         Assert.True(histRes.IsSuccess);
     }
@@ -1274,7 +1281,7 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
             await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
         }
 
-        // 4. Ownership changing mid-append causes post-append check to reject ack with StaleEpoch.
+        // 4. Ownership changes after pre-verification but before the durable reference commit.
         var (flipStore, flipCas, flipRefs) = CreateNodeStorage("dst-h5-flip");
         var flipResolver = new FlippingOwnershipResolver(
             authoritative,
@@ -1285,6 +1292,9 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         var flipRes = await flipRep.PutChunkAsync(flipFrame, CancellationToken.None);
         Assert.False(flipRes.IsSuccess);
         Assert.Equal(NoeErrorCode.StaleEpoch, flipRes.Error.Code);
+        Assert.Null(await flipRefs.GetReferenceAsync(threadId, gen));
+        Assert.Equal(0, new FileInfo(flipStore.GetJournalPath(threadId, gen)).Length);
+        Assert.Null((await flipStore.RecoverAsync(threadId, gen)).FinalReference);
 
         // 5. Explicit legacy/test mode allows null resolver when opted in.
         var (legStore, legCas, legRefs) = CreateNodeStorage("dst-h5-legacy");
@@ -1329,7 +1339,8 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.True(await txA.AttachChannelAsync(server));
 
         var resolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = currentOwnership });
-        var srcRep = new JournalAttachmentReplicator(owner2.PeerId, srcStore, srcCas, srcRefs);
+        var chunkOptions = new JournalReplicationOptions();
+        var srcRep = new JournalAttachmentReplicator(owner2.PeerId, srcStore, srcCas, srcRefs, chunkOptions);
         var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: resolver);
         dstRep.RegisterExpectedGeneration(threadId, gen);
         dstRep.RegisterHistoricalBoundary(threadId, gen, boundary);
@@ -1345,10 +1356,12 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
             Assert.Equal(NoeErrorCode.ValidationFailed, rejectedLive.Error.Code);
 
             // With matching committed historical boundary, epoch-1 prefix AND epoch-2 suffix both replicate!
+            // Force two historical RPCs before the suffix. The first response only reports staging.
+            chunkOptions.MaxChunkBytes = (int)p1.Reference.ByteEnd;
             var okRes = await srcRep.ReplicateThreadAsync(currentOwnership, gen, txS, historicalBoundary: boundary);
             Assert.True(okRes.IsSuccess);
             Assert.Equal(await srcRefs.GetReferenceAsync(threadId, gen), await dstRefs.GetReferenceAsync(threadId, gen));
-            Assert.True(okRes.Value.ChunksSent >= 2);
+            Assert.Equal(3, okRes.Value.ChunksSent);
         }
         finally
         {
@@ -1373,6 +1386,10 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         var badSuffix = await badSrcStore.AppendAsync(threadId, gen, epoch1, """{"phase":"forged-epoch1-suffix"}""");
         var badSuffixChunk = await badSrcStore.ReadChunkAsync(threadId, gen, boundary.ByteEnd, maxBytes: 4096);
         var badSuffixFrame = new JournalChunkFrame(currentOwnership, gen, boundary.ByteEnd, badSuffixChunk.Bytes, badSuffixChunk.ChunkDigest);
+        var beyond = await suffixDstRep.PutChunkAsync(badSuffixFrame, isHistoricalRecovery: true);
+        Assert.False(beyond.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, beyond.Error.Code);
+        Assert.Equal(p2.Reference, await suffixDstRefs.GetReferenceAsync(threadId, gen));
         var badSuffixRes = await suffixDstRep.PutChunkAsync(badSuffixFrame, CancellationToken.None);
         Assert.False(badSuffixRes.IsSuccess);
         Assert.Equal(NoeErrorCode.StaleEpoch, badSuffixRes.Error.Code);

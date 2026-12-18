@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 using Noe.Data.Journals;
 using Noe.Mesh.Transport;
@@ -54,7 +55,8 @@ public static class NoeMeshTransportServiceCollectionExtensions
                 sp.GetRequiredService<IJournalReferenceStore>(),
                 sp.GetRequiredService<JournalReplicationOptions>(),
                 sp.GetRequiredService<TimeProvider>(),
-                sp.GetService<IAuthoritativeThreadOwnershipResolver>()));
+                sp.GetService<IAuthoritativeThreadOwnershipResolver>(),
+                sp.GetService<ISqliteWriteExecutor>()));
 
         services.TryAddSingleton<IJournalReplicator>(sp => sp.GetRequiredService<JournalAttachmentReplicator>());
 
