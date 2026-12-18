@@ -670,6 +670,90 @@ public sealed class WebPushTests
         Assert.True(delBody.Removed);
     }
 
+    [Fact]
+    public async Task PushEndpoints_Unsubscribe_SupportsChunkedJsonBodyWithNullContentLength_AndRejectsInvalidBody()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddSingleton<INoeQueue>(new FakeNoeQueue());
+        builder.Services.AddSingleton<IWebPushSender>(new FakeWebPushSender());
+        builder.Services.AddNoeWebPush(opts => opts.Subject = "mailto:ops@noe.example");
+
+        await using WebApplication app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapNoePushEndpoints();
+        await app.StartAsync();
+
+        HttpClient client = app.GetTestClient();
+
+        // Subscribe first.
+        using var subReq = new HttpRequestMessage(HttpMethod.Post, PushEndpoints.SubscribeRoute)
+        {
+            Content = JsonContent.Create(new
+            {
+                endpoint = ValidFcmEndpoint,
+                keys = new { p256dh = SampleP256dh, auth = SampleAuth }
+            })
+        };
+        subReq.Headers.Add("X-Test-User", "user-chunked");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(subReq)).StatusCode);
+
+        // DELETE with chunked JSON body (ContentLength == null) must deserialize and remove subscription.
+        var chunkedContent = new UnknownLengthJsonContent(
+            JsonSerializer.Serialize(new { endpoint = ValidFcmEndpoint }));
+        Assert.Null(chunkedContent.Headers.ContentLength);
+
+        using var delReq = new HttpRequestMessage(HttpMethod.Delete, PushEndpoints.UnsubscribeRoute)
+        {
+            Content = chunkedContent
+        };
+        delReq.Headers.TransferEncodingChunked = true;
+        delReq.Headers.Add("X-Test-User", "user-chunked");
+        HttpResponseMessage delResp = await client.SendAsync(delReq);
+        Assert.Equal(HttpStatusCode.OK, delResp.StatusCode);
+        PushUnsubscribeResponse? delBody = await delResp.Content.ReadFromJsonAsync<PushUnsubscribeResponse>();
+        Assert.NotNull(delBody);
+        Assert.True(delBody.Removed);
+
+        // Empty chunked body returns 400 (never 500).
+        using var emptyReq = new HttpRequestMessage(HttpMethod.Delete, PushEndpoints.UnsubscribeRoute)
+        {
+            Content = new UnknownLengthJsonContent(string.Empty)
+        };
+        emptyReq.Headers.TransferEncodingChunked = true;
+        emptyReq.Headers.Add("X-Test-User", "user-chunked");
+        HttpResponseMessage emptyResp = await client.SendAsync(emptyReq);
+        Assert.Equal(HttpStatusCode.BadRequest, emptyResp.StatusCode);
+
+        // Malformed chunked JSON body returns 400 (never 500).
+        using var badReq = new HttpRequestMessage(HttpMethod.Delete, PushEndpoints.UnsubscribeRoute)
+        {
+            Content = new UnknownLengthJsonContent("{not-json")
+        };
+        badReq.Headers.TransferEncodingChunked = true;
+        badReq.Headers.Add("X-Test-User", "user-chunked");
+        HttpResponseMessage badResp = await client.SendAsync(badReq);
+        Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+    }
+
+    private sealed class UnknownLengthJsonContent(string payload) : HttpContent
+    {
+        private readonly byte[] _bytes = Encoding.UTF8.GetBytes(payload);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(_bytes, 0, _bytes.Length);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Test fakes
     // -------------------------------------------------------------------------

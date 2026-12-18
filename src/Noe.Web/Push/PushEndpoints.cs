@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
@@ -118,7 +119,8 @@ public static class PushEndpoints
         }
 
         string? endpoint = context.Request.Query["endpoint"].ToString();
-        if (string.IsNullOrWhiteSpace(endpoint) && context.Request.ContentLength is > 0)
+        if (string.IsNullOrWhiteSpace(endpoint)
+            && context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
         {
             try
             {
