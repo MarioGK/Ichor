@@ -1,0 +1,213 @@
+<div class="noe-settings-skills" style="display:flex;flex-direction:column;gap:var(--noe-space-4);" @attributes="AdditionalAttributes">
+    @if (PendingShadowCount > 0)
+    {
+        <div class="noe-snapshot-banner"
+             role="alert"
+             style="border-color:color-mix(in oklab, var(--noe-needs-you) 44%, transparent);background:color-mix(in oklab, var(--noe-needs-you) 10%, var(--noe-surface-1));">
+            <div class="noe-snapshot-banner__text">
+                <NoeIcon Name="alert-triangle" Size="NoeSize.Sm" />
+                <span>
+                    @PendingShadowCount.ToString(CultureInfo.InvariantCulture) skill(s) attempting to shadow a privileged built-in — <strong>Pending owner approval</strong>.
+                </span>
+            </div>
+            <NoeBadge Variant="NoeBadgeVariant.NeedsYou" Text="Pending owner approval" />
+        </div>
+    }
+    else
+    {
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-md);background:var(--noe-surface-1);font-size:var(--noe-text-xs);color:var(--noe-text-muted);">
+            <span style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                <NoeIcon Name="shield" Size="NoeSize.Sm" />
+                <span>Repository skills shadowing privileged built-ins (permissions beyond <code class="noe-mono">read</code>) stay blocked as <strong>Pending owner approval</strong>.</span>
+            </span>
+            <NoeBadge Variant="NoeBadgeVariant.Outline" Text="Merkle SHA-256 locked" />
+        </div>
+    }
+
+    <section class="noe-card" aria-label="Hash-locked skill registry">
+        <header class="noe-card__header">
+            <div style="display:flex;flex-direction:column;gap:4px;">
+                <h2 class="noe-card__title" style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                    <NoeIcon Name="sparkles" Size="NoeSize.Sm" />
+                    <span>Skill Registry</span>
+                </h2>
+                <p class="noe-card__subtitle">
+                    Incremental SHA-256 manifest sync with hash-guarded <code class="noe-mono">AGENTS.md</code> / <code class="noe-mono">CLAUDE.md</code> writes. Active runs pin skill versions.
+                </p>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);">
+                <button type="button"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
+                        disabled="@(!CanEdit)"
+                        data-on:click="@(CanEdit ? "@post('/cmd/skills/sync')" : null)">
+                    <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
+                    <span>Sync all sandboxes</span>
+                </button>
+                <button type="button"
+                        class="noe-btn noe-btn--primary noe-btn--sm"
+                        disabled="@(!CanEdit)"
+                        data-on:click="document.getElementById('skills-add-dialog')?.showModal()">
+                    <NoeIcon Name="plus" Size="NoeSize.Xs" />
+                    <span>Add skill</span>
+                </button>
+            </div>
+        </header>
+
+        <div class="noe-card__body" style="padding:0;">
+            <NoeTable TItem="SkillRowView"
+                      Items="@ResolvedSkills"
+                      Caption="Hash-locked skill registry with origin, SHA-256 Merkle digest, and shadow approval state"
+                      Compact="true"
+                      EmptyTitle="No skills registered"
+                      EmptyBody="Register built-in, workspace, repository, or local import skills."
+                      EmptyIcon="sparkles">
+                <HeaderTemplate>
+                    <th scope="col">Skill</th>
+                    <th scope="col">Origin</th>
+                    <th scope="col">SHA-256 Merkle</th>
+                    <th scope="col">Permissions</th>
+                    <th scope="col">Approval</th>
+                    <th scope="col" class="is-num">Actions</th>
+                </HeaderTemplate>
+                <RowTemplate Context="skill">
+                    @{
+                        var escId = SettingsFormatting.EscapeSegment(skill.SkillId);
+                        var approveAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/skills/{escId}/approve");
+                        var removeAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/skills/{escId}/remove");
+                        var originLabel = SettingsFormatting.NormalizeSkillOrigin(skill.Origin);
+                        var isBuiltIn = string.Equals(originLabel, "BuiltIn", StringComparison.Ordinal);
+                    }
+                    <tr data-skill-id="@skill.SkillId" data-skill-origin="@originLabel">
+                        <td>
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                                <code class="noe-mono" style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">@skill.Name</code>
+                                <NoeBadge Variant="NoeBadgeVariant.Mono" Text="@($"v{skill.Version}")" />
+                            </div>
+                        </td>
+                        <td>
+                            <NoeBadge Variant="@OriginVariant(originLabel)" Text="@originLabel" />
+                        </td>
+                        <td>
+                            <code class="noe-mono" title="Truncated SHA-256 Merkle digest" style="font-size:var(--noe-text-2xs);color:var(--noe-text-muted);">
+                                @SettingsFormatting.ShortDigest(skill.Sha256Digest, 12)
+                            </code>
+                        </td>
+                        <td>
+                            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                                @foreach (var perm in skill.Permissions)
+                                {
+                                    <span class="noe-grant-chip noe-mono">@perm</span>
+                                }
+                            </div>
+                        </td>
+                        <td>
+                            @if (skill.PendingOwnerApproval)
+                            {
+                                <div style="display:flex;flex-direction:column;gap:2px;align-items:flex-start;">
+                                    <NoeBadge Variant="NoeBadgeVariant.NeedsYou" Icon="alert-triangle" Text="Pending owner approval" />
+                                    @if (skill.ShadowsPrivilegedBuiltIn)
+                                    {
+                                        <span class="noe-faint" style="font-size:var(--noe-text-2xs);">Shadows privileged built-in</span>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
+                                <NoeBadge Variant="NoeBadgeVariant.Verified" Icon="check" Text="Active" />
+                            }
+                        </td>
+                        <td class="is-num">
+                            <div style="display:inline-flex;align-items:center;gap:var(--noe-space-1-5);">
+                                @if (skill.PendingOwnerApproval)
+                                {
+                                    if (EffectiveIsOwner)
+                                    {
+                                        <button type="button"
+                                                class="noe-btn noe-btn--primary noe-btn--sm"
+                                                aria-label="@($"Approve shadowed skill {skill.Name}")"
+                                                title="@(StepUpActive ? "Approve privileged built-in shadow" : "Requires step-up verification")"
+                                                data-on:click="@approveAction">
+                                            <NoeIcon Name="check" Size="NoeSize.Xs" />
+                                            <span>Approve</span>
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Owner only" />
+                                    }
+                                }
+                                <button type="button"
+                                        class="noe-btn noe-btn--danger noe-btn--sm"
+                                        disabled="@(!CanEdit || isBuiltIn)"
+                                        aria-label="@($"Remove skill {skill.Name}")"
+                                        title="@(isBuiltIn ? "Built-in skills cannot be removed" : CanEdit ? $"Remove {skill.Name}" : "Read-only viewer role")"
+                                        data-on:click="@(CanEdit && !isBuiltIn ? removeAction : null)">
+                                    <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                                    <span>Remove</span>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                </RowTemplate>
+            </NoeTable>
+        </div>
+    </section>
+
+    <NoeDialog Id="skills-add-dialog" Title="Add Skill" Size="NoeSize.Md">
+        <form method="post"
+              action="/cmd/skills/add"
+              data-on:submit__prevent="@@post('/cmd/skills/add', {contentType: 'form'})"
+              style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+            <div class="noe-field">
+                <label class="noe-label" for="skill-add-name">Skill name</label>
+                <input id="skill-add-name" name="name" type="text" class="noe-input noe-mono" placeholder="dotnet-build-verify" required />
+            </div>
+            <div class="noe-field">
+                <label class="noe-label" for="skill-add-origin">Origin</label>
+                <select id="skill-add-origin" name="origin" class="noe-select noe-mono">
+                    <option value="Workspace">Workspace</option>
+                    <option value="Repository">Repository</option>
+                    <option value="LocalImport">LocalImport</option>
+                    <option value="BuiltIn">BuiltIn</option>
+                </select>
+            </div>
+            <div class="noe-field">
+                <label class="noe-label" for="skill-add-ref">Path or commit reference</label>
+                <input id="skill-add-ref" name="reference" type="text" class="noe-input noe-mono" placeholder=".noe/skills/verify" required />
+            </div>
+            <div class="noe-field">
+                <label class="noe-label" for="skill-add-perms">Declared permissions <span class="noe-faint">(comma-separated)</span></label>
+                <input id="skill-add-perms" name="permissions" type="text" class="noe-input noe-mono" placeholder="fs:read, shell:dotnet" />
+                <span class="noe-help">Any skill requesting permissions beyond <code class="noe-mono">read</code> while shadowing a built-in enters Pending owner approval.</span>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+                <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">
+                    <NoeIcon Name="plus" Size="NoeSize.Xs" />
+                    <span>Register skill</span>
+                </button>
+            </div>
+        </form>
+    </NoeDialog>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<SkillRowView>? Skills { get; set; }
+    [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public bool StepUpActive { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private IReadOnlyList<SkillRowView> ResolvedSkills => Skills ?? [];
+    private bool CanEdit => ViewerRole != WorkspaceRole.Viewer;
+    private bool EffectiveIsOwner => IsOwner || ViewerRole == WorkspaceRole.Owner;
+    private int PendingShadowCount => ResolvedSkills.Count(static s => s.PendingOwnerApproval);
+
+    private static NoeBadgeVariant OriginVariant(string origin) => origin switch
+    {
+        "BuiltIn" => NoeBadgeVariant.Accent,
+        "Workspace" => NoeBadgeVariant.Coding,
+        "Repository" => NoeBadgeVariant.Review,
+        "LocalImport" => NoeBadgeVariant.Pm,
+        _ => NoeBadgeVariant.Outline
+    };
+}
