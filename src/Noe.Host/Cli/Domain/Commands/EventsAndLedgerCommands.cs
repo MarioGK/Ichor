@@ -1,0 +1,359 @@
+using System.Globalization;
+using System.Text.Json;
+using Noe.Contracts.Events;
+using Noe.Events.Bus;
+using Noe.Events.Catalog;
+using XenoAtom.CommandLine;
+using Command = XenoAtom.CommandLine.Command;
+
+namespace Noe.Host.Cli.Domain;
+
+public static partial class DomainCliCommandGroup
+{
+    // -----------------------------------------------------------------------
+    // 7. events (ZERO user-cron: NO schedule/cron subcommands!)
+    // -----------------------------------------------------------------------
+    private static Command CreateEventsCommand(DomainCliContext context)
+    {
+        var group = Group("events", "Inspect and emit reactive events (custom.* only; zero user-cron).");
+        group.Add(CreateEventsCatalogCommand(context));
+        group.Add(CreateEventsHandlersCommand(context));
+        group.Add(CreateEventsEmitCommand(context));
+        group.Add(CreateEventsReplayCommand(context));
+        group.Add(CreateEventsRunsCommand(context));
+        return group;
+    }
+
+    private static Command CreateEventsCatalogCommand(DomainCliContext context)
+    {
+        var json = false;
+        var cmd = Leaf("catalog", "List all system event types in the reactive event catalog.");
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            var result = await context.Backends.Events.GetCatalogAsync(ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.EventCatalogView);
+
+            context.Out.WriteLine($"custom prefix: {result.Value.CustomPrefix}*");
+            foreach (var name in result.Value.SystemEvents)
+                context.Out.WriteLine(name);
+            context.Out.WriteLine(result.Value.PolicyNote);
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateEventsHandlersCommand(DomainCliContext context)
+    {
+        string? project = null;
+        var json = false;
+        var cmd = Leaf("handlers", "List registered reactive event handlers.");
+        cmd.Add("project=", "Filter by project id or slug.", v => project = v);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            var result = await context.Backends.Events.ListHandlersAsync(project?.Trim(), ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListEventHandlerView);
+
+            foreach (var h in result.Value)
+                context.Out.WriteLine($"{h.HandlerId}\t{h.Name}\tproject={h.ProjectId}\tenabled={h.Enabled}\tfailures={h.FailureCount}\tevents={string.Join(",", h.SubscribedEventTypes)}");
+
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateEventsEmitCommand(DomainCliContext context)
+    {
+        string? eventType = null;
+        var payloadStdin = false;
+        var json = false;
+        var cmd = Leaf("emit", "Emit a custom.* reactive event (non-custom.* and cron/schedule types are rejected).");
+        cmd.Add("<eventType>", "Event type (must start with custom.).", v => eventType = v);
+        cmd.Add("payload-stdin", "Read JSON event payload from stdin.", v => payloadStdin = v is not null);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            if (string.IsNullOrWhiteSpace(eventType))
+                return WriteError(context, "events.type_required", "Argument <eventType> is required.", DomainCliExitCodes.InvalidArguments, json);
+
+            var trimmedType = eventType.Trim();
+            try
+            {
+                EventTypeGuards.ValidateEmitterScope(trimmedType, EventEmitterKind.User);
+            }
+            catch (RecurringScheduleForbiddenException ex)
+            {
+                return WriteError(context, "events.cron_forbidden", ex.Message, DomainCliExitCodes.InvalidArguments, json);
+            }
+            catch (EventEmitterScopeException ex)
+            {
+                return WriteError(context, "events.custom_namespace_required", ex.Message, DomainCliExitCodes.InvalidArguments, json);
+            }
+            catch (ArgumentException ex)
+            {
+                return WriteError(context, "events.invalid_type", ex.Message, DomainCliExitCodes.InvalidArguments, json);
+            }
+
+            if (!EventCatalog.IsCustomNamespace(trimmedType))
+            {
+                return WriteError(
+                    context,
+                    "events.custom_namespace_required",
+                    $"Event type '{trimmedType}' must be a valid lowercase 'custom.<name>' identifier.",
+                    DomainCliExitCodes.InvalidArguments,
+                    json);
+            }
+
+            string? payloadJson = null;
+            if (payloadStdin)
+            {
+                payloadJson = await context.In.ReadToEndAsync(ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(payloadJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(payloadJson);
+                    }
+                    catch (JsonException ex)
+                    {
+                        return WriteError(context, "events.invalid_payload", $"Invalid JSON payload on stdin: {ex.Message}", DomainCliExitCodes.InvalidArguments, json);
+                    }
+                }
+            }
+
+            var result = await context.Backends.Events.EmitAsync(new EventEmitRequest(trimmedType, payloadJson), ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.EventEmitResult);
+
+            context.Out.WriteLine(result.Value.Message);
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateEventsReplayCommand(DomainCliContext context)
+    {
+        string? eventId = null;
+        var dryRun = false;
+        var json = false;
+        var cmd = Leaf("replay", "Replay a recorded event through matching handlers.");
+        cmd.Add("<eventId>", "Event id to replay.", v => eventId = v);
+        cmd.Add("dry-run", "Simulate replay without executing side effects.", v => dryRun = v is not null);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            if (string.IsNullOrWhiteSpace(eventId))
+                return WriteError(context, "events.id_required", "Argument <eventId> is required.", DomainCliExitCodes.InvalidArguments, json);
+
+            var result = await context.Backends.Events.ReplayAsync(eventId.Trim(), dryRun, ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.EventReplayResult);
+
+            context.Out.WriteLine(result.Value.Message);
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateEventsRunsCommand(DomainCliContext context)
+    {
+        string? handler = null;
+        var limit = 20;
+        string? limitRaw = null;
+        var json = false;
+        var cmd = Leaf("runs", "List recent event handler runs.");
+        cmd.Add("handler=", "Filter by handler id.", v => handler = v);
+        cmd.Add("limit=", "Maximum number of runs to display (default 20).", v => limitRaw = v);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            if (limitRaw is not null && !int.TryParse(limitRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out limit))
+                return WriteError(context, "events.invalid_limit", $"Invalid --limit value '{limitRaw}'.", DomainCliExitCodes.InvalidArguments, json);
+
+            if (limit <= 0)
+                return WriteError(context, "events.invalid_limit", "--limit must be greater than 0.", DomainCliExitCodes.InvalidArguments, json);
+
+            var result = await context.Backends.Events.ListRunsAsync(handler?.Trim(), limit, ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListEventRunView);
+
+            foreach (var r in result.Value)
+                context.Out.WriteLine($"{r.RunId}\tevent={r.EventId}\thandler={r.HandlerId}\ttype={r.EventType}\tstatus={r.Status}");
+
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. ledger
+    // -----------------------------------------------------------------------
+    private static Command CreateLedgerCommand(DomainCliContext context)
+    {
+        var group = Group("ledger", "Inspect and resolve durable execution ledger effects.");
+        group.Add(CreateLedgerEffectsCommand(context));
+        group.Add(CreateLedgerShowCommand(context));
+        group.Add(CreateLedgerQuarantinedCommand(context));
+        group.Add(CreateLedgerResolveCommand(context));
+        return group;
+    }
+
+    private static Command CreateLedgerEffectsCommand(DomainCliContext context)
+    {
+        string? status = null;
+        var limit = 20;
+        string? limitRaw = null;
+        var json = false;
+        var cmd = Leaf("effects", "List ledger effects.");
+        cmd.Add("status=", "Filter by effect state.", v => status = v);
+        cmd.Add("limit=", "Maximum number of effects to display (default 20).", v => limitRaw = v);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            if (limitRaw is not null && !int.TryParse(limitRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out limit))
+                return WriteError(context, "ledger.invalid_limit", $"Invalid --limit value '{limitRaw}'.", DomainCliExitCodes.InvalidArguments, json);
+
+            if (limit <= 0)
+                return WriteError(context, "ledger.invalid_limit", "--limit must be greater than 0.", DomainCliExitCodes.InvalidArguments, json);
+
+            var result = await context.Backends.Ledger.ListEffectsAsync(status?.Trim(), limit, ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListLedgerEffectView);
+
+            foreach (var e in result.Value)
+                context.Out.WriteLine($"{e.EffectId}\tkind={e.EffectKind}\tstate={e.State}\tattempts={e.Attempts}\tproject={e.ProjectId}");
+
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateLedgerShowCommand(DomainCliContext context)
+    {
+        string? effectId = null;
+        var json = false;
+        var cmd = Leaf("show", "Show details for a ledger effect.");
+        cmd.Add("<effectId>", "Effect id.", v => effectId = v);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            if (string.IsNullOrWhiteSpace(effectId))
+                return WriteError(context, "ledger.effect_id_required", "Argument <effectId> is required.", DomainCliExitCodes.InvalidArguments, json);
+
+            var result = await context.Backends.Ledger.ShowEffectAsync(effectId.Trim(), ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.LedgerEffectView);
+
+            var e = result.Value;
+            context.Out.WriteLine($"id: {e.EffectId}");
+            context.Out.WriteLine($"intent: {e.IntentKey}");
+            context.Out.WriteLine($"kind: {e.EffectKind}");
+            context.Out.WriteLine($"state: {e.State}");
+            context.Out.WriteLine($"project: {e.ProjectId}");
+            context.Out.WriteLine($"attempts: {e.Attempts}");
+            context.Out.WriteLine($"plannedTerm: {e.PlannedTerm}");
+            if (e.DispatchedTerm is { } dt)
+                context.Out.WriteLine($"dispatchedTerm: {dt}");
+            if (!string.IsNullOrWhiteSpace(e.FailureReason))
+                context.Out.WriteLine($"failure: {e.FailureReason}");
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateLedgerQuarantinedCommand(DomainCliContext context)
+    {
+        var json = false;
+        var cmd = Leaf("quarantined", "List quarantined (OutcomeUnknown) ledger effects awaiting resolution.");
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            var result = await context.Backends.Ledger.ListQuarantinedAsync(ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListLedgerEffectView);
+
+            foreach (var e in result.Value)
+                context.Out.WriteLine($"{e.EffectId}\tkind={e.EffectKind}\tstate={e.State}\treason={e.FailureReason ?? "(none)"}");
+
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+
+    private static Command CreateLedgerResolveCommand(DomainCliContext context)
+    {
+        string? effectId = null;
+        string? outcome = null;
+        string? reason = null;
+        var json = false;
+        var cmd = Leaf("resolve", "Manually resolve an OutcomeUnknown ledger effect.");
+        cmd.Add("<effectId>", "Effect id.", v => effectId = v);
+        cmd.Add("outcome=", "Resolution outcome: succeeded|failed (required).", v => outcome = v);
+        cmd.Add("reason=", "Audited resolution reason (required).", v => reason = v);
+        cmd.Add("json", "Emit JSON output.", v => json = v is not null);
+        cmd.Add(async (_, _) =>
+        {
+            var ct = context.CancellationToken;
+            if (string.IsNullOrWhiteSpace(effectId))
+                return WriteError(context, "ledger.effect_id_required", "Argument <effectId> is required.", DomainCliExitCodes.InvalidArguments, json);
+
+            if (string.IsNullOrWhiteSpace(outcome))
+                return WriteError(context, "ledger.outcome_required", "Option --outcome is required (succeeded|failed).", DomainCliExitCodes.InvalidArguments, json);
+
+            var normalizedOutcome = outcome.Trim().ToLowerInvariant();
+            if (normalizedOutcome is not ("succeeded" or "failed"))
+                return WriteError(context, "ledger.invalid_outcome", $"Invalid outcome '{outcome}'. Expected succeeded or failed.", DomainCliExitCodes.InvalidArguments, json);
+
+            if (string.IsNullOrWhiteSpace(reason))
+                return WriteError(context, "ledger.reason_required", "Option --reason is required.", DomainCliExitCodes.InvalidArguments, json);
+
+            var result = await context.Backends.Ledger.ResolveAsync(
+                new LedgerResolveRequest(effectId.Trim(), normalizedOutcome, reason.Trim()), ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return WriteFailure(context, result, json);
+
+            if (json)
+                return WriteJson(context, result.Value, DomainCliJsonContext.Default.LedgerResolveResult);
+
+            var r = result.Value;
+            context.Out.WriteLine($"Resolved effect '{r.EffectId}': {r.PreviousState} -> {r.NewState} ({r.Outcome}) — {r.Reason}");
+            return DomainCliExitCodes.Success;
+        });
+        return cmd;
+    }
+}

@@ -1,0 +1,85 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Noe.Abstractions.Agents;
+using Noe.Abstractions.Events;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Sandboxes;
+using Noe.Host.Config;
+using Noe.Registry.Mcp;
+
+namespace Noe.Host.Cli.Domain;
+
+/// <summary>
+/// Dependency injection registration for all 10 Noe domain CLI command groups.
+/// Uses <c>TryAddSingleton</c> so hosts and tests can override any backend or service cleanly.
+/// </summary>
+public static class DomainCliServiceCollectionExtensions
+{
+    public static IServiceCollection AddNoeDomainCli(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.TryAddSingleton<IProjectCliBackend>(sp =>
+            new DefaultProjectCliBackend(sp.GetService<IProjectBotService>()));
+
+        services.TryAddSingleton<ISecretCliBackend>(sp =>
+            new DefaultSecretCliBackend(sp.GetService<IVaultService>()));
+
+        services.TryAddSingleton<IMcpCliBackend>(sp =>
+            new DefaultMcpCliBackend(
+                sp.GetService<IMcpRegistry>(),
+                sp.GetService<McpCompatibilityMatrix>()));
+
+        services.TryAddSingleton<ISkillCliBackend>(sp =>
+            new DefaultSkillCliBackend(sp.GetService<ISkillRegistry>()));
+
+        services.TryAddSingleton<ISandboxCliBackend>(sp =>
+            new DefaultSandboxCliBackend(
+                sp.GetService<ISandboxProvider>(),
+                sp.GetService<ISandboxBudgetService>(),
+                sp.GetService<ISandboxEvacuationService>(),
+                sp.GetService<NoeConfig>()));
+
+        services.TryAddSingleton<IImageCliBackend>(sp =>
+            new DefaultImageCliBackend(sp.GetService<ISandboxSnapshotPipeline>()));
+
+        services.TryAddSingleton<IEventsCliBackend>(sp =>
+            new DefaultEventsCliBackend(
+                sp.GetService<IEventBus>(),
+                sp.GetService<TimeProvider>()));
+
+        services.TryAddSingleton<ILedgerCliBackend>(sp =>
+            new DefaultLedgerCliBackend(sp.GetService<IExecutionLedger>()));
+
+        services.TryAddSingleton<IWorkspaceCliBackend>(sp =>
+            new DefaultWorkspaceCliBackend(sp.GetService<IIdentitySessionService>()));
+
+        services.TryAddSingleton<IShareCliBackend>(sp =>
+            new DefaultShareCliBackend(
+                sp.GetService<IShareSnapshotService>(),
+                sp.GetService<NoeConfig>(),
+                sp.GetService<TimeProvider>()));
+
+        services.TryAddSingleton(sp => new DomainCliBackends(
+            sp.GetRequiredService<IProjectCliBackend>(),
+            sp.GetRequiredService<ISecretCliBackend>(),
+            sp.GetRequiredService<IMcpCliBackend>(),
+            sp.GetRequiredService<ISkillCliBackend>(),
+            sp.GetRequiredService<ISandboxCliBackend>(),
+            sp.GetRequiredService<IImageCliBackend>(),
+            sp.GetRequiredService<IEventsCliBackend>(),
+            sp.GetRequiredService<ILedgerCliBackend>(),
+            sp.GetRequiredService<IWorkspaceCliBackend>(),
+            sp.GetRequiredService<IShareCliBackend>()));
+
+        services.TryAddSingleton(sp => new DomainCliContext(
+            sp.GetRequiredService<DomainCliBackends>(),
+            config: sp.GetService<NoeConfig>(),
+            clock: sp.GetService<TimeProvider>()));
+
+        services.TryAddSingleton<DomainCliRunner>();
+
+        return services;
+    }
+}
