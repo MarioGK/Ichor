@@ -11,6 +11,8 @@ namespace Noe.Provider.OpenCode;
 /// </summary>
 public static class NoeOpenCodeProviderServiceCollectionExtensions
 {
+    public const string ProviderKey = "opencode";
+
     public static IServiceCollection AddNoeOpenCodeProvider(
         this IServiceCollection services,
         Action<OpenCodeProviderOptions>? configure = null)
@@ -37,6 +39,9 @@ public static class NoeOpenCodeProviderServiceCollectionExtensions
             processInspector: sp.GetService<IProcessInspector>(),
             portAllocator: null,
             timeProvider: sp.GetService<TimeProvider>()));
+        services.TryAddKeyedSingleton<OpenCodeProviderFactory>(
+            ProviderKey,
+            (sp, _) => sp.GetRequiredService<OpenCodeProviderFactory>());
 
         return services;
     }

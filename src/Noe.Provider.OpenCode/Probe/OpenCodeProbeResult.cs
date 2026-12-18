@@ -27,6 +27,12 @@ public sealed record OpenCodeProbeOptions
     /// Per-endpoint probe request timeout. Defaults to 5 seconds.
     /// </summary>
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    public override string ToString()
+    {
+        var passwordDisplay = string.IsNullOrEmpty(ServerPassword) ? "<null>" : "<redacted>";
+        return $"OpenCodeProbeOptions {{ ServerPassword = {passwordDisplay}, RequestTimeout = {RequestTimeout} }}";
+    }
 }
 
 /// <summary>

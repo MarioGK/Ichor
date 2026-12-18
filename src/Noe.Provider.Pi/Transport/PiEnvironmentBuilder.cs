@@ -156,10 +156,22 @@ public static class PiEnvironmentBuilder
         {
             foreach (var (key, value) in explicitOverrides)
             {
-                if (!string.IsNullOrWhiteSpace(key))
+                if (string.IsNullOrWhiteSpace(key))
                 {
-                    env[key] = value;
+                    continue;
                 }
+
+                if (key.IndexOfAny(['\0', '\r', '\n', '=']) >= 0)
+                {
+                    throw new ArgumentException($"Environment override key '{key}' contains disallowed characters.", nameof(explicitOverrides));
+                }
+
+                if (value is null || value.Contains('\0'))
+                {
+                    throw new ArgumentException($"Environment override value for key '{key}' must not be null or contain NUL.", nameof(explicitOverrides));
+                }
+
+                env[key] = value;
             }
         }
 

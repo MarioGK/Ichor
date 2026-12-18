@@ -1157,7 +1157,13 @@ public sealed partial class PiProviderAdapter : INoeProviderAdapter, IAsyncDispo
             return false;
         }
 
-        var match = SemVerPattern().Match(rawOutput);
+        var trimmed = rawOutput.Trim();
+        if (trimmed.Contains('<') || trimmed.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            return false;
+        }
+
+        var match = SemVerPattern().Match(trimmed);
         if (!match.Success)
         {
             return false;
@@ -1167,7 +1173,7 @@ public sealed partial class PiProviderAdapter : INoeProviderAdapter, IAsyncDispo
         return true;
     }
 
-    [GeneratedRegex(@"(?<![0-9A-Za-z])[vV]?(?<ver>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?![0-9A-Za-z])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:pi\s+)?[vV]?(?<ver>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SemVerPattern();
 }
 
@@ -1248,6 +1254,23 @@ internal sealed class PiLiveSession : IAsyncDisposable
     public void SetStreaming(bool streaming) => Volatile.Write(ref _streaming, streaming ? 1 : 0);
 
     public void IncrementCursor() => Interlocked.Increment(ref _cursor);
+
+    public void SyncCursorAtLeast(long observedCursor)
+    {
+        while (true)
+        {
+            var current = Interlocked.Read(ref _cursor);
+            if (current >= observedCursor)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _cursor, observedCursor, current) == current)
+            {
+                return;
+            }
+        }
+    }
 
     public void AdvanceCompactionEpoch() => Interlocked.Increment(ref _compactionEpoch);
 

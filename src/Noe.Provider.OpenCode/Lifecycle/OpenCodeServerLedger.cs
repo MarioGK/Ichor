@@ -190,10 +190,13 @@ public sealed class OpenCodeServerLedger : IDisposable
 
                 if (terminateOrphans && IsOwnerDead(entry))
                 {
-                    await TerminateVerifiedProcessAsync(entry.Pid, entry.PidStartTimeUtc, gracePeriod, cancellationToken)
+                    var terminated = await TerminateVerifiedProcessAsync(entry.Pid, entry.PidStartTimeUtc, gracePeriod, cancellationToken)
                         .ConfigureAwait(false);
-                    terminatedOrphans.Add(entry);
-                    continue;
+                    if (terminated)
+                    {
+                        terminatedOrphans.Add(entry);
+                        continue;
+                    }
                 }
 
                 active.Add(entry);
@@ -234,7 +237,7 @@ public sealed class OpenCodeServerLedger : IDisposable
         return !StartTimesMatch(ownerObserved.StartTimeUtc, ownerStartTimeUtc);
     }
 
-    private async Task TerminateVerifiedProcessAsync(
+    private async Task<bool> TerminateVerifiedProcessAsync(
         int pid,
         DateTimeOffset expectedStartTimeUtc,
         TimeSpan gracePeriod,
@@ -245,7 +248,7 @@ public sealed class OpenCodeServerLedger : IDisposable
         if (current is null || !current.IsAlive || current.IsZombie ||
             !StartTimesMatch(current.StartTimeUtc, expectedStartTimeUtc))
         {
-            return;
+            return true;
         }
 
         _processInspector.TrySignal(pid, ProcessSignal.Terminate);
@@ -259,7 +262,7 @@ public sealed class OpenCodeServerLedger : IDisposable
             if (check is null || !check.IsAlive || check.IsZombie ||
                 !StartTimesMatch(check.StartTimeUtc, expectedStartTimeUtc))
             {
-                return;
+                return true;
             }
 
             await Task.Delay(pollDelay, _timeProvider, cancellationToken).ConfigureAwait(false);
@@ -271,7 +274,12 @@ public sealed class OpenCodeServerLedger : IDisposable
             StartTimesMatch(finalCheck.StartTimeUtc, expectedStartTimeUtc))
         {
             _processInspector.TrySignal(pid, ProcessSignal.Kill);
+            var afterKill = _processInspector.Inspect(pid);
+            return afterKill is null || !afterKill.IsAlive || afterKill.IsZombie ||
+                   !StartTimesMatch(afterKill.StartTimeUtc, expectedStartTimeUtc);
         }
+
+        return true;
     }
 
     private bool StartTimesMatch(DateTimeOffset observedUtc, DateTimeOffset recordedUtc)

@@ -15,6 +15,7 @@ public sealed class OpenCodeVersionProbe : IDisposable
     public const string V2InfoPath = "/api/info";
     public const string V1HealthPath = "/global/health";
     public const string BasicAuthUsername = "opencode";
+    public const int MaxProbeResponseBytes = 64 * 1024;
 
     private static readonly string[] ProbeEndpoints = [V2InfoPath, V1HealthPath];
 
@@ -55,6 +56,7 @@ public sealed class OpenCodeVersionProbe : IDisposable
     public static SocketsHttpHandler CreateDefaultHandler() => new()
     {
         AllowAutoRedirect = false,
+        UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
     };
 
@@ -135,10 +137,11 @@ public sealed class OpenCodeVersionProbe : IDisposable
 
             using (response)
             {
-                string body;
+                string? body;
                 try
                 {
-                    body = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
+                    body = await ReadBodyBoundedAsync(response.Content, MaxProbeResponseBytes, linkedCts.Token)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
                 {
@@ -155,6 +158,13 @@ public sealed class OpenCodeVersionProbe : IDisposable
                     return OpenCodeProbeResult.Failed(
                         OpenCodeProbeStatus.Unreachable,
                         "Couldn't reach the OpenCode server.");
+                }
+
+                if (body is null)
+                {
+                    return OpenCodeProbeResult.Failed(
+                        OpenCodeProbeStatus.NotOpenCode,
+                        "The server response exceeded the maximum allowed probe payload size.");
                 }
 
                 var contentType = response.Content.Headers.ContentType?.ToString();
@@ -317,6 +327,38 @@ public sealed class OpenCodeVersionProbe : IDisposable
 
         var generation = version.Major >= 2 ? OpenCodeGeneration.V2 : OpenCodeGeneration.V1;
         return OpenCodeProbeResult.Succeeded(generation, version, serverPid: null, matchedEndpoint: V1HealthPath);
+    }
+
+    private static async Task<string?> ReadBodyBoundedAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is { } contentLength && contentLength > maxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[4096];
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            if (ms.Length + read > maxBytes)
+            {
+                return null;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
     private static bool IsApplicationJsonContentType(string? contentType)

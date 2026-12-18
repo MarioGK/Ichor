@@ -100,6 +100,12 @@ public sealed record OpenCodeSseOptions
     /// Optional callback invoked right before each reconnect attempt with the current <c>Last-Event-ID</c>.
     /// </summary>
     public Action<string?>? OnReconnecting { get; init; }
+
+    public override string ToString()
+    {
+        var passwordDisplay = string.IsNullOrEmpty(ServerPassword) ? "<null>" : "<redacted>";
+        return $"OpenCodeSseOptions {{ StallTimeout = {StallTimeout}, ConnectTimeout = {ConnectTimeout}, DefaultReconnectDelay = {DefaultReconnectDelay}, MaxReconnectDelay = {MaxReconnectDelay}, MaxReconnectAttempts = {MaxReconnectAttempts}, ReconnectOnStall = {ReconnectOnStall}, InitialLastEventId = {InitialLastEventId ?? "<null>"}, ServerPassword = {passwordDisplay} }}";
+    }
 }
 
 /// <summary>
@@ -289,6 +295,9 @@ public sealed class OpenCodeSseSubscription : IAsyncDisposable
 /// </summary>
 public sealed class OpenCodeSseReader : IDisposable
 {
+    public const int MaxLineChars = 4 * 1024 * 1024;
+    public const int MaxFrameDataChars = 8 * 1024 * 1024;
+
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
@@ -447,6 +456,7 @@ public sealed class OpenCodeSseReader : IDisposable
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
+        var lineReader = new BoundedLineReader(reader, MaxLineChars);
 
         var dataBuilder = new StringBuilder();
         var hasData = false;
@@ -457,7 +467,7 @@ public sealed class OpenCodeSseReader : IDisposable
         while (true)
         {
             var line = await ReadLineWithStallTimeoutAsync(
-                reader,
+                lineReader,
                 stallTimeout,
                 currentEventId,
                 cancellationToken).ConfigureAwait(false);
@@ -523,6 +533,13 @@ public sealed class OpenCodeSseReader : IDisposable
             switch (field)
             {
                 case "data":
+                    var needed = (long)(hasData ? 1 : 0) + value.Length;
+                    if (dataBuilder.Length + needed > MaxFrameDataChars)
+                    {
+                        throw new OpenCodeSseProtocolException(
+                            $"OpenCode SSE frame data exceeded maximum allowed length of {MaxFrameDataChars} characters.");
+                    }
+
                     if (hasData)
                     {
                         dataBuilder.Append('\n');
@@ -560,7 +577,7 @@ public sealed class OpenCodeSseReader : IDisposable
     }
 
     private async Task<string?> ReadLineWithStallTimeoutAsync(
-        StreamReader reader,
+        BoundedLineReader reader,
         TimeSpan stallTimeout,
         string? lastEventId,
         CancellationToken cancellationToken)
@@ -587,6 +604,101 @@ public sealed class OpenCodeSseReader : IDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             throw new OpenCodeSseStallException(stallTimeout, lastEventId);
+        }
+    }
+
+    private sealed class BoundedLineReader(TextReader reader, int maxLineChars)
+    {
+        private readonly char[] _buffer = new char[8192];
+        private int _pos;
+        private int _length;
+        private bool _skipNextLf;
+        private bool _eof;
+
+        public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
+        {
+            StringBuilder? sb = null;
+            while (true)
+            {
+                if (_pos >= _length)
+                {
+                    if (_eof)
+                    {
+                        return sb is { Length: > 0 } ? sb.ToString() : null;
+                    }
+
+                    _pos = 0;
+                    _length = await reader.ReadAsync(_buffer.AsMemory(), ct).ConfigureAwait(false);
+                    if (_length == 0)
+                    {
+                        _eof = true;
+                        return sb is { Length: > 0 } ? sb.ToString() : null;
+                    }
+                }
+
+                if (_skipNextLf)
+                {
+                    _skipNextLf = false;
+                    if (_buffer[_pos] == '\n')
+                    {
+                        _pos++;
+                        continue;
+                    }
+                }
+
+                var span = _buffer.AsSpan(_pos, _length - _pos);
+                var newlineIdx = span.IndexOfAny('\r', '\n');
+                if (newlineIdx >= 0)
+                {
+                    var segment = span[..newlineIdx];
+                    var ch = span[newlineIdx];
+                    _pos += newlineIdx + 1;
+                    if (ch == '\r')
+                    {
+                        if (_pos < _length)
+                        {
+                            if (_buffer[_pos] == '\n')
+                            {
+                                _pos++;
+                            }
+                        }
+                        else
+                        {
+                            _skipNextLf = true;
+                        }
+                    }
+
+                    if (sb is null)
+                    {
+                        if (segment.Length > maxLineChars)
+                        {
+                            throw new OpenCodeSseProtocolException(
+                                $"OpenCode SSE line exceeded maximum allowed length of {maxLineChars} characters.");
+                        }
+
+                        return segment.ToString();
+                    }
+
+                    if ((long)sb.Length + segment.Length > maxLineChars)
+                    {
+                        throw new OpenCodeSseProtocolException(
+                            $"OpenCode SSE line exceeded maximum allowed length of {maxLineChars} characters.");
+                    }
+
+                    sb.Append(segment);
+                    return sb.ToString();
+                }
+
+                sb ??= new StringBuilder(Math.Min(span.Length, maxLineChars));
+                if ((long)sb.Length + span.Length > maxLineChars)
+                {
+                    throw new OpenCodeSseProtocolException(
+                        $"OpenCode SSE line exceeded maximum allowed length of {maxLineChars} characters.");
+                }
+
+                sb.Append(span);
+                _pos = _length;
+            }
         }
     }
 

@@ -12,11 +12,17 @@ namespace Noe.Provider.Pi.Protocol;
 /// </summary>
 public sealed class PiRpcConnection : IAsyncDisposable
 {
+    private const int MaxTrackedCompletedResponseIds = 4096;
+
     private readonly IPiRpcTransport _transport;
     private readonly TimeSpan _responseTimeout;
     private readonly TimeProvider _timeProvider;
     private readonly Action<PiRpcFrame>? _onInboundEvent;
+    private readonly Action<string, PiRpcFrame>? _onDiagnostic;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<PiRpcFrame>> _pendingRequests = new(StringComparer.Ordinal);
+    private readonly Lock _completedIdsLock = new();
+    private readonly HashSet<string> _completedResponseIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _completedResponseOrder = new();
     private readonly Lock _subscribersLock = new();
     private readonly List<Channel<PiRpcFrame>> _subscribers = [];
     private readonly CancellationTokenSource _readerCts = new();
@@ -29,12 +35,14 @@ public sealed class PiRpcConnection : IAsyncDisposable
         IPiRpcTransport transport,
         TimeSpan responseTimeout,
         TimeProvider? timeProvider = null,
-        Action<PiRpcFrame>? onInboundEvent = null)
+        Action<PiRpcFrame>? onInboundEvent = null,
+        Action<string, PiRpcFrame>? onDiagnostic = null)
     {
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _responseTimeout = responseTimeout > TimeSpan.Zero ? responseTimeout : TimeSpan.FromSeconds(30);
         _timeProvider = timeProvider ?? TimeProvider.System;
         _onInboundEvent = onInboundEvent;
+        _onDiagnostic = onDiagnostic;
         _readerTask = Task.Run(ReadLoopAsync);
     }
 
@@ -179,11 +187,15 @@ public sealed class PiRpcConnection : IAsyncDisposable
 
                     if (_pendingRequests.TryRemove(frame.Id, out var tcs))
                     {
+                        RecordCompletedResponseId(frame.Id);
                         tcs.TrySetResult(frame);
                     }
                     else
                     {
-                        BroadcastEvent(frame);
+                        var message = IsCompletedResponseId(frame.Id)
+                            ? $"Duplicate Pi RPC response received for already-completed id '{frame.Id}'."
+                            : $"Unexpected Pi RPC response received for unknown id '{frame.Id}'.";
+                        _onDiagnostic?.Invoke(message, frame);
                     }
                 }
                 else
@@ -218,6 +230,32 @@ public sealed class PiRpcConnection : IAsyncDisposable
             var protocolEx = new PiProtocolException($"Pi RPC transport read failed: {ex.Message}", ex);
             _fault = protocolEx;
             CompleteAll(protocolEx);
+        }
+    }
+
+    private void RecordCompletedResponseId(string id)
+    {
+        lock (_completedIdsLock)
+        {
+            if (!_completedResponseIds.Add(id))
+            {
+                return;
+            }
+
+            _completedResponseOrder.Enqueue(id);
+            while (_completedResponseOrder.Count > MaxTrackedCompletedResponseIds)
+            {
+                var oldest = _completedResponseOrder.Dequeue();
+                _completedResponseIds.Remove(oldest);
+            }
+        }
+    }
+
+    private bool IsCompletedResponseId(string id)
+    {
+        lock (_completedIdsLock)
+        {
+            return _completedResponseIds.Contains(id);
         }
     }
 

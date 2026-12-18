@@ -924,4 +924,162 @@ public sealed class OpenCodeProbeTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Fact]
+    public void CreateDefaultHandler_DisablesCookiesAndRedirects()
+    {
+        using var handler = OpenCodeVersionProbe.CreateDefaultHandler();
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+    }
+
+    [Fact]
+    public async Task ProbeServer_RejectsOversizedResponseBody()
+    {
+        var oversizedJson = $$"""{"version":"2.3.1","pid":123,"padding":"{{new string('a', OpenCodeVersionProbe.MaxProbeResponseBytes + 1024)}}"}""";
+        var handler = new FakeHttpMessageHandler(_ =>
+            CreateResponse(HttpStatusCode.OK, "application/json", oversizedJson));
+
+        using var probe = new OpenCodeVersionProbe(handler);
+        var result = await probe.ProbeServerAsync("http://127.0.0.1:4096");
+        Assert.False(result.IsSuccess);
+        Assert.Equal(OpenCodeProbeStatus.NotOpenCode, result.Status);
+    }
+
+    [Theory]
+    [InlineData("<!doctype html><html>2.3.1</html>")]
+    [InlineData("<div>opencode 2.3.1</div>")]
+    [InlineData("curl/8.5.0")]
+    [InlineData("opencode 2.3.1\nextra line")]
+    public void SemanticVersion_TryExtractFromCliOutput_RejectsHtmlAndNonOpenCodeStrings(string raw)
+    {
+        Assert.False(OpenCodeSemanticVersion.TryExtractFromCliOutput(raw, out _));
+        Assert.False(OpenCodeVersionProbe.ClassifyCliVersionOutput(raw).IsSuccess);
+    }
+
+    [Fact]
+    public void OptionsToString_RedactsServerPasswordAndEnvironmentOverrides()
+    {
+        var probeOptions = new OpenCodeProbeOptions { ServerPassword = "secret-probe-password" };
+        Assert.DoesNotContain("secret-probe-password", probeOptions.ToString(), StringComparison.Ordinal);
+        Assert.Contains("ServerPassword = <redacted>", probeOptions.ToString(), StringComparison.Ordinal);
+
+        var ownerOptions = new OpenCodeServerOwnerOptions
+        {
+            ProviderInstanceId = "oc-1",
+            ServerPassword = "secret-owner-password",
+            EnvironmentOverrides = new Dictionary<string, string> { ["API_KEY"] = "secret-env-val" },
+        };
+        var ownerText = ownerOptions.ToString();
+        Assert.DoesNotContain("secret-owner-password", ownerText, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-env-val", ownerText, StringComparison.Ordinal);
+        Assert.Contains("ServerPassword = <redacted>", ownerText, StringComparison.Ordinal);
+        Assert.Contains("API_KEY = <redacted>", ownerText, StringComparison.Ordinal);
+
+        var sseOptions = new OpenCodeSseOptions { ServerPassword = "secret-sse-password" };
+        Assert.DoesNotContain("secret-sse-password", sseOptions.ToString(), StringComparison.Ordinal);
+        Assert.Contains("ServerPassword = <redacted>", sseOptions.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SseReader_RejectsOversizedLineAndOversizedFrame()
+    {
+        using var reader = new OpenCodeSseReader();
+
+        var oversizedLine = "data: " + new string('x', OpenCodeSseReader.MaxLineChars + 1) + "\n\n";
+        using (var lineStream = new MemoryStream(Encoding.UTF8.GetBytes(oversizedLine)))
+        {
+            await Assert.ThrowsAsync<OpenCodeSseProtocolException>(async () =>
+            {
+                await foreach (var _ in reader.ReadStreamAsync(lineStream, TimeSpan.FromSeconds(5)))
+                {
+                }
+            });
+        }
+
+        // Three 3 MiB lines are each < 4 MiB line limit, but together exceed the 8 MiB frame limit.
+        var chunkLine = "data: " + new string('y', 3 * 1024 * 1024) + "\n";
+        var oversizedFrame = chunkLine + chunkLine + chunkLine + "\n";
+        using (var frameStream = new MemoryStream(Encoding.UTF8.GetBytes(oversizedFrame)))
+        {
+            await Assert.ThrowsAsync<OpenCodeSseProtocolException>(async () =>
+            {
+                await foreach (var _ in reader.ReadStreamAsync(frameStream, TimeSpan.FromSeconds(5)))
+                {
+                }
+            });
+        }
+    }
+
+    [Fact]
+    public void OpenCodeEnvironmentBuilder_RejectsInvalidExplicitOverrideKeysAndValues()
+    {
+        Assert.Throws<ArgumentException>(() => OpenCodeEnvironmentBuilder.BuildIsolatedEnvironment(
+            "oc-1",
+            instanceStateDirectory: null,
+            serverPassword: "pw",
+            explicitOverrides: new Dictionary<string, string> { ["BAD=KEY"] = "val" },
+            hostEnvironment: new Dictionary<string, string>()));
+        Assert.Throws<ArgumentException>(() => OpenCodeEnvironmentBuilder.BuildIsolatedEnvironment(
+            "oc-1",
+            instanceStateDirectory: null,
+            serverPassword: "pw",
+            explicitOverrides: new Dictionary<string, string> { ["BAD\rKEY"] = "val" },
+            hostEnvironment: new Dictionary<string, string>()));
+        Assert.Throws<ArgumentException>(() => OpenCodeEnvironmentBuilder.BuildIsolatedEnvironment(
+            "oc-1",
+            instanceStateDirectory: null,
+            serverPassword: "pw",
+            explicitOverrides: new Dictionary<string, string> { ["GOOD_KEY"] = "bad\0val" },
+            hostEnvironment: new Dictionary<string, string>()));
+    }
+
+    [Fact]
+    public async Task ServerLedger_KeepsOrphanActiveWhenTerminateDoesNotKillProcess()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"noe-oc-ledger-{Guid.NewGuid():N}.json");
+        try
+        {
+            var start = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+            var inspector = new StubbornProcessInspector(3001, start);
+            using var ledger = new OpenCodeServerLedger(tempFile, inspector);
+
+            await ledger.RecordAsync(new OpenCodeServerLedgerEntry(
+                InstanceKey: "oc-stubborn",
+                Pid: 3001,
+                PidStartTimeUtc: start,
+                BaseUrl: "http://127.0.0.1:4096",
+                Port: 4096,
+                Generation: OpenCodeGeneration.V2,
+                Version: "2.3.1",
+                StartedAt: start,
+                WorkingDirectory: "/tmp",
+                OwnerPid: 9999,
+                OwnerPidStartTimeUtc: start));
+
+            var cleanup = await ledger.CleanupStaleAsync(terminateOrphans: true, terminateGracePeriod: TimeSpan.Zero);
+            Assert.Empty(cleanup.TerminatedOrphanEntries);
+            Assert.Single(cleanup.ActiveEntries);
+            Assert.Equal("oc-stubborn", cleanup.ActiveEntries[0].InstanceKey);
+            Assert.Contains(inspector.Signals, s => s.Pid == 3001 && s.Signal == ProcessSignal.Kill);
+        }
+        finally
+        {
+            try { File.Delete(tempFile); } catch { }
+        }
+    }
+
+    private sealed class StubbornProcessInspector(int pid, DateTimeOffset startTimeUtc) : IProcessInspector
+    {
+        public List<(int Pid, ProcessSignal Signal)> Signals { get; } = [];
+
+        public ObservedProcessInfo? Inspect(int candidatePid) =>
+            candidatePid == pid ? new ObservedProcessInfo(pid, startTimeUtc, IsAlive: true) : null;
+
+        public bool TrySignal(int candidatePid, ProcessSignal signal)
+        {
+            Signals.Add((candidatePid, signal));
+            return false;
+        }
+    }
 }

@@ -147,10 +147,22 @@ public static class OpenCodeEnvironmentBuilder
         {
             foreach (var (key, value) in explicitOverrides)
             {
-                if (!string.IsNullOrWhiteSpace(key))
+                if (string.IsNullOrWhiteSpace(key))
                 {
-                    env[key] = value;
+                    continue;
                 }
+
+                if (key.IndexOfAny(['\0', '\r', '\n', '=']) >= 0)
+                {
+                    throw new ArgumentException($"Environment override key '{key}' contains disallowed characters.", nameof(explicitOverrides));
+                }
+
+                if (value is null || value.Contains('\0'))
+                {
+                    throw new ArgumentException($"Environment override value for key '{key}' must not be null or contain NUL.", nameof(explicitOverrides));
+                }
+
+                env[key] = value;
             }
         }
 
@@ -336,6 +348,7 @@ public sealed partial class SystemOpenCodeProcessLauncher : IOpenCodeProcessLaun
     private sealed class SystemManagedProcess : IOpenCodeManagedProcess
     {
         private const int MaxCapturedDiagnosticsChars = 32 * 1024;
+        private const int MaxStdoutLineChars = 4 * 1024 * 1024;
 
         private readonly Process _process;
         private readonly IProcessInspector _inspector;
@@ -346,10 +359,11 @@ public sealed partial class SystemOpenCodeProcessLauncher : IOpenCodeProcessLaun
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly StringBuilder _stderr = new();
         private readonly Lock _diagnosticsLock = new();
+        private readonly Lock _lifecycleLock = new();
         private readonly Task _stdoutPump;
         private readonly Task _stderrPump;
         private volatile string? _announcedUrl;
-        private int _disposed;
+        private Task? _disposeTask;
 
         public SystemManagedProcess(
             Process process,
@@ -414,14 +428,18 @@ public sealed partial class SystemOpenCodeProcessLauncher : IOpenCodeProcessLaun
                 {
                     // Fall through to SIGKILL.
                 }
+                catch (OperationCanceledException)
+                {
+                    // Escalate to SIGKILL so child never leaks.
+                }
             }
 
             if (!HasExited)
             {
-                _inspector.TrySignal(Pid, ProcessSignal.Kill);
+                TryKillProcessTree();
                 try
                 {
-                    await _exitTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), _timeProvider, cancellationToken)
+                    await _exitTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), _timeProvider, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
                 catch (TimeoutException)
@@ -431,13 +449,42 @@ public sealed partial class SystemOpenCodeProcessLauncher : IOpenCodeProcessLaun
             }
         }
 
-        public async ValueTask DisposeAsync()
+        private void TryKillProcessTree()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            try
             {
-                return;
+                if (!_process.HasExited)
+                {
+                    _process.Kill(entireProcessTree: true);
+                    return;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
             }
 
+            if (!HasExited)
+            {
+                _inspector.TrySignal(Pid, ProcessSignal.Kill);
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Task disposeTask;
+            lock (_lifecycleLock)
+            {
+                disposeTask = _disposeTask ??= DisposeCoreAsync();
+            }
+
+            return new ValueTask(disposeTask);
+        }
+
+        private async Task DisposeCoreAsync()
+        {
             try
             {
                 await StopGracefullyAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
@@ -462,15 +509,94 @@ public sealed partial class SystemOpenCodeProcessLauncher : IOpenCodeProcessLaun
 
         private async Task PumpStdoutAsync()
         {
+            var buffer = new char[4096];
+            var lineBuilder = new StringBuilder();
+            var skippingOversizedLine = false;
+            var skipNextLf = false;
+
             try
             {
-                while (await _process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                while (true)
                 {
-                    if (_announcedUrl is null && TryParseListeningUrl(line) is { } url)
+                    var read = await _process.StandardOutput.ReadAsync(buffer.AsMemory(), CancellationToken.None)
+                        .ConfigureAwait(false);
+                    if (read == 0)
                     {
-                        _announcedUrl = url;
-                        _listeningUrlTcs.TrySetResult(url);
+                        break;
                     }
+
+                    var pos = 0;
+                    while (pos < read)
+                    {
+                        if (skipNextLf)
+                        {
+                            skipNextLf = false;
+                            if (buffer[pos] == '\n')
+                            {
+                                pos++;
+                                continue;
+                            }
+                        }
+
+                        var span = buffer.AsSpan(pos, read - pos);
+                        var nlIdx = span.IndexOfAny('\r', '\n');
+                        if (nlIdx >= 0)
+                        {
+                            if (!skippingOversizedLine)
+                            {
+                                var segment = span[..nlIdx];
+                                if ((long)lineBuilder.Length + segment.Length <= MaxStdoutLineChars)
+                                {
+                                    lineBuilder.Append(segment);
+                                    if (_announcedUrl is null && TryParseListeningUrl(lineBuilder.ToString()) is { } url)
+                                    {
+                                        _announcedUrl = url;
+                                        _listeningUrlTcs.TrySetResult(url);
+                                    }
+                                }
+                            }
+
+                            lineBuilder.Clear();
+                            skippingOversizedLine = false;
+                            var ch = span[nlIdx];
+                            pos += nlIdx + 1;
+                            if (ch == '\r')
+                            {
+                                if (pos < read && buffer[pos] == '\n')
+                                {
+                                    pos++;
+                                }
+                                else if (pos >= read)
+                                {
+                                    skipNextLf = true;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            if (!skippingOversizedLine)
+                            {
+                                if ((long)lineBuilder.Length + span.Length <= MaxStdoutLineChars)
+                                {
+                                    lineBuilder.Append(span);
+                                }
+                                else
+                                {
+                                    lineBuilder.Clear();
+                                    skippingOversizedLine = true;
+                                }
+                            }
+
+                            pos = read;
+                        }
+                    }
+                }
+
+                if (!skippingOversizedLine && lineBuilder.Length > 0 && _announcedUrl is null &&
+                    TryParseListeningUrl(lineBuilder.ToString()) is { } finalUrl)
+                {
+                    _announcedUrl = finalUrl;
+                    _listeningUrlTcs.TrySetResult(finalUrl);
                 }
             }
             catch (IOException)
@@ -483,21 +609,28 @@ public sealed partial class SystemOpenCodeProcessLauncher : IOpenCodeProcessLaun
 
         private async Task PumpStderrAsync()
         {
+            var buffer = new char[4096];
             try
             {
-                while (await _process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+                while (true)
                 {
+                    var read = await _process.StandardError.ReadAsync(buffer.AsMemory(), CancellationToken.None)
+                        .ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
                     lock (_diagnosticsLock)
                     {
-                        if (_stderr.Length < MaxCapturedDiagnosticsChars)
+                        var remaining = MaxCapturedDiagnosticsChars - _stderr.Length;
+                        if (remaining <= 0)
                         {
-                            if (_stderr.Length > 0)
-                            {
-                                _stderr.AppendLine();
-                            }
-
-                            _stderr.Append(line);
+                            continue;
                         }
+
+                        var toCopy = Math.Min(read, remaining);
+                        _stderr.Append(buffer.AsSpan(0, toCopy));
                     }
                 }
             }

@@ -37,6 +37,50 @@ public sealed record OpenCodeServerOwnerOptions
     public TimeSpan ShutdownGracePeriod { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan IdleShutdownDelay { get; init; } = TimeSpan.Zero;
     public bool DisableV2BackgroundCompaction { get; init; }
+
+    public override string ToString()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.Append("OpenCodeServerOwnerOptions { ");
+        sb.Append("ProviderInstanceId = ").Append(ProviderInstanceId);
+        sb.Append(", BinaryPath = ").Append(BinaryPath);
+        sb.Append(", WorkingDirectory = ").Append(WorkingDirectory);
+        sb.Append(", InstanceStateDirectory = ").Append(InstanceStateDirectory ?? "<null>");
+        sb.Append(", ExternalServerUrl = ").Append(ExternalServerUrl ?? "<null>");
+        sb.Append(", ServerPassword = ").Append(string.IsNullOrEmpty(ServerPassword) ? "<null>" : "<redacted>");
+        sb.Append(", Hostname = ").Append(Hostname);
+        sb.Append(", Port = ").Append(Port);
+
+        if (EnvironmentOverrides is null || EnvironmentOverrides.Count == 0)
+        {
+            sb.Append(", EnvironmentOverrides = {}");
+        }
+        else
+        {
+            sb.Append(", EnvironmentOverrides = { ");
+            var first = true;
+            foreach (var key in EnvironmentOverrides.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+            {
+                if (!first)
+                {
+                    sb.Append(", ");
+                }
+
+                first = false;
+                sb.Append(key).Append(" = <redacted>");
+            }
+
+            sb.Append(" }");
+        }
+
+        sb.Append(", StartupTimeout = ").Append(StartupTimeout);
+        sb.Append(", ProbeTimeout = ").Append(ProbeTimeout);
+        sb.Append(", ShutdownGracePeriod = ").Append(ShutdownGracePeriod);
+        sb.Append(", IdleShutdownDelay = ").Append(IdleShutdownDelay);
+        sb.Append(", DisableV2BackgroundCompaction = ").Append(DisableV2BackgroundCompaction);
+        sb.Append(" }");
+        return sb.ToString();
+    }
 }
 
 /// <summary>

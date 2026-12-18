@@ -452,10 +452,12 @@ public sealed class CodexAdapterTests
         Assert.Contains(turn1Events, e => e is ProviderEvent.ToolCallStarted { ToolCallId: "cmd_1" });
         Assert.Contains(turn1Events, e => e is ProviderEvent.ToolCallCompleted { ToolCallId: "cmd_1", Outcome: ToolCallOutcome.Succeeded });
         var usage = Assert.IsType<ProviderEvent.UsageUpdated>(Assert.Single(turn1Events, e => e is ProviderEvent.UsageUpdated));
-        Assert.Equal(1200, usage.Usage.Input);
+        Assert.Equal(400, usage.Usage.Input);
         Assert.Equal(800, usage.Usage.CacheRead);
-        Assert.Equal(150, usage.Usage.Output);
+        Assert.Equal(100, usage.Usage.Output);
         Assert.Equal(50, usage.Usage.Reasoning);
+        Assert.Equal(1350, usage.Usage.Total);
+        Assert.Equal(1200, usage.UsedContextTokens);
         Assert.Equal(0.02m, usage.Usage.CostUsd);
         Assert.Equal(200000, usage.ContextWindowTokens);
 
@@ -549,6 +551,109 @@ public sealed class CodexAdapterTests
         }
 
         Assert.Empty(recovered);
+    }
+
+    [Theory]
+    [InlineData("<!doctype html><html><body>1.2.3</body></html>")]
+    [InlineData("<div>codex-cli 0.163.5</div>")]
+    [InlineData("curl 8.5.0")]
+    [InlineData("codex-cli 0.163.5\nextra line")]
+    public async Task VersionProbe_RejectsHtmlAndNonCodexVersionStrings_WithNoCapabilities(string versionOutput)
+    {
+        var parsed = CodexVersionProbe.ParseVersion(versionOutput);
+        Assert.Null(parsed.ParsedVersion);
+        Assert.Equal(ProviderCapabilities.None, CodexVersionProbe.BuildCapabilities(parsed, enableAsyncCompaction: true));
+
+        var (result, _) = await CodexVersionProbe.ProbeAsync(
+            new CodexProviderOptions { InstanceId = DefaultInstanceId, EnableAsyncCompaction = true },
+            new FakeVersionRunner(versionOutput),
+            TestWorkspace,
+            hostEnvironment: new Dictionary<string, string>(),
+            TimeProvider.System,
+            CancellationToken.None);
+
+        Assert.Equal(ProbeStatus.UnsupportedVersion, result.Status);
+        Assert.Equal(ProviderCapabilities.None, result.Capabilities);
+    }
+
+    [Fact]
+    public void JsonRpcProtocol_TreatsNullErrorAsNonError()
+    {
+        var parsed = CodexJsonRpcProtocol.TryParseInboundLine(
+            """{"jsonrpc":"2.0","id":7,"result":{"ok":true},"error":null}""",
+            out var frame,
+            out var error);
+
+        Assert.True(parsed, error);
+        Assert.Equal(CodexRpcFrameKind.Response, frame.Kind);
+        Assert.Null(frame.Error);
+        Assert.False(frame.IsError);
+    }
+
+    [Fact]
+    public async Task CompactAsync_RecordsAcceptedRatherThanCompleted()
+    {
+        var transport = new FakeInteractiveTransport();
+        var recorded = new List<CodexNativeCompactionEvent>();
+        await using var adapter = new CodexProviderAdapter(
+            new CodexProviderOptions { InstanceId = DefaultInstanceId, EnableAsyncCompaction = false },
+            new SingleTransportFactory(transport),
+            new FakeVersionRunner("codex-cli 0.163.5\n"));
+        adapter.CompactionObserver.CompactionObserved += recorded.Add;
+
+        var sessionTask = adapter.OpenSessionAsync(CreateOpenRequest(new ThreadId("t-cmp"), new OwnerEpoch(1), TestWorkspace), CancellationToken.None);
+        await transport.WaitForOutboundCountAsync(1);
+        transport.EmitInbound("""{"jsonrpc":"2.0","id":1,"result":{"userAgent":"codex/0.163.5"}}""");
+        await transport.WaitForOutboundCountAsync(3);
+        transport.EmitInbound("""{"jsonrpc":"2.0","id":2,"result":{"config":{}}}""");
+        await transport.WaitForOutboundCountAsync(4);
+        transport.EmitInbound("""{"jsonrpc":"2.0","id":3,"result":{"thread":{"id":"thr_cmp"}}}""");
+        var session = await sessionTask;
+
+        var compactTask = adapter.CompactAsync(
+            session,
+            new CompactionRequest(CompactionMode.Native, CompactionTrigger.Manual, new CommandId("cmd-cmp"), TargetTokens: null, Prepared: null),
+            CancellationToken.None);
+        await transport.WaitForOutboundCountAsync(5);
+        transport.EmitInbound("""{"jsonrpc":"2.0","id":4,"result":{}}""");
+        var outcome = await compactTask;
+
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        var ev = Assert.Single(recorded);
+        Assert.Equal("accepted", ev.Status);
+    }
+
+    [Fact]
+    public async Task JsonRpcConnection_BoundsCompletedResponseIdHistory()
+    {
+        var transport = new FakeInteractiveTransport();
+        var diagnostics = new List<CodexRpcDiagnostic>();
+        await using var connection = new CodexJsonRpcConnection(
+            transport,
+            TimeSpan.FromSeconds(5),
+            TimeProvider.System,
+            onDiagnostic: diagnostics.Add);
+
+        const int total = 4100;
+        for (var i = 1; i <= total; i++)
+        {
+            var req = connection.SendRequestAsync(i, $$$"""{"jsonrpc":"2.0","id":{{{i}}},"method":"ping"}""", CancellationToken.None);
+            transport.EmitInbound($$$"""{"jsonrpc":"2.0","id":{{{i}}},"result":{}}""");
+            await req;
+        }
+
+        // Oldest id (1) should have been evicted from the 4096-entry FIFO set; newest (4100) stays tracked.
+        transport.EmitInbound("""{"jsonrpc":"2.0","id":1,"result":{}}""");
+        transport.EmitInbound($$$"""{"jsonrpc":"2.0","id":{{{total}}},"result":{}}""");
+
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (diagnostics.Count < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5);
+        }
+
+        Assert.Contains(diagnostics, d => d.Kind == CodexRpcDiagnosticKind.UnexpectedResponseId && d.Message.Contains("'1'", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, d => d.Kind == CodexRpcDiagnosticKind.DuplicateResponseId && d.Message.Contains($"'{total}'", StringComparison.Ordinal));
     }
 
     private static OpenSessionRequest CreateOpenRequest(ThreadId threadId, OwnerEpoch epoch, string workspace) =>
