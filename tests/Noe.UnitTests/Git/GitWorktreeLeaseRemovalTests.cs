@@ -6,6 +6,51 @@ namespace Noe.UnitTests.Git;
 public sealed class GitWorktreeLeaseRemovalTests
 {
     [Theory]
+    [InlineData(LeaseMode.Read)]
+    [InlineData(LeaseMode.Write)]
+    public async Task ProvisioningHandoffLosesFirstGrantDuringSecondExchangeAndUnwinds(LeaseMode mode)
+    {
+        var shared = new InMemoryMutationLeaseStore();
+        var hooked = new ExchangeHookStore(shared);
+        var manager = new WorktreeMutationLeaseManager(hooked);
+        var other = new WorktreeMutationLeaseManager(shared);
+        var first = WorktreePath.Canonicalize(Path.Combine(Path.GetTempPath(), "task", "a"));
+        var second = WorktreePath.Canonicalize(Path.Combine(Path.GetTempPath(), "task", "b"));
+        var owner = ThreadId.New();
+        await using var writes = await manager.AcquireAllAsync([new(first, owner, 1, "create"), new(second, owner, 1, "create")]);
+        var ids = writes.Leases.ToDictionary(l => l.WorktreePath, _ => LeaseId.New());
+        WorktreeMutationLease? replacement = null;
+        hooked.BeforeCommit = async next =>
+        {
+            if (next.WorktreePath != second || !next.Leases.Any(l => l.LeaseId == ids[second].Value))
+                return;
+            Assert.Equal(ids[first].Value, Assert.Single(await other.GetActiveLeasesAsync(first)).LeaseId);
+            replacement = await other.AcquireAsync(new WorktreeLeaseRequest(first, ThreadId.New(), 1, "replace") { TakeOver = true });
+        };
+
+        await Assert.ThrowsAsync<WorktreeLeaseException>(() => manager.CompleteProvisioningAsync(writes, ids, mode));
+        Assert.NotNull(replacement);
+        Assert.Equal(replacement, Assert.Single(await other.GetActiveLeasesAsync(first)));
+        Assert.Empty(await other.GetActiveLeasesAsync(second));
+        Assert.True(await other.ReleaseAsync(replacement));
+    }
+
+    private sealed class ExchangeHookStore(IMutationLeaseStore inner) : IMutationLeaseStore
+    {
+        public Func<WorktreeLeaseState, Task>? BeforeCommit { get; set; }
+
+        public ValueTask<WorktreeLeaseState> GetAsync(string worktreePath, CancellationToken cancellationToken = default) =>
+            inner.GetAsync(worktreePath, cancellationToken);
+
+        public async ValueTask<bool> TryCommitAsync(WorktreeLeaseState next, CancellationToken cancellationToken = default)
+        {
+            if (BeforeCommit is { } hook)
+                await hook(next);
+            return await inner.TryCommitAsync(next, cancellationToken);
+        }
+    }
+
+    [Theory]
     [InlineData(LeaseMode.Write)]
     [InlineData(LeaseMode.Read)]
     public async Task ProvisioningHandoffRevokesRollbackGrantAndActivatesPersistedLease(LeaseMode mode)

@@ -22,22 +22,27 @@ public sealed record TaskRepoMergeProgress(Guid BatchId, string BaseBranch, Merg
 }
 
 internal sealed record OrderedMergeClaim(Guid Id, DateTimeOffset ExpiresAtUtc);
+internal sealed record OrderedSubmission(Guid ClaimId, ProjectId ProjectId);
 
 internal sealed record OrderedMergeBatch(Guid BatchId, ImmutableArray<TaskFolderRepoEntry> OriginalMembers)
 {
     public OrderedMergeClaim? Claim { get; init; }
+    public OrderedSubmission? PendingSubmission { get; init; }
 
     public bool HeldBy(Guid id, DateTimeOffset now) =>
         Claim is { } claim && claim.Id == id && claim.ExpiresAtUtc > now;
 }
 
-/// <summary>Persisted alongside the public descriptor, in the same atomic store update.</summary>
+/// <summary>
+/// Persisted alongside the public descriptor. Provisioned is null while ownership is
+/// unconfirmed, false for descriptor-only registrations and true after lease handoff.
+/// </summary>
 public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisioned)
 {
     public ImmutableDictionary<ProjectId, TaskRepoMergeProgress> Progress { get; init; } =
         ImmutableDictionary<ProjectId, TaskRepoMergeProgress>.Empty;
-    // A queue observation can complete the last reservation without proving membership.
-    // Clear only through an explicit record update after reconciling the original batch.
+    // Changes on every write, including claim updates within the same clock tick.
+    public Guid Version { get; internal init; } = Guid.NewGuid();
     public bool ReconciliationRequired { get; init; }
     internal OrderedMergeBatch? OrderedBatch { get; init; }
     internal bool InvalidProgress { get; init; }
@@ -74,9 +79,13 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
             return null;
         if (next.Folder.WorkItemId != Folder.WorkItemId)
             return new(NoeErrorCode.ValidationFailed, "TaskFolder update cannot alter WorkItemId.");
+        if (ReconciliationRequired && !next.ReconciliationRequired)
+            return new(NoeErrorCode.Conflict, "Only explicit reconciliation can clear a reconciliation requirement.");
+        if (OrderedBatch?.PendingSubmission is not null && next.Version != Version)
+            return new(NoeErrorCode.Conflict, "Cannot overwrite a pending submission with a different record version.");
         if (next.HasUnconfirmedMerges)
             return UnconfirmedMerge;
-        if (next.ReconciliationRequired && next.Folder.Repositories.Count == 0)
+        if ((next.ReconciliationRequired || next.OrderedBatch?.PendingSubmission is not null) && next.Folder.Repositories.Count == 0)
             return new(NoeErrorCode.Conflict, "Reconcile the ordered batch before removing its last member.");
 
         var active = ActiveBatchId;
@@ -116,7 +125,19 @@ public sealed record StoredTaskFolder(TaskFolderDescriptor Folder, bool? Provisi
         next = next with { Folder = Snapshot(next.Folder) };
         if (ValidateUpdate(next) is { } error)
             throw new InvalidOperationException(error.Message);
-        return next;
+        return next with { Version = Guid.NewGuid() };
+    }
+
+    internal StoredTaskFolder ClearReconciliation(Guid expectedVersion)
+    {
+        if (!ReconciliationRequired || Version != expectedVersion || HasUnconfirmedMerges || OrderedBatch?.Claim is not null)
+            return this;
+        return this with
+        {
+            Version = Guid.NewGuid(),
+            ReconciliationRequired = false,
+            OrderedBatch = OrderedBatch is null || ActiveBatchId is null ? null : OrderedBatch with { PendingSubmission = null }
+        };
     }
 
     internal StoredTaskFolder WithFolder(TaskFolderDescriptor updated)
@@ -147,9 +168,16 @@ public interface ITaskFolderStore
 {
     Task<StoredTaskFolder?> GetRecordAsync(WorkItemId workItemId, CancellationToken ct);
     Task<StoredTaskFolder?> UpdateRecordAsync(WorkItemId workItemId, Func<StoredTaskFolder, StoredTaskFolder> mutate, CancellationToken ct);
+    /// <summary>Only after explicitly reconciling the external results for the reviewed record version.</summary>
+    Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct) =>
+        Task.FromResult(false);
     Task<TaskFolderDescriptor?> GetAsync(WorkItemId workItemId, CancellationToken ct);
     Task<IReadOnlyList<TaskFolderDescriptor>> ListByWorkspaceAsync(WorkspaceId workspaceId, CancellationToken ct);
     Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false);
+    /// <summary>Persist with unknown ownership until the provisioning grants have been exchanged.</summary>
+    Task<NoeResult<TaskFolderDescriptor>> TryCreateProvisioningAsync(TaskFolderDescriptor descriptor, CancellationToken ct) =>
+        Task.FromResult(NoeResult<TaskFolderDescriptor>.Failure(NoeErrorCode.CapabilityNotSupported,
+            "The task folder store cannot persist unconfirmed worktree ownership."));
     Task<TaskFolderDescriptor?> UpdateAsync(WorkItemId workItemId, Func<TaskFolderDescriptor, TaskFolderDescriptor> mutate, CancellationToken ct);
     Task<bool> DeleteAsync(WorkItemId workItemId, CancellationToken ct);
 }
@@ -199,7 +227,13 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
         }
     }
 
-    public Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false)
+    public Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false) =>
+        TryCreateCoreAsync(descriptor, ct, provisioned);
+
+    public Task<NoeResult<TaskFolderDescriptor>> TryCreateProvisioningAsync(TaskFolderDescriptor descriptor, CancellationToken ct) =>
+        TryCreateCoreAsync(descriptor, ct, null);
+
+    private Task<NoeResult<TaskFolderDescriptor>> TryCreateCoreAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool? provisioned)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -250,6 +284,19 @@ public sealed class InMemoryTaskFolderStore : ITaskFolderStore
 
             _byWorkItem[workItemId] = updated;
             return Task.FromResult<StoredTaskFolder?>(updated);
+        }
+    }
+
+    public Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_byWorkItem.TryGetValue(workItemId, out var existing))
+                return Task.FromResult(false);
+            var updated = existing.ClearReconciliation(expectedVersion);
+            _byWorkItem[workItemId] = updated;
+            return Task.FromResult(!ReferenceEquals(existing, updated));
         }
     }
 
@@ -324,7 +371,13 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         return items;
     }
 
-    public async Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false)
+    public Task<NoeResult<TaskFolderDescriptor>> TryCreateAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool provisioned = false) =>
+        TryCreateCoreAsync(descriptor, ct, provisioned);
+
+    public Task<NoeResult<TaskFolderDescriptor>> TryCreateProvisioningAsync(TaskFolderDescriptor descriptor, CancellationToken ct) =>
+        TryCreateCoreAsync(descriptor, ct, null);
+
+    private async Task<NoeResult<TaskFolderDescriptor>> TryCreateCoreAsync(TaskFolderDescriptor descriptor, CancellationToken ct, bool? provisioned)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         descriptor = StoredTaskFolder.Snapshot(descriptor);
@@ -368,12 +421,30 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         (await UpdateRecordAsync(workItemId, current => current.WithFolder(mutate(current.Folder)), ct)
             .ConfigureAwait(false))?.Folder;
 
-    public async Task<StoredTaskFolder?> UpdateRecordAsync(
+    public Task<StoredTaskFolder?> UpdateRecordAsync(
         WorkItemId workItemId,
         Func<StoredTaskFolder, StoredTaskFolder> mutate,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(mutate);
+        return UpdateRecordCoreAsync(workItemId, record => record.ApplyUpdate(mutate), ct);
+    }
+
+    public async Task<bool> TryClearReconciliationRequiredAsync(WorkItemId workItemId, Guid expectedVersion, CancellationToken ct)
+    {
+        var cleared = false;
+        await UpdateRecordCoreAsync(workItemId, record =>
+        {
+            var updated = record.ClearReconciliation(expectedVersion);
+            cleared = !ReferenceEquals(updated, record);
+            return updated;
+        }, ct).ConfigureAwait(false);
+        return cleared;
+    }
+
+    private async Task<StoredTaskFolder?> UpdateRecordCoreAsync(
+        WorkItemId workItemId, Func<StoredTaskFolder, StoredTaskFolder> updateRecord, CancellationToken ct)
+    {
         await EnsureSchemaAsync(ct).ConfigureAwait(false);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -404,7 +475,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 return null;
             }
 
-            var updated = existing.ApplyUpdate(mutate);
+            var updated = updateRecord(existing);
 
             if (ReferenceEquals(updated, existing))
             {
@@ -520,11 +591,12 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         foreach (var repo in descriptor.Repositories)
         {
             var node = JsonSerializer.SerializeToNode(repo, JsonOptions)!;
-            if (record.Provisioned is { } provisioned)
-                node["provisioned"] = provisioned;
+            node["provisioned"] = record.Provisioned;
             if (record.Progress.TryGetValue(repo.ProjectId, out var progress))
                 node["mergeProgress"] = JsonSerializer.SerializeToNode(progress, JsonOptions);
             // One folder-wide snapshot, independent of which per-PR reservations survive edits.
+            if (repositories.Count == 0)
+                node["recordVersion"] = record.Version;
             if (repositories.Count == 0 && record.OrderedBatch is { } batch)
                 node["orderedBatch"] = JsonSerializer.SerializeToNode(batch, JsonOptions);
             if (repositories.Count == 0 && record.ReconciliationRequired)
@@ -549,6 +621,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
         var repos = new List<TaskFolderRepoEntry>();
         var progress = ImmutableDictionary.CreateBuilder<ProjectId, TaskRepoMergeProgress>();
         OrderedMergeBatch? orderedBatch = null;
+        var version = Guid.Empty;
         var reconciliationRequired = false;
         var invalidProgress = false;
         bool? provisioned = null;
@@ -565,6 +638,9 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
                 provisioned = null;
             try
             {
+                if (repos.Count == 1 && node.TryGetProperty("recordVersion", out var storedVersion) &&
+                    (storedVersion.ValueKind != JsonValueKind.String || !storedVersion.TryGetGuid(out version)))
+                    invalidProgress = true;
                 if (node.TryGetProperty("reconciliationRequired", out var required))
                     reconciliationRequired |= required.ValueKind != JsonValueKind.False;
                 if (node.TryGetProperty("orderedBatch", out var batch))
@@ -592,6 +668,7 @@ public sealed class SqliteTaskFolderStore : ITaskFolderStore, IDisposable
             DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(8)));
         return new StoredTaskFolder(folder, provisioned)
         {
+            Version = version,
             Progress = progress.ToImmutable(),
             OrderedBatch = orderedBatch,
             ReconciliationRequired = reconciliationRequired,

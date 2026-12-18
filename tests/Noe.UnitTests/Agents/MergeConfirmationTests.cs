@@ -501,21 +501,24 @@ public sealed partial class StackedPrsTests
         var fast = new StubMergeExecutor();
         fast.ConfigurePr(2, r => NoeResult<MergeOutcome>.Success(
             MergedOutcome(r, GitRevision.New()).Value with { Status = winner }));
-        var expected = winner == MergeStatus.Merged ? TaskFolderMergeStatus.AllMerged : TaskFolderMergeStatus.PendingMergeQueue;
         var retryService = new TaskFolderService(second, timeProvider: _time);
         var busy = (await retryService.ExecuteMergeAsync(request, fast)).Value;
         Assert.Equal(TaskFolderMergeStatus.PendingMergeQueue, busy.Status);
         Assert.Empty(busy.RevertActions);
         Assert.Empty(fast.Requests);
-        // Recover the abandoned claim, then fence its original worker's late failure.
+        // Preserve the new receipt, but the expired submission still needs reconciliation.
         _time.Advance(TimeSpan.FromMinutes(6));
         var won = (await retryService.ExecuteMergeAsync(request, fast)).Value;
         resume.SetResult();
-        Assert.Equal(expected, won.Status);
+        Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, won.Status);
+        Assert.Equal(2, Assert.Single(fast.Requests).PrNumber);
+        var record = (await second.GetRecordAsync(request.WorkItemId, default))!;
+        Assert.True(record.ReconciliationRequired);
+        Assert.Equal(winner, record.Progress[record.Folder.Repositories[1].ProjectId].Outcome!.Status);
         var retry = (await running).Value;
         Assert.Empty(retry.RevertActions);
         Assert.Null(retry.FailedPr);
-        Assert.Equal(expected, retry.Status);
+        Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, retry.Status);
     }
 
     [Theory]
@@ -614,7 +617,7 @@ public sealed partial class StackedPrsTests
         using var stop = new CancellationTokenSource();
         Exception error = cancel ? new OperationCanceledException(stop.Token) : new IOException("Persistence failed");
         WorktreeMutationLease? other = null;
-        store.TryCreateAsync(Arg.Any<TaskFolderDescriptor>(), Arg.Any<CancellationToken>(), true)
+        store.TryCreateProvisioningAsync(Arg.Any<TaskFolderDescriptor>(), Arg.Any<CancellationToken>())
             .Returns(_ => FailPersistenceAsync());
 
         async Task<NoeResult<TaskFolderDescriptor>> FailPersistenceAsync()
@@ -659,7 +662,7 @@ public sealed partial class StackedPrsTests
         var root = Directory.CreateDirectory(folders.GetTaskPath(work.Value));
         var unrelated = Path.Combine(root.FullName, "notes.txt");
         await File.WriteAllTextAsync(unrelated, "keep");
-        store.TryCreateAsync(Arg.Any<TaskFolderDescriptor>(), Arg.Any<CancellationToken>(), true)
+        store.TryCreateProvisioningAsync(Arg.Any<TaskFolderDescriptor>(), Arg.Any<CancellationToken>())
             .Returns(NoeResult<TaskFolderDescriptor>.Failure(NoeErrorCode.Conflict, "Persistence failed"));
 
         var result = await service.ProvisionFolderAsync(new TaskFolderProvisionRequest(
