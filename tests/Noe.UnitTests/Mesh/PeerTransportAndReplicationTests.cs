@@ -733,6 +733,487 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.Equal(128 * 1024, provider.GetRequiredService<JournalReplicationOptions>().MaxChunkBytes);
     }
 
+    [Fact]
+    public async Task RdurB11_EqualLengthDivergentDigest_IsRejectedFailClosedAndNotCertified()
+    {
+        var sandbox = Peer("sandbox-b11", "0000000000000001");
+        var anchor = Peer("anchor-b11", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-b11");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-b11");
+
+        var threadId = new ThreadId("thread-b11");
+        var gen = new JournalGeneration(1);
+        var epoch = new OwnerEpoch(1);
+        var ownership = new ThreadOwnership(threadId, sandbox.PeerId, epoch);
+
+        // Append equal-length but different JSON payloads on source and destination.
+        var srcAppend = await srcStore.AppendAsync(threadId, gen, epoch, """{"payload":"AAAA"}""");
+        var dstAppend = await dstStore.AppendAsync(threadId, gen, epoch, """{"payload":"BBBB"}""");
+        Assert.Equal(srcAppend.Reference.ByteEnd, dstAppend.Reference.ByteEnd);
+        Assert.NotEqual(srcAppend.Reference.Sha256, dstAppend.Reference.Sha256);
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(sandbox);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(sandbox, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, sandbox, dialerA, options: opts);
+
+        var (client, server) = network.CreateChannelPair(sandbox, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+
+        try
+        {
+            var repResult = await srcRep.ReplicateThreadAsync(ownership, gen, txS);
+            Assert.False(repResult.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, repResult.Error.Code);
+
+            var manifest = new EvacuationManifest(
+                SandboxId: new SandboxId("sbx-b11"),
+                ExternalId: new SandboxExternalId("sbxb11"),
+                SandboxGeneration: gen,
+                OwnerEpoch: epoch,
+                Threads:
+                [
+                    new EvacuationThreadEntry(
+                        threadId,
+                        new ProjectId("proj-b11"),
+                        IsArchived: false,
+                        gen,
+                        srcAppend.Reference.ByteEnd,
+                        srcAppend.Reference.Sha256,
+                        [],
+                        [],
+                        false)
+                ],
+                ScratchDirectories: [],
+                RetainedArtifactDigests: [],
+                UserApprovedExclusions: [],
+                ManifestDigest: Sha256Digest.Compute("evac-b11"),
+                CreatedAtUtc: DateTimeOffset.UtcNow);
+
+            var evacResult = await srcRep.FlushAllForEvacuationAsync(sandbox.PeerId, manifest, txS, new AuthorityTerm(1));
+            Assert.False(evacResult.EvacuationAck.AllTransfersCertain);
+            Assert.False(evacResult.IsComplete);
+            Assert.True(evacResult.ThreadErrors.ContainsKey(threadId));
+            Assert.Empty(evacResult.EvacuationAck.AcknowledgedThreads);
+            Assert.Equal(srcAppend.Reference.ByteEnd, evacResult.RemainingUnackedBytes);
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+    }
+
+    [Fact]
+    public async Task RdurH16_ReceiveAsync_1000MessagesWithoutReadingWireFrames_NeverStalls()
+    {
+        var peerA = Peer("peer-h16-a", "0000000000000001");
+        var peerB = Peer("peer-h16-b", "0000000000000002");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerA = network.RegisterNode(peerA);
+        var dialerB = network.RegisterNode(peerB);
+
+        var opts = new PeerTransportOptions
+        {
+            AutoReconnect = false,
+            InboundQueueCapacity = 8,
+            MaxPendingFramesPerStream = 64
+        };
+        await using var txA = new LogicalPeerTransport(peerA, peerB, dialerA, options: opts);
+        await using var txB = new LogicalPeerTransport(peerB, peerA, dialerB, options: opts);
+
+        var (client, server) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 1);
+        Assert.True(await txA.AttachChannelAsync(client));
+        Assert.True(await txB.AttachChannelAsync(server));
+
+        const int totalMessages = 1000;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var receiveTask = Task.Run(async () =>
+        {
+            int received = 0;
+            await foreach (var env in txB.ReceiveAsync(cts.Token))
+            {
+                Assert.Equal($"msg-{received}", Encoding.UTF8.GetString(env.Payload.Span));
+                received++;
+                if (received == totalMessages)
+                    break;
+            }
+
+            return received;
+        }, cts.Token);
+
+        for (int i = 0; i < totalMessages; i++)
+            await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Rpc, $"msg-{i}"), cts.Token);
+
+        Assert.Equal(totalMessages, await receiveTask);
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Rpc) == totalMessages);
+        Assert.Equal(0, txA.PendingFrameCount(PeerStream.Rpc));
+    }
+
+    [Fact]
+    public async Task RdurH17_CancelledDelivery_DoesNotCommitDedupeOrAdvanceAck()
+    {
+        var peerA = Peer("peer-h17-a", "0000000000000001");
+        var peerB = Peer("peer-h17-b", "0000000000000002");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerA = network.RegisterNode(peerA);
+        var dialerB = network.RegisterNode(peerB);
+
+        var opts = new PeerTransportOptions
+        {
+            AutoReconnect = false,
+            InboundQueueCapacity = 1
+        };
+        await using var txA = new LogicalPeerTransport(peerA, peerB, dialerA, options: opts);
+        await using var txB = new LogicalPeerTransport(peerB, peerA, dialerB, options: opts);
+
+        var (client1, server1) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 1);
+        Assert.True(await txA.AttachChannelAsync(client1));
+        Assert.True(await txB.AttachChannelAsync(server1));
+
+        var key1 = RequestId.New();
+        var key2 = RequestId.New();
+
+        // Fill capacity with frame 1 (accepted & ACKed).
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Oplog, "first", key1), CancellationToken.None);
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Oplog) == 1 && txB.Snapshot.ReceivedFrames == 1);
+
+        // Send frame 2 while delivery channel is full so receiver blocks in WriteAsync.
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Oplog, "second", key2), CancellationToken.None);
+        await Task.Delay(50);
+        Assert.Equal(1, txA.LastAckedSeq(PeerStream.Oplog));
+        Assert.Equal(1, txB.Snapshot.ReceivedFrames);
+
+        // Replace channel on receiver: cancels frame 2's blocked delivery write.
+        var (client2, server2) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 2);
+        Assert.True(await txB.AttachChannelAsync(server2));
+        Assert.True(await txA.AttachChannelAsync(client2));
+
+        // Now drain both frames: frame 2 must NOT have been deduped away and must arrive intact.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var enumB = txB.ReceiveStreamAsync(PeerStream.Oplog, cts.Token).GetAsyncEnumerator();
+        Assert.True(await enumB.MoveNextAsync());
+        Assert.Equal("first", Encoding.UTF8.GetString(enumB.Current.Payload.Span));
+        Assert.True(await enumB.MoveNextAsync());
+        Assert.Equal("second", Encoding.UTF8.GetString(enumB.Current.Payload.Span));
+        Assert.Equal(key2, enumB.Current.DedupeKey);
+
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Oplog) == 2);
+        Assert.Equal(2, txB.Snapshot.ReceivedFrames);
+        Assert.Equal(0, txA.PendingFrameCount(PeerStream.Oplog));
+    }
+
+    [Fact]
+    public async Task RdurH18_ReconnectLoop_CancellationAwareChannel_CompletesHelloAndStartsReceiveLoop()
+    {
+        var peerA = Peer("peer-h18-a", "0000000000000001");
+        var peerB = Peer("peer-h18-b", "0000000000000002");
+
+        var network = new InMemoryPeerWireNetwork();
+        var innerDialerA = network.RegisterNode(peerA);
+        var dialerB = network.RegisterNode(peerB);
+
+        var helloSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wrappedDialerA = new CancellationCheckingDialer(innerDialerA, ch =>
+            new CancellationCheckingChannel(ch, frame =>
+            {
+                if (frame.Kind == PeerWireFrameKind.Hello && ch.ConnectionGeneration >= 2)
+                    helloSent.TrySetResult();
+            }));
+
+        var opts = new PeerTransportOptions
+        {
+            AutoReconnect = true,
+            InitialReconnectDelay = TimeSpan.FromMilliseconds(20),
+            MaxReconnectDelay = TimeSpan.FromMilliseconds(50),
+            BackoffJitterRatio = 0.0,
+            MaxReconnectAttempts = 5
+        };
+
+        await using var txA = new LogicalPeerTransport(peerA, peerB, wrappedDialerA, options: opts);
+        await using var txB = new LogicalPeerTransport(peerB, peerA, dialerB, options: opts);
+
+        network.SetInboundHandler(peerB.PeerId, ch => new ValueTask(txB.AttachChannelAsync(ch).AsTask()));
+
+        Assert.True(await txA.ConnectAsync());
+
+        // Drop the active channel unexpectedly so txA triggers RunReconnectLoopAsync.
+        var (forceClient, forceServer) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 1);
+        await forceClient.CloseAsync("network_reset");
+        await forceServer.DisposeAsync();
+        await txB.CloseAsync("network_reset");
+
+        // Wait for reconnect loop to dial gen >= 2, send Hello with non-cancelled token, and deliver traffic.
+        await helloSent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => txA.HasActiveConnection && txA.ConnectionGeneration >= 2);
+
+        await txB.SendAsync(MakeEnvelope(peerB, txB.ConnectionGeneration, PeerStream.Rpc, "after-reconnect"), CancellationToken.None);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await using var enumA = txA.ReceiveStreamAsync(PeerStream.Rpc, cts.Token).GetAsyncEnumerator();
+        Assert.True(await enumA.MoveNextAsync());
+        Assert.Equal("after-reconnect", Encoding.UTF8.GetString(enumA.Current.Payload.Span));
+    }
+
+    [Fact]
+    public async Task RdurH19_RemoteIncarnationChange_ResetsStreamSeqDedupeAndAckState()
+    {
+        var peerA = Peer("peer-h19-a", "0000000000000001");
+        var peerBV1 = Peer("peer-h19-b", "0000000000000010");
+        var peerBV2 = Peer("peer-h19-b", "0000000000000020");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerA = network.RegisterNode(peerA);
+        var dialerBV1 = network.RegisterNode(peerBV1);
+        var dialerBV2 = network.RegisterNode(peerBV2);
+
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var regA = new LogicalPeerTransportRegistry(peerA, dialerA, options: opts);
+        await using var txBV1 = new LogicalPeerTransport(peerBV1, peerA, dialerBV1, options: opts);
+
+        var (c1, s1) = network.CreateChannelPair(peerBV1, peerA, connectionGeneration: 1);
+        Assert.True(await txBV1.AttachChannelAsync(c1));
+        Assert.True(await regA.AcceptInboundAsync(s1));
+
+        var txA = regA.GetOrCreate(peerBV1);
+        var reusedKey = RequestId.New();
+
+        // Advance seqs on incarnation 1 (send 3 frames from BV1 -> A, and 1 unacked frame from A -> BV1).
+        await txBV1.SendAsync(MakeEnvelope(peerBV1, 1, PeerStream.Oplog, "v1-1", reusedKey), CancellationToken.None);
+        await txBV1.SendAsync(MakeEnvelope(peerBV1, 1, PeerStream.Oplog, "v1-2"), CancellationToken.None);
+        await txBV1.SendAsync(MakeEnvelope(peerBV1, 1, PeerStream.Oplog, "v1-3"), CancellationToken.None);
+        await WaitUntilAsync(() => txBV1.LastAckedSeq(PeerStream.Oplog) == 3);
+
+        // Queue a pending frame from A -> BV1 so we also verify pending state is reset.
+        network.Faults.DropPredicate = (from, _, frame) =>
+            from == peerA.PeerId && frame.Kind == PeerWireFrameKind.Data;
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Oplog, "stale-outbound"), CancellationToken.None);
+        Assert.Equal(1, txA.PendingFrameCount(PeerStream.Oplog));
+        network.Faults.DropPredicate = null;
+
+        // Remote peer restarts with a NEW PeerIncarnationId (peerBV2) and reconnects.
+        await using var txBV2 = new LogicalPeerTransport(peerBV2, peerA, dialerBV2, options: opts);
+        var (c2, s2) = network.CreateChannelPair(peerBV2, peerA, connectionGeneration: 2);
+        Assert.True(await txBV2.AttachChannelAsync(c2));
+        Assert.True(await regA.AcceptInboundAsync(s2));
+
+        Assert.Equal(peerBV2.Incarnation, txA.Remote.Incarnation);
+        Assert.Equal(0, txA.PendingFrameCount(PeerStream.Oplog));
+        Assert.Equal(0, txA.LastSentSeq(PeerStream.Oplog));
+        Assert.Equal(0, txA.LastAckedSeq(PeerStream.Oplog));
+
+        // Frame seq=1 with even the same DedupeKey from incarnation 2 must be accepted and ACKed as seq=1 (not 3!).
+        await txBV2.SendAsync(MakeEnvelope(peerBV2, 2, PeerStream.Oplog, "v2-fresh", reusedKey), CancellationToken.None);
+        await WaitUntilAsync(() => txBV2.LastAckedSeq(PeerStream.Oplog) == 1);
+        Assert.Equal(1, txBV2.LastAckedSeq(PeerStream.Oplog));
+
+        // Drain the 3 v1 envelopes plus the 1 v2 envelope.
+        var payloads = new List<string>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await using var enumA = txA.ReceiveStreamAsync(PeerStream.Oplog, cts.Token).GetAsyncEnumerator();
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.True(await enumA.MoveNextAsync());
+            payloads.Add(Encoding.UTF8.GetString(enumA.Current.Payload.Span));
+        }
+
+        Assert.Equal(["v1-1", "v1-2", "v1-3", "v2-fresh"], payloads);
+    }
+
+    [Fact]
+    public async Task RdurH20_IncomingReplication_FencesAgainstLocalAuthoritativeOwnership()
+    {
+        var formerOwner = Peer("former-owner", "0000000000000001");
+        var currentOwner = Peer("current-owner", "0000000000000002");
+        var anchor = Peer("anchor-h20", "0000000000000003");
+
+        var (formerStore, _, _) = CreateNodeStorage("former-h20");
+        var (currentStore, _, _) = CreateNodeStorage("current-h20");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-h20");
+
+        var threadId = new ThreadId("thread-h20");
+        var sameGen = new JournalGeneration(1);
+
+        await formerStore.AppendAsync(threadId, sameGen, new OwnerEpoch(1), """{"writer":"former"}""");
+        var staleChunk = await formerStore.ReadChunkAsync(threadId, sameGen, 0, maxBytes: 4096);
+
+        await currentStore.AppendAsync(threadId, sameGen, new OwnerEpoch(2), """{"writer":"current"}""");
+        var freshChunk = await currentStore.ReadChunkAsync(threadId, sameGen, 0, maxBytes: 4096);
+
+        var resolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership>
+        {
+            [threadId] = new(threadId, currentOwner.PeerId, new OwnerEpoch(2))
+        });
+
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: resolver);
+        dstRep.RegisterExpectedGeneration(threadId, sameGen);
+
+        // Stale epoch on the SAME generation is rejected fail-closed.
+        var staleFrame = new JournalChunkFrame(
+            new ThreadOwnership(threadId, formerOwner.PeerId, new OwnerEpoch(1)),
+            sameGen,
+            0,
+            staleChunk.Bytes,
+            staleChunk.ChunkDigest);
+        var staleRes = await dstRep.PutChunkAsync(staleFrame, CancellationToken.None);
+        Assert.False(staleRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, staleRes.Error.Code);
+
+        // Wrong owner peer even when claiming the current epoch is rejected fail-closed.
+        var spoofedOwnerFrame = new JournalChunkFrame(
+            new ThreadOwnership(threadId, formerOwner.PeerId, new OwnerEpoch(2)),
+            sameGen,
+            0,
+            freshChunk.Bytes,
+            freshChunk.ChunkDigest);
+        var spoofedRes = await dstRep.PutChunkAsync(spoofedOwnerFrame, CancellationToken.None);
+        Assert.False(spoofedRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, spoofedRes.Error.Code);
+
+        // Frame payload carrying stale epoch 1 even under current owner header is rejected fail-closed.
+        var stalePayloadFrame = new JournalChunkFrame(
+            new ThreadOwnership(threadId, currentOwner.PeerId, new OwnerEpoch(2)),
+            sameGen,
+            0,
+            staleChunk.Bytes,
+            staleChunk.ChunkDigest);
+        var stalePayloadRes = await dstRep.PutChunkAsync(stalePayloadFrame, CancellationToken.None);
+        Assert.False(stalePayloadRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, stalePayloadRes.Error.Code);
+
+        // Current authoritative owner succeeds.
+        var validFrame = new JournalChunkFrame(
+            new ThreadOwnership(threadId, currentOwner.PeerId, new OwnerEpoch(2)),
+            sameGen,
+            0,
+            freshChunk.Bytes,
+            freshChunk.ChunkDigest);
+        var validRes = await dstRep.PutChunkAsync(validFrame, CancellationToken.None);
+        Assert.True(validRes.IsSuccess);
+
+        // Historical recovery path explicitly accepts older-epoch frames up to local authoritative epoch.
+        var (histDstStore, histDstCas, histDstRefs) = CreateNodeStorage("dst-h20-hist");
+        var histRep = new JournalAttachmentReplicator(anchor.PeerId, histDstStore, histDstCas, histDstRefs, ownershipResolver: resolver);
+        histRep.RegisterExpectedGeneration(threadId, sameGen);
+        var histRes = await histRep.PutChunkAsync(staleFrame, isHistoricalRecovery: true, CancellationToken.None);
+        Assert.True(histRes.IsSuccess);
+    }
+
+    [Fact]
+    public async Task RdurM10_JournalPump_LeavesNonJournalStreamFramesIntact()
+    {
+        var sandbox = Peer("sandbox-m10", "0000000000000001");
+        var anchor = Peer("anchor-m10", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-m10");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-m10");
+
+        var threadId = new ThreadId("thread-m10");
+        var gen = new JournalGeneration(1);
+        var epoch = new OwnerEpoch(1);
+        var ownership = new ThreadOwnership(threadId, sandbox.PeerId, epoch);
+
+        await srcStore.AppendAsync(threadId, gen, epoch, """{"msg":"journal-payload"}""");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(sandbox);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(sandbox, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, sandbox, dialerA, options: opts);
+
+        var (client, server) = network.CreateChannelPair(sandbox, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+
+        try
+        {
+            // Send Oplog and Rpc frames BEFORE journal replication runs.
+            await txS.SendAsync(MakeEnvelope(sandbox, 1, PeerStream.Oplog, "oplog-must-survive"), CancellationToken.None);
+            await txS.SendAsync(MakeEnvelope(sandbox, 1, PeerStream.Rpc, "rpc-must-survive"), CancellationToken.None);
+
+            var repResult = await srcRep.ReplicateThreadAsync(ownership, gen, txS);
+            Assert.True(repResult.IsSuccess);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await using var oplogEnum = txA.ReceiveStreamAsync(PeerStream.Oplog, cts.Token).GetAsyncEnumerator();
+            Assert.True(await oplogEnum.MoveNextAsync());
+            Assert.Equal("oplog-must-survive", Encoding.UTF8.GetString(oplogEnum.Current.Payload.Span));
+
+            await using var rpcEnum = txA.ReceiveStreamAsync(PeerStream.Rpc, cts.Token).GetAsyncEnumerator();
+            Assert.True(await rpcEnum.MoveNextAsync());
+            Assert.Equal("rpc-must-survive", Encoding.UTF8.GetString(rpcEnum.Current.Payload.Span));
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+    }
+
+    private sealed class StubOwnershipResolver(IReadOnlyDictionary<ThreadId, ThreadOwnership> records)
+        : IAuthoritativeThreadOwnershipResolver
+    {
+        public ValueTask<ThreadOwnership?> GetAuthoritativeOwnershipAsync(ThreadId threadId, CancellationToken ct = default) =>
+            ValueTask.FromResult(records.TryGetValue(threadId, out var ownership) ? ownership : null);
+    }
+
+    private sealed class CancellationCheckingDialer(IPeerWireDialer inner, Func<IPeerWireChannel, IPeerWireChannel> wrap)
+        : IPeerWireDialer
+    {
+        public async ValueTask<IPeerWireChannel> DialAsync(
+            PeerIncarnation local,
+            PeerId remotePeerId,
+            long connectionGeneration,
+            CancellationToken ct)
+        {
+            var channel = await inner.DialAsync(local, remotePeerId, connectionGeneration, ct);
+            return wrap(channel);
+        }
+    }
+
+    private sealed class CancellationCheckingChannel(IPeerWireChannel inner, Action<PeerWireFrame> onSend)
+        : IPeerWireChannel
+    {
+        public PeerIncarnation Local => inner.Local;
+        public PeerIncarnation Remote => inner.Remote;
+        public long ConnectionGeneration => inner.ConnectionGeneration;
+        public bool IsInitiator => inner.IsInitiator;
+        public bool IsClosed => inner.IsClosed;
+
+        public ValueTask SendFrameAsync(PeerWireFrame frame, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            onSend(frame);
+            return inner.SendFrameAsync(frame, ct);
+        }
+
+        public IAsyncEnumerable<PeerWireFrame> ReadFramesAsync(CancellationToken ct) => inner.ReadFramesAsync(ct);
+        public ValueTask CloseAsync(string? reason = null, CancellationToken ct = default) => inner.CloseAsync(reason, ct);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
     private static async Task IgnoreCancel(Task task)
     {
         try

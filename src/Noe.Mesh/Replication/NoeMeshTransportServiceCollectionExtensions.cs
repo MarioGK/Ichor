@@ -53,7 +53,8 @@ public static class NoeMeshTransportServiceCollectionExtensions
                 sp.GetRequiredService<AttachmentCasStore>(),
                 sp.GetRequiredService<IJournalReferenceStore>(),
                 sp.GetRequiredService<JournalReplicationOptions>(),
-                sp.GetRequiredService<TimeProvider>()));
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<IAuthoritativeThreadOwnershipResolver>()));
 
         services.TryAddSingleton<IJournalReplicator>(sp => sp.GetRequiredService<JournalAttachmentReplicator>());
 
