@@ -196,6 +196,14 @@ public static class QueueSqlStatements
         LIMIT @limit;
         """;
 
+    public const string GetDeadLetterById = """
+        SELECT id, seq, queue_name, lane, payload_json, payload_digest,
+               attempts, max_attempts, last_error, ordering_key, idempotency_key,
+               created_at_ms, updated_at_ms
+        FROM queue_items
+        WHERE id = @id AND status = 'dead';
+        """;
+
     public const string QueryEarliestDeadlines = """
         SELECT
           (SELECT MIN(visible_at_ms) FROM queue_items WHERE status = 'ready' AND visible_at_ms > @now),
@@ -220,7 +228,7 @@ public static class QueueSqlStatements
         """;
 }
 
-public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposable
+public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDeadLetterMaintenance, IDisposable
 {
     private const string LeaseTokenMetaScope = "__noe_queue_meta__";
     private const string LeaseTokenMetaKey = "lease_token_hwm";
@@ -858,26 +866,89 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
                 await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
                 while (await reader.ReadAsync(token).ConfigureAwait(false))
                 {
-                    items.Add(new DeadLetterItem(
-                        Id: reader.GetInt64(0),
-                        Seq: reader.GetInt64(1),
-                        Queue: new QueueName(reader.GetString(2)),
-                        Lane: LaneFromDb(reader.GetString(3)),
-                        PayloadJson: reader.GetString(4),
-                        PayloadDigest: DigestFromBytes(ReadBlob(reader, 5)),
-                        Attempts: reader.GetInt32(6),
-                        MaxAttempts: reader.GetInt32(7),
-                        LastError: reader.IsDBNull(8) ? null : reader.GetString(8),
-                        OrderingKey: reader.IsDBNull(9) ? null : reader.GetString(9),
-                        IdempotencyKey: reader.IsDBNull(10) ? null : reader.GetString(10),
-                        CreatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(11)),
-                        UpdatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(12))));
+                    items.Add(ReadDeadLetterItem(reader));
                 }
 
                 return (IReadOnlyList<DeadLetterItem>)items;
             },
             ct);
     }
+
+    public ValueTask<DeadLetterItem?> TryGetDeadLetterAsync(long itemId, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(itemId);
+
+        return _writeExecutor.ExecuteAsync(
+            async (unit, token) =>
+            {
+                await using var cmd = unit.Connection.CreateCommand();
+                cmd.Transaction = unit.Transaction;
+                cmd.CommandText = QueueSqlStatements.GetDeadLetterById;
+                AddParam(cmd, "@id", itemId);
+
+                await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                return await reader.ReadAsync(token).ConfigureAwait(false)
+                    ? ReadDeadLetterItem(reader)
+                    : null;
+            },
+            ct);
+    }
+
+    async ValueTask<int> IQueueDeadLetterMaintenance.RecoverExpiredLeasesAsync(CancellationToken ct)
+    {
+        var recovered = await RecoverExpiredLeasesAsync(ct).ConfigureAwait(false);
+        return recovered.Count;
+    }
+
+    async ValueTask<IReadOnlyList<DeadLetterQueueItem>> IQueueDeadLetterMaintenance.ListDeadLettersAsync(
+        QueueName queue,
+        int limit,
+        CancellationToken ct)
+    {
+        var items = await ListDeadLettersAsync(queue, limit, ct).ConfigureAwait(false);
+        if (items.Count == 0)
+        {
+            return Array.Empty<DeadLetterQueueItem>();
+        }
+
+        var result = new DeadLetterQueueItem[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            result[i] = ToDeadLetterQueueItem(items[i]);
+        }
+
+        return result;
+    }
+
+    async ValueTask<DeadLetterQueueItem?> IQueueDeadLetterMaintenance.TryGetDeadLetterAsync(
+        long itemId,
+        CancellationToken ct)
+    {
+        var item = await TryGetDeadLetterAsync(itemId, ct).ConfigureAwait(false);
+        return item is null ? null : ToDeadLetterQueueItem(item);
+    }
+
+    private static DeadLetterItem ReadDeadLetterItem(DbDataReader reader) => new(
+        Id: reader.GetInt64(0),
+        Seq: reader.GetInt64(1),
+        Queue: new QueueName(reader.GetString(2)),
+        Lane: LaneFromDb(reader.GetString(3)),
+        PayloadJson: reader.GetString(4),
+        PayloadDigest: DigestFromBytes(ReadBlob(reader, 5)),
+        Attempts: reader.GetInt32(6),
+        MaxAttempts: reader.GetInt32(7),
+        LastError: reader.IsDBNull(8) ? null : reader.GetString(8),
+        OrderingKey: reader.IsDBNull(9) ? null : reader.GetString(9),
+        IdempotencyKey: reader.IsDBNull(10) ? null : reader.GetString(10),
+        CreatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(11)),
+        UpdatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(12)));
+
+    private static DeadLetterQueueItem ToDeadLetterQueueItem(DeadLetterItem item) => new(
+        Id: item.Id,
+        IdempotencyKey: item.IdempotencyKey,
+        PayloadJson: item.PayloadJson,
+        UpdatedAtMs: item.UpdatedAt.ToUnixTimeMilliseconds(),
+        Attempts: item.Attempts);
 
     public ValueTask RecordDedupeReceiptAsync(
         string scope,

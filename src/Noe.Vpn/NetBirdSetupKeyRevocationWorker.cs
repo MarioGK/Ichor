@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -60,8 +59,15 @@ internal sealed class NetBirdSetupKeyRevocationWorker(IServiceProvider services)
         var clock = services.GetRequiredService<NetBirdOptions>().TimeProvider;
         var logger = services.GetService<ILogger<NetBirdSetupKeyRevocationWorker>>()
             ?? NullLogger<NetBirdSetupKeyRevocationWorker>.Instance;
+        var maintenance = services.GetService<IQueueDeadLetterMaintenance>() ?? queue as IQueueDeadLetterMaintenance;
+        if (maintenance is null)
+        {
+            logger.LogWarning(
+                "Queue implementation {QueueType} does not expose IQueueDeadLetterMaintenance; dead-letter recovery and lease-lost reconciliation are disabled.",
+                queue.GetType().Name);
+        }
 
-        var deadByKey = await LoadDeadLettersByKeyAsync(queue, logger, stoppingToken);
+        var deadByKey = await LoadDeadLettersByKeyAsync(maintenance, logger, stoppingToken);
         var handledIds = GetHandledDeadLetterIds(keys);
         var handledPendingKeys = new HashSet<string>(StringComparer.Ordinal);
 
@@ -161,7 +167,7 @@ internal sealed class NetBirdSetupKeyRevocationWorker(IServiceProvider services)
                     if (outcome == NackOutcome.DeadLettered)
                         await RescheduleAsync(queue, keys, key, stoppingToken);
                     else if (outcome == NackOutcome.LeaseLost)
-                        await ReconcileLeaseLostAsync(queue, keys, lease, key, stoppingToken);
+                        await ReconcileLeaseLostAsync(queue, maintenance, keys, lease, key, stoppingToken);
                 }
             }
         }
@@ -169,11 +175,15 @@ internal sealed class NetBirdSetupKeyRevocationWorker(IServiceProvider services)
 
     private static async ValueTask ReconcileLeaseLostAsync(
         INoeQueue queue,
+        IQueueDeadLetterMaintenance? maintenance,
         INetBirdSetupKeyStore keys,
         QueueLease lease,
         NetBirdSetupKeyMetadata key,
         CancellationToken ct)
     {
+        if (maintenance is null)
+            return;
+
         var current = keys.Get(key.KeyId);
         if (current is { Revoked: true })
             return;
@@ -182,14 +192,10 @@ internal sealed class NetBirdSetupKeyRevocationWorker(IServiceProvider services)
 
         // If the visibility timeout just elapsed on the final attempt before the deadline scheduler
         // ticked, transition expired rows atomically so SQLite reports the true durable status.
-        await TryRecoverExpiredLeasesAsync(queue, ct);
+        await maintenance.RecoverExpiredLeasesAsync(ct);
 
-        var deadLetters = await TryListDeadLettersAsync(queue, Queue, ct);
-        if (deadLetters is null)
-            return;
-
-        var dead = deadLetters.FirstOrDefault(item => item.Id == lease.Id);
-        if (dead is null)
+        var dead = await maintenance.TryGetDeadLetterAsync(lease.Id, ct);
+        if (dead is not { } deadItem)
             return;
 
         current = keys.Get(key.KeyId);
@@ -199,20 +205,23 @@ internal sealed class NetBirdSetupKeyRevocationWorker(IServiceProvider services)
             return;
 
         long baseGen = Math.Max(current?.RescheduleGeneration ?? key.RescheduleGeneration, key.RescheduleGeneration);
-        if (TryParseGeneration(dead.IdempotencyKey) is { } parsedGen && parsedGen > baseGen)
+        if (TryParseGeneration(deadItem.IdempotencyKey) is { } parsedGen && parsedGen > baseGen)
             baseGen = parsedGen;
 
         var baseKey = (current ?? key) with { RescheduleGeneration = baseGen };
         await RescheduleAsync(queue, keys, baseKey, ct);
-        MarkDeadLettersHandled(keys, [(dead.Id, key.KeyId)]);
+        MarkDeadLettersHandled(keys, [(deadItem.Id, key.KeyId)]);
     }
 
     private static async ValueTask<Dictionary<string, DeadLetterGroup>> LoadDeadLettersByKeyAsync(
-        INoeQueue queue, ILogger<NetBirdSetupKeyRevocationWorker> logger, CancellationToken ct)
+        IQueueDeadLetterMaintenance? maintenance, ILogger<NetBirdSetupKeyRevocationWorker> logger, CancellationToken ct)
     {
         var result = new Dictionary<string, DeadLetterGroup>(StringComparer.Ordinal);
-        var deadLetters = await TryListDeadLettersAsync(queue, Queue, ct);
-        if (deadLetters is null || deadLetters.Count == 0)
+        if (maintenance is null)
+            return result;
+
+        var deadLetters = await ListDeadLettersAsync(maintenance, Queue, logger, ct);
+        if (deadLetters.Count == 0)
             return result;
 
         foreach (var item in deadLetters)
@@ -281,110 +290,29 @@ internal sealed class NetBirdSetupKeyRevocationWorker(IServiceProvider services)
             store.MarkDeadLettersHandled(entries);
     }
 
-    private static async ValueTask TryRecoverExpiredLeasesAsync(INoeQueue queue, CancellationToken ct)
+    private static async ValueTask<IReadOnlyList<DeadLetterQueueItem>> ListDeadLettersAsync(
+        IQueueDeadLetterMaintenance maintenance,
+        QueueName queueName,
+        ILogger<NetBirdSetupKeyRevocationWorker> logger,
+        CancellationToken ct)
     {
-        var method = queue.GetType().GetMethod(
-            "RecoverExpiredLeasesAsync",
-            BindingFlags.Instance | BindingFlags.Public,
-            binder: null,
-            types: [typeof(CancellationToken)],
-            modifiers: null);
-        if (method is null)
-            return;
-
-        object? raw = method.Invoke(queue, [ct]);
-        if (raw is null)
-            return;
-
-        var returnType = raw.GetType();
-        if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(ValueTask<>))
-        {
-            var awaiter = AwaitGenericValueTaskMethod.MakeGenericMethod(returnType.GetGenericArguments()[0]);
-            await (ValueTask)awaiter.Invoke(null, [raw])!;
-        }
-        else if (raw is ValueTask vt)
-        {
-            await vt;
-        }
-    }
-
-    private static async ValueTask<IReadOnlyList<DeadLetterSnapshot>?> TryListDeadLettersAsync(
-        INoeQueue queue, QueueName queueName, CancellationToken ct)
-    {
-        var method = queue.GetType().GetMethod(
-            "ListDeadLettersAsync",
-            BindingFlags.Instance | BindingFlags.Public,
-            binder: null,
-            types: [typeof(QueueName), typeof(int), typeof(CancellationToken)],
-            modifiers: null);
-        if (method is null)
-            return null;
-
         int limit = InitialDeadLetterScanLimit;
         while (true)
         {
-            object? raw = method.Invoke(queue, [queueName, limit, ct]);
-            if (raw is null)
-                return null;
-
-            var returnType = raw.GetType();
-            if (!returnType.IsGenericType || returnType.GetGenericTypeDefinition() != typeof(ValueTask<>))
-                return null;
-
-            var listType = returnType.GetGenericArguments()[0];
-            var enumerableInterface = listType.IsGenericType && listType.GetGenericTypeDefinition() == typeof(IReadOnlyList<>)
-                ? listType
-                : listType.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadOnlyList<>));
-            if (enumerableInterface is null)
-                return null;
-
-            var itemType = enumerableInterface.GetGenericArguments()[0];
-            var reader = ReadDeadLetterSnapshotsMethod.MakeGenericMethod(itemType);
-            var batch = await (ValueTask<IReadOnlyList<DeadLetterSnapshot>>)reader.Invoke(null, [raw])!;
-            if (batch.Count < limit || limit >= MaxDeadLetterScanLimit)
+            var batch = await maintenance.ListDeadLettersAsync(queueName, limit, ct);
+            if (batch.Count < limit)
                 return batch;
+            if (limit >= MaxDeadLetterScanLimit)
+            {
+                logger.LogWarning(
+                    "Dead-letter scan for queue {Queue} reached MaxDeadLetterScanLimit ({Limit}); remaining dead-letter entries were not scanned.",
+                    queueName.Value,
+                    MaxDeadLetterScanLimit);
+                return batch;
+            }
             limit = Math.Min(limit * 2, MaxDeadLetterScanLimit);
         }
     }
-
-    private static readonly MethodInfo AwaitGenericValueTaskMethod = typeof(NetBirdSetupKeyRevocationWorker)
-        .GetMethod(nameof(AwaitGenericValueTaskAsync), BindingFlags.Static | BindingFlags.NonPublic)!;
-
-    private static readonly MethodInfo ReadDeadLetterSnapshotsMethod = typeof(NetBirdSetupKeyRevocationWorker)
-        .GetMethod(nameof(ReadDeadLetterSnapshotsAsync), BindingFlags.Static | BindingFlags.NonPublic)!;
-
-    private static async ValueTask AwaitGenericValueTaskAsync<T>(ValueTask<T> task) =>
-        _ = await task.ConfigureAwait(false);
-
-    private static async ValueTask<IReadOnlyList<DeadLetterSnapshot>> ReadDeadLetterSnapshotsAsync<T>(
-        ValueTask<IReadOnlyList<T>> task)
-    {
-        var items = await task.ConfigureAwait(false);
-        if (items.Count == 0)
-            return [];
-
-        var type = typeof(T);
-        var idProp = type.GetProperty("Id", BindingFlags.Instance | BindingFlags.Public);
-        var payloadProp = type.GetProperty("PayloadJson", BindingFlags.Instance | BindingFlags.Public);
-        var idemProp = type.GetProperty("IdempotencyKey", BindingFlags.Instance | BindingFlags.Public);
-        if (idProp is null || payloadProp is null)
-            return [];
-
-        var snapshots = new List<DeadLetterSnapshot>(items.Count);
-        foreach (var item in items)
-        {
-            if (item is null)
-                continue;
-            long id = (long)idProp.GetValue(item)!;
-            string payloadJson = (string)payloadProp.GetValue(item)!;
-            string? idempotencyKey = idemProp?.GetValue(item) as string;
-            snapshots.Add(new DeadLetterSnapshot(id, payloadJson, idempotencyKey));
-        }
-
-        return snapshots;
-    }
-
-    private sealed record DeadLetterSnapshot(long Id, string PayloadJson, string? IdempotencyKey);
 
     private sealed class DeadLetterGroup(
         NetBirdSetupKeyMetadata latest, long maxGeneration, List<(long Id, string KeyId)> entries)

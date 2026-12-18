@@ -157,7 +157,7 @@ public sealed class LiveCloudSmokeTests
         Assert.Equal("one-off", NetBirdApiClient.OneOffSetupKeyType);
         Assert.True(netBirdOptions.Client.UseNetstackMode);
 
-        using var netBirdHarness = NetBirdLiveHarness.Create(netBirdOptions);
+        using var netBirdHarness = NetBirdLiveHarness.CreateOfflineForCapabilityCheck(netBirdOptions);
         Assert.Equal("netbird", netBirdHarness.Provider.Name);
         Assert.True(netBirdHarness.Provider.Capabilities.HasFlag(MeshCapabilities.BoundedSetupKeys));
         Assert.True(netBirdHarness.Provider.Capabilities.HasFlag(MeshCapabilities.PeerDelete));
@@ -910,11 +910,6 @@ public sealed class LiveCloudSmokeTests
         public NetBirdApiClient ApiClient { get; }
         public NetBirdMeshProvider Provider { get; }
 
-        public static NetBirdLiveHarness FromEnvironment()
-        {
-            return Create(BuildOptionsFromEnvironment());
-        }
-
         public static async Task<NetBirdLiveHarness> FromEnvironmentWithQueueAsync(CancellationToken ct = default)
         {
             return await CreateWithQueueAsync(BuildOptionsFromEnvironment(), ct).ConfigureAwait(false);
@@ -940,15 +935,23 @@ public sealed class LiveCloudSmokeTests
             };
         }
 
-        public static NetBirdLiveHarness Create(NetBirdOptions options)
+        public static NetBirdLiveHarness CreateOfflineForCapabilityCheck(NetBirdOptions options)
         {
+            string? tempDir = null;
+            if (string.IsNullOrWhiteSpace(options.DataDirectory))
+            {
+                tempDir = Path.Combine(Path.GetTempPath(), $"noe-netbird-smoke-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(tempDir);
+                options.DataDirectory = tempDir;
+            }
+
             SocketsHttpHandler handler = NetBirdApiClient.CreatePrimaryHandler();
             var httpClient = new HttpClient(handler, disposeHandler: false)
             {
                 Timeout = TimeSpan.FromSeconds(45)
             };
 
-            return new NetBirdLiveHarness(options, handler, httpClient);
+            return new NetBirdLiveHarness(options, handler, httpClient, tempDataDir: tempDir);
         }
 
         public static async Task<NetBirdLiveHarness> CreateWithQueueAsync(NetBirdOptions options, CancellationToken ct = default)
