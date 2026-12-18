@@ -36,7 +36,11 @@ public sealed partial class PeerTransportAndReplicationTests
             async ValueTask<bool> Commit(IReadOnlyList<JournalFrameReference> rows, CancellationToken ct)
             {
                 marker = await File.ReadAllBytesAsync(path + ".pending", ct);
-                Assert.Equal(first.Reference.ByteEnd.ToString(CultureInfo.InvariantCulture), System.Text.Encoding.UTF8.GetString(marker));
+                var fields = System.Text.Encoding.ASCII.GetString(marker).Split('\n');
+                Assert.Equal(first.Reference.ByteEnd.ToString(CultureInfo.InvariantCulture), fields[0]);
+                Assert.Equal(Owner.ThreadId.Value, fields[1]);
+                Assert.Equal(Generation.Value.ToString(CultureInfo.InvariantCulture), fields[2]);
+                Assert.True(Guid.TryParseExact(fields[3], "N", out _));
                 if (!OperatingSystem.IsWindows())
                     Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path + ".pending"));
                 if (committed)
@@ -73,6 +77,109 @@ public sealed partial class PeerTransportAndReplicationTests
         Assert.False(File.Exists(path + ".pending"));
         await restarted.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "4");
         Assert.False(File.Exists(path + ".pending"));
+    }
+
+    [Fact]
+    public void JournalLocks_AreBoundedAndCaseAliasesUseTheSameStripe()
+    {
+        var (store, _, _) = CreateNodeStorage("stripes");
+        var getLock = typeof(ThreadJournalStore).GetMethod("GetLock",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        object Stripe(string thread) => getLock.Invoke(null, [store.GetJournalPath(new ThreadId(thread), Generation)])!;
+        Assert.Same(Stripe("Alpha"), Stripe("alpha"));
+        var stripes = Enumerable.Range(0, 2048).Select(i => Stripe($"unknown-{i}")).ToHashSet();
+        Assert.InRange(stripes.Count, 2, 512);
+    }
+
+    [Fact]
+    public async Task PendingAppend_ConcurrentStoreWaitsForCommitBeforeRecovery()
+    {
+        var (source, _, _) = CreateNodeStorage("concurrent-source");
+        var tip = await source.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "1");
+        var frame = await ReadFrameAsync(source);
+        var storage = new JournalStorageOptions { DataDirectory = Path.Combine(_tempRoot, "new-data") };
+        await using var writer = new MainSqliteWriterActor(Path.Combine(_tempRoot, "concurrent.db"), new CommitNotifier());
+        var refs = new SqliteJournalReferenceStore(writer);
+        await refs.EnsureSchemaAsync();
+        var first = new ThreadJournalStore(storage, refs);
+        var second = new ThreadJournalStore(storage, new SqliteJournalReferenceStore(writer));
+        var atFence = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        async ValueTask<bool> Commit(IReadOnlyList<JournalFrameReference> rows, CancellationToken ct)
+        {
+            atFence.SetResult();
+            await resume.Task.WaitAsync(ct);
+            await refs.CommitFramesAsync(Owner.ThreadId, Generation, rows, ct);
+            return true;
+        }
+
+        var append = first.AppendVerifiedFramesAsync(Owner.ThreadId, Generation, 0, frame.Bytes, frame.FrameDigest,
+            Owner.OwnerEpoch, Owner.OwnerEpoch, Commit, timeout.Token).AsTask();
+        await atFence.Task.WaitAsync(timeout.Token);
+        var recover = second.RecoverAsync(Owner.ThreadId, Generation, ct: timeout.Token).AsTask();
+        Assert.False(recover.IsCompleted);
+        resume.SetResult();
+        Assert.Equal(tip.Reference, (await append).Reference);
+        Assert.Equal(tip.Reference, (await recover).FinalReference);
+        Assert.Equal(tip.Reference.ByteEnd, new FileInfo(second.GetJournalPath(Owner.ThreadId, Generation)).Length);
+    }
+
+    [Theory]
+    [InlineData("legacy")]
+    [InlineData("case")]
+    [InlineData("generation")]
+    [InlineData("nonce")]
+    public async Task PendingAppend_RejectsAmbiguousIdentityWithoutTouchingBytes(string mismatch)
+    {
+        var (store, _, _) = CreateNodeStorage("identity");
+        await store.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "1");
+        var path = store.GetJournalPath(Owner.ThreadId, Generation);
+        var before = await File.ReadAllBytesAsync(path);
+        string thread = mismatch == "case" ? Owner.ThreadId.Value.ToUpperInvariant() : Owner.ThreadId.Value;
+        var gen = mismatch == "generation" ? Generation.Next() : Generation;
+        string nonce = mismatch == "nonce" ? "invalid" : Guid.NewGuid().ToString("N");
+        string marker = mismatch == "legacy" ? "0" : FormattableString.Invariant($"0\n{thread}\n{gen.Value}\n{nonce}");
+        await File.WriteAllTextAsync(path + ".pending", marker);
+        var restart = new ThreadJournalStore(new JournalStorageOptions { DataDirectory = Path.Combine(_tempRoot, "identity") },
+            new InMemoryJournalReferenceStore());
+        await Assert.ThrowsAsync<InvalidDataException>(() => restart.RecoverAsync(Owner.ThreadId, Generation).AsTask());
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+        Assert.Equal(marker, await File.ReadAllTextAsync(path + ".pending"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingAppend_RechecksReferenceAndAttemptImmediatelyBeforeTruncation(bool changeTip)
+    {
+        var (store, _, _) = CreateNodeStorage("recheck");
+        var tip = await store.AppendAsync(Owner.ThreadId, Generation, Owner.OwnerEpoch, "1");
+        string path = store.GetJournalPath(Owner.ThreadId, Generation);
+        string Marker() => FormattableString.Invariant($"0\n{Owner.ThreadId.Value}\n{Generation.Value}\n{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(path + ".pending", Marker());
+        var restart = new ThreadJournalStore(new JournalStorageOptions { DataDirectory = Path.Combine(_tempRoot, "recheck") },
+            new ChangedTipStore(() =>
+            {
+                if (changeTip)
+                    return tip.Reference;
+                File.WriteAllText(path + ".pending", Marker());
+                return null;
+            }));
+        var failure = await Record.ExceptionAsync(() => restart.RecoverAsync(Owner.ThreadId, Generation).AsTask());
+        Assert.IsType(changeTip ? typeof(InvalidOperationException) : typeof(InvalidDataException), failure);
+        Assert.Equal(tip.Reference.ByteEnd, new FileInfo(path).Length);
+        Assert.True(File.Exists(path + ".pending"));
+    }
+
+    private sealed class ChangedTipStore(Func<JournalReference?> onRecheck) : IJournalReferenceStore
+    {
+        private int _reads;
+        public ValueTask<JournalReference?> GetReferenceAsync(ThreadId threadId, JournalGeneration generation,
+            CancellationToken ct = default) => ValueTask.FromResult(++_reads == 1 ? null : onRecheck());
+
+        public ValueTask CommitReferenceAsync(ThreadId threadId, JournalGeneration generation, long seq,
+            long byteEnd, Sha256Digest sha256, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
     [Fact]

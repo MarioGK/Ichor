@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Noe.Abstractions.Mesh;
@@ -16,6 +17,9 @@ namespace Noe.Mesh.Transport;
 /// </summary>
 public sealed class LogicalPeerTransport : IPeerTransport
 {
+    private const string ReceiveWindowHeader = "noe-receive-window";
+    private const string ReplayWindowHeader = "noe-replay-window";
+
     private sealed class StreamState
     {
         public readonly SortedDictionary<long, PeerWireFrame> Pending = [];
@@ -33,6 +37,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
         public long Generation { get; } = generation;
         public CancellationTokenSource LifetimeCts { get; } = lifetimeCts;
         public Task? ReceiveTask;
+        public int SendWindow;
         private int _cancelled;
         private int _ctsDisposed;
 
@@ -70,6 +75,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
     private readonly IPeerStateChecker _stateChecker;
     private readonly PeerTransportOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly int _sendWindow;
+    private readonly int _receiveWindow;
     private PeerDedupeWindow _dedupe;
 
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
@@ -129,6 +136,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.InboundQueueCapacity);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.ReceiveWindowSize);
 
+        _receiveWindow = _options.ReceiveWindowSize;
+        _sendWindow = Math.Min(_options.MaxPendingFramesPerStream, _receiveWindow);
         _dedupe = new PeerDedupeWindow(_options.DedupeWindowSize);
 
         var streamChannelOptions = new BoundedChannelOptions(_options.InboundQueueCapacity)
@@ -284,7 +293,11 @@ public sealed class LogicalPeerTransport : IPeerTransport
     public ValueTask<bool> AttachChannelAsync(IPeerWireChannel channel, CancellationToken ct = default) =>
         AttachChannelCoreAsync(channel, Volatile.Read(ref _detachVersion), ct);
 
-    private async ValueTask<bool> AttachChannelCoreAsync(IPeerWireChannel channel, long version, CancellationToken ct)
+    private bool IsCurrentDialLocked(long version, CancellationTokenSource? loopCts) =>
+        _detachVersion == version && (loopCts is null || ReferenceEquals(_reconnectCts, loopCts));
+
+    private async ValueTask<bool> AttachChannelCoreAsync(
+        IPeerWireChannel channel, long version, CancellationToken ct, CancellationTokenSource? loopCts = null)
     {
         ArgumentNullException.ThrowIfNull(channel);
         ThrowIfDisposed();
@@ -309,7 +322,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
             lock (_stateGate)
             {
                 active = ReferenceEquals(_activeChannel, channel);
-                if (_detachVersion == version && _activeChannel is not { IsClosed: false })
+                if (IsCurrentDialLocked(version, loopCts) && _activeChannel is not { IsClosed: false })
                     ReconnectIfPendingLocked();
             }
             if (!active)
@@ -339,9 +352,9 @@ public sealed class LogicalPeerTransport : IPeerTransport
                     accepted = channel.ConnectionGeneration >= _connectionGeneration;
                 }
 
-                if (!accepted || version != _detachVersion)
+                if (!accepted || !IsCurrentDialLocked(version, loopCts))
                 {
-                    if (!activeAlive && version == _detachVersion)
+                    if (!activeAlive && IsCurrentDialLocked(version, loopCts))
                         ReconnectIfPendingLocked();
                     Interlocked.Increment(ref _closedDuplicates);
                     activeGen = _connectionGeneration;
@@ -360,7 +373,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
                     SwitchRemoteIncarnationLocked(channel.Remote, out waitersToRelease);
                     var lifetimeCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
-                    newSession = new ChannelSession(channel, activeGen, lifetimeCts);
+                    newSession = new ChannelSession(channel, activeGen, lifetimeCts) { SendWindow = _sendWindow };
                     sessionToken = lifetimeCts.Token;
                     _activeChannel = channel;
                     _activeSession = newSession;
@@ -385,27 +398,35 @@ public sealed class LogicalPeerTransport : IPeerTransport
             return false;
         }
 
-        // Cancel, drain, and close the displaced session OUTSIDE _lifecycleGate so CloseAsync /
-        // InvalidateTransportAsync can never deadlock and the old receive loop finishes before the
-        // replacement receive loop starts (prevents reconnect duplicate delivery).
-        if (displacedSession is not null)
-        {
-            displacedSession.RequestCancel();
-            if (displacedSession.ReceiveTask is { } oldReceiveTask)
-                await IgnoreCancellationAsync(oldReceiveTask).ConfigureAwait(false);
-            await SafeCloseAsync(displacedSession.Channel, "superseded_by_new_connection", CancellationToken.None).ConfigureAwait(false);
-            displacedSession.DisposeCts();
-        }
-
-        // Check if CloseAsync / InvalidateTransportAsync / another AttachChannelAsync already superseded us.
-        if (sessionToken.IsCancellationRequested || !IsActiveSession(newSession))
-        {
-            await CleanupSessionAsync(newSession, "superseded_during_init").ConfigureAwait(false);
-            return false;
-        }
-
         try
         {
+            // Drain the displaced receive loop outside the lifecycle gate. Its transport
+            // is already retired, so a disposal failure must not strand the new session.
+            if (displacedSession is not null)
+            {
+                try
+                {
+                    displacedSession.RequestCancel();
+                    if (displacedSession.ReceiveTask is { } oldReceiveTask)
+                        await IgnoreCancellationAsync(oldReceiveTask).ConfigureAwait(false);
+                    await SafeCloseAsync(displacedSession.Channel, "superseded_by_new_connection", CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+                {
+                    // A retired channel cannot participate in replacement initialization.
+                }
+                finally
+                {
+                    displacedSession.DisposeCts();
+                }
+            }
+
+            if (sessionToken.IsCancellationRequested || !IsActiveSession(newSession))
+            {
+                await CleanupSessionAsync(newSession, "superseded_during_init", version, loopCts).ConfigureAwait(false);
+                return false;
+            }
+
             // Handshake wire I/O executes OUTSIDE _lifecycleGate with a bounded timeout linked to the
             // per-channel lifetime token so closing or invalidating cancels it immediately.
             using var handshakeTimeoutCts = new CancellationTokenSource(_options.HandshakeTimeout, _timeProvider);
@@ -414,6 +435,10 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
             var (tp, _) = PeerTraceContext.CaptureCurrent();
             var hello = PeerWireFrame.CreateHello(Local, activeGen, traceParent: tp);
+            var headers = hello.Headers?.ToDictionary(StringComparer.OrdinalIgnoreCase) ??
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            headers[ReceiveWindowHeader] = _receiveWindow.ToString(CultureInfo.InvariantCulture);
+            hello = hello with { Headers = headers };
             try
             {
                 await channel.SendFrameAsync(hello, initCt).ConfigureAwait(false);
@@ -434,12 +459,12 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
             if (!startReceive)
             {
-                await CleanupSessionAsync(newSession, "superseded_during_init").ConfigureAwait(false);
+                await CleanupSessionAsync(newSession, "superseded_during_init", version, loopCts).ConfigureAwait(false);
                 return false;
             }
 
             // Retransmit all in-flight unacked frames in order under the new generation.
-            await RetransmitPendingAsync(channel, activeGen, initCt).ConfigureAwait(false);
+            await RetransmitPendingAsync(newSession, initCt).ConfigureAwait(false);
             // Keep the retry loop alive through Hello and replay. A failed initialization
             // must leave it available for the next backoff attempt.
             initCt.ThrowIfCancellationRequested();
@@ -447,7 +472,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
             bool initialized;
             lock (_stateGate)
             {
-                initialized = ReferenceEquals(_activeSession, newSession) && !sessionToken.IsCancellationRequested && !channel.IsClosed;
+                initialized = ReferenceEquals(_activeSession, newSession) && IsCurrentDialLocked(version, loopCts) &&
+                    !sessionToken.IsCancellationRequested && !channel.IsClosed;
                 if (initialized)
                 {
                     completedReconnect = _reconnectCts;
@@ -456,7 +482,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
             }
             if (!initialized)
             {
-                await CleanupSessionAsync(newSession, "closed_during_init").ConfigureAwait(false);
+                await CleanupSessionAsync(newSession, "closed_during_init", version, loopCts).ConfigureAwait(false);
                 return false;
             }
             if (completedReconnect is not null)
@@ -466,12 +492,12 @@ public sealed class LogicalPeerTransport : IPeerTransport
         catch (OperationCanceledException) when (sessionToken.IsCancellationRequested && !ct.IsCancellationRequested && !_disposeCts.IsCancellationRequested)
         {
             // Cancelled cleanly by CloseAsync, InvalidateTransportAsync, or a superseding AttachChannelAsync.
-            await CleanupSessionAsync(newSession, "init_cancelled").ConfigureAwait(false);
+            await CleanupSessionAsync(newSession, "init_cancelled", version, loopCts).ConfigureAwait(false);
             return false;
         }
         catch
         {
-            await CleanupSessionAsync(newSession, "init_failed").ConfigureAwait(false);
+            await CleanupSessionAsync(newSession, "init_failed", version, loopCts).ConfigureAwait(false);
             throw;
         }
     }
@@ -553,7 +579,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 ThrowIfDisposed();
 
                 var state = _streams[envelope.Stream];
-                if (state.Pending.Count >= _options.MaxPendingFramesPerStream)
+                if (state.Pending.Count >= (_activeSession?.SendWindow ?? _sendWindow))
                 {
                     waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     state.SpaceWaiters.Add(waiter);
@@ -859,22 +885,32 @@ public sealed class LogicalPeerTransport : IPeerTransport
         _lifecycleGate.Dispose();
     }
 
-    private async Task RetransmitPendingAsync(IPeerWireChannel channel, long newGeneration, CancellationToken ct)
+    private static bool TryReadWindow(PeerWireFrame frame, string header, out int window)
     {
+        window = 0;
+        return frame.Headers is not null && frame.Headers.TryGetValue(header, out var value) &&
+            int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out window) && window > 0;
+    }
+
+    private async Task RetransmitPendingAsync(ChannelSession session, CancellationToken ct,
+        PeerStream? onlyStream = null, long afterSeq = 0)
+    {
+        var channel = session.Channel;
         List<PeerWireFrame> toResend = [];
         lock (_stateGate)
         {
+            if (!ReferenceEquals(_activeSession, session))
+                return;
             foreach (var (stream, state) in _streams)
             {
-                long ack = state.ContiguousReceivedSeq;
-                foreach (var kvp in state.Pending)
+                if (onlyStream is not null && stream != onlyStream)
+                    continue;
+                foreach (var (seq, frame) in state.Pending)
                 {
-                    toResend.Add(kvp.Value with
-                    {
-                        ConnectionGeneration = newGeneration,
-                        Ack = ack,
-                        Stream = stream
-                    });
+                    if (seq - state.LastAckedSeq > session.SendWindow)
+                        break;
+                    if (seq > afterSeq)
+                        toResend.Add(frame with { ConnectionGeneration = session.Generation, Ack = state.ContiguousReceivedSeq });
                 }
             }
         }
@@ -926,8 +962,24 @@ public sealed class LogicalPeerTransport : IPeerTransport
                     continue;
                 }
 
+                long? deferred = null;
                 if (frame.Ack > 0 && frame.Kind is PeerWireFrameKind.Ack or PeerWireFrameKind.Data)
-                    ProcessAck(session, frame.Sender.Incarnation, frame.Stream, frame.Ack);
+                    deferred = ProcessAck(session, frame.Sender.Incarnation, frame.Stream, frame.Ack);
+
+                if (frame.Kind == PeerWireFrameKind.Ack && TryReadWindow(frame, ReplayWindowHeader, out int replayWindow))
+                {
+                    lock (_stateGate)
+                    {
+                        if (!ReferenceEquals(_activeSession, session))
+                            return;
+                        session.SendWindow = Math.Min(session.SendWindow, replayWindow);
+                    }
+                    await RetransmitPendingAsync(session, ct, frame.Stream).ConfigureAwait(false);
+                }
+                else if (deferred is { } after)
+                {
+                    await RetransmitPendingAsync(session, ct, frame.Stream, after).ConfigureAwait(false);
+                }
 
                 switch (frame.Kind)
                 {
@@ -936,7 +988,11 @@ public sealed class LogicalPeerTransport : IPeerTransport
                         lock (_stateGate)
                         {
                             if (ReferenceEquals(_activeSession, session) && frame.ConnectionGeneration >= _connectionGeneration)
+                            {
+                                if (TryReadWindow(frame, ReceiveWindowHeader, out int window))
+                                    session.SendWindow = Math.Min(session.SendWindow, window);
                                 SwitchRemoteIncarnationLocked(frame.Sender, out waitersToRelease);
+                            }
                         }
 
                         if (waitersToRelease is not null)
@@ -1013,6 +1069,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
             PeerIncarnationId remoteIncarnation;
             PeerDedupeWindow dedupe;
             bool alreadySeen;
+            long? replayAck = null;
             lock (_stateGate)
             {
                 if (!ReferenceEquals(_activeSession, session))
@@ -1031,14 +1088,28 @@ public sealed class LogicalPeerTransport : IPeerTransport
                     return;
                 }
 
-                if (frame.Seq <= 0 || frame.Seq - state.ContiguousReceivedSeq > _options.ReceiveWindowSize)
+                if (frame.Seq <= 0)
                     return;
+                if (frame.Seq - state.ContiguousReceivedSeq > _receiveWindow)
+                    replayAck = state.ContiguousReceivedSeq;
 
                 // Sequence delivery survives reconnects and eviction of the bounded key cache.
                 dedupe = _dedupe;
                 alreadySeen = frame.Seq <= state.ContiguousReceivedSeq ||
                     state.OutOfOrderReceived.Contains(frame.Seq) ||
                     dedupe.Contains(frame.Sender, frame.ConnectionGeneration, frame.Stream, frame.Seq, frame.DedupeKey);
+            }
+
+            if (replayAck is { } watermark)
+            {
+                // A pre-Hello burst can exceed a smaller peer's window. Request ordered
+                // replay starting at the gap, even when the cumulative ACK is still zero.
+                var nack = PeerWireFrame.CreateAck(Local, session.Generation, frame.Stream, watermark, frame.AuthorityTerm) with
+                {
+                    Headers = new Dictionary<string, string> { [ReplayWindowHeader] = _receiveWindow.ToString(CultureInfo.InvariantCulture) }
+                };
+                await channel.SendFrameAsync(nack, ct).ConfigureAwait(false);
+                return;
             }
 
             // Wait for capacity without blocking lifecycle changes. This stream's delivery
@@ -1169,20 +1240,25 @@ public sealed class LogicalPeerTransport : IPeerTransport
         }
     }
 
-    private void ProcessAck(ChannelSession session, PeerIncarnationId incarnation, PeerStream stream, long ackSeq)
+    private long? ProcessAck(ChannelSession session, PeerIncarnationId incarnation, PeerStream stream, long ackSeq)
     {
         List<TaskCompletionSource>? waitersToRelease = null;
         long newlyAcked = 0;
+        long? deferred = null;
 
         lock (_stateGate)
         {
             if (!ReferenceEquals(_activeSession, session) || _remote.Incarnation != incarnation)
-                return;
+                return null;
 
             var state = _streams[stream];
             if (ackSeq <= state.LastAckedSeq || ackSeq >= state.NextSendSeq)
-                return;
+                return null;
 
+            // Pending frames admitted before Hello (or while offline) may exceed the
+            // negotiated window. Replay only the range this cumulative ACK just opened.
+            if (state.Pending.Count > session.SendWindow)
+                deferred = state.LastAckedSeq + session.SendWindow;
             state.LastAckedSeq = ackSeq;
             while (state.Pending.Count > 0)
             {
@@ -1193,7 +1269,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 newlyAcked++;
             }
 
-            if (state.Pending.Count < _options.MaxPendingFramesPerStream && state.SpaceWaiters.Count > 0)
+            if (state.Pending.Count < session.SendWindow && state.SpaceWaiters.Count > 0)
             {
                 waitersToRelease = [.. state.SpaceWaiters];
                 state.SpaceWaiters.Clear();
@@ -1208,9 +1284,10 @@ public sealed class LogicalPeerTransport : IPeerTransport
             foreach (var waiter in waitersToRelease)
                 waiter.TrySetResult();
         }
+        return deferred;
     }
 
-    private async Task RunReconnectLoopAsync(CancellationToken ct)
+    private async Task RunReconnectLoopAsync(long loopVersion, CancellationTokenSource loopCts, CancellationToken ct)
     {
         int attempt = 0;
         while (!ct.IsCancellationRequested)
@@ -1224,6 +1301,11 @@ public sealed class LogicalPeerTransport : IPeerTransport
             if (_options.MaxReconnectAttempts > 0 && attempt >= _options.MaxReconnectAttempts)
                 return;
 
+            lock (_stateGate)
+            {
+                if (!IsCurrentDialLocked(loopVersion, loopCts))
+                    return;
+            }
             var delay = ComputeReconnectDelay(attempt);
 
             try
@@ -1242,10 +1324,10 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 return;
             }
 
-            long nextGen, version;
+            long nextGen;
             lock (_stateGate)
             {
-                if (ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested || !IsCurrentDialLocked(loopVersion, loopCts))
                     return;
                 // An inbound candidate is still initializing. Successful initialization
                 // cancels this loop, failure must leave another dial possible.
@@ -1254,14 +1336,13 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 attempt++;
                 _connectionGeneration = checked(_connectionGeneration + 1);
                 nextGen = _connectionGeneration;
-                version = _detachVersion;
             }
 
             try
             {
                 Interlocked.Increment(ref _dialAttempts);
                 var channel = await _dialer.DialAsync(Local, Remote.PeerId, nextGen, ct).ConfigureAwait(false);
-                if (await AttachChannelCoreAsync(channel, version, ct).ConfigureAwait(false))
+                if (await AttachChannelCoreAsync(channel, loopVersion, ct, loopCts).ConfigureAwait(false))
                     return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1281,7 +1362,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
             return ReferenceEquals(_activeSession, session);
     }
 
-    private async ValueTask CleanupSessionAsync(ChannelSession session, string reason)
+    private async ValueTask CleanupSessionAsync(
+        ChannelSession session, string reason, long version, CancellationTokenSource? loopCts)
     {
         bool wasActive;
         lock (_stateGate)
@@ -1292,7 +1374,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 _activeSession = null;
                 _activeChannel = null;
                 _activeInitiator = null;
-                ReconnectIfPendingLocked();
+                if (IsCurrentDialLocked(version, loopCts))
+                    ReconnectIfPendingLocked();
             }
         }
 
@@ -1350,10 +1433,12 @@ public sealed class LogicalPeerTransport : IPeerTransport
             return;
         }
 
-        _reconnectCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
-        // Capture the token and publish the task before a concurrent close can dispose the source.
-        var token = _reconnectCts.Token;
-        _reconnectTask = Task.Run(() => RunReconnectLoopAsync(token), CancellationToken.None);
+        // Detach clears the source under this gate before cancellation runs. A stale
+        // loop must never pick up the version of the close that superseded it.
+        long version = _detachVersion;
+        var source = _reconnectCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        var token = source.Token;
+        _reconnectTask = Task.Run(() => RunReconnectLoopAsync(version, source, token), CancellationToken.None);
     }
 
     private static void TryCancel(CancellationTokenSource? cts)

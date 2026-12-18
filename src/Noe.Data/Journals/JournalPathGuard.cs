@@ -26,6 +26,7 @@ internal static class JournalPathGuard
 
         if (rawThreadId is "." or ".." ||
             rawThreadId[0] == '.' ||
+            (OperatingSystem.IsWindows() && rawThreadId[^1] == '.') ||
             rawThreadId.Contains("..", StringComparison.Ordinal) ||
             rawThreadId.Contains('/') ||
             rawThreadId.Contains('\\') ||
@@ -43,6 +44,24 @@ internal static class JournalPathGuard
         }
 
         return rawThreadId;
+    }
+
+    // JSONL frames carry the generation but no thread ID. On a case-insensitive
+    // volume the directory entry itself must therefore match the SQLite ID exactly.
+    public static void EnsureThreadDirectoryIdentity(string root, string thread)
+    {
+        if (!Directory.Exists(Path.Combine(root, thread)))
+            return;
+
+        // Avoid scanning a large journals directory on case-sensitive filesystems.
+        var alternate = thread.ToUpperInvariant();
+        if (alternate == thread)
+            alternate = thread.ToLowerInvariant();
+        if (alternate == thread || !Directory.Exists(Path.Combine(root, alternate)))
+            return;
+
+        if (!Directory.EnumerateDirectories(root, thread).Any(path => Path.GetFileName(path) == thread))
+            throw new InvalidDataException($"Journal directory does not match thread '{thread}' exactly.");
     }
 
     public static string ValidateGeneration(JournalGeneration generation, string paramName = "generation")
