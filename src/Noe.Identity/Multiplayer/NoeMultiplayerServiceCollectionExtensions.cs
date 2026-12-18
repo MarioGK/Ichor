@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 
@@ -34,6 +35,7 @@ public static class NoeMultiplayerServiceCollectionExtensions
             sp.GetService<INoeQueue>(),
             sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<IMultiplayerService>(static sp => sp.GetRequiredService<MultiplayerService>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, NeedsYouClaimExpiryWorker>());
 
         return services;
     }
