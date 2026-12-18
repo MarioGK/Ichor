@@ -419,8 +419,10 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         int completedBg = 0;
         int activeBgAtFgStart = -1;
         int activeTotalAtFgStart = -1;
+        int activeHousekeeping = 0;
         int completedHousekeeping = 0;
         int totalHousekeepingExpected = housekeepingBacklogOnSaturatedThread + extraHousekeepingThreads;
+        const int housekeepingHardCap = 8;
 
         var bgSaturatedAt63 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseBackground = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -429,6 +431,7 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
 
         var saturatedThread = new ThreadId("thr-bg-00");
         var saturatedHousekeepingActive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var housekeepingSaturated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseHousekeeping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allHousekeepingDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var controlDispatched = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -468,6 +471,9 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
                 if (ctx.ThreadId == saturatedThread)
                     saturatedHousekeepingActive.TrySetResult();
 
+                if (Interlocked.Increment(ref activeHousekeeping) == housekeepingHardCap)
+                    housekeepingSaturated.TrySetResult();
+
                 try
                 {
                     await releaseHousekeeping.Task.WaitAsync(token);
@@ -475,6 +481,7 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
                 }
                 finally
                 {
+                    Interlocked.Decrement(ref activeHousekeeping);
                     if (Interlocked.Increment(ref completedHousekeeping) == totalHousekeepingExpected)
                         allHousekeepingDone.TrySetResult();
                 }
@@ -489,7 +496,7 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         var outboxOptions = new FourLaneOutboxOptions
         {
             Turns = new OutboxLaneLimits(Soft: 20, HardCap: turnsHardCap, SlotWait: TimeSpan.FromSeconds(10), ReservedForeground: reservedForeground),
-            Housekeeping = new OutboxLaneLimits(Soft: 4, HardCap: 8, SlotWait: TimeSpan.FromSeconds(30)),
+            Housekeeping = new OutboxLaneLimits(Soft: 4, HardCap: housekeepingHardCap, SlotWait: TimeSpan.FromSeconds(30)),
             Control = new OutboxLaneLimits(Soft: 8, HardCap: 16, SlotWait: TimeSpan.FromSeconds(30)),
             MaxWaitingLeasesPerLane = 64,
         };
@@ -504,12 +511,13 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         var sw = Stopwatch.StartNew();
         try
         {
-            // 1. Saturate housekeeping lane + stack a backlog on saturatedThread.
-            var hkTasks = new List<Task>(totalHousekeepingExpected);
+            // 1. Establish saturatedThread's housekeeping active slot + backlog first so extraHousekeepingThreads
+            //    cannot fill all 8 housekeeping permits ahead of saturatedThread under thread-pool contention.
+            var saturatedHkTasks = new List<Task>(housekeepingBacklogOnSaturatedThread);
             for (int i = 0; i < housekeepingBacklogOnSaturatedThread; i++)
             {
                 int idx = i;
-                hkTasks.Add(Task.Run(async () =>
+                saturatedHkTasks.Add(Task.Run(async () =>
                 {
                     var res = await outbox.EnqueueAsync(new OutboxEffectRequest
                     {
@@ -522,10 +530,16 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
                     Assert.True(res.IsSuccess);
                 }, cts.Token));
             }
+
+            await Task.WhenAll(saturatedHkTasks);
+            await saturatedHousekeepingActive.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
+
+            // Now saturate the remaining housekeeping permits (plus extra queued backlog) on distinct threads.
+            var extraHkTasks = new List<Task>(extraHousekeepingThreads);
             for (int i = 0; i < extraHousekeepingThreads; i++)
             {
                 var tid = new ThreadId($"thr-hk-extra-{i:D2}");
-                hkTasks.Add(Task.Run(async () =>
+                extraHkTasks.Add(Task.Run(async () =>
                 {
                     var res = await outbox.EnqueueAsync(new OutboxEffectRequest
                     {
@@ -539,8 +553,8 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
                 }, cts.Token));
             }
 
-            await Task.WhenAll(hkTasks);
-            await saturatedHousekeepingActive.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
+            await Task.WhenAll(extraHkTasks);
+            await housekeepingSaturated.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
 
             // 2. Enqueue 96 simultaneous background turn requests.
             var bgStartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

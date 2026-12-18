@@ -260,7 +260,7 @@ public sealed class AgentContractsTests
 
         var gap = new CheckpointGap("large.bin", CheckpointGapKind.OversizedFile, 60_000_000, "exceeds 50 MB");
         var ckpt = new CheckpointRecord(
-            ThreadId.New(), 3, "refs/noe/ckpt/t/3", head, Sha256Digest.Compute("tree"),
+            ThreadId.New(), 3, "refs/noe/checkpoints/t/3", head, Sha256Digest.Compute("tree"),
             OwnerEpoch.New(), IsPreRollback: false, [gap], Now);
         var ckptRt = JsonSerializer.Deserialize<CheckpointRecord>(JsonSerializer.Serialize(ckpt, JsonOptions), JsonOptions)!;
         Assert.Equal(ckpt.RefName, ckptRt.RefName);

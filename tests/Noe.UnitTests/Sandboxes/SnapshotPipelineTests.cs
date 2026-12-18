@@ -1334,6 +1334,109 @@ public sealed class SnapshotPipelineTests
         Assert.Equal(BaseSnapshotState.Reaped, (await store.GetByIdAsync(s1.SnapshotId, CancellationToken.None))!.State);
     }
 
+    [Fact]
+    public async Task R_RESBX3_Low1_ReapOrphanedSnapshots_PropagatesCancellationInsteadOfSwallowingAsCleanupFailure()
+    {
+        var time = new FakeTimeProvider(BaseUtc);
+        var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 5_000_000_000L };
+        var store = new InMemoryBaseSnapshotStore();
+
+        using var cts = new CancellationTokenSource();
+        var cancellingCleaner = new DelegateConfirmedArtifactCleaner((_, ct) =>
+        {
+            cts.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(SnapshotArtifactDeletionStatus.Deleted);
+        });
+
+        var pipeline = CreatePipeline(provider, store: store, timeProvider: time, artifactCleaner: cancellingCleaner);
+
+        SnapshotOutcome s1 = (await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "7.0.1")), CancellationToken.None)).Value;
+        time.Advance(TimeSpan.FromDays(1));
+        _ = (await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "7.0.2")), CancellationToken.None)).Value;
+        time.Advance(TimeSpan.FromDays(1));
+        _ = (await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "7.0.3")), CancellationToken.None)).Value;
+
+        time.Advance(TimeSpan.FromDays(10));
+
+        // Put S1 into ReapPending first, then cancel during retry cleanup -> must propagate OperationCanceledException!
+        await store.UpdateStateAsync(s1.SnapshotId, BaseSnapshotState.ReapPending, time.GetUtcNow(), ct: CancellationToken.None);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            pipeline.ReapOrphanedSnapshotsAsync("default", ct: cts.Token).AsTask());
+
+        Assert.Single(cancellingCleaner.AttemptedIds, s1.SnapshotId);
+        Assert.Equal(BaseSnapshotState.ReapPending, (await store.GetByIdAsync(s1.SnapshotId, CancellationToken.None))!.State);
+
+        // Pre-cancelled token must also throw immediately in the candidate loop before invoking the cleaner.
+        var neverCalledCleaner = new StubConfirmedArtifactCleaner(SnapshotArtifactDeletionStatus.Deleted);
+        var preCancelledPipeline = CreatePipeline(provider, store: store, timeProvider: time, artifactCleaner: neverCalledCleaner);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            preCancelledPipeline.ReapOrphanedSnapshotsAsync("default", ct: cts.Token).AsTask());
+        Assert.Empty(neverCalledCleaner.AttemptedIds);
+    }
+
+    [Fact]
+    public async Task R_RESBX3_Low2_AddNoeSandboxSnapshots_ResolvesConfirmedCleanerRegisteredOnlyAsConfirmedInterface()
+    {
+        var time = new FakeTimeProvider(BaseUtc);
+        var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 5_000_000_000L };
+        var confirmedCleaner = new StubConfirmedArtifactCleaner(SnapshotArtifactDeletionStatus.Deleted);
+
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(time);
+        services.AddSingleton<ISandboxProvider>(provider);
+        services.AddSingleton<IHygieneProbeRunner>(new DelegateHygieneProbeRunner((child, _, label) =>
+            CleanProbe(child.ExternalId, label)));
+        // Host registers ONLY IConfirmedSnapshotArtifactCleaner (not ISnapshotArtifactCleaner).
+        services.AddSingleton<IConfirmedSnapshotArtifactCleaner>(confirmedCleaner);
+        services.AddNoeSandboxSnapshots(opts =>
+        {
+            opts.Retention = new SnapshotRetentionPolicy(KeepLatestPerPool: 2, GracePeriodDays: 7);
+        });
+
+        await using ServiceProvider sp = services.BuildServiceProvider();
+        SandboxSnapshotPipeline pipeline = sp.GetRequiredService<SandboxSnapshotPipeline>();
+
+        SnapshotOutcome s1 = (await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "8.0.1")), CancellationToken.None)).Value;
+        time.Advance(TimeSpan.FromDays(1));
+        _ = (await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "8.0.2")), CancellationToken.None)).Value;
+        time.Advance(TimeSpan.FromDays(1));
+        _ = (await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "8.0.3")), CancellationToken.None)).Value;
+
+        time.Advance(TimeSpan.FromDays(10));
+
+        SnapshotReapReport report = await pipeline.ReapOrphanedSnapshotsAsync("default", ct: CancellationToken.None);
+        ReapedSnapshotEntry reaped = Assert.Single(report.Reaped);
+        Assert.Equal(s1.SnapshotId, reaped.SnapshotId);
+        Assert.Contains(s1.SnapshotId, confirmedCleaner.AttemptedIds);
+        Assert.DoesNotContain(report.Skipped, s => s.Reason == SnapshotReapSkipReason.CleanerNotConfigured);
+    }
+
+    private sealed class DelegateConfirmedArtifactCleaner(
+        Func<SnapshotOutcome, CancellationToken, ValueTask<SnapshotArtifactDeletionStatus>> handler)
+        : IConfirmedSnapshotArtifactCleaner
+    {
+        public List<SnapshotId> AttemptedIds { get; } = [];
+
+        public async ValueTask DeleteSnapshotArtifactAsync(SnapshotOutcome snapshot, CancellationToken ct)
+        {
+            _ = await TryDeleteSnapshotArtifactAsync(snapshot, ct).ConfigureAwait(false);
+        }
+
+        public ValueTask<SnapshotArtifactDeletionStatus> TryDeleteSnapshotArtifactAsync(SnapshotOutcome snapshot, CancellationToken ct)
+        {
+            AttemptedIds.Add(snapshot.SnapshotId);
+            return handler(snapshot, ct);
+        }
+    }
+
     private sealed class AsyncDelegateHygieneProbeRunner(
         Func<SandboxInfo, SnapshotOutcome, string, CancellationToken, ValueTask<ChildHygieneProbeResult>> factory)
         : IHygieneProbeRunner
