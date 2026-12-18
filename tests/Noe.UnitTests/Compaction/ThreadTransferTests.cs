@@ -7,6 +7,7 @@ using Noe.Abstractions.Policy;
 using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
+using Noe.Authority;
 using Noe.Authority.ModeA;
 using Noe.Compaction.Handoff;
 using Noe.Compaction.Transfer;
@@ -16,7 +17,9 @@ using Noe.Contracts.Providers;
 using Noe.Contracts.Sandboxes;
 using Noe.Data.Journals;
 using Noe.Data.Writers;
+using Noe.Execution.Admission;
 using Noe.Git.Runner;
+using Noe.Git.Worktrees;
 using Noe.Ledger;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
@@ -114,17 +117,24 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.True(await stream.MoveNextAsync());
         var two = stream.Current;
 
-        await using var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("follower")).BuildServiceProvider();
+        await using var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("follower"))
+            .AddNoeThreadTransfer().BuildServiceProvider();
         var writer = follower.GetRequiredService<ISqliteWriteExecutor>();
-        var store = new SqliteTransferStore(writer);
+        var store = follower.GetRequiredService<ITransferStore>();
+        var hook = follower.GetRequiredService<IAuthorityEntryProjectionHook>();
         Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt));
         foreach (var entry in new[] { one, one, two, one, two })
-            await writer.ExecuteAsync((unit, _) =>
+            await writer.ExecuteAsync(async (unit, token) =>
             {
-                SqliteTransferStore.ApplyCommittedTransferProjection(unit, entry);
-                return ValueTask.FromResult(true);
+                await hook.ApplyAsync(unit, entry, token);
+                Assert.True(new SqliteThreadOwnershipProvider().GetOwnership(unit, _request.ThreadId).IsFrozenForTransfer);
+                return true;
             });
-        Assert.Null(await store.ReadAsync(Id, default));
+        Assert.Equal(TransferState.SourceRetired, (await store.ReadAsync(Id, default))!.Record.State);
+        var pending = (await store.ReadAsync(second.TransferId, default))!;
+        Assert.Equal(TransferState.OwnershipCommitted, pending.Record.State);
+        Assert.Equal(second.CommandId, pending.Request.CommandId);
+        Assert.Equal(0, pending.Version);
         await using var db = await follower.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
         using var query = db.CreateCommand();
         query.CommandText = """
@@ -138,6 +148,50 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.Equal(two.Index, reader.GetInt64(2));
         Assert.Equal(3, reader.GetInt64(3));
         Assert.False(reader.Read());
+    }
+
+    [Fact]
+    public async Task PromotedFollowerKeepsAdmissionFrozenUntilReceiptBackedActivation()
+    {
+        await using var provider = await OpenAsync();
+        var committed = await ReachAsync(Service(provider), TransferState.OwnershipCommitted);
+        var anchor = provider.GetRequiredService<AnchorAuthorityLog>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var entries = anchor.FollowAsync(0, timeout.Token).GetAsyncEnumerator();
+        Assert.True(await entries.MoveNextAsync());
+        var entry = entries.Current;
+        var peer = _request.ToPeer;
+        var promotion = (await anchor.TransferAsync(new(anchor.CurrentTerm, Anchor, peer), true, true, entry.Index)).Value;
+        await using var follower = new ServiceCollection().AddNoeSqliteWriters(PathFor("promoted"))
+            .AddNoeAuthorityModeA(new(peer, NodeRole.Worker, Anchor, _ => NodeRole.Anchor, SqliteTransferStore.CoCommitAsync))
+            .AddNoeLedger().AddSingleton<ITransferSourceAgent>(_agent).AddSingleton<ITransferDestinationAgent>(_agent)
+            .AddNoeThreadTransfer().BuildServiceProvider();
+        foreach (var hosted in follower.GetServices<IHostedService>()) await hosted.StartAsync(default);
+        var store = follower.GetRequiredService<ITransferStore>();
+        Assert.True(await store.BootstrapOwnershipAsync(InitialOwner, AuthorityTerm.New(), _request.RequestedAt));
+        var log = follower.GetRequiredService<AnchorAuthorityLog>();
+        Assert.True((await log.ApplyReplicatedEntriesAsync([entry, promotion])).IsSuccess);
+        Assert.True(log.IsAuthority);
+        var service = Service(follower);
+        Assert.Equal(committed, await service.GetAsync(Id));
+        var writer = follower.GetRequiredService<ISqliteWriteExecutor>();
+        var hook = follower.GetRequiredService<IAuthorityEntryProjectionHook>();
+        async Task CheckReplay(bool frozen)
+        {
+            await writer.ExecuteAsync(async (unit, token) =>
+            {
+                await hook.ApplyAsync(unit, entry, token);
+                Assert.Equal((peer, committed.DestinationEpoch, frozen),
+                    new SqliteThreadOwnershipProvider().GetOwnership(unit, committed.ThreadId));
+                return true;
+            });
+        }
+        await CheckReplay(true);
+        Assert.False(_agent.IsActivated(Id));
+        Assert.Equal(TransferState.SourceRetired, Ok(await service.RecoverTransferAsync(Id)).State);
+        Assert.True(_agent.IsActivated(Id));
+        await CheckReplay(false);
+        Assert.Equal(TransferState.SourceRetired, (await service.GetAsync(Id))!.State);
     }
 
     [Fact]
@@ -473,6 +527,101 @@ public sealed class ThreadTransferTests : IDisposable
         Assert.Empty(holds.Active);
         Assert.False(_agent.IsFrozen(_request.ThreadId));
         Assert.Equal(TransferState.Requested, (await service.GetAsync(Id))!.State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VisibleMarkerCannotAdvanceUntilDirectorySyncSucceeds(bool destination)
+    {
+        var sync = new FaultingSync();
+        await using var provider = await WorkspaceAsync(Substitute.For<ITransferDestinationRuntime>(), sync);
+        var service = Service(provider);
+        var spool = provider.GetRequiredService<TransferSpool>();
+        var root = destination ? spool.DestinationPath(Id) : spool.PackagePath(Id);
+        var marker = Path.Combine(root, destination ? "prepared.json" : "package.json");
+        var before = await ReachAsync(service, destination ? TransferState.PackageDurable : TransferState.SourceFrozen);
+        sync.FailOnMarker = marker;
+        await Assert.ThrowsAsync<IOException>(() => service.AdvanceAsync(Id).AsTask());
+        Assert.True(File.Exists(marker));
+        Assert.Equal(before, await service.GetAsync(Id));
+        Assert.Equal(destination ? 2 : 1, sync.Failures); // Prepare also attempts immediate receipt lookup.
+        if (destination)
+            await Assert.ThrowsAsync<IOException>(() => service.LookupReceiptAsync(Id, before.PackageDigest!.Value).AsTask());
+        else
+            await Assert.ThrowsAsync<IOException>(() => service.AdvanceAsync(Id).AsTask());
+        Assert.Equal(before, await service.GetAsync(Id));
+        var git = destination ? Path.Combine(root, "worktree", ".git") : Path.Combine(root, "git");
+        var child = sync.Synced.IndexOf(git);
+        var parent = sync.Synced.IndexOf(root);
+        Assert.True(child >= 0 && child < parent);
+        Assert.True(parent < sync.Synced.IndexOf(Path.GetDirectoryName(root)!));
+        sync.FailOnMarker = null;
+        Assert.Equal(destination ? TransferState.DestinationPrepared : TransferState.PackageDurable,
+            Ok(await service.AdvanceAsync(Id)).State);
+    }
+
+    private sealed class FaultingSync : DirectorySync
+    {
+        public string? FailOnMarker { get; set; }
+        public int Failures { get; private set; }
+        public List<string> Synced { get; } = [];
+
+        public override void SyncDirectory(string directory)
+        {
+            if (Path.GetDirectoryName(FailOnMarker) == directory && File.Exists(FailOnMarker))
+            {
+                Failures++;
+                throw new IOException("Visible rename without a durable directory entry.");
+            }
+            base.SyncDirectory(directory);
+            Synced.Add(directory);
+        }
+    }
+
+    private async Task<ServiceProvider> WorkspaceAsync(ITransferDestinationRuntime destination, DirectorySync sync)
+    {
+        var repo = Directory.CreateDirectory(PathFor("source")).FullName;
+        var init = await new GitProcessRunner().RunAsync(repo, ["init", "-b", "main"]);
+        Assert.True(init.ExitCode == 0, init.Stderr);
+        File.WriteAllText(Path.Combine(repo, "note"), "staged");
+        var source = Substitute.For<ITransferSourceRuntime>();
+        source.FreezeAdmissionAsync(Arg.Any<TransferFence>(), Arg.Any<CancellationToken>())
+            .Returns(NoeResult<bool>.Success(true));
+        source.SnapshotAsync(_request, Arg.Any<CancellationToken>())
+            .Returns(new FrozenWorkspace(repo, JournalGeneration.New(), [], new("resume"), [], []));
+        destination.EnsureAwakeAsync(Arg.Any<TransferFence>(), Arg.Any<CancellationToken>())
+            .Returns(new GuestReadiness(new("guest"), GuestReadinessStage.ExecutionReady,
+                true, true, true, true, DateTimeOffset.UtcNow));
+        return await OpenAsync(s => s.AddSingleton(sync).AddSingleton(source).AddSingleton(destination)
+            .AddNoeJournals(o => o.DataDirectory = PathFor("source-data")), workspace: true);
+    }
+
+    [Fact]
+    public async Task LostActivationReplyRollsForwardAfterRuntimeEditsWithoutReactivation()
+    {
+        var runtime = Substitute.For<ITransferDestinationRuntime>();
+        await using var provider = await WorkspaceAsync(runtime, DirectorySync.Default);
+        var service = Service(provider);
+        var row = await ReachAsync(service, TransferState.OwnershipCommitted);
+        var digest = row.PackageDigest!.Value;
+        var root = provider.GetRequiredService<TransferSpool>().DestinationPath(Id);
+        var marker = Path.Combine(root, "activated.json");
+        var note = Path.Combine(root, "worktree", "note");
+        runtime.ActivateAsync(Arg.Any<TransferActivation>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            File.WriteAllText(note, "live changes");
+            return ValueTask.FromException<bool>(new TimeoutException("Lost after durable activation."));
+        });
+        await Assert.ThrowsAsync<TimeoutException>(() => service.AdvanceAsync(Id).AsTask());
+        Assert.False(File.Exists(marker));
+        Assert.Null(await service.LookupReceiptAsync(Id, digest));
+        Assert.Equal(row, await service.GetAsync(Id));
+        runtime.IsActivatedAsync(Id, row.DestinationEpoch, digest, Arg.Any<CancellationToken>()).Returns(true);
+        Assert.Equal(TransferState.SourceRetired, Ok(await service.RecoverTransferAsync(Id)).State);
+        Assert.True(File.Exists(marker));
+        Assert.Equal("live changes", File.ReadAllText(note));
+        await runtime.Received(1).ActivateAsync(Arg.Any<TransferActivation>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]

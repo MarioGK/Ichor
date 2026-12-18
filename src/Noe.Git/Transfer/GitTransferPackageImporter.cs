@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Noe.Git.Guards;
 using Noe.Git.Runner;
+using Noe.Git.Worktrees;
 using Noe.Primitives;
 using static Noe.Git.Transfer.GitTransferPackage;
 
@@ -8,7 +9,7 @@ namespace Noe.Git.Transfer;
 
 /// <summary>Import under the caller's repository mutation lease. Supply the anchor's manifest
 /// digest to authenticate the package independently of its adjacent checksum.</summary>
-public sealed class GitTransferPackageImporter(GitProcessRunner runner)
+public sealed class GitTransferPackageImporter(GitProcessRunner runner, DirectorySync? sync = null)
 {
     public async Task<GitImportResult> ImportAsync(string packageDirectory, string destinationRepository,
         Sha256Digest? expectedManifestSha256 = null, string? bareWorktreePath = null,
@@ -83,6 +84,14 @@ public sealed class GitTransferPackageImporter(GitProcessRunner runner)
         await RestoreHeadAsync(git, work, head);
         if (bare) await RestoreHeadAsync(git, repo, head);
         if (await git.HeadAsync(work) != head) throw new InvalidDataException("Restored HEAD mismatch.");
+        var barrier = sync ?? DirectorySync.Default;
+        barrier.SyncTree(work, cancellationToken);
+        // Linked worktrees keep the index, refs and objects outside the checkout.
+        if (bare || File.Exists(Path.Combine(work, ".git")))
+        {
+            var common = await git.OutputAsync(work, "rev-parse", "--path-format=absolute", "--git-common-dir");
+            barrier.SyncTree(common, cancellationToken);
+        }
         return new(package, work, conflicts);
     }
 
@@ -127,6 +136,7 @@ public sealed class GitTransferPackageImporter(GitProcessRunner runner)
         var digest = Sha256Digest.Compute(bytes);
         if (digest.Value != File.ReadAllText(receipt) || expected != null && digest != expected)
             throw new InvalidDataException("Manifest digest mismatch.");
+        DirectorySync.Default.SyncDirectory(source);
         GitTransferManifest manifest;
         try
         {

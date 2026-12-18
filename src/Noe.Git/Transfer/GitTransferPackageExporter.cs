@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Noe.Git.Guards;
 using Noe.Git.Runner;
+using Noe.Git.Worktrees;
 using Noe.Primitives;
 using static Noe.Git.Transfer.GitTransferPackage;
 
 namespace Noe.Git.Transfer;
 
 /// <summary>Export a frozen worktree into a new or empty directory outside the source repository.</summary>
-public sealed class GitTransferPackageExporter(GitProcessRunner runner)
+public sealed class GitTransferPackageExporter(GitProcessRunner runner, DirectorySync? sync = null)
 {
     public async Task<GitTransferPackage> ExportAsync(string repository, string packageDirectory,
         GitTransferOptions options, CancellationToken cancellationToken = default)
@@ -68,8 +69,11 @@ public sealed class GitTransferPackageExporter(GitProcessRunner runner)
         else Directory.CreateDirectory(output, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         File.Copy(bundle, Path.Combine(output, Bundle));
         File.Copy(tar, Path.Combine(output, Tar));
-        File.WriteAllText(Path.Combine(output, Receipt), digest.Value);
         File.WriteAllBytes(Path.Combine(output, Metadata), bytes);
+        var barrier = sync ?? DirectorySync.Default;
+        barrier.SyncTree(output, cancellationToken);
+        barrier.Publish(Path.Combine(output, Receipt),
+            stream => stream.Write(System.Text.Encoding.ASCII.GetBytes(digest.Value)));
         return new(manifest, digest);
     }
 

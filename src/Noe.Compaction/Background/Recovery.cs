@@ -43,7 +43,7 @@ public sealed partial class BackgroundCompactionService
         foreach (var row in await store.ListOpenAsync(null, ct))
         {
             ct.ThrowIfCancellationRequested();
-            if (row.State != Adopting) continue;
+            if (row.State is not (Adopting or FallbackNative)) continue;
 
             AdoptionRecoveryAction action;
             CompactionAdoptionRecord resolved;
@@ -52,6 +52,7 @@ public sealed partial class BackgroundCompactionService
                 if (flight == null || await store.GetAsync(row.IntentId, ct) != row) continue;
                 var context = await sessions.GetCurrentAsync(row.ThreadId, ct);
                 action = Resolve(row, context);
+                if (row.State == FallbackNative && action == BlockNativeFallback) continue;
                 resolved = await FinishAsync(row, Status(action));
                 if (action == RollBack) await DiscardAsync(resolved, context, ct);
             }
@@ -69,7 +70,7 @@ public sealed partial class BackgroundCompactionService
         foreach (var row in await store.ListOpenAsync(null, ct))
         {
             ct.ThrowIfCancellationRequested();
-            if (row.State == Adopting || now - row.Handle.PreparedAt < _options.ArtifactTtl) continue;
+            if (row.State is Adopting or FallbackNative || now - row.Handle.PreparedAt < _options.ArtifactTtl) continue;
             using var flight = flights.TryEnter(row.Handle);
             if (flight == null || await store.GetAsync(row.IntentId, ct) != row) continue;
             var context = await sessions.GetCurrentAsync(row.ThreadId, ct);

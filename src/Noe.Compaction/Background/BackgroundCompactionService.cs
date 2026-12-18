@@ -87,7 +87,8 @@ public sealed partial class BackgroundCompactionService(
             return NoeResult<PreparedCompactionHandle>.Failure(NoeErrorCode.RateLimited, "Below watermark or cooling down.");
 
         var open = await store.ListOpenAsync(threadId, ct);
-        if (open.Any(r => r.ProviderInstanceId == session.InstanceId && r.State == CompactionAdoptionStatus.Adopting))
+        if (open.Any(r => r.ProviderInstanceId == session.InstanceId &&
+            r.State is CompactionAdoptionStatus.Adopting or CompactionAdoptionStatus.FallbackNative))
             return NoeResult<PreparedCompactionHandle>.Failure(NoeErrorCode.Conflict, "Adoption is pending recovery.");
         if (Ready(open, context) is { } ready) return NoeResult<PreparedCompactionHandle>.Success(ready);
 

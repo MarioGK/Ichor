@@ -124,10 +124,10 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.False(Directory.Exists(path));
     }
 
-    private sealed class PausingRemovalStore : IMutationLeaseStore
+    private sealed class PausingReservationStore : IMutationLeaseStore
     {
         private readonly InMemoryMutationLeaseStore _inner = new();
-        public TaskCompletionSource Removing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Reserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public ValueTask<WorktreeLeaseState> GetAsync(string path, CancellationToken ct) => _inner.GetAsync(path, ct);
@@ -135,7 +135,8 @@ public sealed class WorktreeManagerTests : IDisposable
         public async ValueTask<bool> TryCommitAsync(WorktreeLeaseState next, CancellationToken ct)
         {
             if (!await _inner.TryCommitAsync(next, ct)) return false;
-            if (next.RemovalInProgress && Removing.TrySetResult()) await Resume.Task.WaitAsync(Generous);
+            if ((next.RemovalInProgress || next.MutationLeaseId != null) && Reserved.TrySetResult())
+                await Resume.Task.WaitAsync(Generous);
             return true;
         }
     }
@@ -146,7 +147,7 @@ public sealed class WorktreeManagerTests : IDisposable
     public async Task RemovalBlocksEvenTakeoverUntilGitFinishes(bool force)
     {
         await InitAsync(Repo);
-        var store = new PausingRemovalStore();
+        var store = new PausingReservationStore();
         var manager = new GitWorktreeManager(_runner, leases: new(store));
         var other = new WorktreeMutationLeaseManager(store);
         var path = Path.Combine(Root, "removing");
@@ -155,7 +156,7 @@ public sealed class WorktreeManagerTests : IDisposable
         var removal = manager.RemoveAsync(Repo, path, force);
         try
         {
-            await store.Removing.Task.WaitAsync(Generous);
+            await store.Reserved.Task.WaitAsync(Generous);
             Assert.True(Directory.Exists(path));
             Assert.Null(await other.TryAcquireAsync(Request(path, "reader", mode: LeaseMode.Read)));
             Assert.Null(await other.TryAcquireAsync(Request(path, "other") with { TakeOver = true }));
@@ -595,6 +596,45 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.Equal(time.GetUtcNow(), list[1].CreatedAt);
         Assert.Equal(2, (await store.ListAsync(first.RepositoryKey, thread)).Count);
         Assert.Empty(await checkpoints.ListAsync(work, new ThreadId("another")));
+    }
+
+    [Fact]
+    public async Task RollbackReservationBlocksTakeoverAndExpiryUntilCheckoutFinishes()
+    {
+        await InitAsync(Repo);
+        var clock = new FakeTimeProvider();
+        var store = new PausingReservationStore();
+        var leases = new WorktreeMutationLeaseManager(store, clock);
+        var other = new WorktreeMutationLeaseManager(store, clock);
+        var checkpoints = new GitCheckpointManager(_runner, leases);
+        var target = await checkpoints.CreateAsync(new(Repo, new("owner"), "before edits"));
+        var holder = await leases.AcquireAsync(Request(Repo, "owner"));
+        var file = Path.Combine(Repo, "a.txt");
+        File.WriteAllText(file, "later");
+        var request = new CheckpointRollbackRequest(Repo, target, holder) { CreateSafetyCheckpoint = false };
+        await Assert.ThrowsAsync<WorktreeLeaseException>(() =>
+            checkpoints.RollbackAsync(request with { Lease = holder with { FenceToken = holder.FenceToken + 1 } }));
+        var rollback = checkpoints.RollbackAsync(request);
+        var takeover = Request(Repo, "human") with { TakeOver = true };
+        try
+        {
+            await store.Reserved.Task.WaitAsync(Generous);
+            Assert.Equal(holder.LeaseId, (await store.GetAsync(holder.WorktreePath, default)).MutationLeaseId);
+            Assert.Null(await other.TryAcquireAsync(takeover));
+            Assert.Null(await other.TryAcquireAsync(Request(Repo, "owner", 2)));
+            await Assert.ThrowsAsync<WorktreeLeaseException>(() => other.ReleaseAsync(holder));
+            clock.Advance(holder.Ttl);
+            Assert.Empty(await other.ReclaimExpiredAsync(Repo));
+            Assert.Null(await other.TryAcquireAsync(takeover));
+            Assert.Equal("later", File.ReadAllText(file));
+        }
+        finally { store.Resume.SetResult(); }
+        Assert.True((await rollback).TreeMatches);
+        Assert.Equal("a1", File.ReadAllText(file));
+        Assert.NotNull(await other.TryAcquireAsync(takeover));
+        File.WriteAllText(file, "new owner");
+        await Assert.ThrowsAsync<WorktreeLeaseException>(() => checkpoints.RollbackAsync(request));
+        Assert.Equal("new owner", File.ReadAllText(file));
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Noe.Compaction.Claude;
+using Noe.Git.Worktrees;
 using Noe.Primitives;
 using Noe.ReplayTests.Fixtures;
 using static Noe.Compaction.Claude.ClaudeAdoptionState;
@@ -502,6 +503,41 @@ public sealed class ClaudeCompactionBridgeTests
         var result = await r.Bridge().StageAsync(r.Copy, sibling, Exited);
         Assert.Equal(FallbackReason.None, result.Reason);
         Assert.Equal(sibling, result.Value!.Intent.SettledCursor);
+    }
+
+    private sealed class ObservedSync(Action<string> beforeSync) : DirectorySync
+    {
+        public override void SyncDirectory(string directory)
+        {
+            beforeSync(directory);
+            base.SyncDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task VisibleSpliceAndIntentRequireDirectorySyncBeforePointerSwap()
+    {
+        using var r = new Replay();
+        r.Ready();
+        var events = new List<string>();
+        var pointers = new Pointers(r) { OnSwap = () => events.Add("swap") };
+        bool fail = true;
+        var sync = new ObservedSync(directory =>
+        {
+            Assert.Equal(r.Root, directory);
+            var intent = Assert.IsType<ClaudeAdoptionIntent>(r.Store.Load(r.Copy));
+            events.Add($"{intent.State}/{File.Exists(intent.SplicedPath)}");
+            if (fail && intent.State == Spliced) throw new IOException("Intent rename not durable");
+        });
+        var bridge = new ClaudeCompactionBridge(r.Root, [r.Version], title: Title, sync: sync);
+        Assert.Equal(FallbackReason.StorageFailure, (await bridge.StageAsync(r.Copy, r.Cursor, Exited)).Reason);
+        Assert.Equal(["Prepared/False", "Prepared/True", "Spliced/True"], events);
+        Assert.Equal(NeedsYouBlockNativeCompact, bridge.Recover(r.Copy, pointers));
+        Assert.Equal(0, pointers.Swaps);
+        fail = false;
+        events.Clear();
+        Assert.Equal(RollForward, bridge.Recover(r.Copy, pointers));
+        Assert.Equal(["Spliced/True", "swap", "PointerSwapped/True", "Completed/True"], events);
     }
 
     private sealed class Intercept(IClaudeAdoptionStore store, Action<ClaudeAdoptionIntent> beforeSave) : IClaudeAdoptionStore

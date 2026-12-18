@@ -30,9 +30,10 @@ public interface ITransferSourceRuntime
 
 /// <summary>Private, transfer-scoped spool shared by local agents or mounted by the transport.
 /// No caller-provided identifier is used directly as a filesystem path.</summary>
-public sealed class TransferSpool(string root)
+public sealed class TransferSpool(string root, DirectorySync? sync = null)
 {
     private readonly string _root = Path.GetFullPath(root);
+    private readonly DirectorySync _sync = sync ?? DirectorySync.Default;
 
     public string PackagePath(TransferId id) => Resolve("packages", id);
     public string DestinationPath(TransferId id) => Resolve("destinations", id);
@@ -56,24 +57,28 @@ public sealed class TransferSpool(string root)
         if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
     }
 
-    internal static void Publish<T>(string directory, string name, T value)
+    // Git completes its own tree flush on export/import. Seal the journal and CAS
+    // subtrees, including the spool's own directory entries, before publishing a marker.
+    internal void SyncData(string directory, TransferPackage package, CancellationToken ct)
     {
-        var path = Path.Combine(directory, name);
-        using (var stream = File.Create(path + ".tmp"))
-        {
-            JsonSerializer.Serialize(stream, value, NoeJsonConventions.Options);
-            stream.Flush(flushToDisk: true);
-        }
-        File.Move(path + ".tmp", path, overwrite: true);
-        DirectorySync.Flush(directory);
+        var paths = new JournalStorageOptions { DataDirectory = directory };
+        if (package.Journal.ByteEnd != 0) _sync.SyncTree(paths.JournalsRootPath, ct);
+        if (package.Attachments.Count != 0) _sync.SyncTree(paths.AttachmentCasRootPath, ct);
+        _sync.SyncAncestors(directory);
     }
 
-    internal static T? Read<T>(string directory, string name) where T : class
+    internal void Publish<T>(string directory, string name, T value) =>
+        _sync.Publish(Path.Combine(directory, name), stream => JsonSerializer.Serialize(stream, value, NoeJsonConventions.Options));
+
+    internal T? Read<T>(string directory, string name) where T : class
     {
         var path = Path.Combine(directory, name);
         SymlinkGuard.EnsureNoEscapingSymlinks(directory, path);
         if (!File.Exists(path)) return null;
         using var stream = File.OpenRead(path);
+        // A crash or IOException can leave a visible rename whose parent never synced.
+        // Finish the barrier even on immediate lost-reply lookup by the orchestrator.
+        _sync.SyncDirectory(directory);
         return JsonSerializer.Deserialize<T>(stream, NoeJsonConventions.Options) ?? throw new InvalidDataException("Invalid staging record.");
     }
 
@@ -162,7 +167,7 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
     {
         var request = fence.Request;
         var path = spool.PackagePath(request.TransferId);
-        if (TransferSpool.Read<TransferPackage>(path, "package.json") is { } prior)
+        if (spool.Read<TransferPackage>(path, "package.json") is { } prior)
         {
             if (!prior.Matches(fence.Record) || prior.Journal != frozen)
                 throw new InvalidDataException("Exported package mismatch.");
@@ -209,8 +214,9 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
             history.InlinePrefix, budget, history.Omitted.Select(i => i.ItemId).ToArray(), null, null, now);
         var package = TransferPackage.Create(request, frozen, digest, bundle, git.ManifestSha256, fallback,
             handoff, workspace.Attachments, now);
+        spool.SyncData(path, package, ct);
         await fence.RequireCurrentAsync(ct);
-        TransferSpool.Publish(path, "package.json", package);
+        spool.Publish(path, "package.json", package);
         return package;
     }
 

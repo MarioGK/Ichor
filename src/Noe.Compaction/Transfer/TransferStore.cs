@@ -43,11 +43,15 @@ public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRec
     internal void ValidateChange(TransferSnapshot next, CommittedCommand? commit)
     {
         var row = next.Record;
+        // A replayed commit has only the authenticated digest. Its destination
+        // still holds the package and must prove activation against that digest.
+        var digest = next.Package?.Manifest.PackageDigest ??
+            (TransferStateMachine.IsCommitted(Record.State) ? Record.PackageDigest : null);
         if (next.Request != Request || next.Version != Version ||
             (Frozen != null && Frozen != next.Frozen) ||
             (Package != null && next.Package?.Manifest.PackageDigest != Package.Manifest.PackageDigest) ||
             (next.Package != null && (!next.Package.Matches(row) || next.Package.Journal != next.Frozen)) ||
-            (row.PackageDigest != next.Package?.Manifest.PackageDigest) ||
+            (row.PackageDigest != digest) ||
             (AbortReason != null && next.AbortReason != AbortReason) ||
             (next.CommitPending && (row.State != TransferState.DestinationPrepared || next.AbortReason != null)) ||
             (CommitPending && next.AbortReason != null))
