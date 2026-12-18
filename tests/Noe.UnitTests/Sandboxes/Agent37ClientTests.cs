@@ -1,0 +1,1067 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Sandboxes;
+using Noe.Primitives;
+using Noe.Sandboxes.Agent37;
+
+namespace Noe.UnitTests.Sandboxes;
+
+public sealed class Agent37ClientTests
+{
+    private const string TestInstanceId = "ab12cd34ef";
+    private const string TestApiKey = "sk_live_test_redacted";
+    private const string TestGuestToken = "noe_inst_test_token_redacted";
+    private const string TestIdempotencyKey = "sbx-create-01947c9e-8b2a-7d10-a3f1-000000000001";
+
+    private static readonly DateTimeOffset FixedNow = new(2026, 12, 18, 19, 30, 0, TimeSpan.Zero);
+
+    private static string FixturesDirectory => FindFixturesDirectory();
+
+    private static string FindFixturesDirectory()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            string candidate = Path.Combine(dir.FullName, "tests", "Noe.SandboxSmokeTests", "Fixtures");
+            if (Directory.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException(
+            $"Could not locate tests/Noe.SandboxSmokeTests/Fixtures starting from '{AppContext.BaseDirectory}'.");
+    }
+
+    private static JsonDocument LoadFixture(string fileName)
+    {
+        string path = Path.Combine(FixturesDirectory, fileName);
+        Assert.True(File.Exists(path), $"Expected fixture file at '{path}'.");
+        return JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+    }
+
+    private static HttpResponseMessage BuildResponseFromFixtureElement(JsonElement responseElement)
+    {
+        int status = responseElement.GetProperty("status").GetInt32();
+        var response = new HttpResponseMessage((HttpStatusCode)status);
+
+        if (responseElement.TryGetProperty("body", out JsonElement bodyEl) && bodyEl.ValueKind != JsonValueKind.Null)
+        {
+            string rawJson = bodyEl.GetRawText();
+            response.Content = new StringContent(rawJson, Encoding.UTF8, "application/json");
+        }
+
+        if (responseElement.TryGetProperty("headers", out JsonElement headersEl) && headersEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty header in headersEl.EnumerateObject())
+            {
+                if (string.Equals(header.Name, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                response.Headers.TryAddWithoutValidation(header.Name, header.Value.GetString());
+            }
+        }
+
+        return response;
+    }
+
+    private static Agent37ClientOptions CreateOptions(
+        Func<string>? apiKeyProvider = null,
+        Func<SandboxExternalId, string?>? guestTokenProvider = null,
+        bool inspectAfterStart = true,
+        string? defaultTemplate = "noe-sandbox-default@1") =>
+        new()
+        {
+            Provider = new Agent37ProviderOptions(),
+            ApiKeyProvider = apiKeyProvider ?? (() => TestApiKey),
+            GuestTokenProvider = guestTokenProvider ?? (_ => TestGuestToken),
+            DefaultTemplate = defaultTemplate,
+            InspectInstanceAfterStart = inspectAfterStart
+        };
+
+    private static SandboxCreateRequest CreateDefaultRequest(string? bootstrapToken = "noe_boot_test_one_use_01947c9e") =>
+        new(
+            SandboxId: new SandboxId("sbx-01947c9e"),
+            PoolName: "default",
+            RuntimeType: SandboxPoolType.Default,
+            Region: "us",
+            Shape: SandboxShape.Small4x16,
+            DiskGb: SandboxDefaults.DefaultDiskGb,
+            AutoSleep: true,
+            IdleTimeoutSeconds: SandboxDefaults.NativeIdleTimeoutSeconds,
+            AutoWake: false,
+            AutoDeleteSeconds: null,
+            GuestPort: SandboxDefaults.DefaultGuestPort,
+            BootstrapEnrollmentToken: bootstrapToken,
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["noe_intent_id"] = "01947c9e-8b2a-7d10-a3f1-000000000001",
+                ["noe_pool"] = "default",
+                ["noe_trust_group"] = "private-core",
+                ["noe_generation"] = "1",
+                ["noe_name"] = "noe-sbx-pool-default-01"
+            });
+
+    [Fact]
+    public void All23Agent37FixtureFilesExistInRepository()
+    {
+        string[] expectedFixtures =
+        [
+            "agent37_create_201.json",
+            "agent37_create_replayed_200_running.json",
+            "agent37_create_replayed_200_provisioning.json",
+            "agent37_create_409_idempotency_key_reused.json",
+            "agent37_error_402_insufficient_balance.json",
+            "agent37_error_409_instance_limit_reached.json",
+            "agent37_error_409_try_again.json",
+            "agent37_error_503_no_capacity.json",
+            "agent37_guest_409_auto_wake_disabled.json",
+            "agent37_sleep_200.json",
+            "agent37_sleep_502_memory_not_saved.json",
+            "agent37_start_200.json",
+            "agent37_start_202_moving.json",
+            "agent37_get_memory_not_restored.json",
+            "agent37_patch_unset_bootstrap_env_200.json",
+            "agent37_delete_200.json",
+            "agent37_snapshot_201_filesystem.json",
+            "agent37_template_builds_flow.json",
+            "agent37_exec_200.json",
+            "agent37_logs_200.json",
+            "agent37_metrics_200.json",
+            "agent37_usage_200.json",
+            "agent37_webhook_instance_status_updated.json"
+        ];
+
+        string[] actualFixtures = Directory.GetFiles(FixturesDirectory, "agent37_*.json")
+            .Select(Path.GetFileName)
+            .OrderBy(static n => n, StringComparer.Ordinal)
+            .ToArray()!;
+
+        Assert.Equal(23, actualFixtures.Length);
+        Assert.Equal(expectedFixtures.OrderBy(static n => n, StringComparer.Ordinal), actualFixtures);
+    }
+
+    [Fact]
+    public async Task CreateAsync_201Created_SerializesMandatoryInvariantsAndParsesResponse()
+    {
+        using var fixture = LoadFixture("agent37_create_201.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var timeProvider = new FakeTimeProvider(FixedNow);
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var guest = new Agent37GuestClient(new HttpClient(new FakeHttpMessageHandler(_ => throw new InvalidOperationException("Guest client must not be called."))), options, timeProvider);
+        var provider = new Agent37SandboxProvider(mgmt, guest, options, timeProvider: timeProvider);
+
+        SandboxCreateOutcome outcome = await provider.CreateAsync(CreateDefaultRequest(), TestIdempotencyKey, CancellationToken.None);
+
+        Assert.Equal(SandboxCreateStatus.Created, outcome.Status);
+        Assert.False(outcome.Replayed);
+        Assert.Equal(201, outcome.HttpStatusCode);
+        Assert.Equal(TestIdempotencyKey, outcome.IdempotencyKey);
+        Assert.Equal(TestInstanceId, outcome.Sandbox.ExternalId.Value);
+        Assert.Equal(SandboxState.Running, outcome.Sandbox.State);
+        Assert.Equal(40, outcome.Sandbox.DiskGb);
+        Assert.True(outcome.Sandbox.AutoSleep);
+        Assert.Equal(3600, outcome.Sandbox.IdleTimeoutSeconds);
+        Assert.False(outcome.Sandbox.AutoWake);
+        Assert.Null(outcome.Sandbox.AutoDeleteSeconds);
+
+        CapturedRequest captured = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, captured.Method);
+        Assert.Equal("https://api.agent37.com/v1/instances", captured.Uri!.ToString());
+        Assert.Equal($"Bearer {TestApiKey}", captured.Authorization);
+        Assert.False(captured.HasHeader(Agent37GuestClient.Agent37KeyHeader));
+        Assert.Equal(TestIdempotencyKey, captured.GetHeader("Idempotency-Key"));
+
+        using var sentBody = JsonDocument.Parse(captured.Body!);
+        JsonElement root = sentBody.RootElement;
+        Assert.Equal("default", root.GetProperty("type").GetString());
+        Assert.Equal("us", root.GetProperty("region").GetString());
+        Assert.Equal(4, root.GetProperty("resources").GetProperty("cpu").GetInt32());
+        Assert.Equal(16, root.GetProperty("resources").GetProperty("memory").GetInt32());
+        Assert.Equal(40, root.GetProperty("resources").GetProperty("disk").GetInt32());
+        Assert.True(root.GetProperty("auto_sleep").GetBoolean());
+        Assert.Equal(3600, root.GetProperty("idle_timeout_seconds").GetInt32());
+        Assert.False(root.GetProperty("auto_wake").GetBoolean());
+        Assert.True(root.TryGetProperty("auto_delete_seconds", out JsonElement autoDeleteEl));
+        Assert.Equal(JsonValueKind.Null, autoDeleteEl.ValueKind);
+        Assert.Equal("noe_boot_test_one_use_01947c9e", root.GetProperty("env").GetProperty("NOE_BOOTSTRAP_TOKEN").GetString());
+    }
+
+    [Theory]
+    [InlineData("agent37_create_replayed_200_running.json", SandboxState.Running)]
+    [InlineData("agent37_create_replayed_200_provisioning.json", SandboxState.Provisioning)]
+    public async Task CreateAsync_Replayed200_HandlesRunningAndProvisioning(string fixtureName, SandboxState expectedState)
+    {
+        using var fixture = LoadFixture(fixtureName);
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options,
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        SandboxCreateOutcome outcome = await provider.CreateAsync(CreateDefaultRequest(), TestIdempotencyKey, CancellationToken.None);
+
+        Assert.Equal(SandboxCreateStatus.Replayed, outcome.Status);
+        Assert.True(outcome.Replayed);
+        Assert.Equal(200, outcome.HttpStatusCode);
+        Assert.Equal(expectedState, outcome.Sandbox.State);
+        Assert.Equal(TestInstanceId, outcome.Sandbox.ExternalId.Value);
+    }
+
+    [Theory]
+    [InlineData("agent37_create_409_idempotency_key_reused.json", HttpStatusCode.Conflict, Agent37ErrorCode.IdempotencyKeyReused, false, false)]
+    [InlineData("agent37_error_402_insufficient_balance.json", HttpStatusCode.PaymentRequired, Agent37ErrorCode.InsufficientBalance, false, true)]
+    [InlineData("agent37_error_409_instance_limit_reached.json", HttpStatusCode.Conflict, Agent37ErrorCode.InstanceLimitReached, false, false)]
+    [InlineData("agent37_error_503_no_capacity.json", HttpStatusCode.ServiceUnavailable, Agent37ErrorCode.NoCapacity, true, false)]
+    public async Task CreateAsync_MapsManagementNestedErrorFixtures(
+        string fixtureName,
+        HttpStatusCode expectedStatus,
+        Agent37ErrorCode expectedCode,
+        bool expectedRetryable,
+        bool expectedNeedsYou)
+    {
+        using var fixture = LoadFixture(fixtureName);
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options);
+
+        var ex = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            provider.CreateAsync(CreateDefaultRequest(), TestIdempotencyKey, CancellationToken.None));
+
+        Assert.Equal(expectedStatus, ex.StatusCode);
+        Assert.Equal(expectedCode, ex.Code);
+        Assert.Equal(Agent37ErrorPlane.Management, ex.Plane);
+        Assert.False(ex.IsFlatEnvelope);
+        Assert.Equal(expectedRetryable, ex.IsRetryable);
+        Assert.Equal(expectedNeedsYou, ex.RequiresNeedsYou);
+    }
+
+    [Fact]
+    public async Task StartAsync_409TryAgain_MappedAsRetryable()
+    {
+        using var fixture = LoadFixture("agent37_error_409_try_again.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options);
+
+        var ex = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            provider.StartAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.Conflict, ex.StatusCode);
+        Assert.Equal(Agent37ErrorCode.TryAgain, ex.Code);
+        Assert.True(ex.IsRetryable);
+        Assert.False(ex.IsFlatEnvelope);
+    }
+
+    [Fact]
+    public async Task StartAsync_200Running_AndMemoryNotRestoredDetectedViaGet()
+    {
+        using var startFixture = LoadFixture("agent37_start_200.json");
+        using var getFixture = LoadFixture("agent37_get_memory_not_restored.json");
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/start", StringComparison.Ordinal))
+                return BuildResponseFromFixtureElement(startFixture.RootElement.GetProperty("response"));
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath.EndsWith($"/instances/{TestInstanceId}", StringComparison.Ordinal))
+                return BuildResponseFromFixtureElement(getFixture.RootElement.GetProperty("response"));
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var provider = new Agent37SandboxProvider(mgmt, new Agent37GuestClient(new HttpClient(handler), options), options);
+
+        // Direct GetInstanceAsync + ISandboxProvider.GetAsync verify memory_not_restored
+        Agent37Instance? wireInstance = await mgmt.GetInstanceAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+        Assert.NotNull(wireInstance);
+        Assert.True(wireInstance.IsMemoryNotRestored);
+        Assert.Equal("memory_not_restored", wireInstance.StatusReason!.Code);
+        Assert.Equal("wake", wireInstance.StatusReason.Operation);
+
+        SandboxInfo? info = await provider.GetAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+        Assert.NotNull(info);
+        Assert.Equal(SandboxState.Running, info.State);
+        Assert.Equal("memory_not_restored", info.Metadata![Agent37MetadataKeys.StatusReasonCode]);
+        Assert.Equal("wake", info.Metadata[Agent37MetadataKeys.StatusReasonOperation]);
+
+        // StartAsync returns WakeOutcome flagging MemoryNotRestored + RequiresGuestRebootstrap
+        WakeOutcome wake = await provider.StartAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+        Assert.Equal(SandboxState.Running, wake.CurrentState);
+        Assert.True(wake.MemoryNotRestored);
+        Assert.True(wake.RequiresGuestRebootstrap);
+        Assert.Contains("booted fresh", wake.DiagnosticMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StartAsync_202Moving_ReturnsStartingWithoutFollowUpGet()
+    {
+        using var fixture = LoadFixture("agent37_start_202_moving.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var provider = new Agent37SandboxProvider(mgmt, new Agent37GuestClient(new HttpClient(handler), options), options);
+
+        WakeOutcome wake = await provider.StartAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+
+        Assert.Equal(SandboxState.Starting, wake.CurrentState);
+        Assert.False(wake.MemoryNotRestored);
+        Assert.False(wake.RequiresGuestRebootstrap);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task SleepAsync_200And502MemoryNotSaved()
+    {
+        using var okFixture = LoadFixture("agent37_sleep_200.json");
+        using var errFixture = LoadFixture("agent37_sleep_502_memory_not_saved.json");
+
+        int callCount = 0;
+        var handler = new FakeHttpMessageHandler(_ =>
+            ++callCount == 1
+                ? BuildResponseFromFixtureElement(okFixture.RootElement.GetProperty("response"))
+                : BuildResponseFromFixtureElement(errFixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options);
+
+        // First call: 200 sleeping
+        await provider.SleepAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+
+        // Second call: 502 memory_not_saved (instance is left sleeping without memory!)
+        var ex = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            provider.SleepAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.BadGateway, ex.StatusCode);
+        Assert.Equal(Agent37ErrorCode.MemoryNotSaved, ex.Code);
+        Assert.False(ex.IsRetryable);
+        Assert.True(ex.InstanceLeftSleepingWithoutMemory);
+    }
+
+    [Fact]
+    public async Task UnsetBootstrapEnvAsync_SendsPatchWithExplicitNullAndRejectsPatchSecrets()
+    {
+        using var fixture = LoadFixture("agent37_patch_unset_bootstrap_env_200.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var provider = new Agent37SandboxProvider(mgmt, new Agent37GuestClient(new HttpClient(handler), options), options);
+
+        Agent37Instance updated = await provider.UnsetBootstrapEnvAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+
+        Assert.Equal(TestInstanceId, updated.Id);
+        CapturedRequest captured = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Patch, captured.Method);
+        Assert.Equal($"https://api.agent37.com/v1/instances/{TestInstanceId}", captured.Uri!.ToString());
+        Assert.Equal($"Bearer {TestApiKey}", captured.Authorization);
+
+        using var sent = JsonDocument.Parse(captured.Body!);
+        Assert.True(sent.RootElement.GetProperty("env").TryGetProperty("NOE_BOOTSTRAP_TOKEN", out JsonElement tokenEl));
+        Assert.Equal(JsonValueKind.Null, tokenEl.ValueKind);
+
+        // Security guard: PATCH env must NEVER accept non-null secret values
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.PatchInstanceAsync(
+                new SandboxExternalId(TestInstanceId),
+                new Agent37PatchInstanceRequest(Env: new Dictionary<string, string?> { ["API_SECRET"] = "top-secret" }),
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_RefusesEmptyOrUnverifiedReceipt_AndHandles200Plus404Idempotently()
+    {
+        using var fixture = LoadFixture("agent37_delete_200.json");
+
+        int callCount = 0;
+        var handler = new FakeHttpMessageHandler(_ =>
+            ++callCount == 1
+                ? BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"))
+                : BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("repeat_response")));
+
+        var options = CreateOptions();
+        var verifier = new StubDeletionReceiptVerifier();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var provider = new Agent37SandboxProvider(mgmt, new Agent37GuestClient(new HttpClient(handler), options), options, verifier);
+
+        var id = new SandboxExternalId(TestInstanceId);
+
+        // 1. Empty/default DeletionReceiptId MUST be refused with zero HTTP calls
+        await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+            provider.DeleteAsync(id, default, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        // 2. Unverified DeletionReceiptId MUST be refused with zero HTTP calls
+        var unverifiedReceipt = new DeletionReceiptId("rcpt-unverified-001");
+        await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+            provider.DeleteAsync(id, unverifiedReceipt, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        // 3. Verified DeletionReceiptId executes DELETE (200) and repeat DELETE (404 idempotent success)
+        var verifiedReceipt = new DeletionReceiptId("rcpt-verified-001");
+        verifier.Approve(id, verifiedReceipt);
+
+        await provider.DeleteAsync(id, verifiedReceipt, CancellationToken.None);
+        await provider.DeleteAsync(id, verifiedReceipt, CancellationToken.None);
+
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.Requests, r =>
+        {
+            Assert.Equal(HttpMethod.Delete, r.Method);
+            Assert.Equal($"https://api.agent37.com/v1/instances/{TestInstanceId}", r.Uri!.ToString());
+        });
+    }
+
+    [Fact]
+    public async Task SnapshotAndTemplateReadyFlow_MatchesFixture()
+    {
+        using var fixture = LoadFixture("agent37_snapshot_201_filesystem.json");
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/snapshot", StringComparison.Ordinal))
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response"));
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath.EndsWith("/templates/noe-golden-default-us-40g", StringComparison.Ordinal))
+                return BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("ready_get_response"));
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var provider = new Agent37SandboxProvider(mgmt, new Agent37GuestClient(new HttpClient(handler), options), options);
+
+        SnapshotOutcome outcome = await provider.SnapshotAsync(
+            new SandboxExternalId(TestInstanceId),
+            "noe-golden-default-us-40g",
+            "Credential-free golden filesystem snapshot stamp=7f19c2a0",
+            SnapshotMode.Filesystem,
+            CancellationToken.None);
+
+        Assert.Equal(SnapshotMode.Filesystem, outcome.Mode);
+        Assert.False(outcome.CredentialFreeVerified);
+        Assert.Equal("noe-golden-default-us-40g@1", outcome.ExternalSnapshotRef);
+
+        Agent37Template? ready = await mgmt.GetTemplateAsync("noe-golden-default-us-40g", CancellationToken.None);
+        Assert.NotNull(ready);
+        Assert.Equal("ready", ready.Status);
+        Assert.False(ready.Public);
+        Agent37TemplateRevision rev = Assert.Single(ready.Revisions!);
+        Assert.Equal("sn_4c91e7b2a0f5d8312a9e", rev.SnapshotId);
+        Assert.Equal(4831838208L, rev.SizeBytes);
+        Assert.Equal("filesystem", rev.Mode);
+    }
+
+    [Fact]
+    public async Task TemplateBuildsFlow_CoversCreateUploadStartPollConflictAndFailed200()
+    {
+        using var fixture = LoadFixture("agent37_template_builds_flow.json");
+        JsonElement steps = fixture.RootElement.GetProperty("steps");
+        JsonElement errorVariants = fixture.RootElement.GetProperty("error_variants");
+
+        int startCalls = 0;
+        var mgmtHandler = new FakeHttpMessageHandler(req =>
+        {
+            string pathAndQuery = req.RequestUri!.PathAndQuery;
+            if (req.Method == HttpMethod.Post && pathAndQuery == "/v1/template-builds")
+                return BuildResponseFromFixtureElement(steps[0].GetProperty("response"));
+
+            if (req.Method == HttpMethod.Post && pathAndQuery == "/v1/template-builds/tb_7d3a90b81f264bc2a113/start")
+            {
+                return ++startCalls == 1
+                    ? BuildResponseFromFixtureElement(steps[1].GetProperty("response"))
+                    : BuildResponseFromFixtureElement(errorVariants.GetProperty("concurrency_limit_10"));
+            }
+
+            if (req.Method == HttpMethod.Get && pathAndQuery == "/v1/template-builds/tb_7d3a90b81f264bc2a113/logs?offset=0")
+                return BuildResponseFromFixtureElement(steps[2].GetProperty("response"));
+
+            if (req.Method == HttpMethod.Get && pathAndQuery == "/v1/template-builds/tb_7d3a90b81f264bc2a114")
+                return BuildResponseFromFixtureElement(errorVariants.GetProperty("failed_build_200_poll"));
+
+            throw new InvalidOperationException($"Unexpected management request: {req.Method} {pathAndQuery}");
+        });
+
+        var uploadHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(mgmtHandler), options, new HttpClient(uploadHandler));
+
+        // 1. Create build
+        Agent37TemplateBuildCreated created = await mgmt.CreateTemplateBuildAsync(
+            new Agent37CreateTemplateBuildRequest("noe-sandbox-default", 1048576, 18420, "Noe default gVisor sandbox image"),
+            CancellationToken.None);
+        Assert.Equal("tb_7d3a90b81f264bc2a113", created.Id);
+        Assert.Equal(1000000000L, created.MaxBytes);
+
+        // 2. Upload context to presigned URL: NO auth headers and ExpectContinue == false
+        using var tarStream = new MemoryStream(Encoding.UTF8.GetBytes("fake-tar-gz"));
+        await mgmt.UploadTemplateBuildContextAsync(new Uri(created.UploadUrl), tarStream, tarStream.Length, CancellationToken.None);
+        CapturedRequest uploadReq = Assert.Single(uploadHandler.Requests);
+        Assert.Equal(HttpMethod.Put, uploadReq.Method);
+        Assert.Null(uploadReq.Authorization);
+        Assert.False(uploadReq.HasHeader(Agent37GuestClient.Agent37KeyHeader));
+        Assert.False(uploadReq.ExpectContinue);
+
+        // 3. Start build (200 building)
+        Agent37TemplateBuildStartAck started = await mgmt.StartTemplateBuildAsync(created.Id, ct: CancellationToken.None);
+        Assert.Equal("building", started.Status);
+
+        // 4. Start build hitting concurrency limit (409 build_conflict)
+        var conflictEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmt.StartTemplateBuildAsync(created.Id, ct: CancellationToken.None));
+        Assert.Equal(HttpStatusCode.Conflict, conflictEx.StatusCode);
+        Assert.Equal(Agent37ErrorCode.BuildConflict, conflictEx.Code);
+        Assert.True(conflictEx.IsRetryable);
+
+        // 5. Poll logs succeeded
+        Agent37TemplateBuildStatus succeeded = await mgmt.GetTemplateBuildLogsAsync(created.Id, offset: 0, CancellationToken.None);
+        Assert.Equal("succeeded", succeeded.Status);
+        Assert.Equal(1, succeeded.Template!.Revision);
+        Assert.Equal(5120, succeeded.Offset);
+        Assert.Contains("DONE", succeeded.Data);
+
+        // 6. Poll failed build returning HTTP 200 with error.code == image_too_large
+        Agent37TemplateBuildStatus failed = await mgmt.GetTemplateBuildAsync("tb_7d3a90b81f264bc2a114", CancellationToken.None);
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal("image_too_large", failed.Error!.Code);
+    }
+
+    [Fact]
+    public async Task GuestClient_409AutoWakeDisabled_FlatErrorAndNoBearerToken()
+    {
+        using var fixture = LoadFixture("agent37_guest_409_auto_wake_disabled.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var guest = new Agent37GuestClient(new HttpClient(handler), options, new FakeTimeProvider(FixedNow));
+
+        var ex = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            guest.CheckLivezAsync(new SandboxExternalId(TestInstanceId), ct: CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.Conflict, ex.StatusCode);
+        Assert.Equal(Agent37ErrorCode.AutoWakeDisabled, ex.Code);
+        Assert.Equal("auto_wake_disabled", ex.RawCode);
+        Assert.Equal(Agent37ErrorPlane.GuestTransport, ex.Plane);
+        Assert.True(ex.IsFlatEnvelope);
+        Assert.False(ex.IsRetryable);
+
+        CapturedRequest captured = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, captured.Method);
+        Assert.Equal($"https://{TestInstanceId}-18420.agent37.app/_noe/livez", captured.Uri!.ToString());
+        Assert.Null(captured.Authorization);
+        Assert.Equal(TestApiKey, captured.GetHeader(Agent37GuestClient.Agent37KeyHeader));
+        Assert.Equal(TestGuestToken, captured.GetHeader(Agent37GuestClient.NoeTokenHeader));
+    }
+
+    [Fact]
+    public async Task GuestClient_ExecAndLogs_UseSandboxEdgeWithXAgent37KeyAndNoBearer()
+    {
+        using var execFixture = LoadFixture("agent37_exec_200.json");
+        using var logsFixture = LoadFixture("agent37_logs_200.json");
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.ToString() == $"https://sandbox.agent37.app/v1/instances/{TestInstanceId}/exec")
+                return BuildResponseFromFixtureElement(execFixture.RootElement.GetProperty("response"));
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.ToString() == $"https://sandbox.agent37.app/v1/instances/{TestInstanceId}/logs?tail=200")
+                return BuildResponseFromFixtureElement(logsFixture.RootElement.GetProperty("response"));
+
+            throw new InvalidOperationException($"Unexpected guest edge request: {req.Method} {req.RequestUri}");
+        });
+
+        var options = CreateOptions();
+        var guest = new Agent37GuestClient(new HttpClient(handler), options, new FakeTimeProvider(FixedNow));
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(new FakeHttpMessageHandler(_ => throw new InvalidOperationException())), options),
+            guest,
+            options,
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        // Direct guest client exec with name idempotency
+        Agent37ExecResponse execRes = await guest.RunFixedRecoveryAsync(
+            new SandboxExternalId(TestInstanceId),
+            FixedRecoveryAction.CollectDiagnostics,
+            executionName: "recovery-diag-01947c9e",
+            ct: CancellationToken.None);
+        Assert.Equal(0, execRes.ExitCode);
+        Assert.False(execRes.Truncated);
+        Assert.Contains("\"stage\":\"ready\"", execRes.Stdout);
+
+        // Via ISandboxProvider.RunFixedRecoveryAsync
+        ExecOutcome outcome = await provider.RunFixedRecoveryAsync(
+            new SandboxExternalId(TestInstanceId),
+            FixedRecoveryAction.CollectDiagnostics,
+            CancellationToken.None);
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(FixedRecoveryAction.CollectDiagnostics, outcome.Action);
+
+        // Logs (non-waking)
+        Agent37LogsResponse logs = await guest.GetLogsAsync(new SandboxExternalId(TestInstanceId), tail: 200, CancellationToken.None);
+        Assert.False(logs.Truncated);
+        Assert.True(logs.Health!.Running);
+        Assert.False(logs.Health.OomSuspected);
+        Assert.Equal("healthy", logs.Health.ResourceVerdict!.Overall);
+
+        // Verify auth separation & allowlisted command body
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.All(handler.Requests, r =>
+        {
+            Assert.Null(r.Authorization);
+            Assert.Equal(TestApiKey, r.GetHeader(Agent37GuestClient.Agent37KeyHeader));
+        });
+
+        using var execBody = JsonDocument.Parse(handler.Requests[0].Body!);
+        Assert.Equal("/opt/noe/bin/noe-guest-collect-diagnostics", execBody.RootElement.GetProperty("command").GetString());
+        Assert.Equal("recovery-diag-01947c9e", execBody.RootElement.GetProperty("name").GetString());
+        Assert.False(execBody.RootElement.TryGetProperty("stdin", out _));
+
+        // Undefined enum value rejected (no free-form commands)
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            guest.RunFixedRecoveryAsync(new SandboxExternalId(TestInstanceId), (FixedRecoveryAction)999, ct: CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MetricsUsageAndBilling_ParseFixturePayloads()
+    {
+        using var metricsFixture = LoadFixture("agent37_metrics_200.json");
+        using var usageFixture = LoadFixture("agent37_usage_200.json");
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            return req.RequestUri!.PathAndQuery switch
+            {
+                "/v1/instances/ab12cd34ef/metrics?hours=24" => BuildResponseFromFixtureElement(metricsFixture.RootElement.GetProperty("response")),
+                "/v1/usage?from=2026-12-01&to=2026-12-18" => BuildResponseFromFixtureElement(usageFixture.RootElement.GetProperty("workspace_usage").GetProperty("response")),
+                "/v1/instances/ab12cd34ef/usage?month=2026-12" => BuildResponseFromFixtureElement(usageFixture.RootElement.GetProperty("instance_managed_usage").GetProperty("response")),
+                "/v1/billing" => BuildResponseFromFixtureElement(usageFixture.RootElement.GetProperty("wallet_billing").GetProperty("response")),
+                _ => throw new InvalidOperationException($"Unexpected management URL: {req.RequestUri}")
+            };
+        });
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+
+        Agent37MetricsResponse metrics = await mgmt.GetMetricsAsync(new SandboxExternalId(TestInstanceId), hours: 24, CancellationToken.None);
+        Assert.Equal(24, metrics.Hours);
+        Assert.Equal(360, metrics.StepSeconds);
+        Assert.Equal(2, metrics.Series.CpuCores.Count);
+        Assert.Equal(0.42, metrics.Series.CpuCores[0].Value);
+        Assert.Equal(17179869184L, metrics.Limits.MemoryBytes);
+
+        Agent37WorkspaceUsage workspaceUsage = await mgmt.GetWorkspaceUsageAsync("2026-12-01", "2026-12-18", ct: CancellationToken.None);
+        Assert.Equal(14820000L, workspaceUsage.TotalMicros);
+        Assert.Equal(24480L, workspaceUsage.ByIntegration["compute"].AwakeMinutes);
+        Assert.Equal(2, workspaceUsage.Instances!.Count);
+        Assert.Equal("sn_4c91e7b2a0f5d8312a9e", workspaceUsage.Instances[1].Id);
+
+        Agent37InstanceUsage instanceUsage = await mgmt.GetInstanceUsageAsync(new SandboxExternalId(TestInstanceId), "2026-12", CancellationToken.None);
+        Assert.Equal("2026-12", instanceUsage.Period);
+        Assert.Equal(0L, instanceUsage.TotalMicros);
+
+        Agent37BillingStatus billing = await mgmt.GetBillingAsync(CancellationToken.None);
+        Assert.Equal(42.5m, billing.BalanceUsd);
+        Assert.Equal(1, billing.Tier);
+        Assert.Equal(40, billing.MemoryLimitGb);
+        Assert.True(billing.AutoTopUp!.Enabled);
+        Assert.False(billing.PastDue);
+    }
+
+    [Fact]
+    public async Task WebhookRegistrationAndStandardWebhooksHmacVerification_MatchFixtureVectors()
+    {
+        using var fixture = LoadFixture("agent37_webhook_instance_status_updated.json");
+        JsonElement root = fixture.RootElement;
+
+        // 1. Webhook registration via Agent37ManagementClient
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(root.GetProperty("registration").GetProperty("response")));
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), CreateOptions());
+
+        Agent37WebhookRegistration reg = await mgmt.RegisterWebhookAsync(
+            new Uri("https://hooks.noe.example.com/hooks/agent37"),
+            CancellationToken.None);
+        Assert.Equal("k3m9x2p7qa", reg.Id);
+        Assert.Equal(root.GetProperty("test_signing_secret").GetString(), reg.Secret);
+
+        // 2. Verify BOTH cryptographically signed deliveries in the fixture
+        string secret = root.GetProperty("test_signing_secret").GetString()!;
+        JsonElement deliveries = root.GetProperty("deliveries");
+
+        foreach (JsonElement delivery in deliveries.EnumerateArray())
+        {
+            string deliveryName = delivery.GetProperty("name").GetString()!;
+            JsonElement req = delivery.GetProperty("request");
+            JsonElement headers = req.GetProperty("headers");
+            string webhookId = headers.GetProperty("webhook-id").GetString()!;
+            string webhookTimestamp = headers.GetProperty("webhook-timestamp").GetString()!;
+            string webhookSignature = headers.GetProperty("webhook-signature").GetString()!;
+            string rawBody = req.GetProperty("raw_body").GetString()!;
+
+            long ts = long.Parse(webhookTimestamp, System.Globalization.CultureInfo.InvariantCulture);
+            var verifier = new Agent37WebhookVerifier(new FakeTimeProvider(DateTimeOffset.FromUnixTimeSeconds(ts + 30)));
+
+            // Valid signature passes and parses event
+            Agent37WebhookVerificationResult valid = verifier.VerifyAndParse(webhookId, webhookTimestamp, webhookSignature, rawBody, secret);
+            Assert.True(valid.IsValid, $"Expected delivery '{deliveryName}' to verify cleanly: {valid.ErrorMessage}");
+            Assert.NotNull(valid.Event);
+            Assert.Equal("instance.status.updated", valid.Event.Type);
+            Assert.Equal(TestInstanceId, valid.Event.Data.Id);
+
+            if (deliveryName == "waking_to_running_memory_not_restored")
+                Assert.True(valid.Event.Data.IsMemoryNotRestored);
+            else
+                Assert.False(valid.Event.Data.IsMemoryNotRestored);
+
+            // Multi-signature header (secret rotation): invalid first sig + valid second sig passes
+            string rotatedHeader = "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= " + webhookSignature;
+            Assert.True(verifier.Verify(webhookId, webhookTimestamp, rotatedHeader, rawBody, secret).IsValid);
+
+            // Tampered body MUST fail
+            string tamperedBody = rawBody.Replace("running", "stopped", StringComparison.Ordinal);
+            Agent37WebhookVerificationResult tamperedResult = verifier.VerifyAndParse(webhookId, webhookTimestamp, webhookSignature, tamperedBody, secret);
+            Assert.False(tamperedResult.IsValid);
+            Assert.Equal(Agent37WebhookVerificationFailure.InvalidSignature, tamperedResult.FailureReason);
+
+            // Tampered signature MUST fail
+            string tamperedSig = "v1," + Convert.ToBase64String(new byte[32]);
+            Agent37WebhookVerificationResult badSigResult = verifier.Verify(webhookId, webhookTimestamp, tamperedSig, rawBody, secret);
+            Assert.False(badSigResult.IsValid);
+            Assert.Equal(Agent37WebhookVerificationFailure.InvalidSignature, badSigResult.FailureReason);
+
+            // Expired timestamp (> 300 s old) MUST fail
+            var expiredVerifier = new Agent37WebhookVerifier(new FakeTimeProvider(DateTimeOffset.FromUnixTimeSeconds(ts + 301)));
+            Agent37WebhookVerificationResult expiredResult = expiredVerifier.Verify(webhookId, webhookTimestamp, webhookSignature, rawBody, secret);
+            Assert.False(expiredResult.IsValid);
+            Assert.Equal(Agent37WebhookVerificationFailure.TimestampOutsideWindow, expiredResult.FailureReason);
+
+            // Future timestamp (> 300 s ahead) MUST fail
+            var futureVerifier = new Agent37WebhookVerifier(new FakeTimeProvider(DateTimeOffset.FromUnixTimeSeconds(ts - 301)));
+            Agent37WebhookVerificationResult futureResult = futureVerifier.Verify(webhookId, webhookTimestamp, webhookSignature, rawBody, secret);
+            Assert.False(futureResult.IsValid);
+            Assert.Equal(Agent37WebhookVerificationFailure.TimestampOutsideWindow, futureResult.FailureReason);
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task Redirects_AreBlockedOnBothManagementAndGuestClients(HttpStatusCode redirectStatus)
+    {
+        var handler = new FakeHttpMessageHandler(_ =>
+        {
+            var res = new HttpResponseMessage(redirectStatus);
+            res.Headers.Location = new Uri("https://attacker.example/steal-creds");
+            return res;
+        });
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var guest = new Agent37GuestClient(new HttpClient(handler), options);
+
+        var mgmtEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmt.GetInstanceAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.UnexpectedRedirect, mgmtEx.Code);
+        Assert.Equal("https://attacker.example/steal-creds", mgmtEx.RedirectLocation);
+
+        var guestEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            guest.CheckLivezAsync(new SandboxExternalId(TestInstanceId), ct: CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.UnexpectedRedirect, guestEx.Code);
+        Assert.Equal("https://attacker.example/steal-creds", guestEx.RedirectLocation);
+
+        // Verify SocketsHttpHandler factory explicitly disables auto-redirects
+        using SocketsHttpHandler socketsHandler = Agent37ServiceCollectionExtensions.CreateNoRedirectSocketsHandler();
+        Assert.False(socketsHandler.AllowAutoRedirect);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("AB12CD34EF")]
+    [InlineData("ab12-cd34")]
+    [InlineData("ab12_cd34")]
+    [InlineData("ab12.evil.com")]
+    [InlineData("../admin")]
+    [InlineData("ab12/exec")]
+    [InlineData("ab12?foo=bar")]
+    [InlineData("ab12#frag")]
+    [InlineData("ab12@evil")]
+    public void Validator_RejectsInvalidInstanceIds(string badId)
+    {
+        Assert.False(Agent37IdValidator.IsValidInstanceId(badId));
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateInstanceId(badId));
+    }
+
+    [Fact]
+    public void Validator_RejectsOverlongInstanceId_AndAcceptsValid63CharId()
+    {
+        string valid63 = new('a', 63);
+        string invalid64 = new('a', 64);
+
+        Assert.True(Agent37IdValidator.IsValidInstanceId(valid63));
+        Assert.False(Agent37IdValidator.IsValidInstanceId(invalid64));
+    }
+
+    [Theory]
+    [InlineData("sbx-create:01947c9e")]
+    [InlineData("sbx:create:1")]
+    [InlineData("")]
+    [InlineData("has space")]
+    [InlineData("has/slash")]
+    [InlineData("has.dot")]
+    public async Task Validator_AndCreateAsync_RejectColonAndInvalidIdempotencyKeys(string badKey)
+    {
+        Assert.False(Agent37IdValidator.IsValidIdempotencyKey(badKey));
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateIdempotencyKey(badKey));
+
+        var handler = new FakeHttpMessageHandler(_ => throw new InvalidOperationException("HTTP must not be called for invalid key."));
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            provider.CreateAsync(CreateDefaultRequest(), badKey, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public void Validator_FormatsCompliantCreateIdempotencyKey_AndBlocksReservedPathsPortsAndEnvVars()
+    {
+        string key = Agent37IdValidator.FormatCreateIdempotencyKey(new IntentKey("01947c9e-8b2a"));
+        Assert.Equal("sbx-create-01947c9e-8b2a", key);
+        Assert.DoesNotContain(':', key);
+        Assert.True(Agent37IdValidator.IsValidIdempotencyKey(key));
+
+        // Reserved guest paths & ports
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateGuestPath("/health"));
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateGuestPath("/health/"));
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateGuestPath("/_noe/../health"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Agent37IdValidator.ValidateGuestPort(22022));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Agent37IdValidator.ValidateGuestPort(3737));
+
+        // Reserved Agent 37 env vars
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateEnvVarName("AGENT37_INSTANCE_ID"));
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateEnvVarName("OPENCLAW_GATEWAY_PORT"));
+        Assert.Equal("NOE_ROLE", Agent37IdValidator.ValidateEnvVarName("NOE_ROLE"));
+    }
+
+    [Fact]
+    public void GuestClient_RejectsHttpClientWithDefaultAuthorizationHeader()
+    {
+        var misconfiguredClient = new HttpClient(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+        misconfiguredClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestApiKey);
+
+        Assert.Throws<InvalidOperationException>(() => new Agent37GuestClient(misconfiguredClient, CreateOptions()));
+    }
+
+    [Fact]
+    public async Task DynamicApiKeyRotation_UpdatesManagementAndGuestHeadersImmediately()
+    {
+        string currentKey = "sk_live_key_v1";
+        var mgmtHandler = new FakeHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"id\":\"ab12cd34ef\",\"status\":\"sleeping\"}", Encoding.UTF8, "application/json")
+            });
+        var guestHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+
+        var options = CreateOptions(apiKeyProvider: () => currentKey);
+        var mgmt = new Agent37ManagementClient(new HttpClient(mgmtHandler), options);
+        var guest = new Agent37GuestClient(new HttpClient(guestHandler), options);
+
+        await mgmt.SleepInstanceAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+        await guest.CheckLivezAsync(new SandboxExternalId(TestInstanceId), ct: CancellationToken.None);
+
+        currentKey = "sk_live_key_v2_rotated";
+
+        await mgmt.SleepInstanceAsync(new SandboxExternalId(TestInstanceId), CancellationToken.None);
+        await guest.CheckLivezAsync(new SandboxExternalId(TestInstanceId), ct: CancellationToken.None);
+
+        Assert.Equal("Bearer sk_live_key_v1", mgmtHandler.Requests[0].Authorization);
+        Assert.Equal("Bearer sk_live_key_v2_rotated", mgmtHandler.Requests[1].Authorization);
+        Assert.Equal("sk_live_key_v1", guestHandler.Requests[0].GetHeader(Agent37GuestClient.Agent37KeyHeader));
+        Assert.Equal("sk_live_key_v2_rotated", guestHandler.Requests[1].GetHeader(Agent37GuestClient.Agent37KeyHeader));
+        Assert.All(guestHandler.Requests, r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public async Task GetReadinessAsync_ProbesLivezThenReadyzAndReportsFourStages()
+    {
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/_noe/livez")
+                return new HttpResponseMessage(HttpStatusCode.OK);
+
+            if (req.RequestUri!.AbsolutePath == "/_noe/readyz")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"stage\":\"ready\"}", Encoding.UTF8, "application/json")
+                };
+            }
+
+            throw new InvalidOperationException($"Unexpected guest path: {req.RequestUri}");
+        });
+
+        var options = CreateOptions();
+        var guest = new Agent37GuestClient(new HttpClient(handler), options, new FakeTimeProvider(FixedNow));
+
+        GuestReadiness readiness = await guest.GetReadinessAsync(new SandboxExternalId(TestInstanceId), ct: CancellationToken.None);
+
+        Assert.True(readiness.IsPlacementEligible);
+        Assert.Equal(GuestReadinessStage.ExecutionReady, readiness.Stage);
+        Assert.True(readiness.LivezOk);
+        Assert.True(readiness.BootstrapAuthenticated);
+        Assert.True(readiness.StateSynchronized);
+        Assert.True(readiness.ExecutionReady);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.Requests, r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public async Task ListByMetadataAsync_FiltersMatchingInstancesAndValidatesIds()
+    {
+        using var fixture = LoadFixture("agent37_create_201.json");
+        string instanceJson = fixture.RootElement.GetProperty("response").GetProperty("body").GetRawText();
+
+        var handler = new FakeHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"[{instanceJson}]", Encoding.UTF8, "application/json")
+            });
+
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options);
+
+        IReadOnlyList<SandboxInfo> matched = await provider.ListByMetadataAsync(
+            new Dictionary<string, string> { ["noe_intent_id"] = "01947c9e-8b2a-7d10-a3f1-000000000001" },
+            CancellationToken.None);
+        Assert.Single(matched);
+        Assert.Equal(TestInstanceId, matched[0].ExternalId.Value);
+
+        IReadOnlyList<SandboxInfo> unmatched = await provider.ListByMetadataAsync(
+            new Dictionary<string, string> { ["noe_intent_id"] = "different-intent" },
+            CancellationToken.None);
+        Assert.Empty(unmatched);
+    }
+
+    [Fact]
+    public void AddNoeAgent37_RegistersDualClientsVerifierAndSandboxProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddNoeAgent37(opts =>
+        {
+            opts.ApiKeyProvider = () => TestApiKey;
+            opts.GuestTokenProvider = _ => TestGuestToken;
+        });
+
+        using ServiceProvider sp = services.BuildServiceProvider();
+
+        ISandboxProvider provider = sp.GetRequiredService<ISandboxProvider>();
+        Agent37SandboxProvider concrete = Assert.IsType<Agent37SandboxProvider>(provider);
+        Assert.Equal("agent37", concrete.Name);
+        Assert.True(concrete.Capabilities.HasFlag(SandboxProviderCapabilities.IdempotentCreate));
+        Assert.True(concrete.Capabilities.HasFlag(SandboxProviderCapabilities.FixedRecoveryExec));
+        Assert.False(concrete.Capabilities.HasFlag(SandboxProviderCapabilities.UnixUidIsolation));
+
+        Assert.NotNull(sp.GetRequiredService<Agent37ManagementClient>());
+        Assert.NotNull(sp.GetRequiredService<Agent37GuestClient>());
+        Assert.NotNull(sp.GetRequiredService<Agent37WebhookVerifier>());
+
+        var httpFactory = sp.GetRequiredService<IHttpClientFactory>();
+        HttpClient mgmtClient = httpFactory.CreateClient(Agent37ManagementClient.HttpClientName);
+        HttpClient guestClient = httpFactory.CreateClient(Agent37GuestClient.HttpClientName);
+        Assert.NotSame(mgmtClient, guestClient);
+        Assert.Equal("https://api.agent37.com/v1/", mgmtClient.BaseAddress!.ToString());
+        Assert.Null(guestClient.BaseAddress);
+    }
+
+    private sealed record CapturedRequest(
+        HttpMethod Method,
+        Uri? Uri,
+        string? Authorization,
+        bool? ExpectContinue,
+        IReadOnlyDictionary<string, string[]> Headers,
+        string? Body)
+    {
+        public bool HasHeader(string name) => Headers.ContainsKey(name);
+
+        public string? GetHeader(string name) =>
+            Headers.TryGetValue(name, out string[]? values) ? string.Join(",", values) : null;
+    }
+
+    private sealed class FakeHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        private readonly List<CapturedRequest> _requests = [];
+        public IReadOnlyList<CapturedRequest> Requests => _requests;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string? body = request.Content is not null
+                ? await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
+                : null;
+
+            var headers = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in request.Headers)
+                headers[h.Key] = h.Value.ToArray();
+
+            _requests.Add(new CapturedRequest(
+                request.Method,
+                request.RequestUri,
+                request.Headers.Authorization?.ToString(),
+                request.Headers.ExpectContinue,
+                headers,
+                body));
+
+            return responder(request);
+        }
+    }
+
+    private sealed class StubDeletionReceiptVerifier : IDeletionReceiptVerifier
+    {
+        private readonly HashSet<(string ExternalId, string ReceiptId)> _approved = [];
+
+        public void Approve(SandboxExternalId id, DeletionReceiptId receiptId) =>
+            _approved.Add((id.Value, receiptId.Value));
+
+        public Task<bool> IsVerifiedAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
+            Task.FromResult(_approved.Contains((id.Value, receiptId.Value)));
+    }
+}
