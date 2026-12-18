@@ -29,6 +29,9 @@ public enum RunAttemptUpsertOutcome
 
     /// <summary>The attempt's identity (run, thread, number) conflicts with the stored attempt.</summary>
     RejectedConflict,
+
+    /// <summary>The attempt's owner epoch is strictly older than the stored epoch for that thread or attempt.</summary>
+    RejectedStaleEpoch,
 }
 
 /// <summary>
@@ -88,6 +91,7 @@ public sealed class InMemoryRunAttemptStore : IRunAttemptStore
     private readonly Lock _gate = new();
     private readonly Dictionary<RunAttemptId, RunAttemptRecord> _attempts = [];
     private readonly Dictionary<RunId, List<RunAttemptId>> _byRun = [];
+    private readonly Dictionary<ThreadId, OwnerEpoch> _threadEpochs = [];
 
     public int Count
     {
@@ -109,29 +113,45 @@ public sealed class InMemoryRunAttemptStore : IRunAttemptStore
 
         lock (_gate)
         {
+            _threadEpochs.TryGetValue(attempt.ThreadId, out var threadMaxEpoch);
             if (!_attempts.TryGetValue(attempt.AttemptId, out var existing))
             {
+                if (attempt.OwnerEpoch < threadMaxEpoch)
+                    return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedStaleEpoch);
+
                 _attempts[attempt.AttemptId] = record;
                 if (!_byRun.TryGetValue(attempt.RunId, out var ids))
                     _byRun[attempt.RunId] = ids = [];
                 ids.Add(attempt.AttemptId);
+                if (attempt.OwnerEpoch > threadMaxEpoch)
+                    _threadEpochs[attempt.ThreadId] = attempt.OwnerEpoch;
                 return ValueTask.FromResult(RunAttemptUpsertOutcome.Inserted);
             }
 
             var stored = existing.Attempt;
             if (stored.RunId != attempt.RunId || stored.ThreadId != attempt.ThreadId || stored.AttemptNumber != attempt.AttemptNumber)
                 return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedConflict);
+            if (attempt.OwnerEpoch < stored.OwnerEpoch)
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedStaleEpoch);
             if (existing == record)
                 return ValueTask.FromResult(RunAttemptUpsertOutcome.Unchanged);
             if (existing.IsTerminal)
                 return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedTerminal);
+            if (attempt.OwnerEpoch < threadMaxEpoch && !IsFencingClosure(attempt))
+                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedStaleEpoch);
             if (!RunAttemptLifecycle.CanTransition(stored.Status, attempt.Status))
                 return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedInvalidTransition);
 
             _attempts[attempt.AttemptId] = record;
+            if (attempt.OwnerEpoch > threadMaxEpoch)
+                _threadEpochs[attempt.ThreadId] = attempt.OwnerEpoch;
             return ValueTask.FromResult(RunAttemptUpsertOutcome.Updated);
         }
     }
+
+    private static bool IsFencingClosure(RunAttempt attempt) =>
+        (attempt.Status == RunStatus.Cancelled && attempt.EndReason == RunAttemptEndReason.StaleEpoch)
+        || (attempt.Status == RunStatus.Interrupted && attempt.EndReason == RunAttemptEndReason.RetiredOnRestart);
 
     public ValueTask<RunAttemptRecord?> GetAsync(RunAttemptId attemptId, CancellationToken ct)
     {

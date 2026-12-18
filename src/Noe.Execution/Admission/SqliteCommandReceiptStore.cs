@@ -14,18 +14,23 @@ public static class CommandReceiptSchemaSql
 
     internal static string ForDatabase(string database) => $"""
         CREATE TABLE IF NOT EXISTS {database}.command_receipts (
-            command_id TEXT PRIMARY KEY,
+            command_id TEXT NOT NULL,
             thread_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
             owner_peer_id TEXT NOT NULL,
             owner_epoch INTEGER NOT NULL,
             payload_digest TEXT NOT NULL,
             admission TEXT NOT NULL,
             result_json TEXT,
             authority_term INTEGER NOT NULL,
-            created_at_ms INTEGER NOT NULL
+            recorded_at_ms INTEGER NOT NULL,
+            CONSTRAINT pk_command_receipts PRIMARY KEY (command_id),
+            CONSTRAINT ck_command_receipts_admission CHECK (admission IN ('admitted', 'replayed', 'rejected_stale_epoch', 'rejected_digest_mismatch', 'rejected_no_permit', 'rejected_not_owner', 'rejected_policy'))
         ) STRICT;
-        CREATE INDEX IF NOT EXISTS {database}.ix_command_receipts_thread_created
-            ON command_receipts(thread_id, created_at_ms);
+        CREATE INDEX IF NOT EXISTS {database}.ix_command_receipts_thread_recorded
+            ON command_receipts(thread_id, recorded_at_ms);
+        CREATE UNIQUE INDEX IF NOT EXISTS {database}.ux_command_receipts_thread_command
+            ON command_receipts(thread_id, command_id);
         """;
 }
 
@@ -64,17 +69,28 @@ public class SqliteCommandReceiptStore : IHostedService
                 }
             }
 
-            // A database provisioned by Noe.Data's CommandReceiptEntityConfiguration already
-            // carries kind and an indexed recorded_at_ms. Preserve that layout and its rows.
+            // A database provisioned by Noe.Data's migrations / CommandReceiptEntityConfiguration
+            // carries kind and recorded_at_ms. Preserve existing rows and also tolerate legacy created_at_ms tables.
             setup.CommandText = $"""
                 SELECT 1 FROM pragma_table_info('command_receipts', '{_database}')
-                WHERE name = 'recorded_at_ms'
+                WHERE name = 'created_at_ms'
                 """;
-            _entityLayout = setup.ExecuteScalar() is not null;
-            if (!_entityLayout)
+            if (setup.ExecuteScalar() is not null)
             {
-                setup.CommandText = CommandReceiptSchemaSql.ForDatabase(_database);
-                setup.ExecuteNonQuery();
+                _entityLayout = false;
+            }
+            else
+            {
+                setup.CommandText = $"""
+                    SELECT 1 FROM pragma_table_info('command_receipts', '{_database}')
+                    WHERE name = 'recorded_at_ms'
+                    """;
+                if (setup.ExecuteScalar() is null)
+                {
+                    setup.CommandText = CommandReceiptSchemaSql.ForDatabase(_database);
+                    setup.ExecuteNonQuery();
+                }
+                _entityLayout = true;
             }
             return ValueTask.FromResult(true);
         }, ct);
@@ -134,28 +150,40 @@ public class SqliteCommandReceiptStore : IHostedService
     public ValueTask<NoeResult<CommandReceipt>> UpdateResultAsync(CommandId id, string resultJson, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(resultJson);
-        try { using var parsed = JsonDocument.Parse(resultJson, new() { AllowDuplicateProperties = false }); }
+        if (!IsValidResultJson(resultJson))
+            return ValueTask.FromResult(NoeResult<CommandReceipt>.Failure(NoeErrorCode.ValidationFailed, "Invalid result JSON."));
+
+        return _writer.ExecuteAsync((unit, _) => ValueTask.FromResult(UpdateResult(unit, id, resultJson)), ct);
+    }
+
+    internal static bool IsValidResultJson(string resultJson)
+    {
+        try
+        {
+            using var parsed = JsonDocument.Parse(resultJson, new() { AllowDuplicateProperties = false });
+            return true;
+        }
         catch (JsonException)
         {
-            return ValueTask.FromResult(NoeResult<CommandReceipt>.Failure(NoeErrorCode.ValidationFailed, "Invalid result JSON."));
+            return false;
         }
+    }
 
-        return _writer.ExecuteAsync((unit, _) =>
+    internal NoeResult<CommandReceipt> UpdateResult(IWriteUnit unit, CommandId id, string resultJson)
+    {
+        using var update = Command(unit, $"""
+            UPDATE {_database}.command_receipts SET result_json = $result
+            WHERE command_id = $id AND result_json IS NULL
+            """, ("$id", id.Value), ("$result", resultJson));
+        update.ExecuteNonQuery();
+        var stored = Find(unit, id);
+        return stored switch
         {
-            using var update = Command(unit, $"""
-                UPDATE {_database}.command_receipts SET result_json = $result
-                WHERE command_id = $id AND result_json IS NULL
-                """, ("$id", id.Value), ("$result", resultJson));
-            update.ExecuteNonQuery();
-            var stored = Find(unit, id);
-            return ValueTask.FromResult(stored switch
-            {
-                null => NoeResult<CommandReceipt>.Failure(NoeErrorCode.NotFound, "Command receipt not found."),
-                _ when stored.ResultJson != resultJson =>
-                    NoeResult<CommandReceipt>.Failure(NoeErrorCode.IdempotencyConflict, "Command already has a different result."),
-                _ => NoeResult<CommandReceipt>.Success(stored)
-            });
-        }, ct);
+            null => NoeResult<CommandReceipt>.Failure(NoeErrorCode.NotFound, "Command receipt not found."),
+            _ when stored.ResultJson != resultJson =>
+                NoeResult<CommandReceipt>.Failure(NoeErrorCode.IdempotencyConflict, "Command already has a different result."),
+            _ => NoeResult<CommandReceipt>.Success(stored)
+        };
     }
 
     internal static DbCommand Command(IWriteUnit unit, string sql, params ReadOnlySpan<(string Name, object? Value)> args)

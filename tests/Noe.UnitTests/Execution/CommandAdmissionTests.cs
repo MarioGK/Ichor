@@ -8,11 +8,13 @@ using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
+using Noe.Data;
 using Noe.Data.Configurations;
 using Noe.Data.Entities;
 using Noe.Data.Writers;
 using Noe.Execution.Admission;
 using Noe.Execution.Concurrency;
+using Noe.Execution.Events;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 using Noe.Queues.Engine;
@@ -89,8 +91,14 @@ public sealed class CommandAdmissionTests : IDisposable
         Assert.IsType<SqliteQueueEngine>(db.GetRequiredService<INoeQueue>());
         Assert.Equal(2L, await SqlAsync(db, "PRAGMA synchronous"));
         Assert.Equal(1L, await SqlAsync(db, "SELECT strict FROM pragma_table_list WHERE name='command_receipts'"));
-        Assert.Equal("thread_id,created_at_ms", await SqlAsync(db,
-            "SELECT group_concat(name) FROM pragma_index_info('ix_command_receipts_thread_created')"));
+        Assert.Equal("thread_id,recorded_at_ms", await SqlAsync(db,
+            "SELECT group_concat(name) FROM pragma_index_info('ix_command_receipts_thread_recorded')"));
+        Assert.Equal("thread_id,command_id", await SqlAsync(db,
+            "SELECT group_concat(name) FROM pragma_index_info('ux_command_receipts_thread_command')"));
+        Assert.Equal(1L, await SqlAsync(db,
+            "SELECT 1 FROM pragma_table_info('command_receipts') WHERE name='kind' AND \"notnull\"=1"));
+        Assert.Equal(1L, await SqlAsync(db,
+            "SELECT 1 FROM pragma_table_info('command_receipts') WHERE name='recorded_at_ms' AND \"notnull\"=1"));
 
         var command = Turn();
         long writes = writer.Metrics.TotalItems;
@@ -415,6 +423,192 @@ public sealed class CommandAdmissionTests : IDisposable
         Assert.Equal(first.Receipt, (await service.AdmitAsync(Turn(), default)).Receipt);
         Assert.Equal("turn", await SqlAsync(db, "SELECT kind FROM command_receipts"));
         await AssertCountsAsync(db, 1);
+    }
+
+    [Theory]
+    [InlineData("NotOwner")]
+    [InlineData("StaleEpoch")]
+    [InlineData("StaleTerm")]
+    [InlineData("ThreadFrozen")]
+    public async Task SupersededOwnershipOrTermOrFreezeDuringSubmit_DoesNotCommitReceiptResult(string reason)
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var command = Turn($"late-{reason}");
+        await service.AdmitAsync(command, default);
+        var lease = Assert.Single(await DequeueAsync(db));
+
+        _bridge.OnSubmit = () =>
+        {
+            switch (reason)
+            {
+                case "NotOwner": _ownership.Owner = new("other"); break;
+                case "StaleEpoch": _ownership.Epoch = Epoch.Next(); break;
+                case "StaleTerm": _term = _term.Next(); break;
+                case "ThreadFrozen": _ownership.Frozen = true; break;
+            }
+        };
+
+        var outcome = await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease);
+        Assert.Equal(reason == "ThreadFrozen" ? CommandDispatchOutcome.Requeued : CommandDispatchOutcome.DeadLettered, outcome);
+        Assert.Equal(reason, await SqlAsync(db, "SELECT last_error FROM queue_items"));
+        Assert.Null((await service.GetReceiptAsync(command.CommandId, default))!.ResultJson);
+    }
+
+    [Fact]
+    public async Task ExpiredLeaseDuringSubmit_ReturnsLeaseLostWithoutCommittingReceiptResult()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var command = Turn("expired-during-submit");
+        await service.AdmitAsync(command, default);
+        var lease = Assert.Single(await DequeueAsync(db));
+
+        _bridge.OnSubmit = () => _clock.Advance(TimeSpan.FromMinutes(2));
+
+        var outcome = await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease);
+        Assert.Equal(CommandDispatchOutcome.LeaseLost, outcome);
+        Assert.Null((await service.GetReceiptAsync(command.CommandId, default))!.ResultJson);
+    }
+
+    [Fact]
+    public async Task FourLaneOutbox_SweepAndLiveWithoutDispatcher_NeverDeadLetterAdmittedCommands()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var command = Turn("b9-no-dispatcher");
+        await service.AdmitAsync(command, default);
+
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock);
+
+        var sweep = await outbox.RetireStaleIncarnationsAsync(default);
+        Assert.Equal(0, sweep.DeadLettered);
+        Assert.Equal(0, sweep.Retired);
+        Assert.Equal(1, sweep.Released);
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name='effects'"));
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        var outcome = await outbox.ProcessLeaseAsync(lease, default);
+        Assert.Equal(OutboxDispatchOutcome.Requeued, outcome);
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name='effects'"));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT COUNT(*) FROM queue_items WHERE status='dead'"));
+        Assert.Empty(_bridge.Calls);
+    }
+
+    [Fact]
+    public async Task FourLaneOutbox_UnroutedAdmittedCommandOnFinalAttempt_DoesNotDeadLetter()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var command = Turn("b9-final-attempt");
+        await service.AdmitAsync(command, default);
+        await SqlAsync(db, "UPDATE queue_items SET max_attempts = 2 WHERE queue_name = 'effects'");
+
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock);
+
+        var sweep = await outbox.RetireStaleIncarnationsAsync(default);
+        Assert.Equal(0, sweep.DeadLettered);
+        Assert.Equal(1, sweep.Released);
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name='effects'"));
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        Assert.Equal(lease.MaxAttempts, lease.Attempt);
+        Assert.Equal(OutboxDispatchOutcome.Abandoned, await outbox.ProcessLeaseAsync(lease, default));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT COUNT(*) FROM queue_items WHERE status='dead'"));
+    }
+
+    [Fact]
+    public async Task FourLaneOutbox_WithCommandDispatcher_DispatchesAndCompletesAdmittedCommand()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var dispatcher = db.GetRequiredService<AdmittedCommandDispatcher>();
+        var command = Turn("b9-with-dispatcher");
+        await service.AdmitAsync(command, default);
+
+        var outbox = new FourLaneOutbox(
+            queue,
+            new OutboxEffectHandlerRegistry(),
+            ProcessIncarnation.Boot(_clock),
+            new OwnerEpochTracker(),
+            timeProvider: _clock,
+            commandDispatcher: dispatcher);
+
+        var sweep = await outbox.RetireStaleIncarnationsAsync(default);
+        Assert.Equal(0, sweep.DeadLettered);
+        Assert.Equal(1, sweep.Released);
+
+        var lease = Assert.Single(await DequeueAsync(db));
+        var outcome = await outbox.ProcessLeaseAsync(lease, default);
+        Assert.Equal(OutboxDispatchOutcome.Acked, outcome);
+        Assert.Single(_bridge.Calls);
+        Assert.NotNull((await service.GetReceiptAsync(command.CommandId, default))!.ResultJson);
+        Assert.Equal("done", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name='effects'"));
+    }
+
+    [Fact]
+    public async Task SqliteCommandReceiptStore_MatchesNoeDbInitializerMigratedSchema()
+    {
+        string dbPath = Path.Combine(_directory.FullName, "noe.db");
+        string backupDir = Path.Combine(_directory.FullName, "backups");
+        var initializer = new NoeDbInitializer(timeProvider: _clock);
+        await initializer.InitializeAsync(dbPath, backupDir);
+
+        await using var db = await OpenAsync(useStoredOwnership: true);
+        await SqlAsync(db, """
+            INSERT INTO thread_owners (thread_id, owner_epoch, owner_peer_id, authority_term, authority_log_index, committed_at_ms)
+            VALUES ('session', 7, 'owner', 3, 1, 0)
+            """);
+
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var decision = await service.AdmitAsync(Turn("migrated-cmd"), default);
+        Assert.Equal(AdmissionOutcome.Admitted, decision.Outcome);
+        Assert.Equal("turn", await SqlAsync(db, "SELECT kind FROM command_receipts WHERE command_id='migrated-cmd'"));
+        Assert.Equal("thread_id,recorded_at_ms", await SqlAsync(db,
+            "SELECT group_concat(name) FROM pragma_index_info('ix_command_receipts_thread_recorded')"));
+        Assert.Equal("thread_id,command_id", await SqlAsync(db,
+            "SELECT group_concat(name) FROM pragma_index_info('ux_command_receipts_thread_command')"));
+
+        // Verify CommandReceiptSchemaSql produces the same column set as the EF migration.
+        await using var fresh = new SqliteConnection("Data Source=:memory:");
+        await fresh.OpenAsync();
+        await using var cmd = fresh.CreateCommand();
+        cmd.CommandText = CommandReceiptSchemaSql.SchemaSql;
+        await cmd.ExecuteNonQueryAsync();
+        var freshCols = new List<string>();
+        cmd.CommandText = "SELECT name || ':' || type || ':' || \"notnull\" FROM pragma_table_info('command_receipts') ORDER BY cid";
+        await using (var reader = await cmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+                freshCols.Add(reader.GetString(0));
+        }
+
+        var migratedCols = await db.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+        {
+            using var q = unit.Connection.CreateCommand();
+            q.Transaction = unit.Transaction;
+            q.CommandText = "SELECT name || ':' || type || ':' || \"notnull\" FROM pragma_table_info('command_receipts') ORDER BY cid";
+            var cols = new List<string>();
+            using var r = q.ExecuteReader();
+            while (r.Read())
+                cols.Add(r.GetString(0));
+            return ValueTask.FromResult(cols);
+        });
+
+        Assert.Equal(migratedCols, freshCols);
     }
 
     private sealed class ReceiptContext(DbContextOptions<ReceiptContext> options) : DbContext(options)

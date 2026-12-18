@@ -104,6 +104,27 @@ public sealed class DurableCommandAdmissionService(
     internal ValueTask<DispatchCheck> CheckDispatchAsync(QueueLease lease, AdmittedCommand admitted, CancellationToken ct) =>
         writer.ExecuteAsync((unit, _) => ValueTask.FromResult(CheckDispatch(unit, lease, admitted)), ct);
 
+    // Revalidates lease hold/expiry and (owner, epoch, term) inside the same write unit as committing result_json.
+    internal ValueTask<(DispatchCheck Check, CommandReceipt? Receipt)> CompleteDispatchedAsync(
+        QueueLease lease, AdmittedCommand admitted, string resultJson, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(resultJson);
+        if (!SqliteCommandReceiptStore.IsValidResultJson(resultJson))
+            return ValueTask.FromResult<(DispatchCheck, CommandReceipt?)>((DispatchCheck.InvalidCommand, null));
+        return writer.ExecuteAsync((unit, _) => ValueTask.FromResult(CompleteDispatched(unit, lease, admitted, resultJson)), ct);
+    }
+
+    private (DispatchCheck Check, CommandReceipt? Receipt) CompleteDispatched(
+        IWriteUnit unit, QueueLease lease, AdmittedCommand admitted, string resultJson)
+    {
+        var check = CheckDispatch(unit, lease, admitted);
+        if (check != DispatchCheck.Ready)
+            return (check, check == DispatchCheck.Completed ? receipts.Find(unit, admitted.Command.CommandId) : null);
+
+        var updated = receipts.UpdateResult(unit, admitted.Command.CommandId, resultJson);
+        return updated.IsSuccess ? (DispatchCheck.Ready, updated.Value) : (DispatchCheck.InvalidCommand, null);
+    }
+
     private DispatchCheck CheckDispatch(IWriteUnit unit, QueueLease lease, AdmittedCommand admitted)
     {
         using var active = SqliteCommandReceiptStore.Command(unit, """

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
+using Noe.Execution.Admission;
 using Noe.Execution.Concurrency;
 using Noe.Primitives;
 
@@ -47,6 +48,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     public const string RetiredStaleEpochCode = "retired_stale_epoch";
     public const string MalformedEnvelopeCode = "malformed_envelope";
     public const string SweepReleaseCode = "sweep_release";
+    public const string UnroutedCommandCode = "unrouted_command";
     public const string ShutdownCode = "shutdown";
 
     public static QueueName QueueName { get; } = new(QueueNameValue);
@@ -59,11 +61,12 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     private readonly IOwnerEpochTracker _epochs;
     private readonly IOutboxRetirementLog _retirements;
     private readonly IRunAttemptStore? _attempts;
+    private readonly AdmittedCommandDispatcher? _commandDispatcher;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly FrozenDictionary<QueueLane, LaneState> _lanes;
     private readonly ConcurrentDictionary<ThreadId, ThreadPending> _pending = new();
-    private readonly ConcurrentDictionary<long, InFlightEffect> _inFlight = new();
+    private readonly ConcurrentDictionary<(long ItemId, long LeaseToken), InFlightEffect> _inFlight = new();
 
     public FourLaneOutbox(
         INoeQueue queue,
@@ -74,7 +77,8 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         IOutboxRetirementLog? retirements = null,
         IRunAttemptStore? attempts = null,
         TimeProvider? timeProvider = null,
-        ILogger<FourLaneOutbox>? logger = null)
+        ILogger<FourLaneOutbox>? logger = null,
+        AdmittedCommandDispatcher? commandDispatcher = null)
     {
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
@@ -84,6 +88,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         Options.Validate();
         _retirements = retirements ?? new InMemoryOutboxRetirementLog();
         _attempts = attempts;
+        _commandDispatcher = commandDispatcher;
         _time = timeProvider ?? TimeProvider.System;
         _logger = (ILogger?)logger ?? NullLogger.Instance;
         _lanes = Lanes.ToFrozenDictionary(static lane => lane, lane => new LaneState(lane, Options.GetLimits(lane), _time));
@@ -240,6 +245,9 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     public async ValueTask<OutboxDispatchOutcome> ProcessLeaseAsync(QueueLease lease, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(lease);
+        if (AdmittedCommandDispatcher.CanDispatch(lease))
+            return await ProcessAdmittedCommandAsync(lease, ct).ConfigureAwait(false);
+
         if (!OutboxEnvelope.TryParse(lease.PayloadJson, out var envelope) || !_lanes.TryGetValue(lease.Lane, out var lane))
             return await DeadLetterAsync(lease, null, OutboxFailureClass.InvalidPayload, MalformedEnvelopeCode).ConfigureAwait(false);
 
@@ -272,7 +280,8 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         using (permit)
         {
             var inFlight = new InFlightEffect(envelope.ThreadId, envelope.OwnerEpoch, dispatchCts.Token);
-            _inFlight[lease.Id] = inFlight;
+            var inFlightKey = (lease.Id, lease.LeaseToken);
+            _inFlight[inFlightKey] = inFlight;
             try
             {
                 // Re-check after registration: ownership may have moved while the lease waited for a permit.
@@ -319,15 +328,75 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             }
             finally
             {
-                _inFlight.TryRemove(lease.Id, out _);
+                _inFlight.TryRemove(new KeyValuePair<(long ItemId, long LeaseToken), InFlightEffect>(inFlightKey, inFlight));
                 inFlight.Dispose();
             }
         }
     }
 
-    /// <summary>Retires or dead-letters a stale/malformed lease; returns <see cref="OutboxDispatchOutcome.Released"/> for a fresh one (still held).</summary>
+    /// <summary>
+    /// Routes an E02b admitted command on the shared <c>effects</c> queue without treating it as a malformed
+    /// <see cref="OutboxEnvelope"/>. When no <see cref="AdmittedCommandDispatcher"/> is configured, the lease is
+    /// released (never dead-lettered) so a dedicated command consumer can handle it.
+    /// </summary>
+    private async ValueTask<OutboxDispatchOutcome> ProcessAdmittedCommandAsync(QueueLease lease, CancellationToken ct)
+    {
+        var lane = GetLaneOrNull(lease.Lane);
+        if (_commandDispatcher is null)
+        {
+            if (lease.Attempt >= lease.MaxAttempts)
+            {
+                // Avoid calling NackAsync on the final attempt, which would mark the item dead in the queue engine.
+                _logger.LogDebug("Leaving unrouted admitted command lease {LeaseId} on final attempt to expire instead of dead-lettering.", lease.Id);
+                return lane?.Count(OutboxDispatchOutcome.Abandoned) ?? OutboxDispatchOutcome.Abandoned;
+            }
+
+            var nack = await _queue.NackAsync(lease,
+                    new QueueFailure("no admitted command dispatcher registered", UnroutedCommandCode, RetryAfter: TimeSpan.FromSeconds(1)),
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            var unroutedOutcome = nack switch
+            {
+                NackOutcome.Requeued => OutboxDispatchOutcome.Requeued,
+                NackOutcome.DeadLettered => OutboxDispatchOutcome.DeadLettered,
+                _ => OutboxDispatchOutcome.LeaseLost,
+            };
+            return lane?.Count(unroutedOutcome) ?? unroutedOutcome;
+        }
+
+        using var keeper = new LeaseKeeper(_queue, lease, Options.VisibilityTimeout, _time);
+        using var dispatchCts = CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken);
+        try
+        {
+            lane?.Increment(ref lane.Dispatched);
+            var cmdOutcome = await _commandDispatcher.DispatchAsync(lease, dispatchCts.Token).ConfigureAwait(false);
+            var outcome = cmdOutcome switch
+            {
+                CommandDispatchOutcome.Completed => OutboxDispatchOutcome.Acked,
+                CommandDispatchOutcome.Requeued => OutboxDispatchOutcome.Requeued,
+                CommandDispatchOutcome.DeadLettered => OutboxDispatchOutcome.DeadLettered,
+                _ => OutboxDispatchOutcome.LeaseLost,
+            };
+            return lane?.Count(outcome) ?? outcome;
+        }
+        catch (OperationCanceledException) when (keeper.Lost)
+        {
+            return lane?.Count(OutboxDispatchOutcome.LeaseLost) ?? OutboxDispatchOutcome.LeaseLost;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return lane is not null
+                ? await AbandonAsync(lease, lane).ConfigureAwait(false)
+                : OutboxDispatchOutcome.Abandoned;
+        }
+    }
+
+    /// <summary>Retires or dead-letters a stale/malformed lease; returns <see cref="OutboxDispatchOutcome.Released"/> for a fresh one or an admitted command (still held).</summary>
     private async ValueTask<OutboxDispatchOutcome> TriageAsync(QueueLease lease)
     {
+        if (AdmittedCommandDispatcher.CanDispatch(lease))
+            return OutboxDispatchOutcome.Released;
+
         if (!OutboxEnvelope.TryParse(lease.PayloadJson, out var envelope))
             return await DeadLetterAsync(lease, null, OutboxFailureClass.InvalidPayload, MalformedEnvelopeCode).ConfigureAwait(false);
 
@@ -339,6 +408,9 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
     private async ValueTask<bool> ReleaseAsync(QueueLease lease)
     {
+        if (AdmittedCommandDispatcher.CanDispatch(lease) && lease.Attempt >= lease.MaxAttempts)
+            return false;
+
         var outcome = await _queue.NackAsync(lease,
                 new QueueFailure("released by the startup retirement sweep", SweepReleaseCode, RetryAfter: TimeSpan.Zero), CancellationToken.None)
             .ConfigureAwait(false);
