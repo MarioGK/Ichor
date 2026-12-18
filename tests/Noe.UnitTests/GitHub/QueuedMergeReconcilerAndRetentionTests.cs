@@ -569,7 +569,10 @@ public sealed class QueuedMergeReconcilerAndRetentionTests
                 UPDATE queue_items SET status = 'done' WHERE queue_name = 'inbox' AND idempotency_key = 'github:deliv-done';
                 UPDATE github_inbox_deliveries SET received_at_ms = $expiredMs WHERE delivery_id IN ('deliv-ready', 'deliv-leased', 'deliv-done');
                 """;
-            cmd.Parameters.AddWithValue("$expiredMs", expiredMs);
+            var p = cmd.CreateParameter();
+            p.ParameterName = "$expiredMs";
+            p.Value = expiredMs;
+            cmd.Parameters.Add(p);
             return ValueTask.FromResult(cmd.ExecuteNonQuery());
         });
 
