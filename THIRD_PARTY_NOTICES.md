@@ -32,7 +32,7 @@ This document enumerates all third-party repositories, browser/static assets, na
 
 - **SQLite** (bundled-via-Microsoft.Data.Sqlite) — Public Domain (SQLite authors disclaim copyright) — **Public-Domain** (`https://www.sqlite.org/`) — Embedded SQLite database engine supplied transitively via SQLitePCLRaw.bundle_e_sqlite3 (Apache-2.0 wrapper + Public Domain SQLite).
 
-## NuGet Packages — Redistributable Runtime (76)
+## NuGet Packages — Redistributable Runtime (71)
 
 | Package | Version | License | Attribution | Project |
 |---|---|---|---|---|
@@ -57,7 +57,6 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `Markdig` | `1.6.0` | BSD-2-Clause | Alexandre Mutel | `https://xoofx.github.io/markdig` |
 | `Microsoft.AspNetCore.OpenApi` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://asp.net/` |
 | `Microsoft.Bcl.Cryptography` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
-| `Microsoft.Copilot.SDK` | `2.0.16` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/github/copilot-sdk` |
 | `Microsoft.Data.Sqlite` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/dotnet/standard/data/sqlite/` |
 | `Microsoft.EntityFrameworkCore.Sqlite` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/ef/core/` |
 | `Microsoft.Extensions.AI.Abstractions` | `11.1.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
@@ -68,7 +67,6 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `Microsoft.IdentityModel.Protocols.OpenIdConnect` | `8.25.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet` |
 | `Microsoft.ML.OnnxRuntime.Managed` | `1.28.0` | MIT (via `LICENSE.txt`) | © Microsoft Corporation. All rights reserved. | `https://github.com/Microsoft/onnxruntime` |
 | `Microsoft.ML.Tokenizers` | `3.0.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/ml` |
-| `Microsoft.Mxc.Sdk` | `1.2.0` | MIT (via `LICENSE.md`) | © Microsoft Corporation. All rights reserved. | `https://github.com/microsoft/mxc` |
 | `ModelContextProtocol` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
 | `ModelContextProtocol.AspNetCore` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
 | `ModelContextProtocol.Core` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
@@ -89,15 +87,12 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `OpenTelemetry.Instrumentation.Http` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Instrumentation.Runtime` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `org.k2fsa.sherpa.onnx` | `2.0.4` | Apache-2.0 | Copyright 2019-2023 Xiaomi Corporation | `https://github.com/k2-fsa/sherpa-onnx` |
-| `Photino.NET` | `4.0.16` | Apache-2.0 | Copyright (C) 2025 | `https://github.com/tryphotino/photino.NET` |
 | `QRCoder` | `1.9.0` | MIT | Copyright © 2013-2025 Raffael Herrmann. Copyright © 2024-2025 Shane Krueger. All rights reserved. | `https://github.com/Shane32/QRCoder` |
 | `SharpYaml` | `3.18.0` | MIT | Alexandre Mutel | `https://github.com/xoofx/SharpYaml` |
 | `SkiaSharp` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `SkiaSharp.NativeAssets.Linux` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `SkiaSharp.NativeAssets.macOS` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `SkiaSharp.NativeAssets.Win32` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
-| `StarFederation.Datastar` | `1.4.0` | MIT (via `LICENSE.md`) | Authors: Greg Holden and contributors | `https://github.com/starfederation/datastar-dotnet` |
-| `StarFederation.Datastar.FSharp` | `1.4.0` | MIT (via `LICENSE.md`) | Authors: Greg Holden, Ryan Riley, and contributors | `https://github.com/starfederation/datastar-dotnet` |
 | `System.IdentityModel.Tokens.Jwt` | `8.25.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet` |
 | `System.ServiceProcess.ServiceController` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
 | `Tomlyn` | `2.11.2` | BSD-2-Clause | Alexandre Mutel | `https://xoofx.github.io/Tomlyn/` |
@@ -157,5 +152,3 @@ Noe never redistributes vendor CLIs or publishes public container images contain
 - **`Isopoh.Cryptography.Argon2` 2.0.0** (`CC-BY-4.0`): Package LICENSE file is CC-BY-4.0 (not MIT as earlier placeholder notes listed). Permissive and commercial-use allowed, with mandatory attribution satisfied by THIRD_PARTY_NOTICES.md.
 - **`JsonPointer.Net` 7.1.1** (`MIT`): Bundled OSMFEULA.txt attaches an Open Source Maintenance Fee to pre-compiled NuGet binary releases for revenue-generating users with >= US$10,000 annual gross revenue. Source code and redistribution remain MIT (Sections 3-4); commercial operators may pay the OSMF, self-compile from MIT source, or substitute an MIT-only package.
 - **`JsonSchema.Net` 9.7.3** (`MIT`): Bundled OSMFEULA.txt attaches an Open Source Maintenance Fee to pre-compiled NuGet binary releases for revenue-generating users with >= US$10,000 annual gross revenue. Source code and redistribution remain MIT (Sections 3-4); commercial operators may pay the OSMF, self-compile from MIT source, or substitute an MIT-only package.
-- **`Microsoft.Copilot.SDK` 2.0.16** (`MIT`): Not referenced by any project: packet C08c removed the CodeAlta.Agent.Copilot dependency and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not shipped; remove the pin and this entry together.
-- **`Microsoft.Mxc.Sdk` 1.2.0** (`MIT`): Not referenced by any project: packet C08f removed the CodeAlta.Sandbox dependency and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not shipped; remove the pin and this entry together.

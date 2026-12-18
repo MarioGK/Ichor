@@ -26,7 +26,6 @@
     <InternalsVisibleTo Include="CodeAlta.Plugins" />
     <InternalsVisibleTo Include="CodeAlta.Agent" />
     <InternalsVisibleTo Include="CodeAlta.Orchestration" />
-    <InternalsVisibleTo Include="CodeAlta.Sandbox.Tests" />
     <InternalsVisibleTo Include="CodeAlta.Cli.Tests" />
   </ItemGroup>
 </Project>

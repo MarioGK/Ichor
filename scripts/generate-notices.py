@@ -68,16 +68,6 @@ DISALLOWED_LICENSE_RE = re.compile(
 
 # Known non-SPDX <license type="file"> packages verified against their bundled license texts.
 KNOWN_FILE_LICENSES: dict[str, dict[str, Any]] = {
-    "StarFederation.Datastar": {
-        "resolvedLicense": "MIT",
-        "licenseClassification": "permissive",
-        "licenseEvidence": "Bundled LICENSE.md (Copyright © Star Federation, MIT License)",
-    },
-    "StarFederation.Datastar.FSharp": {
-        "resolvedLicense": "MIT",
-        "licenseClassification": "permissive",
-        "licenseEvidence": "Bundled LICENSE.md (Copyright © Star Federation, MIT License)",
-    },
     "JsonPointer.Net": {
         "resolvedLicense": "MIT",
         "licenseClassification": "permissive-with-osmf-binary-eula",
@@ -109,11 +99,6 @@ KNOWN_FILE_LICENSES: dict[str, dict[str, Any]] = {
             "Permissive and commercial-use allowed, with mandatory attribution satisfied by THIRD_PARTY_NOTICES.md."
         ),
     },
-    "Microsoft.Mxc.Sdk": {
-        "resolvedLicense": "MIT",
-        "licenseClassification": "permissive",
-        "licenseEvidence": "Bundled LICENSE.md (Copyright (c) Microsoft Corporation, MIT License)",
-    },
     "Microsoft.ML.OnnxRuntime.Managed": {
         "resolvedLicense": "MIT",
         "licenseClassification": "permissive",
@@ -121,20 +106,7 @@ KNOWN_FILE_LICENSES: dict[str, dict[str, Any]] = {
     },
 }
 
-TEMP_PACKAGE_ADVISORIES: dict[str, tuple[str, str]] = {
-    "Microsoft.Copilot.SDK": (
-        "unreferenced-pin",
-        "Not referenced by any project: packet C08c removed the CodeAlta.Agent.Copilot dependency "
-        "and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not "
-        "shipped; remove the pin and this entry together.",
-    ),
-    "Microsoft.Mxc.Sdk": (
-        "unreferenced-pin",
-        "Not referenced by any project: packet C08f removed the CodeAlta.Sandbox dependency "
-        "and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not "
-        "shipped; remove the pin and this entry together.",
-    ),
-}
+TEMP_PACKAGE_ADVISORIES: dict[str, tuple[str, str]] = {}
 
 DEV_AND_TEST_PACKAGES: dict[str, str] = {
     "Microsoft.EntityFrameworkCore.Design": "dev-tool",

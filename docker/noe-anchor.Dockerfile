@@ -83,6 +83,7 @@ RUN set -eux; \
     chown -R noe:noe /data
 
 COPY --from=build --chown=noe:noe /app/publish/ /app/
+COPY --chmod=0755 docker/anchor-entrypoint.sh /usr/local/bin/anchor-entrypoint.sh
 
 ENV NOE_HOME=/data \
     NOE_ROLE=anchor \
@@ -107,4 +108,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["dotnet", "/app/noe.dll"]
+ENTRYPOINT ["/usr/local/bin/anchor-entrypoint.sh"]

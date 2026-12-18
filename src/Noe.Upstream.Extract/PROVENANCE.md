@@ -1,7 +1,7 @@
 # CodeAlta Upstream Extraction Provenance (`Noe.Upstream.Extract`)
 
 - **Upstream repository:** CodeAlta (v5.2.0)
-- **Upstream commit:** `089bd4349363410d23dc886624dfab7a3f7d6ff5`
+- **Upstream commit:** `089bd4349363410d23dc886624dfab7a3f7d6ff5` (preserved in git history; the 6 original upstream directories `CodeAlta.Agent.Copilot`, `CodeAlta.Fleet`, `CodeAlta.Fleet.Update`, `CodeAlta.LiveTool`, `CodeAlta.ModelServers`, and `CodeAlta.Sandbox` were trimmed from `src/upstream/codealta/` in C08 / U12e)
 - **License:** BSD-2-Clause, Copyright (c) Alexandre Mutel
 - **Packet:** `C08d`
 - **Project dependencies:** `Noe.Primitives` only (zero dependency on any `CodeAlta.*` project)

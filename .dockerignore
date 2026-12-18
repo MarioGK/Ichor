@@ -1,0 +1,60 @@
+# Git metadata
+.git
+.gitignore
+.gitattributes
+.github
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.kdbx
+id_rsa*
+id_ed25519*
+secrets/
+
+# Build & test outputs
+**/bin/
+**/obj/
+artifacts/
+out/
+publish/
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.user
+*.suo
+*.cache
+
+# Node / frontend tooling
+**/node_modules/
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# Tests & docs (not required for image builds)
+tests/
+docs/
+deploy/
+scripts/
+
+# Local runtime state & editors
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.swp
+*.swo
+.noe/
+.dotnet/
+.nuget/
+__pycache__/
+*.pyc
