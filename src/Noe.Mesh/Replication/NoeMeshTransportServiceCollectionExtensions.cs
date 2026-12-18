@@ -56,7 +56,7 @@ public static class NoeMeshTransportServiceCollectionExtensions
                 sp.GetRequiredService<JournalReplicationOptions>(),
                 sp.GetRequiredService<TimeProvider>(),
                 sp.GetService<IAuthoritativeThreadOwnershipResolver>(),
-                sp.GetService<ISqliteWriteExecutor>()));
+                () => sp.GetService<ISqliteWriteExecutor>()));
 
         services.TryAddSingleton<IJournalReplicator>(sp => sp.GetRequiredService<JournalAttachmentReplicator>());
 

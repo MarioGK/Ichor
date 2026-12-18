@@ -234,6 +234,8 @@ public interface IPeerWireDialer
 public sealed class PeerTransportOptions
 {
     public int MaxPendingFramesPerStream { get; set; } = 256;
+    /// <summary>Largest accepted sequence distance ahead of the contiguous receive watermark.</summary>
+    public int ReceiveWindowSize { get; set; } = 4096;
     public int DedupeWindowSize { get; set; } = 4096;
     public int InboundQueueCapacity { get; set; } = 1024;
     public TimeSpan InitialReconnectDelay { get; set; } = TimeSpan.FromMilliseconds(250);

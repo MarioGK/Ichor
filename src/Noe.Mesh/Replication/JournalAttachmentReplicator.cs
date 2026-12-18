@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Noe.Abstractions.Mesh;
@@ -43,19 +42,11 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
     private readonly JournalReplicationOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly IAuthoritativeThreadOwnershipResolver? _ownershipResolver;
-    private readonly ISqliteWriteExecutor? _journalWriter;
+    private readonly Func<ISqliteWriteExecutor?> _journalWriter;
 
-    private sealed record HistoricalPrefix(JournalGeneration Generation, CommittedHistoricalBoundary Boundary, long Start)
-    {
-        public ArrayBufferWriter<byte> Bytes { get; } = new();
-    }
-
-    // At most one unpublished prefix per thread. Registration and appends share the thread gate.
-    private readonly ConcurrentDictionary<ThreadId, HistoricalPrefix> _stagedPrefixes = new();
-
+    private readonly HistoricalStaging _history;
     private readonly ConcurrentDictionary<ThreadId, JournalGeneration> _expectedGenerations = new();
-    private readonly ConcurrentDictionary<(ThreadId ThreadId, JournalGeneration Generation), CommittedHistoricalBoundary> _historicalBoundaries = new();
-    private readonly ConcurrentDictionary<ThreadId, SemaphoreSlim> _threadGates = new();
+    private readonly SemaphoreSlim[] _threadGates = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly ConcurrentDictionary<RequestId, TaskCompletionSource<DecodedReplicationMessage>> _pendingRpcs = new();
 
     public JournalAttachmentReplicator(
@@ -67,6 +58,19 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         TimeProvider? timeProvider = null,
         IAuthoritativeThreadOwnershipResolver? ownershipResolver = null,
         ISqliteWriteExecutor? journalWriter = null)
+        : this(localPeerId, journalStore, casStore, referenceStore, options, timeProvider, ownershipResolver, () => journalWriter)
+    {
+    }
+
+    internal JournalAttachmentReplicator(
+        PeerId localPeerId,
+        ThreadJournalStore journalStore,
+        AttachmentCasStore casStore,
+        IJournalReferenceStore referenceStore,
+        JournalReplicationOptions? options,
+        TimeProvider? timeProvider,
+        IAuthoritativeThreadOwnershipResolver? ownershipResolver,
+        Func<ISqliteWriteExecutor?> journalWriter)
     {
         ArgumentException.ThrowIfNullOrEmpty(localPeerId.Value);
         _localPeerId = localPeerId;
@@ -80,6 +84,11 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MaxChunkBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MaxAttachmentBytes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MaxHistoricalTransferBytes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MaxHistoricalStagedBytes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MaxConcurrentHistoricalTransfers);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_options.HistoricalStagingTtl, TimeSpan.Zero);
+        _history = new HistoricalStaging(_options, _timeProvider);
     }
 
     public PeerId LocalPeerId => _localPeerId;
@@ -98,8 +107,11 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         gate.Wait();
         try
         {
-            if (_stagedPrefixes.TryGetValue(threadId, out var staged) && staged.Generation != generation)
-                _stagedPrefixes.TryRemove(threadId, out _);
+            if (_history.Take(threadId) is { } pin)
+            {
+                bool current = pin.Generation == generation;
+                _history.Release(pin, keepPrefix: current, keepPin: current);
+            }
             _expectedGenerations[threadId] = generation;
         }
         finally
@@ -135,10 +147,13 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         gate.Wait();
         try
         {
-            if (_stagedPrefixes.TryGetValue(threadId, out var staged) &&
-                staged.Generation == generation && staged.Boundary != boundary)
-                _stagedPrefixes.TryRemove(threadId, out _);
-            _historicalBoundaries[(threadId, generation)] = boundary;
+            var pin = _history.Take(threadId);
+            if (pin is not null && (pin.Generation != generation || pin.Boundary != boundary))
+            {
+                _history.Release(pin, keepPrefix: false, keepPin: false);
+                pin = null;
+            }
+            _history.Release(pin ?? new HistoricalStaging.Pin(threadId, generation, boundary), keepPrefix: true);
         }
         finally
         {
@@ -146,11 +161,37 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         }
     }
 
-    public ValueTask<JournalReference?> GetCommittedReferenceAsync(
+    public async ValueTask<JournalReference?> GetCommittedReferenceAsync(
         ThreadId threadId,
         JournalGeneration generation,
-        CancellationToken ct = default) =>
-        _referenceStore.GetReferenceAsync(threadId, generation, ct);
+        CancellationToken ct = default)
+    {
+        if (!RequiresSqliteFence)
+            return await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
+
+        if (_ownershipResolver is null)
+            return null;
+        var owner = await _ownershipResolver.GetAuthoritativeOwnershipAsync(threadId, ct).ConfigureAwait(false);
+        if (owner is null || owner.ThreadId != threadId)
+            return null;
+        var tip = await ReadCertifiedTipAsync(owner, generation, ct).ConfigureAwait(false);
+        return tip.IsSuccess ? tip.Value : null;
+    }
+
+    private bool RequiresSqliteFence =>
+        _options.RequireAuthoritativeOwnership && _referenceStore is SqliteJournalReferenceStore;
+
+    private async ValueTask<NoeResult<JournalReference?>> ReadCertifiedTipAsync(
+        ThreadOwnership owner, JournalGeneration generation, CancellationToken ct)
+    {
+        if (!RequiresSqliteFence)
+            return NoeResult<JournalReference?>.Success(
+                await _referenceStore.GetReferenceAsync(owner.ThreadId, generation, ct).ConfigureAwait(false));
+
+        if (_journalWriter() is not { } writer)
+            return NoeResult<JournalReference?>.Failure(NoeErrorCode.AuthorityUnavailable, "SQLite journal replication requires its write executor.");
+        return await SqliteOwnershipFence.ReadTipAsync(writer, owner, generation, ct).ConfigureAwait(false);
+    }
 
     public bool HasAttachment(Sha256Digest digest)
     {
@@ -242,10 +283,21 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
 
         var threadId = frame.Ownership.ThreadId;
         var threadGate = GetThreadGate(threadId);
-        await threadGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (frame.Generation.Value <= 0 || frame.Bytes.IsEmpty || frame.Offset > long.MaxValue - frame.Bytes.Length)
+            await threadGate.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _history.DiscardIdlePrefix(threadId);
+            throw;
+        }
+        HistoricalStaging.Pin? pin = null;
+        bool keepPrefix = false;
+        try
+        {
+            pin = _history.Take(threadId);
+            if (frame.Generation.Value <= 0 || frame.Bytes.IsEmpty || frame.Offset < 0 || frame.Offset > long.MaxValue - frame.Bytes.Length)
                 return NoeResult<JournalAck?>.Failure(NoeErrorCode.ValidationFailed, "Invalid journal generation or byte range.");
 
             if (_expectedGenerations.TryGetValue(threadId, out var expectedGen) && frame.Generation != expectedGen)
@@ -255,7 +307,10 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
             }
 
             long chunkEnd = frame.Offset + frame.Bytes.Length;
-            _historicalBoundaries.TryGetValue((threadId, frame.Generation), out var registered);
+            if (HasOversizedLine(frame.Bytes.Span))
+                return NoeResult<JournalAck?>.Failure(NoeErrorCode.ValidationFailed, "Incoming journal line exceeds the 16 MiB frame limit.");
+
+            var registered = pin?.Generation == frame.Generation ? pin.Boundary : null;
             if (requestedBoundary is not null && requestedBoundary != registered)
                 return NoeResult<JournalAck?>.Failure(NoeErrorCode.ValidationFailed, "Historical boundary does not match the registered boundary.");
 
@@ -289,6 +344,15 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 var preAck = await ValidateOwnershipForPutAsync(frame.Ownership, isHistoricalRecovery, boundary, ct).ConfigureAwait(false);
                 if (!preAck.IsSuccess)
                     return NoeResult<JournalAck?>.Failure(preAck.Error);
+                if (RequiresSqliteFence)
+                {
+                    var certified = await ReadCertifiedTipAsync(preAck.Value.AckOwnership, frame.Generation, ct).ConfigureAwait(false);
+                    if (!certified.IsSuccess)
+                        return NoeResult<JournalAck?>.Failure(certified.Error);
+                    if (certified.Value != existing)
+                        return NoeResult<JournalAck?>.Failure(NoeErrorCode.Conflict, "Committed tip changed during retransmission.");
+                }
+                keepPrefix = true;
                 return NoeResult<JournalAck?>.Success(
                     new JournalAck(preAck.Value.AckOwnership, frame.Generation, existing.ByteEnd, existing.Sha256, _localPeerId));
             }
@@ -296,26 +360,18 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
             var bytes = frame.Bytes;
             if (boundary is not null)
             {
-                // Take the staging entry out before validation. Any mismatch discards the entire
-                // attempt. A restart at the committed offset also replaces an abandoned attempt.
-                _stagedPrefixes.TryRemove(threadId, out var staged);
-                if (frame.Offset == committedEnd)
-                    staged = new HistoricalPrefix(frame.Generation, boundary, committedEnd);
-
-                if (staged is null || staged.Generation != frame.Generation || staged.Boundary != boundary ||
-                    staged.Start != committedEnd || frame.Offset != staged.Start + staged.Bytes.WrittenCount ||
-                    boundary.ByteEnd - committedEnd > Array.MaxLength)
-                    return NoeResult<JournalAck?>.Failure(NoeErrorCode.ValidationFailed, "Invalid historical staging range.");
-
-                staged.Bytes.Write(bytes.Span);
-                var stagedChunk = staged.Bytes.WrittenMemory[^bytes.Length..];
+                var staged = _history.Append(pin!, committedEnd, frame.Offset, bytes);
+                if (!staged.IsSuccess)
+                    return NoeResult<JournalAck?>.Failure(staged.Error);
+                var stagedChunk = staged.Value[^bytes.Length..];
                 if (Sha256Digest.Compute(stagedChunk.Span) != frame.FrameDigest ||
                     !TryComputeTerminalLineDigest(stagedChunk.Span, out var terminalDigest))
                     return NoeResult<JournalAck?>.Failure(NoeErrorCode.ValidationFailed, "Invalid historical chunk digest or frame delimiter.");
 
                 if (chunkEnd < boundary.ByteEnd)
                 {
-                    _stagedPrefixes[threadId] = staged;
+                    ct.ThrowIfCancellationRequested();
+                    keepPrefix = true;
                     return NoeResult<JournalAck?>.Success(null);
                 }
 
@@ -324,7 +380,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
 
                 // The store verifies every frame, including the link to the existing tip, before
                 // writing any bytes. No part of the staged chain is independently recoverable.
-                bytes = staged.Bytes.WrittenMemory;
+                bytes = staged.Value;
             }
 
             var preAppend = await ValidateOwnershipForPutAsync(frame.Ownership, isHistoricalRecovery, boundary, ct).ConfigureAwait(false);
@@ -332,20 +388,22 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 return NoeResult<JournalAck?>.Failure(preAppend.Error);
             var (expectedEpoch, maxAllowedEpoch, owner) = preAppend.Value;
 
+            var writer = _referenceStore is SqliteJournalReferenceStore ? _journalWriter() : null;
             async ValueTask<bool> TryCommitAsync(IReadOnlyList<JournalFrameReference> frames, CancellationToken token)
             {
                 var current = await ValidateOwnershipForPutAsync(frame.Ownership, isHistoricalRecovery, boundary, token).ConfigureAwait(false);
                 if (!current.IsSuccess || current.Value.AckOwnership != owner)
                     return false;
 
-                if (_referenceStore is SqliteJournalReferenceStore)
-                    return await SqliteOwnershipFence.TryCommitAsync(_journalWriter!, owner, frame.Generation, frames, _timeProvider, token).ConfigureAwait(false);
+                if (writer is not null)
+                    return await SqliteOwnershipFence.TryCommitAsync(writer, owner, frame.Generation, frames,
+                        _options.RequireAuthoritativeOwnership, _timeProvider, token).ConfigureAwait(false);
 
                 await _referenceStore.CommitFramesAsync(threadId, frame.Generation, frames, token).ConfigureAwait(false);
                 return true;
             }
 
-            if (_referenceStore is SqliteJournalReferenceStore && _journalWriter is null)
+            if (_referenceStore is SqliteJournalReferenceStore && writer is null)
                 return NoeResult<JournalAck?>.Failure(NoeErrorCode.AuthorityUnavailable, "SQLite journal replication requires its write executor.");
 
             var appendResult = await _journalStore.AppendVerifiedFramesAsync(
@@ -373,12 +431,27 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         }
         finally
         {
+            if (pin is not null)
+                _history.Release(pin, keepPrefix);
             threadGate.Release();
         }
     }
 
     private SemaphoreSlim GetThreadGate(ThreadId threadId) =>
-        _threadGates.GetOrAdd(threadId, static _ => new SemaphoreSlim(1, 1));
+        _threadGates[(uint)threadId.GetHashCode() % (uint)_threadGates.Length];
+
+    private static bool HasOversizedLine(ReadOnlySpan<byte> bytes)
+    {
+        const int limit = JournalStorageOptions.DefaultMaxFrameLineBytes;
+        while (bytes.Length > limit)
+        {
+            int newline = bytes[..limit].IndexOf((byte)'\n');
+            if (newline < 0)
+                return true;
+            bytes = bytes[(newline + 1)..];
+        }
+        return false;
+    }
 
     private async ValueTask<NoeResult<(OwnerEpoch? ExpectedEpoch, OwnerEpoch MaxAllowedEpoch, ThreadOwnership AckOwnership)>> ValidateOwnershipForPutAsync(
         ThreadOwnership claimed,
@@ -747,6 +820,14 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                     $"Equal-length journal divergence detected for '{ownership.ThreadId.Value}/{generation.Value}' at byteEnd {startOffset}: local digest '{expectedSha.Value}', remote digest '{remoteTipSha.Value}'.");
             }
 
+            if (RequiresSqliteFence)
+            {
+                var certified = await ReadCertifiedTipAsync(ownership, generation, ct).ConfigureAwait(false);
+                if (!certified.IsSuccess)
+                    return NoeResult<JournalReplicationResult>.Failure(certified.Error);
+                if (certified.Value != localRef)
+                    return NoeResult<JournalReplicationResult>.Failure(NoeErrorCode.Conflict, "Local tip changed during tip query.");
+            }
             var ack = new JournalAck(ownership, generation, startOffset, remoteTipSha, transport.Remote.PeerId);
             var tipBindingError = ValidateJournalAckBinding(
                 ack,
@@ -1523,6 +1604,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         DecodedReplicationMessage message,
         CancellationToken ct)
     {
+        _history.Sweep();
         var corr = message.Header.CorrelationId;
         switch (message.Kind)
         {
@@ -1563,7 +1645,10 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                     }
 
                     var validatedOwnership = ownershipCheck.Value.AckOwnership;
-                    var reference = await _referenceStore.GetReferenceAsync(ownership.ThreadId, gen, ct).ConfigureAwait(false);
+                    var certified = await ReadCertifiedTipAsync(validatedOwnership, gen, ct).ConfigureAwait(false);
+                    if (!certified.IsSuccess)
+                        return (ReplicationMessageKind.QueryTipResponse, new ReplicationHeader(corr, Error: certified.Error));
+                    var reference = certified.Value;
                     return (
                         ReplicationMessageKind.QueryTipResponse,
                         new ReplicationHeader(
@@ -1587,6 +1672,8 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                     message.Header.Generation is not { } gen ||
                     message.Header.Digest is not { } digest)
                 {
+                    if (message.Header.Ownership is { } malformed)
+                        _history.DiscardIdlePrefix(malformed.ThreadId);
                     return (
                         ReplicationMessageKind.PutChunkResponse,
                         new ReplicationHeader(corr, Error: new NoeError(NoeErrorCode.ValidationFailed, "Malformed PutChunkRequest header.")));
