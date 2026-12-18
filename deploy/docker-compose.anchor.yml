@@ -1,0 +1,75 @@
+# Single-file homelab Docker Compose stack for the Noe anchor node.
+#
+# Quick start:
+#   export NB_SETUP_KEY="<single-use-or-bounded-netbird-setup-key>"
+#   docker compose -f deploy/docker-compose.anchor.yml up -d
+#
+# Validate syntax:
+#   docker compose -f deploy/docker-compose.anchor.yml config > /dev/null
+#
+# Optional self-hosted NetBird note:
+#   Noe NEVER vendors or bundles NetBird's AGPLv3 server components.
+#   If you run a self-hosted NetBird control plane separately, point
+#   NB_MANAGEMENT_URL at your instance (e.g. https://netbird.example.dev)
+#   and optionally attach this service to the shared external Docker network:
+#
+#   networks:
+#     netbird:
+#       external: true
+#       name: netbird_default
+#
+#   Then add `networks: [netbird]` to the `noe-anchor` service below.
+#   See plan §9.4 for the Cloud+BYOP, self-hosted, and direct-HTTPS matrix.
+
+services:
+  noe-anchor:
+    build:
+      context: ..
+      dockerfile: docker/noe-anchor.Dockerfile
+    image: noe-anchor:local
+    container_name: noe-anchor
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+    environment:
+      NOE_ROLE: anchor
+      NOE_HOME: /data
+      NOE_PRIVATE_LISTEN: http://0.0.0.0:8420
+      NOE_PUBLIC_LISTEN: http://0.0.0.0:8421
+      NB_SETUP_KEY: ${NB_SETUP_KEY:-}
+      NB_MANAGEMENT_URL: ${NB_MANAGEMENT_URL:-https://api.netbird.io}
+      # Userspace NetBird fallback (use this instead of cap_add/devices below
+      # when running on hosts without /dev/net/tun or NET_ADMIN capability):
+      # NB_USE_NETSTACK_MODE: "true"
+      # Optional vault unlock key (prefer a mounted 0600 key file in /data):
+      # NOE_VAULT_KEY: ${NOE_VAULT_KEY:-}
+
+    # Optional kernel WireGuard support for in-container NetBird CLI.
+    # Comment out `cap_add` and `devices` (and enable NB_USE_NETSTACK_MODE=true
+    # above) if your host restricts NET_ADMIN or lacks /dev/net/tun, or if you
+    # run the NetBird daemon directly on the host instead of in this container.
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+
+    # Separate listeners (do NOT collapse onto one port):
+    # - 8420: private UI/SSE/commands/uploads/PTY (bind to loopback or mesh IP)
+    # - 8421: public webhook listener (/hooks/* and optional /s/*)
+    ports:
+      - "${NOE_PRIVATE_BIND:-127.0.0.1}:8420:8420"
+      - "${NOE_PUBLIC_BIND:-0.0.0.0}:8421:8421"
+
+    volumes:
+      - noe-data:/data
+
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8420/_noe/readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  noe-data:
+    name: noe-data
