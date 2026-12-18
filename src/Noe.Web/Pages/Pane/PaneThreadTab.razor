@@ -10,7 +10,7 @@
         </HeaderActions>
         <ChildContent>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);">
-                @if (Context?.Specialist is { } role)
+                @if (ScopedContext?.Specialist is { } role)
                 {
                     <NoeSpecialistBadge Role="@role" />
                 }
@@ -20,17 +20,17 @@
                 }
                 <NoeBadge Variant="NoeBadgeVariant.Mono" Text="@ResolvedModel" Title="Model profile" />
                 <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@($"epoch {ResolvedEpoch.ToString(CultureInfo.InvariantCulture)}")" Title="Authoritative ownership epoch" />
-                @if (!string.IsNullOrWhiteSpace(Context?.SandboxName))
+                @if (!string.IsNullOrWhiteSpace(ScopedContext?.SandboxName))
                 {
-                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="server" Text="@Context.SandboxName" Title="Execution sandbox" />
+                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="server" Text="@ScopedContext.SandboxName" Title="Execution sandbox" />
                 }
                 @if (IsTakenOver)
                 {
                     <NoeBadge Variant="NoeBadgeVariant.Waiting" Icon="lock" Text="@TakenOverBadgeText" />
                 }
-                <NoeCostChip AmountUsd="@(Context?.CostUsd ?? 0m)"
-                             Tokens="@(Context?.Tokens > 0 ? Context.Tokens : null)"
-                             CacheHitPercent="@Context?.CacheHitPercent" />
+                <NoeCostChip AmountUsd="@(ScopedContext?.CostUsd ?? 0m)"
+                             Tokens="@(ScopedContext?.Tokens > 0 ? ScopedContext.Tokens : null)"
+                             CacheHitPercent="@ScopedContext?.CacheHitPercent" />
             </div>
 
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);padding-top:var(--noe-space-1);">
@@ -127,6 +127,14 @@
     [Parameter] public bool IncludeAsides { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
+    // Standalone panes default to collaborator controls. Aside access requires an explicit role.
+    private bool _hasViewerRole;
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        _hasViewerRole = parameters.TryGetValue<WorkspaceRole>(nameof(ViewerRole), out _);
+        return base.SetParametersAsync(parameters);
+    }
+
     private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
     private PaneThreadContext? ScopedContext => Context is not null && Context.ThreadId == ThreadId ? Context : null;
     private string ResolvedTitle => !string.IsNullOrWhiteSpace(ScopedContext?.Title) ? ScopedContext.Title : $"Thread {ThreadId.Value}";
@@ -169,23 +177,9 @@
         }
     }
 
-    private bool IsMessageVisibleToViewer(NoeMessageModel message)
-    {
-        if (message.Kind != NoeMessageKind.Aside)
-            return true;
-
-        if (!IncludeAsides || IsViewer)
-            return false;
-
-        if (!string.IsNullOrWhiteSpace(ViewerLabel)
-            && !string.Equals(message.AuthorLabel, ViewerLabel, StringComparison.OrdinalIgnoreCase)
-            && ViewerRole != WorkspaceRole.Owner)
-        {
-            return false;
-        }
-
-        return true;
-    }
+    private bool IsMessageVisibleToViewer(NoeMessageModel message) =>
+        message.Kind != NoeMessageKind.Aside
+        || (IncludeAsides && _hasViewerRole && SeededNoeProjectionReader.CanViewAside(ViewerRole, ViewerLabel, message.AuthorLabel));
 
     private string TakeOverAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{EscThreadId}/takeover");
     private string HandBackAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{EscThreadId}/handback");
@@ -195,7 +189,7 @@
     {
         get
         {
-            var before = Context?.EarliestSeq ?? (ResolvedLogs.Count > 0 ? ResolvedLogs[0].Seq : 0);
+            var before = ScopedContext?.EarliestSeq ?? (ResolvedLogs.Count > 0 ? ResolvedLogs[0].Seq : 0);
             var url = before > 0
                 ? $"/frag/threads/{EscThreadId}/history?before={before.ToString(CultureInfo.InvariantCulture)}"
                 : $"/frag/threads/{EscThreadId}/history";

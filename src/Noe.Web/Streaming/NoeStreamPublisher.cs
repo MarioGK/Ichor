@@ -86,6 +86,10 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
     public void AppendDelta(WorkspaceId workspaceId, ProjectId? projectId, ThreadId threadId, string? blockId, string text) =>
         _tail.Add(threadId.Value, blockId, text, workspaceId, projectId);
 
+    public ValueTask AppendDeltaAsync(
+        WorkspaceId workspaceId, ProjectId? projectId, ThreadId threadId, string? blockId, string text, CancellationToken ct = default) =>
+        _tail.AddAsync(threadId.Value, blockId, text, workspaceId, projectId, ct);
+
     /// <summary>Flushes the block's tail, then appends <c>block.final</c> (rendered once, immutable afterwards).</summary>
     public async ValueTask<long> FinalizeBlockAsync(
         WorkspaceId workspaceId,
@@ -95,7 +99,7 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
         string markdown,
         CancellationToken ct = default)
     {
-        await _tail.FlushAsync(threadId.Value, blockId, TailFlushReason.BlockFinal, ct).ConfigureAwait(false);
+        await _tail.FlushScopedAsync(workspaceId, projectId, threadId, blockId, TailFlushReason.BlockFinal, ct).ConfigureAwait(false);
         return await PublishAsync(
             NoeStreamKinds.BlockFinal,
             new BlockFinalPayload(threadId.Value, blockId, markdown),
@@ -112,7 +116,8 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
         string? error = null,
         CancellationToken ct = default)
     {
-        await _tail.FlushThreadAsync(threadId.Value, failed ? TailFlushReason.TurnFailed : TailFlushReason.TurnCompleted, ct).ConfigureAwait(false);
+        await _tail.FlushScopedAsync(workspaceId, projectId, threadId, null,
+            failed ? TailFlushReason.TurnFailed : TailFlushReason.TurnCompleted, ct).ConfigureAwait(false);
         return await PublishAsync(
             failed ? NoeStreamKinds.TurnFailed : NoeStreamKinds.TurnCompleted,
             new TurnPayload(threadId.Value, null, error),
@@ -123,6 +128,10 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
     /// <summary>Records a swarm's latest counters (published as a coalesced <c>swarm.status</c> on the workspace topic).</summary>
     public void UpdateSwarm(WorkspaceId workspaceId, ProjectId? projectId, ThreadId parentThreadId, SwarmBadge badge) =>
         _badges.Update(parentThreadId.Value, badge, workspaceId, projectId);
+
+    public ValueTask UpdateSwarmAsync(
+        WorkspaceId workspaceId, ProjectId? projectId, ThreadId parentThreadId, SwarmBadge badge, CancellationToken ct = default) =>
+        _badges.UpdateAsync(parentThreadId.Value, badge, workspaceId, projectId, ct);
 
     public async ValueTask DisposeAsync()
     {
@@ -149,18 +158,12 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
 
     private async ValueTask PublishBadgesAsync(BadgeSignalFlush flush, CancellationToken ct)
     {
-        IReadOnlyDictionary<string, WorkspaceId>? workspaces = flush.Workspaces;
-        if (workspaces is null || workspaces.Count == 0)
+        // The coalescer snapshots one scope per invocation and acknowledges only that append.
+        if (flush.Workspaces is not { Count: > 0 } workspaces)
             return;
 
-        foreach (var group in flush.Swarm.GroupBy(p => workspaces.TryGetValue(p.Key, out WorkspaceId ws) ? ws : (WorkspaceId?)null))
-        {
-            if (group.Key is not { } workspaceId)
-                continue;
-
-            var swarm = group.ToDictionary(static p => p.Key, static p => p.Value, StringComparer.Ordinal);
-            await PublishAsync(NoeStreamKinds.SwarmStatus, new SwarmStatusPayload(swarm), NoeStreamingJsonContext.Default.SwarmStatusPayload,
-                workspaceId, ct: ct).ConfigureAwait(false);
-        }
+        WorkspaceId workspaceId = workspaces.Values.First();
+        await PublishAsync(NoeStreamKinds.SwarmStatus, flush.ToPayload(), NoeStreamingJsonContext.Default.SwarmStatusPayload,
+            workspaceId, flush.Projects?.Values.First(), topic: NoeTopics.Workspace(workspaceId), ct: ct).ConfigureAwait(false);
     }
 }

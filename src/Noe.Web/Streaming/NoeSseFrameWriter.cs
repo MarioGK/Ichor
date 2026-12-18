@@ -50,6 +50,17 @@ public sealed class NoeSseFrameWriter(
     NoeAppViewComposer composer,
     ILogger<NoeSseFrameWriter> logger) : INoeSseFrameWriter
 {
+    private const int MaxTypingThreads = 1024;
+    private const int MaxTypists = 64;
+    private readonly Lock _typingGate = new();
+    private readonly Dictionary<(WorkspaceId, ProjectId?, string), TypingState> _typing = [];
+
+    private sealed class TypingState
+    {
+        public long LastSeq { get; set; } = -1;
+        public Dictionary<string, (long Seq, string Name)> Users { get; } = new(StringComparer.Ordinal);
+    }
+
     public async ValueTask WriteAsync(StreamEntry entry, IDatastarFrameStream stream, NoeSseFrameContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -218,25 +229,63 @@ public sealed class NoeSseFrameWriter(
         }), entry.Seq);
     }
 
+    private (string[] Names, string? Current, string? Removed) UpdateTyping(StreamEntry entry, TypingPayload p)
+    {
+        string? removed = null;
+        lock (_typingGate)
+        {
+            var key = (entry.WorkspaceId, entry.ProjectId, p.ThreadId);
+            if (!_typing.TryGetValue(key, out TypingState? state))
+            {
+                if (_typing.Count >= MaxTypingThreads)
+                    _typing.Remove(_typing.MinBy(static t => t.Value.LastSeq).Key);
+                state = new TypingState();
+                _typing.Add(key, state);
+            }
+
+            // A reconnect can replay an old entry after its frame has left the shared cache.
+            if (entry.Seq > state.LastSeq)
+            {
+                state.LastSeq = entry.Seq;
+                if (p.Typing && !string.IsNullOrWhiteSpace(p.DisplayName))
+                {
+                    state.Users[p.UserId] = (entry.Seq, p.DisplayName);
+                    if (state.Users.Count > MaxTypists)
+                    {
+                        removed = state.Users.MinBy(static u => u.Value.Seq).Key;
+                        state.Users.Remove(removed);
+                    }
+                }
+                else
+                {
+                    state.Users.Remove(p.UserId);
+                }
+            }
+
+            string? current = state.Users.TryGetValue(p.UserId, out var user) ? user.Name : null;
+            return (state.Users.Values.Select(static u => u.Name).ToArray(), current, removed);
+        }
+    }
+
     private async ValueTask<ReadOnlyMemory<byte>> TypingAsync(StreamEntry entry, CancellationToken ct)
     {
         TypingPayload p = Parse(entry, NoeStreamingJsonContext.Default.TypingPayload);
+        var (names, current, removed) = UpdateTyping(entry, p);
         byte[] signals = DatastarSseFormatter.FormatPatchSignals(NoeStreamDom.WriteSignals(w =>
         {
             w.WriteStartObject("_presence");
             w.WriteStartObject(p.ThreadId);
             w.WriteStartObject("typingBy");
-            if (p.Typing)
-                w.WriteString(p.UserId, p.DisplayName);
-            else
-                w.WriteNull(p.UserId);
+            if (removed is not null)
+                w.WriteNull(removed);
+            w.WriteString(p.UserId, current);
             w.WriteEndObject();
             w.WriteEndObject();
             w.WriteEndObject();
 
             w.WriteStartObject("_typing");
-            if (p.Typing)
-                w.WriteString(p.ThreadId, p.DisplayName);
+            if (names.Length > 0)
+                w.WriteString(p.ThreadId, string.Join(", ", names));
             else
                 w.WriteNull(p.ThreadId);
             w.WriteEndObject();
@@ -244,11 +293,11 @@ public sealed class NoeSseFrameWriter(
 
         string selector = NoeStreamDom.IdSelector("typing-" + p.ThreadId);
         byte[] indicatorPatch;
-        if (p.Typing && !string.IsNullOrWhiteSpace(p.DisplayName))
+        if (names.Length > 0)
         {
             var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
             {
-                [nameof(NoeTypingIndicator.Names)] = (IReadOnlyList<string>)[p.DisplayName],
+                [nameof(NoeTypingIndicator.Names)] = names,
             });
             indicatorPatch = await RenderPatchAsync<NoeTypingIndicator>(parameters, selector, PatchMode.Inner, entry.Seq, ct).ConfigureAwait(false);
         }
@@ -283,7 +332,7 @@ public sealed class NoeSseFrameWriter(
                 RenderFragment drawer = composer.ComposeNeedsYouDrawer(shell, viewerContext, s.Filter, open: false, preserveOpenState: true);
                 byte[] drawerPatch = await RenderFragmentPatchAsync(drawer, "#needs-you-drawer", PatchMode.Outer, s.Seq, token).ConfigureAwait(false);
 
-                // Patch the inline Needs-you card directly by #ny-{id} using Replace (it lives inside data-ignore-morph).
+                // The drawer reuses the card id but has its own triage controls.
                 byte[] inlineCardPatch = [];
                 NeedsYouSummary? matched = shell.Sidebar.NeedsYou.FirstOrDefault(
                     n => string.Equals(n.RequestId.Value, s.Payload.RequestId, StringComparison.Ordinal));
@@ -296,7 +345,7 @@ public sealed class NoeSseFrameWriter(
                     });
                     inlineCardPatch = await RenderPatchAsync<NoeNeedsYouCard>(
                         cardParameters,
-                        NoeStreamDom.IdSelector("ny-" + matched.RequestId.Value),
+                        "#messages " + NoeStreamDom.IdSelector("ny-" + matched.RequestId.Value),
                         PatchMode.Replace,
                         s.Seq,
                         token).ConfigureAwait(false);

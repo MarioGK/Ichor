@@ -28,7 +28,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
     private readonly DateTimeOffset _baseTime;
 
     private long _revision = 42;
-    private long _nextSeq = 109;
+    private long _nextSeq;
     private string _defaultTheme = "oled";
 
     private readonly List<ProjectBotState> _projects;
@@ -454,6 +454,11 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 TypingLabel: null,
                 Wake: null)
         };
+
+        // History paging walks backward from the newest block. Keep that invariant across every seed.
+        foreach (var thread in _threads.Values)
+            thread.Blocks.Sort(static (a, b) => a.Seq.CompareTo(b.Seq));
+        _nextSeq = _threads.Values.SelectMany(static t => t.Blocks).Max(static b => b.Seq) + 1;
 
         _sandboxes =
         [
@@ -1118,19 +1123,16 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             if (!_threads.TryGetValue(threadId, out var thread) || thread.ProjectId != projectId)
                 return [];
 
-            bool canSeeAsides = includeAsides;
-            if (canSeeAsides && viewerId is { } uid)
-            {
-                SeededWorkspaceMember? member = _members.FirstOrDefault(m => m.UserId == uid);
-                canSeeAsides = member is not null && member.Role != WorkspaceRole.Viewer;
-            }
+            var member = includeAsides && viewerId is { } uid
+                ? _members.FirstOrDefault(m => m.UserId == uid)
+                : null;
 
             int max = Math.Clamp(limit, 1, MaxMessagesPerThread);
             var matched = new List<MessageBlockProjection>(Math.Min(max, thread.Blocks.Count));
             for (int i = thread.Blocks.Count - 1; i >= 0 && matched.Count < max; i--)
             {
                 MessageBlockProjection block = thread.Blocks[i];
-                if (block.IsAside && !canSeeAsides)
+                if (block.IsAside && (member is null || !CanViewAside(member.Role, member.DisplayName, block.AuthorLabel)))
                     continue;
 
                 matched.Add(block);
@@ -1140,6 +1142,11 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             return matched;
         }
     }
+
+    internal static bool CanViewAside(WorkspaceRole role, string? viewerLabel, string? authorLabel) =>
+        !string.IsNullOrWhiteSpace(viewerLabel)
+        && (role == WorkspaceRole.Owner
+            || (role == WorkspaceRole.Collaborator && string.Equals(viewerLabel, authorLabel, StringComparison.OrdinalIgnoreCase)));
 
     public IReadOnlyList<SeededMeshPeer> GetMeshPeers()
     {
@@ -1232,7 +1239,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             }
 
             var rev = ++_revision;
-            var seq = ++_nextSeq;
+            var seq = _nextSeq++;
             var blockId = $"blk-{threadId.Value}-{seq}";
             var block = new MessageBlockProjection(
                 blockId,
@@ -1330,7 +1337,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 summary,
                 entry.Meta with { ClaimantLabel = label, ClaimantInitials = initials });
 
-            _auditEntries.Add(new AuditEntryProjection(
+            AppendAuditUnsafe(new AuditEntryProjection(
                 $"aud-{rev}", SeededIds.Workspace, claimant, null, "needs_you.claim", requestId.Value, "Claimed", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
 
             updated = summary;
@@ -1373,7 +1380,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 summary,
                 entry.Meta with { ClaimantLabel = null, ClaimantInitials = null });
 
-            _auditEntries.Add(new AuditEntryProjection(
+            AppendAuditUnsafe(new AuditEntryProjection(
                 $"aud-{rev}", SeededIds.Workspace, actor, null, "needs_you.release", requestId.Value, "Open", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
 
             updated = summary;
@@ -1506,7 +1513,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 _diffFiles[i] = file with { Findings = updatedFindings };
             }
 
-            _auditEntries.Add(new AuditEntryProjection(
+            AppendAuditUnsafe(new AuditEntryProjection(
                 $"aud-{rev}", SeededIds.Workspace, actor, null, "finding.triage", findingId.Value, triage.ToString(), new AuthorityTerm(14), _timeProvider.GetUtcNow()));
 
             updated = next;
@@ -1663,7 +1670,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 _shareSnapshots[snapshotId] = snapshot with { Revoked = true };
             }
 
-            _auditEntries.Add(new AuditEntryProjection(
+            AppendAuditUnsafe(new AuditEntryProjection(
                 $"aud-{rev}", SeededIds.Workspace, SeededIds.UserMario, null, "share.revoke", snapshotId.Value, "Revoked", new AuthorityTerm(14), _timeProvider.GetUtcNow()));
 
             return true;
