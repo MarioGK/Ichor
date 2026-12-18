@@ -76,6 +76,17 @@ public sealed class BackupService
             throw new DirectoryNotFoundException($"Source data directory '{sourceDataDir}' does not exist.");
 
         BackupPathGuard.RejectLink(sourceDataDir);
+
+        var mainWriter = request.MainWriter ?? _mainWriter;
+        var streamWriter = request.StreamWriter ?? _streamWriter;
+        var journalRefStore = request.JournalReferenceStore ?? _journalReferenceStore;
+        var gitExporter = request.GitBundleExporter ?? _gitBundleExporter;
+
+        // Fail before touching the destination or entering the barrier: an explicit identity must be well-formed (RDUR-M2),
+        // and every live writer the barrier snapshots must own SourceDataDir's database (RDUR-M1).
+        ValidateExplicitSourceIdentity(request);
+        EnsureWritersMatchSourceDataDir(sourceDataDir, mainWriter, request.IncludeStreamDb ? streamWriter : null);
+
         BackupPathGuard.CreatePrivateDirectoryCore(destinationDir);
         BackupPathGuard.RejectLink(destinationDir);
 
@@ -91,11 +102,6 @@ public sealed class BackupService
             throw new IOException($"Backup generation directory '{finalDir}' already exists.");
         if (Directory.Exists(stagingDir) || File.Exists(stagingDir))
             throw new IOException($"Backup staging directory '{stagingDir}' already exists.");
-
-        var mainWriter = request.MainWriter ?? _mainWriter;
-        var streamWriter = request.StreamWriter ?? _streamWriter;
-        var journalRefStore = request.JournalReferenceStore ?? _journalReferenceStore;
-        var gitExporter = request.GitBundleExporter ?? _gitBundleExporter;
 
         bool barrierAcquired = false;
         BackupManifest? manifest = null;
@@ -122,6 +128,9 @@ public sealed class BackupService
                     await BackupMainDatabaseAsync(sourceDataDir, mainConn, stagedMainDbPath, innerCt).ConfigureAwait(false);
                     var (mainSize, mainDigest) = await BackupPathGuard.ComputeFileDigestAsync(stagedMainDbPath, ct: innerCt).ConfigureAwait(false);
                     entries.Add(new BackupManifestEntry(MainDatabaseFileName, BackupArtifactKind.MainDatabase, mainSize, mainDigest));
+
+                    // Source provenance comes from the barrier-consistent snapshot or the caller, never from a random ID (RDUR-M2).
+                    var (sourcePeerId, sourceIncarnation) = ResolveSourceIdentity(request, stagedMainDbPath);
 
                     bool includesStreamDb = false;
                     if (request.IncludeStreamDb)
@@ -167,9 +176,6 @@ public sealed class BackupService
                         .OrderBy(static t => t.ThreadId.Value, StringComparer.Ordinal)
                         .ThenBy(static t => t.Generation.Value)
                         .ToArray();
-
-                    var sourcePeerId = request.SourcePeerId ?? TryReadPeerIdFromDatabase(stagedMainDbPath) ?? PeerId.New();
-                    var sourceIncarnation = request.SourceIncarnation ?? TryReadIncarnationFromDatabase(stagedMainDbPath) ?? PeerIncarnationId.New();
 
                     var manifestDigest = BackupManifest.ComputePayloadDigest(
                         BackupManifest.CurrentSchemaVersion,
@@ -1225,57 +1231,176 @@ public sealed class BackupService
         return result;
     }
 
-    private static PeerId? TryReadPeerIdFromDatabase(string dbPath)
+    /// <summary>Key <c>ModeAStore</c> persists the local peer under in the key/value <c>authority_local_state</c>.</summary>
+    internal const string LocalPeerIdKey = "local_peer_id";
+
+    /// <summary>
+    /// Key <see cref="RestoreService"/> persists a restored node's incarnation under in <c>authority_local_state</c>
+    /// (<c>ModeAStore</c> leaves it to restore). It is the only incarnation <c>noe.db</c> holds for the local node.
+    /// </summary>
+    internal const string PeerIncarnationKey = "peer_incarnation";
+
+    /// <summary>
+    /// Refuses an injected live writer whose database is not <c>&lt;SourceDataDir&gt;/noe.db</c> (or, when the stream database
+    /// is backed up, <c>&lt;SourceDataDir&gt;/noe-stream.db</c>): the barrier snapshots the writer's database while every
+    /// filesystem artifact comes from <c>SourceDataDir</c>, so a mismatch would mix two nodes in one backup (RDUR-M1).
+    /// Paths are compared canonically, with every symlink resolved.
+    /// </summary>
+    private static void EnsureWritersMatchSourceDataDir(
+        string sourceDataDir,
+        MainSqliteWriterActor? mainWriter,
+        StreamSqliteWriterActor? streamWriter)
+    {
+        if (mainWriter is not null)
+            EnsureWriterOwnsSourceDatabase(sourceDataDir, MainDatabaseFileName, mainWriter.DatabasePath, nameof(BackupCreateRequest.MainWriter));
+        if (streamWriter is not null)
+            EnsureWriterOwnsSourceDatabase(sourceDataDir, StreamDatabaseFileName, streamWriter.DatabasePath, nameof(BackupCreateRequest.StreamWriter));
+    }
+
+    private static void EnsureWriterOwnsSourceDatabase(string sourceDataDir, string fileName, string writerDatabasePath, string writerName)
+    {
+        // ResolveSafeChildPath refuses a symlinked <SourceDataDir>/<fileName>, as the writer-less backup path does.
+        var expected = BackupPathGuard.ResolveCanonicalPath(BackupPathGuard.ResolveSafeChildPath(sourceDataDir, fileName));
+        var actual = BackupPathGuard.ResolveCanonicalPath(writerDatabasePath);
+        if (!BackupPathGuard.IsSamePath(actual, expected))
+        {
+            throw new BackupSecurityException(
+                $"Refusing to back up '{sourceDataDir}': the injected {writerName} writes '{writerDatabasePath}' (resolved '{actual}'), " +
+                $"not '{fileName}' in the source data directory (resolved '{expected}'). A backup must not combine one node's " +
+                "database with another directory's journals and attachments.",
+                writerDatabasePath);
+        }
+    }
+
+    /// <summary>Rejects a caller-supplied source identity that is present but empty or malformed (e.g. <c>default</c>).</summary>
+    private static void ValidateExplicitSourceIdentity(BackupCreateRequest request)
+    {
+        if (request.SourcePeerId is { } peerId && !PeerId.TryParse(peerId.Value, out _))
+        {
+            throw new ArgumentException(
+                $"{nameof(BackupCreateRequest.SourcePeerId)} must be a non-empty peer identifier when supplied.",
+                nameof(request));
+        }
+
+        if (request.SourceIncarnation is { } incarnation && !PeerIncarnationId.TryParse(incarnation.Value, out _))
+        {
+            throw new ArgumentException(
+                $"{nameof(BackupCreateRequest.SourceIncarnation)} must be a 16-hex-character peer incarnation when supplied.",
+                nameof(request));
+        }
+    }
+
+    /// <summary>
+    /// Source provenance for the manifest (RDUR-M2): a caller-supplied identifier wins, otherwise the identity persisted in
+    /// the barrier-consistent <c>noe.db</c> snapshot (<c>authority_local_state</c> keys <c>local_peer_id</c> and
+    /// <c>peer_incarnation</c>). An explicit peer ID that contradicts the persisted one is refused, and an identifier that
+    /// is neither persisted nor supplied fails the backup: provenance is never invented.
+    /// </summary>
+    private static (PeerId PeerId, PeerIncarnationId Incarnation) ResolveSourceIdentity(
+        BackupCreateRequest request,
+        string stagedMainDbPath)
+    {
+        var persisted = ReadPersistedSourceIdentity(stagedMainDbPath);
+
+        if (request.SourcePeerId is { } explicitPeer && persisted.PeerId is { } persistedPeer && explicitPeer != persistedPeer)
+        {
+            throw new BackupVerificationException(
+                $"{nameof(BackupCreateRequest.SourcePeerId)} '{explicitPeer.Value}' contradicts the local peer '{persistedPeer.Value}' " +
+                $"persisted in '{MainDatabaseFileName}' ({persisted.PeerSource}); refusing to record wrong backup provenance.");
+        }
+
+        var peerId = request.SourcePeerId ?? persisted.PeerId;
+        var incarnation = request.SourceIncarnation ?? persisted.Incarnation;
+
+        var missing = new List<string>(2);
+        if (peerId is null)
+            missing.Add($"source peer ID ({persisted.PeerSource}; supply {nameof(BackupCreateRequest.SourcePeerId)})");
+        if (incarnation is null)
+            missing.Add($"source incarnation ({persisted.IncarnationSource}; supply {nameof(BackupCreateRequest.SourceIncarnation)})");
+
+        if (missing.Count > 0)
+        {
+            throw new BackupVerificationException(
+                $"Cannot establish backup provenance from '{MainDatabaseFileName}': missing {string.Join(" and ", missing)}. " +
+                "Refusing to generate random source identifiers.");
+        }
+
+        return (peerId!.Value, incarnation!.Value);
+    }
+
+    private readonly record struct PersistedSourceIdentity(
+        PeerId? PeerId,
+        PeerIncarnationId? Incarnation,
+        string PeerSource,
+        string IncarnationSource);
+
+    private static PersistedSourceIdentity ReadPersistedSourceIdentity(string dbPath)
     {
         using var conn = OpenUnpooledSqliteConnection(dbPath, readOnly: true);
         conn.Open();
 
-        if (TableExists(conn, "authority_local_state"))
+        if (!TableExists(conn, "authority_local_state"))
         {
-            var value = TryReadStateColumnOrKv(conn, "authority_local_state", "peer_id");
-            if (PeerId.TryParse(value, out var peerId))
-                return peerId;
+            const string absent = "noe.db has no authority_local_state table";
+            return new PersistedSourceIdentity(null, null, absent, absent);
         }
 
-        return null;
+        var columns = GetTableColumns(conn, "authority_local_state");
+        (string? Raw, string Where) peer;
+        (string? Raw, string Where) incarnation;
+        if (columns.Contains("key") && columns.Contains("value"))
+        {
+            // ModeAAuthoritySchemaSql / schema v2 key/value layout.
+            peer = (ReadAuthorityStateKey(conn, LocalPeerIdKey), $"authority_local_state key '{LocalPeerIdKey}'");
+            incarnation = (ReadAuthorityStateKey(conn, PeerIncarnationKey), $"authority_local_state key '{PeerIncarnationKey}'");
+        }
+        else
+        {
+            // Legacy single-row column layout that RestoreService also quarantines (peer_id / peer_incarnation columns).
+            peer = ReadAuthorityStateColumn(conn, columns, LocalPeerIdKey, "peer_id");
+            incarnation = ReadAuthorityStateColumn(conn, columns, PeerIncarnationKey, "incarnation");
+        }
+
+        PeerId? peerId = PeerId.TryParse(peer.Raw, out var parsedPeer) ? parsedPeer : null;
+        PeerIncarnationId? incarnationId = PeerIncarnationId.TryParse(incarnation.Raw, out var parsedIncarnation) ? parsedIncarnation : null;
+        return new PersistedSourceIdentity(
+            peerId,
+            incarnationId,
+            Describe(peer.Raw, peer.Where),
+            Describe(incarnation.Raw, incarnation.Where));
+
+        static string Describe(string? raw, string where) =>
+            raw is null ? $"{where} is missing" : $"{where} holds '{raw}'";
     }
 
-    private static PeerIncarnationId? TryReadIncarnationFromDatabase(string dbPath)
+    private static string? ReadAuthorityStateKey(SqliteConnection conn, string key)
     {
-        using var conn = OpenUnpooledSqliteConnection(dbPath, readOnly: true);
-        conn.Open();
-
-        if (TableExists(conn, "authority_local_state"))
-        {
-            var value = TryReadStateColumnOrKv(conn, "authority_local_state", "peer_incarnation")
-                        ?? TryReadStateColumnOrKv(conn, "authority_local_state", "incarnation");
-            if (PeerIncarnationId.TryParse(value, out var incarnation))
-                return incarnation;
-        }
-
-        return null;
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT value FROM authority_local_state WHERE key = $key LIMIT 1;";
+        cmd.Parameters.AddWithValue("$key", key);
+        return cmd.ExecuteScalar() is { } value and not DBNull ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) : null;
     }
 
-    private static string? TryReadStateColumnOrKv(SqliteConnection conn, string tableName, string fieldName)
+    private static (string? Raw, string Where) ReadAuthorityStateColumn(
+        SqliteConnection conn,
+        HashSet<string> columns,
+        string preferredColumn,
+        string legacyColumn)
     {
-        var columns = GetTableColumns(conn, tableName);
-        if (columns.Contains(fieldName, StringComparer.OrdinalIgnoreCase))
-        {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"SELECT {fieldName} FROM {tableName} LIMIT 1;";
-            return cmd.ExecuteScalar()?.ToString();
-        }
+        var column = columns.Contains(preferredColumn) ? preferredColumn : columns.Contains(legacyColumn) ? legacyColumn : null;
+        if (column is null)
+            return (null, $"authority_local_state column '{preferredColumn}'/'{legacyColumn}'");
 
-        if (columns.Contains("key", StringComparer.OrdinalIgnoreCase) &&
-            columns.Contains("value", StringComparer.OrdinalIgnoreCase))
-        {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"SELECT value FROM {tableName} WHERE key = $key LIMIT 1;";
-            cmd.Parameters.AddWithValue("$key", fieldName);
-            return cmd.ExecuteScalar()?.ToString();
-        }
+        var where = $"authority_local_state column '{column}'";
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT \"{column}\" FROM authority_local_state LIMIT 2;";
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read())
+            return (null, where);
 
-        return null;
+        string? raw = reader.IsDBNull(0) ? null : Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
+        // More than one row is ambiguous: no single local identity can be read from it.
+        return reader.Read() ? (null, where + " (ambiguous: more than one row)") : (raw, where);
     }
 
     internal static bool TableExists(SqliteConnection conn, string tableName)

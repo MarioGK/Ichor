@@ -1,11 +1,16 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
+using Noe.Authority.ModeA;
+using Noe.Contracts.Policy;
 using Noe.Data;
 using Noe.Data.Backup;
 using Noe.Data.Journals;
 using Noe.Data.Writers;
+using Noe.Ledger;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -14,13 +19,16 @@ namespace Noe.UnitTests.Data;
 /// <summary>
 /// Backup/restore hardening on a <see cref="NoeDbInitializer"/>-migrated <c>noe.db</c>: RDUR-B7 (tips from the migrated
 /// <c>journal_refs</c>), RDUR-H3 (committed journals must be present and match the manifest), RDUR-B10 (overlapping
-/// backup/target paths), RDUR-H1 (staged, atomic restore) and RDUR-H2 (quarantine always persisted in SQLite).
+/// backup/target paths), RDUR-H1 (staged, atomic restore), RDUR-H2 (quarantine always persisted in SQLite), RDUR-M1
+/// (injected writers must own <c>SourceDataDir</c>), RDUR-M2 (provenance from <c>local_peer_id</c>/<c>peer_incarnation</c> or
+/// the caller, never invented), R-RELDQ M7 (restore settles in-flight attempts) and a real <c>ModeAStore</c> round trip.
 /// </summary>
 public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 15, 0, 0, TimeSpan.Zero);
     private static readonly PeerId SourcePeer = PeerId.New();
     private static readonly PeerIncarnationId SourceIncarnation = PeerIncarnationId.New();
+    private static readonly PeerId ModeAPeer = new("anchor");
 
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("noe-backup-hardening-");
     private readonly FakeTimeProvider _time = new(Now);
@@ -130,6 +138,8 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
                 SourceDataDir = dataDir,
                 DestinationDir = backupRoot,
                 GenerationId = "gen-legacy",
+                SourcePeerId = SourcePeer,
+                SourceIncarnation = SourceIncarnation,
             }));
 
         Assert.Contains("legacy journal_refs", error.Message, StringComparison.Ordinal);
@@ -394,6 +404,8 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
             SourceDataDir = dataDir,
             DestinationDir = Path.Combine(_root.FullName, "backups-h2"),
             GenerationId = "gen-h2",
+            SourcePeerId = SourcePeer,
+            SourceIncarnation = SourceIncarnation,
         });
         using (var backedUp = OpenReadOnly(Path.Combine(created.BackupDirectoryPath, BackupService.MainDatabaseFileName)))
             Assert.Equal(0L, Scalar(backedUp, "SELECT count(*) FROM sqlite_schema WHERE name = 'authority_local_state';"));
@@ -426,6 +438,8 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
             SourceDataDir = dataDir,
             DestinationDir = Path.Combine(_root.FullName, "backups-h2-unknown"),
             GenerationId = "gen-h2-unknown",
+            SourcePeerId = SourcePeer,
+            SourceIncarnation = SourceIncarnation,
         });
 
         var target = Path.Combine(_root.FullName, "restored-h2-unknown");
@@ -434,6 +448,246 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
                 new RestoreRequest { BackupDir = created.BackupDirectoryPath, TargetDataDir = target }));
         Assert.False(Path.Exists(target));
         AssertNoRestoreLeftovers(_root.FullName);
+    }
+
+    // ---- RDUR-M1 -----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Backup_refuses_an_injected_writer_that_does_not_own_the_source_data_directory()
+    {
+        var a = await CreateMigratedDatasetAsync("m1-a");
+        var b = await CreateMigratedDatasetAsync("m1-b");
+        var backupRoot = Path.Combine(_root.FullName, "backups-m1");
+
+        // Constructor-injected writer for A, request for B: A's noe.db must not be combined with B's journals.
+        var ctorError = await Assert.ThrowsAsync<BackupSecurityException>(async () =>
+            await new BackupService(mainWriter: a.Writer, journalReferenceStore: a.Refs, timeProvider: _time)
+                .CreateBackupAsync(Request(b, backupRoot, "gen-m1-ctor")));
+        Assert.Equal(a.Writer.DatabasePath, ctorError.OffendingPath);
+        Assert.Contains(nameof(BackupCreateRequest.MainWriter), ctorError.Message, StringComparison.Ordinal);
+        Assert.Contains(b.DataDir, ctorError.Message, StringComparison.Ordinal);
+
+        // Per-request writer override for A, request for B.
+        await Assert.ThrowsAsync<BackupSecurityException>(async () =>
+            await new BackupService(timeProvider: _time).CreateBackupAsync(Request(b, backupRoot, "gen-m1-request") with { MainWriter = a.Writer }));
+
+        // A stream writer for another directory is refused when noe-stream.db is backed up...
+        var foreignStream = Track(new StreamSqliteWriterActor(Path.Combine(a.DataDir, BackupService.StreamDatabaseFileName), new CommitNotifier()));
+        var streamError = await Assert.ThrowsAsync<BackupSecurityException>(async () =>
+            await new BackupService(mainWriter: b.Writer, streamWriter: foreignStream, journalReferenceStore: b.Refs, timeProvider: _time)
+                .CreateBackupAsync(Request(b, backupRoot, "gen-m1-stream") with { IncludeStreamDb = true }));
+        Assert.Contains(nameof(BackupCreateRequest.StreamWriter), streamError.Message, StringComparison.Ordinal);
+
+        // ...and every refusal happens before the barrier: no destination, no staging directory, no writer barrier taken.
+        Assert.False(Path.Exists(backupRoot));
+
+        // An unused stream writer (IncludeStreamDb = false) does not matter.
+        var withoutStream = await new BackupService(mainWriter: b.Writer, streamWriter: foreignStream, journalReferenceStore: b.Refs, timeProvider: _time)
+            .CreateBackupAsync(Request(b, backupRoot, "gen-m1-nostream"));
+        Assert.False(withoutStream.Manifest.IncludesStreamDb);
+        Assert.Equal(b.Journals.Count, withoutStream.Manifest.JournalTips.Count);
+
+        // The owning writer reached through a symlinked parent of SourceDataDir is the same database (canonical comparison).
+        var alias = Path.Combine(_root.FullName, "alias-of-root");
+        Directory.CreateSymbolicLink(alias, _root.FullName);
+        var throughAlias = await new BackupService(mainWriter: b.Writer, journalReferenceStore: b.Refs, timeProvider: _time)
+            .CreateBackupAsync(Request(b, backupRoot, "gen-m1-alias") with { SourceDataDir = Path.Combine(alias, Path.GetFileName(b.DataDir)) });
+        Assert.True(throughAlias.BarrierAcquired);
+        Assert.Equal(withoutStream.Manifest.JournalTips, throughAlias.Manifest.JournalTips);
+    }
+
+    // ---- RDUR-M2 -----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Backup_reads_local_peer_id_and_peer_incarnation_and_never_invents_a_missing_identity()
+    {
+        var data = await CreateMigratedDatasetAsync("m2");
+        var service = new BackupService(mainWriter: data.Writer, journalReferenceStore: data.Refs, timeProvider: _time);
+        var backupRoot = Path.Combine(_root.FullName, "backups-m2");
+        BackupCreateRequest Bare(string generationId) => Request(data, backupRoot, generationId) with { SourcePeerId = null, SourceIncarnation = null };
+
+        // The keys the pre-fix backup looked up ('peer_id', 'incarnation') are not the local identity: ModeAStore writes
+        // 'local_peer_id' and restore writes 'peer_incarnation'.
+        await ExecuteAsync(data.Writer, $"""
+            INSERT INTO authority_local_state (key, value) VALUES ('peer_id', '{PeerId.New().Value}'), ('incarnation', '{PeerIncarnationId.New().Value}');
+            """);
+
+        var missing = await Assert.ThrowsAsync<BackupVerificationException>(async () => await service.CreateBackupAsync(Bare("gen-m2-missing")));
+        Assert.Contains("'local_peer_id' is missing", missing.Message, StringComparison.Ordinal);
+        Assert.Contains("'peer_incarnation' is missing", missing.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(BackupCreateRequest.SourcePeerId), missing.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(BackupCreateRequest.SourceIncarnation), missing.Message, StringComparison.Ordinal);
+        Assert.Contains("Refusing to generate random source identifiers", missing.Message, StringComparison.Ordinal);
+
+        // One explicit identifier does not license inventing the other.
+        var onlyPeer = await Assert.ThrowsAsync<BackupVerificationException>(async () =>
+            await service.CreateBackupAsync(Bare("gen-m2-only-peer") with { SourcePeerId = SourcePeer }));
+        Assert.DoesNotContain(nameof(BackupCreateRequest.SourcePeerId), onlyPeer.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(BackupCreateRequest.SourceIncarnation), onlyPeer.Message, StringComparison.Ordinal);
+
+        // A supplied but empty identifier is refused up front.
+        var emptyPeer = await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await service.CreateBackupAsync(Bare("gen-m2-empty-peer") with { SourcePeerId = default(PeerId), SourceIncarnation = SourceIncarnation }));
+        Assert.Contains(nameof(BackupCreateRequest.SourcePeerId), emptyPeer.Message, StringComparison.Ordinal);
+        var emptyIncarnation = await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await service.CreateBackupAsync(Bare("gen-m2-empty-incarnation") with { SourcePeerId = SourcePeer, SourceIncarnation = default(PeerIncarnationId) }));
+        Assert.Contains(nameof(BackupCreateRequest.SourceIncarnation), emptyIncarnation.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(backupRoot));
+
+        // The persisted identity is read without caller input.
+        await ExecuteAsync(data.Writer, $"""
+            INSERT INTO authority_local_state (key, value) VALUES ('local_peer_id', '{SourcePeer.Value}'), ('peer_incarnation', '{SourceIncarnation.Value}');
+            """);
+        var created = await service.CreateBackupAsync(Bare("gen-m2-persisted"));
+        Assert.Equal(SourcePeer, created.Manifest.SourcePeerId);
+        Assert.Equal(SourceIncarnation, created.Manifest.SourceIncarnation);
+
+        // A caller override of the incarnation is honored; a caller peer ID contradicting local_peer_id is refused.
+        var otherIncarnation = PeerIncarnationId.New();
+        var overridden = await service.CreateBackupAsync(Bare("gen-m2-override") with { SourceIncarnation = otherIncarnation });
+        Assert.Equal(SourcePeer, overridden.Manifest.SourcePeerId);
+        Assert.Equal(otherIncarnation, overridden.Manifest.SourceIncarnation);
+
+        var foreignPeer = PeerId.New();
+        var conflict = await Assert.ThrowsAsync<BackupVerificationException>(async () =>
+            await service.CreateBackupAsync(Bare("gen-m2-conflict") with { SourcePeerId = foreignPeer }));
+        Assert.Contains(foreignPeer.Value, conflict.Message, StringComparison.Ordinal);
+        Assert.Contains(SourcePeer.Value, conflict.Message, StringComparison.Ordinal);
+
+        Assert.Equal(
+            [BackupService.BackupDirectoryPrefix + "gen-m2-override", BackupService.BackupDirectoryPrefix + "gen-m2-persisted"],
+            Directory.EnumerateFileSystemEntries(backupRoot).Select(static p => Path.GetFileName(p)).Order(StringComparer.Ordinal).ToList());
+    }
+
+    // ---- R-RELDQ M7 --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Restore_settles_the_canonical_in_flight_attempt_of_each_dispatched_effect_with_the_effect()
+    {
+        var data = await CreateMigratedDatasetAsync("m7");
+        await ExecuteAsync(data.Writer, """
+            INSERT INTO effects (effect_id, intent_key, effect_kind, project_id, effect_state, planned_term, dispatched_term, attempts,
+                payload_json, payload_digest, correlation_id, external_idempotency_key, created_at_ms, updated_at_ms)
+            VALUES ('eff-dispatched', 'sbx-delete:s1:1', 'sandbox.delete', 'proj-1', 'dispatched', 1, 1, 2, '{}', 'digest-dispatched',
+                'corr-3', 'sbx-delete:s1:1', 1, 3);
+            INSERT INTO effect_attempts (attempt_id, effect_id, attempt_number, authority_term, request_digest, response_code,
+                response_digest, outcome, error_message, started_at_ms, completed_at_ms)
+            VALUES
+                ('att-d1', 'eff-dispatched', 1, 1, 'req-d1', NULL, NULL, 'retryable', 'timeout', 10, 11),
+                ('att-d2', 'eff-dispatched', 2, 1, 'req-d2', NULL, NULL, 'dispatched', NULL, 20, NULL),
+                ('att-c1', 'eff-confirmed', 1, 1, 'req-c1', 201, NULL, 'confirmed', NULL, 5, 6);
+            """);
+        var backupService = new BackupService(mainWriter: data.Writer, journalReferenceStore: data.Refs, timeProvider: _time);
+        var created = await backupService.CreateBackupAsync(Request(data, Path.Combine(_root.FullName, "backups-m7"), "gen-m7"));
+
+        var target = Path.Combine(_root.FullName, "restored-m7");
+        var restored = await new RestoreService(backupService, timeProvider: _time).RestoreAsync(
+            new RestoreRequest { BackupDir = created.BackupDirectoryPath, TargetDataDir = target });
+        Assert.Equal(2, restored.QuarantinedEffectsCount);
+        AssertQuarantined(target, restored);
+
+        using var conn = OpenReadOnly(Path.Combine(target, BackupService.MainDatabaseFileName));
+        Assert.Equal("outcome_unknown", Scalar(conn, "SELECT effect_state FROM effects WHERE effect_id = 'eff-dispatched';"));
+        Assert.Equal(RestoreQuarantineState.RestoredFromBackupReason, Scalar(conn, "SELECT failure_reason FROM effects WHERE effect_id = 'eff-dispatched';"));
+
+        // The canonical attempt (attempt_number = effects.attempts) is settled exactly as SqliteExecutionLedger recovery does.
+        Assert.Equal(
+            ["outcome_unknown", RestoreQuarantineState.RestoredFromBackupReason, Now.ToUnixTimeMilliseconds()],
+            Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-d2';"));
+
+        // Earlier and terminal attempts are untouched, and nothing is left in flight for ledger recovery to miss.
+        Assert.Equal(["retryable", "timeout", 11L], Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-d1';"));
+        Assert.Equal(["confirmed", null, 6L], Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-c1';"));
+        Assert.Equal(0L, Scalar(conn, "SELECT count(*) FROM effect_attempts WHERE outcome = 'dispatched';"));
+        Assert.Equal(0L, Scalar(conn, "SELECT count(*) FROM effects WHERE effect_state IN ('planned', 'dispatched');"));
+    }
+
+    // ---- ModeAStore round trip ---------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ModeA_node_backup_restores_into_a_quarantined_node_that_ModeAStore_and_the_ledger_read_cleanly()
+    {
+        var dataDir = Path.Combine(_root.FullName, "modea");
+        await new NoeDbInitializer(timeProvider: _time).InitializeAsync(
+            Path.Combine(dataDir, BackupService.MainDatabaseFileName), Path.Combine(_root.FullName, "modea-dbbackups"));
+        var backupRoot = Path.Combine(_root.FullName, "backups-modea");
+
+        BackupCreateResult created;
+        EffectId dispatchedId;
+        await using (var node = await OpenModeANodeAsync(dataDir))
+        {
+            var log = node.GetRequiredService<AnchorAuthorityLog>();
+            Assert.True(log.IsAuthority);
+            Assert.False(log.IsQuarantined);
+
+            var ledger = node.GetRequiredService<SqliteExecutionLedger>();
+            var dispatched = await ledger.PlanAsync(new(IntentKey.New(), "github.merge", default, "{}", ""));
+            dispatchedId = (await ledger.MarkDispatchedAsync(dispatched.EffectId, AuthorityTerm.New())).EffectId;
+            await ledger.PlanAsync(new(IntentKey.New(), "github.comment", default, "{}", ""));
+
+            var backupService = new BackupService(mainWriter: node.GetRequiredService<MainSqliteWriterActor>(), timeProvider: _time);
+            BackupCreateRequest ModeARequest(string generationId) => new()
+            {
+                SourceDataDir = dataDir,
+                DestinationDir = backupRoot,
+                GenerationId = generationId,
+            };
+
+            // ModeAStore persists local_peer_id but no incarnation: without the caller's, the backup fails instead of inventing one.
+            var missing = await Assert.ThrowsAsync<BackupVerificationException>(async () => await backupService.CreateBackupAsync(ModeARequest("gen-modea-missing")));
+            Assert.Contains("'peer_incarnation' is missing", missing.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(nameof(BackupCreateRequest.SourcePeerId), missing.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(backupRoot));
+
+            created = await backupService.CreateBackupAsync(ModeARequest("gen-modea") with { SourceIncarnation = SourceIncarnation });
+            Assert.True(created.BarrierAcquired);
+            Assert.Equal(ModeAPeer, created.Manifest.SourcePeerId);
+            Assert.Equal(SourceIncarnation, created.Manifest.SourceIncarnation);
+        }
+
+        var target = Path.Combine(_root.FullName, "restored-modea");
+        var restored = await new RestoreService(new BackupService(timeProvider: _time), timeProvider: _time).RestoreAsync(
+            new RestoreRequest { BackupDir = created.BackupDirectoryPath, TargetDataDir = target });
+        Assert.Equal(2, restored.QuarantinedEffectsCount);
+        Assert.Equal(ModeAPeer, restored.SourcePeerId);
+        AssertQuarantined(target, restored);
+
+        string restoredDb = Path.Combine(target, BackupService.MainDatabaseFileName);
+        using (var conn = OpenReadOnly(restoredDb))
+        {
+            Assert.Equal(ModeAPeer.Value, Scalar(conn, "SELECT value FROM authority_local_state WHERE key = 'local_peer_id';"));
+            Assert.Equal("outcome_unknown", Scalar(conn, $"SELECT effect_state FROM effects WHERE effect_id = '{dispatchedId.Value}';"));
+            Assert.Equal("outcome_unknown", Scalar(conn, $"SELECT outcome FROM effect_attempts WHERE effect_id = '{dispatchedId.Value}' AND attempt_number = 1;"));
+            Assert.Equal(0L, Scalar(conn, "SELECT count(*) FROM effect_attempts WHERE outcome = 'dispatched';"));
+        }
+
+        var reopened = await new NoeDbInitializer(timeProvider: _time).InitializeAsync(restoredDb, Path.Combine(_root.FullName, "restored-modea-dbbackups"));
+        Assert.Empty(reopened.AppliedMigrations);
+
+        await using (var node = await OpenModeANodeAsync(target))
+        {
+            // ModeAStore reads the restore quarantine (SQLite and quarantine.json) and refuses authority.
+            var log = node.GetRequiredService<AnchorAuthorityLog>();
+            Assert.True(log.IsQuarantined);
+            Assert.Equal(RestoreQuarantineState.RestoredFromBackupReason, log.QuarantineReason);
+            Assert.False(log.IsAuthority);
+
+            // Ledger recovery finds no dispatched effect left, and the attempt is no longer stuck in 'dispatched'.
+            var ledger = node.GetRequiredService<SqliteExecutionLedger>();
+            Assert.Equal(0, await ledger.MarkAllNonTerminalUnknownAsync("post-restore recovery"));
+            Assert.Equal(EffectState.OutcomeUnknown, (await ledger.GetEffectAsync(dispatchedId)).EffectState);
+
+            // Backing up the restored node needs no caller input: both identifiers are persisted now.
+            var again = await new BackupService(mainWriter: node.GetRequiredService<MainSqliteWriterActor>(), timeProvider: _time)
+                .CreateBackupAsync(new BackupCreateRequest
+                {
+                    SourceDataDir = target,
+                    DestinationDir = Path.Combine(_root.FullName, "backups-modea-restored"),
+                    GenerationId = "gen-modea-restored",
+                });
+            Assert.Equal(ModeAPeer, again.Manifest.SourcePeerId);
+            Assert.Equal(restored.NewIncarnation, again.Manifest.SourceIncarnation);
+        }
     }
 
     // ---- Helpers -----------------------------------------------------------------------------------------------
@@ -517,6 +771,41 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
         SourcePeerId = SourcePeer,
         SourceIncarnation = SourceIncarnation,
     };
+
+    /// <summary>
+    /// A Mode A anchor as Noe hosts it: writers on <paramref name="dataDir"/>, <see cref="AnchorAuthorityLog"/> initialized
+    /// (<c>ModeAStore.Initialize</c>) and the D07 ledger schema in place.
+    /// </summary>
+    private async Task<ServiceProvider> OpenModeANodeAsync(string dataDir)
+    {
+        var provider = new ServiceCollection()
+            .AddSingleton<TimeProvider>(_time)
+            .AddNoeSqliteWriters(dataDir, new() { TimeProvider = _time })
+            .AddNoeAuthorityModeA(new ModeAOptions(ModeAPeer, NodeRole.Anchor, ModeAPeer, peer => peer == ModeAPeer ? NodeRole.Anchor : null))
+            .AddNoeLedger()
+            .BuildServiceProvider();
+        try
+        {
+            await provider.GetServices<IHostedService>().OfType<AnchorAuthorityLog>().Single().InitializeAsync();
+            await provider.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
+            return provider;
+        }
+        catch
+        {
+            await provider.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static async Task ExecuteAsync(MainSqliteWriterActor writer, string sql) =>
+        await writer.ExecuteAsync(async (unit, ct) =>
+        {
+            await using var cmd = unit.Connection.CreateCommand();
+            cmd.Transaction = unit.Transaction;
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync(ct);
+            return 0;
+        });
 
     private T Track<T>(T writer) where T : IAsyncDisposable
     {

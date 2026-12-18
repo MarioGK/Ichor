@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Noe.Primitives;
 
@@ -239,9 +241,7 @@ internal static class BackupPathGuard
     /// </summary>
     public static bool IsSameOrDescendant(string candidate, string root)
     {
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
+        var comparison = PathComparison;
         var normalizedCandidate = Path.TrimEndingDirectorySeparator(candidate);
         var normalizedRoot = Path.TrimEndingDirectorySeparator(root);
         if (string.Equals(normalizedCandidate, normalizedRoot, comparison))
@@ -252,6 +252,18 @@ internal static class BackupPathGuard
             : normalizedRoot + Path.DirectorySeparatorChar;
         return normalizedCandidate.StartsWith(rootWithSeparator, comparison);
     }
+
+    /// <summary>
+    /// True when canonical paths <paramref name="left"/> and <paramref name="right"/> (see <see cref="ResolveCanonicalPath"/>)
+    /// name the same location. Case-insensitive on Windows and macOS, whose default filesystems are.
+    /// </summary>
+    public static bool IsSamePath(string left, string right) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(left), Path.TrimEndingDirectorySeparator(right), PathComparison);
+
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
 
     public static void EnsureNoEscapingSymlinks(string root, string targetPath)
     {
@@ -457,6 +469,58 @@ internal static class BackupPathGuard
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
+
+    /// <summary>
+    /// fsyncs <paramref name="directory"/> so the entries created, renamed or removed in it are durable: a flushed file or a
+    /// completed <c>rename(2)</c> is not durable until its containing directory is synced. POSIX only (Linux, macOS,
+    /// FreeBSD), mirroring <c>Noe.Compaction.Transfer.DirectorySync</c>; a no-op elsewhere.
+    /// </summary>
+    /// <exception cref="IOException">The directory could not be opened or synced.</exception>
+    public static void FlushDirectory(string directory)
+    {
+        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()))
+            return;
+
+        int fd = PosixOpen(directory, 0); // O_RDONLY
+        if (fd < 0)
+            throw DirectorySyncFailure(directory);
+        try
+        {
+            if (PosixFsync(fd) != 0)
+                throw DirectorySyncFailure(directory);
+        }
+        finally
+        {
+            _ = PosixClose(fd);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="FlushDirectory"/> on every directory below <paramref name="root"/>, deepest first, then on
+    /// <paramref name="root"/> itself. Symlinks are never followed.
+    /// </summary>
+    public static void FlushDirectoryTree(string root)
+    {
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            if (!IsLink(directory))
+                FlushDirectoryTree(directory);
+        }
+
+        FlushDirectory(root);
+    }
+
+    private static IOException DirectorySyncFailure(string directory) =>
+        new($"Cannot fsync directory '{directory}'.", new Win32Exception(Marshal.GetLastPInvokeError()));
+
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int PosixOpen([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
+    private static extern int PosixFsync(int fd);
+
+    [DllImport("libc", EntryPoint = "close")]
+    private static extern int PosixClose(int fd);
 
     public static async ValueTask WriteAllBytesDurableAsync(
         string filePath,

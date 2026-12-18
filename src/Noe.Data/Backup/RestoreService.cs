@@ -111,9 +111,17 @@ public sealed class RestoreService
         {
             var staged = await BuildStagedRestoreAsync(request, backupDir, stagingDir, targetDataDir, manifest, ct).ConfigureAwait(false);
 
+            // Every staged directory entry (files, journals/<thread>, CAS fan-out, quarantine.json) is durable before the swap.
+            BackupPathGuard.FlushDirectoryTree(stagingDir);
+
             // Every verification step passed: publish. Cancellation is honored up to here, never half-way through.
             ct.ThrowIfCancellationRequested();
             PublishStagedRestore(stagingDir, targetDataDir, request.ForceEmpty);
+
+            // The swap is a rename in the parent (or, for an unreplaceable target, moves into the target): sync both so a
+            // crash cannot roll the published restore back.
+            BackupPathGuard.FlushDirectory(targetDataDir);
+            BackupPathGuard.FlushDirectory(targetParent);
 
             return new RestoreResult(
                 manifest.GenerationId,
@@ -490,6 +498,11 @@ public sealed class RestoreService
 
             if (stateColumn is not null)
             {
+                // 1a. First settle each dispatched effect's canonical in-flight attempt, exactly as
+                //     SqliteExecutionLedger.MarkAllNonTerminalUnknown does: once the effect leaves 'dispatched', ledger
+                //     recovery can no longer find the attempt, which would stay 'dispatched' forever (R-RELDQ M7).
+                SettleDispatchedAttempts(conn, tx, columns, stateColumn, nowMs);
+
                 var setClauses = new List<string> { $"{stateColumn} = 'outcome_unknown'" };
                 if (columns.Contains("failure_reason"))
                     setClauses.Add("failure_reason = $reason");
@@ -526,6 +539,53 @@ public sealed class RestoreService
 
         tx.Commit();
         return quarantinedEffects;
+    }
+
+    /// <summary>
+    /// Marks the canonical attempt (<c>effect_attempts.attempt_number = effects.attempts</c>) of every <c>dispatched</c> effect
+    /// <c>outcome_unknown</c>, in the restore transaction and before the effects themselves change state. Mirrors
+    /// <c>SqliteExecutionLedger.MarkAllNonTerminalUnknown</c>; skipped when the database has no ledger attempt table.
+    /// </summary>
+    private static int SettleDispatchedAttempts(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        HashSet<string> effectColumns,
+        string stateColumn,
+        long nowMs)
+    {
+        if (!effectColumns.Contains("effect_id") || !effectColumns.Contains("attempts") ||
+            !BackupService.TableExists(conn, "effect_attempts"))
+        {
+            return 0;
+        }
+
+        var attemptColumns = BackupService.GetTableColumns(conn, "effect_attempts");
+        if (!attemptColumns.Contains("effect_id") || !attemptColumns.Contains("attempt_number") || !attemptColumns.Contains("outcome"))
+            return 0;
+
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+
+        var setClauses = new List<string> { "outcome = 'outcome_unknown'" };
+        if (attemptColumns.Contains("error_message"))
+        {
+            setClauses.Add("error_message = $reason");
+            cmd.Parameters.AddWithValue("$reason", RestoreQuarantineState.RestoredFromBackupReason);
+        }
+        if (attemptColumns.Contains("completed_at_ms"))
+        {
+            setClauses.Add("completed_at_ms = $now_ms");
+            cmd.Parameters.AddWithValue("$now_ms", nowMs);
+        }
+
+        cmd.CommandText = $"""
+            UPDATE effect_attempts
+            SET {string.Join(", ", setClauses)}
+            WHERE (effect_id, attempt_number) IN (
+                SELECT effect_id, attempts FROM effects WHERE LOWER({stateColumn}) = 'dispatched'
+            );
+            """;
+        return cmd.ExecuteNonQuery();
     }
 
     private static void ApplyAuthorityLocalStateQuarantine(
