@@ -5,6 +5,7 @@ using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Sandboxes.Snapshots;
 
 namespace Noe.Sandboxes.Agent37;
 
@@ -34,7 +35,7 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
     private readonly Agent37ManagementClient _managementClient;
     private readonly Agent37GuestClient _guestClient;
     private readonly Agent37ClientOptions _options;
-    private readonly IDeletionReceiptVerifier? _deletionReceiptVerifier;
+    private readonly IDeletionReceiptVerifier _deletionReceiptVerifier;
     private readonly TimeProvider _timeProvider;
 
     public Agent37SandboxProvider(
@@ -47,7 +48,7 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         _managementClient = managementClient ?? throw new ArgumentNullException(nameof(managementClient));
         _guestClient = guestClient ?? throw new ArgumentNullException(nameof(guestClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _deletionReceiptVerifier = deletionReceiptVerifier;
+        _deletionReceiptVerifier = deletionReceiptVerifier ?? RejectAllDeletionReceiptVerifier.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -64,9 +65,21 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
     public Agent37ManagementClient Management => _managementClient;
     public Agent37GuestClient Guest => _guestClient;
 
+    public Task<SandboxCreateOutcome> CreateAsync(
+        SandboxCreateRequest request,
+        string idempotencyKey,
+        CancellationToken ct) =>
+        CreateAsync(request, idempotencyKey, builderEnvironment: null, ct);
+
+    /// <summary>
+    /// Creates an Agent 37 sandbox instance, optionally transmitting an explicit, allowlisted
+    /// <paramref name="builderEnvironment"/> (validated via <see cref="BuilderCredentialGuard"/>)
+    /// even when <see cref="SandboxCreateRequest.BootstrapEnrollmentToken"/> is <c>null</c> (T19-M12).
+    /// </summary>
     public async Task<SandboxCreateOutcome> CreateAsync(
         SandboxCreateRequest request,
         string idempotencyKey,
+        IReadOnlyDictionary<string, string>? builderEnvironment,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -96,8 +109,26 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         metadata.TryAdd(Agent37MetadataKeys.SandboxId, request.SandboxId.Value);
         metadata.TryAdd(Agent37MetadataKeys.Pool, request.PoolName);
 
+        NoeResult<IReadOnlyDictionary<string, string>?> builderEnvResult =
+            BuilderCredentialGuard.ExtractValidatedBuilderEnvironment(metadata, builderEnvironment);
+        if (!builderEnvResult.IsSuccess)
+            throw new ArgumentException(builderEnvResult.Error.Message, nameof(request));
+
         Dictionary<string, string?>? env = null;
-        if (!string.IsNullOrWhiteSpace(request.BootstrapEnrollmentToken))
+        if (builderEnvResult.Value is { Count: > 0 } validatedBuilderEnv)
+        {
+            if (!string.IsNullOrWhiteSpace(request.BootstrapEnrollmentToken))
+            {
+                throw new ArgumentException(
+                    "Credential-free builder mode prohibits BootstrapEnrollmentToken.",
+                    nameof(request));
+            }
+
+            env = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach ((string key, string value) in validatedBuilderEnv)
+                env[key] = value;
+        }
+        else if (!string.IsNullOrWhiteSpace(request.BootstrapEnrollmentToken))
         {
             env = new Dictionary<string, string?>(StringComparer.Ordinal)
             {
@@ -261,7 +292,25 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
                 $"Deletion of sandbox '{id.Value}' refused: a non-empty verified DeletionReceiptId is required.");
         }
 
-        if (_deletionReceiptVerifier is not null)
+        if (_deletionReceiptVerifier is IGenerationBoundDeletionReceiptVerifier boundVerifier)
+        {
+            DeletionReceiptVerification auth = await boundVerifier
+                .VerifyAuthorizationAsync(id, receipt, ct)
+                .ConfigureAwait(false);
+
+            if (!CompositeDeletionReceiptVerifier.IsValidBoundAuthorization(id, auth))
+            {
+                string detail = string.IsNullOrWhiteSpace(auth.FailureReason)
+                    ? $"receipt must correspond to a generation-bound Deleting state for sandbox '{id.Value}' (got verified={auth.IsVerified}, externalId='{auth.ExternalId.Value}', generation={auth.Generation.Value}, state={auth.State})."
+                    : auth.FailureReason;
+
+                throw new Agent37DeletionRefusedException(
+                    id,
+                    receipt,
+                    $"Deletion of sandbox '{id.Value}' refused: {detail}");
+            }
+        }
+        else
         {
             bool verified = await _deletionReceiptVerifier.IsVerifiedAsync(id, receipt, ct).ConfigureAwait(false);
             if (!verified)

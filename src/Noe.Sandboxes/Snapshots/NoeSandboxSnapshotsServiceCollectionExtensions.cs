@@ -50,6 +50,15 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
         services.AddSingleton(options.Retention);
 
         services.TryAddSingleton<IBaseSnapshotStore, InMemoryBaseSnapshotStore>();
+        services.TryAddSingleton<IEphemeralSandboxRegistry, InMemoryEphemeralSandboxRegistry>();
+        services.TryAddSingleton(sp => new EphemeralDeletionReceiptVerifier(
+            sp.GetRequiredService<IEphemeralSandboxRegistry>(),
+            sp.GetRequiredService<TimeProvider>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISupplementalDeletionReceiptVerifier, EphemeralDeletionReceiptVerifier>(
+            sp => sp.GetRequiredService<EphemeralDeletionReceiptVerifier>()));
+        services.TryAddSingleton<IBuilderDeletionReceiptIssuer>(
+            sp => sp.GetRequiredService<EphemeralDeletionReceiptVerifier>());
+
         services.TryAddSingleton<IHygieneProbeRunner>(sp =>
             new DefaultProviderHygieneProbeRunner(ResolvePrimarySandboxProvider(sp)));
 
@@ -57,9 +66,10 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
             ResolvePrimarySandboxProvider(sp),
             sp.GetRequiredService<IHygieneProbeRunner>(),
             sp.GetRequiredService<SnapshotHygieneOptions>(),
-            sp.GetService<IBuilderDeletionReceiptIssuer>(),
+            sp.GetRequiredService<IBuilderDeletionReceiptIssuer>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetService<ILogger<SnapshotHygieneVerifier>>()));
+            sp.GetService<ILogger<SnapshotHygieneVerifier>>(),
+            sp.GetRequiredService<IEphemeralSandboxRegistry>()));
 
         services.AddSingleton(sp => new SandboxSnapshotPipeline(
             ResolvePrimarySandboxProvider(sp),
@@ -69,8 +79,9 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
             sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ISnapshotWarningSink>(),
             sp.GetService<ISnapshotArtifactCleaner>(),
-            sp.GetService<IBuilderDeletionReceiptIssuer>(),
-            sp.GetService<ILogger<SandboxSnapshotPipeline>>()));
+            sp.GetRequiredService<IBuilderDeletionReceiptIssuer>(),
+            sp.GetService<ILogger<SandboxSnapshotPipeline>>(),
+            sp.GetRequiredService<IEphemeralSandboxRegistry>()));
 
         services.AddSingleton<ISandboxSnapshotPipeline>(sp => sp.GetRequiredService<SandboxSnapshotPipeline>());
 
@@ -78,8 +89,8 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers <see cref="SqliteBaseSnapshotStore"/> backed by the host's <see cref="ISqliteWriteExecutor"/>
-    /// alongside <see cref="SandboxSnapshotPipeline"/>.
+    /// Registers <see cref="SqliteBaseSnapshotStore"/> and <see cref="SqliteEphemeralSandboxRegistry"/>
+    /// backed by the host's <see cref="ISqliteWriteExecutor"/> alongside <see cref="SandboxSnapshotPipeline"/>.
     /// </summary>
     public static IServiceCollection AddNoeSandboxSnapshotsSqlite(
         this IServiceCollection services,
@@ -89,12 +100,15 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
 
         services.Replace(ServiceDescriptor.Singleton<IBaseSnapshotStore>(
             sp => new SqliteBaseSnapshotStore(sp.GetRequiredService<ISqliteWriteExecutor>())));
+        services.Replace(ServiceDescriptor.Singleton<IEphemeralSandboxRegistry>(
+            sp => new SqliteEphemeralSandboxRegistry(sp.GetRequiredService<ISqliteWriteExecutor>())));
 
         return services.AddNoeSandboxSnapshots(configure);
     }
 
     /// <summary>
-    /// Registers a standalone file-backed <see cref="SqliteBaseSnapshotStore"/> alongside <see cref="SandboxSnapshotPipeline"/>.
+    /// Registers a standalone file-backed <see cref="SqliteBaseSnapshotStore"/> and
+    /// <see cref="SqliteEphemeralSandboxRegistry"/> alongside <see cref="SandboxSnapshotPipeline"/>.
     /// </summary>
     public static IServiceCollection AddNoeSandboxSnapshotsSqlite(
         this IServiceCollection services,
@@ -106,6 +120,8 @@ public static class NoeSandboxSnapshotsServiceCollectionExtensions
 
         services.Replace(ServiceDescriptor.Singleton<IBaseSnapshotStore>(
             _ => new SqliteBaseSnapshotStore(databasePath)));
+        services.Replace(ServiceDescriptor.Singleton<IEphemeralSandboxRegistry>(
+            _ => new SqliteEphemeralSandboxRegistry(databasePath)));
 
         return services.AddNoeSandboxSnapshots(configure);
     }

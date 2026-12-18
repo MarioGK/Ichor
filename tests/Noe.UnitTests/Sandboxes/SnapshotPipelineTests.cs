@@ -351,9 +351,11 @@ public sealed class SnapshotPipelineTests
         Assert.Equal(3, provider.DeletedCalls.Count);
         Assert.All(provider.DeletedCalls, d => Assert.False(string.IsNullOrWhiteSpace(d.Receipt.Value)));
 
-        // Failure case: SnapshotAsync throws -> builder sandbox MUST still be cleaned up in finally
+        // Failure case: SnapshotAsync throws -> builder sandbox MUST still be cleaned up in finally with verified ephemeral receipt
         var failingProvider = new FakeSandboxProvider { ThrowOnSnapshot = new InvalidOperationException("Simulated snapshot failure") };
-        var failingPipeline = CreatePipeline(failingProvider);
+        var failingRegistry = new InMemoryEphemeralSandboxRegistry();
+        var failingVerifier = new EphemeralDeletionReceiptVerifier(failingRegistry);
+        var failingPipeline = CreatePipeline(failingProvider, ephemeralRegistry: failingRegistry, receiptIssuer: failingVerifier);
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await failingPipeline.BuildGoldenSnapshotAsync(
@@ -362,7 +364,11 @@ public sealed class SnapshotPipelineTests
 
         Assert.Single(failingProvider.CreateRequests);
         Assert.Single(failingProvider.DeletedCalls);
-        Assert.StartsWith("builder-ephemeral-", failingProvider.DeletedCalls[0].Receipt.Value, StringComparison.Ordinal);
+        Assert.StartsWith("ephemeral-golden-snapshot-builder-", failingProvider.DeletedCalls[0].Receipt.Value, StringComparison.Ordinal);
+        EphemeralSandboxRecord? cleanedBuilder = await failingRegistry.GetByExternalIdAsync(failingProvider.DeletedCalls[0].ExternalId);
+        Assert.NotNull(cleanedBuilder);
+        Assert.Equal(EphemeralSandboxState.Deleted, cleanedBuilder!.State);
+        Assert.Equal(failingProvider.DeletedCalls[0].Receipt, cleanedBuilder.IssuedReceiptId);
     }
 
     // -------------------------------------------------------------------------
@@ -826,13 +832,20 @@ public sealed class SnapshotPipelineTests
             SnapshotReadyPollInterval = TimeSpan.Zero,
             SnapshotReadyMaxPollAttempts = 5
         };
+        var ephemeralRegistry = new InMemoryEphemeralSandboxRegistry();
+        var ephemeralVerifier = new EphemeralDeletionReceiptVerifier(ephemeralRegistry, time);
         var a37Provider = new Agent37SandboxProvider(
             new Agent37ManagementClient(new HttpClient(fakeHttp), a37Options),
             new Agent37GuestClient(new HttpClient(fakeHttp), a37Options, time),
             a37Options,
+            deletionReceiptVerifier: ephemeralVerifier,
             timeProvider: time);
 
-        var a37Pipeline = CreatePipeline(a37Provider, timeProvider: time);
+        var a37Pipeline = CreatePipeline(
+            a37Provider,
+            timeProvider: time,
+            ephemeralRegistry: ephemeralRegistry,
+            receiptIssuer: ephemeralVerifier);
         SnapshotStamp bigStamp = BuildValidStamp(noeVersion: "2.2.0");
 
         NoeResult<SnapshotOutcome> bigResult = await a37Pipeline.BuildGoldenSnapshotAsync(
@@ -849,6 +862,137 @@ public sealed class SnapshotPipelineTests
         Assert.NotNull(quarantined);
         Assert.Equal(BaseSnapshotState.Quarantined, quarantined!.State);
         Assert.Equal(15_200_000_000L, quarantined.Outcome.StoredBytes);
+        EphemeralSandboxRecord? builderRec = await ephemeralRegistry.GetByExternalIdAsync(new SandboxExternalId("ab12cd34ef"));
+        Assert.NotNull(builderRec);
+        Assert.Equal(EphemeralSandboxState.Deleted, builderRec!.State);
+    }
+
+    [Fact]
+    public async Task T19_H10_EphemeralDeletionVerifier_AcceptsRegisteredBuilderRejectsProductionSandbox_AndTracksFailedDeleteForRetry()
+    {
+        var time = new FakeTimeProvider(BaseUtc);
+        string dbPath = Path.Combine(Path.GetTempPath(), $"noe-ephemeral-h10-{Guid.NewGuid():N}.db");
+
+        try
+        {
+            await using var registry = new SqliteEphemeralSandboxRegistry(dbPath);
+            var ephemeralVerifier = new EphemeralDeletionReceiptVerifier(registry, time);
+            var productionVerifier = new RejectAllDeletionReceiptVerifier();
+            var compositeVerifier = new CompositeDeletionReceiptVerifier(productionVerifier, ephemeralVerifier);
+
+            bool failFirstDelete = true;
+            int deleteCalls = 0;
+            string? capturedCreateBody = null;
+
+            var fakeHttp = new InlineHttpHandler(req =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (req.Method == HttpMethod.Post && path == "/v1/instances")
+                {
+                    capturedCreateBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return JsonResponse(HttpStatusCode.Created,
+                        """{"id":"ephem12345","status":"running","type":"default","region":"us","resources":{"cpu":4,"memory":16,"disk":40},"auto_sleep":true,"idle_timeout_seconds":3600,"auto_wake":false,"auto_delete_seconds":null,"network":"allow-all","past_due":false,"created":1797612000}""");
+                }
+
+                if (req.Method == HttpMethod.Post && path == "/v1/instances/ephem12345/exec")
+                {
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"exit_code":0,"stdout":"synced","stderr":"","truncated":false}""");
+                }
+
+                if (req.Method == HttpMethod.Post && path == "/v1/instances/ephem12345/snapshot")
+                {
+                    return JsonResponse(HttpStatusCode.Created,
+                        """{"name":"noe-snap-ephem12345-filesystem","scope":"workspace","status":"ready","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612000,"revisions":[{"revision":1,"created":1797612000,"snapshot_id":"sn_ephem_ok","size_bytes":4000000000,"mode":"filesystem"}]}""");
+                }
+
+                if (req.Method == HttpMethod.Delete && path == "/v1/instances/ephem12345")
+                {
+                    deleteCalls++;
+                    if (failFirstDelete)
+                    {
+                        failFirstDelete = false;
+                        return JsonResponse(HttpStatusCode.ServiceUnavailable,
+                            """{"error":{"code":"no_capacity","message":"Transient outage during cleanup"}}""");
+                    }
+
+                    return JsonResponse(HttpStatusCode.OK, """{"id":"ephem12345","deleted":true}""");
+                }
+
+                throw new InvalidOperationException($"Unexpected HTTP request: {req.Method} {req.RequestUri}");
+            });
+
+            var a37Options = new Agent37ClientOptions
+            {
+                ApiKeyProvider = () => "sk_live_test_redacted",
+                GuestTokenProvider = _ => "guest-token"
+            };
+            var a37Provider = new Agent37SandboxProvider(
+                new Agent37ManagementClient(new HttpClient(fakeHttp), a37Options),
+                new Agent37GuestClient(new HttpClient(fakeHttp), a37Options, time),
+                a37Options,
+                deletionReceiptVerifier: compositeVerifier,
+                timeProvider: time);
+
+            // 1. Unregistered production sandbox MUST be rejected by EphemeralDeletionReceiptVerifier and Agent37SandboxProvider
+            var prodExternalId = new SandboxExternalId("prod999999");
+            Assert.False(await ephemeralVerifier.IsVerifiedAsync(prodExternalId, new DeletionReceiptId("ephemeral-forged"), CancellationToken.None));
+            await Assert.ThrowsAsync<Agent37DeletionRefusedException>(async () =>
+                await ephemeralVerifier.IssueEphemeralReceiptAsync(SandboxId.New(), prodExternalId, EphemeralSandboxPurposes.GoldenSnapshotBuilder, CancellationToken.None));
+            await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+                a37Provider.DeleteAsync(prodExternalId, new DeletionReceiptId("builder-ephemeral-forged"), CancellationToken.None));
+            Assert.Equal(0, deleteCalls);
+
+            // 2. Build a golden snapshot (skipping two-child hygiene so only the builder runs against our single-ID HTTP handler):
+            //    - Verifies T19-M12 end-to-end: NOE_BUILDER_MODE=1 and NOE_ROLE=builder transmitted in POST /v1/instances 'env'
+            //    - First delete fails with 503 -> recorded as DeleteFailedPendingRetry in SQLite registry (never silently dropped!)
+            var pipeline = CreatePipeline(
+                a37Provider,
+                timeProvider: time,
+                ephemeralRegistry: registry,
+                receiptIssuer: ephemeralVerifier);
+
+            SnapshotStamp stamp = BuildValidStamp(noeVersion: "3.1.0");
+            NoeResult<SnapshotOutcome> buildRes = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", stamp, Mode: SnapshotMode.Filesystem, VerifyTwoChildHygiene: false),
+                CancellationToken.None);
+            Assert.True(buildRes.IsSuccess, buildRes.Error?.Message);
+
+            // Verify M12: wire request body contains env.NOE_BUILDER_MODE="1" and env.NOE_ROLE="builder" with no bootstrap token
+            Assert.NotNull(capturedCreateBody);
+            using (var createDoc = System.Text.Json.JsonDocument.Parse(capturedCreateBody!))
+            {
+                var env = createDoc.RootElement.GetProperty("env");
+                Assert.Equal("1", env.GetProperty("NOE_BUILDER_MODE").GetString());
+                Assert.Equal("builder", env.GetProperty("NOE_ROLE").GetString());
+                Assert.False(env.TryGetProperty("NOE_BOOTSTRAP_TOKEN", out _));
+            }
+
+            // Failed delete is durably tracked for retry across reopen!
+            Assert.Equal(1, deleteCalls);
+            IReadOnlyList<EphemeralSandboxRecord> pending = await pipeline.ListPendingEphemeralCleanupsAsync(CancellationToken.None);
+            EphemeralSandboxRecord pendingRec = Assert.Single(pending);
+            Assert.Equal(new SandboxExternalId("ephem12345"), pendingRec.ExternalId);
+            Assert.Equal(EphemeralSandboxState.DeleteFailedPendingRetry, pendingRec.State);
+            Assert.Equal(1, pendingRec.FailedDeleteAttempts);
+            Assert.False(string.IsNullOrWhiteSpace(pendingRec.LastDeleteError));
+
+            // 3. Retry pending ephemeral cleanups succeeds through CompositeDeletionReceiptVerifier -> Agent37 DELETE!
+            int retried = await pipeline.RetryPendingEphemeralCleanupsAsync(CancellationToken.None);
+            Assert.Equal(1, retried);
+            Assert.Equal(2, deleteCalls);
+            Assert.Empty(await pipeline.ListPendingEphemeralCleanupsAsync(CancellationToken.None));
+
+            EphemeralSandboxRecord? afterRetry = await registry.GetByExternalIdAsync(new SandboxExternalId("ephem12345"));
+            Assert.NotNull(afterRetry);
+            Assert.Equal(EphemeralSandboxState.Deleted, afterRetry!.State);
+        }
+        finally
+        {
+            TryDeleteFile(dbPath);
+            TryDeleteFile(dbPath + "-wal");
+            TryDeleteFile(dbPath + "-shm");
+        }
     }
 
     [Fact]
@@ -985,12 +1129,22 @@ public sealed class SnapshotPipelineTests
         SnapshotPipelineOptions? options = null,
         TimeProvider? timeProvider = null,
         ISnapshotWarningSink? warningSink = null,
-        ISnapshotArtifactCleaner? artifactCleaner = null)
+        ISnapshotArtifactCleaner? artifactCleaner = null,
+        IEphemeralSandboxRegistry? ephemeralRegistry = null,
+        IBuilderDeletionReceiptIssuer? receiptIssuer = null)
     {
         options ??= new SnapshotPipelineOptions();
         timeProvider ??= new FakeTimeProvider(BaseUtc);
+        ephemeralRegistry ??= new InMemoryEphemeralSandboxRegistry();
+        receiptIssuer ??= new EphemeralDeletionReceiptVerifier(ephemeralRegistry, timeProvider);
         probeRunner ??= new DelegateHygieneProbeRunner((child, _, label) => CleanProbe(child.ExternalId, label));
-        var verifier = new SnapshotHygieneVerifier(provider, probeRunner, options.Hygiene, timeProvider: timeProvider);
+        var verifier = new SnapshotHygieneVerifier(
+            provider,
+            probeRunner,
+            options.Hygiene,
+            receiptIssuer,
+            timeProvider,
+            ephemeralRegistry: ephemeralRegistry);
 
         return new SandboxSnapshotPipeline(
             provider,
@@ -999,7 +1153,9 @@ public sealed class SnapshotPipelineTests
             options,
             timeProvider,
             warningSink,
-            artifactCleaner);
+            artifactCleaner,
+            receiptIssuer,
+            ephemeralRegistry: ephemeralRegistry);
     }
 
     private static void TryDeleteFile(string path)

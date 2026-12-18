@@ -15,9 +15,26 @@ public sealed record StoredPlacementReservation(
     string? PoolName,
     LeaseId? BudgetReservationId = null,
     bool IsReleased = false,
-    DateTimeOffset? ReleasedAtUtc = null)
+    DateTimeOffset? ReleasedAtUtc = null,
+    JournalGeneration? ExpectedSandboxGeneration = null)
 {
     public bool IsActive(DateTimeOffset nowUtc) => !IsReleased && !Reservation.IsExpired(nowUtc);
+}
+
+/// <summary>
+/// Exception thrown when a transactional SQLite placement persistence hook rejects a reservation
+/// because the target sandbox transitioned to a non-placeable lifecycle state, changed generation,
+/// or acquired an active evacuation hold (T19-H6).
+/// </summary>
+public sealed class PlacementLifecycleConflictException : InvalidOperationException
+{
+    public PlacementLifecycleConflictException(SandboxId sandboxId, string message)
+        : base(message)
+    {
+        SandboxId = sandboxId;
+    }
+
+    public SandboxId SandboxId { get; }
 }
 
 /// <summary>

@@ -24,6 +24,27 @@ public sealed class SqlitePlacementReservationPersistenceHook : IPlacementReserv
 
         await _writer.ExecuteAsync(async (unit, innerCt) =>
         {
+            var r = record.Reservation;
+            if (r.SandboxId is { } targetSandboxId)
+            {
+                long nowMs = r.CreatedAtUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+                var lifecycleCheck = await SqlitePlacementLifecycleGuard
+                    .VerifySandboxEligible_NoLockAsync(
+                        unit.Connection,
+                        unit.Transaction,
+                        targetSandboxId,
+                        record.ExpectedSandboxGeneration,
+                        nowMs,
+                        innerCt)
+                    .ConfigureAwait(false);
+                if (!lifecycleCheck.IsEligible)
+                {
+                    throw new PlacementLifecycleConflictException(
+                        targetSandboxId,
+                        lifecycleCheck.RejectionReason ?? $"Sandbox '{targetSandboxId.Value}' is no longer eligible for placement.");
+                }
+            }
+
             using var cmd = unit.Connection.CreateCommand();
             cmd.Transaction = unit.Transaction;
             cmd.CommandText =
@@ -68,7 +89,6 @@ public sealed class SqlitePlacementReservationPersistenceHook : IPlacementReserv
                     state = excluded.state;
                 """;
 
-            var r = record.Reservation;
             AddParameter(cmd, "$reservation_id", r.ReservationId.Value);
             AddParameter(cmd, "$sandbox_id", r.SandboxId?.Value);
             AddParameter(cmd, "$host_peer_id", r.HostPeerId?.Value);

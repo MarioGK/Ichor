@@ -1111,6 +1111,285 @@ public sealed class SandboxPlacementTests
         Assert.IsType<IOException>(recorded.Exception);
     }
 
+    [Theory]
+    [InlineData("draining")]
+    [InlineData("deleting")]
+    [InlineData("deleted")]
+    [InlineData("quarantined")]
+    public async Task T19_H6_SqlitePlacementStore_RejectsStaleLifecycleStateAndRollsBackLinkedBudget(string staleState)
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-placement-h6-state-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(FixedNow);
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            // Seed sandboxes table with the sandbox already transitioned to draining/deleting/deleted/quarantined
+            await SeedSandboxRowAsync(dbPath, "sbx-race", staleState, generation: 3);
+
+            await using var placementStore = new SqlitePlacementStore(dbPath);
+            await using var budgetStore = new SqliteBudgetStore(dbPath);
+            var budgetService = new SandboxBudgetService(
+                new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+                budgetStore,
+                time);
+
+            // Placement inventory still has a stale Running snapshot (simulating race before SQLite insert)
+            var inventory = new InMemoryPlacementInventory();
+            inventory.UpsertSandbox(new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-race", state: SandboxState.Running, generation: 3),
+                CreateMetrics()));
+
+            var placement = new SandboxPlacementService(
+                new SandboxPlacementOptions(),
+                inventory,
+                placementStore,
+                budgetService,
+                timeProvider: time);
+
+            var result = await placement.PlaceAndReserveAsync(
+                CreateRequest(threadId: $"thr-h6-{staleState}", budgetUsd: 4.25m),
+                CancellationToken.None);
+
+            Assert.False(result.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, result.Error.Code);
+
+            // Zero active placement reservations persisted and linked budget reservation rolled back cleanly!
+            Assert.Empty(await placement.ListActiveReservationsAsync(new SandboxId("sbx-race"), CancellationToken.None));
+            var budgetSnap = await budgetService.GetSnapshotAsync(CancellationToken.None);
+            Assert.Equal(0m, budgetSnap.ActiveReservedUsd);
+            Assert.Empty(await budgetService.GetActiveReservationsAsync(CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task T19_H6_SqlitePlacementStoreAndHook_RejectGenerationMismatchAndActiveEvacuationHoldWithBudgetRollback()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-placement-h6-genhold-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(FixedNow);
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            // Case 1: Generation incremented in DB (actual=5 vs candidate expected=4)
+            await SeedSandboxRowAsync(dbPath, "sbx-gen-stale", "running", generation: 5);
+
+            await using var placementStore = new SqlitePlacementStore(dbPath);
+            await using var budgetStore = new SqliteBudgetStore(dbPath);
+            var budgetService = new SandboxBudgetService(
+                new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+                budgetStore,
+                time);
+
+            var inventory = new InMemoryPlacementInventory();
+            inventory.UpsertSandbox(new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-gen-stale", state: SandboxState.Running, generation: 4),
+                CreateMetrics()));
+
+            var placement = new SandboxPlacementService(
+                new SandboxPlacementOptions(),
+                inventory,
+                placementStore,
+                budgetService,
+                timeProvider: time);
+
+            var genResult = await placement.PlaceAndReserveAsync(
+                CreateRequest(threadId: "thr-h6-gen", budgetUsd: 3.00m),
+                CancellationToken.None);
+            Assert.False(genResult.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, genResult.Error.Code);
+            Assert.Equal(0m, (await budgetService.GetSnapshotAsync(CancellationToken.None)).ActiveReservedUsd);
+
+            // Case 2: Active HoldKind.Evacuation in lifecycle_holds rejects commit and rolls back budget
+            await SeedSandboxRowAsync(dbPath, "sbx-evac-hold", "running", generation: 2);
+            await SeedLifecycleHoldRowAsync(dbPath, "hold-evac-1", "sbx-evac-hold", "Evacuation", "active");
+
+            var inventory2 = new InMemoryPlacementInventory();
+            inventory2.UpsertSandbox(new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-evac-hold", state: SandboxState.Running, generation: 2),
+                CreateMetrics()));
+
+            var placement2 = new SandboxPlacementService(
+                new SandboxPlacementOptions(),
+                inventory2,
+                placementStore,
+                budgetService,
+                timeProvider: time);
+
+            var evacResult = await placement2.PlaceAndReserveAsync(
+                CreateRequest(threadId: "thr-h6-evac", budgetUsd: 3.50m),
+                CancellationToken.None);
+            Assert.False(evacResult.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, evacResult.Error.Code);
+            Assert.Equal(0m, (await budgetService.GetSnapshotAsync(CancellationToken.None)).ActiveReservedUsd);
+
+            // Case 3: SqlitePlacementReservationPersistenceHook also enforces sandbox_holds Evacuation hold + rolls back budget
+            await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
+            await conn.OpenAsync();
+            await using (var ddl = conn.CreateCommand())
+            {
+                ddl.CommandText = """
+                    CREATE TABLE IF NOT EXISTS sandbox_holds (
+                        hold_id TEXT PRIMARY KEY,
+                        sandbox_id TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        state TEXT NOT NULL
+                    );
+                    INSERT INTO sandbox_holds (hold_id, sandbox_id, kind, state)
+                    VALUES ('sh-1', 'sbx-hook-evac', 'Evacuation', 'active');
+                    """;
+                await ddl.ExecuteNonQueryAsync();
+            }
+
+            await SeedSandboxRowAsync(dbPath, "sbx-hook-evac", "running", generation: 1);
+            var hook = new SqlitePlacementReservationPersistenceHook(new InMemoryConnectionSqliteWriteExecutor(conn));
+            using var hookStore = new InMemoryPlacementStore(hook);
+            var hookInventory = new InMemoryPlacementInventory();
+            hookInventory.UpsertSandbox(new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-hook-evac", state: SandboxState.Running, generation: 1),
+                CreateMetrics()));
+
+            var hookPlacement = new SandboxPlacementService(
+                new SandboxPlacementOptions(),
+                hookInventory,
+                hookStore,
+                budgetService,
+                timeProvider: time);
+
+            var hookResult = await hookPlacement.PlaceAndReserveAsync(
+                CreateRequest(threadId: "thr-h6-hook", budgetUsd: 2.25m),
+                CancellationToken.None);
+            Assert.False(hookResult.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, hookResult.Error.Code);
+            Assert.Equal(0m, (await budgetService.GetSnapshotAsync(CancellationToken.None)).ActiveReservedUsd);
+            Assert.Empty(await hookPlacement.ListActiveReservationsAsync(new SandboxId("sbx-hook-evac"), CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task T19_H20_ZeroEstimateSleepingPaidSandbox_ChecksDispatchCapReservesComputeAndAllowsEmergencyException()
+    {
+        var time = new FakeTimeProvider(FixedNow);
+        var policy = new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m, SoftCapPercent: 80, DispatchCapPercent: 100);
+        var budgetService = new SandboxBudgetService(policy, new InMemoryBudgetStore(), time);
+
+        var inventory = new InMemoryPlacementInventory();
+        inventory.UpsertSandbox(new SandboxPlacementCandidate(
+            CreateSandboxInfo("sbx-sleep-paid", state: SandboxState.Sleeping, generation: 1),
+            CreateMetrics(),
+            ReadinessStage: GuestReadinessStage.Unknown));
+
+        using var store = new InMemoryPlacementStore();
+        var placement = new SandboxPlacementService(
+            new SandboxPlacementOptions(),
+            inventory,
+            store,
+            budgetService,
+            timeProvider: time);
+
+        // 1. With budget headroom, zero-estimate sleeping paid sandbox placement estimates & reserves incremental compute cost
+        var withHeadroom = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-h20-headroom", budgetUsd: 0m, ttl: TimeSpan.FromHours(1)),
+            CancellationToken.None);
+        Assert.True(withHeadroom.IsSuccess);
+        Assert.True(withHeadroom.Value.IsPlaced);
+        Assert.Equal(PlacementCandidateKind.SleepingSandbox, withHeadroom.Value.CandidateKind);
+        Assert.True(withHeadroom.Value.RequiresWake);
+        Assert.True(withHeadroom.Value.Reservation!.ReservedBudgetUsd > 0m);
+        Assert.True((await budgetService.GetSnapshotAsync(CancellationToken.None)).ActiveReservedUsd > 0m);
+        Assert.True(await placement.ReleaseReservationAsync(withHeadroom.Value.Reservation.ReservationId, CancellationToken.None));
+        Assert.Equal(0m, (await budgetService.GetSnapshotAsync(CancellationToken.None)).ActiveReservedUsd);
+
+        // 2. Exhaust monthly budget to 100% dispatch cap ($60 / $60)
+        await budgetService.RecordAccrualAsync(
+            new SandboxCostEstimate(ComputeUsd: 60m, DiskUsd: 0m, SnapshotUsd: 0m),
+            sandboxId: null,
+            CancellationToken.None);
+
+        // Zero-estimate sleeping paid sandbox MUST be denied with BudgetExceeded (never bypass dispatch cap!)
+        var deniedAtCap = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-h20-denied", budgetUsd: 0m, ttl: TimeSpan.FromMinutes(30)),
+            CancellationToken.None);
+        Assert.True(deniedAtCap.IsSuccess);
+        Assert.False(deniedAtCap.Value.IsPlaced);
+        Assert.Equal(NoeErrorCode.BudgetExceeded, deniedAtCap.Value.DenialCode);
+        Assert.Null(deniedAtCap.Value.Reservation);
+
+        // 3. Explicitly authorized emergency lifecycle exception is still permitted at dispatch cap
+        var emergencyAllowed = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-h20-emergency", budgetUsd: 0m, ttl: TimeSpan.FromMinutes(15)),
+            idempotencyKey: "h20-emergency-evac",
+            budgetOptions: BudgetReservationOptions.ForEmergency(BudgetOperationKind.EvacuateSandbox),
+            CancellationToken.None);
+        Assert.True(emergencyAllowed.IsSuccess);
+        Assert.True(emergencyAllowed.Value.IsPlaced);
+        Assert.Equal(new SandboxId("sbx-sleep-paid"), emergencyAllowed.Value.SandboxId);
+    }
+
+    private static async Task SeedSandboxRowAsync(string dbPath, string sandboxId, string state, long generation)
+    {
+        await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO sandboxes (
+                sandbox_id, external_id, provider, pool, runtime_type, shape, region, disk_gb,
+                generation, owner_epoch, state, state_version, trust_group, auto_sleep,
+                idle_timeout_seconds, auto_wake, guest_port, authority_term, created_at_ms, updated_at_ms
+            ) VALUES (
+                $id, $extId, 'agent37', 'default', 'default', '4x16', 'us', 40,
+                $gen, 1, $state, 1, 'private', 1, 3600, 0, 18420, 1, $nowMs, $nowMs
+            )
+            ON CONFLICT(sandbox_id) DO UPDATE SET
+                state = excluded.state,
+                generation = excluded.generation;
+            """;
+        cmd.Parameters.AddWithValue("$id", sandboxId);
+        cmd.Parameters.AddWithValue("$extId", $"ext{sandboxId.Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant()}");
+        cmd.Parameters.AddWithValue("$gen", generation);
+        cmd.Parameters.AddWithValue("$state", state);
+        cmd.Parameters.AddWithValue("$nowMs", FixedNow.ToUnixTimeMilliseconds());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task SeedLifecycleHoldRowAsync(string dbPath, string holdId, string sandboxId, string kind, string state)
+    {
+        await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO lifecycle_holds (
+                hold_id, sandbox_id, kind, owner_ref, state, authority_term, acquired_at_ms
+            ) VALUES (
+                $holdId, $sandboxId, $kind, 'evacuation-test', $state, 1, $nowMs
+            );
+            """;
+        cmd.Parameters.AddWithValue("$holdId", holdId);
+        cmd.Parameters.AddWithValue("$sandboxId", sandboxId);
+        cmd.Parameters.AddWithValue("$kind", kind);
+        cmd.Parameters.AddWithValue("$state", state);
+        cmd.Parameters.AddWithValue("$nowMs", FixedNow.ToUnixTimeMilliseconds());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private static async Task<string?> QueryReservationStateAsync(SqliteConnection connection, LeaseId reservationId)
     {
         await using var cmd = connection.CreateCommand();

@@ -64,14 +64,25 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
 
     /// <inheritdoc />
     public ValueTask<NoeResult<PlacementDecision>> PlaceAndReserveAsync(ReservationRequest request, CancellationToken ct) =>
-        PlaceAndReserveAsync(request, idempotencyKey: null, ct);
+        PlaceAndReserveAsync(request, idempotencyKey: null, budgetOptions: null, ct);
 
     /// <summary>
     /// Scores candidates, checks trust groups and budget, and atomically commits a reservation with explicit or derived idempotency.
     /// </summary>
+    public ValueTask<NoeResult<PlacementDecision>> PlaceAndReserveAsync(
+        ReservationRequest request,
+        string? idempotencyKey,
+        CancellationToken ct) =>
+        PlaceAndReserveAsync(request, idempotencyKey, budgetOptions: null, ct);
+
+    /// <summary>
+    /// Scores candidates, checks trust groups and budget (including explicit emergency lifecycle overrides),
+    /// and atomically commits a reservation with explicit or derived idempotency (T19-H20).
+    /// </summary>
     public async ValueTask<NoeResult<PlacementDecision>> PlaceAndReserveAsync(
         ReservationRequest request,
         string? idempotencyKey,
+        BudgetReservationOptions? budgetOptions,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -134,7 +145,7 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
             LeaseId? budgetReservationId = null;
             decimal reservedBudgetUsd = request.EstimatedBudgetUsd;
 
-            var budgetCheck = await TryReserveBudgetAsync(request, plan, innerCt).ConfigureAwait(false);
+            var budgetCheck = await TryReserveBudgetAsync(request, plan, budgetOptions, innerCt).ConfigureAwait(false);
             if (!budgetCheck.IsAllowed)
             {
                 return NoeResult<PlacementDecision>.Success(new PlacementDecision(
@@ -188,7 +199,8 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 Decision: decision,
                 RuntimeType: plan.RuntimeType,
                 PoolName: plan.PoolName,
-                BudgetReservationId: budgetReservationId);
+                BudgetReservationId: budgetReservationId,
+                ExpectedSandboxGeneration: plan.ExpectedSandboxGeneration);
 
             bool committed = false;
             try
@@ -440,15 +452,53 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
     private async ValueTask<BudgetCheckResult> TryReserveBudgetAsync(
         ReservationRequest request,
         ScoredPlacementPlan plan,
+        BudgetReservationOptions? budgetOptions,
         CancellationToken ct)
     {
         if (_budgetService is null)
             return BudgetCheckResult.Allowed(null, request.EstimatedBudgetUsd);
 
-        bool isScaleUp = plan.CandidateKind == PlacementCandidateKind.NewSandbox;
+        bool isEmergencyLifecycle = budgetOptions?.IsEmergencyLifecycle == true;
+        bool isScaleUp = plan.CandidateKind == PlacementCandidateKind.NewSandbox || plan.RequiresProvisioning;
+        bool isSleepingPaidInstance = plan.CandidateKind == PlacementCandidateKind.SleepingSandbox || plan.RequiresWake;
+        bool isPaidManagedSandbox = plan.CandidateKind is
+            PlacementCandidateKind.NewSandbox or
+            PlacementCandidateKind.SleepingSandbox or
+            PlacementCandidateKind.AwakeSandboxWithRepoAffinity or
+            PlacementCandidateKind.AwakeSandboxWithRoom;
+
         decimal budgetAmount = request.EstimatedBudgetUsd;
 
-        if (budgetAmount == 0m && isScaleUp && plan.SelectedPool is not null)
+        if (isEmergencyLifecycle)
+        {
+            if (budgetAmount <= 0m)
+                return BudgetCheckResult.Allowed(null, 0m);
+
+            string emergencyPurpose = $"sandbox-emergency:{budgetOptions!.OperationKind}:{plan.SandboxId?.Value ?? plan.PoolName ?? "target"}";
+            var emergencyRequest = new BudgetReservationRequest(
+                ProjectId: request.ProjectId,
+                ThreadId: request.ThreadId,
+                SandboxId: plan.SandboxId,
+                ReservedUsd: budgetAmount,
+                Ttl: request.Ttl,
+                AuthorityTerm: request.AuthorityTerm,
+                Purpose: emergencyPurpose);
+
+            NoeResult<BudgetReservation>? emergencyResult = _budgetService is SandboxBudgetService concreteEmergencyBudget
+                ? await concreteEmergencyBudget.ReserveAsync(emergencyRequest, budgetOptions, ct).ConfigureAwait(false)
+                : await _budgetService.ReserveAsync(emergencyRequest, ct).ConfigureAwait(false);
+
+            if (emergencyResult is null)
+                return BudgetCheckResult.Allowed(null, budgetAmount);
+
+            return emergencyResult.IsSuccess
+                ? BudgetCheckResult.Allowed(emergencyResult.Value.ReservationId, emergencyResult.Value.ReservedUsd)
+                : BudgetCheckResult.Denied(emergencyResult.Error.Code, emergencyResult.Error.Message);
+        }
+
+        // For sleeping paid instances (requiring wake) or scale-up provisioning, estimate incremental compute/placement
+        // cost when the caller supplied a zero estimate so waking/provisioning paid compute is accounted for (T19-H20).
+        if (budgetAmount <= 0m && (isScaleUp || isSleepingPaidInstance) && plan.SelectedPool is not null)
         {
             var estimate = await _budgetService.EstimatePlacementAsync(
                 plan.SelectedPool,
@@ -457,13 +507,21 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 estimatedTokenUsd: 0m,
                 ct).ConfigureAwait(false);
 
-            if (estimate is not null && estimate.TotalUsd > 0m)
-                budgetAmount = estimate.TotalUsd;
+            if (estimate is not null)
+            {
+                decimal incrementalUsd = isScaleUp
+                    ? estimate.TotalUsd
+                    : (estimate.ComputeUsd > 0m ? estimate.ComputeUsd : estimate.TotalUsd);
+                if (incrementalUsd > 0m)
+                    budgetAmount = incrementalUsd;
+            }
         }
 
-        if (!isScaleUp && budgetAmount == 0m)
+        // Free user-owned BYO hosts with zero requested budget do not consume cloud sandbox spend.
+        if (!isPaidManagedSandbox && budgetAmount <= 0m)
             return BudgetCheckResult.Allowed(null, 0m);
 
+        // Enforce dispatch cap BEFORE any zero-cost early return for paid managed sandboxes (T19-H20).
         var snapshot = await _budgetService.GetSnapshotAsync(ct).ConfigureAwait(false);
         if (snapshot is not null &&
             (snapshot.State == SandboxBudgetState.DispatchCapReached || !snapshot.CanAcceptNewReservation(budgetAmount)))
@@ -473,9 +531,14 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 $"Sandbox budget dispatch cap reached (projected ${snapshot.ProjectedUsd:F2}, requested ${budgetAmount:F2}, cap ${snapshot.Policy.DispatchCapUsd:F2}).");
         }
 
+        if (!isScaleUp && budgetAmount <= 0m)
+            return BudgetCheckResult.Allowed(null, 0m);
+
         string purpose = isScaleUp
             ? $"sandbox-scale-up:{plan.PoolName}"
-            : $"sandbox-placement:{plan.SandboxId?.Value ?? plan.HostPeerId?.Value ?? "target"}";
+            : isSleepingPaidInstance
+                ? $"sandbox-wake:{plan.SandboxId?.Value ?? plan.PoolName ?? "target"}"
+                : $"sandbox-placement:{plan.SandboxId?.Value ?? plan.HostPeerId?.Value ?? "target"}";
 
         var budgetRequest = new BudgetReservationRequest(
             ProjectId: request.ProjectId,
@@ -486,7 +549,9 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
             AuthorityTerm: request.AuthorityTerm,
             Purpose: purpose);
 
-        var reserveResult = await _budgetService.ReserveAsync(budgetRequest, ct).ConfigureAwait(false);
+        var reserveResult = _budgetService is SandboxBudgetService concreteBudget && budgetOptions is not null
+            ? await concreteBudget.ReserveAsync(budgetRequest, budgetOptions, ct).ConfigureAwait(false)
+            : await _budgetService.ReserveAsync(budgetRequest, ct).ConfigureAwait(false);
         if (reserveResult is null)
             return BudgetCheckResult.Allowed(null, budgetAmount);
 

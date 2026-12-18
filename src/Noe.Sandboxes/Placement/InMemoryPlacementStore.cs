@@ -194,6 +194,20 @@ public sealed class InMemoryPlacementStore : IPlacementStore, IDisposable
             {
                 await _persistenceHook.OnCommittedAsync(record, ct).ConfigureAwait(false);
             }
+            catch (PlacementLifecycleConflictException)
+            {
+                lock (_stateLock)
+                {
+                    _byId.Remove(record.Reservation.ReservationId);
+                    if (_activeByIdempotencyKey.TryGetValue(record.IdempotencyKey, out var mappedId) &&
+                        mappedId == record.Reservation.ReservationId)
+                    {
+                        _activeByIdempotencyKey.Remove(record.IdempotencyKey);
+                    }
+                }
+
+                return false;
+            }
             catch
             {
                 lock (_stateLock)

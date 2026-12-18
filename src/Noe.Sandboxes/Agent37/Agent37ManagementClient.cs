@@ -85,7 +85,7 @@ public sealed class Agent37ManagementClient
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
         Agent37Instance instance = await DeserializeRequiredAsync<Agent37Instance>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(instance.Id, nameof(instance.Id));
+        ValidateResponseInstanceId(instance.Id, validId, response.StatusCode, "GET /v1/instances/{id}");
         return instance;
     }
 
@@ -122,7 +122,7 @@ public sealed class Agent37ManagementClient
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(ack.Id, nameof(ack.Id));
+        ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/start");
 
         return new Agent37StartResult(
             ack.Id,
@@ -133,6 +133,7 @@ public sealed class Agent37ManagementClient
 
     /// <summary>
     /// Sleeps an instance via <c>POST /v1/instances/{id}/sleep</c>.
+    /// Validates exact target instance ID and affirmative sleep status (failing closed on ambiguous acks, T19-H11).
     /// Note: <c>502 memory_not_saved</c> throws <see cref="Agent37ApiException"/> with
     /// <see cref="Agent37ErrorCode.MemoryNotSaved"/> and <c>InstanceLeftSleepingWithoutMemory == true</c>.
     /// </summary>
@@ -146,7 +147,23 @@ public sealed class Agent37ManagementClient
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(ack.Id, nameof(ack.Id));
+        ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/sleep");
+
+        string normalizedStatus = ack.Status?.Trim().ToLowerInvariant() ?? string.Empty;
+        bool isAffirmativeSleep = response.StatusCode == HttpStatusCode.Accepted
+            ? normalizedStatus is "sleeping" or "draining"
+            : normalizedStatus == "sleeping";
+
+        if (!isAffirmativeSleep)
+        {
+            throw Agent37ErrorMapper.CreateProtocolException(
+                response.StatusCode,
+                Agent37ErrorCode.UncertainOutcome,
+                rawCode: "sleep_not_confirmed",
+                message: $"Agent 37 sleep response for instance '{validId}' returned non-affirmative status '{ack.Status ?? "<null>"}' (HTTP {(int)response.StatusCode}).",
+                detail: $"expected={(response.StatusCode == HttpStatusCode.Accepted ? "sleeping|draining" : "sleeping")},actual={ack.Status ?? "<null>"}");
+        }
+
         return ack;
     }
 
@@ -163,7 +180,7 @@ public sealed class Agent37ManagementClient
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(ack.Id, nameof(ack.Id));
+        ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/stop");
         return ack;
     }
 
@@ -180,7 +197,7 @@ public sealed class Agent37ManagementClient
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(ack.Id, nameof(ack.Id));
+        ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/restart");
         return ack;
     }
 
@@ -226,7 +243,7 @@ public sealed class Agent37ManagementClient
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
         Agent37Instance instance = await DeserializeRequiredAsync<Agent37Instance>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(instance.Id, nameof(instance.Id));
+        ValidateResponseInstanceId(instance.Id, validId, response.StatusCode, "PATCH /v1/instances/{id}");
         return instance;
     }
 
@@ -247,6 +264,8 @@ public sealed class Agent37ManagementClient
     /// <summary>
     /// Deletes an instance via <c>DELETE /v1/instances/{id}</c>.
     /// Treats <c>404 not_found</c> as idempotent deletion success (F03 §4.4).
+    /// Fails closed with <see cref="Agent37ApiException"/> (<see cref="Agent37ErrorCode.ProtocolError"/> or
+    /// <see cref="Agent37ErrorCode.UncertainOutcome"/>) if the response ID mismatches or <c>deleted</c> is missing or <c>false</c> (T19-H11).
     /// Callers using <see cref="Agent37SandboxProvider.DeleteAsync"/> must supply a verified <see cref="DeletionReceiptId"/>.
     /// </summary>
     public async Task<Agent37DeleteResult> DeleteInstanceAsync(SandboxExternalId id, CancellationToken ct = default)
@@ -261,9 +280,9 @@ public sealed class Agent37ManagementClient
         if (!response.IsSuccessStatusCode)
             throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
 
-        Agent37DeleteAck ack = await DeserializeRequiredAsync<Agent37DeleteAck>(response, ct).ConfigureAwait(false);
-        Agent37IdValidator.ValidateInstanceId(ack.Id, nameof(ack.Id));
-        return new Agent37DeleteResult(ack.Id, ack.Deleted, WasAlreadyDeleted: false);
+        string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        Agent37DeleteAck ack = ParseStrictDeleteAck(body, validId, response.StatusCode);
+        return new Agent37DeleteResult(ack.Id, Deleted: true, WasAlreadyDeleted: false);
     }
 
     /// <summary>
@@ -617,6 +636,101 @@ public sealed class Agent37ManagementClient
         {
             foreach (string key in request.Env.Keys)
                 Agent37IdValidator.ValidateEnvVarName(key, nameof(request));
+        }
+    }
+
+    private static void ValidateResponseInstanceId(
+        string? actualId,
+        string expectedId,
+        HttpStatusCode statusCode,
+        string operation)
+    {
+        if (string.IsNullOrWhiteSpace(actualId) || !Agent37IdValidator.IsValidInstanceId(actualId))
+        {
+            throw Agent37ErrorMapper.CreateProtocolException(
+                statusCode,
+                Agent37ErrorCode.ProtocolError,
+                rawCode: "invalid_instance_id",
+                message: $"Agent 37 {operation} returned an invalid or missing instance id '{actualId ?? "<null>"}' (expected '{expectedId}').",
+                detail: $"expected={expectedId},actual={actualId ?? "<null>"}");
+        }
+
+        if (!string.Equals(actualId, expectedId, StringComparison.Ordinal))
+        {
+            throw Agent37ErrorMapper.CreateProtocolException(
+                statusCode,
+                Agent37ErrorCode.ProtocolError,
+                rawCode: "instance_id_mismatch",
+                message: $"Agent 37 {operation} returned mismatched instance id '{actualId}' (expected '{expectedId}').",
+                detail: $"expected={expectedId},actual={actualId}");
+        }
+    }
+
+    private static Agent37DeleteAck ParseStrictDeleteAck(string body, string expectedId, HttpStatusCode statusCode)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            throw Agent37ErrorMapper.CreateProtocolException(
+                statusCode,
+                Agent37ErrorCode.ProtocolError,
+                rawCode: "empty_delete_ack",
+                message: $"Agent 37 DELETE /v1/instances/{expectedId} returned an empty response body.");
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                throw Agent37ErrorMapper.CreateProtocolException(
+                    statusCode,
+                    Agent37ErrorCode.ProtocolError,
+                    rawCode: "malformed_delete_ack",
+                    message: $"Agent 37 DELETE /v1/instances/{expectedId} returned a non-object JSON payload.");
+            }
+
+            string? actualId = root.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                ? idEl.GetString()
+                : null;
+            ValidateResponseInstanceId(actualId, expectedId, statusCode, "DELETE /v1/instances/{id}");
+
+            if (!root.TryGetProperty("deleted", out JsonElement deletedEl) ||
+                (deletedEl.ValueKind != JsonValueKind.True && deletedEl.ValueKind != JsonValueKind.False))
+            {
+                throw Agent37ErrorMapper.CreateProtocolException(
+                    statusCode,
+                    Agent37ErrorCode.ProtocolError,
+                    rawCode: "missing_deleted_flag",
+                    message: $"Agent 37 DELETE /v1/instances/{expectedId} response omitted the required boolean 'deleted' confirmation flag.");
+            }
+
+            if (deletedEl.ValueKind != JsonValueKind.True)
+            {
+                throw Agent37ErrorMapper.CreateProtocolException(
+                    statusCode,
+                    Agent37ErrorCode.UncertainOutcome,
+                    rawCode: "delete_not_confirmed",
+                    message: $"Agent 37 DELETE /v1/instances/{expectedId} returned deleted=false; deletion is unconfirmed and must not be reported deleted.",
+                    detail: $"id={actualId},deleted=false");
+            }
+
+            return new Agent37DeleteAck(actualId!, Deleted: true);
+        }
+        catch (JsonException ex)
+        {
+            throw new Agent37ApiException(
+                new Agent37Error(
+                    StatusCode: statusCode,
+                    Code: Agent37ErrorCode.ProtocolError,
+                    RawCode: "invalid_delete_json",
+                    Message: $"Agent 37 DELETE /v1/instances/{expectedId} returned invalid JSON.",
+                    Plane: Agent37ErrorPlane.Management,
+                    IsFlatEnvelope: false,
+                    IsRetryable: false,
+                    RequiresNeedsYou: false,
+                    InstanceLeftSleepingWithoutMemory: false),
+                ex);
         }
     }
 

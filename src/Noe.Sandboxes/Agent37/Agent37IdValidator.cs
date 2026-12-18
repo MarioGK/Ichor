@@ -130,18 +130,19 @@ public static partial class Agent37IdValidator
     }
 
     /// <summary>
-    /// Validates a relative guest HTTP path. Rejects <c>/health</c> (edge-reserved), traversal, schemes, and control characters.
+    /// Validates a relative guest HTTP path. Rejects <c>/health</c> (edge-reserved, including with query,
+    /// fragment, trailing/repeated slashes, or percent-encoding), traversal, schemes, and control characters (T19-L1).
     /// </summary>
     public static string ValidateGuestPath(string? path, string? paramName = null)
     {
-        if (!SandboxDefaults.IsValidGuestPath(path))
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/'))
         {
             throw new ArgumentException(
                 "Invalid Agent 37 guest path. Path must start with '/' and must not target the edge-reserved '/health' route.",
                 paramName ?? nameof(path));
         }
 
-        string value = path!;
+        string value = path;
         if (value.StartsWith("//", StringComparison.Ordinal) ||
             value.Contains('\\', StringComparison.Ordinal) ||
             value.Contains("..", StringComparison.Ordinal) ||
@@ -163,8 +164,89 @@ public static partial class Agent37IdValidator
             }
         }
 
+        int queryOrFragmentIndex = value.IndexOfAny(['?', '#']);
+        string rawPathPart = queryOrFragmentIndex >= 0 ? value[..queryOrFragmentIndex] : value;
+
+        string decodedPathPart;
+        try
+        {
+            decodedPathPart = Uri.UnescapeDataString(rawPathPart);
+        }
+        catch (UriFormatException ex)
+        {
+            throw new ArgumentException(
+                "Invalid Agent 37 guest path. Malformed percent-encoding in URI path.",
+                paramName ?? nameof(path),
+                ex);
+        }
+
+        if (decodedPathPart.Contains('\\', StringComparison.Ordinal) ||
+            decodedPathPart.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "Invalid Agent 37 guest path. Traversal characters are not allowed.",
+                paramName ?? nameof(path));
+        }
+
+        foreach (char c in decodedPathPart)
+        {
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                throw new ArgumentException(
+                    "Invalid Agent 37 guest path. Control and whitespace characters are not allowed.",
+                    paramName ?? nameof(path));
+            }
+        }
+
+        string normalizedRawPath = NormalizeGuestPathComponent(rawPathPart);
+        string normalizedDecodedPath = NormalizeGuestPathComponent(decodedPathPart);
+
+        if (IsReservedGuestPath(normalizedRawPath) ||
+            IsReservedGuestPath(normalizedDecodedPath) ||
+            !SandboxDefaults.IsValidGuestPath(normalizedRawPath) ||
+            !SandboxDefaults.IsValidGuestPath(normalizedDecodedPath))
+        {
+            throw new ArgumentException(
+                "Invalid Agent 37 guest path. Path must start with '/' and must not target the edge-reserved '/health' route.",
+                paramName ?? nameof(path));
+        }
+
         return value;
     }
+
+    private static string NormalizeGuestPathComponent(string pathPart)
+    {
+        if (string.IsNullOrEmpty(pathPart))
+            return string.Empty;
+
+        Span<char> buffer = pathPart.Length <= 256 ? stackalloc char[pathPart.Length] : new char[pathPart.Length];
+        int length = 0;
+        bool previousSlash = false;
+
+        foreach (char c in pathPart)
+        {
+            if (c == '/')
+            {
+                if (previousSlash)
+                    continue;
+                previousSlash = true;
+            }
+            else
+            {
+                previousSlash = false;
+            }
+
+            buffer[length++] = c;
+        }
+
+        while (length > 1 && buffer[length - 1] == '/')
+            length--;
+
+        return new string(buffer[..length]);
+    }
+
+    private static bool IsReservedGuestPath(string normalizedPath) =>
+        string.Equals(normalizedPath, "/health", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Validates an Agent 37 host suffix (e.g., <c>agent37.app</c>).

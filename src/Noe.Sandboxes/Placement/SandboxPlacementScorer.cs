@@ -16,7 +16,8 @@ internal sealed record ScoredPlacementPlan(
     bool RequiresProvisioning,
     SandboxPoolConfig? SelectedPool,
     string Reason,
-    NoeErrorCode? DenialCode = null);
+    NoeErrorCode? DenialCode = null,
+    JournalGeneration? ExpectedSandboxGeneration = null);
 
 /// <summary>
 /// Deterministic placement scorer implementing §10.9 priority classes, §7.6 trust-group enforcement via
@@ -162,8 +163,9 @@ internal static class SandboxPlacementScorer
                 OwnerEpoch: winner.Candidate.Sandbox.OwnerEpoch,
                 RequiresWake: false,
                 RequiresProvisioning: false,
-                SelectedPool: null,
-                Reason: $"Placed on awake sandbox '{winner.Candidate.Sandbox.SandboxId.Value}' with warm project/repo affinity (remaining slots={winner.RemainingTurnSlots}).");
+                SelectedPool: ResolvePoolForSandbox(winner.Candidate.Sandbox, poolsByName),
+                Reason: $"Placed on awake sandbox '{winner.Candidate.Sandbox.SandboxId.Value}' with warm project/repo affinity (remaining slots={winner.RemainingTurnSlots}).",
+                ExpectedSandboxGeneration: winner.Candidate.Sandbox.Generation);
         }
 
         // Tier 3: Awake sandbox with room (best-fit bin-packing)
@@ -181,8 +183,9 @@ internal static class SandboxPlacementScorer
                 OwnerEpoch: winner.Candidate.Sandbox.OwnerEpoch,
                 RequiresWake: false,
                 RequiresProvisioning: false,
-                SelectedPool: null,
-                Reason: $"Placed on awake sandbox '{winner.Candidate.Sandbox.SandboxId.Value}' via best-fit bin-packing (remaining slots={winner.RemainingTurnSlots}).");
+                SelectedPool: ResolvePoolForSandbox(winner.Candidate.Sandbox, poolsByName),
+                Reason: $"Placed on awake sandbox '{winner.Candidate.Sandbox.SandboxId.Value}' via best-fit bin-packing (remaining slots={winner.RemainingTurnSlots}).",
+                ExpectedSandboxGeneration: winner.Candidate.Sandbox.Generation);
         }
 
         // Tier 4: Sleeping sandbox (preferring warm affinity, explicitly RequiresWake = true, never auto-waking)
@@ -200,10 +203,11 @@ internal static class SandboxPlacementScorer
                 OwnerEpoch: winner.Candidate.Sandbox.OwnerEpoch,
                 RequiresWake: true,
                 RequiresProvisioning: false,
-                SelectedPool: null,
+                SelectedPool: ResolvePoolForSandbox(winner.Candidate.Sandbox, poolsByName),
                 Reason: winner.HasWarmAffinity
                     ? $"Selected sleeping sandbox '{winner.Candidate.Sandbox.SandboxId.Value}' with warm affinity; explicit wake required."
-                    : $"Selected sleeping sandbox '{winner.Candidate.Sandbox.SandboxId.Value}'; explicit wake required.");
+                    : $"Selected sleeping sandbox '{winner.Candidate.Sandbox.SandboxId.Value}'; explicit wake required.",
+                ExpectedSandboxGeneration: winner.Candidate.Sandbox.Generation);
         }
 
         // Tier 5: Scale up a new sandbox in a matching pool
@@ -256,6 +260,22 @@ internal static class SandboxPlacementScorer
             RequiresProvisioning: true,
             SelectedPool: targetPool,
             Reason: $"No eligible existing sandbox fits; provisioning new sandbox in pool '{targetPool.Name}' ({targetPool.RuntimeType}, {targetPool.Shape.DisplayLabel}, {targetPool.DiskGb} GB).");
+    }
+
+    internal static SandboxPoolConfig ResolvePoolForSandbox(
+        SandboxInfo sandbox,
+        IReadOnlyDictionary<string, SandboxPoolConfig> poolsByName)
+    {
+        if (poolsByName.TryGetValue(sandbox.PoolName, out var configured))
+            return configured;
+
+        return new SandboxPoolConfig(
+            Name: sandbox.PoolName,
+            RuntimeType: sandbox.RuntimeType,
+            Region: sandbox.Region,
+            Shape: sandbox.Shape,
+            DiskGb: sandbox.DiskGb,
+            TrustGroups: sandbox.TrustGroups);
     }
 
     internal static SandboxPoolType ResolveRequiredRuntime(
