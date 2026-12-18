@@ -1,0 +1,160 @@
+<article id="msg-@Model.Id"
+         class="@CssClass"
+         data-kind="@KindKey"
+         data-block-id="@Model.BlockId"
+         aria-label="@AriaLabel"
+         @attributes="AdditionalAttributes">
+    @if (Model.Kind == NoeMessageKind.System)
+    {
+        <div>
+            @if (!string.IsNullOrWhiteSpace(Model.Markdown))
+            {
+                <NoeMarkdownBlock BlockId="@Model.BlockId" Markdown="@Model.Markdown" />
+            }
+            else if (!string.IsNullOrWhiteSpace(Model.BodyText))
+            {
+                <span>@Model.BodyText</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(Model.TimestampLabel))
+            {
+                <time class="noe-msg__time" datetime="@IsoTimestamp" style="margin-left:var(--noe-space-2);">@Model.TimestampLabel</time>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="noe-msg__avatar">
+            <NoeAvatar Label="@Model.AuthorLabel"
+                       Initials="@Model.AuthorInitials"
+                       ImageUrl="@Model.AuthorAvatarUrl"
+                       IsBot="@(Model.Kind == NoeMessageKind.Bot)"
+                       AccentHex="@Model.AuthorAccentHex"
+                       Size="NoeSize.Md" />
+        </div>
+        <div class="noe-msg__content">
+            <header class="noe-msg__header">
+                <span class="noe-msg__author">@Model.AuthorLabel</span>
+                @if (Model.Specialist is { } role)
+                {
+                    <NoeSpecialistBadge Role="@role" />
+                }
+                @if (Model.Kind == NoeMessageKind.Aside)
+                {
+                    <NoeBadge Icon="eye" Text="aside" Outline="true" Title="Aside message — does not wake the Project Bot" />
+                }
+                @if (!string.IsNullOrWhiteSpace(Model.RunAs))
+                {
+                    <NoeBadge Variant="NoeBadgeVariant.Mono"
+                              Icon="shield"
+                              Text="@($"runAs {Model.RunAs}")"
+                              Title="Execution principal" />
+                }
+                @if (!string.IsNullOrWhiteSpace(Model.TimestampLabel))
+                {
+                    <time class="noe-msg__time" datetime="@IsoTimestamp" title="@IsoTimestamp">@Model.TimestampLabel</time>
+                }
+            </header>
+
+            <div class="noe-msg__body">
+                @if (!string.IsNullOrWhiteSpace(Model.Markdown))
+                {
+                    <NoeMarkdownBlock BlockId="@Model.BlockId" Markdown="@Model.Markdown" Immutable="@(!Model.IsStreaming)" />
+                }
+                else if (!string.IsNullOrWhiteSpace(Model.BodyText))
+                {
+                    <div id="@Model.BlockId" class="noe-msg-tail">@Model.BodyText</div>
+                }
+
+                @if (Model.IsStreaming || !string.IsNullOrEmpty(Model.TailText))
+                {
+                    <div id="@TailBlockId" class="noe-msg-tail" aria-live="polite">@Model.TailText</div>
+                }
+
+                @ChildContent
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(Model.DeliveryState) || Model.ReplyCount > 0 || !string.IsNullOrWhiteSpace(Model.ReplyHref))
+            {
+                <footer class="noe-msg__footer">
+                    @if (!string.IsNullOrWhiteSpace(Model.DeliveryState))
+                    {
+                        <span class="noe-msg__ticks" title="@($"Delivery: {Model.DeliveryState}")">
+                            <NoeIcon Name="check" Size="NoeSize.Xs" />
+                            <span>@Model.DeliveryState</span>
+                        </span>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(Model.ReplyHref))
+                    {
+                        var replyHref = NoeDisplayHelpers.SanitizeUrl(Model.ReplyHref) ?? "#";
+                        var replyGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.ReplyFragUrl);
+                        <a class="noe-muted"
+                           href="@replyHref"
+                           data-nav="@(Model.ReplyFragUrl is not null ? string.Empty : null)"
+                           data-frag="@Model.ReplyFragUrl"
+                           data-on:click__prevent="@(replyGet.Length > 0 ? replyGet : null)">
+                            @(Model.ReplyCount > 0
+                                ? $"{Model.ReplyCount.ToString(CultureInfo.InvariantCulture)} {(Model.ReplyCount == 1 ? "reply" : "replies")}"
+                                : "Reply in thread")
+                        </a>
+                    }
+                </footer>
+            }
+        </div>
+
+        @if (Model.ShowActions)
+        {
+            <div class="noe-msg__actions" role="toolbar" aria-label="Message actions">
+                @if (!string.IsNullOrWhiteSpace(Model.ReplyHref))
+                {
+                    var replyHref = NoeDisplayHelpers.SanitizeUrl(Model.ReplyHref) ?? "#";
+                    var replyGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.ReplyFragUrl);
+                    <a class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
+                       href="@replyHref"
+                       aria-label="Reply in thread"
+                       data-nav="@(Model.ReplyFragUrl is not null ? string.Empty : null)"
+                       data-frag="@Model.ReplyFragUrl"
+                       data-on:click__prevent="@(replyGet.Length > 0 ? replyGet : null)">
+                        <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+                    </a>
+                }
+                <button type="button"
+                        class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
+                        aria-label="Copy message link"
+                        data-on:click="@($"navigator.clipboard?.writeText(location.origin + location.pathname + '#msg-{NoeDisplayHelpers.EscapeJsSingleQuoted(Model.Id)}')")">
+                    <NoeIcon Name="copy" Size="NoeSize.Xs" />
+                </button>
+            </div>
+        }
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public NoeMessageModel Model { get; set; } = new("0", "blk-0", NoeMessageKind.Bot, "Bot");
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string KindKey => Model.Kind switch
+    {
+        NoeMessageKind.User => "user",
+        NoeMessageKind.System => "system",
+        NoeMessageKind.Aside => "aside",
+        _ => "bot"
+    };
+
+    private string TailBlockId => !string.IsNullOrWhiteSpace(Model.Markdown) ? $"{Model.BlockId}-tail" : Model.BlockId;
+    private string? IsoTimestamp => Model.Timestamp?.ToString("O", CultureInfo.InvariantCulture);
+
+    private string AriaLabel => Model.Kind switch
+    {
+        NoeMessageKind.Aside => $"Aside from {Model.AuthorLabel}",
+        NoeMessageKind.System => "System message",
+        _ => $"Message from {Model.AuthorLabel}"
+    };
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses(
+        "noe-msg",
+        $"noe-msg--{KindKey}",
+        Model.IsStreaming ? "noe-msg--streaming" : null,
+        Class) ?? "noe-msg";
+}

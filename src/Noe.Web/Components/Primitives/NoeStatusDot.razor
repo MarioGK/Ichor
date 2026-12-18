@@ -1,0 +1,40 @@
+<span class="@CssClass"
+      data-status="@StatusKey"
+      role="@(Decorative ? null : "img")"
+      aria-label="@(Decorative ? null : ResolvedLabel)"
+      aria-hidden="@(Decorative ? "true" : null)"
+      title="@(Decorative ? null : ResolvedLabel)"
+      @attributes="AdditionalAttributes"></span>
+
+@code {
+    [Parameter] public NoeBotStatus Status { get; set; } = NoeBotStatus.Idle;
+    [Parameter] public bool NeedsYou { get; set; }
+    [Parameter] public NoeSize Size { get; set; } = NoeSize.Md;
+    [Parameter] public bool Cutout { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public bool Decorative { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string StatusKey => NeedsYou ? "needs-you" : NoeDisplayHelpers.StatusKey(Status);
+
+    private string ResolvedLabel => !string.IsNullOrWhiteSpace(Label)
+        ? Label
+        : NeedsYou
+            ? "Needs you"
+            : NoeDisplayHelpers.StatusLabel(Status);
+
+    private string? SizeClass => Size switch
+    {
+        NoeSize.Xs or NoeSize.Sm => "noe-status-dot--sm",
+        NoeSize.Lg or NoeSize.Xl => "noe-status-dot--lg",
+        _ => null
+    };
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses(
+        "noe-status-dot",
+        $"noe-status-dot--{StatusKey}",
+        SizeClass,
+        Cutout ? "noe-status-dot--cutout" : null,
+        Class) ?? "noe-status-dot";
+}

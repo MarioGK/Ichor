@@ -1,0 +1,35 @@
+<div class="@CssClass" role="group" aria-label="@ResolvedAriaLabel" @attributes="AdditionalAttributes">
+    @foreach (var item in VisibleItems)
+    {
+        <NoeAvatar Label="@item.Label"
+                   Initials="@item.Initials"
+                   ImageUrl="@item.ImageUrl"
+                   Size="@Size"
+                   IsBot="@item.IsBot"
+                   Presence="@item.Presence"
+                   AccentHex="@item.AccentHex"
+                   Title="@(item.Title ?? item.Label)" />
+    }
+    @if (OverflowCount > 0)
+    {
+        <span class="noe-avatar-stack__overflow"
+              title="@OverflowTitle"
+              aria-label="@($"{OverflowCount.ToString(CultureInfo.InvariantCulture)} more")">+@OverflowCount.ToString(CultureInfo.InvariantCulture)</span>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<NoeAvatarItem> Items { get; set; } = [];
+    [Parameter] public int MaxVisible { get; set; } = 4;
+    [Parameter] public NoeSize Size { get; set; } = NoeSize.Sm;
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private int SafeMaxVisible => Math.Max(0, MaxVisible);
+    private IEnumerable<NoeAvatarItem> VisibleItems => Items.Take(SafeMaxVisible);
+    private int OverflowCount => Math.Max(0, Items.Count - SafeMaxVisible);
+    private string OverflowTitle => string.Join(", ", Items.Skip(SafeMaxVisible).Select(static i => i.Label));
+    private string ResolvedAriaLabel => AriaLabel ?? $"{Items.Count.ToString(CultureInfo.InvariantCulture)} {(Items.Count == 1 ? "person" : "people")}";
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-avatar-stack", Class) ?? "noe-avatar-stack";
+}

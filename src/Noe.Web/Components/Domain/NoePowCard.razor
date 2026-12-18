@@ -1,0 +1,176 @@
+<section id="pow-@Model.RoundId"
+         class="@CssClass"
+         aria-label="@($"{Model.Title} proof of work")"
+         @attributes="AdditionalAttributes">
+    <header class="noe-pow-card__header">
+        <div style="display:flex;align-items:center;gap:var(--noe-space-2);min-width:0;">
+            <strong class="noe-truncate" style="font-size:var(--noe-text-sm);">@Model.Title</strong>
+            <span class="noe-pow-card__round">round @Model.RoundId</span>
+        </div>
+        <NoeVerifiedChip State="@Model.State" Label="@Model.VerifiedAtLabel" />
+    </header>
+
+    <div class="noe-pow-card__diff-summary">
+        <span class="noe-badge noe-badge--mono">@NoeDisplayHelpers.ShortSha(Model.BaseSha)</span>
+        <span class="noe-faint" aria-hidden="true">→</span>
+        <span class="noe-badge noe-badge--mono">@NoeDisplayHelpers.ShortSha(Model.HeadSha)</span>
+        @if (Model.FilesChanged > 0)
+        {
+            <span class="noe-muted">@Model.FilesChanged.ToString(CultureInfo.InvariantCulture) @(Model.FilesChanged == 1 ? "file" : "files")</span>
+        }
+        <span style="color:var(--noe-diff-add-fg);">+@Model.Additions.ToString(CultureInfo.InvariantCulture)</span>
+        <span style="color:var(--noe-diff-del-fg);">-@Model.Deletions.ToString(CultureInfo.InvariantCulture)</span>
+        @if (!string.IsNullOrWhiteSpace(Model.EnvironmentDigest))
+        {
+            <span class="noe-faint">env @NoeDisplayHelpers.ShortSha(Model.EnvironmentDigest, 8)</span>
+        }
+    </div>
+
+    <div data-section="facts"
+         role="region"
+         aria-label="Observed facts (verified evidence)"
+         style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+            <span style="display:inline-flex;align-items:center;gap:var(--noe-space-1);font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">
+                <NoeIcon Name="shield" Size="NoeSize.Xs" />
+                <span>Facts</span>
+            </span>
+            <NoeBadge Variant="NoeBadgeVariant.Verified" Text="Runner evidence" />
+        </div>
+        <div class="noe-pow-card__checks" role="list" aria-label="Verification checks">
+            @if (Model.Facts.Count == 0)
+            {
+                <div class="noe-check-row" role="listitem">
+                    <span class="noe-muted">No recorded check evidence yet.</span>
+                </div>
+            }
+            else
+            {
+                @foreach (var check in Model.Facts)
+                {
+                    <div class="noe-check-row" role="listitem" data-outcome="@OutcomeKey(check.Outcome)">
+                        <span style="color:@OutcomeColor(check.Outcome);" aria-label="@OutcomeLabel(check.Outcome)">
+                            <NoeIcon Name="@OutcomeIcon(check.Outcome)" Size="NoeSize.Xs" />
+                        </span>
+                        <span class="noe-check-row__name">@check.Name</span>
+                        @if (!string.IsNullOrWhiteSpace(check.Digest))
+                        {
+                            <span class="noe-faint noe-mono">@NoeDisplayHelpers.ShortSha(check.Digest, 8)</span>
+                        }
+                        @if (check.Duration is { } dur)
+                        {
+                            <span class="noe-check-row__dur">@NoeDisplayHelpers.FormatDuration(dur)</span>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    @if (Model.Claims is { Count: > 0 })
+    {
+        <div data-section="claims"
+             role="region"
+             aria-label="Author claims (unverified)"
+             style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);padding:var(--noe-space-2);border:1px dashed var(--noe-border-strong);border-radius:var(--noe-radius-sm);background:var(--noe-surface-1);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+                <span style="display:inline-flex;align-items:center;gap:var(--noe-space-1);font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text-muted);">
+                    <NoeIcon Name="eye" Size="NoeSize.Xs" />
+                    <span>Claims</span>
+                </span>
+                <NoeBadge Outline="true" Text="Unverified" />
+            </div>
+            <ul style="padding-left:var(--noe-space-4);display:flex;flex-direction:column;gap:2px;font-size:var(--noe-text-xs);color:var(--noe-text-muted);">
+                @foreach (var claim in Model.Claims)
+                {
+                    <li>@claim</li>
+                }
+            </ul>
+        </div>
+    }
+
+    @if (DiffAction.Length > 0 || SafePrUrl is not null || MergeAction.Length > 0)
+    {
+        <div class="noe-pow-card__actions">
+            @if (DiffAction.Length > 0)
+            {
+                <button type="button"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
+                        data-on:click="@DiffAction">
+                    View diff
+                </button>
+            }
+            @if (SafePrUrl is not null)
+            {
+                <a class="noe-btn noe-btn--ghost noe-btn--sm"
+                   href="@SafePrUrl"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    <NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />
+                    <span>Open PR</span>
+                </a>
+            }
+            @if (MergeAction.Length > 0 && Model.State == NoeVerificationState.Verified)
+            {
+                <button type="button"
+                        class="noe-btn noe-btn--primary noe-btn--sm"
+                        data-on:click="@MergeAction">
+                    <NoeIcon Name="git-merge" Size="NoeSize.Xs" />
+                    <span>Merge</span>
+                </button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public NoePowModel Model { get; set; } = new("0", "Verification", NoeVerificationState.Pending, "", "", []);
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string StateClass => Model.State switch
+    {
+        NoeVerificationState.Verified => "noe-pow-card--verified",
+        NoeVerificationState.Failed => "noe-pow-card--failed",
+        NoeVerificationState.Pending => "noe-pow-card--pending",
+        _ => string.Empty
+    };
+
+    private string DiffAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.DiffFragUrl);
+    private string MergeAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.MergeActionUrl);
+    private string? SafePrUrl => NoeDisplayHelpers.SanitizeUrl(Model.PrUrl);
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-pow-card", StateClass, Class) ?? "noe-pow-card";
+
+    private static string OutcomeKey(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "passed",
+        NoeCheckOutcome.Failed => "failed",
+        NoeCheckOutcome.Running => "running",
+        _ => "skipped"
+    };
+
+    private static string OutcomeLabel(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "Passed",
+        NoeCheckOutcome.Failed => "Failed",
+        NoeCheckOutcome.Running => "Running",
+        _ => "Skipped"
+    };
+
+    private static string OutcomeIcon(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "check-circle",
+        NoeCheckOutcome.Failed => "x",
+        NoeCheckOutcome.Running => "clock",
+        _ => "square"
+    };
+
+    private static string OutcomeColor(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "var(--noe-verified)",
+        NoeCheckOutcome.Failed => "var(--noe-status-failed)",
+        NoeCheckOutcome.Running => "var(--noe-status-working)",
+        _ => "var(--noe-text-faint)"
+    };
+}

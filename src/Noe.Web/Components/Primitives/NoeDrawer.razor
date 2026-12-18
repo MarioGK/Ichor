@@ -1,0 +1,70 @@
+<aside id="@Id"
+       popover="@PopoverMode"
+       class="@CssClass"
+       data-drawer="@Id"
+       data-open="@(Open ? "true" : null)"
+       role="region"
+       aria-labelledby="@TitleId"
+       aria-label="@(TitleId is null ? (AriaLabel ?? "Drawer") : null)"
+       @attributes="AdditionalAttributes">
+    @if (Title is not null || HeaderActions is not null || ShowCloseButton)
+    {
+        <header class="noe-drawer__header">
+            @if (Title is not null)
+            {
+                <h2 id="@TitleId" class="noe-pane__title">@Title</h2>
+            }
+            <div style="display:flex;align-items:center;gap:var(--noe-space-1);">
+                @HeaderActions
+                @if (ShowCloseButton)
+                {
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
+                            popovertarget="@Id"
+                            popovertargetaction="hide"
+                            aria-label="@CloseAriaLabel">
+                        <NoeIcon Name="x" Size="NoeSize.Sm" />
+                    </button>
+                }
+            </div>
+        </header>
+    }
+    <div class="noe-drawer__body">
+        @ChildContent
+    </div>
+    @if (Footer is not null)
+    {
+        <footer class="noe-drawer__footer">@Footer</footer>
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = string.Empty;
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public NoeDrawerPlacement Placement { get; set; } = NoeDrawerPlacement.Right;
+    [Parameter] public string PopoverMode { get; set; } = "auto";
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public bool ShowCloseButton { get; set; } = true;
+    [Parameter] public RenderFragment? HeaderActions { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string? TitleId => !string.IsNullOrWhiteSpace(Title) ? $"{Id}-title" : null;
+    private string CloseAriaLabel => !string.IsNullOrWhiteSpace(Title) ? $"Close {Title}" : "Close drawer";
+
+    private string PlacementClass => Placement switch
+    {
+        NoeDrawerPlacement.Left => "noe-drawer--left",
+        NoeDrawerPlacement.Bottom => "noe-drawer--bottom",
+        _ => "noe-drawer--right"
+    };
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses(
+        "noe-drawer",
+        PlacementClass,
+        Open ? "is-open" : null,
+        Class) ?? "noe-drawer";
+}

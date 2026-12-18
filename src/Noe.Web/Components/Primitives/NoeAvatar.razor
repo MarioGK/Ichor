@@ -1,0 +1,84 @@
+<span class="@CssClass"
+      style="@AccentStyle"
+      role="img"
+      aria-label="@ResolvedAriaLabel"
+      title="@ResolvedTitle"
+      @attributes="AdditionalAttributes">
+    @if (SafeImageUrl is not null)
+    {
+        <img src="@SafeImageUrl" alt="@Label" loading="lazy" />
+    }
+    else if (IsBot && string.IsNullOrWhiteSpace(Initials))
+    {
+        <NoeIcon Name="bot" Size="@IconSize" />
+    }
+    else
+    {
+        @ResolvedInitials
+    }
+    @if (Status is { } status)
+    {
+        <span class="noe-avatar__status">
+            <NoeStatusDot Status="@status" Size="NoeSize.Sm" Cutout="true" Decorative="true" />
+        </span>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter] public string? Initials { get; set; }
+    [Parameter] public string? ImageUrl { get; set; }
+    [Parameter] public NoeSize Size { get; set; } = NoeSize.Md;
+    [Parameter] public bool IsBot { get; set; }
+    [Parameter] public bool Square { get; set; }
+    [Parameter] public NoePresenceState Presence { get; set; } = NoePresenceState.None;
+    [Parameter] public NoeBotStatus? Status { get; set; }
+    [Parameter] public string? AccentHex { get; set; }
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string? SafeImageUrl => NoeDisplayHelpers.SanitizeUrl(ImageUrl);
+    private string ResolvedInitials => NoeDisplayHelpers.GetInitials(Label, Initials);
+    private string? AccentStyle => NoeDisplayHelpers.BuildAccentStyle(AccentHex);
+
+    private string ResolvedAriaLabel => Presence switch
+    {
+        NoePresenceState.Online => $"{Label} (online)",
+        NoePresenceState.Away => $"{Label} (away)",
+        _ => Status is { } s ? $"{Label} ({NoeDisplayHelpers.StatusLabel(s)})" : Label
+    };
+
+    private string ResolvedTitle => Title ?? ResolvedAriaLabel;
+
+    private NoeSize IconSize => Size switch
+    {
+        NoeSize.Xs => NoeSize.Xs,
+        NoeSize.Sm => NoeSize.Xs,
+        NoeSize.Lg or NoeSize.Xl => NoeSize.Md,
+        _ => NoeSize.Sm
+    };
+
+    private string SizeClass => Size switch
+    {
+        NoeSize.Xs => "noe-avatar--xs",
+        NoeSize.Sm => "noe-avatar--sm",
+        NoeSize.Lg or NoeSize.Xl => "noe-avatar--lg",
+        _ => "noe-avatar--md"
+    };
+
+    private string? PresenceClass => Presence switch
+    {
+        NoePresenceState.Online => "noe-avatar--online",
+        NoePresenceState.Away => "noe-avatar--away",
+        _ => null
+    };
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses(
+        "noe-avatar",
+        SizeClass,
+        IsBot ? "noe-avatar--bot" : null,
+        Square && !IsBot ? "noe-avatar--square" : null,
+        PresenceClass,
+        Class) ?? "noe-avatar";
+}

@@ -1,0 +1,121 @@
+<section id="rec-@Model.Id"
+         class="@CssClass"
+         data-state="@StateKey"
+         aria-label="@($"{Model.Title}: {StateLabel}")"
+         @attributes="AdditionalAttributes">
+    <header class="noe-rec-tile__header">
+        <span class="noe-rec-tile__title">@Model.Title</span>
+        <NoeBadge Variant="@BadgeVariant" Icon="@StateIcon" Text="@StateLabel" />
+    </header>
+
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:var(--noe-space-2);">
+        <div class="noe-rec-tile__value">@Model.Value</div>
+        @if (Model.TrendPoints is { Count: > 0 })
+        {
+            <NoeSparkline Values="@Model.TrendPoints"
+                          StrokeColor="@SparklineColor"
+                          AriaLabel="@($"{Model.Title} trend")" />
+        }
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.Meta))
+    {
+        <p class="noe-rec-tile__meta">@Model.Meta</p>
+    }
+
+    @if (Model.BlockingReasons is { Count: > 0 })
+    {
+        <ul class="noe-rec-tile__reasons" role="list" aria-label="Blocking reasons" style="padding-left:var(--noe-space-4);">
+            @foreach (var reason in Model.BlockingReasons)
+            {
+                <li>@reason</li>
+            }
+        </ul>
+    }
+
+    @if (ReconcileAction.Length > 0 || ResolveAction.Length > 0 || SafeDetailsHref is not null)
+    {
+        <div class="noe-rec-tile__actions">
+            @if (ReconcileAction.Length > 0)
+            {
+                <button type="button"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
+                        data-on:click="@ReconcileAction">
+                    <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
+                    <span>@(Model.ReconcileLabel ?? "Reconcile")</span>
+                </button>
+            }
+            @if (ResolveAction.Length > 0)
+            {
+                <button type="button"
+                        class="@(Model.State == NoeRecoverabilityState.Critical ? "noe-btn noe-btn--danger noe-btn--sm" : "noe-btn noe-btn--primary noe-btn--sm")"
+                        data-on:click="@ResolveAction">
+                    <NoeIcon Name="check" Size="NoeSize.Xs" />
+                    <span>@(Model.ResolveLabel ?? "Mark resolved")</span>
+                </button>
+            }
+            @if (SafeDetailsHref is not null)
+            {
+                var detailsGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.DetailsFragUrl);
+                <a class="noe-btn noe-btn--ghost noe-btn--sm"
+                   href="@SafeDetailsHref"
+                   data-nav="@(Model.DetailsFragUrl is not null ? string.Empty : null)"
+                   data-frag="@Model.DetailsFragUrl"
+                   data-on:click__prevent="@(detailsGet.Length > 0 ? detailsGet : null)">
+                    Details
+                </a>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public NoeRecoverabilityTileModel Model { get; set; } = new("0", "Tile", "0", NoeRecoverabilityState.Ok);
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string StateKey => Model.State switch
+    {
+        NoeRecoverabilityState.Warn => "warn",
+        NoeRecoverabilityState.Critical => "critical",
+        NoeRecoverabilityState.Info => "info",
+        _ => "ok"
+    };
+
+    private string StateLabel => Model.State switch
+    {
+        NoeRecoverabilityState.Warn => "Warn",
+        NoeRecoverabilityState.Critical => "Critical",
+        NoeRecoverabilityState.Info => "Info",
+        _ => "OK"
+    };
+
+    private string StateIcon => Model.State switch
+    {
+        NoeRecoverabilityState.Warn => "clock",
+        NoeRecoverabilityState.Critical => "alert-triangle",
+        NoeRecoverabilityState.Info => "activity",
+        _ => "check-circle"
+    };
+
+    private NoeBadgeVariant BadgeVariant => Model.State switch
+    {
+        NoeRecoverabilityState.Warn => NoeBadgeVariant.Waiting,
+        NoeRecoverabilityState.Critical => NoeBadgeVariant.Failed,
+        NoeRecoverabilityState.Info => NoeBadgeVariant.Working,
+        _ => NoeBadgeVariant.Verified
+    };
+
+    private string SparklineColor => Model.State switch
+    {
+        NoeRecoverabilityState.Warn => "var(--noe-status-waiting)",
+        NoeRecoverabilityState.Critical => "var(--noe-status-failed)",
+        NoeRecoverabilityState.Info => "var(--noe-status-working)",
+        _ => "var(--noe-verified)"
+    };
+
+    private string ReconcileAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ReconcileActionUrl);
+    private string ResolveAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ResolveActionUrl);
+    private string? SafeDetailsHref => NoeDisplayHelpers.SanitizeUrl(Model.DetailsHref);
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-rec-tile", $"noe-rec-tile--{StateKey}", Class) ?? "noe-rec-tile";
+}

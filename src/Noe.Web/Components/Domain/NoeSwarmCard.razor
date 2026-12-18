@@ -1,0 +1,109 @@
+<section id="swarm-@Model.Id"
+         class="@CssClass"
+         data-swarm-key="@Model.ThreadKey"
+         aria-label="@($"{Model.Title} swarm")"
+         @attributes="AdditionalAttributes">
+    <header class="noe-swarm-card__header">
+        <div class="noe-swarm-card__summary">
+            <NoeIcon Name="zap" Size="NoeSize.Sm" />
+            <span>@Model.Title</span>
+            @if (!string.IsNullOrWhiteSpace(Model.ModelLabel))
+            {
+                <NoeBadge Variant="NoeBadgeVariant.Swarm" Mono="true" Text="@Model.ModelLabel" />
+            }
+        </div>
+        <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+            <span class="noe-cost-chip">
+                <span class="noe-cost-chip__usd"
+                      data-text="@(Model.LiveSignals ? UsdExpr : null)">@SsrUsd</span>
+            </span>
+            @if (InspectAction.Length > 0)
+            {
+                <button type="button"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
+                        aria-label="@($"Inspect {Model.Title} swarm")"
+                        data-on:click="@InspectAction">
+                    Inspect
+                </button>
+            }
+        </div>
+    </header>
+
+    <div class="noe-swarm-card__progress"
+         role="progressbar"
+         aria-valuemin="0"
+         aria-valuemax="@Total"
+         aria-valuenow="@Model.DoneCount"
+         aria-label="@($"Swarm progress: {Model.DoneCount.ToString(CultureInfo.InvariantCulture)} of {Total.ToString(CultureInfo.InvariantCulture)} done")">
+        @if (DonePct > 0)
+        {
+            <span class="noe-swarm-card__bar noe-swarm-card__bar--done" style="width:@DonePctStr%;"></span>
+        }
+        @if (RunningPct > 0)
+        {
+            <span class="noe-swarm-card__bar noe-swarm-card__bar--running" style="width:@RunningPctStr%;"></span>
+        }
+        @if (FailedPct > 0)
+        {
+            <span class="noe-swarm-card__bar noe-swarm-card__bar--failed" style="width:@FailedPctStr%;"></span>
+        }
+    </div>
+
+    <div class="noe-swarm-card__stats">
+        <span>
+            <strong class="noe-num" data-text="@(Model.LiveSignals ? DoneExpr : null)">@Model.DoneCount.ToString(CultureInfo.InvariantCulture)</strong> done
+        </span>
+        <span>
+            <strong class="noe-num" data-text="@(Model.LiveSignals ? RunningExpr : null)">@Model.RunningCount.ToString(CultureInfo.InvariantCulture)</strong> running
+        </span>
+        <span>
+            <strong class="noe-num" data-text="@(Model.LiveSignals ? FailedExpr : null)">@Model.FailedCount.ToString(CultureInfo.InvariantCulture)</strong> failed
+        </span>
+        @if (Model.QueuedCount > 0)
+        {
+            <span><strong class="noe-num">@Model.QueuedCount.ToString(CultureInfo.InvariantCulture)</strong> queued</span>
+        }
+        <span class="noe-mono">
+            <span data-text="@(Model.LiveSignals ? TokExpr : null)">@NoeDisplayHelpers.FormatTokens(Model.TotalTokens)</span> tok
+        </span>
+    </div>
+
+    @if (Model.Agents is { Count: > 0 })
+    {
+        <div class="noe-swarm-card__agents" role="list" aria-label="Swarm agents">
+            @foreach (var agent in Model.Agents)
+            {
+                <div class="noe-swarm-agent" role="listitem">
+                    <NoeStatusDot Status="@agent.Status" Size="NoeSize.Sm" />
+                    <span class="noe-truncate" style="flex:1 1 auto;">@agent.Label</span>
+                    <span class="noe-faint noe-mono">@NoeDisplayHelpers.FormatTokens(agent.Tokens)</span>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public NoeSwarmModel Model { get; set; } = new("s0", "t0", "Swarm", 0, 0, 0);
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private int Total => Math.Max(1, Math.Max(0, Model.DoneCount) + Math.Max(0, Model.RunningCount) + Math.Max(0, Model.FailedCount) + Math.Max(0, Model.QueuedCount));
+    private double DonePct => Math.Max(0, Model.DoneCount) * 100.0 / Total;
+    private double RunningPct => Math.Max(0, Model.RunningCount) * 100.0 / Total;
+    private double FailedPct => Math.Max(0, Model.FailedCount) * 100.0 / Total;
+    private string DonePctStr => DonePct.ToString("0.##", CultureInfo.InvariantCulture);
+    private string RunningPctStr => RunningPct.ToString("0.##", CultureInfo.InvariantCulture);
+    private string FailedPctStr => FailedPct.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private string EscKey => NoeDisplayHelpers.EscapeJsSingleQuoted(Model.ThreadKey);
+    private string SsrUsd => NoeDisplayHelpers.FormatUsd(Model.CostUsd);
+    private string DoneExpr => $"$_swarm?.['{EscKey}']?.done ?? {Model.DoneCount.ToString(CultureInfo.InvariantCulture)}";
+    private string RunningExpr => $"$_swarm?.['{EscKey}']?.running ?? {Model.RunningCount.ToString(CultureInfo.InvariantCulture)}";
+    private string FailedExpr => $"$_swarm?.['{EscKey}']?.failed ?? {Model.FailedCount.ToString(CultureInfo.InvariantCulture)}";
+    private string TokExpr => $"$_swarm?.['{EscKey}']?.tok ?? '{NoeDisplayHelpers.EscapeJsSingleQuoted(NoeDisplayHelpers.FormatTokens(Model.TotalTokens))}'";
+    private string UsdExpr => $"$_swarm?.['{EscKey}']?.usd != null ? '$' + Number($_swarm['{EscKey}'].usd).toFixed(3) : '{NoeDisplayHelpers.EscapeJsSingleQuoted(SsrUsd)}'";
+
+    private string InspectAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.InspectFragUrl);
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-swarm-card", Class) ?? "noe-swarm-card";
+}

@@ -1,0 +1,75 @@
+<div class="@WrapperCssClass" role="tablist" aria-label="@AriaLabel" @attributes="AdditionalAttributes">
+    @foreach (var item in Items)
+    {
+        var safeHref = NoeDisplayHelpers.SanitizeUrl(item.Href);
+        var getAction = NoeDisplayHelpers.BuildDatastarAction("get", item.FragUrl);
+        var tabClass = NoeDisplayHelpers.JoinClasses("noe-tab", item.Active ? "is-active" : null);
+
+        if (safeHref is not null && !item.Disabled)
+        {
+            <a id="tab-@item.Id"
+               class="@tabClass"
+               role="tab"
+               href="@safeHref"
+               aria-selected="@(item.Active ? "true" : "false")"
+               aria-controls="@item.PanelId"
+               tabindex="@(item.Active ? "0" : "-1")"
+               data-nav="@(item.FragUrl is not null ? string.Empty : null)"
+               data-frag="@item.FragUrl"
+               data-on:click__prevent="@(getAction.Length > 0 ? getAction : null)">
+                @if (!string.IsNullOrWhiteSpace(item.Icon))
+                {
+                    <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
+                }
+                <span>@item.Label</span>
+                @if (item.Count is { } count)
+                {
+                    <span class="noe-badge noe-num">@count.ToString(CultureInfo.InvariantCulture)</span>
+                }
+            </a>
+        }
+        else
+        {
+            <button id="tab-@item.Id"
+                    type="button"
+                    class="@tabClass"
+                    role="tab"
+                    disabled="@(item.Disabled ? true : null)"
+                    aria-selected="@(item.Active ? "true" : "false")"
+                    aria-controls="@item.PanelId"
+                    tabindex="@(item.Active ? "0" : "-1")"
+                    data-on:click="@(getAction.Length > 0 && !item.Disabled ? getAction : null)">
+                @if (!string.IsNullOrWhiteSpace(item.Icon))
+                {
+                    <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
+                }
+                <span>@item.Label</span>
+                @if (item.Count is { } count)
+                {
+                    <span class="noe-badge noe-num">@count.ToString(CultureInfo.InvariantCulture)</span>
+                }
+            </button>
+        }
+    }
+</div>
+@if (ChildContent is not null)
+{
+    <div id="@PanelId" class="noe-tab-panel" role="tabpanel" aria-labelledby="@ActiveTabDomId">
+        @ChildContent
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<NoeTabItem> Items { get; set; } = [];
+    [Parameter] public bool Pill { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "Tabs";
+    [Parameter] public string? PanelId { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string? ActiveTabDomId =>
+        Items.FirstOrDefault(static item => item.Active) is { } active ? $"tab-{active.Id}" : null;
+
+    private string WrapperCssClass => NoeDisplayHelpers.JoinClasses("noe-tabs", Pill ? "noe-tabs--pill" : null, Class) ?? "noe-tabs";
+}

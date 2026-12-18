@@ -1,0 +1,146 @@
+<dialog id="@Id"
+        class="@CssClass"
+        open="@Open"
+        aria-modal="true"
+        aria-label="@AriaLabel"
+        @attributes="AdditionalAttributes">
+    <div class="noe-palette__input-wrap">
+        <NoeIcon Name="search" Size="NoeSize.Md" Class="noe-faint" />
+        <label class="noe-sr-only" for="@($"{Id}-input")">Search commands, projects, and threads</label>
+        <input id="@($"{Id}-input")"
+               type="search"
+               class="noe-palette__input"
+               placeholder="@Placeholder"
+               autocomplete="off"
+               value="@Query"
+               aria-controls="@($"{Id}-list")"
+               data-bind="_paletteQuery"
+               data-on:input__debounce.80ms="@SearchAction" />
+        <NoeKbd Key="Esc" AriaLabel="Press Escape to close" />
+    </div>
+
+    <div id="@($"{Id}-list")" class="noe-palette__list" role="listbox" aria-label="Command results" data-kbd-list>
+        @if (Groups.Count == 0 || Groups.All(static g => g.Items.Count == 0))
+        {
+            <div class="noe-empty" style="border:0;background:transparent;padding:var(--noe-space-6);">
+                <span class="noe-empty__body">No matching commands, projects, or threads.</span>
+            </div>
+        }
+        else
+        {
+            @foreach (var group in Groups)
+            {
+                if (group.Items.Count == 0)
+                {
+                    continue;
+                }
+
+                <div class="noe-palette__group" role="group" aria-label="@group.Title">
+                    <div class="noe-palette__group-title">@group.Title</div>
+                    @foreach (var item in group.Items)
+                    {
+                        var safeHref = NoeDisplayHelpers.SanitizeUrl(item.Href);
+                        var getAction = NoeDisplayHelpers.BuildDatastarAction("get", item.FragUrl);
+                        var postAction = NoeDisplayHelpers.BuildDatastarAction("post", item.ActionUrl);
+                        var itemClass = NoeDisplayHelpers.JoinClasses("noe-palette__item", item.IsActive ? "is-active" : null);
+
+                        if (safeHref is not null)
+                        {
+                            <a id="pal-@item.Id"
+                               class="@itemClass"
+                               href="@safeHref"
+                               role="option"
+                               aria-selected="@(item.IsActive ? "true" : "false")"
+                               data-kbd-item
+                               data-kbd-active="@(item.IsActive ? string.Empty : null)"
+                               data-nav="@(item.FragUrl is not null ? string.Empty : null)"
+                               data-frag="@item.FragUrl"
+                               data-on:click__prevent="@(getAction.Length > 0 ? getAction : null)">
+                                @if (!string.IsNullOrWhiteSpace(item.Icon))
+                                {
+                                    <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
+                                }
+                                <span class="noe-palette__title">@item.Title</span>
+                                @if (!string.IsNullOrWhiteSpace(item.Hint))
+                                {
+                                    <span class="noe-palette__hint">@item.Hint</span>
+                                }
+                                @if (item.ShortcutKeys is { Count: > 0 })
+                                {
+                                    <NoeKbd Keys="@item.ShortcutKeys" />
+                                }
+                            </a>
+                        }
+                        else
+                        {
+                            <button id="pal-@item.Id"
+                                    type="button"
+                                    class="@itemClass"
+                                    role="option"
+                                    aria-selected="@(item.IsActive ? "true" : "false")"
+                                    data-kbd-item
+                                    data-kbd-active="@(item.IsActive ? string.Empty : null)"
+                                    data-on:click="@(postAction.Length > 0 ? postAction : (getAction.Length > 0 ? getAction : null))">
+                                @if (!string.IsNullOrWhiteSpace(item.Icon))
+                                {
+                                    <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
+                                }
+                                <span class="noe-palette__title">@item.Title</span>
+                                @if (!string.IsNullOrWhiteSpace(item.Hint))
+                                {
+                                    <span class="noe-palette__hint">@item.Hint</span>
+                                }
+                                @if (item.ShortcutKeys is { Count: > 0 })
+                                {
+                                    <NoeKbd Keys="@item.ShortcutKeys" />
+                                }
+                            </button>
+                        }
+                    }
+                </div>
+            }
+        }
+    </div>
+
+    <footer class="noe-palette__footer">
+        <span style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+            <span style="display:inline-flex;align-items:center;gap:4px;">
+                <NoeKbd Keys='["j", "k"]' />
+                <span>Navigate</span>
+            </span>
+            <span style="display:inline-flex;align-items:center;gap:4px;">
+                <NoeKbd Key="Enter" />
+                <span>Open</span>
+            </span>
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:4px;">
+            <NoeKbd Key="Esc" />
+            <span>Close</span>
+        </span>
+    </footer>
+</dialog>
+
+@code {
+    [Parameter] public string Id { get; set; } = "noe-palette";
+    [Parameter] public string AriaLabel { get; set; } = "Command palette";
+    [Parameter] public string Placeholder { get; set; } = "Jump to project, thread, or command…";
+    [Parameter] public string SearchUrl { get; set; } = "/frag/palette";
+    [Parameter] public string? Query { get; set; }
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public IReadOnlyList<NoePaletteGroup> Groups { get; set; } = [];
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string SearchAction
+    {
+        get
+        {
+            var safe = NoeDisplayHelpers.SanitizeActionPath(SearchUrl) ?? "/frag/palette";
+            var sep = safe.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+            var escaped = NoeDisplayHelpers.EscapeJsSingleQuoted($"{safe}{sep}q=");
+            return $"@get('{escaped}' + encodeURIComponent($_paletteQuery || ''))";
+        }
+    }
+
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-palette", Class) ?? "noe-palette";
+}

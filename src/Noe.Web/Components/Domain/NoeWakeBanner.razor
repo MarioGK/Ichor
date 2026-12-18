@@ -1,0 +1,51 @@
+<div class="@CssClass" role="status" aria-live="polite" @attributes="AdditionalAttributes">
+    <span class="noe-wake-banner__icon" aria-hidden="true">
+        <NoeIcon Name="server" Size="NoeSize.Sm" />
+    </span>
+    <span class="noe-wake-banner__text">
+        <strong>@SandboxName</strong>
+        @if (!string.IsNullOrWhiteSpace(Stage))
+        {
+            <span class="noe-muted"> · @Stage</span>
+        }
+        else
+        {
+            <span class="noe-muted"> · Waking sandbox</span>
+        }
+    </span>
+    @if (EtaSeconds is { } eta)
+    {
+        <span class="noe-wake-banner__eta">@($"~{Math.Max(0, eta).ToString("0", CultureInfo.InvariantCulture)}s")</span>
+    }
+    <div class="noe-wake-banner__progress"
+         role="progressbar"
+         aria-valuemin="0"
+         aria-valuemax="100"
+         aria-valuenow="@ClampedProgress"
+         aria-label="@($"Waking {SandboxName}: {ClampedProgress.ToString(CultureInfo.InvariantCulture)}%")">
+        <div class="noe-wake-banner__bar" style="width:@ClampedProgress.ToString(CultureInfo.InvariantCulture)%;"></div>
+    </div>
+    @if (PostAction.Length > 0 && !string.IsNullOrWhiteSpace(ActionLabel))
+    {
+        <button type="button"
+                class="noe-btn noe-btn--secondary noe-btn--sm"
+                data-on:click="@PostAction">
+            @ActionLabel
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string SandboxName { get; set; } = string.Empty;
+    [Parameter] public string? Stage { get; set; }
+    [Parameter] public double? EtaSeconds { get; set; }
+    [Parameter] public int ProgressPercent { get; set; } = 35;
+    [Parameter] public string? ActionLabel { get; set; }
+    [Parameter] public string? ActionUrl { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private int ClampedProgress => Math.Clamp(ProgressPercent, 0, 100);
+    private string PostAction => NoeDisplayHelpers.BuildDatastarAction("post", ActionUrl);
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-wake-banner", Class) ?? "noe-wake-banner";
+}
