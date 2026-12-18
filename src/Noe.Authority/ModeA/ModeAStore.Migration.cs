@@ -6,6 +6,20 @@ namespace Noe.Authority.ModeA;
 
 internal static partial class ModeAStore
 {
+    // Consume the old key in this transaction even when the canonical reason wins.
+    // Otherwise a later operator clear could resurrect the old fence on restart.
+    private static void ImportLegacyQuarantine(IWriteUnit unit)
+    {
+        using var legacy = Command(unit.Connection, unit.Transaction,
+            "DELETE FROM authority_local_state WHERE key='authority_quarantine_reason' RETURNING value");
+        if (legacy.ExecuteScalar() is not string reason || string.IsNullOrWhiteSpace(reason))
+            return;
+        using var current = Command(unit.Connection, unit.Transaction,
+            "SELECT value FROM authority_local_state WHERE key='ordinary_quarantine_reason'");
+        if (string.IsNullOrWhiteSpace(current.ExecuteScalar() as string))
+            Set(unit, "ordinary_quarantine_reason", reason);
+    }
+
     // Older cursors could cover recoveries and ownership commits that were never
     // projected. The caller commits this entire prefix repair before publishing state.
     internal static async ValueTask RepairProjectionsAsync(IWriteUnit unit, long applied,
@@ -13,7 +27,9 @@ internal static partial class ModeAStore
     {
         using var version = Command(unit.Connection, unit.Transaction,
             "SELECT value FROM authority_local_state WHERE key='projection_repair_version'");
-        if (long.TryParse(version.ExecuteScalar() as string, CultureInfo.InvariantCulture, out long current) && current >= 1)
+        // Version 1 trusted any registered hook, including hooks unrelated to ownership.
+        const int repairVersion = 2;
+        if (long.TryParse(version.ExecuteScalar() as string, CultureInfo.InvariantCulture, out long current) && current >= repairVersion)
             return;
 
         long after = 0;
@@ -37,7 +53,7 @@ internal static partial class ModeAStore
                 after = entry.Index;
             }
         }
-        Set(unit, "projection_repair_version", "1");
+        Set(unit, "projection_repair_version", repairVersion.ToString(CultureInfo.InvariantCulture));
     }
 
     internal static bool HasOwnershipProjection(IWriteUnit unit, CommittedCommand entry)
@@ -48,8 +64,12 @@ internal static partial class ModeAStore
             return false;
 
         using var query = Command(unit.Connection, unit.Transaction, """
-            SELECT 1 FROM thread_owners WHERE thread_id=$thread AND owner_peer_id=$peer AND owner_epoch=$epoch
-                AND authority_term=$term AND authority_log_index=$index
+            SELECT 1 FROM thread_owners AS o WHERE thread_id=$thread AND superseded_at_ms IS NULL AND (
+                (owner_epoch=$epoch AND owner_peer_id=$peer AND authority_term=$term AND authority_log_index=$index)
+                OR (owner_epoch>$epoch AND authority_log_index>$index AND authority_term>=$term AND EXISTS (
+                    SELECT 1 FROM authority_log AS l WHERE l.log_index=o.authority_log_index AND l.kind='xfer.commit'
+                        AND l.term=o.authority_term AND l.owner_thread_id=o.thread_id
+                        AND l.owner_peer_id=o.owner_peer_id AND l.owner_epoch=o.owner_epoch)))
             """, ("$thread", owner.ThreadId.Value), ("$peer", owner.OwnerPeerId.Value), ("$epoch", owner.OwnerEpoch.Value),
             ("$term", entry.Term.Value), ("$index", entry.Index));
         return query.ExecuteScalar() is 1L;

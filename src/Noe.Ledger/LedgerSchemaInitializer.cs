@@ -39,17 +39,17 @@ public sealed class LedgerSchemaInitializer(ISqliteWriteExecutor writer) : IHost
             Execute(unit, LedgerSchemaSql.ImportInbox);
     }
 
-    // A restore may quarantine the parent before opening this ledger. Only close its
-    // current outstanding dispatch, preserving completed reconciliation evidence.
+    // Restores can leave multiple attempts open across retries. Preserve all
+    // recorded settlement and reconciliation outcomes.
     internal static void CloseUnknownAttempts(IWriteUnit unit, string? reason = null, long? now = null)
     {
         using var audit = unit.Command("""
             UPDATE effect_attempts AS a SET outcome = 'outcome_unknown',
                 error_message = coalesce($reason, e.failure_reason, 'Dispatch has no recorded outcome.'),
-                completed_at_ms = coalesce($now, max(a.started_at_ms, e.updated_at_ms))
+                completed_at_ms = coalesce(a.completed_at_ms, $now, max(a.started_at_ms, e.updated_at_ms))
             FROM effects AS e
-            WHERE e.effect_state = 'outcome_unknown' AND a.effect_id = e.effect_id AND a.attempt_number = e.attempts
-                AND a.outcome = 'dispatched' AND a.completed_at_ms IS NULL
+            WHERE e.effect_state = 'outcome_unknown' AND a.effect_id = e.effect_id AND a.attempt_number <= e.attempts
+                AND a.outcome = 'dispatched'
             """, ("$reason", reason), ("$now", now));
         audit.ExecuteNonQuery();
     }

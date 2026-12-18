@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Policy;
+using Noe.Abstractions.Queues;
+using Noe.Authority;
 using Noe.Authority.ModeA;
 using Noe.Contracts.Mesh;
 using Noe.Data;
@@ -9,6 +11,7 @@ using Noe.Data.Writers;
 using Noe.Ledger;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using NSubstitute;
 
 namespace Noe.UnitTests.Authority;
 
@@ -71,6 +74,42 @@ public sealed partial class ModeAAuthorityTests
     }
 
     [Theory]
+    [InlineData("", "legacy review")]
+    [InlineData("   ", "legacy review")]
+    [InlineData("\t", "legacy review")]
+    [InlineData("current review", "current review")]
+    public async Task Restore_clear_keeps_the_nonblank_operator_reason_and_retires_the_legacy_key(
+        string canonical, string expected)
+    {
+        await using (var peer = await OpenAsync(Laptop))
+        {
+            await peer.Writer.ExecuteAsync((unit, _) =>
+            {
+                Execute(unit, $"""
+                    INSERT INTO authority_local_state VALUES
+                        ('ordinary_quarantine_reason','{canonical}'),
+                        ('authority_quarantine_reason','legacy review'),
+                        ('restore_quarantined','true');
+                    """);
+                return ValueTask.FromResult(true);
+            });
+        }
+        await using (var restored = await OpenAsync(Laptop))
+        {
+            Assert.True(await restored.Log.ClearRestoreQuarantineAsync("verified", true));
+            Assert.Equal(expected, restored.Log.QuarantineReason);
+            Assert.Equal(0, await restored.ScalarAsync("SELECT count(*) FROM authority_local_state WHERE key='authority_quarantine_reason'"));
+            Assert.Equal(2, await restored.ScalarAsync("""
+                SELECT count(*) FROM authority_local_state
+                WHERE (key='quarantined' AND value='true') OR (key='restore_quarantined' AND value='false')
+                """));
+            Assert.True(await restored.Log.RejoinAsync(Anchor, Initial, 0));
+        }
+        await using var reopened = await OpenAsync(Laptop);
+        Assert.False(reopened.Log.IsQuarantined);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Rejected_submission_publishes_late_restore_fence_even_after_marker_disappears(bool holder)
@@ -94,6 +133,85 @@ public sealed partial class ModeAAuthorityTests
     }
 
     [Fact]
+    public async Task Restore_marker_arriving_during_receipt_lookup_is_persisted_before_rejection()
+    {
+        await using var anchor = await OpenAsync(Anchor);
+        var command = Command();
+        Assert.Equal(CommandStatus.Committed, (await anchor.Log.SubmitAsync(command)).Status);
+        string marker = Path.Combine(_directory.FullName, Anchor.Value, "quarantine.json");
+        await anchor.Writer.ExecuteAsync((unit, _) =>
+        {
+            // ReadState only selects max(log_index). Reading the receipt's kind creates
+            // the marker deterministically between that snapshot and the final check.
+            ((SqliteConnection)unit.Connection).CreateFunction("observe_kind", (string kind) =>
+            {
+                File.WriteAllText(marker, """{"quarantined":true}""");
+                return kind;
+            });
+            Execute(unit, "CREATE TEMP VIEW authority_log AS SELECT observe_kind(kind) AS kind, * FROM main.authority_log");
+            return ValueTask.FromResult(true);
+        });
+
+        Assert.Equal(CommandStatus.Rejected, (await anchor.Log.SubmitAsync(command)).Status);
+        Assert.True(File.Exists(marker));
+        File.Delete(marker);
+        Assert.True(anchor.Log.IsQuarantined);
+        Assert.False(anchor.Log.IsAuthority);
+        Assert.Equal(1, await anchor.ScalarAsync("""
+            SELECT count(*) FROM authority_local_state WHERE key='restore_quarantined' AND value='true'
+            """));
+        Assert.True(await anchor.Log.ClearRestoreQuarantineAsync("verified", true));
+        Assert.True(anchor.Log.IsAuthority);
+    }
+
+    [Fact]
+    public async Task Cached_read_fences_immediately_and_persists_the_marker_even_when_the_writer_is_busy()
+    {
+        string marker = Path.Combine(_directory.FullName, Anchor.Value, "quarantine.json");
+        await using (var anchor = await OpenAsync(Anchor))
+        {
+            Assert.True(anchor.Log.IsAuthority);
+            await anchor.Writer.ExecuteAsync((_, _) =>
+            {
+                File.WriteAllText(marker, """{"quarantined":true}""");
+                Assert.False(anchor.Log.IsAuthority);
+                File.Delete(marker);
+                // The independent writer operation cannot have run yet.
+                Assert.True(anchor.Log.IsQuarantined);
+                Assert.False(anchor.Log.IsAuthority);
+                return ValueTask.FromResult(true);
+            });
+            await anchor.Writer.RunWithBarrierAsync((_, _) => ValueTask.CompletedTask);
+            Assert.Equal(1, await anchor.ScalarAsync("""
+                SELECT count(*) FROM authority_local_state WHERE key='restore_quarantined' AND value='true'
+                """));
+        }
+
+        await using var reopened = await OpenAsync(Anchor);
+        Assert.True(reopened.Log.IsQuarantined);
+        Assert.True(await reopened.Log.ClearRestoreQuarantineAsync("verified", true));
+        Assert.True(reopened.Log.IsAuthority);
+    }
+
+    [Fact]
+    public async Task Rejected_dispatch_cannot_roll_back_the_only_observation_of_a_restore_marker()
+    {
+        await using var anchor = await OpenAsync(Anchor);
+        await anchor.Get<LedgerSchemaInitializer>().InitializeAsync();
+        var ledger = anchor.Get<SqliteExecutionLedger>();
+        var plan = await ledger.PlanAsync(new(IntentKey.New(), "merge", default, "{}", ""));
+        string marker = Path.Combine(_directory.FullName, Anchor.Value, "quarantine.json");
+        await File.WriteAllTextAsync(marker, """{"quarantined":true}""");
+        await Assert.ThrowsAsync<StaleAuthorityTermException>(() => ledger.MarkDispatchedAsync(plan.EffectId, Initial).AsTask());
+        File.Delete(marker);
+        Assert.False(anchor.Log.IsAuthority);
+        Assert.Equal(plan, await ledger.GetEffectAsync(plan.EffectId));
+        Assert.Equal(1, await anchor.ScalarAsync("""
+            SELECT count(*) FROM authority_local_state WHERE key='restore_quarantined' AND value='true'
+            """));
+    }
+
+    [Fact]
     public async Task Forwarding_rechecks_the_durable_restore_fence_between_queued_commands()
     {
         await using var peer = await OpenAsync(Laptop);
@@ -114,6 +232,39 @@ public sealed partial class ModeAAuthorityTests
         Assert.Equal(1, drained);
         Assert.True(peer.Log.IsQuarantined);
         Assert.Equal(1, await peer.ScalarAsync("SELECT count(*) FROM pending_authority_commands"));
+    }
+
+    [Fact]
+    public async Task Concurrent_drain_cannot_delete_a_replacement_with_a_different_kind_or_owner()
+    {
+        await using var peer = await OpenAsync(Laptop);
+        var owner = new ThreadOwnership(ThreadId.New(), Laptop, OwnerEpoch.New());
+        var original = Command() with { Ownership = owner };
+        foreach (var replacement in new[]
+        {
+            original with { Kind = "other" },
+            original with { Ownership = owner with { OwnerPeerId = Anchor } }
+        })
+        {
+            Assert.Equal(CommandStatus.PendingAuthority, (await peer.Log.SubmitAsync(original)).Status);
+            int stale = await peer.Log.DrainPendingAuthorityAsync(async (draft, _, _) =>
+            {
+                // Both drains saw the original. Finish the faster one before returning the delayed receipt.
+                Assert.Equal(1, await peer.Log.DrainPendingAuthorityAsync((current, _, _) => ValueTask.FromResult(Receipt(current))));
+                Assert.Equal(CommandStatus.PendingAuthority, (await peer.Log.SubmitAsync(replacement)).Status);
+                return Receipt(draft);
+            });
+            Assert.Equal(0, stale);
+            Assert.Equal(1, await peer.Log.DrainPendingAuthorityAsync((remaining, _, _) =>
+            {
+                Assert.Equal(replacement.Kind, remaining.Kind);
+                Assert.Equal(replacement.Ownership, remaining.Ownership);
+                return ValueTask.FromResult(Receipt(remaining));
+            }));
+        }
+
+        static CommandResult Receipt(AuthoritativeCommand draft) =>
+            new(draft.CommandId, CommandStatus.Committed, new(1, Initial, Anchor, draft, 42));
     }
 
     [Fact]
@@ -297,12 +448,91 @@ public sealed partial class ModeAAuthorityTests
     }
 
     [Fact]
+    public async Task Unrelated_hook_cannot_certify_missing_or_stale_ownership_during_repair()
+    {
+        await using var peer = await OpenAsync(Anchor, plan: (_, _) => ValueTask.CompletedTask);
+        var owner = new ThreadOwnership(ThreadId.New(), Laptop, OwnerEpoch.New());
+        var first = Command() with { Kind = "xfer.commit", Ownership = owner };
+        var second = Command() with
+        {
+            Kind = "xfer.commit", Ownership = owner with { OwnerPeerId = Anchor, OwnerEpoch = owner.OwnerEpoch.Next() }
+        };
+        Assert.Equal(1, (await peer.Log.SubmitAsync(first)).Commit!.Index);
+        Assert.Equal(2, (await peer.Log.SubmitAsync(second)).Commit!.Index);
+        var restart = new AnchorAuthorityLog(peer.Writer, peer.Get<ICommitNotifier>(), peer.Get<SqliteReadConnectionPool>(),
+            _clock, peer.Get<ModeAOptions>(), Substitute.For<IAuthorityEntryProjectionHook>());
+        const string version = "SELECT CAST(value AS INTEGER) FROM authority_local_state WHERE key='projection_repair_version'";
+
+        await peer.Writer.ExecuteAsync((unit, _) =>
+        {
+            Execute(unit, "UPDATE authority_local_state SET value='1' WHERE key='projection_repair_version'");
+            return ValueTask.FromResult(true);
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restart.InitializeAsync().AsTask());
+        Assert.Equal(1, await peer.ScalarAsync(version));
+        Assert.False(restart.IsAuthority);
+
+        await peer.Writer.ExecuteAsync((unit, _) =>
+        {
+            Execute(unit, """
+                CREATE TABLE thread_owners AS
+                SELECT owner_thread_id AS thread_id, owner_epoch, owner_peer_id, term AS authority_term,
+                    log_index AS authority_log_index, NULL AS superseded_at_ms FROM authority_log WHERE log_index=1
+                """);
+            return ValueTask.FromResult(true);
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restart.InitializeAsync().AsTask());
+        Assert.Equal(1, await peer.ScalarAsync(version));
+
+        await peer.Writer.ExecuteAsync((unit, _) =>
+        {
+            Execute(unit, "UPDATE thread_owners SET owner_epoch=2, authority_log_index=2");
+            return ValueTask.FromResult(true);
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restart.InitializeAsync().AsTask());
+        Assert.Equal(1, await peer.ScalarAsync(version));
+
+        // A newer current owner supersedes the first entry and matches the second.
+        await peer.Writer.ExecuteAsync((unit, _) =>
+        {
+            Execute(unit, "UPDATE thread_owners SET owner_peer_id='anchor'");
+            return ValueTask.FromResult(true);
+        });
+        await restart.InitializeAsync();
+        Assert.True(restart.IsAuthority);
+        Assert.Equal(2, await peer.ScalarAsync(version));
+    }
+
+    [Fact]
+    public async Task Historical_local_recovery_without_effects_needs_no_ledger_or_callback()
+    {
+        ServiceProvider Standalone() => new ServiceCollection()
+            .AddNoeSqliteWriters(Path.Combine(_directory.FullName, Laptop.Value))
+            .AddNoeAuthorityModeA(new(Laptop, NodeRole.Desktop, Anchor, Role)).BuildServiceProvider();
+        await using (var peer = new Node(Standalone()))
+        {
+            Assert.True((await peer.Log.ForceRecoverAsync(Recovery(Laptop), true)).IsSuccess);
+            await peer.Writer.ExecuteAsync((unit, _) =>
+            {
+                Execute(unit, "DELETE FROM authority_local_state WHERE key='projection_repair_version'");
+                return ValueTask.FromResult(true);
+            });
+        }
+        await using var restored = new Node(Standalone());
+        await restored.Log.InitializeAsync();
+        Assert.True(restored.Log.IsAuthority);
+        Assert.Equal(Initial.Next(), restored.Log.CurrentTerm);
+        Assert.Equal(0, await restored.ScalarAsync("SELECT count(*) FROM sqlite_master WHERE name='effects'"));
+    }
+
+    [Fact]
     public async Task Already_applied_recovery_and_local_transfer_are_repaired_atomically_once_before_authority()
     {
-        const string repaired = "SELECT count(*) FROM authority_local_state WHERE key='projection_repair_version' AND value='1'";
+        const string repaired = "SELECT count(*) FROM authority_local_state WHERE key='projection_repair_version' AND value='2'";
         await using var laptop = await OpenAsync(Laptop);
         var recovery = (await laptop.Log.ForceRecoverAsync(Recovery(Laptop), true)).Value;
         var promotion = (await laptop.Log.TransferAsync(new(Initial.Next(), Laptop, Anchor), true, true, 1)).Value;
+        var paths = new NoeDataPaths(Path.Combine(_directory.FullName, Anchor.Value));
         await using (var anchor = await OpenAsync(Anchor, plan: (_, _) => ValueTask.CompletedTask))
         {
             Assert.Equal(1, await anchor.ScalarAsync(repaired));
@@ -312,7 +542,10 @@ public sealed partial class ModeAAuthorityTests
             var sent = await ledger.PlanAsync(new(IntentKey.New(), "old-dispatch", default, "{}", ""));
             await ledger.MarkDispatchedAsync(sent.EffectId, Initial);
             Assert.True((await anchor.Log.ApplyReplicatedEntriesAsync([recovery, promotion])).IsSuccess);
-            var transfer = await anchor.Log.SubmitAsync(Command() with { Kind = "xfer.commit" });
+            var transfer = await anchor.Log.SubmitAsync(Command() with
+            {
+                Kind = "xfer.commit", Ownership = new(ThreadId.New(), Laptop, OwnerEpoch.New())
+            });
             Assert.Equal(3, transfer.Commit!.Index);
             var current = await ledger.PlanAsync(new(IntentKey.New(), "current", default, "{}", ""));
             await ledger.MarkDispatchedAsync(current.EffectId, anchor.Log.CurrentTerm);
@@ -334,18 +567,28 @@ public sealed partial class ModeAAuthorityTests
         }
 
         var projection = new OwnershipProjection();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            OpenAsync(Anchor, recover: (_, _) => ValueTask.CompletedTask, projection: projection));
-        Assert.Equal(0, projection.Calls);
         await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(Anchor));
         await Assert.ThrowsAsync<IOException>(() => OpenAsync(Anchor, projection: projection));
-        // The previous failed transfer must have rolled back the recovery too.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            OpenAsync(Anchor, recover: (_, _) => ValueTask.CompletedTask, projection: projection));
+        using (var db = new SqliteConnection($"Data Source={paths.DatabasePath};Mode=ReadOnly;Pooling=False"))
+        {
+            db.Open();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT count(*) FROM effects WHERE effect_state='outcome_unknown'";
+            Assert.Equal(0L, query.ExecuteScalar());
+            query.CommandText = repaired;
+            Assert.Equal(0L, query.ExecuteScalar());
+        }
         Assert.Equal(1, projection.Calls);
         projection.Fail = false;
-        await using (var fixedNode = await OpenAsync(Anchor, projection: projection))
+        int callbacks = 0;
+        await using (var fixedNode = await OpenAsync(Anchor, recover: (unit, _) =>
         {
+            callbacks++;
+            laptop.Get<SqliteExecutionLedger>().MarkAllNonTerminalUnknown(unit, "unbounded live recovery");
+            return ValueTask.CompletedTask;
+        }, projection: projection))
+        {
+            Assert.Equal(0, callbacks);
             Assert.True(fixedNode.Log.IsAuthority);
             Assert.Equal(1, await fixedNode.ScalarAsync(repaired));
             Assert.Equal(1, await fixedNode.ScalarAsync("SELECT count(*) FROM projected"));
@@ -353,7 +596,8 @@ public sealed partial class ModeAAuthorityTests
             Assert.Equal(1, await fixedNode.ScalarAsync("SELECT count(*) FROM effect_attempts WHERE outcome='outcome_unknown'"));
             Assert.Equal(1, await fixedNode.ScalarAsync("""
                 SELECT count(*) FROM effects JOIN effect_attempts USING(effect_id)
-                WHERE effect_kind='current' AND effect_state='dispatched' AND outcome='dispatched' AND completed_at_ms IS NULL
+                WHERE effect_kind='current' AND effect_state='dispatched' AND dispatched_term=3
+                    AND outcome='dispatched' AND completed_at_ms IS NULL
                 """));
         }
         await using var reopened = await OpenAsync(Anchor, recover: (_, _) => throw new InvalidOperationException("rescanned"),

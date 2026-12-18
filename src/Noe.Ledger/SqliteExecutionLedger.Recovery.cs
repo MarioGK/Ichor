@@ -12,18 +12,21 @@ public sealed partial class SqliteExecutionLedger
 
     /// <summary>Borrow the authority transaction so recovery and effect quarantine commit together.</summary>
     public int MarkAllNonTerminalUnknown(IWriteUnit unit, string reason) =>
-        QuarantineEffects(unit, reason, null);
+        QuarantineEffects(unit, reason, null, NowMs);
 
     /// <summary>Repair a historical recovery without fencing work dispatched under a later authority.</summary>
     public int MarkPriorTermsUnknown(IWriteUnit unit, string reason, AuthorityTerm recoveryTerm) =>
-        QuarantineEffects(unit, reason, recoveryTerm);
+        MarkPriorTermsUnknown(unit, reason, recoveryTerm, NowMs);
 
-    private int QuarantineEffects(IWriteUnit unit, string reason, AuthorityTerm? beforeTerm)
+    /// <summary>Repair in the authority startup transaction without requiring a registered ledger.</summary>
+    public static int MarkPriorTermsUnknown(IWriteUnit unit, string reason, AuthorityTerm recoveryTerm, long nowMs) =>
+        QuarantineEffects(unit, reason, recoveryTerm, nowMs);
+
+    private static int QuarantineEffects(IWriteUnit unit, string reason, AuthorityTerm? beforeTerm, long now)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         // Mode A may replay recovery during startup before the ledger hosted service runs.
         LedgerSchemaInitializer.EnsureSchema(unit);
-        long now = NowMs;
         using var update = unit.Command("""
             UPDATE effects SET effect_state = 'outcome_unknown', failure_reason = $reason, updated_at_ms = $now
             WHERE effect_state IN ('planned','dispatched')

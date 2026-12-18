@@ -378,7 +378,7 @@ public sealed class ModeBRaftAuthorityTests
         await leader.Ledger.MarkOutcomeUnknownAsync(plan.EffectId, "timeout", ct);
         var second = await retries.AuthorizeDispatchRetryAsync(plan.EffectId, term, ct);
         Assert.Equal(2, second.Attempts);
-        var unknown = await leader.Ledger.MarkOutcomeUnknownAsync(plan.EffectId, "timeout", ct);
+        var unknown = await leader.Get<IAttemptSettlement>().MarkOutcomeUnknownAsync(plan.EffectId, "timeout", second.Attempts, ct);
         var paused = await leader.Ledger.PlanAsync(new(IntentKey.New(), "delete", default, "{}", ""), ct);
 
         await Task.WhenAll(cluster.Voters.Where(v => v != leader).Select(v => v.Log.StopAsync(ct)));

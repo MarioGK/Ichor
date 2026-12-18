@@ -143,22 +143,22 @@ public sealed partial class SqliteExecutionLedger(
 
     /// <summary>Receipts must contain only non-secret evidence, never credentials or one-use handles.</summary>
     public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, CancellationToken ct = default) =>
-        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.Confirmed, receipt: receipt), ct);
+        ExecuteAsync(unit => Transition(unit, GetForSettlement(unit, id), EffectState.Confirmed, receipt: receipt), ct);
 
     public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, int expectedAttemptNo, CancellationToken ct = default) =>
-        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id, expectedAttemptNo), EffectState.Confirmed, receipt: receipt), ct);
+        ExecuteAsync(unit => Transition(unit, GetForSettlement(unit, id, expectedAttemptNo), EffectState.Confirmed, receipt: receipt), ct);
 
     public ValueTask<EffectRecord> FailAsync(EffectId id, EffectFailure failure, CancellationToken ct = default) =>
-        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.Failed, failure: failure), ct);
+        ExecuteAsync(unit => Transition(unit, GetForSettlement(unit, id), EffectState.Failed, failure: failure), ct);
 
     public ValueTask<EffectRecord> FailAsync(EffectId id, EffectFailure failure, int expectedAttemptNo, CancellationToken ct = default) =>
-        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id, expectedAttemptNo), EffectState.Failed, failure: failure), ct);
+        ExecuteAsync(unit => Transition(unit, GetForSettlement(unit, id, expectedAttemptNo), EffectState.Failed, failure: failure), ct);
 
     public ValueTask<EffectRecord> MarkOutcomeUnknownAsync(EffectId id, string reason, CancellationToken ct = default) =>
-        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id), EffectState.OutcomeUnknown, reason: reason), ct);
+        ExecuteAsync(unit => Transition(unit, GetForSettlement(unit, id), EffectState.OutcomeUnknown, reason: reason), ct);
 
     public ValueTask<EffectRecord> MarkOutcomeUnknownAsync(EffectId id, string reason, int expectedAttemptNo, CancellationToken ct = default) =>
-        ExecuteAsync(unit => Transition(unit, GetEffect(unit, id, expectedAttemptNo), EffectState.OutcomeUnknown, reason: reason), ct);
+        ExecuteAsync(unit => Transition(unit, GetForSettlement(unit, id, expectedAttemptNo), EffectState.OutcomeUnknown, reason: reason), ct);
 
     private EffectRecord Transition(IWriteUnit unit, EffectRecord effect, EffectState target,
         ExternalReceipt? receipt = null, EffectFailure? failure = null, string? reason = null)
@@ -204,13 +204,22 @@ public sealed partial class SqliteExecutionLedger(
                 $"Effect '{effect.EffectId}' is on attempt {effect.Attempts}, expected {expectedAttemptNo}.");
     }
 
-    private static EffectRecord GetEffect(IWriteUnit unit, EffectId id, int? expectedAttemptNo = null)
+    private static EffectRecord GetForSettlement(IWriteUnit unit, EffectId id, int? expectedAttemptNo = null)
     {
-        using var query = unit.Command($"SELECT {EffectColumns} FROM effects WHERE effect_id = $id", ("$id", id.Value));
-        var effect = ReadOne(query);
+        var effect = GetEffect(unit, id);
         if (expectedAttemptNo is { } expected)
             RequireAttempt(effect, expected);
+        // Legacy callers can cancel a plan or settle the first dispatch. After a retry,
+        // their response cannot be distinguished from a late first-attempt response.
+        else if (effect.Attempts > 1)
+            throw new InvalidOperationException($"Settling retried effect '{id}' requires an explicit attempt number.");
         return effect;
+    }
+
+    private static EffectRecord GetEffect(IWriteUnit unit, EffectId id)
+    {
+        using var query = unit.Command($"SELECT {EffectColumns} FROM effects WHERE effect_id = $id", ("$id", id.Value));
+        return ReadOne(query);
     }
 
     private static EffectRecord ReadOne(DbCommand command)

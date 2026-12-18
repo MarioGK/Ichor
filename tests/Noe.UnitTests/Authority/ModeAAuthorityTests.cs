@@ -643,6 +643,13 @@ public sealed partial class ModeAAuthorityTests : IDisposable
                 Execute(unit, "CREATE TABLE projected(id INTEGER PRIMARY KEY); INSERT INTO projected VALUES (1)");
                 if (Fail)
                     throw new IOException("projection unavailable");
+                if (entry.Command.Ownership is not null)
+                    Execute(unit, $"""
+                        CREATE TABLE thread_owners AS
+                        SELECT owner_thread_id AS thread_id, owner_epoch, owner_peer_id, term AS authority_term,
+                            log_index AS authority_log_index, NULL AS superseded_at_ms
+                        FROM authority_log WHERE log_index={entry.Index}
+                        """);
             }
             return ValueTask.CompletedTask;
         }

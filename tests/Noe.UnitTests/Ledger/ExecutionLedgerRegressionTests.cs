@@ -57,10 +57,27 @@ public sealed partial class ExecutionLedgerTests
         Assert.Equal(EffectState.Dispatched, second.EffectState);
         Assert.Null(second.FailureReason);
         await Assert.ThrowsAsync<InvalidOperationException>(() => retry.AuthorizeDispatchRetryAsync(id, _term).AsTask());
-        await ledger.ConfirmAsync(id, Receipt);
+        await ledger.ConfirmAsync(id, Receipt, second.Attempts);
         Assert.Equal("outcome_unknown", _writer.Scalar("SELECT outcome FROM effect_attempts WHERE attempt_number=1"));
         Assert.Equal("confirmed", _writer.Scalar("SELECT outcome FROM effect_attempts WHERE attempt_number=2"));
         Assert.Equal(_term.Value, _writer.Scalar("SELECT authority_term FROM effect_attempts WHERE attempt_number=2"));
+    }
+
+    [Fact]
+    public async Task Initialization_closes_every_orphaned_dispatch_up_to_the_restored_attempt()
+    {
+        var id = (await _ledger.PlanAsync(Intent)).EffectId;
+        await _ledger.MarkDispatchedAsync(id, _term);
+        _writer.Scalar("UPDATE effects SET effect_state='outcome_unknown', failure_reason='restored_from_backup'");
+        await _ledger.AuthorizeDispatchRetryAsync(id, 1, _term);
+        // Simulate a second restore that changed only the parent, leaving both attempts open.
+        _writer.Scalar("UPDATE effects SET effect_state='outcome_unknown', failure_reason='second timeout'");
+        Assert.Equal(2L, _writer.Scalar("SELECT count(*) FROM effect_attempts WHERE outcome='dispatched'"));
+        await InitializeAsync();
+        Assert.Equal(2L, _writer.Scalar("""
+            SELECT count(*) FROM effect_attempts WHERE outcome='outcome_unknown'
+                AND completed_at_ms IS NOT NULL AND error_message='second timeout'
+            """));
     }
 
     [Fact]
@@ -107,8 +124,8 @@ public sealed partial class ExecutionLedgerTests
         await _ledger.MarkDispatchedAsync(id, _term);
         var reconciler = OpenLedger(new Reconciler(async _ =>
         {
-            await _ledger.AuthorizeDispatchRetryAsync(id, _term);
-            await _ledger.MarkOutcomeUnknownAsync(id, "second timeout");
+            var second = await _ledger.AuthorizeDispatchRetryAsync(id, _term);
+            await _ledger.MarkOutcomeUnknownAsync(id, "second timeout", second.Attempts);
             return new(ReconcileOutcome.Confirmed, Receipt);
         }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => reconciler.ReconcileAsync(id).AsTask());
@@ -162,8 +179,9 @@ public sealed partial class ExecutionLedgerTests
         Assert.Equal(Validation.InputDigest.Value, writer.Scalar("SELECT request_digest FROM effect_attempts"));
         Assert.Equal("accepted", (await ledger.GetInboxReceiptAsync("github", "old"))!.Status);
         Assert.True(await ledger.RecordInboxReceiptAsync("github", "new", Validation.InputDigest, "accepted", _clock.GetUtcNow()));
-        Assert.Equal(2, (await ledger.AuthorizeDispatchRetryAsync(effect.EffectId, _term)).Attempts);
-        await ledger.ConfirmAsync(effect.EffectId, Receipt);
+        var second = await ledger.AuthorizeDispatchRetryAsync(effect.EffectId, _term);
+        Assert.Equal(2, second.Attempts);
+        await ledger.ConfirmAsync(effect.EffectId, Receipt, second.Attempts);
         Assert.Equal(2L, writer.Scalar("SELECT count(*) FROM effect_attempts"));
         var fresh = await ledger.PlanAsync(Intent with { IntentKey = IntentKey.New() });
         await ledger.MarkDispatchedAsync(fresh.EffectId, _term);
