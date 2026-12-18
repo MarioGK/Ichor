@@ -112,6 +112,74 @@ public sealed partial class NetBirdProviderTests
     }
 
     [Fact]
+    public async Task Up_DefaultBindingsSurviveRestartBesideCliConfiguration()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var options = CreateOptions();
+            options.Client.StateDir = directory.FullName;
+            var join = new MeshUpOptions(new PeerId("noe-a"));
+            bool connected = false;
+            var cli = new FakeCliRunner
+            {
+                OnRun = (args, _) =>
+                {
+                    if (args[0] == "up")
+                        connected = true;
+                    return connected ? ConnectedStatus("external-id") : new NetBirdCliResult(0, "{}", "");
+                }
+            };
+            using var client = new HttpClient();
+            using (var first = new NetBirdMeshProvider(new NetBirdApiClient(client, options), cli, options))
+                Assert.False((await first.UpAsync(join, CancellationToken.None)).AlreadyJoined);
+
+            var services = new ServiceCollection();
+            services.AddSingleton<INetBirdCliRunner>(cli);
+            services.AddNoeVpn(o => o.Client.StateDir = directory.FullName);
+            using var sp = services.BuildServiceProvider();
+            var restarted = sp.GetRequiredService<NetBirdMeshProvider>();
+            Assert.True((await restarted.UpAsync(join, CancellationToken.None)).AlreadyJoined);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Up_DisconnectsAfterFailedVerificationEvenIfCallerCancels(bool cancel)
+    {
+        using var caller = new CancellationTokenSource();
+        var (provider, _, cli) = CreateSut(CreateOptions(), (_, _) => throw new InvalidOperationException());
+        using var lifetime = provider;
+        List<string> calls = [];
+        cli.OnRun = (args, _) =>
+        {
+            calls.Add(args[0]);
+            if (args[0] == "down")
+                throw new IOException("cleanup failed");
+            if (calls.Count == 3 && cancel)
+            {
+                caller.Cancel();
+                caller.Token.ThrowIfCancellationRequested();
+            }
+            return new NetBirdCliResult(0, "{}", "");
+        };
+
+        var join = provider.UpAsync(new MeshUpOptions(new PeerId("noe-a")), caller.Token);
+        if (cancel)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => join);
+        else
+            Assert.Contains("active peer identity", (await Assert.ThrowsAsync<InvalidOperationException>(() => join)).Message);
+        Assert.Equal(["status", "up", "status", "down"], calls);
+        Assert.True(cli.LastToken.CanBeCanceled);
+        Assert.False(cli.LastToken.IsCancellationRequested);
+    }
+
+    [Fact]
     public async Task Up_RestartAcceptsOnlyBoundIdentityAndCannotRebindAfterDown()
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -152,13 +220,17 @@ public sealed partial class NetBirdProviderTests
             restartedCli.OnRun = (_, _) => new NetBirdCliResult(0, "{}", "");
             await restarted.DownAsync(CancellationToken.None);
             bool up = false;
+            bool disconnected = false;
             restartedCli.OnRun = (args, _) =>
             {
                 if (args[0] == "up")
                     up = true;
+                if (args[0] == "down")
+                    disconnected = true;
                 return up ? ConnectedStatus("other-id") : new NetBirdCliResult(0, "{}", "");
             };
             await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.UpAsync(join, CancellationToken.None));
+            Assert.True(disconnected);
             var bindings = new NetBirdIdentityBindingStore(directory.FullName);
             Assert.Equal("external-id", bindings.Get(join.PeerId));
             Assert.Throws<InvalidOperationException>(() => bindings.Bind(other.PeerId, "external-id"));
@@ -179,7 +251,8 @@ public sealed partial class NetBirdProviderTests
             var clock = new FakeTimeProvider();
             var options = CreateOptions(timeProvider: clock);
             options.DataDirectory = directory.FullName;
-            var (provider, _, _) = CreateSut(options, (_, _) => ToResponse(LoadFixture("netbird_setup_keys_create_200.json")));
+            var (provider, _, _) = CreateSut(options, (_, _) => ToResponse(LoadFixture("netbird_setup_keys_create_200.json")),
+                AcceptingQueue());
             using var lifetime = provider;
             var request = new EnrollmentRequest(new SandboxId("ab12cd34ef"), 1, TimeSpan.FromMinutes(12));
             var issued = await provider.CreateEnrollmentDetailedAsync(request, CancellationToken.None);
@@ -293,6 +366,7 @@ public sealed partial class NetBirdProviderTests
         var services = new ServiceCollection();
         services.AddSingleton(queue);
         services.AddSingleton(consumer);
+        services.AddSingleton<INetBirdSetupKeyStore>(new NetBirdSetupKeyStore());
         services.AddNoeVpn();
         using var sp = services.BuildServiceProvider();
         var worker = Assert.Single(sp.GetServices<IHostedService>().OfType<BackgroundService>());

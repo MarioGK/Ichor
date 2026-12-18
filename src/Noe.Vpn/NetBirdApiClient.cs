@@ -14,6 +14,9 @@ public sealed class NetBirdApiClient
     public const int MaxSetupKeyExpiresInSeconds = 31536000;
     public const string OneOffSetupKeyType = "one-off";
 
+    private const int MaxResponseBytes = 4 * 1024 * 1024;
+    private const int MaxErrorBytes = 1024 * 1024;
+
     private readonly HttpClient _httpClient;
     private readonly NetBirdOptions _options;
 
@@ -39,6 +42,7 @@ public sealed class NetBirdApiClient
         new()
         {
             AllowAutoRedirect = false,
+            UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
         };
 
@@ -292,7 +296,24 @@ public sealed class NetBirdApiClient
     {
         using var timeoutCts = new CancellationTokenSource(_options.RequestTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-        return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, linkedCts.Token);
+        var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token);
+        int limit = response.IsSuccessStatusCode ? MaxResponseBytes : MaxErrorBytes;
+        try
+        {
+            // Keep the request timeout in force through the bounded read, including chunked bodies.
+            await response.Content.LoadIntoBufferAsync(limit, linkedCts.Token);
+            return response;
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            response.Dispose();
+            throw new InvalidDataException($"NetBird response exceeded the {limit} byte limit.", ex);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
     }
 
     private Uri BuildUri(string relativePath)

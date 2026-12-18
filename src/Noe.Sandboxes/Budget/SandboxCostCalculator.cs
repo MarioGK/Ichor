@@ -37,6 +37,9 @@ public static class SandboxCostCalculator
     public static decimal ResolveMonthlyComputeRateUsd(SandboxPoolConfig pool)
     {
         ArgumentNullException.ThrowIfNull(pool);
+        var shape = pool.Shape ?? throw new ArgumentException("SandboxPoolConfig.Shape is required.", nameof(pool));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(shape.VCpus);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(shape.MemoryGb);
 
         if (pool.EstimatedComputeUsdPerMonth is { } configured)
         {
@@ -44,7 +47,6 @@ public static class SandboxCostCalculator
             return configured;
         }
 
-        var shape = pool.Shape ?? throw new ArgumentException("SandboxPoolConfig.Shape is required.", nameof(pool));
         decimal baseCompute = (BaseUsdPerVCpuMonth * shape.VCpus) + (BaseUsdPerRamGbMonth * shape.MemoryGb);
 
         decimal multiplier = pool.RuntimeType switch

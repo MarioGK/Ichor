@@ -101,7 +101,9 @@ public sealed partial class NetBirdProviderTests
         var httpClient = new HttpClient(handler);
         var apiClient = new NetBirdApiClient(httpClient, options);
         var cli = new FakeCliRunner();
-        var provider = new NetBirdMeshProvider(apiClient, cli, options, queue: queue);
+        var provider = new NetBirdMeshProvider(apiClient, cli, options,
+            identityBindingStore: new NetBirdIdentityBindingStore(options.DataDirectory),
+            setupKeyStore: new NetBirdSetupKeyStore(options.DataDirectory), queue: queue);
         return (provider, handler, cli);
     }
 
@@ -230,7 +232,7 @@ public sealed partial class NetBirdProviderTests
                 ("POST", "/api/setup-keys") => ToResponse(createFixture),
                 ("PUT", "/api/setup-keys/2531583362") => ToResponse(revokeFixture),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound)
-            });
+            }, AcceptingQueue());
 
         var request = new EnrollmentRequest(new SandboxId("ab12cd34ef"), 1, TimeSpan.FromMinutes(30));
         var issued = await provider.CreateEnrollmentDetailedAsync(request, CancellationToken.None);
@@ -252,6 +254,9 @@ public sealed partial class NetBirdProviderTests
         Assert.Equal(issued.Enrollment.SetupKeyRef, sinkRef);
         Assert.Equal("A616097E-FCF0-48FA-9354-CA4A61142761", sinkKey);
         Assert.DoesNotContain("A616097E", issued.ToString(), StringComparison.Ordinal);
+        var serialized = JsonSerializer.Serialize(issued);
+        Assert.DoesNotContain(issued.PlaintextKey, serialized, StringComparison.Ordinal);
+        Assert.DoesNotContain(nameof(issued.PlaintextKey), serialized, StringComparison.Ordinal);
         Assert.DoesNotContain("A616097E", issued.Enrollment.SetupKeyRef.Value, StringComparison.Ordinal);
 
         var revoked = await provider.RevokeEnrollmentAsync(issued.Enrollment, CancellationToken.None);
@@ -265,6 +270,15 @@ public sealed partial class NetBirdProviderTests
         var revokeJson = JsonNode.Parse(revokeReq.Body!)!.AsObject();
         Assert.True(revokeJson["revoked"]!.GetValue<bool>());
         Assert.Equal("grp_noe_sandboxes_private", revokeJson["auto_groups"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void SetupKeyResponse_RedactsSecretInDiagnostics()
+    {
+        var type = typeof(NetBirdApiClient).Assembly.GetType("Noe.Vpn.NetBirdSetupKey", throwOnError: true)!;
+        var response = JsonSerializer.Deserialize(LoadFixture("netbird_setup_keys_create_200.json").Body!, type)!;
+        Assert.Contains("[REDACTED]", response.ToString());
+        Assert.DoesNotContain("A616097E", response.ToString());
     }
 
     [Fact]
@@ -543,9 +557,11 @@ public sealed partial class NetBirdProviderTests
     {
         using var primary = NetBirdApiClient.CreatePrimaryHandler();
         Assert.False(primary.AllowAutoRedirect);
+        Assert.False(primary.UseCookies);
 
         using var socksHandler = NetBirdSocketsProxyHelper.CreateSocketsHttpHandler(new NetBirdClientOptions());
         Assert.False(socksHandler.AllowAutoRedirect);
+        Assert.False(socksHandler.UseCookies);
         Assert.True(socksHandler.UseProxy);
         Assert.NotNull(socksHandler.Proxy);
 
@@ -559,6 +575,43 @@ public sealed partial class NetBirdProviderTests
         var ex = await Assert.ThrowsAsync<NetBirdApiException>(() => provider.ListPeersAsync(CancellationToken.None));
         Assert.Equal(HttpStatusCode.Found, ex.StatusCode);
         Assert.Equal(NoeErrorCode.PolicyDenied, ex.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, 4, false)]
+    [InlineData(HttpStatusCode.OK, 4, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 1, false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 1, true)]
+    public async Task ApiClient_BoundsResponseBeforeParsing(HttpStatusCode status, int limitMiB, bool knownLength)
+    {
+        var content = new OversizedContent(knownLength);
+        var (provider, _, _) = CreateSut(CreateOptions(), (_, _) => new HttpResponseMessage(status) { Content = content });
+        using var lifetime = provider;
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => provider.ListPeersAsync(CancellationToken.None));
+        Assert.Contains("byte limit", error.Message);
+        Assert.Equal(knownLength ? 0 : limitMiB * 1024 * 1024, content.BytesWritten);
+    }
+
+    private sealed class OversizedContent(bool knownLength) : HttpContent
+    {
+        private const int Size = 5 * 1024 * 1024;
+        public int BytesWritten { get; private set; }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = Size;
+            return knownLength;
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            var chunk = new byte[64 * 1024];
+            while (BytesWritten < Size)
+            {
+                await stream.WriteAsync(chunk);
+                BytesWritten += chunk.Length;
+            }
+        }
     }
 
     [Fact]
@@ -652,6 +705,7 @@ public sealed partial class NetBirdProviderTests
 
     private sealed class FakeCliRunner : INetBirdCliRunner
     {
+        public CancellationToken LastToken { get; private set; }
         public Func<IReadOnlyList<string>, Task<NetBirdCliResult>>? OnRunAsync { get; set; }
         public Func<IReadOnlyList<string>, IReadOnlyDictionary<string, string?>?, NetBirdCliResult>? OnRun { get; set; }
 
@@ -661,6 +715,7 @@ public sealed partial class NetBirdProviderTests
             TimeSpan? timeout = null,
             CancellationToken ct = default)
         {
+            LastToken = ct;
             if (OnRunAsync is not null)
                 return OnRunAsync(arguments);
             if (OnRun is null)

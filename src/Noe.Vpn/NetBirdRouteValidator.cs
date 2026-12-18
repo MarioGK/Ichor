@@ -82,21 +82,21 @@ public static class NetBirdRouteValidator
         RouteSpec route,
         IReadOnlyList<NetBirdReverseProxyDomain> domains)
     {
-        if (domains.Count == 0)
+        if (route.Kind != RouteKind.PrivateUi)
             return;
 
         string normalizedHost = NormalizeHost(route.Host);
         var matching = FindBestMatchingDomain(normalizedHost, domains);
         if (matching is null)
-            return;
+            throw new InvalidOperationException($"No matching NetBird domain for private UI route '{route.Host}'.");
 
-        if (route.Kind == RouteKind.PrivateUi && !matching.SupportsPrivate)
+        if (!matching.SupportsPrivate)
         {
             throw new InvalidOperationException(
                 $"Cannot place private UI route '{route.Host}' on non-private NetBird domain '{matching.Domain}' (supports_private=false).");
         }
 
-        if (route.Kind == RouteKind.PrivateUi && !matching.Validated)
+        if (!matching.Validated)
         {
             throw new InvalidOperationException(
                 $"Cannot place private UI route '{route.Host}' on unvalidated NetBird domain '{matching.Domain}'.");
