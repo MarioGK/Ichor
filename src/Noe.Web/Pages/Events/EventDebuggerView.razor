@@ -1,0 +1,496 @@
+@namespace Noe.Web.Pages.Events
+@* Pure Static SSR Event Replay & Dry-Run Debugger (Packet U08, plan §16.4–16.5 & §20.4). *@
+
+<div class="@RootCssClass"
+     data-view="event-debugger"
+     data-signals="@SignalsInit"
+     @attributes="AdditionalAttributes">
+    <div class="@InnerCssClass" style="gap:var(--noe-space-4);">
+        @if (ShowStandaloneHeader)
+        {
+            <header class="noe-page__header" style="padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
+                <div style="display:flex;flex-direction:column;gap:var(--noe-space-1);">
+                    <div style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
+                        <NoeIcon Name="play" Size="NoeSize.Sm" Class="noe-muted" />
+                        <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);letter-spacing:0.04em;text-transform:uppercase;">Event Debugger</span>
+                    </div>
+                    <h1 class="noe-page__title">Replay &amp; Dry-Run Debugger</h1>
+                    <p class="noe-page__subtitle">Deterministic @@noe/events trace inspector · Jint 4.18.2 fresh-engine isolation · effects.mode = dry_run</p>
+                </div>
+                <div class="noe-page__actions">
+                    <a class="noe-btn noe-btn--secondary noe-btn--sm"
+                       href="/events"
+                       data-nav=""
+                       data-frag="/frag/events"
+                       data-on:click__prevent="@@get('/frag/events')">
+                        <NoeIcon Name="undo-2" Size="NoeSize.Sm" />
+                        <span>Back to Events</span>
+                    </a>
+                </div>
+            </header>
+        }
+
+        <div class="noe-replay-split" style="align-items:start;gap:var(--noe-space-4);">
+            @* Left Column: Inputs, Payload Editor & Dry-Run / Replay Controls *@
+            <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);min-width:0;">
+                <NoeCard Id="dbg-input-card"
+                         Title="Event Input &amp; Handler"
+                         Subtitle="Pick a handler version and event JSON payload to simulate with zero external side effects.">
+                    <HeaderActions>
+                        <NoeBadge Variant="NoeBadgeVariant.Verified" Mono="true" Icon="shield" Text="0 side effects" />
+                    </HeaderActions>
+                    <ChildContent>
+                        <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+                            <div class="noe-field">
+                                <label class="noe-label" for="dbg-handler-select">Handler</label>
+                                <select id="dbg-handler-select"
+                                        class="noe-select noe-mono"
+                                        name="handlerId"
+                                        data-bind="_dbgHandlerId">
+                                    @foreach (var h in HandlerRows)
+                                    {
+                                        var selected = string.Equals(h.HandlerId.Value, EffectiveHandlerId, StringComparison.Ordinal);
+                                        <option value="@h.HandlerId.Value" selected="@(selected ? true : null)">@h.FileName · v@(h.Version.ToString(CultureInfo.InvariantCulture)) (@EventsDisplayHelpers.HandlerStatusLabel(h.Status))</option>
+                                    }
+                                    @if (HandlerRows.Count == 0)
+                                    {
+                                        <option value="hdl-default-pr-flow" selected="true">default-pr-flow.ts · v4</option>
+                                    }
+                                </select>
+                            </div>
+
+                            @if (Deliveries is { Count: > 0 } || RecentEvents is { Count: > 0 })
+                            {
+                                <div class="noe-field">
+                                    <label class="noe-label" for="dbg-delivery-select">Stored delivery or event preset</label>
+                                    <select id="dbg-delivery-select"
+                                            class="noe-select noe-mono"
+                                            name="deliveryId"
+                                            data-bind="_dbgDeliveryId">
+                                        <option value="" selected="@(string.IsNullOrWhiteSpace(SelectedDeliveryId) ? true : null)">Sample pr.opened payload</option>
+                                        @if (Deliveries is not null)
+                                        {
+                                            @foreach (var d in Deliveries)
+                                            {
+                                                var isSel = string.Equals(d.DeliveryId, SelectedDeliveryId, StringComparison.Ordinal);
+                                                <option value="@d.DeliveryId" selected="@(isSel ? true : null)">@d.Provider · @d.EventName · @EventsDisplayHelpers.TruncateHash(d.DeliveryId, 14)</option>
+                                            }
+                                        }
+                                    </select>
+                                </div>
+                            }
+
+                            <div class="noe-field">
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+                                    <label class="noe-label" for="dbg-payload-editor">Event JSON payload</label>
+                                    <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">untrusted input · read-only preview</span>
+                                </div>
+                                <textarea id="dbg-payload-editor"
+                                          class="noe-textarea noe-mono"
+                                          name="payloadJson"
+                                          rows="12"
+                                          spellcheck="false"
+                                          data-bind="_dbgPayload"
+                                          style="background:var(--noe-bg);font-size:var(--noe-text-xs);line-height:1.5;min-height:220px;">@EffectivePayloadJson</textarea>
+                            </div>
+
+                            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);">
+                                <button type="button"
+                                        class="noe-btn noe-btn--primary"
+                                        data-on:click="@@post('/cmd/events/dry-run')">
+                                    <NoeIcon Name="play" Size="NoeSize.Sm" />
+                                    <span>Run Dry-Run (0 side effects)</span>
+                                </button>
+                                <span class="noe-help">effects.mode = dry_run · recorded results or stubs only</span>
+                            </div>
+                        </div>
+                    </ChildContent>
+                </NoeCard>
+
+                <NoeCard Id="dbg-replay-card"
+                         Title="Replay from Ledger"
+                         Subtitle="Re-execute a recorded handler_runs entry against the current handler version and verify StoredValidation.">
+                    <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+                        <div class="noe-field">
+                            <label class="noe-label" for="dbg-run-select">Recent handler_runs</label>
+                            <select id="dbg-run-select"
+                                    class="noe-select noe-mono"
+                                    name="runId"
+                                    data-bind="_dbgRunId">
+                                @foreach (var run in RunOptions)
+                                {
+                                    var isSel = string.Equals(run.RunId.Value, EffectiveRunId, StringComparison.Ordinal);
+                                    <option value="@run.RunId.Value" selected="@(isSel ? true : null)">@run.RunId.Value · @run.HandlerName v@(run.HandlerVersion.ToString(CultureInfo.InvariantCulture)) (@run.Status)</option>
+                                }
+                            </select>
+                        </div>
+
+                        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);">
+                            <button type="button"
+                                    class="noe-btn noe-btn--secondary"
+                                    data-on:click="@@post('/cmd/events/replay')">
+                                <NoeIcon Name="refresh-cw" Size="NoeSize.Sm" />
+                                <span>Replay from Ledger</span>
+                            </button>
+                            <span class="noe-help">Mismatched CallIdentity validation raises ReplayMismatchError.</span>
+                        </div>
+                    </div>
+                </NoeCard>
+
+                <section class="noe-card" aria-label="Sandbox determinism metadata">
+                    <div class="noe-card__body" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
+                        <div>
+                            <div class="noe-faint">Runtime</div>
+                            <div class="noe-mono">Jint 4.18.2 · reduced facade</div>
+                        </div>
+                        <div>
+                            <div class="noe-faint">Determinism seed</div>
+                            <div class="noe-mono" data-determinism-seed="@EffectiveSeed">seed:@EffectiveSeed</div>
+                        </div>
+                        <div>
+                            <div class="noe-faint">Isolation</div>
+                            <div class="noe-mono">Fresh engine · no host globals</div>
+                        </div>
+                        <div>
+                            <div class="noe-faint">Per-run budget</div>
+                            <div class="noe-mono">500 calls · 30s CPU · 16 MiB</div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            @* Right Column: Deterministic Execution Trace Timeline *@
+            <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);min-width:0;">
+                @if (EffectiveDivergence is { } divergence)
+                {
+                    var changedKind = EventsDisplayHelpers.NormalizeDivergenceKind(divergence.ChangedDigestKind);
+                    <section class="noe-card noe-replay-mismatch"
+                             role="alert"
+                             aria-label="ReplayDivergence detected"
+                             data-replay-divergence="true"
+                             data-divergence-kind="@changedKind">
+                        <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);">
+                                <div style="display:inline-flex;align-items:center;gap:var(--noe-space-2);color:var(--noe-status-failed);font-weight:600;font-size:var(--noe-text-sm);">
+                                    <NoeIcon Name="alert-triangle" Size="NoeSize.Sm" />
+                                    <span>ReplayDivergence · ReplayMismatchError</span>
+                                </div>
+                                <NoeBadge Variant="NoeBadgeVariant.Failed" Mono="true" Text="@($"{changedKind} digest changed")" />
+                            </div>
+                            <p style="font-size:var(--noe-text-xs);color:var(--noe-text);line-height:var(--noe-leading);">
+                                @EventsDisplayHelpers.DivergenceExplanation(divergence)
+                            </p>
+                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+                                <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">Checked digests:</span>
+                                @foreach (var kind in EventsDisplayHelpers.DivergenceKinds)
+                                {
+                                    var isChanged = string.Equals(kind, changedKind, StringComparison.OrdinalIgnoreCase);
+                                    <NoeBadge Variant="@(isChanged ? NoeBadgeVariant.Failed : NoeBadgeVariant.Outline)"
+                                              Mono="true"
+                                              Text="@(isChanged ? $"{kind}: changed" : $"{kind}: ok")" />
+                                }
+                            </div>
+                        </div>
+                    </section>
+                }
+
+                @if (Trace is null)
+                {
+                    <NoeEmptyState Icon="play"
+                                   Title="No execution trace selected"
+                                   Body="Run a dry-run simulation or choose a recorded handler run to inspect CallIdentity and StoredValidation step by step." />
+                }
+                else
+                {
+                    <NoeCard Id="dbg-trace-summary"
+                             Title="@($"{Trace.HandlerName} · v{Trace.HandlerVersion.ToString(CultureInfo.InvariantCulture)}")"
+                             Subtitle="@($"Run {Trace.RunId.Value} · Delivery {EventsDisplayHelpers.TruncateHash(Trace.DeliveryId, 16)}")">
+                        <HeaderActions>
+                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+                                <NoeBadge Variant="@(Trace.DryRun ? NoeBadgeVariant.Verified : NoeBadgeVariant.Working)"
+                                          Mono="true"
+                                          Text="@(Trace.DryRun ? "Dry-Run" : "Replay")" />
+                                <NoeBadge Variant="@EventsDisplayHelpers.RoutingVariant(Trace.Routing)"
+                                          Text="@EventsDisplayHelpers.RoutingLabel(Trace.Routing)" />
+                            </div>
+                        </HeaderActions>
+                        <ChildContent>
+                            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
+                                <span class="noe-grant-chip noe-mono">
+                                    <NoeIcon Name="layers" Size="NoeSize.Xs" />
+                                    <span>bucket: @Trace.CoalesceBucket</span>
+                                </span>
+                                <span class="noe-grant-chip noe-mono" title="Seed bound to Math.random() and run clock">
+                                    <NoeIcon Name="lock" Size="NoeSize.Xs" />
+                                    <span>seed: @EffectiveSeed</span>
+                                </span>
+                                <span class="noe-grant-chip noe-mono">
+                                    <NoeIcon Name="activity" Size="NoeSize.Xs" />
+                                    <span>@Trace.Calls.Count.ToString(CultureInfo.InvariantCulture) @(Trace.Calls.Count == 1 ? "call" : "calls")</span>
+                                </span>
+                            </div>
+
+                            @if (Trace.FilterTrace.Count > 0)
+                            {
+                                <div style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);padding-top:var(--noe-space-3);margin-top:var(--noe-space-3);border-top:1px solid var(--noe-border);">
+                                    <div class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);text-transform:uppercase;letter-spacing:0.04em;">JSON-Pointer filter trace</div>
+                                    <div class="noe-filter-trace">
+                                        @foreach (var f in Trace.FilterTrace)
+                                        {
+                                            <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-1) var(--noe-space-2);border-radius:var(--noe-radius-xs);border:1px solid var(--noe-border);background:var(--noe-bg);">
+                                                <div style="display:flex;align-items:center;gap:var(--noe-space-2);min-width:0;">
+                                                    <span class="noe-truncate" style="color:var(--noe-text);">@f.Pointer</span>
+                                                    <span class="noe-muted">==</span>
+                                                    <span class="noe-truncate" style="color:var(--noe-text-muted);">@f.ActualValue</span>
+                                                </div>
+                                                <NoeBadge Variant="@(f.Matched ? NoeBadgeVariant.Verified : NoeBadgeVariant.Idle)"
+                                                          Mono="true"
+                                                          Text="@(f.Matched ? "matched" : "missed")" />
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </ChildContent>
+                    </NoeCard>
+
+                    <section class="noe-card" aria-label="Execution trace timeline">
+                        <header class="noe-card__header">
+                            <div>
+                                <h3 class="noe-card__title">Execution Trace Timeline</h3>
+                                <p class="noe-card__subtitle">CallIdentity = sha256(handlerRunId ‖ stepKey ‖ itemKey) · StoredValidation = (op, argDigest, scriptDigest)</p>
+                            </div>
+                        </header>
+                        <div class="noe-card__body" style="padding-top:var(--noe-space-3);">
+                            @if (Trace.Calls.Count == 0)
+                            {
+                                <NoeEmptyState Icon="clock"
+                                               Title="No host calls executed"
+                                               Body="This handler matched filters without invoking any capability-guarded host operation." />
+                            }
+                            else
+                            {
+                                <ol style="list-style:none;margin:0;padding:0 0 0 var(--noe-space-4);border-left:1px solid var(--noe-border-strong);display:flex;flex-direction:column;gap:var(--noe-space-3);">
+                                    @foreach (var call in Trace.Calls)
+                                    {
+                                        DebuggerCallMetadata? meta = null;
+                                        CallMetadataByStepKey?.TryGetValue(call.StepKey, out meta);
+                                        var validationLabel = EventsDisplayHelpers.ValidationBadgeLabel(meta?.StoredValidationStatus ?? call.ValidationStatus);
+                                        var validationVariant = EventsDisplayHelpers.ValidationBadgeVariant(validationLabel);
+                                        var isDiverged = string.Equals(validationLabel, "Diverged", StringComparison.Ordinal);
+                                        var capGranted = meta?.CapabilityGranted ?? true;
+                                        var capLabel = meta?.CapabilityName is { Length: > 0 } cn ? cn : call.Operation;
+                                        var durationLabel = meta?.DurationMs is { } ms ? $"{ms.ToString(CultureInfo.InvariantCulture)} ms" : "— ms";
+                                        var sanitizedArgs = meta?.SanitizedArgsJson ?? BuildDefaultSanitizedArgs(call);
+                                        var resultJson = meta?.SimulatedResultJson ?? call.ResultSummary;
+
+                                        <li data-call-step="@call.StepKey"
+                                            data-validation-state="@validationLabel.ToLowerInvariant()"
+                                            style="position:relative;padding:var(--noe-space-3);border-radius:var(--noe-radius-sm);border:1px solid var(--noe-border);background:var(--noe-surface-2);"
+                                            class="@(isDiverged ? "noe-replay-mismatch" : null)">
+                                            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);">
+                                                <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-2);min-width:0;">
+                                                    <NoeStatusDot Status="@EventsDisplayHelpers.ValidationDotStatus(validationLabel)" Size="NoeSize.Sm" Label="@validationLabel" />
+                                                    <span class="noe-mono" style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">@call.StepKey</span>
+                                                    @if (!string.IsNullOrWhiteSpace(call.ItemKey))
+                                                    {
+                                                        <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">item:@call.ItemKey</span>
+                                                    }
+                                                    <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@call.Operation" />
+                                                </div>
+                                                <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+                                                    <NoeBadge Variant="@validationVariant"
+                                                              Mono="true"
+                                                              Title="@($"StoredValidation: {call.ValidationStatus}")"
+                                                              Text="@($"StoredValidation: {validationLabel}")" />
+                                                    <span class="noe-faint noe-mono noe-num" style="font-size:var(--noe-text-2xs);">@durationLabel</span>
+                                                </div>
+                                            </div>
+
+                                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-2);margin-top:var(--noe-space-2);font-size:var(--noe-text-2xs);">
+                                                <span class="noe-grant-chip noe-mono" title="@($"CallIdentity: {call.CallIdentity.Value}")">
+                                                    <span>CallIdentity:</span>
+                                                    <span>@EventsDisplayHelpers.TruncateHash(call.CallIdentity.Value, 12)</span>
+                                                </span>
+                                                <span class="noe-grant-chip noe-mono" title="@($"StoredValidation digest: {call.StoredValidationDigest.Value}")">
+                                                    <span>val:</span>
+                                                    <span>@EventsDisplayHelpers.TruncateHash(call.StoredValidationDigest.Value, 10)</span>
+                                                </span>
+                                                <NoeBadge Variant="@(capGranted ? NoeBadgeVariant.Verified : NoeBadgeVariant.Failed)"
+                                                          Mono="true"
+                                                          Icon="@(capGranted ? "check" : "x")"
+                                                          Text="@(capGranted ? $"cap ok · {capLabel}" : $"cap denied · {capLabel}")" />
+                                                <span class="noe-faint noe-mono">seed:@EffectiveSeed</span>
+                                            </div>
+
+                                            <p class="noe-muted" style="margin-top:var(--noe-space-2);font-size:var(--noe-text-xs);">@call.ResultSummary</p>
+
+                                            <details data-preserve-attr="open" style="margin-top:var(--noe-space-2);">
+                                                <summary class="noe-mono noe-muted" style="cursor:pointer;font-size:var(--noe-text-2xs);user-select:none;">Inspect CallIdentity, sanitized args &amp; simulated result</summary>
+                                                <div style="display:flex;flex-direction:column;gap:var(--noe-space-2);margin-top:var(--noe-space-2);">
+                                                    <div style="display:flex;flex-direction:column;gap:2px;font-size:var(--noe-text-2xs);" class="noe-mono noe-muted">
+                                                        <span>CallIdentity: @call.CallIdentity.Value</span>
+                                                        <span>StoredValidationDigest: @call.StoredValidationDigest.Value</span>
+                                                        <span>Raw status: @call.ValidationStatus</span>
+                                                    </div>
+                                                    <div>
+                                                        <div class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);margin-bottom:4px;">Sanitized args (secrets redacted)</div>
+                                                        <pre class="noe-event-row__payload" style="margin:0;"><code>@sanitizedArgs</code></pre>
+                                                    </div>
+                                                    <div>
+                                                        <div class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);margin-bottom:4px;">Simulated / cached result</div>
+                                                        <pre class="noe-event-row__payload" style="margin:0;"><code>@resultJson</code></pre>
+                                                    </div>
+                                                </div>
+                                            </details>
+                                        </li>
+                                    }
+                                </ol>
+                            }
+                        </div>
+                    </section>
+
+                    @if (Trace.Diagnostics.Count > 0)
+                    {
+                        <section class="noe-card" aria-label="Debugger diagnostics">
+                            <header class="noe-card__header">
+                                <h3 class="noe-card__title">Diagnostics</h3>
+                            </header>
+                            <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);">
+                                @foreach (var diag in Trace.Diagnostics)
+                                {
+                                    <div style="display:flex;align-items:flex-start;gap:var(--noe-space-2);font-size:var(--noe-text-xs);color:var(--noe-text-muted);">
+                                        <NoeIcon Name="check-circle" Size="NoeSize.Xs" Class="noe-faint" />
+                                        <span>@diag</span>
+                                    </div>
+                                }
+                            </div>
+                        </section>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<EventHandlerDescriptorSummary>? Handlers { get; set; }
+    [Parameter] public IReadOnlyList<SeededEventHandlerDetail>? HandlerDetails { get; set; }
+    [Parameter] public IReadOnlyDictionary<HandlerId, EventHandlerUiMetadata>? HandlerMetadata { get; set; }
+    [Parameter] public IReadOnlyList<SeededWebhookDelivery>? Deliveries { get; set; }
+    [Parameter] public IReadOnlyList<RecentEventSummary>? RecentEvents { get; set; }
+    [Parameter] public SeededEventReplayTrace? Trace { get; set; }
+    [Parameter] public IReadOnlyList<DebuggerRunOption>? RecentRuns { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, DebuggerCallMetadata>? CallMetadataByStepKey { get; set; }
+    [Parameter] public ReplayDivergenceInfo? ReplayDivergence { get; set; }
+    [Parameter] public string? SelectedHandlerId { get; set; }
+    [Parameter] public string? SelectedDeliveryId { get; set; }
+    [Parameter] public string? SelectedRunId { get; set; }
+    [Parameter] public string? SamplePayloadJson { get; set; }
+    [Parameter] public string? DeterminismSeed { get; set; }
+    [Parameter] public bool ShowStandaloneHeader { get; set; } = true;
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private IReadOnlyList<EventHandlerRowModel> HandlerRows =>
+        EventsDisplayHelpers.BuildHandlerRows(
+            Handlers is null ? null : new EventsPageProjection(null, Handlers, RecentEvents ?? [], 0, 0, 0),
+            HandlerDetails,
+            HandlerMetadata);
+
+    private string EffectiveHandlerId =>
+        !string.IsNullOrWhiteSpace(SelectedHandlerId)
+            ? SelectedHandlerId
+            : HandlerRows.FirstOrDefault()?.HandlerId.Value ?? "hdl-default-pr-flow";
+
+    private string EffectiveRunId =>
+        !string.IsNullOrWhiteSpace(SelectedRunId)
+            ? SelectedRunId
+            : Trace?.RunId.Value ?? "hrn-dryrun-142-r3";
+
+    private string EffectivePayloadJson =>
+        string.IsNullOrWhiteSpace(SamplePayloadJson)
+            ? EventsDisplayHelpers.DefaultSamplePayloadJson
+            : SamplePayloadJson;
+
+    private string EffectiveSeed =>
+        string.IsNullOrWhiteSpace(DeterminismSeed)
+            ? EventsDisplayHelpers.ComputeDeterminismSeed(Trace?.RunId.Value ?? EffectiveRunId)
+            : DeterminismSeed;
+
+    private IReadOnlyList<DebuggerRunOption> RunOptions
+    {
+        get
+        {
+            if (RecentRuns is { Count: > 0 })
+            {
+                return RecentRuns;
+            }
+
+            if (Trace is null)
+            {
+                return [];
+            }
+
+            return
+            [
+                new DebuggerRunOption(
+                    Trace.RunId,
+                    Trace.HandlerName,
+                    Trace.HandlerVersion,
+                    $"{Trace.RunId.Value} ({(Trace.DryRun ? "dry-run" : "live")})",
+                    Trace.DryRun,
+                    EventHandlerRunStatus.Completed,
+                    DateTimeOffset.UtcNow)
+            ];
+        }
+    }
+
+    private ReplayDivergenceInfo? EffectiveDivergence
+    {
+        get
+        {
+            if (ReplayDivergence is not null)
+            {
+                return ReplayDivergence;
+            }
+
+            if (Trace is null)
+            {
+                return null;
+            }
+
+            foreach (var call in Trace.Calls)
+            {
+                DebuggerCallMetadata? meta = null;
+                CallMetadataByStepKey?.TryGetValue(call.StepKey, out meta);
+                var label = EventsDisplayHelpers.ValidationBadgeLabel(meta?.StoredValidationStatus ?? call.ValidationStatus);
+                if (string.Equals(label, "Diverged", StringComparison.Ordinal))
+                {
+                    return new ReplayDivergenceInfo(
+                        ChangedDigestKind: "input",
+                        ExpectedDigestPrefix: EventsDisplayHelpers.TruncateHash(call.StoredValidationDigest.Value, 10),
+                        ActualDigestPrefix: "mismatch",
+                        StepKey: call.StepKey);
+                }
+            }
+
+            return null;
+        }
+    }
+
+    private string SignalsInit =>
+        $"{{_dbgHandlerId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(EffectiveHandlerId)}',_dbgDeliveryId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(SelectedDeliveryId ?? string.Empty)}',_dbgRunId:'{NoeDisplayHelpers.EscapeJsSingleQuoted(EffectiveRunId)}'}}";
+
+    private string RootCssClass => ShowStandaloneHeader ? "noe-page" : "noe-debugger-embed";
+    private string InnerCssClass => ShowStandaloneHeader ? "noe-page__inner" : "noe-section";
+
+    private static string BuildDefaultSanitizedArgs(SeededDebuggerCallTrace call) =>
+        $$"""
+        {
+          "stepKey": "{{call.StepKey}}",
+          "itemKey": "{{call.ItemKey}}",
+          "operation": "{{call.Operation}}",
+          "effectsMode": "dry_run"
+        }
+        """;
+}
