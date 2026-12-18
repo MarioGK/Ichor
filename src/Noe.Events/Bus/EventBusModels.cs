@@ -13,6 +13,13 @@ public static class EventBusQueues
 {
     public static readonly QueueName Events = new("events");
     public static readonly QueueName HandlerRuns = new("handler_runs");
+
+    /// <summary>
+    /// One-shot <see cref="WaitForSpec"/> deadline items of <see cref="WaitForRegistry"/>. A queue of their own: the
+    /// durable executor consumes the <c>handler_runs</c> <see cref="QueueLane.Housekeeping"/> lane
+    /// for its own deadline items, and two consumers of one lane would acknowledge (drop) each other's items (RNEW4-M16).
+    /// </summary>
+    public static readonly QueueName WaitTimeouts = new("wait_timeouts");
     public static readonly QueueName CoalesceFlushes = new("events_coalesce");
     public static readonly QueueName ContextBuffer = new("bot_context");
 }
@@ -213,7 +220,7 @@ public sealed record WaitResumePayload(
     string? ItemKey = null);
 
 /// <summary>
-/// One-shot deadline queue payload scheduled in <see cref="EventBusQueues.HandlerRuns"/>
+/// One-shot deadline queue payload scheduled in <see cref="EventBusQueues.WaitTimeouts"/>
 /// with <c>visible_at_ms = ExpiresAt</c> to expire an unmatched <see cref="WaitForSpec"/>.
 /// </summary>
 public sealed record WaitTimeoutPayload(

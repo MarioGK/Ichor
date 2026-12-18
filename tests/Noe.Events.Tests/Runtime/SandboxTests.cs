@@ -232,6 +232,112 @@ on("custom.a", async () => {
     }
 
     [Fact]
+    public async Task AllocationAcrossAwaits_IsStoppedByTheRunMemoryCap()
+    {
+        // Every slice allocates ~2 MB, far below the per-slice cap; each await used to restart the meter (T15-H2).
+        const string body = """
+on("custom.a", async () => {
+  const keep = [];
+  for (;;) {
+    keep.push("x".repeat(1e6));
+    await null;
+  }
+});
+""";
+        const long runCap = 16L * 1024 * 1024;
+        var (runtime, _, _) = Kit.Create(limits: new EventRuntimeLimits { MaxAllocatedBytes = runCap });
+
+        var result = await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", []));
+
+        var ex = Assert.IsType<ResourceLimitExceededException>(result.Error);
+        Assert.Equal("MaxAllocatedBytes", ex.Limit);
+        Assert.True(result.Usage.AllocatedBytes > runCap, $"metered {result.Usage.AllocatedBytes} bytes");
+        Assert.True(result.Usage.Slices < 64, $"stopped after {result.Usage.Slices} slices");
+    }
+
+    [Fact]
+    public async Task TightAwaitLoop_IsStoppedByTheSliceCap()
+    {
+        var (runtime, _, _) = Kit.Create();
+
+        var result = await runtime.RunAsync(
+            EventScriptCompiler.Compile(Kit.Script("on(\"custom.a\", async () => { for (let i = 0; i < 1000000; i++) { await null; } });")),
+            Kit.Event("custom.a", []));
+
+        var ex = Assert.IsType<ResourceLimitExceededException>(result.Error);
+        Assert.Equal("MaxSlicesPerRun", ex.Limit);
+        Assert.Equal(HandlerRunStatus.Failed, result.Status);
+        Assert.InRange(result.Usage.Slices, EventRuntimeLimits.Default.MaxSlicesPerRun + 1, EventRuntimeLimits.Default.MaxSlicesPerRun + 16);
+    }
+
+    [Fact]
+    public async Task SingleLongStatement_IsChargedToTheRunCpuTime()
+    {
+        // One regex statement backtracks for hundreds of milliseconds with no constraint check inside it; the old meter
+        // skipped any gap of 5 ms or more between checks, so it charged nothing for it.
+        const string body = """
+on("custom.a", async () => {
+  const matched = /^(a+)+$/.test("a".repeat(23) + "!");
+});
+""";
+        var limits = new EventRuntimeLimits { MaxCpuTime = TimeSpan.FromMilliseconds(150), RegexTimeout = TimeSpan.FromSeconds(60) };
+        var (runtime, _, _) = Kit.Create(limits: limits);
+
+        var result = await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", []));
+
+        var ex = Assert.IsType<ResourceLimitExceededException>(result.Error);
+        Assert.Equal("MaxCpuTime", ex.Limit);
+        Assert.True(result.Usage.CpuTime > limits.MaxCpuTime, $"metered {result.Usage.CpuTime}");
+    }
+
+    [Fact]
+    public async Task OrdinaryRun_StaysFarBelowTheSliceCap()
+    {
+        var (runtime, bridge, _) = Kit.Create();
+
+        var result = await runtime.RunAsync(Kit.DefaultPrFlow, Kit.Event("pr.created", Kit.PrCreatedPayload()));
+
+        Kit.AssertCompleted(result);
+        Assert.NotEmpty(bridge.Calls);
+        Assert.InRange(result.Usage.Slices, 1, 100);
+        Assert.True(result.Usage.CpuTime > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task SuspendingWaitFor_LetsASiblingCallFinish_InsteadOfCancellingIt()
+    {
+        // RNEW4-M15: the sibling was begun before the suspend; cancelling its token stranded it as begun-but-never-
+        // dispatched, which a resume then reports as an uncertain effect.
+        const string body = """
+on("custom.a", async () => {
+  await Promise.all([
+    bot.postSummary({ text: "sibling", stepKey: "sibling" }),
+    events.waitFor({ type: "custom.b", timeoutSeconds: 60, stepKey: "wait" }),
+  ]);
+});
+""";
+        var store = new InMemoryCallStore();
+        var (runtime, bridge, _) = Kit.Create(store);
+        var tokenCancelled = false;
+        bridge.TokenHandler = async (call, token) =>
+        {
+            await Task.WhenAny(Task.Delay(TimeSpan.FromMilliseconds(300), CancellationToken.None), Task.Delay(Timeout.Infinite, token));
+            tokenCancelled = token.IsCancellationRequested;
+            token.ThrowIfCancellationRequested();
+            return new JsonObject { ["messageId"] = "m-1" };
+        };
+
+        var result = await runtime.RunAsync(
+            EventScriptCompiler.Compile(Kit.Script(body, "\"bot.postSummary\", \"events.waitFor\"", "on, bot, events")), Kit.Event("custom.a", []));
+
+        Assert.Equal(HandlerRunStatus.Suspended, result.Status);
+        Assert.False(tokenCancelled);
+        var records = await store.ListByRunAsync("run-1");
+        Assert.Equal(CallState.Done, records.Single(r => r.StepKey == "sibling").State);
+        Assert.Equal(CallState.Waiting, records.Single(r => r.StepKey == "wait").State);
+    }
+
+    [Fact]
     public async Task PerSliceStatementLimit_StopsBusyLoop()
     {
         var (runtime, _, _) = Kit.Create(limits: new EventRuntimeLimits { MaxStatementsPerSlice = 10_000 });

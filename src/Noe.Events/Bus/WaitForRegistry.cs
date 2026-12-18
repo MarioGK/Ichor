@@ -13,8 +13,9 @@ namespace Noe.Events.Bus;
 
 /// <summary>
 /// Manages persistent one-shot <see cref="WaitForSpec"/> subscriptions (§16.5, §5.6).
-/// Schedules each timeout as a one-shot delayed queue item (<c>visible_at_ms = ExpiresAt</c>) in <see cref="INoeQueue"/>
-/// (zero polling), optionally persists subscriptions via <see cref="IWaitSubscriptionStore"/> for restart recovery
+/// Schedules each timeout as a one-shot delayed queue item (<c>visible_at_ms = ExpiresAt</c>) on its own
+/// <see cref="EventBusQueues.WaitTimeouts"/> queue (zero polling; never shared with the durable executor's
+/// <c>handler_runs</c> deadline items, so neither consumer acknowledges the other's items, RNEW4-M16), optionally persists subscriptions via <see cref="IWaitSubscriptionStore"/> for restart recovery
 /// (RMERGE-H10), enforces atomic deadline checks (RMERGE-M5), wakes the waiting <c>handler_runs</c> <c>resume</c> lane
 /// when a matching event arrives or the deadline elapses, and cancels the timeout item by idempotency key.
 /// </summary>
@@ -284,7 +285,7 @@ public sealed class WaitForRegistry
             }
 
             var cancelled = await _queue.CancelByKeyAsync(
-                EventBusQueues.HandlerRuns,
+                EventBusQueues.WaitTimeouts,
                 candidate.TimeoutIdempotencyKey,
                 ct).ConfigureAwait(false);
 
@@ -405,7 +406,7 @@ public sealed class WaitForRegistry
     }
 
     /// <summary>
-    /// Handles a dequeued timeout lease from <see cref="EventBusQueues.HandlerRuns"/> (<see cref="QueueLane.Housekeeping"/>),
+    /// Handles a dequeued timeout lease from <see cref="EventBusQueues.WaitTimeouts"/> (<see cref="QueueLane.Housekeeping"/>),
     /// rejects premature deliveries without acknowledging them (RMERGE-M5), loads surviving waits from durable storage
     /// across restarts (RMERGE-H10), transitions the wait to <see cref="WaitSubscriptionStatus.TimedOut"/> if still waiting,
     /// enqueues the resume item, and acknowledges the timeout lease.
@@ -542,7 +543,7 @@ public sealed class WaitForRegistry
             }
         }
 
-        await _queue.CancelByKeyAsync(EventBusQueues.HandlerRuns, entry.TimeoutIdempotencyKey, ct)
+        await _queue.CancelByKeyAsync(EventBusQueues.WaitTimeouts, entry.TimeoutIdempotencyKey, ct)
             .ConfigureAwait(false);
         return true;
     }
@@ -612,7 +613,7 @@ public sealed class WaitForRegistry
             ItemKey: entry.Spec.ItemKey);
 
         return _queue.EnqueueAsync(
-            EventBusQueues.HandlerRuns,
+            EventBusQueues.WaitTimeouts,
             new EnqueueRequest
             {
                 PayloadJson = JsonSerializer.Serialize(timeoutPayload, NoeJsonConventions.Options),

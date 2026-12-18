@@ -260,8 +260,24 @@ public sealed class LedgerCallStore : ICallStore
         }
 
         var ledgerIdentity = LedgerIdentity(_runId, updated.StepKey, updated.ItemKey);
-        await _ledger.CompleteCallAsync(ledgerIdentity, new CallResult(CallResultEnvelope.Ok(resultJson)), cancellationToken).ConfigureAwait(false);
+        await CompleteWaitAsync(ledgerIdentity, updated.StepKey, updated.ItemKey, resultJson, cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>
+    /// Record a resolved wait's result. The ledger refusing the result itself (secret-bearing data) is terminal: no
+    /// replay could ever settle the call (RNEW4-M12).
+    /// </summary>
+    private async ValueTask CompleteWaitAsync(LedgerCallIdentity identity, string stepKey, string? itemKey, string? resultJson, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _ledger.CompleteCallAsync(identity, new CallResult(CallResultEnvelope.Ok(resultJson)), cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (LedgerRefusals.IsSecretRejection(ex))
+        {
+            throw new WaitResultRejectedException(stepKey, itemKey, ex);
+        }
     }
 
     private async ValueTask<CallRecord> ResumeInFlightAsync(CallRecord record, LedgerCallIdentity identity, CancellationToken cancellationToken)
@@ -275,7 +291,7 @@ public sealed class LedgerCallStore : ICallStore
         if (subscription is { IsResolved: true, ResultJson: { } result })
         {
             // Resolved but the ledger write was lost (crash between the two): settle the call now, idempotently.
-            await _ledger.CompleteCallAsync(identity, new CallResult(CallResultEnvelope.Ok(result)), cancellationToken).ConfigureAwait(false);
+            await CompleteWaitAsync(identity, record.StepKey, record.ItemKey, result, cancellationToken).ConfigureAwait(false);
             return record with { State = CallState.Done, ResultJson = result, CompletedAtMs = _time.GetUtcNow().ToUnixTimeMilliseconds() };
         }
 
@@ -347,6 +363,20 @@ public static class CallResultEnvelope
             ? record with { State = CallState.Done, ResultJson = value, Error = null }
             : record with { State = CallState.Failed, ResultJson = null, Error = error };
     }
+}
+
+/// <summary>How D07's <see cref="IExecutionLedger.CompleteCallAsync"/> refusals are told apart.</summary>
+internal static class LedgerRefusals
+{
+    /// <summary>
+    /// D07 validates a result before touching the database and refuses secret-bearing data with an
+    /// <see cref="InvalidOperationException"/> whose message starts with this text. Its other refusal of the same type
+    /// ("Cannot complete a missing, secret-bearing or already settled call.") concerns the call, not the result.
+    /// </summary>
+    public const string SecretRejectionPrefix = "Secret-bearing data";
+
+    public static bool IsSecretRejection(InvalidOperationException exception) =>
+        exception.Message.StartsWith(SecretRejectionPrefix, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Builds <see cref="ReplayDivergenceException"/>s from ledger-level mismatches.</summary>

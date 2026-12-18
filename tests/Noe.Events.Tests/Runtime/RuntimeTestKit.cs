@@ -16,6 +16,9 @@ public sealed class RecordingBridge : IEventHostBridge
     public Func<HostCall, Task<JsonNode?>> Handler { get; set; } = static call =>
         Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true, ["operation"] = call.Operation, ["stepKey"] = call.StepKey });
 
+    /// <summary>When set, answers instead of <see cref="Handler"/> and also sees the host-call token.</summary>
+    public Func<HostCall, CancellationToken, Task<JsonNode?>>? TokenHandler { get; set; }
+
     public IReadOnlyList<HostCall> Calls => [.. _calls];
 
     public int Count(string operation) => Calls.Count(c => c.Operation == operation);
@@ -25,7 +28,9 @@ public sealed class RecordingBridge : IEventHostBridge
     public async ValueTask<JsonNode?> InvokeAsync(HostCall call, CancellationToken cancellationToken)
     {
         _calls.Enqueue(call);
-        return await Handler(call).ConfigureAwait(false);
+        return TokenHandler is { } tokenHandler
+            ? await tokenHandler(call, cancellationToken).ConfigureAwait(false)
+            : await Handler(call).ConfigureAwait(false);
     }
 }
 

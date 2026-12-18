@@ -4,8 +4,11 @@ using Noe.Events.Replay;
 namespace Noe.Events.Runtime;
 
 /// <summary>
-/// Per-slice Jint limits and aggregate whole-run limits (plan §16.6, Astra M18). Jint's own limits apply per synchronous
-/// slice; the aggregate counters bound the whole run across every await.
+/// Per-slice Jint limits and aggregate whole-run limits (plan §16.6, Astra M18). A slice is one synchronous stretch of
+/// script: a top-level engine entry or one promise job (the script resuming after an <c>await</c>). Every slice is
+/// metered from its first to its last instant and charged to the whole-run totals; its own memory and time budget is
+/// the per-slice limit capped by what is left of the run's budget, so a fresh promise job never restores an exhausted
+/// run budget (T15-H2).
 /// </summary>
 public sealed record EventRuntimeLimits
 {
@@ -35,6 +38,12 @@ public sealed record EventRuntimeLimits
 
     /// <summary>Aggregate: bytes allocated by script slices.</summary>
     public long MaxAllocatedBytes { get; init; } = 512L * 1024 * 1024;
+
+    /// <summary>
+    /// Aggregate: script slices (top-level entries and promise jobs) per execution. Bounds loops whose every slice stays
+    /// far below the per-slice limits, such as <c>for (;;) { await null; }</c>.
+    /// </summary>
+    public int MaxSlicesPerRun { get; init; } = 10_000;
 
     /// <summary>How long a finished or failed run waits for host calls still in flight to record their outcome.</summary>
     public TimeSpan DrainTimeout { get; init; } = TimeSpan.FromSeconds(10);
@@ -131,7 +140,10 @@ public enum HandlerRunStatus
 public sealed record HostCallTrace(string Operation, string StepKey, string? ItemKey, CallDisposition Disposition);
 
 /// <summary>Aggregate counters of one execution.</summary>
-public sealed record RunUsage(int HostCalls, TimeSpan CpuTime, TimeSpan WallTime, long ResponseBytes, long AllocatedBytes);
+/// <param name="CpuTime">Script time summed over every slice, from its first to its last instant.</param>
+/// <param name="AllocatedBytes">Bytes allocated on the engine thread while a slice ran, summed over every slice.</param>
+/// <param name="Slices">Top-level engine entries and promise jobs the execution ran.</param>
+public sealed record RunUsage(int HostCalls, TimeSpan CpuTime, TimeSpan WallTime, long ResponseBytes, long AllocatedBytes, int Slices = 0);
 
 public sealed record HandlerRunResult(HandlerRunStatus Status, Exception? Error, WaitSubscriptionSpec? Wait, IReadOnlyList<HostCallTrace> Calls, RunUsage Usage)
 {

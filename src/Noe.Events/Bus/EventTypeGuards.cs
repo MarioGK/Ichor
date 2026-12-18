@@ -30,6 +30,8 @@ public sealed class EventEmitterScopeException : InvalidOperationException
 /// </summary>
 public static partial class EventTypeGuards
 {
+    private const string CustomPrefix = "custom.";
+
     private static readonly string[] ForbiddenRecurringPrefixes =
     [
         "cron.",
@@ -95,6 +97,42 @@ public static partial class EventTypeGuards
             throw new RecurringScheduleForbiddenException(
                 $"Event type '{eventType}' contains recurring cron/schedule syntax, which is forbidden by Noe's zero-user-cron invariant (§16).");
         }
+
+        if (FindRecurringCustomSegment(trimmed) is { } segment)
+        {
+            throw new RecurringScheduleForbiddenException(
+                $"Event type '{eventType}' violates Noe's zero-user-cron invariant (§16): its segment '{segment}' names a recurring trigger. " +
+                "Recurring schedules are forbidden in every custom.* segment; use reactive events or one-shot WaitForSpec.");
+        }
+    }
+
+    /// <summary>
+    /// Whether a <c>custom.*</c> event type names a recurring trigger (<c>cron</c>, <c>schedule</c>, <c>scheduled</c>,
+    /// <c>routine</c>, <c>recurring</c>, <c>timer</c>, any case) in any dot-delimited segment after <c>custom.</c>,
+    /// e.g. <c>custom.foo.cron.bar</c> or <c>custom.daily.timer</c> (RPTY-M4).
+    /// </summary>
+    public static bool IsRecurringCustomEventType(string? eventType) =>
+        eventType is not null && FindRecurringCustomSegment(eventType.Trim()) is not null;
+
+    private static string? FindRecurringCustomSegment(string eventType)
+    {
+        if (!eventType.StartsWith(CustomPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        foreach (var segment in eventType[CustomPrefix.Length..].Split('.'))
+        {
+            foreach (var name in ForbiddenRecurringExactNames)
+            {
+                if (string.Equals(segment, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return segment;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -173,24 +211,15 @@ public static partial class EventTypeGuards
             return;
         }
 
+        // ValidateEventTypeNotCron above already rejected a recurring trigger in any custom.* segment (RPTY-M4).
         var trimmed = eventType.Trim();
-        if (!trimmed.StartsWith("custom.", StringComparison.Ordinal)
-            || trimmed.Length <= "custom.".Length
+        if (!trimmed.StartsWith(CustomPrefix, StringComparison.Ordinal)
+            || trimmed.Length <= CustomPrefix.Length
             || !ValidCustomEventTypeRegex().IsMatch(trimmed))
         {
             throw new EventEmitterScopeException(
                 $"Untrusted {emitter} emitter is not allowed to publish event type '{eventType}'. " +
                 "Handler- and user-emitted events must use the 'custom.<name>' namespace (§16.7).");
-        }
-
-        var suffix = trimmed["custom.".Length..];
-        if (suffix.StartsWith("cron.", StringComparison.OrdinalIgnoreCase)
-            || suffix.StartsWith("schedule.", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(suffix, "cron", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(suffix, "schedule", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new RecurringScheduleForbiddenException(
-                $"Event type '{eventType}' violates Noe's zero-user-cron invariant (§16).");
         }
     }
 
