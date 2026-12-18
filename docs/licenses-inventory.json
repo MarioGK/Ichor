@@ -540,7 +540,7 @@
     {
       "id": "Microsoft.Copilot.SDK",
       "version": "2.0.16",
-      "category": "temporary-until-C08c",
+      "category": "unreferenced-pin",
       "redistributable": true,
       "licenseExpression": "MIT",
       "licenseFile": null,
@@ -554,7 +554,7 @@
       "metadataSource": "local-cache",
       "licenseClassification": "permissive",
       "disallowed": false,
-      "advisory": "Temporary upstream CodeAlta dependency; scheduled for removal in packet C08c."
+      "advisory": "Not referenced by any project: packet C08c removed the CodeAlta.Agent.Copilot dependency and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not shipped; remove the pin and this entry together."
     },
     {
       "id": "Microsoft.Data.Sqlite",
@@ -787,7 +787,7 @@
     {
       "id": "Microsoft.Mxc.Sdk",
       "version": "1.2.0",
-      "category": "temporary-until-C08f",
+      "category": "unreferenced-pin",
       "redistributable": true,
       "licenseExpression": null,
       "licenseFile": "LICENSE.md",
@@ -801,7 +801,7 @@
       "metadataSource": "local-cache",
       "licenseClassification": "permissive",
       "disallowed": false,
-      "advisory": "Temporary dependency for CodeAlta.Sandbox only; scheduled for removal in packet C08f."
+      "advisory": "Not referenced by any project: packet C08f removed the CodeAlta.Sandbox dependency and U12e deleted the project. Only the Directory.Packages.props pin remains, so it is not shipped; remove the pin and this entry together."
     },
     {
       "id": "Microsoft.NET.Test.Sdk",

@@ -10,18 +10,15 @@
   <ItemGroup>
     <InternalsVisibleTo Include="CodeAlta.Agent.Anthropic" />
     <InternalsVisibleTo Include="CodeAlta.Agent.Claude" />
-    <InternalsVisibleTo Include="CodeAlta.Agent.Copilot" />
     <InternalsVisibleTo Include="CodeAlta.Agent.GoogleGenAI" />
     <InternalsVisibleTo Include="CodeAlta.Agent.Mistral" />
     <InternalsVisibleTo Include="CodeAlta.Agent.OpenAI" />
     <InternalsVisibleTo Include="CodeAlta.Agent.Xai" />
     <InternalsVisibleTo Include="CodeAlta.Automations" />
     <InternalsVisibleTo Include="CodeAlta.Catalog" />
-    <InternalsVisibleTo Include="CodeAlta.Fleet" />
     <InternalsVisibleTo Include="CodeAlta.Orchestration" />
     <InternalsVisibleTo Include="CodeAlta.Orchestration.Tests" />
     <!-- The sandbox worker: the shell of the tools and the serialization of tool calls and permission requests. -->
-    <InternalsVisibleTo Include="CodeAlta.Sandbox" />
     <InternalsVisibleTo Include="CodeAlta.Tests" />
     <InternalsVisibleTo Include="CodeAlta.Tui.Tests" />
     <InternalsVisibleTo Include="alta" />
