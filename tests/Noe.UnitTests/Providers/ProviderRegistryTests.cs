@@ -3,6 +3,10 @@ using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Providers;
 using Noe.Contracts.Providers;
 using Noe.Primitives;
+using Noe.Provider.Antigravity;
+using Noe.Provider.OpenCode;
+using Noe.Provider.Pi;
+using Noe.Providers.Codex;
 using Noe.Providers.DirectApi;
 using Noe.Providers.Profiles;
 using Noe.Providers.Registry;
@@ -244,5 +248,101 @@ public sealed class ProviderRegistryTests
         Assert.False(report2.IsValid);
         Assert.Contains(report2.Issues, i => i.Kind == ReferenceIssueKind.UnknownProfile && i.Reference == "ghost-profile");
         Assert.Contains(report2.Issues, i => i.Kind == ReferenceIssueKind.UnknownProvider && i.Reference == "ghost-profile");
+    }
+
+    [Theory]
+    [InlineData("direct,codex,pi")]
+    [InlineData("direct,pi,codex")]
+    [InlineData("codex,direct,pi")]
+    [InlineData("codex,pi,direct")]
+    [InlineData("pi,direct,codex")]
+    [InlineData("pi,codex,direct")]
+    public async Task MultiAdapterDi_DirectApiCodexAndPi_YieldThreeDistinctAdaptersRegardlessOfRegistrationOrder(string order)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IApiKeyProvider>(new StaticApiKeyProvider("sk-di-multi"));
+
+        foreach (var entry in order.Split(','))
+        {
+            switch (entry)
+            {
+                case "direct":
+                    services.AddNoeProviders(
+                        new DirectApiOptions
+                        {
+                            InstanceId = new ProviderInstanceId("di-direct"),
+                            BaseAddress = new Uri("https://api.deepseek.com"),
+                            EndpointKey = "deepseek",
+                            DefaultModel = KnownModels.DeepSeekFlash.Id,
+                        },
+                        effectiveDate: new DateOnly(2026, 12, 18));
+                    break;
+                case "codex":
+                    services.AddNoeCodexProvider();
+                    break;
+                case "pi":
+                    services.AddNoePiProvider();
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unknown registration entry '{entry}'.");
+            }
+        }
+
+        await using var provider = services.BuildServiceProvider();
+        var adapters = provider.GetServices<INoeProviderAdapter>().ToList();
+
+        Assert.Equal(3, adapters.Count);
+        Assert.Equal(3, adapters.Distinct(ReferenceEqualityComparer.Instance).Count());
+
+        var direct = Assert.Single(adapters.OfType<DirectApiProviderAdapter>());
+        var codex = Assert.Single(adapters.OfType<CodexProviderAdapter>());
+        var pi = Assert.Single(adapters.OfType<PiProviderAdapter>());
+
+        Assert.Same(direct, provider.GetRequiredKeyedService<INoeProviderAdapter>("direct-api"));
+        Assert.Same(codex, provider.GetRequiredKeyedService<INoeProviderAdapter>(CodexServiceCollectionExtensions.ProviderKey));
+        Assert.Same(pi, provider.GetRequiredKeyedService<INoeProviderAdapter>(NoePiProviderServiceCollectionExtensions.ProviderKey));
+    }
+
+    [Fact]
+    public async Task MultiAdapterDi_DirectApiCodexPiAntigravityAndOpenCode_CoexistCleanly()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IApiKeyProvider>(new StaticApiKeyProvider("sk-di-all"));
+
+        // Register Antigravity before DirectApi/Codex/Pi so its TryAddSingleton<INoeProviderAdapter> also populates GetServices.
+        services.AddNoeAntigravityProvider();
+        services.AddNoeProviders(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("di-direct-all"),
+                BaseAddress = new Uri("https://api.deepseek.com"),
+                EndpointKey = "deepseek",
+                DefaultModel = KnownModels.DeepSeekFlash.Id,
+            },
+            effectiveDate: new DateOnly(2026, 12, 18));
+        services.AddNoeCodexProvider();
+        services.AddNoePiProvider();
+        services.AddNoeOpenCodeProvider();
+
+        await using var provider = services.BuildServiceProvider();
+
+        var direct = provider.GetRequiredKeyedService<INoeProviderAdapter>("direct-api");
+        var codex = provider.GetRequiredKeyedService<INoeProviderAdapter>(CodexServiceCollectionExtensions.ProviderKey);
+        var pi = provider.GetRequiredKeyedService<INoeProviderAdapter>(NoePiProviderServiceCollectionExtensions.ProviderKey);
+        var antigravity = provider.GetRequiredKeyedService<INoeProviderAdapter>(NoeAntigravityProviderServiceCollectionExtensions.ServiceKey);
+        var openCodeFactory = provider.GetRequiredKeyedService<OpenCodeProviderFactory>(NoeOpenCodeProviderServiceCollectionExtensions.ProviderKey);
+
+        Assert.IsType<DirectApiProviderAdapter>(direct);
+        Assert.IsType<CodexProviderAdapter>(codex);
+        Assert.IsType<PiProviderAdapter>(pi);
+        Assert.IsType<AntigravityProviderAdapter>(antigravity);
+        Assert.Same(provider.GetRequiredService<OpenCodeProviderFactory>(), openCodeFactory);
+
+        var allAdapters = provider.GetServices<INoeProviderAdapter>().ToList();
+        Assert.Equal(4, allAdapters.Count);
+        Assert.Contains(allAdapters, a => ReferenceEquals(a, direct));
+        Assert.Contains(allAdapters, a => ReferenceEquals(a, codex));
+        Assert.Contains(allAdapters, a => ReferenceEquals(a, pi));
+        Assert.Contains(allAdapters, a => ReferenceEquals(a, antigravity));
     }
 }
