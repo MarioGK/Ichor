@@ -1,0 +1,10 @@
+@* Renders an arbitrary RenderFragment through IRazorFragmentRenderer (which renders components, not fragments). *@
+@ChildContent
+
+@code {
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    protected override void OnInitialized() => NoeStaticNavigation.EnsureInitialized(Services);
+}

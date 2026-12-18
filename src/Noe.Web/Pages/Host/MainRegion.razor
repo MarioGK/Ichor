@@ -1,0 +1,17 @@
+@* The #main region for /frag/* responses, command results and the SSE fat morph. Mirrors NoeShell's <main>. *@
+<main id="main" class="noe-main" tabindex="-1" data-route="@Route" data-rev="@RevText">@ChildContent</main>
+
+@code {
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The canonical full-page path of the rendered route (for client diagnostics).</summary>
+    [Parameter] public string? Route { get; set; }
+
+    [Parameter] public long? Rev { get; set; }
+
+    private string? RevText => Rev?.ToString(CultureInfo.InvariantCulture);
+
+    protected override void OnInitialized() => NoeStaticNavigation.EnsureInitialized(Services);
+}

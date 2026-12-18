@@ -1,0 +1,60 @@
+@* Standalone read-only share snapshot (/s/{token}): no sidebar, no palette, no /sse/app stream, no Datastar, no
+   composer and no mutation controls. Served with ShareSnapshotSecurityHeaders (default-src 'none'; scripts never run),
+   so the design tokens are inlined as <style> (style-src 'unsafe-inline') when the stylesheets can be read. *@
+<!DOCTYPE html>
+<html lang="en" data-theme="@EffectiveTheme">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="@(EffectiveTheme == "light" ? "#ffffff" : "#000000")" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>@Title</title>
+    @foreach (var sheet in Stylesheets)
+    {
+        if (sheet.InlineCss is { } css)
+        {
+            <style data-href="@sheet.Href">@((MarkupString)css)</style>
+        }
+        else
+        {
+            <link rel="stylesheet" href="@sheet.Href" />
+        }
+    }
+</head>
+<body class="noe-snapshot" data-snapshot="@Snapshot?.SnapshotId.Value">
+    <main id="main" class="noe-main noe-snapshot__main">
+        @if (Snapshot is not null)
+        {
+            <SharedSnapshotView Snapshot="@Snapshot"
+                                ProjectSlug="@ProjectSlug"
+                                AccentHex="@AccentHex"
+                                Pow="@Pow"
+                                PowDetail="@PowDetail" />
+        }
+        else
+        {
+            <section class="noe-page" data-not-found="">
+                <NoeEmptyState Icon="lock" Title="Snapshot unavailable" Body="This share link is invalid, expired or revoked." />
+            </section>
+        }
+    </main>
+</body>
+</html>
+
+@code {
+    /// <summary>A stylesheet link, with its CSS inlined when available (the snapshot CSP blocks external sheets).</summary>
+    public sealed record Stylesheet(string Href, string? InlineCss);
+
+    [Parameter] public ShareSnapshotProjection? Snapshot { get; set; }
+    [Parameter] public string? ProjectSlug { get; set; }
+    [Parameter] public string? AccentHex { get; set; }
+    [Parameter] public PowSummary? Pow { get; set; }
+    [Parameter] public SeededPowDetail? PowDetail { get; set; }
+    [Parameter] public string Theme { get; set; } = "oled";
+    [Parameter] public IReadOnlyList<Stylesheet> Stylesheets { get; set; } = [new("/css/tokens.css", null), new("/css/noe.css", null)];
+
+    private string EffectiveTheme => Theme is "light" ? "light" : "oled";
+
+    private string Title => Snapshot is { Revoked: false } s ? $"{s.Title} · Noe snapshot" : "Noe snapshot";
+}

@@ -1,0 +1,17 @@
+@* Full-page static SSR host (packet U05): NoeShell + SidebarFragment + the route's view in #main + overlays.
+   The view composes its own <noe-composer> where it has one (ProjectChatView docks it), so the shell's
+   ComposerContent stays empty: exactly one composer per page. *@
+
+<NoeShell Theme="@Page.Theme"
+          Title="@Page.Title"
+          Cid="@Page.Cid"
+          Rev="@Page.Rev"
+          WorkspaceSlug="@Page.WorkspaceSlug"
+          SignalsJson="@Page.SignalsJson"
+          SidebarContent="@Page.Sidebar"
+          BodyContent="@Page.Main.Content"
+          OverlayContent="@Page.Overlays" />
+
+@code {
+    [Parameter, EditorRequired] public NoeAppPageModel Page { get; set; } = default!;
+}
