@@ -85,7 +85,7 @@
         <div role="feed" aria-label="Thread transcript" data-thread-id="@ThreadId.Value" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
             @foreach (var msg in ResolvedMessages)
             {
-                <NoeMessageRow Model="@msg" />
+                <NoeMessageRow Model="@msg" IdPrefix="@Noe.Web.Pages.Host.NoeAppViewComposer.PaneIdPrefix" />
             }
         </div>
     }
@@ -189,10 +189,11 @@
     {
         get
         {
+            // target=pane: the history patch prepends into this pane's transcript, never the main conversation.
             var before = ScopedContext?.EarliestSeq ?? (ResolvedLogs.Count > 0 ? ResolvedLogs[0].Seq : 0);
             var url = before > 0
-                ? $"/frag/threads/{EscThreadId}/history?before={before.ToString(CultureInfo.InvariantCulture)}"
-                : $"/frag/threads/{EscThreadId}/history";
+                ? $"/frag/threads/{EscThreadId}/history?before={before.ToString(CultureInfo.InvariantCulture)}&target=pane"
+                : $"/frag/threads/{EscThreadId}/history?target=pane";
             return NoeDisplayHelpers.BuildDatastarAction("get", url);
         }
     }

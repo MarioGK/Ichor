@@ -51,7 +51,9 @@ public sealed class NoeSseViewerResolver(
             && context.Request.Query["cid"].ToString() is { Length: > 0 } cid
             && NoeConnectionIds.IsValid(cid))
         {
-            NoeTabFocus? focus = tabs.TryGet(cid, out NoeTabFocus known) ? known : await FromRefererAsync(context, workspaceId, cid, ct).ConfigureAwait(false);
+            NoeTabFocus? focus = tabs.TryGet(userId, cid, out NoeTabFocus known)
+                ? known
+                : await FromRefererAsync(context, workspaceId, userId, cid, ct).ConfigureAwait(false);
             if (focus is not null)
                 topics = topics.Union(FocusTopics(focus.ProjectId, focus.ThreadId));
         }
@@ -75,10 +77,12 @@ public sealed class NoeSseViewerResolver(
 
         if (NoeConnectionIds.IsValid(command.Cid))
         {
-            NoeAppRoute route = NoeAppRoute.TryParse(SplitPath(command.Path, out string? query), query, out NoeAppRoute parsed)
-                ? parsed
-                : NoeAppRoute.Home;
-            tabs.Record(command.Cid, route, projectId, threadId);
+            // The client reports path + search: the query (?tab=, ?page=, ?filter=…) is part of the route. A location
+            // the app cannot route is never recorded as Home: the tab's stale route is invalidated instead.
+            if (TryParseLocation(command.Path, out NoeAppRoute route))
+                tabs.Record(viewer.UserId, command.Cid, route, projectId, threadId);
+            else
+                tabs.Clear(viewer.UserId, command.Cid);
         }
 
         // Rebuilt from the identity topics: the previous page's focus (carried in BaseTopics) must not stick.
@@ -247,7 +251,7 @@ public sealed class NoeSseViewerResolver(
         _ => TopicSet.Empty,
     };
 
-    private async ValueTask<NoeTabFocus?> FromRefererAsync(HttpContext context, WorkspaceId workspaceId, string cid, CancellationToken ct)
+    private async ValueTask<NoeTabFocus?> FromRefererAsync(HttpContext context, WorkspaceId workspaceId, UserId userId, string cid, CancellationToken ct)
     {
         if (!Uri.TryCreate(context.Request.Headers.Referer.ToString(), UriKind.Absolute, out Uri? referer)
             || !string.Equals(referer.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase)
@@ -257,21 +261,26 @@ public sealed class NoeSseViewerResolver(
         }
 
         var (projectId, threadId) = await projects.ResolveFocusAsync(workspaceId, route, ct).ConfigureAwait(false);
-        tabs.Record(cid, route, projectId, threadId);
-        return tabs.TryGet(cid, out NoeTabFocus focus) ? focus : null;
+        return tabs.Record(userId, cid, route, projectId, threadId) && tabs.TryGet(userId, cid, out NoeTabFocus focus) ? focus : null;
     }
 
-    private static string? SplitPath(string? pathAndQuery, out string? query)
+    /// <summary>
+    /// Parses an app-relative location (<c>/path?search#hash</c>) into its route, keeping the search. Absolute URLs,
+    /// protocol-relative URLs and paths the app does not route are rejected.
+    /// </summary>
+    internal static bool TryParseLocation(string? location, out NoeAppRoute route)
     {
-        query = null;
-        if (string.IsNullOrEmpty(pathAndQuery))
-            return null;
+        route = NoeAppRoute.Home;
+        if (string.IsNullOrEmpty(location) || location[0] != '/' || location.StartsWith("//", StringComparison.Ordinal))
+            return false;
 
-        int q = pathAndQuery.IndexOf('?', StringComparison.Ordinal);
-        if (q < 0)
-            return pathAndQuery;
+        int hash = location.IndexOf('#', StringComparison.Ordinal);
+        if (hash >= 0)
+            location = location[..hash];
 
-        query = pathAndQuery[q..];
-        return pathAndQuery[..q];
+        int q = location.IndexOf('?', StringComparison.Ordinal);
+        string path = q < 0 ? location : location[..q];
+        string? search = q < 0 ? null : location[q..];
+        return NoeAppRoute.TryParse(path, search, out route);
     }
 }

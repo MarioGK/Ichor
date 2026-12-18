@@ -71,7 +71,9 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
         Principal? hostPrincipal = httpContext.GetNoePrincipal();
         if (hostPrincipal is { Kind: PrincipalKind.User, UserId: { } hostUserId })
         {
-            WorkspaceId? workspaceId = ResolveWorkspaceId(httpContext.User, _options.WorkspaceClaimType);
+            // The workspace the principal was resolved for (by the host guards); a claimed workspace must match it.
+            WorkspaceId? bound = hostPrincipal.WorkspaceId is { } own && own != default ? own : null;
+            WorkspaceId? workspaceId = ResolveWorkspaceId(httpContext.User, _options.WorkspaceClaimType, bound);
             if (workspaceId is null)
             {
                 return PtyAccessDecision.Deny(
@@ -86,7 +88,18 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
                     "Authenticated principal has an invalid workspace role.");
             }
 
-            WorkspaceRole? resolvedRole = hostPrincipal.WorkspaceRole
+            // A role resolved for workspace A never authorizes workspace B: a principal bound to another workspace is
+            // refused outright unless it is an instance administrator, whose role is then re-derived for the claimed
+            // workspace instead of carried over.
+            bool boundElsewhere = bound is { } boundWorkspace && boundWorkspace != workspaceId.Value;
+            if (boundElsewhere && !hostPrincipal.IsInstanceAdmin)
+            {
+                return PtyAccessDecision.Deny(
+                    StatusCodes.Status403Forbidden,
+                    "Authenticated principal is bound to a different workspace.");
+            }
+
+            WorkspaceRole? resolvedRole = (boundElsewhere ? null : hostPrincipal.WorkspaceRole)
                 ?? ResolveRole(httpContext.User, _options.RoleClaimType);
             if (resolvedRole is null && _identitySessions is not null)
             {
@@ -237,7 +250,11 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
         return MembershipLookupResult.NotActiveMember;
     }
 
-    private static WorkspaceId? ResolveWorkspaceId(ClaimsPrincipal user, string workspaceClaimType)
+    /// <summary>
+    /// The claimed workspace; without a claim, the workspace the principal is bound to (<paramref name="bound"/>), else
+    /// <c>local</c>. An unparsable claim is <see langword="null"/> (fail closed).
+    /// </summary>
+    private static WorkspaceId? ResolveWorkspaceId(ClaimsPrincipal user, string workspaceClaimType, WorkspaceId? bound = null)
     {
         string? raw =
             user.FindFirstValue(workspaceClaimType)
@@ -245,7 +262,7 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
 
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return new WorkspaceId("local");
+            return bound ?? new WorkspaceId("local");
         }
 
         return WorkspaceId.TryParse(raw, out WorkspaceId parsed) ? parsed : null;

@@ -35,10 +35,14 @@ public enum NoeSseResumeSource
 /// the head, sends one <see cref="IFatMorphProvider"/> fat morph tagged with the head cursor.</item>
 /// <item>Pull-based: the only per-connection state is <c>(cursor, topics, viewer)</c>; a slow socket slows only its own
 /// cursor, and a flush blocked longer than <see cref="NoeWebOptions.FlushTimeout"/> aborts the connection.</item>
+/// <item>Two cursors: the scan cursor (what the subscription consumed) and the resume cursor retained for reconnects.
+/// The resume cursor only advances once the frames (or the fat morph) up to it were flushed to the client.</item>
 /// <item>Every <see cref="NoeWebOptions.KeepaliveInterval"/>: <c>: keepalive</c> plus <c>datastar-patch-signals {"_hb":ms}</c>.</item>
 /// </list>
-/// "At the head" means a batch smaller than the subscription batch size arrived, or <c>MoveNextAsync</c> is waiting:
-/// <see cref="IEventStream.SubscribeAsync"/> must yield retained backlog before it waits for new commits.
+/// A skip (fat morph) captures the committed head (<see cref="NoeStreamHeads"/>) and drains through it: the morph is
+/// tagged with that head and every entry at or below it is consumed without being written. Without a known head the
+/// skip ends when <c>MoveNextAsync</c> is waiting (<see cref="IEventStream.SubscribeAsync"/> yields retained backlog
+/// before it waits for new commits).
 /// </remarks>
 public sealed class NoeSseAppHandler
 {
@@ -48,6 +52,7 @@ public sealed class NoeSseAppHandler
     private readonly IFatMorphProvider _fatMorph;
     private readonly INoeSseFrameWriter _frames;
     private readonly INoeSseViewerResolver _viewers;
+    private readonly INoeStreamPosition? _position;
     private readonly NoeSseConnectionRegistry _registry;
     private readonly NoeWebOptions _options;
     private readonly TimeProvider _time;
@@ -63,7 +68,8 @@ public sealed class NoeSseAppHandler
         NoeSseConnectionRegistry registry,
         IOptions<NoeWebOptions> options,
         TimeProvider timeProvider,
-        ILogger<NoeSseAppHandler> logger)
+        ILogger<NoeSseAppHandler> logger,
+        INoeStreamPosition? position = null)
     {
         _connections = connections;
         _events = events;
@@ -71,6 +77,7 @@ public sealed class NoeSseAppHandler
         _fatMorph = fatMorph;
         _frames = frames;
         _viewers = viewers;
+        _position = position;
         _registry = registry;
         _options = options.Value;
         _time = timeProvider;
@@ -214,6 +221,9 @@ public sealed class NoeSseAppHandler
         await context.Response.WriteAsync(message, context.RequestAborted).ConfigureAwait(false);
     }
 
+    /// <summary>The committed head of the stream, or <see langword="null"/> when the stream cannot report one.</summary>
+    internal long? HeadSeq => NoeStreamHeads.TryGet(_events, _position);
+
     /// <summary>The per-connection write loop.</summary>
     private sealed class Session(
         NoeSseAppHandler owner,
@@ -227,10 +237,14 @@ public sealed class NoeSseAppHandler
         private readonly byte[] _heartbeatJson = new byte[32];
         private readonly NoeSseFrameContext _frameContext = new(connection.ConnectionId, connection.Viewer);
         private readonly long _requestedCursor = initialCursor;
+
+        // Scan cursor: the last sequence the subscription handed us (written, filtered out or skipped).
         private long _cursor = initialCursor;
+
+        // A skip drains through this committed head before the fat morph (null: unknown, end at the first wait).
+        private long? _drainThrough;
         private long _morphedHeadSeq;
         private bool _skipping;
-        private bool _awaitingPostResetDrain;
         private FatMorphReason? _pendingMorph;
         private long _lagEvents;
         private long _lagBytes;
@@ -245,6 +259,7 @@ public sealed class NoeSseAppHandler
                 // A tab with no usable position renders fresh state: jump to the head, replay nothing, morph nothing.
                 _skipping = true;
                 _cursor = Math.Max(_cursor, Math.Max(0, floor - 1));
+                CaptureDrainTarget();
             }
             else if (floor > 0 && _cursor < floor - 1)
             {
@@ -276,18 +291,10 @@ public sealed class NoeSseAppHandler
                     while (true)
                     {
                         moveNext ??= batches.MoveNextAsync().AsTask();
-                        if (_skipping && !moveNext.IsCompleted)
-                        {
-                            if (_awaitingPostResetDrain)
-                            {
-                                _awaitingPostResetDrain = false;
-                                await Task.Yield();
-                                if (moveNext.IsCompleted)
-                                    continue;
-                            }
 
-                            await FinishSkipAsync(topics).ConfigureAwait(false); // the subscription is waiting: at the head
-                        }
+                        // The skip is over once the scan reached the captured head, or the subscription is waiting.
+                        if (_skipping && (DrainedThroughHead || !moveNext.IsCompleted))
+                            await FinishSkipAsync(topics).ConfigureAwait(false);
 
                         if (!_skipping && !moveNext.IsCompleted)
                         {
@@ -350,31 +357,29 @@ public sealed class NoeSseAppHandler
             }
         }
 
+        private bool DrainedThroughHead => _drainThrough is { } head && _cursor >= head;
+
         private async ValueTask ProcessBatchAsync(StreamBatch batch, TopicSet topics)
         {
+            IReadOnlyList<StreamEntry> entries = batch.Entries;
             if (batch.BehindRetentionFloor)
             {
                 if (!_skipping)
                     BeginSkip(FatMorphReason.BehindRetentionFloor);
+                else
+                    CaptureDrainTarget();
+
+                if (entries.Count == 0)
+                {
+                    // Empty reset (SqliteEventStream): the stream resumed at its floor and treats any cursor below it
+                    // as behind. Record the floor itself (never floor - 1) so a reconnect does not reset again; a
+                    // stream that already scanned further reports that position as NextSeq - 1.
+                    _cursor = Math.Max(_cursor, Math.Max(batch.RetentionFloor, batch.NextSeq - 1));
+                    return;
+                }
 
                 _cursor = Math.Max(_cursor, Math.Max(0, batch.RetentionFloor - 1));
             }
-
-            IReadOnlyList<StreamEntry> entries = batch.Entries;
-            if (batch.BehindRetentionFloor && entries.Count == 0)
-            {
-                // Empty retention-floor reset batch (e.g. SqliteEventStream): drain retained entries up to head before morphing.
-                if (batch.NextSeq > 0)
-                    _cursor = Math.Max(_cursor, batch.NextSeq - 1);
-                if (owner._events is INoeStreamPosition pos)
-                    _cursor = Math.Max(_cursor, pos.HeadSeq);
-
-                _awaitingPostResetDrain = true;
-                AdvanceCursor();
-                return;
-            }
-
-            _awaitingPostResetDrain = false;
 
             // Count lag in UTF-8 bytes and evaluate lag thresholds BEFORE writing this batch.
             if (!_skipping && entries.Count > 0)
@@ -425,10 +430,14 @@ public sealed class NoeSseAppHandler
             if (batch.NextSeq > 0)
                 _cursor = Math.Max(_cursor, batch.NextSeq - 1);
 
-            AdvanceCursor();
+            // While skipping nothing reached the client: the resume cursor waits for the flushed fat morph.
+            if (_skipping)
+                return;
 
             if (written > 0)
                 await stream.FlushAsync(ct).ConfigureAwait(false);
+
+            CommitResumeCursor();
         }
 
         private void BeginSkip(FatMorphReason reason)
@@ -437,22 +446,33 @@ public sealed class NoeSseAppHandler
             _pendingMorph ??= reason;
             _lagEvents = 0;
             _lagBytes = 0;
+            CaptureDrainTarget();
+        }
+
+        /// <summary>Pins the finite committed head this skip drains through (it only ever moves forward).</summary>
+        private void CaptureDrainTarget()
+        {
+            if (owner.HeadSeq is { } head)
+                _drainThrough = Math.Max(_drainThrough ?? 0, head);
         }
 
         private async ValueTask FinishSkipAsync(TopicSet topics)
         {
-            if (owner._events is INoeStreamPosition pos)
-                _cursor = Math.Max(_cursor, pos.HeadSeq);
+            // Everything up to the captured head is covered by the fat morph (or, for a fresh tab, by the page itself).
+            if (_drainThrough is { } head)
+                _cursor = Math.Max(_cursor, head);
 
             _skipping = false;
-            _awaitingPostResetDrain = false;
+            _drainThrough = null;
             _lagEvents = 0;
             _lagBytes = 0;
             _morphedHeadSeq = Math.Max(_morphedHeadSeq, _cursor);
-            AdvanceCursor();
 
             if (_pendingMorph is not { } reason)
+            {
+                CommitResumeCursor();
                 return;
+            }
 
             _pendingMorph = null;
             var context = new FatMorphContext(
@@ -470,9 +490,11 @@ public sealed class NoeSseAppHandler
                 connection.ConnectionId, reason, _requestedCursor, _cursor);
             await owner._fatMorph.WriteFatMorphAsync(context, stream, ct).ConfigureAwait(false);
             await stream.FlushAsync(ct).ConfigureAwait(false);
+            CommitResumeCursor();
         }
 
-        private void AdvanceCursor()
+        /// <summary>Publishes the scan cursor as the retained resume cursor; call only once everything up to it was flushed.</summary>
+        private void CommitResumeCursor()
         {
             if (_cursor <= connection.Cursor)
                 return;

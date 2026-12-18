@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -17,6 +18,7 @@ using Noe.Web.Pages.Pane;
 using Noe.Web.Pages.Sandboxes;
 using Noe.Web.Pages.Settings;
 using Noe.Web.Projections;
+using Noe.Web.Sse;
 using Noe.Web.Streaming;
 
 namespace Noe.Web.Pages.Host;
@@ -46,9 +48,6 @@ public sealed record NoeAppPageModel(
     RenderFragment Overlays)
 {
     public string Title => Main.Title == "Noe" ? "Noe" : $"{Main.Title} · Noe";
-
-    /// <summary>The shell's <c>rev</c> attribute: <see cref="Revision"/>, or 0 when unknown (the server cursor for the tab wins on reconnect).</summary>
-    public long Rev => Revision ?? 0;
 }
 
 /// <summary>
@@ -101,7 +100,7 @@ public sealed class NoeAppViewComposer(
     /// The stream head a page is rendered at (its <c>rev</c>), or <see langword="null"/> when the event stream cannot
     /// report one. A real head of 0 (empty stream) stays distinct from "unknown".
     /// </summary>
-    public long? CurrentStreamHead() => services.GetService<IEventStream>() is INoeStreamPosition position ? position.HeadSeq : null;
+    public long? CurrentStreamHead() => NoeStreamHeads.TryGet(services);
 
     public async ValueTask<NoeAppPageModel> ComposePageAsync(NoeAppRoute route, ViewerContext viewer, string cid, CancellationToken ct)
     {
@@ -111,7 +110,11 @@ public sealed class NoeAppViewComposer(
         long? rev = CurrentStreamHead();
         ShellProjection shell = await reader.GetShellAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
         NoeMainModel main = await ComposeMainAsync(route, viewer, ct).ConfigureAwait(false);
-        RenderFragment drawer = ComposeNeedsYouDrawer(shell, viewer, filter: "all", open: route.Kind == NoeAppPageKind.NeedsYou, preserveOpenState: true);
+        RenderFragment drawer = await QualifyNeedsYouDrawerAsync(
+                ComposeNeedsYouDrawer(shell, viewer, filter: "all", open: route.Kind == NoeAppPageKind.NeedsYou, preserveOpenState: true),
+                cid,
+                ct)
+            .ConfigureAwait(false);
         RenderFragment palette = await ComposePaletteAsync(viewer.WorkspaceId, query: null, open: false, ct).ConfigureAwait(false);
         RenderFragment keyboard = NoeFragments.Component<KeyboardMapModal>();
 
@@ -299,10 +302,51 @@ public sealed class NoeAppViewComposer(
             ("data-preserve-attr", preserveOpenState ? "open data-open" : null));
     }
 
-    public async ValueTask<RenderFragment> ComposeNeedsYouDrawerAsync(ViewerContext viewer, string? filter, bool open, bool preserveOpenState, CancellationToken ct)
+    public ValueTask<RenderFragment> ComposeNeedsYouDrawerAsync(ViewerContext viewer, string? filter, bool open, bool preserveOpenState, CancellationToken ct) =>
+        ComposeNeedsYouDrawerAsync(viewer, filter, open, preserveOpenState, cid: null, ct);
+
+    /// <param name="cid">The tab the drawer is rendered for: its filter clicks carry it (see <see cref="QualifyNeedsYouDrawerAsync"/>).</param>
+    public async ValueTask<RenderFragment> ComposeNeedsYouDrawerAsync(
+        ViewerContext viewer, string? filter, bool open, bool preserveOpenState, string? cid, CancellationToken ct)
     {
         ShellProjection shell = await reader.GetShellAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
-        return ComposeNeedsYouDrawer(shell, viewer, filter ?? "all", open, preserveOpenState);
+        RenderFragment drawer = ComposeNeedsYouDrawer(shell, viewer, filter ?? "all", open, preserveOpenState);
+        return await QualifyNeedsYouDrawerAsync(drawer, cid, ct).ConfigureAwait(false);
+    }
+
+    private static readonly string[] NeedsYouFilters = ["all", "unclaimed", "mine", "resolved"];
+
+    /// <summary>
+    /// Adds the tab's <paramref name="cid"/> to the drawer's filter clicks (<c>/frag/needs-you?filter=…&amp;cid=…</c>) so
+    /// the server can remember the tab's selection for live updates and fat morphs. An invalid or missing cid leaves the
+    /// drawer unchanged.
+    /// </summary>
+    public async ValueTask<RenderFragment> QualifyNeedsYouDrawerAsync(RenderFragment drawer, string? cid, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(drawer);
+        if (!NoeConnectionIds.IsValid(cid))
+            return drawer;
+
+        // NeedsYouDrawerFragment builds its filter URLs internally: qualify exactly those URLs in the rendered markup.
+        StringBuilder buffer = await RenderToBufferAsync(drawer, ct).ConfigureAwait(false);
+        foreach (string filter in NeedsYouFilters)
+        {
+            string url = "/frag/needs-you?filter=" + filter;
+            string qualified = url + "&amp;cid=" + cid;
+            buffer.Replace(url + "\"", qualified + "\"");
+            buffer.Replace(url + "&#x27;", qualified + "&#x27;");
+        }
+
+        string markup = buffer.ToString();
+        return builder => builder.AddMarkupContent(0, markup);
+    }
+
+    private async ValueTask<StringBuilder> RenderToBufferAsync(RenderFragment content, CancellationToken ct)
+    {
+        using var html = new StringWriter(CultureInfo.InvariantCulture);
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(FragmentHost.ChildContent)] = content });
+        await services.GetRequiredService<IRazorFragmentRenderer>().RenderAsync<FragmentHost>(html, parameters, ct).ConfigureAwait(false);
+        return html.GetStringBuilder();
     }
 
     public async ValueTask<RenderFragment> ComposePaletteAsync(WorkspaceId workspaceId, string? query, bool open, CancellationToken ct)
@@ -373,10 +417,7 @@ public sealed class NoeAppViewComposer(
             return pane;
 
         // SidePaneContainer builds its tab links internally. Qualify only its unscoped tab URLs.
-        using var html = new StringWriter(CultureInfo.InvariantCulture);
-        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(FragmentHost.ChildContent)] = pane });
-        await services.GetRequiredService<IRazorFragmentRenderer>().RenderAsync<FragmentHost>(html, parameters, ct).ConfigureAwait(false);
-        var buffer = html.GetStringBuilder();
+        StringBuilder buffer = await RenderToBufferAsync(pane, ct).ConfigureAwait(false);
         foreach (var item in SidePaneTabs.All)
         {
             string url = $"/p/{Uri.EscapeDataString(project.Slug)}/pane/{item.Id}";
@@ -387,6 +428,9 @@ public sealed class NoeAppViewComposer(
         string markup = buffer.ToString();
         return builder => builder.AddMarkupContent(0, markup);
     }
+
+    /// <summary>The DOM id prefix of message rows rendered in the side pane's transcript.</summary>
+    public const string PaneIdPrefix = "pane-";
 
     /// <param name="pane">The page is for the side pane's transcript (its "load earlier" link keeps targeting the pane).</param>
     internal static RenderFragment History(ChatPageProjection chat, int limit, bool pane = false) => builder =>
@@ -403,8 +447,10 @@ public sealed class NoeAppViewComposer(
         }
         foreach (var block in chat.Blocks)
         {
+            // Pane transcripts prefix their ids so they never duplicate the main conversation's #msg-*/#blk-* ids.
             builder.AddContent(4, NoeFragments.Component<NoeMessageRow>(
                 (nameof(NoeMessageRow.Model), ProjectionViewModelMapper.ToMessageModel(block)),
+                (nameof(NoeMessageRow.IdPrefix), pane ? PaneIdPrefix : string.Empty),
                 ("data-seq", block.Seq.ToString(CultureInfo.InvariantCulture))));
         }
     };

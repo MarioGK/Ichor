@@ -72,8 +72,12 @@
     /// <summary>The tab connection id. Invalid or missing ids are replaced with a fresh UUIDv7.</summary>
     [Parameter] public string? Cid { get; set; }
 
-    /// <summary>The stream position this page was rendered at (used only when the server has no cursor for the tab).</summary>
-    [Parameter] public long Rev { get; set; }
+    /// <summary>
+    /// The stream position this page was rendered at (used only when the server has no cursor for the tab), or
+    /// <see langword="null"/> when the stream cannot report one: the SSE URL then carries no <c>rev</c> and the tab
+    /// joins at the live head instead of replaying from 0.
+    /// </summary>
+    [Parameter] public long? Rev { get; set; }
 
     /// <summary>Emitted as <c>data-workspace</c> on <c>&lt;body&gt;</c> (draft keys in noe-drafts.js).</summary>
     [Parameter] public string? WorkspaceSlug { get; set; }
@@ -99,9 +103,13 @@
 
     private string ThemeColor => EffectiveTheme == "light" ? "#ffffff" : "#000000";
 
-    private string RevText => Math.Max(0, Rev).ToString(CultureInfo.InvariantCulture);
+    private string? RevText => Rev is { } rev ? Math.Max(0, rev).ToString(CultureInfo.InvariantCulture) : null;
 
-    private string SseAction => $"@get('{NoeConnectionIds.AppStreamUrl(_cid, Rev)}')";
+    private string SseUrl => Rev is { } rev
+        ? NoeConnectionIds.AppStreamUrl(_cid, rev)
+        : string.Create(CultureInfo.InvariantCulture, $"/sse/app?cid={_cid}");
+
+    private string SseAction => $"@get('{SseUrl}')";
 
     private string EffectiveSignalsJson => SignalsJson ?? DefaultSignals(EffectiveTheme);
 

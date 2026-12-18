@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -48,6 +49,9 @@ namespace Noe.Web.Endpoints;
 public static class NoeAppEndpoints
 {
     public const string AuditExportPattern = "/api/audit/export.jsonl";
+    public const string AnalyticsCsvExportPattern = "/api/analytics/export.csv";
+    public const string AnalyticsJsonlExportPattern = "/api/analytics/export.jsonl";
+    public const string CsvContentType = "text/csv; charset=utf-8";
     public const string BootstrapPattern = "/auth/bootstrap";
     public const string NdjsonContentType = "application/x-ndjson";
     public const string DeviceCookieName = "noe_device";
@@ -58,6 +62,8 @@ public static class NoeAppEndpoints
     private const int MaxBootstrapBodyBytes = 4 * 1024;
     private const int MaxInlineCssBytes = 1024 * 1024;
     private const int AuditExportLimit = 10_000;
+    private const int MaxSnapshotNameLength = 64;
+    private static readonly TimeSpan AnalyticsExportWindow = TimeSpan.FromDays(14);
 
     /// <summary>Full-page SSR routes (each has a <c>/frag</c> twin that patches <c>#main</c>).</summary>
     private static readonly string[] PagePatterns =
@@ -122,6 +128,8 @@ public static class NoeAppEndpoints
         MapCommands(endpoints);
 
         endpoints.MapGet(AuditExportPattern, static context => ExportAuditAsync(context)).WithDisplayName("Noe audit export");
+        endpoints.MapGet(AnalyticsCsvExportPattern, static context => ExportAnalyticsAsync(context, csv: true)).WithDisplayName("Noe analytics export (CSV)");
+        endpoints.MapGet(AnalyticsJsonlExportPattern, static context => ExportAnalyticsAsync(context, csv: false)).WithDisplayName("Noe analytics export (JSONL)");
         endpoints.MapPost("/upload/attachments", static context => UploadAsync(context)).WithDisplayName("Noe upload (attachments)");
         endpoints.MapPost("/api/uploads", static context => UploadAsync(context)).WithDisplayName("Noe upload");
         endpoints.MapGet(BootstrapPattern, static context => WriteBootstrapPageAsync(context)).WithDisplayName("Noe bootstrap page");
@@ -150,8 +158,8 @@ public static class NoeAppEndpoints
         string cid = NoeConnectionIds.New();
         NoeAppPageModel page = await composer.ComposePageAsync(route, viewer, cid, context.RequestAborted).ConfigureAwait(false);
 
-        // The tab's SSE connection (/sse/app?cid=) starts focused on what this page shows.
-        services.GetRequiredService<NoeTabRouteRegistry>().Record(cid, route, page.Main.ProjectId, page.Main.ThreadId);
+        // The tab's SSE connection (/sse/app?cid=) starts focused on what this page shows (scoped to this viewer).
+        services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, page.Main.ProjectId, page.Main.ThreadId);
 
         ApplyPageHeaders(context.Response);
         var result = new RazorComponentResult<AppPageHost>(new Dictionary<string, object?> { [nameof(AppPageHost.Page)] = page })
@@ -300,7 +308,7 @@ public static class NoeAppEndpoints
 
         string? cid = request.Query["cid"];
         if (NoeConnectionIds.IsValid(cid))
-            services.GetRequiredService<NoeTabRouteRegistry>().Record(cid, route, main.ProjectId, main.ThreadId);
+            services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, main.ProjectId, main.ThreadId);
 
         // Navigation swaps in a fresh <main> (Replace): a morph would keep the previous thread's stream island and
         // composer, which carry data-ignore-morph.
@@ -469,9 +477,18 @@ public static class NoeAppEndpoints
         if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
             return;
 
+        // A drawer filter click carries the tab's cid: remember the validated selection for this viewer's tab, so live
+        // Needs-you frames and fat morphs keep rendering the filter the user picked.
+        string filter = NoeTabRouteRegistry.NormalizeFilter(context.Request.Query["filter"]);
+        string? cid = context.Request.Query["cid"];
+        if (NoeConnectionIds.IsValid(cid))
+            context.RequestServices.GetRequiredService<NoeTabRouteRegistry>().SetNeedsYouFilter(cid, filter, viewer.UserId);
+        else
+            cid = null;
+
         NoeAppViewComposer composer = context.RequestServices.GetRequiredService<NoeAppViewComposer>();
         RenderFragment drawer = await composer
-            .ComposeNeedsYouDrawerAsync(viewer, context.Request.Query["filter"], open: true, preserveOpenState: false, context.RequestAborted)
+            .ComposeNeedsYouDrawerAsync(viewer, filter, open: true, preserveOpenState: false, cid, context.RequestAborted)
             .ConfigureAwait(false);
 
         await DatastarFragmentResult.Create()
@@ -688,6 +705,8 @@ public static class NoeAppEndpoints
         Command(endpoints, "/cmd/threads/{threadId}/takeover", static c => TakeoverAsync(c, takeOver: true), WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/threads/{threadId}/handback", static c => TakeoverAsync(c, takeOver: false), WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/threads/{threadId}/compact", CompactAsync, WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/threads/{threadId}/settle", SettleThreadAsync, WorkspaceRole.Collaborator);
+        Command(endpoints, "/cmd/snapshots/{snapshotName}/rebuild", RebuildSnapshotAsync);
 
         foreach (string action in (string[])["claim", "release", "answer", "approve", "dismiss"])
             Command(endpoints, "/cmd/needs-you/{requestId}/" + action, c => NeedsYouAsync(c, action), WorkspaceRole.Collaborator);
@@ -1254,10 +1273,8 @@ public static class NoeAppEndpoints
                 case "approve":
                     applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Approved.", out updated, out error);
                     break;
-                default: // dismiss
-                    if (mutator is not SeededNoeProjectionReader seeded)
-                        return CommandReply.Unavailable;
-                    applied = seeded.DismissNeedsYou(requestId, c.UserId, out updated, out error);
+                default: // dismiss: a state transition of its own, never a synthetic answer
+                    applied = mutator.DismissNeedsYou(requestId, c.UserId, out updated, out error);
                     break;
             }
 
@@ -1855,6 +1872,59 @@ public static class NoeAppEndpoints
         }));
     }
 
+    /// <summary>
+    /// <c>POST /cmd/threads/{threadId}/settle</c>: moves a thread of the viewer's workspace to the settled list. The demo
+    /// acknowledges it on the stream (202); a host without a thread lifecycle service answers 503.
+    /// </summary>
+    private static async ValueTask<CommandReply> SettleThreadAsync(CommandContext c)
+    {
+        if (!ThreadId.TryParse(c.Route("threadId"), out ThreadId thread))
+            return CommandReply.NotFound;
+        if (!c.IsDemo)
+            return CommandReply.Unavailable;
+        if (await FindThreadProjectAsync(c, thread).ConfigureAwait(false) is not { } project)
+            return CommandReply.NotFound;
+
+        string json = Json(w =>
+        {
+            w.WriteString("action", "thread.settle");
+            w.WriteString("threadId", thread.Value);
+            w.WriteString("projectSlug", project.Slug);
+        });
+        return await c.PublishCommittedAsync(
+                CommandReply.Accepted(refresh: false, bodyJson: Json(static w => w.WriteString("status", "simulated"))),
+                async ct => await c.PublishAsync("thread.settle", json, ct, project.ProjectId, thread).ConfigureAwait(false))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <c>POST /cmd/snapshots/{snapshotName}/rebuild</c>: rebuilds a sandbox base snapshot (owners). The demo acknowledges
+    /// it on the stream (202); a host without a snapshot builder answers 503.
+    /// </summary>
+    private static async ValueTask<CommandReply> RebuildSnapshotAsync(CommandContext c)
+    {
+        string? name = c.Route("snapshotName");
+        if (!IsValidSnapshotName(name))
+            return CommandReply.Error(StatusCodes.Status400BadRequest, "invalid_snapshot");
+        if (!c.IsDemo)
+            return CommandReply.Unavailable;
+
+        string json = Json(w =>
+        {
+            w.WriteString("action", "snapshot.rebuild");
+            w.WriteString("snapshot", name);
+        });
+        return await c.PublishCommittedAsync(
+                CommandReply.Accepted(refresh: false, bodyJson: Json(static w => w.WriteString("status", "simulated"))),
+                async ct => await c.PublishAsync("snapshot.rebuild", json, ct).ConfigureAwait(false))
+            .ConfigureAwait(false);
+    }
+
+    private static bool IsValidSnapshotName([NotNullWhen(true)] string? name) =>
+        name is { Length: > 0 and <= MaxSnapshotNameLength }
+        && char.IsAsciiLetterOrDigit(name[0])
+        && name.All(static ch => char.IsAsciiLetterLower(ch) || char.IsAsciiDigit(ch) || ch is '-' or '_' or '.');
+
     /// <summary>Commands whose effects land in later packets: recorded on the stream and acknowledged.</summary>
     private static async ValueTask<CommandReply> AcknowledgeAsync(CommandContext c, string kind, params string[] echoFields)
     {
@@ -2010,6 +2080,105 @@ public static class NoeAppEndpoints
 
         if (buffer.WrittenCount > 0)
             await response.Body.WriteAsync(buffer.WrittenMemory, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <c>GET /api/analytics/export.csv</c> and <c>/api/analytics/export.jsonl</c>: the analytics summary and cost series
+    /// of the last 14 days for the viewer's workspace, gated exactly like the audit export. CSV text cells that a
+    /// spreadsheet would evaluate (<c>= + - @</c>, tab, CR) are neutralized with a leading apostrophe.
+    /// </summary>
+    private static async Task ExportAnalyticsAsync(HttpContext context, bool csv)
+    {
+        IServiceProvider services = context.RequestServices;
+        if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } identity)
+            return;
+
+        CancellationToken ct = context.RequestAborted;
+        DateTimeOffset now = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        AnalyticsPageProjection analytics = await services.GetRequiredService<INoeProjectionReader>()
+            .GetAnalyticsPageAsync(identity.WorkspaceId, now - AnalyticsExportWindow, now, ct)
+            .ConfigureAwait(false);
+
+        HttpResponse response = context.Response;
+        response.StatusCode = StatusCodes.Status200OK;
+        response.ContentType = csv ? CsvContentType : NdjsonContentType;
+        response.Headers.CacheControl = "no-store";
+        response.Headers.XContentTypeOptions = "nosniff";
+        response.Headers.ContentDisposition = csv
+            ? "attachment; filename=\"noe-analytics.csv\""
+            : "attachment; filename=\"noe-analytics.jsonl\"";
+
+        byte[] body = csv ? AnalyticsCsv(analytics) : AnalyticsJsonl(analytics);
+        await response.Body.WriteAsync(body, ct).ConfigureAwait(false);
+    }
+
+    private static (string Metric, string Value)[] AnalyticsSummary(AnalyticsPageProjection a) =>
+    [
+        ("window_start", a.WindowStart.ToString("O", CultureInfo.InvariantCulture)),
+        ("window_end", a.WindowEnd.ToString("O", CultureInfo.InvariantCulture)),
+        ("total_runs", a.TotalRuns.ToString(CultureInfo.InvariantCulture)),
+        ("merged_prs", a.MergedPrCount.ToString(CultureInfo.InvariantCulture)),
+        ("auto_merged_prs", a.AutoMergedPrCount.ToString(CultureInfo.InvariantCulture)),
+        ("input_tokens", a.TotalInputTokens.ToString(CultureInfo.InvariantCulture)),
+        ("output_tokens", a.TotalOutputTokens.ToString(CultureInfo.InvariantCulture)),
+        ("estimated_cost_usd", a.TotalEstimatedCostUsd.ToString(CultureInfo.InvariantCulture)),
+        ("median_verify_to_merge_minutes", a.MedianVerifyToMergeMinutes.ToString("R", CultureInfo.InvariantCulture)),
+    ];
+
+    public static byte[] AnalyticsCsv(AnalyticsPageProjection analytics)
+    {
+        var builder = new StringBuilder(512).Append("section,metric,value\r\n");
+        foreach ((string metric, string value) in AnalyticsSummary(analytics))
+            builder.Append("summary,").Append(CsvCell(metric)).Append(',').Append(CsvCell(value)).Append("\r\n");
+        foreach (AnalyticsSeriesPoint point in analytics.CostSeries)
+        {
+            builder.Append("cost_usd,").Append(CsvCell(point.Label)).Append(',')
+                .Append(point.Value.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        }
+
+        return Encoding.UTF8.GetBytes(builder.ToString());
+    }
+
+    public static byte[] AnalyticsJsonl(AnalyticsPageProjection analytics)
+    {
+        var buffer = new ArrayBufferWriter<byte>(1024);
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        writer.WriteString("type", "summary");
+        writer.WriteString("windowStart", analytics.WindowStart);
+        writer.WriteString("windowEnd", analytics.WindowEnd);
+        writer.WriteNumber("totalRuns", analytics.TotalRuns);
+        writer.WriteNumber("mergedPrs", analytics.MergedPrCount);
+        writer.WriteNumber("autoMergedPrs", analytics.AutoMergedPrCount);
+        writer.WriteNumber("inputTokens", analytics.TotalInputTokens);
+        writer.WriteNumber("outputTokens", analytics.TotalOutputTokens);
+        writer.WriteNumber("estimatedCostUsd", analytics.TotalEstimatedCostUsd);
+        writer.WriteNumber("medianVerifyToMergeMinutes", analytics.MedianVerifyToMergeMinutes);
+        writer.WriteEndObject();
+        writer.Flush();
+        buffer.Write("\n"u8);
+        foreach (AnalyticsSeriesPoint point in analytics.CostSeries)
+        {
+            writer.Reset(buffer);
+            writer.WriteStartObject();
+            writer.WriteString("type", "cost");
+            writer.WriteString("label", point.Label);
+            writer.WriteNumber("usd", point.Value);
+            writer.WriteEndObject();
+            writer.Flush();
+            buffer.Write("\n"u8);
+        }
+
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>One RFC 4180 CSV cell; text a spreadsheet would treat as a formula gets a leading apostrophe.</summary>
+    public static string CsvCell(string? value)
+    {
+        value ??= string.Empty;
+        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+            value = "'" + value;
+        return value.AsSpan().IndexOfAny(",\"\r\n") >= 0 ? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value;
     }
 
     private static async Task UploadAsync(HttpContext context)
