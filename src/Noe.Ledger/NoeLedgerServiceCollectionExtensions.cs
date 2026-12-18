@@ -20,7 +20,7 @@ public static class NoeLedgerServiceCollectionExtensions
                 throw new InvalidOperationException("This node is not the current authority.");
             return log.CurrentTerm;
         }));
-        services.TryAddSingleton<LedgerSchemaInitializer>();
+        services.TryAddSingleton(sp => new LedgerSchemaInitializer(sp));
         services.AddHostedService(provider => provider.GetRequiredService<LedgerSchemaInitializer>());
         services.TryAddSingleton<SqliteExecutionLedger>();
         services.TryAddSingleton(provider => provider.GetRequiredService<SqliteExecutionLedger>().Reconcilers);

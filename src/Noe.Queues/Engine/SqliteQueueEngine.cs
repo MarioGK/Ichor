@@ -1784,14 +1784,17 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     private void RegisterTopic(IWriteUnit unit, TopicKey topic)
     {
         unit.RegisterPostCommitTopic(topic);
-        if (_writeExecutor is not SqliteWriterActor && unit.PostCommitCommitSeq == 0)
-        {
-            unit.PostCommitCommitSeq = CommitNotifier.AllocateSequence(_commitNotifier);
-        }
+        if (_writeExecutor is SqliteWriterActor)
+            return;
+
+        if (unit.PostCommitCommitSeq == 0)
+            unit.PostCommitCommitSeq = SqliteCommitSequence.Allocate(_commitNotifier);
+        else
+            SqliteCommitSequence.Observe(_commitNotifier, unit.PostCommitCommitSeq);
     }
 
     private void PublishTopics(ReadOnlySpan<TopicKey> topics) =>
-        _commitNotifier.Publish(topics, CommitNotifier.AllocateSequence(_commitNotifier));
+        _commitNotifier.Publish(topics, SqliteCommitSequence.Allocate(_commitNotifier));
 
     private long NowMs() => _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 

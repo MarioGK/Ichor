@@ -33,7 +33,7 @@ public static class Agent37MetadataKeys
 /// <summary>
 /// Agent 37 implementation of <see cref="ISandboxProvider"/> coordinating the separate management and guest HTTP planes (§10, §22, S01).
 /// </summary>
-public sealed class Agent37SandboxProvider : ISandboxProvider
+public sealed class Agent37SandboxProvider : ISandboxProvider, IAttemptBoundSandboxDeleter
 {
     public const string ProviderName = "agent37";
 
@@ -383,7 +383,13 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         await _managementClient.SleepInstanceAsync(id, ct).ConfigureAwait(false);
     }
 
-    public async Task DeleteAsync(SandboxExternalId id, DeletionReceiptId receipt, CancellationToken ct)
+    public Task DeleteAsync(SandboxExternalId id, DeletionReceiptId receipt, CancellationToken ct) =>
+        DeleteCoreAsync(id, receipt, null, ct);
+
+    public Task DeleteAsync(SandboxExternalId id, DeletionReceiptId receipt, int expectedAttempt, CancellationToken ct) =>
+        DeleteCoreAsync(id, receipt, expectedAttempt, ct);
+
+    private async Task DeleteCoreAsync(SandboxExternalId id, DeletionReceiptId receipt, int? expectedAttempt, CancellationToken ct)
     {
         Agent37IdValidator.ValidateInstanceId(id, nameof(id));
 
@@ -396,11 +402,14 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         }
 
         var verifier = _deletionReceiptVerifier.Value;
+        if (expectedAttempt is <= 0 || expectedAttempt.HasValue && verifier is not IGenerationBoundDeletionReceiptVerifier)
+            throw new Agent37DeletionRefusedException(id, receipt, "Cannot verify the requested deletion attempt.");
+
         if (verifier is IGenerationBoundDeletionReceiptVerifier boundVerifier)
         {
-            DeletionReceiptVerification auth = await boundVerifier
-                .VerifyAuthorizationAsync(id, receipt, ct)
-                .ConfigureAwait(false);
+            var auth = expectedAttempt.HasValue
+                ? await boundVerifier.VerifyAuthorizationAsync(id, receipt, ct, expectedAttempt).ConfigureAwait(false)
+                : await boundVerifier.VerifyAuthorizationAsync(id, receipt, ct).ConfigureAwait(false);
 
             if (!CompositeDeletionReceiptVerifier.IsValidBoundAuthorization(id, auth))
             {

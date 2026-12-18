@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics.Metrics;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Time.Testing;
@@ -83,28 +84,61 @@ public sealed class WriterHardeningTests : IDisposable
     }
 
     [Fact]
-    public async Task Throwing_batch_listener_cannot_fail_a_durable_receipt_or_stop_the_writer()
+    public async Task Preassigned_sequence_advances_deadlines_and_other_writers_sharing_the_notifier()
+    {
+        var clock = new FakeTimeProvider();
+        var deadline = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var notifier = new TestNotifier(seq =>
+        {
+            if (seq != 100)
+                deadline.TrySetResult(seq);
+        });
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        await QueueSchemaInitializer.InitializeAsync(connection);
+        await using var scheduler = new DeadlineScheduler(clock);
+        var executor = new PreassignedExecutor(connection, notifier);
+        using var queue = new SqliteQueueEngine(executor, notifier, scheduler, timeProvider: clock);
+        await queue.EnqueueAsync(new("jobs"), new() { PayloadJson = "{}" }, default);
+        Assert.Equal(100, executor.Published);
+
+        scheduler.Schedule(clock.GetUtcNow().AddSeconds(1), Jobs);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(101, await deadline.Task.WaitAsync(Timeout));
+        await using var writer = new MainSqliteWriterActor(Database, notifier);
+        var next = await writer.ExecuteAsync((unit, _) => ValueTask.FromResult(unit));
+        Assert.Equal(102, next.PostCommitCommitSeq);
+    }
+
+    [Theory]
+    [InlineData("queue_ms")]
+    [InlineData("commit_ms")]
+    [InlineData("batch_size")]
+    public async Task Throwing_listener_cannot_fail_a_write_or_suppress_topic_publication(string metric)
     {
         // Only throw in this writer's execution context. Other tests also use the shared meter.
         var target = new AsyncLocal<bool>();
         int measurements = 0;
         using var listener = new MeterListener();
-        listener.InstrumentPublished = static (instrument, observer) =>
+        listener.InstrumentPublished = (instrument, observer) =>
         {
-            if (instrument.Meter.Name == "Noe.Data.Writers" && instrument.Name == "noe.db.writer.batch_size")
+            if (instrument.Meter.Name == "Noe.Data.Writers" && instrument.Name == $"noe.db.writer.{metric}")
                 observer.EnableMeasurementEvents(instrument);
         };
-        listener.SetMeasurementEventCallback<int>((_, _, _, _) =>
+        void OnMeasurement()
         {
             if (target.Value)
             {
                 Interlocked.Increment(ref measurements);
                 throw new InvalidOperationException("Metrics listener failed.");
             }
-        });
+        }
+        listener.SetMeasurementEventCallback<int>((_, _, _, _) => OnMeasurement());
+        listener.SetMeasurementEventCallback<double>((_, _, _, _) => OnMeasurement());
         listener.Start();
+        var notifier = new CommitNotifier();
         target.Value = true;
-        await using var writer = new MainSqliteWriterActor(Database, new CommitNotifier());
+        await using var writer = new MainSqliteWriterActor(Database, notifier);
         target.Value = false;
 
         var first = await writer.ExecuteAsync((unit, _) =>
@@ -113,9 +147,11 @@ public sealed class WriterHardeningTests : IDisposable
             command.Transaction = unit.Transaction;
             command.CommandText = "CREATE TABLE jobs(id INTEGER); INSERT INTO jobs VALUES (42);";
             command.ExecuteNonQuery();
+            unit.RegisterPostCommitTopic(Jobs);
             return ValueTask.FromResult(unit);
         }).AsTask().WaitAsync(Timeout);
         Assert.True(first.PostCommitCommitSeq > 0);
+        Assert.Equal(first.PostCommitCommitSeq, await notifier.WaitAsync(TopicSet.From(Jobs), 0).AsTask().WaitAsync(Timeout));
         Assert.Equal(42L, await writer.ExecuteAsync((unit, _) =>
         {
             using var command = unit.Connection.CreateCommand();
@@ -190,6 +226,35 @@ public sealed class WriterHardeningTests : IDisposable
         await using var reader = await pool.OpenAsync();
         Assert.Equal(5, new SqliteConnectionStringBuilder(reader.ConnectionString).DefaultTimeout);
         Assert.Equal(5, reader.DefaultTimeout);
+    }
+
+    private sealed class PreassignedExecutor(SqliteConnection connection, ICommitNotifier notifier) : ISqliteWriteExecutor
+    {
+        public long Published { get; private set; }
+
+        public async ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, CancellationToken, ValueTask<T>> operation,
+            CancellationToken ct = default)
+        {
+            using var tx = connection.BeginTransaction();
+            var unit = new Unit(connection, tx);
+            var result = await operation(unit, ct);
+            tx.Commit();
+            if (unit.Topics.Count > 0)
+            {
+                Published = unit.PostCommitCommitSeq;
+                notifier.Publish([.. unit.Topics], Published);
+            }
+            return result;
+        }
+
+        private sealed class Unit(DbConnection connection, DbTransaction transaction) : IWriteUnit
+        {
+            public DbConnection Connection => connection;
+            public DbTransaction Transaction => transaction;
+            public long PostCommitCommitSeq { get; set; } = 100;
+            public List<TopicKey> Topics { get; } = [];
+            public void RegisterPostCommitTopic(TopicKey topic) => Topics.Add(topic);
+        }
     }
 
     private class TestNotifier(Action<long> publish) : ICommitNotifier

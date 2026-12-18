@@ -1,14 +1,22 @@
 using System.Data.Common;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Queues;
 
 namespace Noe.Ledger;
 
-public sealed class LedgerSchemaInitializer(ISqliteWriteExecutor writer) : IHostedService
+public sealed class LedgerSchemaInitializer : IHostedService
 {
+    private readonly Func<ISqliteWriteExecutor> _writer;
+
+    // Enumerating hosted services precedes database initialization and must not take noe.db.lock.
+    public LedgerSchemaInitializer(IServiceProvider services) => _writer = services.GetRequiredService<ISqliteWriteExecutor>;
+
+    public LedgerSchemaInitializer(ISqliteWriteExecutor writer) => _writer = () => writer;
+
     public async ValueTask InitializeAsync(CancellationToken ct = default)
     {
-        await writer.ExecuteAsync((unit, _) =>
+        await _writer().ExecuteAsync((unit, _) =>
         {
             EnsureSchema(unit);
             CloseUnknownAttempts(unit);

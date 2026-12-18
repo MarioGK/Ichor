@@ -144,11 +144,23 @@ public sealed class SandboxLifecycleStore(
 
     public async Task ReconcileDeadlinesAsync(CancellationToken ct = default)
     {
+        var term = currentTerm();
         var ids = await Write(db => db.Set<LifecycleControl>().Where(c => c.DeadlineMs != null)
             .Select(c => c.SandboxId).ToArray(), ct);
         foreach (var id in ids)
-            await WithSandbox(new(id), box => box.ReconcileDeadline(), ct);
+            await WithSandbox(new(id), box =>
+            {
+                if (!box.Authoritative(term))
+                    throw new InvalidOperationException("Authority changed during deadline reconciliation.");
+                return box.ReconcileDeadline();
+            }, ct);
     }
+
+    internal ValueTask<bool> HasDeadLetteredDeadlinesAsync(CancellationToken ct) =>
+        Write(db => db.Database.SqlQuery<int>($"""
+            SELECT 1 AS Value FROM queue_items WHERE queue_name = {DeadlineQueue.Value}
+              AND lane = 'housekeeping' AND status = 'dead' AND idempotency_key IS NOT NULL
+            """).Any(), ct);
 
     internal ValueTask<SandboxLifecycleStatus> ProjectAsync(SandboxId id, CancellationToken ct) =>
         Write(db =>

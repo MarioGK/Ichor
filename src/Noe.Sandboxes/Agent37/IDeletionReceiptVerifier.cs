@@ -3,6 +3,12 @@ using Noe.Primitives;
 
 namespace Noe.Sandboxes.Agent37;
 
+/// <summary>Managed providers that can recheck the authorized ledger attempt immediately before DELETE.</summary>
+public interface IAttemptBoundSandboxDeleter
+{
+    Task DeleteAsync(SandboxExternalId id, DeletionReceiptId receipt, int expectedAttempt, CancellationToken ct);
+}
+
 /// <summary>
 /// Required verifier consulted by <see cref="Agent37SandboxProvider.DeleteAsync"/> before issuing
 /// a destructive <c>DELETE /v1/instances/{id}</c> call (§10.6, T19-B2).
@@ -59,6 +65,13 @@ public interface IGenerationBoundDeletionReceiptVerifier : IDeletionReceiptVerif
         SandboxExternalId id,
         DeletionReceiptId receiptId,
         CancellationToken ct);
+
+    // A verifier without access to the dispatch ledger cannot vouch for a particular attempt.
+    Task<DeletionReceiptVerification> VerifyAuthorizationAsync(
+        SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct, int? expectedAttemptNo) =>
+        expectedAttemptNo is null
+            ? VerifyAuthorizationAsync(id, receiptId, ct)
+            : Task.FromResult(DeletionReceiptVerification.Rejected(id, "Cannot verify the deletion attempt."));
 }
 
 /// <summary>
@@ -136,10 +149,14 @@ public sealed class CompositeDeletionReceiptVerifier : IGenerationBoundDeletionR
         return false;
     }
 
-    public async Task<DeletionReceiptVerification> VerifyAuthorizationAsync(
+    public Task<DeletionReceiptVerification> VerifyAuthorizationAsync(
         SandboxExternalId id,
         DeletionReceiptId receiptId,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        VerifyAuthorizationAsync(id, receiptId, ct, expectedAttemptNo: null);
+
+    public async Task<DeletionReceiptVerification> VerifyAuthorizationAsync(
+        SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct, int? expectedAttemptNo)
     {
         if (string.IsNullOrWhiteSpace(id.Value) || string.IsNullOrWhiteSpace(receiptId.Value))
             return DeletionReceiptVerification.Rejected(id, "SandboxExternalId and DeletionReceiptId are required.");
@@ -152,13 +169,15 @@ public sealed class CompositeDeletionReceiptVerifier : IGenerationBoundDeletionR
         {
             if (verifier is IGenerationBoundDeletionReceiptVerifier bound)
             {
-                DeletionReceiptVerification auth = await bound.VerifyAuthorizationAsync(id, receiptId, ct).ConfigureAwait(false);
+                var auth = expectedAttemptNo.HasValue
+                    ? await bound.VerifyAuthorizationAsync(id, receiptId, ct, expectedAttemptNo).ConfigureAwait(false)
+                    : await bound.VerifyAuthorizationAsync(id, receiptId, ct).ConfigureAwait(false);
                 if (IsValidBoundAuthorization(id, auth))
                     return auth;
 
                 lastFailure = auth.FailureReason ?? lastFailure;
             }
-            else if (await verifier.IsVerifiedAsync(id, receiptId, ct).ConfigureAwait(false))
+            else if (expectedAttemptNo is null && await verifier.IsVerifiedAsync(id, receiptId, ct).ConfigureAwait(false))
             {
                 return DeletionReceiptVerification.Verified(
                     sandboxId: new SandboxId(id.Value),
