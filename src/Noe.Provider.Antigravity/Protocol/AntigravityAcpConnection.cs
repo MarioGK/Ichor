@@ -1,0 +1,383 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Noe.Provider.Antigravity.Transport;
+
+namespace Noe.Provider.Antigravity.Protocol;
+
+/// <summary>A JSON-RPC error object.</summary>
+public sealed record AcpRpcError(int Code, string Message);
+
+/// <summary>Outcome of an outbound request: a result, an error, or a lost connection.</summary>
+public sealed record AcpResponse(JsonElement? Result, AcpRpcError? Error, Exception? ConnectionFault)
+{
+    public bool IsSuccess => Error is null && ConnectionFault is null;
+}
+
+/// <summary>JSON-RPC error codes used by the client side of the connection.</summary>
+public static class AcpErrorCodes
+{
+    public const int InvalidParams = -32602;
+    public const int MethodNotFound = -32601;
+    public const int InternalError = -32603;
+    public const int AuthRequired = -32000;
+    public const int ResourceNotFound = -32002;
+}
+
+/// <summary>Thrown by an inbound request handler to answer with a JSON-RPC error.</summary>
+public sealed class AcpMethodException(int code, string message) : Exception(message)
+{
+    public int Code { get; } = code;
+}
+
+/// <summary>Callbacks for agent → client traffic. Notifications are delivered in wire order on the read loop.</summary>
+public interface IAcpClientHandler
+{
+    void OnNotification(string method, JsonElement parameters);
+
+    Task<JsonNode?> OnRequestAsync(string method, JsonElement parameters, CancellationToken ct);
+
+    void OnClosed(Exception? fault);
+}
+
+/// <summary>
+/// Multiplexed ACP client over NDJSON JSON-RPC 2.0. Outbound requests get monotonically increasing numeric ids;
+/// responses are correlated by id and delivered in wire order relative to notifications; agent → client requests are
+/// answered asynchronously. Any malformed line (invalid JSON, not an object, wrong <c>jsonrpc</c>, unclassifiable
+/// frame, oversize line) faults the connection, fails every pending request and closes the transport (fail closed).
+/// </summary>
+public sealed class AntigravityAcpConnection : IAsyncDisposable
+{
+    /// <summary>Largest accepted inbound line.</summary>
+    public const int MaxLineChars = 8 * 1024 * 1024;
+
+    private readonly IAntigravityAcpTransport _transport;
+    private readonly TimeSpan _responseTimeout;
+    private readonly TimeProvider _timeProvider;
+    private readonly IAcpClientHandler _handler;
+    private readonly ConcurrentDictionary<long, PendingRequest> _pending = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private Task _readerTask = Task.CompletedTask;
+    private long _nextId;
+    private volatile Exception? _fault;
+    private int _closed;
+    private int _disposed;
+
+    public AntigravityAcpConnection(
+        IAntigravityAcpTransport transport,
+        TimeSpan responseTimeout,
+        TimeProvider timeProvider,
+        IAcpClientHandler handler)
+    {
+        _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+        _responseTimeout = responseTimeout > TimeSpan.Zero ? responseTimeout : TimeSpan.FromSeconds(60);
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _handler = handler ?? throw new ArgumentNullException(nameof(handler));
+    }
+
+    public Exception? Fault => _fault;
+
+    public bool IsClosed => Volatile.Read(ref _closed) != 0;
+
+    public IAntigravityAcpTransport Transport => _transport;
+
+    public void Start() => _readerTask = Task.Run(ReadLoopAsync);
+
+    /// <summary>Sends a request and awaits its response (bounded by the response timeout unless <paramref name="bounded"/> is false).</summary>
+    public async Task<AcpResponse> RequestAsync(string method, JsonNode? parameters, CancellationToken ct, bool bounded = true)
+    {
+        var tcs = new TaskCompletionSource<AcpResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long id = await SendRequestCoreAsync(method, parameters, new PendingRequest(method, tcs, null), ct).ConfigureAwait(false);
+
+        if (!bounded)
+        {
+            try
+            {
+                return await tcs.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                _pending.TryRemove(id, out _);
+                throw;
+            }
+        }
+
+        using var timeout = new CancellationTokenSource(_responseTimeout, _timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        try
+        {
+            return await tcs.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            _pending.TryRemove(id, out _);
+            throw new TimeoutException($"Timed out after {_responseTimeout.TotalSeconds:F1}s waiting for ACP '{method}' response.");
+        }
+        catch
+        {
+            _pending.TryRemove(id, out _);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Sends a long-running request (for example <c>session/prompt</c>) and returns its id once written. The response is
+    /// delivered to <paramref name="onResponse"/> on the read loop, after every notification that preceded it on the wire.
+    /// </summary>
+    public Task<long> StartRequestAsync(string method, JsonNode? parameters, Action<long, AcpResponse> onResponse, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(onResponse);
+        return SendRequestCoreAsync(method, parameters, new PendingRequest(method, null, onResponse), ct);
+    }
+
+    public ValueTask NotifyAsync(string method, JsonNode? parameters, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ThrowIfUnusable();
+        var frame = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method };
+        if (parameters is not null)
+            frame["params"] = parameters;
+        return _transport.SendLineAsync(frame.ToJsonString(), ct);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        await _lifetime.CancelAsync().ConfigureAwait(false);
+        await CloseTransportAsync().ConfigureAwait(false);
+        try
+        {
+            await _readerTask.WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        Complete(null);
+        await _transport.DisposeAsync().ConfigureAwait(false);
+        _lifetime.Dispose();
+    }
+
+    private async Task<long> SendRequestCoreAsync(string method, JsonNode? parameters, PendingRequest pending, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ThrowIfUnusable();
+
+        long id = Interlocked.Increment(ref _nextId);
+        var frame = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method };
+        if (parameters is not null)
+            frame["params"] = parameters;
+
+        // Register before writing: a replayed or fast agent may answer synchronously.
+        _pending[id] = pending;
+        if (Volatile.Read(ref _closed) != 0)
+        {
+            _pending.TryRemove(id, out _);
+            ThrowIfUnusable();
+        }
+
+        try
+        {
+            await _transport.SendLineAsync(frame.ToJsonString(), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            _pending.TryRemove(id, out _);
+            throw;
+        }
+
+        return id;
+    }
+
+    private void ThrowIfUnusable()
+    {
+        if (_fault is { } fault)
+            throw new AntigravityProtocolException($"Antigravity ACP connection faulted: {fault.Message}", fault);
+        if (Volatile.Read(ref _closed) != 0)
+            throw new IOException("Antigravity ACP connection is closed.");
+    }
+
+    private async Task ReadLoopAsync()
+    {
+        Exception? fault = null;
+        try
+        {
+            await foreach (var line in _transport.ReadLinesAsync(_lifetime.Token).ConfigureAwait(false))
+                Dispatch(line);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (AntigravityProtocolException ex)
+        {
+            fault = ex;
+        }
+        catch (Exception ex)
+        {
+            fault = new AntigravityProtocolException($"Antigravity ACP transport read failed: {ex.GetType().Name}.", ex);
+        }
+
+        if (fault is not null)
+        {
+            _fault = fault;
+            await CloseTransportAsync().ConfigureAwait(false);
+        }
+
+        Complete(fault);
+    }
+
+    private void Dispatch(string line)
+    {
+        if (line.Length > MaxLineChars)
+            throw new AntigravityProtocolException($"ACP line exceeds {MaxLineChars} characters.");
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 64 });
+        }
+        catch (JsonException ex)
+        {
+            throw new AntigravityProtocolException($"Malformed ACP JSON line: {ex.Message}", ex);
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new AntigravityProtocolException("ACP frame is not a JSON object.");
+            if (!root.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String || version.GetString() != "2.0")
+                throw new AntigravityProtocolException("ACP frame is missing \"jsonrpc\":\"2.0\".");
+
+            bool hasId = root.TryGetProperty("id", out var id) && id.ValueKind is JsonValueKind.Number or JsonValueKind.String;
+            if (root.TryGetProperty("method", out var methodEl))
+            {
+                if (methodEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(methodEl.GetString()))
+                    throw new AntigravityProtocolException("ACP frame has an invalid \"method\".");
+                var method = methodEl.GetString()!;
+                var parameters = root.TryGetProperty("params", out var p) ? p.Clone() : EmptyObject();
+                if (parameters.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+                    throw new AntigravityProtocolException($"ACP '{method}' params must be structured.");
+
+                if (hasId)
+                    _ = HandleInboundRequestAsync(id.Clone(), method, parameters);
+                else
+                    _handler.OnNotification(method, parameters);
+                return;
+            }
+
+            bool hasResult = root.TryGetProperty("result", out var result);
+            bool hasError = root.TryGetProperty("error", out var error);
+            if (!hasId || hasResult == hasError)
+                throw new AntigravityProtocolException("ACP frame is neither a request, a notification nor a response.");
+
+            if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var numericId) || !_pending.TryRemove(numericId, out var pending))
+                return; // Late answer to a timed-out request: ignore.
+
+            AcpResponse response;
+            if (hasError)
+            {
+                if (error.ValueKind != JsonValueKind.Object)
+                    throw new AntigravityProtocolException("ACP error response is not an object.");
+                int code = error.TryGetProperty("code", out var c) && c.TryGetInt32(out var parsed) ? parsed : AcpErrorCodes.InternalError;
+                string message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "Unknown ACP error.";
+                response = new AcpResponse(null, new AcpRpcError(code, message), null);
+            }
+            else
+            {
+                response = new AcpResponse(result.Clone(), null, null);
+            }
+
+            Deliver(numericId, pending, response);
+        }
+    }
+
+    private static void Deliver(long id, PendingRequest pending, AcpResponse response)
+    {
+        if (pending.Callback is not null)
+            pending.Callback(id, response);
+        else
+            pending.Completion!.TrySetResult(response);
+    }
+
+    private async Task HandleInboundRequestAsync(JsonElement id, string method, JsonElement parameters)
+    {
+        await Task.Yield();
+        JsonObject frame;
+        try
+        {
+            var result = await _handler.OnRequestAsync(method, parameters, _lifetime.Token).ConfigureAwait(false);
+            frame = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = JsonNode.Parse(id.GetRawText()), ["result"] = result ?? new JsonObject() };
+        }
+        catch (AcpMethodException ex)
+        {
+            frame = ErrorFrame(id, ex.Code, ex.Message);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            frame = ErrorFrame(id, AcpErrorCodes.InternalError, "Client failed to handle the request.");
+        }
+
+        if (_fault is not null || Volatile.Read(ref _closed) != 0)
+            return;
+        try
+        {
+            await _transport.SendLineAsync(frame.ToJsonString(), _lifetime.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+        }
+    }
+
+    private static JsonObject ErrorFrame(JsonElement id, int code, string message) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = JsonNode.Parse(id.GetRawText()),
+        ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+    };
+
+    private void Complete(Exception? fault)
+    {
+        bool first = Interlocked.Exchange(ref _closed, 1) == 0;
+        var lost = fault ?? new IOException("Antigravity ACP connection closed before the response arrived.");
+        foreach (var key in _pending.Keys)
+        {
+            if (_pending.TryRemove(key, out var pending))
+                Deliver(key, pending, new AcpResponse(null, null, lost));
+        }
+
+        if (first)
+            _handler.OnClosed(fault);
+    }
+
+    private async Task CloseTransportAsync()
+    {
+        try
+        {
+            await _transport.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private static JsonElement EmptyObject()
+    {
+        using var empty = JsonDocument.Parse("{}");
+        return empty.RootElement.Clone();
+    }
+
+    private sealed record PendingRequest(
+        string Method,
+        TaskCompletionSource<AcpResponse>? Completion,
+        Action<long, AcpResponse>? Callback);
+}
