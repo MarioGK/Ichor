@@ -8,6 +8,14 @@ namespace Noe.Git.Worktrees;
 public class DirectorySync
 {
     public static DirectorySync Default { get; } = new();
+    private readonly string? _stopAtDirectory;
+
+    public DirectorySync() { }
+
+    /// <summary>Flush through this existing, durable workspace ancestor, inclusive.
+    /// Its own entry in the parent must already be durable.</summary>
+    public DirectorySync(string stopAtDirectory) =>
+        _stopAtDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(stopAtDirectory));
 
     /// <summary>Flush regular files before their directories. Symlinks are entries
     /// in the parent directory, never additional trees to traverse.</summary>
@@ -15,7 +23,7 @@ public class DirectorySync
     {
         var directory = new DirectoryInfo(root);
         SyncContents(directory);
-        if (directory.Parent != null) SyncAncestors(directory.Parent.FullName);
+        SyncAncestors(directory.FullName);
 
         void SyncContents(DirectoryInfo current)
         {
@@ -26,7 +34,11 @@ public class DirectorySync
             {
                 ct.ThrowIfCancellationRequested();
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                if (entry is DirectoryInfo child) SyncContents(child);
+                if (entry is DirectoryInfo child)
+                {
+                    SyncContents(child);
+                    SyncDirectory(child.FullName);
+                }
                 else
                 {
                     using var file = File.OpenHandle(entry.FullName, FileMode.Open,
@@ -34,15 +46,34 @@ public class DirectorySync
                     RandomAccess.FlushToDisk(file);
                 }
             }
-            SyncDirectory(current.FullName);
         }
     }
 
     // On recovery an existing ancestor may itself be the result of an interrupted mkdir.
     public void SyncAncestors(string directory)
     {
-        for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
-            SyncDirectory(current.FullName);
+        var target = new DirectoryInfo(directory);
+        var windows = OperatingSystem.IsWindows();
+        var comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (_stopAtDirectory != null)
+        {
+            var relative = Path.GetRelativePath(_stopAtDirectory, target.FullName);
+            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                throw new ArgumentException("Directory is outside the configured sync boundary.", nameof(directory));
+        }
+        // A user's profile already exists independently of the workspace.
+        // Ordinary Windows accounts often cannot flush its parent or the drive root.
+        var boundary = _stopAtDirectory ?? (windows ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : null);
+        for (var current = target; current != null; current = current.Parent)
+        {
+            try { SyncDirectory(current.FullName); }
+            catch (IOException e) when (windows && _stopAtDirectory == null && current != target &&
+                current.Parent == null && e.InnerException is Win32Exception { NativeErrorCode: 5 }) // ERROR_ACCESS_DENIED
+            {
+                return;
+            }
+            if (string.Equals(Path.TrimEndingDirectorySeparator(current.FullName), boundary, comparison)) return;
+        }
     }
 
     public void Publish(string path, Action<Stream> write)

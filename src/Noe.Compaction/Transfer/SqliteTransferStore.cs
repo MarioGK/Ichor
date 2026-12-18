@@ -1,9 +1,11 @@
 using System.Data.Common;
 using System.Text.Json;
+using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Queues;
 using Noe.Authority.ModeA;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Providers;
+using Noe.Ledger;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -11,8 +13,11 @@ namespace Noe.Compaction.Transfer;
 
 /// <summary>Uses the D01 thread_transfers and thread_owners mappings. Extra recovery data
 /// is kept in a companion row so an existing main database needs no column changes.</summary>
-public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOptions? modeA = null) : ITransferStore
+public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOptions? modeA = null,
+    IAuthorityDispatchGuard? dispatchGuard = null) : ITransferStore
 {
+    public SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOptions? modeA) : this(writer, modeA, null) { }
+
     private const string Schema = """
         CREATE TABLE IF NOT EXISTS thread_transfers (
             transfer_id TEXT PRIMARY KEY, command_id TEXT NOT NULL, thread_id TEXT NOT NULL,
@@ -26,6 +31,10 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             WHERE state NOT IN ('source_retired','rolled_back','failed');
         CREATE TABLE IF NOT EXISTS thread_transfer_snapshots (
             transfer_id TEXT PRIMARY KEY REFERENCES thread_transfers(transfer_id), snapshot_json TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS transfer_cleanup_obligations (
+            transfer_id TEXT PRIMARY KEY REFERENCES thread_transfers(transfer_id),
+            prior_state TEXT NOT NULL CHECK(prior_state IN ('source_frozen','package_durable','destination_prepared'))
         ) STRICT;
         CREATE TABLE IF NOT EXISTS thread_owners (
             thread_id TEXT NOT NULL, owner_epoch INTEGER NOT NULL CHECK(owner_epoch > 0),
@@ -64,8 +73,70 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     public async ValueTask ValidateFenceAsync(TransferFence fence, CancellationToken ct) =>
         await ExecuteAsync(unit =>
         {
-            ValidateFence(unit, fence, Read(unit, fence.TransferId));
+            var current = Read(unit, fence.TransferId);
+            if (current?.Record.State == TransferState.RolledBack && fence.Snapshot.AbortReason != null)
+                ValidateCleanup(unit, fence, current);
+            else
+                ValidateFence(unit, fence, current);
             return true;
+        }, ct);
+
+    internal ValueTask<List<TransferId>> ListCleanupAsync(CancellationToken ct) =>
+        ExecuteAsync(unit =>
+        {
+            using var query = Command(unit, "SELECT transfer_id FROM transfer_cleanup_obligations ORDER BY transfer_id");
+            using var reader = query.ExecuteReader();
+            var ids = new List<TransferId>();
+            while (reader.Read()) ids.Add(new(reader.GetString(0)));
+            return ids;
+        }, ct);
+
+    internal ValueTask<TransferSnapshot?> ReadCleanupAsync(TransferSnapshot terminal, CancellationToken ct) =>
+        ExecuteAsync(unit => ReadCleanup(unit, terminal), ct);
+
+    private static TransferSnapshot? ReadCleanup(IWriteUnit unit, TransferSnapshot terminal)
+    {
+        using var query = Command(unit, "SELECT prior_state FROM transfer_cleanup_obligations WHERE transfer_id=$id",
+            ("$id", terminal.Record.TransferId.Value));
+        if (query.ExecuteScalar() is not string state) return null;
+        var prior = state switch
+        {
+            "source_frozen" => TransferState.SourceFrozen,
+            "package_durable" => TransferState.PackageDurable,
+            "destination_prepared" => TransferState.DestinationPrepared,
+            _ => throw new InvalidDataException("Unknown superseded transfer stage.")
+        };
+        // Use the post-rollback version so a delayed call holding the original
+        // preparation or abort fence cannot use this cleanup authorization.
+        return terminal with
+        {
+            Record = terminal.Record with { State = prior, Reason = null },
+            AbortReason = terminal.AbortReason ?? terminal.Record.Reason
+        };
+    }
+
+    private void ValidateCleanup(IWriteUnit unit, TransferFence fence, TransferSnapshot? terminal)
+    {
+        fence.RequireAuthority(dispatchGuard == null ? unit : null);
+        if (dispatchGuard?.CanDispatch(unit, fence.ExpectedTerm) == false)
+            throw new TransferFencedException(NoeErrorCode.StaleTerm);
+        if (terminal?.Record.State != TransferState.RolledBack || fence.Snapshot.AbortReason == null ||
+            fence.Snapshot.CommitPending)
+            throw new TransferFencedException(NoeErrorCode.Conflict);
+        fence.RequireSnapshot(ReadCleanup(unit, terminal));
+        // Only transfer-scoped discard/unfreeze is authorized after the epoch
+        // has advanced. Ordinary state writes still require the exact live owner.
+        var owner = CurrentOwner(unit, terminal.Record.ThreadId);
+        if (owner == null || owner.Owner.OwnerEpoch <= terminal.Record.FromEpoch || owner.Term > fence.ExpectedTerm)
+            throw new TransferFencedException(NoeErrorCode.StaleEpoch);
+    }
+
+    internal async ValueTask CompleteCleanupAsync(TransferFence fence, CancellationToken ct) =>
+        await ExecuteAsync(unit =>
+        {
+            ValidateCleanup(unit, fence, Read(unit, fence.TransferId));
+            return Execute(unit, "DELETE FROM transfer_cleanup_obligations WHERE transfer_id=$id",
+                ("$id", fence.TransferId.Value));
         }, ct);
 
     private static void ValidateFence(IWriteUnit unit, TransferFence fence, TransferSnapshot? current, TransferSnapshot? next = null)
@@ -77,8 +148,20 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     }
 
     public ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term, CancellationToken ct) =>
+        ReserveAsync(request, term, null, ct);
+
+    internal ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term,
+        IAuthorityLog? authority, CancellationToken ct) =>
         ExecuteAsync(unit =>
         {
+            // Earlier writes in this batch may already have changed the holder
+            // even though the log has not yet published its new in-memory state.
+            var guard = dispatchGuard ?? authority as IAuthorityDispatchGuard;
+            if (guard == null && authority == null)
+                return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.AuthorityUnavailable, "Cannot verify transfer authority.");
+            if ((authority != null && (!authority.IsAuthority || authority.CurrentTerm != term)) ||
+                (guard != null && !guard.CanDispatch(unit, term)))
+                return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.StaleTerm, "Transfer authority changed.");
             var record = ThreadTransferRecord.Start(request, term);
             if (Read(unit, request.TransferId) is { } prior && prior.Request == request)
                 return NoeResult<ThreadTransferRecord>.Success(prior.Record);
@@ -238,6 +321,11 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             TransferStateMachine.CanAbort(stale.Record.State))
         {
             var rollback = stale.Record.Abort(entry.Term, committedAt, $"Superseded by committed transfer {payload.TransferId}.");
+            // Release the unique in-flight slot, but retain the participant stage
+            // alongside the immutable package and request in the terminal snapshot.
+            if (stale.Record.State != TransferState.Requested)
+                Execute(unit, "INSERT INTO transfer_cleanup_obligations(transfer_id,prior_state) VALUES ($id,$state)",
+                    ("$id", id), ("$state", Snake(stale.Record.State)));
             Save(unit, stale, stale with { Record = rollback.Value }, null);
         }
 
