@@ -131,10 +131,18 @@ public sealed partial class NoeDbInitializer
         _pragmas.ConfigureWriter(connection, stream: false, migration: true);
         if (pending.Count > 0)
         {
+            // A v1 database the store initializers already opened carries some schema-v2 columns (R-REAUTH2 H3): set them
+            // aside so AddAlignedStoreColumns adds them cleanly, then put their values back below.
+            if (hadSchema && IsSchemaV2UpgradePending(knownMigrations, pending))
+                await SetAsidePreAddedV2ColumnsAsync(connection, path, ct).ConfigureAwait(false);
+
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
             await UpsertAppVersionAsync(connection, ct).ConfigureAwait(false);
             LogMigrated(path, pending.Count, versionBefore);
         }
+
+        // Also completes an upgrade that was interrupted after the set-aside step: a no-op when nothing was set aside.
+        await RestoreSetAsideV2ColumnsAsync(connection, path, ct).ConfigureAwait(false);
 
         SqlitePragmaConfigurator.Optimize(connection);
         await ExecuteAsync(connection, "PRAGMA temp_store=MEMORY;", ct).ConfigureAwait(false);
@@ -209,13 +217,27 @@ public sealed partial class NoeDbInitializer
         string[] files = [full, .. SqliteSidecarSuffixes.Select(suffix => full + suffix)];
         foreach (string file in files)
         {
-            if (!File.Exists(file))
+            // A symlink (even a dangling one, or one to a directory) is unlinked itself: File.Delete never follows it.
+            if (!FileOrLinkExists(file))
                 continue;
             File.Delete(file);
             deleted.Add(file);
         }
 
         return deleted;
+    }
+
+    /// <summary>True when <paramref name="path"/> is an existing file or any symlink, whether or not its target exists (R-REDATA L1).</summary>
+    private static bool FileOrLinkExists(string path) => File.Exists(path) || new FileInfo(path).LinkTarget is not null;
+
+    /// <summary>
+    /// Refuses a pre-migration backup directory that is itself a symlink or junction (R-REDATA L1): backups, scavenging and
+    /// pruning must never write or delete through a redirected directory.
+    /// </summary>
+    private static void RejectLinkedBackupDirectory(string directory)
+    {
+        if (new DirectoryInfo(directory).LinkTarget is not null)
+            throw new IOException($"Backup directory '{directory}' is a symbolic link or junction; refusing to write or delete through it.");
     }
 
     /// <summary>
@@ -233,9 +255,13 @@ public sealed partial class NoeDbInitializer
             throw new InvalidOperationException("The source connection must be open.");
 
         string target = Path.GetFullPath(destPath);
+        string targetDirectory = Path.GetDirectoryName(target)!;
+        RejectLinkedBackupDirectory(targetDirectory);
+        if (new FileInfo(target).LinkTarget is not null)
+            throw new IOException($"Backup target '{target}' is a symbolic link; refusing to write through it.");
         if (File.Exists(target))
             throw new IOException($"Backup target '{target}' already exists.");
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        Directory.CreateDirectory(targetDirectory);
 
         string partial = target + ".partial";
         DeleteDatabaseFiles(partial);
@@ -274,28 +300,35 @@ public sealed partial class NoeDbInitializer
     public static IReadOnlyList<string> ScavengeIncompleteBackups(string backupDir)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(backupDir);
-        var directory = new DirectoryInfo(Path.GetFullPath(backupDir));
+        string fullBackupDir = Path.GetFullPath(backupDir);
+        RejectLinkedBackupDirectory(fullBackupDir);
+        var directory = new DirectoryInfo(fullBackupDir);
         if (!directory.Exists)
             return [];
 
         var deleted = new List<string>();
-        foreach (var file in directory.EnumerateFiles("noe-v*").ToList())
+        // File system entries, not just files: a leftover that is a symlink to a directory is reported as a directory.
+        foreach (var entry in directory.EnumerateFileSystemInfos("noe-v*").ToList())
         {
-            var match = BackupNamePattern().Match(file.Name);
+            if (entry is DirectoryInfo && entry.LinkTarget is null)
+                continue; // a real directory is never a backup leftover
+
+            var match = BackupNamePattern().Match(entry.Name);
             if (!match.Success)
                 continue;
 
             bool isPartial = match.Groups["partial"].Success;
             bool isSidecar = match.Groups["sidecar"].Success;
-            string dbFile = isSidecar ? file.FullName[..^match.Groups["sidecar"].Length] : file.FullName;
+            string dbFile = isSidecar ? entry.FullName[..^match.Groups["sidecar"].Length] : entry.FullName;
             if (isPartial)
             {
                 deleted.AddRange(DeleteDatabaseFiles(dbFile));
             }
-            else if (isSidecar && !File.Exists(dbFile) && File.Exists(file.FullName))
+            else if (isSidecar && !FileOrLinkExists(dbFile) && FileOrLinkExists(entry.FullName))
             {
-                File.Delete(file.FullName);
-                deleted.Add(file.FullName);
+                // Unlinks a (possibly dangling) symlink itself, never its target.
+                File.Delete(entry.FullName);
+                deleted.Add(entry.FullName);
             }
         }
 
@@ -313,6 +346,7 @@ public sealed partial class NoeDbInitializer
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(backupDir);
         ArgumentOutOfRangeException.ThrowIfNegative(keep);
+        RejectLinkedBackupDirectory(Path.GetFullPath(backupDir));
         var directory = new DirectoryInfo(Path.GetFullPath(backupDir));
         if (!directory.Exists)
             return [];
@@ -337,6 +371,173 @@ public sealed partial class NoeDbInitializer
         }
 
         return deleted;
+    }
+
+    // ---- R-REAUTH2 H3: schema v2 upgrade of a v1 database the store initializers already touched ---------------------
+
+    /// <summary>
+    /// Columns <see cref="Migrations.AddAlignedStoreColumns"/> adds with <c>ALTER TABLE ... ADD COLUMN</c>, which SQLite
+    /// refuses for a column that already exists. <c>LedgerSchemaInitializer</c> adds the <c>effects</c> pair to an
+    /// <c>InitialCreate</c> database before it is migrated.
+    /// </summary>
+    private static readonly (string Table, string Column)[] V2AddedColumns =
+    [
+        ("provider_grants", "project_id"),
+        ("effects", "payload_digest"),
+        ("effects", "external_idempotency_key"),
+    ];
+
+    /// <summary>
+    /// <c>inbox_receipts</c> columns the v2 rebuild (<see cref="Migrations.AddAlignedStoreColumns.InboxReceiptsV2RebuildSql"/>)
+    /// appends empty: the rebuild copies only the 12 v1 columns, so values a store already wrote there would be lost.
+    /// </summary>
+    private static readonly string[] V2InboxColumns = ["status", "expires_at_ms"];
+
+    /// <summary>Prefix of a pre-added v2 column renamed aside while <c>AddAlignedStoreColumns</c> runs.</summary>
+    internal const string V2CarryColumnPrefix = "__noe_v2_carry_";
+
+    /// <summary>Table holding pre-added <c>inbox_receipts</c> v2 values while <c>AddAlignedStoreColumns</c> rebuilds the table.</summary>
+    internal const string V2InboxCarryTable = "__noe_v2_carry_inbox_receipts";
+
+    /// <summary>True when <c>AddAlignedStoreColumns</c> is about to run on top of an already applied <c>InitialCreate</c>.</summary>
+    private static bool IsSchemaV2UpgradePending(HashSet<string> knownMigrations, List<string> pending)
+    {
+        string? initialCreate = knownMigrations.SingleOrDefault(id => id.EndsWith("_" + nameof(Migrations.InitialCreate), StringComparison.Ordinal));
+        string? alignedStoreColumns = knownMigrations.SingleOrDefault(id => id.EndsWith("_" + nameof(Migrations.AddAlignedStoreColumns), StringComparison.Ordinal));
+        return alignedStoreColumns is not null && pending.Contains(alignedStoreColumns) &&
+            (initialCreate is null || !pending.Contains(initialCreate));
+    }
+
+    /// <summary>
+    /// Makes a v1 database whose stores already added schema-v2 columns look like plain v1 to
+    /// <see cref="Migrations.AddAlignedStoreColumns"/>, without losing a value (R-REAUTH2 H3), in one transaction:
+    /// each pre-added <see cref="V2AddedColumns"/> column is renamed to <c>__noe_v2_carry_&lt;column&gt;</c>, and pre-added
+    /// <c>inbox_receipts</c> <c>status</c>/<c>expires_at_ms</c> values are copied to <see cref="V2InboxCarryTable"/> before the
+    /// columns are dropped. <see cref="RestoreSetAsideV2ColumnsAsync"/> puts everything back once the migration has run.
+    /// Resumable: carry state left by an interrupted upgrade is merged, never overwritten with nothing.
+    /// </summary>
+    private static async Task SetAsidePreAddedV2ColumnsAsync(SqliteConnection connection, string path, CancellationToken ct)
+    {
+        var statements = new List<string>();
+        foreach (var (table, column) in V2AddedColumns)
+        {
+            var columns = await TableColumnsAsync(connection, table, ct).ConfigureAwait(false);
+            if (!columns.Contains(column))
+                continue;
+
+            string carry = V2CarryColumnPrefix + column;
+            if (columns.Contains(carry))
+            {
+                // An earlier interrupted upgrade already set the column aside and something re-added it since.
+                statements.Add($"""UPDATE "{table}" SET "{carry}" = coalesce("{column}", "{carry}");""");
+                statements.Add($"""ALTER TABLE "{table}" DROP COLUMN "{column}";""");
+            }
+            else
+            {
+                statements.Add($"""ALTER TABLE "{table}" RENAME COLUMN "{column}" TO "{carry}";""");
+            }
+        }
+
+        var inboxColumns = await TableColumnsAsync(connection, "inbox_receipts", ct).ConfigureAwait(false);
+        var preAddedInbox = V2InboxColumns.Where(inboxColumns.Contains).ToArray();
+        if (preAddedInbox.Length > 0)
+        {
+            string Value(string column) => preAddedInbox.Contains(column) ? $"\"{column}\"" : "NULL";
+            statements.Add($"""
+                CREATE TABLE IF NOT EXISTS "{V2InboxCarryTable}" (
+                    "source" TEXT NOT NULL,
+                    "delivery_id" TEXT NOT NULL,
+                    "status" TEXT NULL,
+                    "expires_at_ms" INTEGER NULL,
+                    PRIMARY KEY ("source", "delivery_id")
+                );
+                """);
+            statements.Add($"""
+                INSERT INTO "{V2InboxCarryTable}" ("source", "delivery_id", "status", "expires_at_ms")
+                SELECT "source", "delivery_id", {Value("status")}, {Value("expires_at_ms")} FROM "inbox_receipts"
+                WHERE {string.Join(" OR ", preAddedInbox.Select(c => $"\"{c}\" IS NOT NULL"))}
+                ON CONFLICT ("source", "delivery_id") DO UPDATE SET
+                    "status" = coalesce(excluded."status", "status"),
+                    "expires_at_ms" = coalesce(excluded."expires_at_ms", "expires_at_ms");
+                """);
+            statements.AddRange(preAddedInbox.Select(c => $"""ALTER TABLE "inbox_receipts" DROP COLUMN "{c}";"""));
+        }
+
+        if (statements.Count > 0)
+            await ExecuteInTransactionAsync(connection, path, "set aside columns that already exist before the schema v2 migration", statements, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Puts the values <see cref="SetAsidePreAddedV2ColumnsAsync"/> set aside back into the migrated v2 columns and removes
+    /// the carry columns and table, in one transaction. Values already present in the v2 columns win. A no-op when nothing
+    /// was set aside, or while the v2 columns do not exist yet.
+    /// </summary>
+    private static async Task RestoreSetAsideV2ColumnsAsync(SqliteConnection connection, string path, CancellationToken ct)
+    {
+        var statements = new List<string>();
+        foreach (var (table, column) in V2AddedColumns)
+        {
+            var columns = await TableColumnsAsync(connection, table, ct).ConfigureAwait(false);
+            string carry = V2CarryColumnPrefix + column;
+            if (!columns.Contains(carry) || !columns.Contains(column))
+                continue;
+
+            statements.Add($"""UPDATE "{table}" SET "{column}" = coalesce("{column}", "{carry}") WHERE "{carry}" IS NOT NULL;""");
+            statements.Add($"""ALTER TABLE "{table}" DROP COLUMN "{carry}";""");
+        }
+
+        if (await TableExistsAsync(connection, V2InboxCarryTable, ct).ConfigureAwait(false))
+        {
+            var inboxColumns = await TableColumnsAsync(connection, "inbox_receipts", ct).ConfigureAwait(false);
+            if (V2InboxColumns.All(inboxColumns.Contains))
+            {
+                statements.Add($"""
+                    UPDATE "inbox_receipts" SET
+                        "status" = coalesce("inbox_receipts"."status", c."status"),
+                        "expires_at_ms" = coalesce("inbox_receipts"."expires_at_ms", c."expires_at_ms")
+                    FROM "{V2InboxCarryTable}" AS c
+                    WHERE c."source" = "inbox_receipts"."source" AND c."delivery_id" = "inbox_receipts"."delivery_id";
+                    """);
+                statements.Add($"""DROP TABLE "{V2InboxCarryTable}";""");
+            }
+        }
+
+        if (statements.Count > 0)
+            await ExecuteInTransactionAsync(connection, path, "restore columns set aside for the schema v2 migration", statements, ct).ConfigureAwait(false);
+    }
+
+    private static async Task ExecuteInTransactionAsync(
+        SqliteConnection connection, string path, string purpose, IReadOnlyList<string> statements, CancellationToken ct)
+    {
+        try
+        {
+            await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (string sql in statements)
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = tx;
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex)
+        {
+            throw new InvalidOperationException($"Could not {purpose} in '{path}': {ex.Message}", ex);
+        }
+    }
+
+    private static async Task<HashSet<string>> TableColumnsAsync(SqliteConnection connection, string table, CancellationToken ct)
+    {
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM pragma_table_info($table);";
+        command.Parameters.AddWithValue("$table", table);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            columns.Add(reader.GetString(0));
+        return columns;
     }
 
     private static string ConnectionString(string path, SqliteOpenMode mode) =>

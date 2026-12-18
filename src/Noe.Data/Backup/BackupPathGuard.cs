@@ -156,6 +156,14 @@ internal static class BackupPathGuard
         return false;
     }
 
+    /// <summary>
+    /// True for a transient journal append marker (<c>*.pending</c> / <c>*.pending.tmp</c>, case-insensitive): crash-recovery
+    /// scratch state of the journal writer, never part of a consistent backup and never restorable (R-REMESH4).
+    /// </summary>
+    public static bool IsTransientPendingMarkerPath(string relativeOrFilePath) =>
+        relativeOrFilePath.EndsWith(".pending", StringComparison.OrdinalIgnoreCase) ||
+        relativeOrFilePath.EndsWith(".pending.tmp", StringComparison.OrdinalIgnoreCase);
+
     public static void EnsureNotForbiddenPlaintextKey(string path)
     {
         if (IsForbiddenPlaintextKeyPath(path))
@@ -166,6 +174,12 @@ internal static class BackupPathGuard
         }
     }
 
+    /// <summary>
+    /// True when <paramref name="path"/> itself is a symlink, junction or other reparse point. Never follows the link, so a
+    /// dangling symlink (whose target does not exist) is detected too: <see cref="FileSystemInfo.LinkTarget"/> reads the
+    /// link itself (<c>readlink(2)</c>), independent of whether its target exists, and returns <see langword="null"/>
+    /// (never throws) for a path that does not exist at all.
+    /// </summary>
     public static bool IsLink(string path)
     {
         FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
@@ -184,55 +198,93 @@ internal static class BackupPathGuard
     private const int MaxSymlinkFollows = 40;
 
     /// <summary>
-    /// Canonical absolute form of <paramref name="path"/>: every existing component resolved through symlinks/junctions
-    /// (<see cref="FileSystemInfo.LinkTarget"/>), <c>.</c>/<c>..</c> collapsed, and a non-existent tail appended verbatim.
-    /// Two paths name the same location exactly when their canonical forms are equal.
+    /// Canonical absolute form of <paramref name="path"/>, resolved the way the kernel walks it: components are taken one
+    /// at a time, every symlink/junction (<see cref="FileSystemInfo.LinkTarget"/>) is replaced by its target's own
+    /// components, <c>.</c> is dropped and <c>..</c> steps up from the already-resolved (symlink-free) directory. A link
+    /// target is never collapsed lexically (R-REDATA H1): <c>/r/a -&gt; /r/x/y/..</c> with <c>/r/x/y -&gt; /elsewhere/deep</c>
+    /// resolves to <c>/elsewhere</c>, not <c>/r/x</c>. Components that do not exist are kept as written. Two paths name the
+    /// same location exactly when their canonical forms are equal.
     /// </summary>
+    /// <remarks>
+    /// Only a relative <paramref name="path"/> itself is anchored at the current directory first; on Windows a
+    /// drive-relative or rooted-but-unqualified path is completed with <see cref="Path.GetFullPath(string)"/>.
+    /// </remarks>
     /// <exception cref="IOException">More than 40 symlinks had to be followed (a link loop).</exception>
     public static string ResolveCanonicalPath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        string absolute = Path.IsPathFullyQualified(path)
+            ? path
+            : Path.IsPathRooted(path)
+                ? Path.GetFullPath(path)
+                : Path.Join(Directory.GetCurrentDirectory(), path);
+
+        string root = Path.GetPathRoot(absolute)!;
+        var resolved = new List<string>();
+
+        // Components still to walk, next one on top.
+        var pending = new Stack<string>();
+        PushComponents(pending, absolute[root.Length..]);
+
         int follows = 0;
-        string pending = Path.GetFullPath(path);
-
-        while (true)
+        while (pending.TryPop(out var component))
         {
-            string root = Path.GetPathRoot(pending)!;
-            var parts = pending[root.Length..].Split(
-                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-                StringSplitOptions.RemoveEmptyEntries);
+            if (component == ".")
+                continue;
 
-            string current = root;
-            string? restart = null;
-            for (int i = 0; i < parts.Length; i++)
+            if (component == "..")
             {
-                string next = Path.Combine(current, parts[i]);
-                FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
-                string? linkTarget = info.LinkTarget;
-                if (linkTarget is not null)
-                {
-                    if (++follows > MaxSymlinkFollows)
-                        throw new IOException($"Too many levels of symbolic links while resolving '{path}'.");
-
-                    string resolved = Path.IsPathRooted(linkTarget) ? linkTarget : Path.Combine(current, linkTarget);
-                    restart = Path.GetFullPath(Path.Combine([resolved, .. parts[(i + 1)..]]));
-                    break;
-                }
-
-                if (!info.Exists)
-                {
-                    // Nothing below a missing component can be a link: append the rest as written.
-                    return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine([next, .. parts[(i + 1)..]])));
-                }
-
-                current = next;
+                // `resolved` holds no symlink, so its lexical parent is its real parent. ".." at the root stays there.
+                if (resolved.Count > 0)
+                    resolved.RemoveAt(resolved.Count - 1);
+                continue;
             }
 
-            if (restart is null)
-                return Path.TrimEndingDirectorySeparator(current);
+            string next = Path.Join(Compose(root, resolved), component);
+            FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            string? linkTarget = info.LinkTarget;
+            if (linkTarget is null)
+            {
+                resolved.Add(component);
+                continue;
+            }
 
-            pending = restart;
+            if (++follows > MaxSymlinkFollows)
+                throw new IOException($"Too many levels of symbolic links while resolving '{path}'.");
+
+            // Walk the target's own components next. An absolute target restarts at its root; a relative one continues
+            // from the directory holding the link (`resolved`, which does not include the link itself).
+            if (Path.IsPathRooted(linkTarget))
+            {
+                // Only a Windows rooted-but-unqualified target ("\dir", "C:dir") needs completing against the link's
+                // directory; every POSIX absolute target is fully qualified and is walked component by component.
+                string qualified = Path.IsPathFullyQualified(linkTarget)
+                    ? linkTarget
+                    : Path.GetFullPath(linkTarget, Compose(root, resolved));
+                root = Path.GetPathRoot(qualified)!;
+                resolved.Clear();
+                PushComponents(pending, qualified[root.Length..]);
+            }
+            else
+            {
+                PushComponents(pending, linkTarget);
+            }
         }
+
+        return Path.TrimEndingDirectorySeparator(Compose(root, resolved));
+
+        static void PushComponents(Stack<string> stack, string relative)
+        {
+            var parts = relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+            for (int i = parts.Length - 1; i >= 0; i--)
+                stack.Push(parts[i]);
+        }
+
+        static string Compose(string root, List<string> components) =>
+            components.Count == 0 ? root : Path.Join([root, .. components]);
     }
 
     /// <summary>
@@ -508,6 +560,25 @@ internal static class BackupPathGuard
         }
 
         FlushDirectory(root);
+    }
+
+    /// <summary>
+    /// Copies <paramref name="sourceFile"/> to the new file <paramref name="destinationFile"/> (owner-only on Unix) and
+    /// flushes it to disk before returning, unlike <see cref="File.Copy(string, string)"/>.
+    /// </summary>
+    public static void CopyFileDurable(string sourceFile, string destinationFile)
+    {
+        using var source = new FileStream(sourceFile, CreateFileStreamOptions(FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan));
+        using var destination = new FileStream(destinationFile, CreateFileStreamOptions(FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.SequentialScan));
+        source.CopyTo(destination, BufferSize);
+        destination.Flush(flushToDisk: true);
+    }
+
+    /// <summary>Flushes the existing file <paramref name="path"/> to disk (<c>fsync</c>) without changing its contents.</summary>
+    public static void FlushFile(string path)
+    {
+        using var stream = new FileStream(path, CreateFileStreamOptions(FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
+        stream.Flush(flushToDisk: true);
     }
 
     private static IOException DirectorySyncFailure(string directory) =>

@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -690,6 +693,409 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
         }
     }
 
+    // ---- R-REDATA H1: canonical paths through symlink targets containing ".." -----------------------------------
+
+    [Fact]
+    public void ResolveCanonicalPath_walks_a_symlink_target_component_by_component_instead_of_collapsing_dotdot_lexically()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // symlinks need elevated rights there
+
+        string root = Canonical(Directory.CreateDirectory(Path.Combine(_root.FullName, "canon")).FullName);
+        string deep = Directory.CreateDirectory(Path.Combine(root, "elsewhere", "deep")).FullName;
+        string x = Directory.CreateDirectory(Path.Combine(root, "x")).FullName;
+        Directory.CreateSymbolicLink(Path.Combine(x, "y"), deep);
+
+        // /root/a -> /root/x/y/..  : the kernel resolves y first, so ".." leaves /root/elsewhere/deep, not /root/x/y.
+        string a = Path.Combine(root, "a");
+        Directory.CreateSymbolicLink(a, Path.Combine(x, "y") + Path.DirectorySeparatorChar + "..");
+        Assert.EndsWith("..", new DirectoryInfo(a).LinkTarget, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(Path.Combine(a, "deep")), "the kernel resolves the link target through y");
+
+        Assert.Equal(Path.Combine(root, "elsewhere"), Canonical(a));
+        Assert.Equal(Path.Combine(root, "elsewhere", "deep", "missing.txt"), Canonical(Path.Combine(a, "deep", "missing.txt")));
+
+        // A relative target is walked from the link's directory the same way.
+        string b = Path.Combine(root, "b");
+        Directory.CreateSymbolicLink(b, Path.Combine("x", "y", "..", "sibling"));
+        Assert.Equal(Path.Combine(root, "elsewhere", "sibling"), Canonical(b));
+
+        // Plain paths and a missing tail are unchanged; a link loop is refused.
+        Assert.Equal(deep, Canonical(Path.Combine(x, "y")));
+        Assert.Equal(Path.Combine(root, "nothing", "here"), Canonical(Path.Combine(root, "nothing", "here")));
+        File.CreateSymbolicLink(Path.Combine(root, "loop1"), Path.Combine(root, "loop2"));
+        File.CreateSymbolicLink(Path.Combine(root, "loop2"), Path.Combine(root, "loop1"));
+        Assert.Throws<IOException>(() => Canonical(Path.Combine(root, "loop1", "child")));
+    }
+
+    [Fact]
+    public async Task Restore_refuses_a_target_that_reaches_the_backup_through_a_symlink_target_with_dotdot()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var (backupService, backupDir) = await CreateMigratedBackupAsync("h1-dotdot");
+        string backupsRoot = Path.GetDirectoryName(backupDir)!;
+        string deep = Directory.CreateDirectory(Path.Combine(backupsRoot, "deep")).FullName;
+        string x = Directory.CreateDirectory(Path.Combine(_root.FullName, "h1-dotdot-x")).FullName;
+        Directory.CreateSymbolicLink(Path.Combine(x, "y"), deep);
+        string alias = Path.Combine(_root.FullName, "h1-dotdot-alias");
+        Directory.CreateSymbolicLink(alias, Path.Combine(x, "y") + Path.DirectorySeparatorChar + "..");
+
+        // The kernel resolves <alias>/backup-<gen> to the backup itself; a lexical ".." collapse would say <x>/backup-<gen>.
+        string target = Path.Combine(alias, Path.GetFileName(backupDir));
+        Assert.True(File.Exists(Path.Combine(target, BackupManifest.ManifestFileName)));
+        string before = Snapshot(backupDir);
+
+        var restoreService = new RestoreService(backupService, timeProvider: _time);
+        foreach (bool forceEmpty in new[] { false, true })
+        {
+            await Assert.ThrowsAsync<BackupSecurityException>(async () => await restoreService.RestoreAsync(
+                new RestoreRequest { BackupDir = backupDir, TargetDataDir = target, ForceEmpty = forceEmpty }));
+            Assert.Equal(before, Snapshot(backupDir));
+            AssertNoRestoreLeftovers(backupsRoot);
+        }
+
+        Assert.True((await backupService.VerifyBackupAsync(backupDir)).IsValid);
+    }
+
+    // ---- R-REDATA M1 / M2 --------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Restore_refuses_a_symlinked_target_even_when_it_dangles_and_never_writes_through_it()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var (backupService, backupDir) = await CreateMigratedBackupAsync("m1-link");
+        string pointsTo = Path.Combine(_root.FullName, "m1-link-elsewhere");
+        string dangling = Path.Combine(_root.FullName, "m1-link-dangling");
+        File.CreateSymbolicLink(dangling, pointsTo);
+        string emptyDir = Directory.CreateDirectory(Path.Combine(_root.FullName, "m1-link-empty")).FullName;
+        string dirLink = Path.Combine(_root.FullName, "m1-link-to-empty");
+        Directory.CreateSymbolicLink(dirLink, emptyDir);
+
+        var restoreService = new RestoreService(backupService, timeProvider: _time);
+        foreach (string target in new[] { dangling, dirLink })
+        {
+            foreach (bool forceEmpty in new[] { false, true })
+            {
+                await Assert.ThrowsAsync<BackupSecurityException>(async () => await restoreService.RestoreAsync(
+                    new RestoreRequest { BackupDir = backupDir, TargetDataDir = target, ForceEmpty = forceEmpty }));
+            }
+        }
+
+        Assert.Equal(pointsTo, new FileInfo(dangling).LinkTarget);
+        Assert.False(Path.Exists(pointsTo));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(emptyDir));
+        AssertNoRestoreLeftovers(_root.FullName);
+    }
+
+    [Theory]
+    [InlineData(16, true)]  // EBUSY: a mount point
+    [InlineData(18, true)]  // EXDEV: another device
+    [InlineData(13, false)] // EACCES
+    [InlineData(39, false)] // ENOTEMPTY
+    [InlineData(5, false)]  // EIO
+    [InlineData(0, false)]
+    public void Only_mount_point_and_cross_device_errors_let_ForceEmpty_clear_the_target_in_place(int errno, bool expected)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var method = typeof(RestoreService).GetMethod("IsUnreplaceableDirectoryError", BindingFlags.NonPublic | BindingFlags.Static)!;
+        Assert.Equal(expected, (bool)method.Invoke(null, [new IOException("rename failed", errno)])!);
+        Assert.False((bool)method.Invoke(null, [new IOException("generic")])!);
+    }
+
+    [Fact]
+    public void Cross_device_fallback_publish_moves_durable_copies_and_rolls_back_a_copy_whose_source_cannot_be_removed()
+    {
+        // Needs a second filesystem (tmpfs /dev/shm vs the temp directory) and a non-root user (for the permission failure).
+        string? otherDevice = FindOtherDeviceDirectory();
+        if (otherDevice is null || OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return;
+
+        try
+        {
+            var moveInto = typeof(RestoreService).GetMethod("MoveStagedEntriesInto", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+            // 1. Success: every entry (file and nested directory) arrives across the device boundary; staging is emptied.
+            string staging = Directory.CreateDirectory(Path.Combine(_root.FullName, "m2-staging-ok")).FullName;
+            File.WriteAllText(Path.Combine(staging, RestoreQuarantineState.QuarantineFileName), "{}");
+            Directory.CreateDirectory(Path.Combine(staging, "journals", "thr-1"));
+            File.WriteAllText(Path.Combine(staging, "journals", "thr-1", "1.jsonl"), "frame");
+            string target = Directory.CreateDirectory(Path.Combine(otherDevice, "ok")).FullName;
+            moveInto.Invoke(null, [staging, target]);
+            Assert.Equal("{}", File.ReadAllText(Path.Combine(target, RestoreQuarantineState.QuarantineFileName)));
+            Assert.Equal("frame", File.ReadAllText(Path.Combine(target, "journals", "thr-1", "1.jsonl")));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
+
+            // 2. The directory copy completes but its source cannot be deleted: the copy is rolled back with the rest.
+            string failing = Directory.CreateDirectory(Path.Combine(_root.FullName, "m2-staging-fail")).FullName;
+            File.WriteAllText(Path.Combine(failing, "a.txt"), "a");
+            string locked = Directory.CreateDirectory(Path.Combine(failing, "journals", "thr-1")).FullName;
+            File.WriteAllText(Path.Combine(locked, "1.jsonl"), "frame");
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            string emptyTarget = Directory.CreateDirectory(Path.Combine(otherDevice, "fail")).FullName;
+            try
+            {
+                var error = Assert.Throws<TargetInvocationException>(() => moveInto.Invoke(null, [failing, emptyTarget]));
+                Assert.True(error.InnerException is UnauthorizedAccessException or IOException, error.InnerException?.ToString());
+                Assert.Empty(Directory.EnumerateFileSystemEntries(emptyTarget));
+            }
+            finally
+            {
+                File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+        finally
+        {
+            Directory.Delete(otherDevice, recursive: true);
+        }
+    }
+
+    // ---- R-REDATA L2 / L3 / R-REMESH4 --------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_malformed_journal_refs_row_fails_the_backup_and_its_verification_instead_of_falling_back_to_an_older_tip()
+    {
+        var data = await CreateMigratedDatasetAsync("l2");
+        var backupService = new BackupService(mainWriter: data.Writer, journalReferenceStore: data.Refs, timeProvider: _time);
+        var good = await backupService.CreateBackupAsync(Request(data, Path.Combine(_root.FullName, "l2-backups"), "gen-l2-good"));
+
+        // A newer frame row of journal A whose digest is not a SHA-256: skipping it would make the previous seq the "tip".
+        var tipA = data.Journals[0];
+        string malformed = $"""
+            INSERT INTO journal_refs (thread_id, generation, seq, frame_id, owner_epoch, byte_end, frame_sha256, prev_sha256,
+                recovered_orphan, committed_at_ms)
+            VALUES ('{tipA.ThreadId.Value}', {tipA.Generation.Value}, {tipA.Reference.Seq + 1}, 'frame-bad', 1,
+                {tipA.Reference.ByteEnd + 10}, 'not-a-sha256', NULL, 0, 1);
+            """;
+        await ExecuteAsync(data.Writer, malformed);
+
+        var backupRoot = Path.Combine(_root.FullName, "l2-backups-bad");
+        var error = await Assert.ThrowsAsync<BackupVerificationException>(async () =>
+            await backupService.CreateBackupAsync(Request(data, backupRoot, "gen-l2-bad")));
+        Assert.Contains("malformed journal_refs row", error.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(backupRoot));
+
+        // The same row inside a backup's noe.db (manifest resealed around it) fails verification and restore.
+        string backedUpDb = Path.Combine(good.BackupDirectoryPath, BackupService.MainDatabaseFileName);
+        Execute(backedUpDb, malformed);
+        var mainEntry = good.Manifest.Entries.Single(e => e.RelativePath == BackupService.MainDatabaseFileName);
+        var (size, digest) = (new FileInfo(backedUpDb).Length, Sha256Digest.Compute(await File.ReadAllBytesAsync(backedUpDb)));
+        await RewriteManifestAsync(good.BackupDirectoryPath, good.Manifest with
+        {
+            Entries = [.. good.Manifest.Entries.Select(e => e == mainEntry ? e with { SizeBytes = size, Sha256 = digest } : e)],
+        });
+
+        var verify = await backupService.VerifyBackupAsync(good.BackupDirectoryPath);
+        Assert.False(verify.IsValid);
+        Assert.Contains(verify.Errors, e => e.Contains("malformed journal_refs row", StringComparison.Ordinal));
+        await Assert.ThrowsAsync<BackupVerificationException>(async () => await new RestoreService(backupService, timeProvider: _time)
+            .RestoreAsync(new RestoreRequest { BackupDir = good.BackupDirectoryPath, TargetDataDir = Path.Combine(_root.FullName, "l2-restored") }));
+        Assert.False(Directory.Exists(Path.Combine(_root.FullName, "l2-restored")));
+    }
+
+    [Fact]
+    public async Task VerifyBackup_rejects_a_journal_tip_whose_path_is_not_its_own_thread_and_generation()
+    {
+        var (backupService, backupDir) = await CreateMigratedBackupAsync("l3");
+        var manifest = (await backupService.VerifyBackupAsync(backupDir)).Manifest!;
+        Assert.Equal(2, manifest.JournalTips.Count);
+
+        // Tip 0 keeps its own thread/generation/seq/digest but points at tip 1's artifact.
+        var tips = manifest.JournalTips.ToArray();
+        tips[0] = tips[0] with { RelativePath = tips[1].RelativePath };
+        await RewriteManifestAsync(backupDir, manifest with { JournalTips = tips });
+
+        var verify = await backupService.VerifyBackupAsync(backupDir);
+        Assert.False(verify.IsValid);
+        string expected = $"journals/{tips[0].ThreadId.Value}/{tips[0].Generation.Value}.jsonl";
+        Assert.Contains(verify.Errors, e => e.Contains($"points at '{tips[1].RelativePath}', expected '{expected}'", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("journals/thr-hardening-a/1.jsonl.pending")]
+    [InlineData("journals/thr-hardening-a/1.jsonl.PENDING.tmp")]
+    public async Task A_manifested_transient_pending_marker_fails_verification_and_is_never_restored(string relativePath)
+    {
+        var (backupService, backupDir) = await CreateMigratedBackupAsync("pending-" + relativePath.Length);
+        var manifest = (await backupService.VerifyBackupAsync(backupDir)).Manifest!;
+        string file = Path.Combine(backupDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, "pending");
+        var entry = new BackupManifestEntry(relativePath, BackupArtifactKind.Journal, new FileInfo(file).Length,
+            Sha256Digest.Compute(await File.ReadAllBytesAsync(file)));
+        await RewriteManifestAsync(backupDir, manifest with { Entries = [.. manifest.Entries, entry] });
+
+        var verify = await backupService.VerifyBackupAsync(backupDir);
+        Assert.False(verify.IsValid);
+        Assert.Contains(verify.Errors, e => e.Contains("transient journal pending marker", StringComparison.Ordinal));
+
+        var target = Path.Combine(_root.FullName, "pending-restored-" + relativePath.Length);
+        await Assert.ThrowsAsync<BackupVerificationException>(async () => await new RestoreService(backupService, timeProvider: _time)
+            .RestoreAsync(new RestoreRequest { BackupDir = backupDir, TargetDataDir = target }));
+        Assert.False(Directory.Exists(target));
+    }
+
+    // ---- R-REAUTH2 M7: outstanding attempts of effects already marked unknown ----------------------------------
+
+    [Fact]
+    public async Task Restore_closes_outstanding_attempts_of_unknown_effects_and_never_rewrites_a_settled_attempt()
+    {
+        var data = await CreateMigratedDatasetAsync("m7-edge");
+        await ExecuteAsync(data.Writer, """
+            INSERT INTO effects (effect_id, intent_key, effect_kind, project_id, effect_state, planned_term, dispatched_term, attempts,
+                payload_json, payload_digest, correlation_id, external_idempotency_key, failure_reason, created_at_ms, updated_at_ms)
+            VALUES
+                ('eff-unknown', 'k-unknown', 'github.merge', 'proj-1', 'outcome_unknown', 1, 1, 1, '{}', 'd-u', 'c-u', 'k-unknown', 'crash', 1, 3),
+                ('eff-legacy-unknown', 'k-legacy', 'github.merge', 'proj-1', 'unknown', 1, 1, 1, '{}', 'd-l', 'c-l', 'k-legacy', NULL, 1, 3),
+                ('eff-settled', 'k-settled', 'github.merge', 'proj-1', 'dispatched', 1, 1, 1, '{}', 'd-s', 'c-s', 'k-settled', NULL, 1, 3),
+                ('eff-stamped', 'k-stamped', 'github.merge', 'proj-1', 'dispatched', 1, 1, 1, '{}', 'd-t', 'c-t', 'k-stamped', NULL, 1, 3);
+            INSERT INTO effect_attempts (attempt_id, effect_id, attempt_number, authority_term, request_digest, response_code,
+                response_digest, outcome, error_message, started_at_ms, completed_at_ms)
+            VALUES
+                ('att-unknown', 'eff-unknown', 1, 1, 'r-u', NULL, NULL, 'dispatched', NULL, 10, NULL),
+                ('att-legacy', 'eff-legacy-unknown', 1, 1, 'r-l', NULL, NULL, 'dispatched', NULL, 10, NULL),
+                ('att-settled', 'eff-settled', 1, 1, 'r-s', 503, NULL, 'retryable', 'upstream 503', 10, 11),
+                ('att-stamped', 'eff-stamped', 1, 1, 'r-t', NULL, NULL, 'dispatched', NULL, 10, 15);
+            """);
+        var backupService = new BackupService(mainWriter: data.Writer, journalReferenceStore: data.Refs, timeProvider: _time);
+        var created = await backupService.CreateBackupAsync(Request(data, Path.Combine(_root.FullName, "m7-edge-backups"), "gen-m7-edge"));
+
+        var target = Path.Combine(_root.FullName, "m7-edge-restored");
+        var restored = await new RestoreService(backupService, timeProvider: _time).RestoreAsync(
+            new RestoreRequest { BackupDir = created.BackupDirectoryPath, TargetDataDir = target });
+        Assert.Equal(3, restored.QuarantinedEffectsCount); // eff-planned, eff-settled, eff-stamped
+
+        long now = Now.ToUnixTimeMilliseconds();
+        string reason = RestoreQuarantineState.RestoredFromBackupReason;
+        using var conn = OpenReadOnly(Path.Combine(target, BackupService.MainDatabaseFileName));
+        Assert.Equal(["outcome_unknown", reason, now], Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-unknown';"));
+        Assert.Equal(["outcome_unknown", reason, now], Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-legacy';"));
+        Assert.Equal(["retryable", "upstream 503", 11L], Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-settled';"));
+        Assert.Equal(["outcome_unknown", reason, 15L], Row(conn, "SELECT outcome, error_message, completed_at_ms FROM effect_attempts WHERE attempt_id = 'att-stamped';"));
+        Assert.Equal(0L, Scalar(conn, "SELECT count(*) FROM effect_attempts WHERE outcome = 'dispatched';"));
+
+        // The already-unknown effect keeps its own failure reason; the dispatched ones are quarantined by this restore.
+        Assert.Equal(["outcome_unknown", "crash"], Row(conn, "SELECT effect_state, failure_reason FROM effects WHERE effect_id = 'eff-unknown';"));
+        Assert.Equal(["outcome_unknown", reason], Row(conn, "SELECT effect_state, failure_reason FROM effects WHERE effect_id = 'eff-settled';"));
+    }
+
+    // ---- R-REAUTH2 H1: an ordinary quarantine survives the restore quarantine ----------------------------------
+
+    [Fact]
+    public async Task ModeA_ordinary_quarantine_survives_backup_restore_and_the_restore_quarantine_clear()
+    {
+        var dataDir = Path.Combine(_root.FullName, "h1-ordinary");
+        await new NoeDbInitializer(timeProvider: _time).InitializeAsync(
+            Path.Combine(dataDir, BackupService.MainDatabaseFileName), Path.Combine(_root.FullName, "h1-ordinary-dbbackups"));
+
+        BackupCreateResult created;
+        await using (var node = await OpenModeANodeAsync(dataDir))
+        {
+            var log = node.GetRequiredService<AnchorAuthorityLog>();
+            await log.QuarantineAsync("operator hold: disk replaced");
+            Assert.True(log.IsQuarantined);
+            Assert.Equal("operator hold: disk replaced", log.QuarantineReason);
+
+            created = await new BackupService(mainWriter: node.GetRequiredService<MainSqliteWriterActor>(), timeProvider: _time)
+                .CreateBackupAsync(new BackupCreateRequest
+                {
+                    SourceDataDir = dataDir,
+                    DestinationDir = Path.Combine(_root.FullName, "h1-ordinary-backups"),
+                    GenerationId = "gen-h1-ordinary",
+                    SourceIncarnation = SourceIncarnation,
+                });
+        }
+
+        var target = Path.Combine(_root.FullName, "h1-ordinary-restored");
+        var restored = await new RestoreService(new BackupService(timeProvider: _time), timeProvider: _time).RestoreAsync(
+            new RestoreRequest { BackupDir = created.BackupDirectoryPath, TargetDataDir = target });
+        AssertQuarantined(target, restored);
+
+        string restoredDb = Path.Combine(target, BackupService.MainDatabaseFileName);
+        using (var conn = OpenReadOnly(restoredDb))
+        {
+            // The ordinary reason is its own fence key now, next to the restore quarantine.
+            Assert.Equal("operator hold: disk replaced", Scalar(conn, $"SELECT value FROM authority_local_state WHERE key = '{RestoreService.OrdinaryQuarantineReasonKey}';"));
+            Assert.Equal("true", Scalar(conn, $"SELECT value FROM authority_local_state WHERE key = '{RestoreService.RestoreQuarantinedKey}';"));
+        }
+
+        await new NoeDbInitializer(timeProvider: _time).InitializeAsync(restoredDb, Path.Combine(_root.FullName, "h1-ordinary-restored-dbbackups"));
+        await using (var node = await OpenModeANodeAsync(target))
+        {
+            var log = node.GetRequiredService<AnchorAuthorityLog>();
+            Assert.True(log.IsQuarantined);
+            Assert.Equal(RestoreQuarantineState.RestoredFromBackupReason, log.QuarantineReason);
+
+            // Clearing the restore quarantine must not lift the operator's quarantine.
+            Assert.True(await log.ClearRestoreQuarantineAsync("restore reconciled", stepUpVerified: true));
+            Assert.True(log.IsQuarantined);
+            Assert.Equal("operator hold: disk replaced", log.QuarantineReason);
+            Assert.False(log.IsAuthority);
+        }
+
+        using (var conn = OpenReadOnly(restoredDb))
+        {
+            Assert.Equal("true", Scalar(conn, "SELECT value FROM authority_local_state WHERE key = 'quarantined';"));
+            Assert.Equal("operator hold: disk replaced", Scalar(conn, "SELECT value FROM authority_local_state WHERE key = 'quarantine_reason';"));
+            Assert.Equal("false", Scalar(conn, $"SELECT value FROM authority_local_state WHERE key = '{RestoreService.RestoreQuarantinedKey}';"));
+        }
+    }
+
+    /// <summary>
+    /// Backed-up <c>authority_local_state</c> keys (<c>key=value;...</c>, <c>-</c> for none) and the
+    /// <c>ordinary_quarantine_reason</c> the restored database must hold (<c>null</c>: none, or empty).
+    /// </summary>
+    [Theory]
+    [InlineData("ordinary_quarantine_reason=kept verbatim;quarantined=true;quarantine_reason=something else", "kept verbatim")]
+    [InlineData("authority_quarantine_reason=legacy hold;quarantined=true;quarantine_reason=legacy hold", "legacy hold")]
+    [InlineData("ordinary_quarantine_reason=;authority_quarantine_reason=legacy hold;quarantined=false", "legacy hold")]
+    [InlineData("quarantined=true;quarantine_reason=disk failure", "disk failure")]
+    [InlineData("quarantined=1;quarantine_reason=disk failure;restore_quarantined=true", "disk failure")]
+    [InlineData("ordinary_quarantine_reason=;quarantined=true;quarantine_reason=disk failure", "disk failure")]
+    [InlineData("quarantined=true;quarantine_reason=", RestoreService.PriorQuarantineReason)]
+    [InlineData("quarantined=true", RestoreService.PriorQuarantineReason)]
+    [InlineData("quarantined=true;quarantine_reason=restored_from_backup", RestoreService.PriorQuarantineReason)]
+    [InlineData("quarantined=true;quarantine_reason=restored_from_backup;restore_quarantined=true", null)]
+    [InlineData("quarantined=true;quarantine_reason=;restore_quarantined=true", null)]
+    [InlineData("quarantined=false;quarantine_reason=", null)]
+    [InlineData("quarantined=0;quarantine_reason=old reason", null)]
+    [InlineData("authority_quarantine_reason=;quarantined=FALSE", null)]
+    [InlineData("-", null)]
+    public async Task Restore_keeps_an_already_active_ordinary_quarantine_as_its_own_fence(string seeded, string? expectedOrdinary)
+    {
+        string name = "h1-kv-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seeded)))[..12];
+        var data = await CreateMigratedDatasetAsync(name);
+        if (seeded != "-")
+        {
+            foreach (var pair in seeded.Split(';'))
+            {
+                var (key, value) = (pair[..pair.IndexOf('=')], pair[(pair.IndexOf('=') + 1)..]);
+                await ExecuteAsync(data.Writer, $"INSERT INTO authority_local_state (key, value) VALUES ('{key}', '{value}');");
+            }
+        }
+
+        var backupService = new BackupService(mainWriter: data.Writer, journalReferenceStore: data.Refs, timeProvider: _time);
+        var created = await backupService.CreateBackupAsync(Request(data, Path.Combine(_root.FullName, name + "-backups"), "gen-" + name));
+        var target = Path.Combine(_root.FullName, name + "-restored");
+        var restored = await new RestoreService(backupService, timeProvider: _time).RestoreAsync(
+            new RestoreRequest { BackupDir = created.BackupDirectoryPath, TargetDataDir = target });
+        AssertQuarantined(target, restored);
+
+        using var conn = OpenReadOnly(Path.Combine(target, BackupService.MainDatabaseFileName));
+        Assert.Equal(expectedOrdinary, Scalar(conn, $"SELECT nullif(value, '') FROM authority_local_state WHERE key = '{RestoreService.OrdinaryQuarantineReasonKey}';"));
+        Assert.Equal("true", Scalar(conn, $"SELECT value FROM authority_local_state WHERE key = '{RestoreService.RestoreQuarantinedKey}';"));
+
+        // The legacy key is read, never written or removed.
+        string? legacySeed = seeded.Split(';').Where(p => p.StartsWith(RestoreService.LegacyOrdinaryQuarantineReasonKey + "=", StringComparison.Ordinal))
+            .Select(p => p[(p.IndexOf('=') + 1)..]).SingleOrDefault();
+        Assert.Equal(legacySeed, Scalar(conn, $"SELECT value FROM authority_local_state WHERE key = '{RestoreService.LegacyOrdinaryQuarantineReasonKey}';"));
+    }
+
     // ---- Helpers -----------------------------------------------------------------------------------------------
 
     private sealed record JournalTipRef(ThreadId ThreadId, JournalGeneration Generation, JournalReference Reference);
@@ -868,6 +1274,49 @@ public sealed class BackupRestoreDrillHardeningTests : IAsyncLifetime
         }
 
         return string.Join("\n", lines);
+    }
+
+    /// <summary><c>BackupPathGuard.ResolveCanonicalPath</c> (internal to Noe.Data), with its exception unwrapped.</summary>
+    private static string Canonical(string path)
+    {
+        var guard = typeof(RestoreService).Assembly.GetType("Noe.Data.Backup.BackupPathGuard", throwOnError: true)!;
+        var method = guard.GetMethod("ResolveCanonicalPath", BindingFlags.Public | BindingFlags.Static)!;
+        try
+        {
+            return (string)method.Invoke(null, [path])!;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
+
+    /// <summary>A fresh directory on a different filesystem than the temp root (so renames fail with EXDEV), or null.</summary>
+    private string? FindOtherDeviceDirectory()
+    {
+        const string shm = "/dev/shm";
+        if (!Directory.Exists(shm))
+            return null;
+
+        string candidate = Path.Combine(shm, "noe-fx-data3-" + Guid.NewGuid().ToString("N"));
+        string probe = Directory.CreateDirectory(Path.Combine(_root.FullName, "device-probe-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            Directory.Move(probe, candidate);
+            Directory.Delete(candidate); // same device: no cross-device fallback to exercise
+            return null;
+        }
+        catch (IOException ex) when (ex.HResult == 18)
+        {
+            Directory.Delete(probe);
+            Directory.CreateDirectory(candidate);
+            return candidate;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static void Execute(string dbPath, string sql)

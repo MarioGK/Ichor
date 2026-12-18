@@ -27,6 +27,13 @@ namespace Noe.UnitTests.Host;
 public sealed class DoctorDiagnosticsTests : IDisposable
 {
     private static readonly DateTimeOffset FixedNow = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Explicit backup provenance for data directories that never persisted one: <c>BackupService</c> refuses to invent a
+    /// source identity (RDUR-M2), so tests and <c>noe backup create --peer-id/--incarnation</c> supply it.
+    /// </summary>
+    private static readonly PeerId SourcePeer = new("peer-doctor-source");
+    private static readonly PeerIncarnationId SourceIncarnation = new("0123456789abcdef");
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"noe-u12d-tests-{Guid.NewGuid():N}");
 
     public DoctorDiagnosticsTests()
@@ -478,6 +485,8 @@ public sealed class DoctorDiagnosticsTests : IDisposable
         {
             SourceDataDir = dir,
             DestinationDir = Path.Combine(dir, "backups"),
+            SourcePeerId = SourcePeer,
+            SourceIncarnation = SourceIncarnation,
         });
 
         var drillRunner = sp.GetRequiredService<RestoreDrillRunner>();
@@ -623,16 +632,19 @@ public sealed class DoctorDiagnosticsTests : IDisposable
         var restoreService = new RestoreService(backupService, timeProvider: time);
         var drillRunner = new RestoreDrillRunner(restoreService, timeProvider: time);
 
-        // 1. backup create --json
+        // 1. backup create --json: this noe.db persists no source identity, so the operator supplies it explicitly.
         var (createCode, createOut, createErr) = await RunCliAsync(
             backupService, restoreService, drillRunner, new NoePaths(sourceDir), time,
-            ["backup", "create", "--data-dir", sourceDir, "--output", backupRoot, "--include-stream", "--json"]);
+            ["backup", "create", "--data-dir", sourceDir, "--output", backupRoot, "--include-stream",
+             "--peer-id", SourcePeer.Value, "--incarnation", SourceIncarnation.Value, "--json"]);
         Assert.Equal(0, createCode);
         Assert.Equal(string.Empty, createErr);
         var created = JsonSerializer.Deserialize(createOut, DiagnosticsJsonContext.Default.BackupCreateCliOutput);
         Assert.NotNull(created);
         Assert.True(created.IncludesStreamDb);
         Assert.True(Directory.Exists(created.BackupDirectoryPath));
+        Assert.Equal(SourcePeer.Value, created.SourcePeerId);
+        Assert.Equal(SourceIncarnation.Value, created.SourceIncarnation);
 
         // 2. backup list --json
         var (listCode, listOut, listErr) = await RunCliAsync(
@@ -1300,6 +1312,57 @@ public sealed class DoctorDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public async Task Cli_BackupCreate_TakesProvenanceFromPeerIdAndIncarnation_AndNeverInventsIt()
+    {
+        var sourceDir = CreateSubDir("cli-provenance-source");
+        var backupRoot = CreateSubDir("cli-provenance-backups");
+        CreateRealSqliteDatabase(Path.Combine(sourceDir, NoePaths.MainDatabaseFileName), includeEffectsTable: true);
+
+        var time = new FakeTimeProvider(FixedNow);
+        var backupService = new BackupService(timeProvider: time);
+        var restoreService = new RestoreService(backupService, timeProvider: time);
+        var drillRunner = new RestoreDrillRunner(restoreService, timeProvider: time);
+        Task<(int ExitCode, string Stdout, string Stderr)> Run(params string[] args) =>
+            RunCliAsync(backupService, restoreService, drillRunner, new NoePaths(sourceDir), time, args);
+
+        // A fresh node persists neither identifier: without the options the backup fails closed, writing nothing.
+        var (missingCode, _, missingErr) = await Run("backup", "create", "--data-dir", sourceDir, "--output", backupRoot, "--json");
+        Assert.Equal(1, missingCode);
+        var missing = JsonSerializer.Deserialize(missingErr, DiagnosticsJsonContext.Default.CliErrorOutput);
+        Assert.NotNull(missing);
+        Assert.Equal("backup.createFailed", missing.Code);
+        Assert.Contains("Refusing to generate random source identifiers", missing.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(backupRoot));
+
+        // Only one of the two is still not enough.
+        var (peerOnlyCode, _, _) = await Run("backup", "create", "--data-dir", sourceDir, "--output", backupRoot,
+            "--peer-id", SourcePeer.Value, "--json");
+        Assert.Equal(1, peerOnlyCode);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(backupRoot));
+
+        // A malformed incarnation is a usage error, rejected before anything is read or written.
+        var (badCode, _, badErr) = await Run("backup", "create", "--data-dir", sourceDir, "--output", backupRoot,
+            "--peer-id", SourcePeer.Value, "--incarnation", "not-hex", "--json");
+        Assert.Equal(2, badCode);
+        Assert.Equal("usage.invalidIncarnation", JsonSerializer.Deserialize(badErr, DiagnosticsJsonContext.Default.CliErrorOutput)!.Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(backupRoot));
+
+        // With both, the manifest records exactly what the operator supplied.
+        var (okCode, okOut, okErr) = await Run("backup", "create", "--data-dir", sourceDir, "--output", backupRoot,
+            "--peer-id", SourcePeer.Value, "--incarnation", SourceIncarnation.Value, "--json");
+        Assert.Equal(0, okCode);
+        Assert.Equal(string.Empty, okErr);
+        var created = JsonSerializer.Deserialize(okOut, DiagnosticsJsonContext.Default.BackupCreateCliOutput);
+        Assert.NotNull(created);
+        Assert.Equal(SourcePeer.Value, created.SourcePeerId);
+        Assert.Equal(SourceIncarnation.Value, created.SourceIncarnation);
+        var verified = await backupService.VerifyBackupAsync(created.BackupDirectoryPath);
+        Assert.True(verified.IsValid, string.Join("; ", verified.Errors));
+        Assert.Equal(SourcePeer, verified.Manifest!.SourcePeerId);
+        Assert.Equal(SourceIncarnation, verified.Manifest.SourceIncarnation);
+    }
+
+    [Fact]
     public async Task DiagnosticsCliCommands_AtomicLastDrillWrite_AndGitHubUnconfiguredWarns()
     {
         // RNEW4-L20 (atomic write via real `noe drill` on a corrupt backup => records Passed=false, leaves no .tmp files)
@@ -1316,6 +1379,8 @@ public sealed class DoctorDiagnosticsTests : IDisposable
         {
             SourceDataDir = sourceDir,
             DestinationDir = backupRoot,
+            SourcePeerId = SourcePeer,
+            SourceIncarnation = SourceIncarnation,
         });
 
         // Corrupt a backed-up file so the drill fails deterministically

@@ -33,6 +33,27 @@ public sealed class RestoreService
         ) STRICT, WITHOUT ROWID;
         """;
 
+    /// <summary>
+    /// <c>authority_local_state</c> key holding the ordinary (operator/authority) quarantine reason that <c>ModeAStore</c>
+    /// keeps as its own fence, independent of the restore quarantine (R-REAUTH2 H1). Non-empty means fenced.
+    /// </summary>
+    public const string OrdinaryQuarantineReasonKey = "ordinary_quarantine_reason";
+
+    /// <summary>
+    /// Earlier name of <see cref="OrdinaryQuarantineReasonKey"/>. Restore reads it but never writes it; <c>ModeAStore</c>
+    /// migrates it to the current key.
+    /// </summary>
+    public const string LegacyOrdinaryQuarantineReasonKey = "authority_quarantine_reason";
+
+    /// <summary><c>authority_local_state</c> key (and column) marking the restore quarantine itself.</summary>
+    public const string RestoreQuarantinedKey = "restore_quarantined";
+
+    /// <summary>
+    /// Ordinary quarantine reason recorded for a quarantine that was already active without a usable reason, so clearing
+    /// the restore quarantine leaves the node fenced until an operator lifts it.
+    /// </summary>
+    public const string PriorQuarantineReason = "prior_quarantine";
+
     private readonly BackupService _backupService;
     private readonly IRestoreQuarantineHook? _quarantineHook;
     private readonly TimeProvider _timeProvider;
@@ -69,10 +90,10 @@ public sealed class RestoreService
         var targetDataDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.TargetDataDir));
 
         BackupPathGuard.RejectLink(backupDir);
-        if (Directory.Exists(targetDataDir) || File.Exists(targetDataDir))
-        {
-            BackupPathGuard.RejectLink(targetDataDir);
-        }
+
+        // Unconditional (R-REDATA M1): a dangling symlink target exists as neither a directory nor its target, yet
+        // publishing onto it would follow or replace the link. RejectLink reads the link itself and never follows it.
+        BackupPathGuard.RejectLink(targetDataDir);
 
         if (File.Exists(targetDataDir))
             throw new IOException($"Restore target path '{targetDataDir}' points to an existing file.");
@@ -170,6 +191,13 @@ public sealed class RestoreService
 
             var validatedRelPath = BackupPathGuard.ValidateManifestRelativePath(entry.RelativePath);
             BackupPathGuard.EnsureNotForbiddenPlaintextKey(validatedRelPath);
+            if (BackupPathGuard.IsTransientPendingMarkerPath(validatedRelPath))
+            {
+                // Defense in depth behind VerifyBackupAsync (R-REMESH4): a crafted manifest must not restore journal
+                // writer scratch state.
+                throw new BackupVerificationException(
+                    $"Refusing to restore transient journal pending marker '{validatedRelPath}'.");
+            }
 
             var sourceFile = BackupPathGuard.ResolveSafeChildPath(backupDir, validatedRelPath);
             var stagedFile = BackupPathGuard.ResolveSafeChildPath(stagingDir, validatedRelPath);
@@ -294,13 +322,16 @@ public sealed class RestoreService
     /// </summary>
     private static void PublishStagedRestore(string stagingDir, string targetDataDir, bool forceEmpty)
     {
+        // Re-checked right before the target is created or replaced: a link planted since the entry check (even a
+        // dangling one, which Directory.Exists does not see) must never be followed or renamed onto (R-REDATA M1).
+        BackupPathGuard.RejectLink(targetDataDir);
+
         if (!Directory.Exists(targetDataDir))
         {
             Directory.Move(stagingDir, targetDataDir);
             return;
         }
 
-        BackupPathGuard.RejectLink(targetDataDir);
         bool hasEntries = Directory.EnumerateFileSystemEntries(targetDataDir).Any();
         if (hasEntries && !forceEmpty)
             throw new RestoreTargetNotEmptyException(targetDataDir);
@@ -312,12 +343,14 @@ public sealed class RestoreService
                 // Non-recursive: fails rather than deleting anything that appeared meanwhile.
                 Directory.Delete(targetDataDir, recursive: false);
             }
-            catch (IOException) when (Directory.Exists(targetDataDir))
+            catch (IOException ex) when (Directory.Exists(targetDataDir))
             {
                 if (Directory.EnumerateFileSystemEntries(targetDataDir).Any())
                     throw new RestoreTargetNotEmptyException(targetDataDir);
+                if (!IsUnreplaceableDirectoryError(ex))
+                    throw;
 
-                // An empty target that cannot be removed (e.g. a mount point): move the staged entries into it.
+                // An empty target that cannot be removed (a mount point): move the staged entries into it.
                 MoveStagedEntriesInto(stagingDir, targetDataDir);
                 return;
             }
@@ -333,9 +366,11 @@ public sealed class RestoreService
         {
             Directory.Move(targetDataDir, displaced);
         }
-        catch (IOException) when (Directory.Exists(targetDataDir) && !Directory.Exists(displaced))
+        catch (IOException ex) when (IsUnreplaceableDirectoryError(ex) && Directory.Exists(targetDataDir) && !Directory.Exists(displaced))
         {
-            // A target that cannot be renamed (e.g. a mount point): ForceEmpty clears it in place, then receives the entries.
+            // Only a target that cannot be renamed because it is a mount point (EBUSY) or sits on another device (EXDEV)
+            // is cleared in place (R-REDATA M2): any other rename failure (permissions, open files, I/O errors) leaves
+            // the target untouched and fails the restore. ForceEmpty then clears it and receives the entries.
             ClearDirectoryContents(targetDataDir);
             MoveStagedEntriesInto(stagingDir, targetDataDir);
             return;
@@ -374,12 +409,31 @@ public sealed class RestoreService
             foreach (var entry in entries)
             {
                 var destination = Path.Combine(targetDataDir, Path.GetFileName(entry));
-                if (Directory.Exists(entry))
-                    MoveDirectoryAcrossVolumes(entry, destination);
-                else
-                    File.Move(entry, destination); // copies, then deletes, across filesystems
-                moved.Add(destination);
+                try
+                {
+                    if (Directory.Exists(entry))
+                    {
+                        MoveDirectoryAcrossVolumes(entry, destination, moved);
+                    }
+                    else
+                    {
+                        File.Move(entry, destination); // copies, then deletes, across filesystems
+                        moved.Add(destination);
+                        // A cross-device File.Move copies without syncing: make the published bytes durable.
+                        BackupPathGuard.FlushFile(destination);
+                    }
+                }
+                catch when (!moved.Contains(destination) && Path.Exists(destination))
+                {
+                    // The target was empty, so anything at `destination` is a partial copy of `entry` (e.g. File.Move
+                    // copied, then failed to delete the source): roll it back with the rest.
+                    moved.Add(destination);
+                    throw;
+                }
             }
+
+            // Directory entries created in the target (and, for copied directories, below it) must be durable too.
+            BackupPathGuard.FlushDirectoryTree(targetDataDir);
         }
         catch
         {
@@ -389,36 +443,84 @@ public sealed class RestoreService
         }
     }
 
-    private static void MoveDirectoryAcrossVolumes(string source, string destination)
+    /// <summary>
+    /// Moves the directory <paramref name="source"/> to <paramref name="destination"/>, copying (durably) then deleting
+    /// the source when they are on different filesystems. <paramref name="destination"/> is recorded in
+    /// <paramref name="moved"/> as soon as it holds a complete copy and before the source is deleted, so a failed delete
+    /// still rolls the copy back (R-REDATA M2); a failed copy removes its partial destination before rethrowing.
+    /// </summary>
+    private static void MoveDirectoryAcrossVolumes(string source, string destination, List<string> moved)
     {
         try
         {
             Directory.Move(source, destination);
+            moved.Add(destination);
+            return;
         }
-        catch (IOException) when (Directory.Exists(source) && !Path.Exists(destination))
+        catch (IOException ex) when (IsUnreplaceableDirectoryError(ex) && Directory.Exists(source) && !Path.Exists(destination))
         {
             // Directory.Move cannot cross filesystems: copy, then remove the source.
-            try
-            {
-                CopyDirectory(source, destination);
-            }
-            catch
-            {
-                TryDeleteEntry(destination);
-                throw;
-            }
-
-            Directory.Delete(source, recursive: true);
         }
+
+        try
+        {
+            CopyDirectory(source, destination);
+        }
+        catch
+        {
+            TryDeleteEntry(destination);
+            throw;
+        }
+
+        moved.Add(destination);
+        Directory.Delete(source, recursive: true);
     }
 
+    /// <summary>Recursively copies <paramref name="source"/>, flushing every copied file to disk. Symlinks are never followed.</summary>
     private static void CopyDirectory(string source, string destination)
     {
         BackupPathGuard.CreatePrivateDirectoryCore(destination);
         foreach (var file in Directory.EnumerateFiles(source))
-            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+        {
+            BackupPathGuard.RejectLink(file);
+            BackupPathGuard.CopyFileDurable(file, Path.Combine(destination, Path.GetFileName(file)));
+        }
+
         foreach (var directory in Directory.EnumerateDirectories(source))
+        {
+            BackupPathGuard.RejectLink(directory);
             CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+        }
+    }
+
+    /// <summary>
+    /// True when a rename/remove of a directory failed because the directory cannot be replaced at all: it is a mount
+    /// point or otherwise busy (POSIX <c>EBUSY</c>, Windows <c>ERROR_BUSY</c>) or the move would cross devices (POSIX
+    /// <c>EXDEV</c>, Windows <c>ERROR_NOT_SAME_DEVICE</c>). Anything else (permissions, files held open, I/O errors) is
+    /// not, and must fail the restore with the target untouched (R-REDATA M2).
+    /// </summary>
+    /// <remarks>
+    /// On Linux, macOS and FreeBSD .NET sets <see cref="Exception.HResult"/> of an <see cref="IOException"/> raised for an
+    /// errno to that raw errno (<c>EBUSY</c> = 16 and <c>EXDEV</c> = 18 on all three). On Windows it is
+    /// <c>HRESULT_FROM_WIN32(error)</c>, whose low 16 bits are the Win32 error code. A Windows sharing violation
+    /// (<c>ERROR_SHARING_VIOLATION</c> = 32) means a file below the target is open, not that the target is a mount point,
+    /// so it is deliberately excluded: clearing the target in place would then fail half-way.
+    /// </remarks>
+    internal static bool IsUnreplaceableDirectoryError(IOException exception)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            const int ErrorNotSameDevice = 17;
+            const int ErrorBusy = 170;
+            int hresult = exception.HResult;
+            bool isWin32 = (hresult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000);
+            int code = hresult & 0xFFFF;
+            return isWin32 && code is ErrorNotSameDevice or ErrorBusy;
+        }
+
+        const int Ebusy = 16;
+        const int Exdev = 18;
+        return exception.HResult is Ebusy or Exdev;
     }
 
     /// <summary>
@@ -542,9 +644,18 @@ public sealed class RestoreService
     }
 
     /// <summary>
-    /// Marks the canonical attempt (<c>effect_attempts.attempt_number = effects.attempts</c>) of every <c>dispatched</c> effect
-    /// <c>outcome_unknown</c>, in the restore transaction and before the effects themselves change state. Mirrors
-    /// <c>SqliteExecutionLedger.MarkAllNonTerminalUnknown</c>; skipped when the database has no ledger attempt table.
+    /// Effect states whose canonical attempt may still be in flight: <c>dispatched</c> (about to become
+    /// <c>outcome_unknown</c> in this restore) and an effect already marked unknown (<c>outcome_unknown</c>, or the legacy
+    /// <c>unknown</c>) whose attempt a pre-R-RELDQ ledger left <c>dispatched</c> (R-REAUTH2 M7).
+    /// </summary>
+    private const string InFlightAttemptEffectStates = "'dispatched', 'outcome_unknown', 'unknown'";
+
+    /// <summary>
+    /// Settles, as <c>outcome_unknown</c>, the canonical attempt (<c>effect_attempts.attempt_number = effects.attempts</c>) that
+    /// is still <c>dispatched</c> for every effect that is <c>dispatched</c> or already unknown, in the restore transaction
+    /// and before the effects themselves change state. Mirrors <c>SqliteExecutionLedger.MarkAllNonTerminalUnknown</c> and
+    /// the ledger's start-up closing of unknown effects' outstanding attempts; an attempt that already has an outcome is
+    /// never rewritten, and an existing <c>completed_at_ms</c> is kept. Skipped when the database has no ledger attempt table.
     /// </summary>
     private static int SettleDispatchedAttempts(
         SqliteConnection conn,
@@ -574,15 +685,16 @@ public sealed class RestoreService
         }
         if (attemptColumns.Contains("completed_at_ms"))
         {
-            setClauses.Add("completed_at_ms = $now_ms");
+            setClauses.Add("completed_at_ms = coalesce(completed_at_ms, $now_ms)");
             cmd.Parameters.AddWithValue("$now_ms", nowMs);
         }
 
         cmd.CommandText = $"""
             UPDATE effect_attempts
             SET {string.Join(", ", setClauses)}
-            WHERE (effect_id, attempt_number) IN (
-                SELECT effect_id, attempts FROM effects WHERE LOWER({stateColumn}) = 'dispatched'
+            WHERE LOWER(outcome) = 'dispatched'
+              AND (effect_id, attempt_number) IN (
+                SELECT effect_id, attempts FROM effects WHERE LOWER({stateColumn}) IN ({InFlightAttemptEffectStates})
             );
             """;
         return cmd.ExecuteNonQuery();
@@ -614,6 +726,9 @@ public sealed class RestoreService
                 using var updateCmd = conn.CreateCommand();
                 updateCmd.Transaction = tx;
 
+                if (columns.Contains(RestoreQuarantinedKey))
+                    setClauses.Add($"{RestoreQuarantinedKey} = 'true'");
+
                 if (columns.Contains("quarantine_reason"))
                 {
                     setClauses.Add("quarantine_reason = $reason");
@@ -644,6 +759,12 @@ public sealed class RestoreService
                 var insertVals = new List<string> { "'true'" };
                 using var insertCmd = conn.CreateCommand();
                 insertCmd.Transaction = tx;
+
+                if (columns.Contains(RestoreQuarantinedKey))
+                {
+                    insertCols.Add(RestoreQuarantinedKey);
+                    insertVals.Add("'true'");
+                }
 
                 if (columns.Contains("id"))
                 {
@@ -694,8 +815,13 @@ public sealed class RestoreService
 
         if (keyCol is not null && valCol is not null)
         {
+            // Before the compatibility pair is replaced by the restore reason, keep an ordinary quarantine that was
+            // already active as its own fence, so clearing the restore quarantine cannot lift it (R-REAUTH2 H1).
+            PreserveOrdinaryQuarantine(conn, tx, keyCol, valCol);
+
             UpsertAuthorityKv(conn, tx, keyCol, valCol, "quarantined", "true");
             UpsertAuthorityKv(conn, tx, keyCol, valCol, "quarantine_reason", RestoreQuarantineState.RestoredFromBackupReason);
+            UpsertAuthorityKv(conn, tx, keyCol, valCol, RestoreQuarantinedKey, "true");
             UpsertAuthorityKv(conn, tx, keyCol, valCol, "peer_incarnation", newIncarnation.Value);
             return;
         }
@@ -703,6 +829,63 @@ public sealed class RestoreService
         // Fail closed: a restore whose quarantine cannot be persisted in SQLite must not be published.
         throw new BackupVerificationException(
             $"Cannot persist restore quarantine: authority_local_state has an unrecognized layout ({string.Join(", ", columns.Order(StringComparer.Ordinal))}).");
+    }
+
+    /// <summary>
+    /// Copies an ordinary (non-restore) authority quarantine that is already active in the backed-up
+    /// <c>authority_local_state</c> into <see cref="OrdinaryQuarantineReasonKey"/>, the independent fence <c>ModeAStore</c>
+    /// keeps across a restore-quarantine clear (R-REAUTH2 H1). In order:
+    /// <list type="number">
+    /// <item><description>a non-empty <see cref="OrdinaryQuarantineReasonKey"/> is kept verbatim;</description></item>
+    /// <item><description>otherwise a non-empty legacy <see cref="LegacyOrdinaryQuarantineReasonKey"/> is copied (and left in
+    /// place for <c>ModeAStore</c>'s own migration of that key);</description></item>
+    /// <item><description>otherwise, when <c>quarantined</c> is set and is not solely a restore quarantine (a restore reason
+    /// — empty or <see cref="RestoreQuarantineState.RestoredFromBackupReason"/> — together with <c>restore_quarantined</c>),
+    /// its <c>quarantine_reason</c> is copied, or <see cref="PriorQuarantineReason"/> when that reason is empty or the
+    /// restore reason (a legacy quarantine without a reason must stay fenced, never be lifted).</description></item>
+    /// </list>
+    /// No new <see cref="LegacyOrdinaryQuarantineReasonKey"/> is ever written.
+    /// </summary>
+    private static void PreserveOrdinaryQuarantine(SqliteConnection conn, SqliteTransaction tx, string keyCol, string valCol)
+    {
+        if (!string.IsNullOrEmpty(ReadAuthorityKv(conn, tx, keyCol, valCol, OrdinaryQuarantineReasonKey)))
+            return;
+
+        var legacy = ReadAuthorityKv(conn, tx, keyCol, valCol, LegacyOrdinaryQuarantineReasonKey);
+        if (!string.IsNullOrEmpty(legacy))
+        {
+            UpsertAuthorityKv(conn, tx, keyCol, valCol, OrdinaryQuarantineReasonKey, legacy);
+            return;
+        }
+
+        if (!IsQuarantineFlagSet(ReadAuthorityKv(conn, tx, keyCol, valCol, "quarantined")))
+            return;
+
+        var reason = ReadAuthorityKv(conn, tx, keyCol, valCol, "quarantine_reason");
+        bool restoreReason = string.IsNullOrEmpty(reason) ||
+            string.Equals(reason, RestoreQuarantineState.RestoredFromBackupReason, StringComparison.Ordinal);
+        if (restoreReason && IsQuarantineFlagSet(ReadAuthorityKv(conn, tx, keyCol, valCol, RestoreQuarantinedKey)))
+            return; // solely an earlier restore quarantine, which this restore replaces
+
+        UpsertAuthorityKv(conn, tx, keyCol, valCol, OrdinaryQuarantineReasonKey, restoreReason ? PriorQuarantineReason : reason!);
+    }
+
+    /// <summary>
+    /// A quarantine flag value is set unless it is absent, <c>0</c> or <c>false</c> (case-insensitive): exactly
+    /// <c>AuthorityQuarantine.IsClear</c>'s reading, so an empty or unexpected value stays fenced.
+    /// </summary>
+    private static bool IsQuarantineFlagSet(string? value) =>
+        value is not null && value != "0" && !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ReadAuthorityKv(SqliteConnection conn, SqliteTransaction tx, string keyCol, string valCol, string key)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = $"SELECT {valCol} FROM authority_local_state WHERE {keyCol} = $key LIMIT 1;";
+        cmd.Parameters.AddWithValue("$key", key);
+        return cmd.ExecuteScalar() is { } value and not DBNull
+            ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
+            : null;
     }
 
     private static void UpsertAuthorityKv(

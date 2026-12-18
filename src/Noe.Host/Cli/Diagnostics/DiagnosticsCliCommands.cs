@@ -4,6 +4,7 @@ using System.Text.Json;
 using Noe.Data.Backup;
 using Noe.Host.Cli.Core;
 using Noe.Host.Config;
+using Noe.Primitives;
 using XenoAtom.CommandLine;
 using Command = XenoAtom.CommandLine.Command;
 
@@ -452,6 +453,8 @@ public static class DiagnosticsCliCommands
     {
         string? output = null;
         string? dataDir = null;
+        string? peerIdText = null;
+        string? incarnationText = null;
         bool includeStream = false;
         bool json = false;
 
@@ -463,6 +466,13 @@ public static class DiagnosticsCliCommands
 
         command.Add("o|output=", "Destination backup root directory (defaults to <NOE_HOME>/backups).", v => output = v);
         command.Add("data-dir=", "Source NOE_HOME data directory.", v => dataDir = v);
+        command.Add("peer-id=",
+            "Source peer ID recorded as backup provenance when noe.db does not persist it (must match a persisted one).",
+            v => peerIdText = v);
+        command.Add("incarnation=",
+            "Source peer incarnation (16 hex characters) recorded as backup provenance when noe.db does not persist one " +
+            "(a node never restored has none).",
+            v => incarnationText = v);
         command.Add("include-stream", "Include noe-stream.db in the backup generation.", v => includeStream = v is not null);
         command.Add("json", "Emit machine-readable JSON output.", v => json = v is not null);
 
@@ -470,6 +480,32 @@ public static class DiagnosticsCliCommands
         {
             try
             {
+                // Provenance is taken from noe.db or from these options, never invented (RDUR-M2): an omitted option stays
+                // null so BackupService reads noe.db and fails closed when neither has it.
+                PeerId? sourcePeerId = null;
+                if (peerIdText is not null)
+                {
+                    if (!PeerId.TryParse(peerIdText, out var parsedPeer))
+                    {
+                        WriteCliError(stderr, json, "usage.invalidPeerId", "Option '--peer-id' must be a non-empty peer identifier.");
+                        return 2;
+                    }
+
+                    sourcePeerId = parsedPeer;
+                }
+
+                PeerIncarnationId? sourceIncarnation = null;
+                if (incarnationText is not null)
+                {
+                    if (!PeerIncarnationId.TryParse(incarnationText, out var parsedIncarnation))
+                    {
+                        WriteCliError(stderr, json, "usage.invalidIncarnation", "Option '--incarnation' must be a 16-hex-character peer incarnation.");
+                        return 2;
+                    }
+
+                    sourceIncarnation = parsedIncarnation;
+                }
+
                 var paths = ResolvePaths(dataDir, defaultPaths);
                 var destinationDir = string.IsNullOrWhiteSpace(output) ? paths.Backups : Path.GetFullPath(output);
 
@@ -479,6 +515,8 @@ public static class DiagnosticsCliCommands
                         SourceDataDir = paths.Root,
                         DestinationDir = destinationDir,
                         IncludeStreamDb = includeStream,
+                        SourcePeerId = sourcePeerId,
+                        SourceIncarnation = sourceIncarnation,
                     },
                     ct).ConfigureAwait(false);
 
@@ -515,6 +553,8 @@ public static class DiagnosticsCliCommands
             {
                 output = null;
                 dataDir = null;
+                peerIdText = null;
+                incarnationText = null;
                 includeStream = false;
                 json = false;
             }
