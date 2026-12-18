@@ -93,6 +93,13 @@ public sealed class SandboxContractsTests
         Assert.Null(defaults.NativeAutoDeleteSeconds);
         Assert.True(defaults.Validate().IsSuccess);
 
+        var badAutoSleep = defaults with { NativeAutoSleep = false };
+        Assert.Equal(NoeErrorCode.ValidationFailed, badAutoSleep.Validate().Error!.Code);
+
+        var badIdleTimeout = defaults with { NativeIdleTimeoutSeconds = SandboxDefaults.NativeIdleTimeoutSeconds - 1 };
+        Assert.Equal(NoeErrorCode.ValidationFailed, badIdleTimeout.Validate().Error!.Code);
+        Assert.True((defaults with { NativeIdleTimeoutSeconds = SandboxDefaults.NativeIdleTimeoutSeconds }).Validate().IsSuccess);
+
         var badWake = defaults with { NativeAutoWake = true };
         Assert.Equal(NoeErrorCode.ValidationFailed, badWake.Validate().Error!.Code);
 
@@ -301,7 +308,7 @@ public sealed class SandboxContractsTests
                     4096,
                     Sha256Digest.Compute("journal-active"),
                     [Sha256Digest.Compute("att-1")],
-                    ["refs/noe/ckpt/1"],
+                    ["refs/noe/checkpoints/1"],
                     HasDirtyWorktree: true,
                     WorktreeManifestDigest: Sha256Digest.Compute("wt-1"),
                     CheckpointGaps: null,
@@ -634,7 +641,7 @@ public sealed class SandboxContractsTests
             2048,
             digest,
             [digest],
-            ["refs/noe/ckpt/1"],
+            ["refs/noe/checkpoints/1"],
             HasDirtyWorktree: false,
             Status: EvacuationItemStatus.Replicated);
         var manifest = new EvacuationManifest(

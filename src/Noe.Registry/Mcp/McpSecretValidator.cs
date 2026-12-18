@@ -142,6 +142,9 @@ public static partial class McpSecretValidator
     [GeneratedRegex(@"\$\{secret:([^}]*)\}", RegexOptions.CultureInvariant)]
     private static partial Regex AnySecretRefRegex();
 
+    [GeneratedRegex(@"^(?:Bearer|Basic)\s+(\S.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AuthSchemeValueRegex();
+
     [GeneratedRegex(@"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", RegexOptions.CultureInvariant)]
     private static partial Regex Rfc7230HeaderNameRegex();
 
@@ -242,12 +245,11 @@ public static partial class McpSecretValidator
             return false;
         }
 
-        // Handle "Bearer <token>" where <token> may be a vault ref or a raw literal.
-        if (trimmed.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        // Handle "Bearer <token>" / "Basic <token>" (any whitespace including tabs) where <token> must be an exact vault ref.
+        var authMatch = AuthSchemeValueRegex().Match(trimmed);
+        if (authMatch.Success)
         {
-            var space = trimmed.IndexOf(' ');
-            var tokenPart = trimmed[(space + 1)..].Trim();
+            var tokenPart = authMatch.Groups[1].Value;
             if (IsExactSecretReference(tokenPart))
             {
                 return false;
@@ -344,9 +346,13 @@ public static partial class McpSecretValidator
         }
 
         // Validate args hygiene for all transports if provided.
+        bool prevWasSecretFlag = false;
         for (int i = 0; i < request.Args.Count; i++)
         {
             var arg = request.Args[i];
+            bool isValueForSecretFlag = prevWasSecretFlag;
+            prevWasSecretFlag = false;
+
             if (ContainsControlOrCrlf(arg))
             {
                 diagnostics.Add(new McpDiagnostic("invalid_arg", "Command argument contains CR, LF, or NUL control characters.", request.Name, $"args[{i}]"));
@@ -359,6 +365,15 @@ public static partial class McpSecretValidator
                     request.Name,
                     $"args[{i}]"));
             }
+            else if (isValueForSecretFlag && !string.IsNullOrEmpty(arg))
+            {
+                var code = LooksLikeRawCredential(arg) ? "plaintext_credential_detected" : "secret_reference_required";
+                diagnostics.Add(new McpDiagnostic(
+                    code,
+                    "CLI secret flag must not pass a literal secret value. Pass secrets via 'env' or 'headers' using '${secret:...}' instead.",
+                    request.Name,
+                    $"args[{i}]"));
+            }
             else if (LooksLikeRawCredential(arg))
             {
                 diagnostics.Add(new McpDiagnostic(
@@ -366,6 +381,28 @@ public static partial class McpSecretValidator
                     "CLI argument appears to contain a raw plaintext credential. Use a vault reference in 'env' or 'headers' instead.",
                     request.Name,
                     $"args[{i}]"));
+            }
+            else
+            {
+                int eq = arg.IndexOf('=');
+                if (eq > 0 && arg.StartsWith('-'))
+                {
+                    var flag = arg[..eq];
+                    var val = arg[(eq + 1)..];
+                    if (McpRedactionHelper.IsSecretFlag(flag) && !string.IsNullOrEmpty(val))
+                    {
+                        var code = LooksLikeRawCredential(val) ? "plaintext_credential_detected" : "secret_reference_required";
+                        diagnostics.Add(new McpDiagnostic(
+                            code,
+                            $"CLI flag '{flag}' must not pass a literal secret value. Pass secrets via 'env' or 'headers' using '${{secret:...}}' instead.",
+                            request.Name,
+                            $"args[{i}]"));
+                    }
+                }
+                else if (McpRedactionHelper.IsSecretFlag(arg))
+                {
+                    prevWasSecretFlag = true;
+                }
             }
         }
 
@@ -398,7 +435,7 @@ public static partial class McpSecretValidator
                     request.Name,
                     $"env.{key}"));
             }
-            else if (McpRedactionHelper.IsSensitiveKey(key) && !string.IsNullOrEmpty(value) && !ContainsSecretTemplate(value))
+            else if (McpRedactionHelper.IsSensitiveKey(key) && !IsAllowedSensitiveValue(value))
             {
                 diagnostics.Add(new McpDiagnostic(
                     "secret_reference_required",
@@ -437,7 +474,7 @@ public static partial class McpSecretValidator
                     request.Name,
                     $"headers.{key}"));
             }
-            else if (McpRedactionHelper.IsSensitiveKey(key) && !string.IsNullOrEmpty(value) && !ContainsSecretTemplate(value))
+            else if (McpRedactionHelper.IsSensitiveKey(key) && !IsAllowedSensitiveValue(value))
             {
                 diagnostics.Add(new McpDiagnostic(
                     "secret_reference_required",
@@ -576,7 +613,7 @@ public static partial class McpSecretValidator
                     "url"));
             }
 
-            if (!string.IsNullOrEmpty(uri.Query) && LooksLikeRawCredential(uri.Query))
+            if (!string.IsNullOrEmpty(uri.Query) && (LooksLikeRawCredential(uri.Query) || HasSensitiveQueryParameter(uri.Query)))
             {
                 diagnostics.Add(new McpDiagnostic(
                     "plaintext_credential_detected",
@@ -585,5 +622,40 @@ public static partial class McpSecretValidator
                     "url"));
             }
         }
+    }
+
+    private static bool IsAllowedSensitiveValue(string value)
+    {
+        if (string.IsNullOrEmpty(value) || IsExactSecretReference(value))
+        {
+            return true;
+        }
+
+        var authMatch = AuthSchemeValueRegex().Match(value);
+        return authMatch.Success && IsExactSecretReference(authMatch.Groups[1].Value);
+    }
+
+    private static bool HasSensitiveQueryParameter(string query)
+    {
+        var trimmed = query.TrimStart('?');
+        foreach (var pair in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            var rawKey = pair[..eq].Replace('+', ' ');
+            var rawVal = pair[(eq + 1)..].Replace('+', ' ');
+            var key = Uri.UnescapeDataString(rawKey);
+            var val = Uri.UnescapeDataString(rawVal);
+            if (McpRedactionHelper.IsSensitiveKey(key) && !string.IsNullOrEmpty(val))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

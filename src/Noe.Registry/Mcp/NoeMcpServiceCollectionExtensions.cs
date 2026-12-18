@@ -19,6 +19,9 @@ public static class NoeMcpServiceCollectionExtensions
         var options = new NoeMcpOptions();
         configure?.Invoke(options);
 
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxConfigBytes, 0, nameof(options.MaxConfigBytes));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxProxySchemaBytes, 2, nameof(options.MaxProxySchemaBytes));
+
         services.TryAddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IMcpUpstreamAdapter>(StandaloneMcpUpstreamAdapter.Default);
@@ -26,21 +29,19 @@ public static class NoeMcpServiceCollectionExtensions
         services.TryAddSingleton(McpCompatibilityMatrix.Default);
         services.TryAddSingleton(sp => new McpConfigImporter(
             adapter: sp.GetRequiredService<IMcpUpstreamAdapter>(),
-            maxConfigBytes: options.MaxConfigBytes));
+            maxConfigBytes: sp.GetRequiredService<NoeMcpOptions>().MaxConfigBytes));
         services.TryAddSingleton(sp => new McpToolExposureService(
             invoker: null,
             adapter: sp.GetRequiredService<IMcpUpstreamAdapter>(),
-            maxProxySchemaBytes: options.MaxProxySchemaBytes));
+            maxProxySchemaBytes: sp.GetRequiredService<NoeMcpOptions>().MaxProxySchemaBytes));
 
-        if (!string.IsNullOrWhiteSpace(options.StoreFilePath))
+        services.TryAddSingleton<IMcpStore>(sp =>
         {
-            var storePath = options.StoreFilePath;
-            services.TryAddSingleton<IMcpStore>(_ => new JsonFileMcpStore(storePath));
-        }
-        else
-        {
-            services.TryAddSingleton<IMcpStore, InMemoryMcpStore>();
-        }
+            var opts = sp.GetRequiredService<NoeMcpOptions>();
+            return !string.IsNullOrWhiteSpace(opts.StoreFilePath)
+                ? new JsonFileMcpStore(opts.StoreFilePath)
+                : new InMemoryMcpStore();
+        });
 
         services.TryAddSingleton(sp => new McpRegistryService(
             store: sp.GetRequiredService<IMcpStore>(),

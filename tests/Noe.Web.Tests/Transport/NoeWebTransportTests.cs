@@ -497,6 +497,19 @@ public sealed partial class NoeWebTransportTests
             await stream.PatchElementsAsync(PatchElements.FromHtml(new string('x', 4096)), eventId: 1, CancellationToken.None)
                 .AsTask().WaitAsync(TestTimeout));
         Assert.Equal(TimeSpan.FromMilliseconds(100), ex.Timeout);
+        Assert.Equal(0, stream.LastEventId);
+    }
+
+    [Fact]
+    public async Task Stream_CompletedReader_DoesNotAdvanceLastEventId()
+    {
+        var pipe = new Pipe();
+        await pipe.Reader.CompleteAsync();
+        await using var stream = new PipeDatastarStream(pipe.Writer, initialEventId: 7);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            await stream.PatchSignalsAsync("{}"u8.ToArray(), onlyIfMissing: false, eventId: 8, CancellationToken.None));
+        Assert.Equal(7, stream.LastEventId);
     }
 
     [Fact]
