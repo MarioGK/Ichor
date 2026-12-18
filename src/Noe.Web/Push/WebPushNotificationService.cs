@@ -155,14 +155,14 @@ public sealed class WebPushNotificationService : IPushNotificationService
         PushPayload payload,
         int? ttlSeconds = null,
         CancellationToken ct = default) =>
-        SendToUsersCoreAsync(targetUserIds, payload, ttlSeconds, skipEndpointHashes: null, newlySentEndpointHashes: null, ct);
+        SendToUsersCoreAsync(targetUserIds, payload, ttlSeconds, skipEndpointHashes: null, onEndpointSent: null, ct);
 
     private async ValueTask<PushBatchResult> SendToUsersCoreAsync(
         IReadOnlyCollection<UserId> targetUserIds,
         PushPayload payload,
         int? ttlSeconds,
         IReadOnlySet<string>? skipEndpointHashes,
-        List<string>? newlySentEndpointHashes,
+        Action<string>? onEndpointSent,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(targetUserIds);
@@ -211,7 +211,7 @@ public sealed class WebPushNotificationService : IPushNotificationService
             {
                 case PushDeliveryStatus.Sent:
                     sent++;
-                    newlySentEndpointHashes?.Add(subscription.EndpointHash);
+                    onEndpointSent?.Invoke(subscription.EndpointHash);
                     break;
 
                 case PushDeliveryStatus.Expired:
@@ -397,7 +397,12 @@ public sealed class WebPushNotificationService : IPushNotificationService
             bool stillOpen = await _statusChecker.IsStillOpenAsync(requestId, ct).ConfigureAwait(false);
             if (!stillOpen)
             {
-                await _queue.AckAsync(lease, ct).ConfigureAwait(false);
+                bool resolvedAcked = await _queue.AckAsync(lease, ct).ConfigureAwait(false);
+                if (resolvedAcked)
+                {
+                    ClearDeliveredHashes(BuildEscalationTrackingKey(lease));
+                }
+
                 _logger?.LogDebug(
                     "Skipping push escalation for already-resolved requestId={RequestId}.",
                     requestId.Value);
@@ -414,9 +419,8 @@ public sealed class WebPushNotificationService : IPushNotificationService
             }
         }
 
-        string trackingKey = BuildEscalationTrackingKey(item, lease);
+        string trackingKey = BuildEscalationTrackingKey(lease);
         HashSet<string>? alreadyDelivered = SnapshotDeliveredHashes(trackingKey);
-        var newlySent = new List<string>();
 
         PushPayload urgentPayload = item.Payload.Sanitize(urgentOverride: true);
         PushBatchResult batch = await SendToUsersCoreAsync(
@@ -424,16 +428,11 @@ public sealed class WebPushNotificationService : IPushNotificationService
             urgentPayload,
             _options.UrgentTtlSeconds,
             alreadyDelivered,
-            newlySent,
+            hash => RecordDeliveredHash(trackingKey, hash),
             ct).ConfigureAwait(false);
 
         if (batch.RetryableFailures > 0)
         {
-            if (newlySent.Count > 0)
-            {
-                RecordDeliveredHashes(trackingKey, newlySent);
-            }
-
             NackOutcome nack = await _queue.NackAsync(
                 lease,
                 new QueueFailure(
@@ -446,8 +445,6 @@ public sealed class WebPushNotificationService : IPushNotificationService
             return new PushEscalationProcessResult(PushEscalationOutcome.RetryableFailure, batch, nack);
         }
 
-        ClearDeliveredHashes(trackingKey);
-
         int totalSent = batch.Sent + (alreadyDelivered?.Count ?? 0);
         if (totalSent == 0 && batch.PermanentFailures > 0 && batch.RetryableFailures == 0)
         {
@@ -459,27 +456,25 @@ public sealed class WebPushNotificationService : IPushNotificationService
                     Detail: $"{batch.PermanentFailures} subscription(s) returned permanent errors.",
                     Permanent: true),
                 ct).ConfigureAwait(false);
+            if (nack == NackOutcome.DeadLettered)
+            {
+                ClearDeliveredHashes(trackingKey);
+            }
+
             return new PushEscalationProcessResult(PushEscalationOutcome.PermanentFailure, batch, nack);
         }
 
-        await _queue.AckAsync(lease, ct).ConfigureAwait(false);
+        bool acked = await _queue.AckAsync(lease, ct).ConfigureAwait(false);
+        if (acked)
+        {
+            ClearDeliveredHashes(trackingKey);
+        }
+
         return new PushEscalationProcessResult(PushEscalationOutcome.Sent, batch);
     }
 
-    private static string BuildEscalationTrackingKey(PushEscalationItem item, QueueLease lease)
-    {
-        if (!string.IsNullOrWhiteSpace(item.RequestId))
-        {
-            return $"req:{item.RequestId.Trim()}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(lease.IdempotencyKey))
-        {
-            return $"key:{lease.IdempotencyKey.Trim()}";
-        }
-
-        return $"lease:{lease.Id}";
-    }
+    private static string BuildEscalationTrackingKey(QueueLease lease) =>
+        $"queue:{lease.Queue.Value}:item:{lease.Id}";
 
     private HashSet<string>? SnapshotDeliveredHashes(string trackingKey)
     {
@@ -491,7 +486,7 @@ public sealed class WebPushNotificationService : IPushNotificationService
         }
     }
 
-    private void RecordDeliveredHashes(string trackingKey, List<string> newlySent)
+    private void RecordDeliveredHash(string trackingKey, string endpointHash)
     {
         lock (_deliveryLock)
         {
@@ -508,10 +503,7 @@ public sealed class WebPushNotificationService : IPushNotificationService
                 _deliveredByEscalationKey[trackingKey] = entry;
             }
 
-            foreach (string hash in newlySent)
-            {
-                entry.Hashes.Add(hash);
-            }
+            entry.Hashes.Add(endpointHash);
         }
     }
 

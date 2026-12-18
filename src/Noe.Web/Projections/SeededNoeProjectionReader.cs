@@ -352,7 +352,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 StackIndex: 2,
                 StackTotal: 3,
                 TypingLabel: "Elena Vance is typing...",
-                Wake: new SeededWakeMeta("sbx-us-01", "ExecutionReady", MedianWakeSeconds: 4, ElapsedSeconds: 4, IsWaking: false)),
+                Wake: new SeededWakeMeta("sbx-us-01", "ExecutionReady", MedianWakeSeconds: 4, ElapsedSeconds: 4, IsWaking: false, SandboxId: SeededIds.SandboxUs01)),
 
             [SeededIds.ThreadNoeSettled] = new(
                 SeededIds.ProjectNoe,
@@ -714,8 +714,8 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             new("view-analytics", "Cost & Token Analytics", "Views", null, "/analytics", Icon: "activity"),
             new("view-settings", "Settings, Vault, MCP & Skills", "Views", null, "/settings", Icon: "settings"),
             new("act-reconcile", "Reconcile uncertain external effects", "Actions", null, "/sandboxes#recoverability", "/cmd/recoverability/reconcile", "refresh-cw"),
-            new("act-toggle-theme", "Toggle OLED / Light theme", "Actions", null, "/settings", "/cmd/ui/theme", "moon"),
-            new("act-share-thread", "Create read-only share snapshot", "Actions", null, "/settings#shares", "/cmd/shares/create", "share-2")
+            new("act-toggle-theme", "Toggle OLED / Light theme", "Actions", null, "/settings", "/cmd/settings/theme?theme=light", "moon"),
+            new("act-share-thread", "Create read-only share snapshot", "Actions", null, "/settings#shares", "/cmd/share/create", "share-2")
         ];
 
         _shareSnapshots = new Dictionary<ShareSnapshotId, ShareSnapshotProjection>
@@ -955,7 +955,15 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                     item.Category.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
                     item.Href.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
 
-            return ValueTask.FromResult<IReadOnlyList<CommandPaletteItem>>(matches.Take(Math.Max(1, limit)).ToArray());
+            var nextTheme = string.Equals(_defaultTheme, "light", StringComparison.OrdinalIgnoreCase) ? "oled" : "light";
+            var resolved = matches
+                .Take(Math.Max(1, limit))
+                .Select(item => string.Equals(item.Id, "act-toggle-theme", StringComparison.Ordinal)
+                    ? item with { CommandEndpoint = $"/cmd/settings/theme?theme={nextTheme}" }
+                    : item)
+                .ToArray();
+
+            return ValueTask.FromResult<IReadOnlyList<CommandPaletteItem>>(resolved);
         }
     }
 

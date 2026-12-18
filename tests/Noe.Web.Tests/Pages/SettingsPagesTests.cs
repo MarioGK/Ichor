@@ -340,6 +340,7 @@ public sealed partial class SettingsPagesTests
         var parameters = await BuildBaseParametersAsync(SettingsTabs.General, CollaboratorViewer);
         var html = RazorTestHarness.Decode(await RazorTestHarness.RenderAsync<SettingsHubView>(parameters));
 
+        Assert.Contains("id=\"authority\"", html, StringComparison.Ordinal);
         Assert.Contains("anchor", html, StringComparison.Ordinal);
         Assert.Contains("homelab", html, StringComparison.Ordinal);
         Assert.Contains("OLED #000000", html, StringComparison.Ordinal);

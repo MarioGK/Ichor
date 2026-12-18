@@ -185,7 +185,8 @@
     {
         var wake = Enrichment?.Wake;
         var sbxName = wake?.SandboxName ?? "sandbox";
-        var wakeUrl = $"/cmd/sandboxes/{Uri.EscapeDataString(sbxName)}/wake";
+        var sbxId = wake?.SandboxId is { } id && !string.IsNullOrWhiteSpace(id.Value) ? id.Value : sbxName;
+        var wakeUrl = $"/cmd/sandboxes/{Uri.EscapeDataString(sbxId)}/wake";
         var progress = wake is { IsWaking: true, MedianWakeSeconds: > 0 }
             ? (int)Math.Clamp(wake.ElapsedSeconds * 100.0 / wake.MedianWakeSeconds, 12, 95)
             : 0;
