@@ -1,0 +1,144 @@
+using Noe.Host.Config;
+
+namespace Noe.Host.Cli.Domain;
+
+public interface IProjectCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<ProjectSummary>>> ListAsync(string? workspace, CancellationToken ct);
+    ValueTask<DomainCliResult<ProjectSummary>> AddAsync(ProjectAddRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<ProjectSummary>> ShowAsync(string slug, CancellationToken ct);
+    ValueTask<DomainCliResult<ProjectArchiveResult>> ArchiveAsync(string slug, CancellationToken ct);
+}
+
+public interface ISecretCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<SecretMetadataView>>> ListAsync(string? scope, CancellationToken ct);
+
+    /// <summary>
+    /// Stores the secret bytes in the vault and MUST treat <paramref name="value"/> as ephemeral (caller zeroes it in finally).
+    /// </summary>
+    ValueTask<DomainCliResult<SecretWriteConfirmation>> SetAsync(
+        string name,
+        string scope,
+        ReadOnlyMemory<byte> value,
+        CancellationToken ct);
+
+    ValueTask<DomainCliResult<SecretDeleteResult>> DeleteAsync(string name, string? scope, CancellationToken ct);
+    ValueTask<DomainCliResult<SecretRotateResult>> RotateAsync(int overlapHours, CancellationToken ct);
+    ValueTask<DomainCliResult<IReadOnlyList<SecretGrantView>>> ListGrantsAsync(string? sandbox, CancellationToken ct);
+    ValueTask<DomainCliResult<SecretGrantRevokeResult>> RevokeGrantAsync(string grantId, CancellationToken ct);
+}
+
+public interface IMcpCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<McpServerView>>> ListAsync(string? scope, CancellationToken ct);
+    ValueTask<DomainCliResult<McpServerView>> AddAsync(McpAddRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<McpRemoveResult>> RemoveAsync(string name, CancellationToken ct);
+    ValueTask<DomainCliResult<IReadOnlyList<McpHarnessCompatibilityView>>> GetMatrixAsync(CancellationToken ct);
+}
+
+public interface ISkillCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<SkillView>>> ListAsync(string? origin, CancellationToken ct);
+    ValueTask<DomainCliResult<SkillView>> InstallAsync(SkillInstallRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<SkillView>> ApproveAsync(SkillApproveRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<SkillRevokeResult>> RevokeAsync(string skillId, CancellationToken ct);
+    ValueTask<DomainCliResult<SkillVerifyReport>> VerifyAsync(CancellationToken ct);
+}
+
+public interface ISandboxCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<SandboxView>>> ListAsync(string? pool, CancellationToken ct);
+    ValueTask<DomainCliResult<SandboxCreateCliResult>> CreateAsync(SandboxCreateCliRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<SandboxActionResult>> WakeAsync(string id, CancellationToken ct);
+    ValueTask<DomainCliResult<SandboxActionResult>> SleepAsync(string id, CancellationToken ct);
+    ValueTask<DomainCliResult<SandboxActionResult>> DeleteAsync(string id, bool forceAfterEvacuation, CancellationToken ct);
+    ValueTask<DomainCliResult<SandboxBudgetView>> GetBudgetAsync(CancellationToken ct);
+}
+
+public interface IImageCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<ImageSnapshotView>>> ListAsync(CancellationToken ct);
+    ValueTask<DomainCliResult<ImageBuildResult>> BuildAsync(ImageBuildRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<ImagePromoteResult>> PromoteAsync(string snapshotId, CancellationToken ct);
+    ValueTask<DomainCliResult<ImageLockVerifyResult>> VerifyLockAsync(CancellationToken ct);
+}
+
+public interface IEventsCliBackend
+{
+    ValueTask<DomainCliResult<EventCatalogView>> GetCatalogAsync(CancellationToken ct);
+    ValueTask<DomainCliResult<IReadOnlyList<EventHandlerView>>> ListHandlersAsync(string? project, CancellationToken ct);
+    ValueTask<DomainCliResult<EventEmitResult>> EmitAsync(EventEmitRequest request, CancellationToken ct);
+    ValueTask<DomainCliResult<EventReplayResult>> ReplayAsync(string eventId, bool dryRun, CancellationToken ct);
+    ValueTask<DomainCliResult<IReadOnlyList<EventRunView>>> ListRunsAsync(string? handler, int limit, CancellationToken ct);
+}
+
+public interface ILedgerCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<LedgerEffectView>>> ListEffectsAsync(string? status, int limit, CancellationToken ct);
+    ValueTask<DomainCliResult<LedgerEffectView>> ShowEffectAsync(string effectId, CancellationToken ct);
+    ValueTask<DomainCliResult<IReadOnlyList<LedgerEffectView>>> ListQuarantinedAsync(CancellationToken ct);
+    ValueTask<DomainCliResult<LedgerResolveResult>> ResolveAsync(LedgerResolveRequest request, CancellationToken ct);
+}
+
+public interface IWorkspaceCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<WorkspaceView>>> ListAsync(CancellationToken ct);
+    ValueTask<DomainCliResult<WorkspaceView>> CreateAsync(string name, CancellationToken ct);
+    ValueTask<DomainCliResult<IReadOnlyList<WorkspaceMemberView>>> ListMembersAsync(string? workspace, CancellationToken ct);
+    ValueTask<DomainCliResult<WorkspaceInviteResult>> InviteAsync(string role, int ttlHours, CancellationToken ct);
+    ValueTask<DomainCliResult<WorkspaceMemberRevokeResult>> RevokeMemberAsync(string userId, CancellationToken ct);
+}
+
+public interface IShareCliBackend
+{
+    ValueTask<DomainCliResult<IReadOnlyList<ShareSnapshotView>>> ListAsync(CancellationToken ct);
+    ValueTask<DomainCliResult<ShareCreateResult>> CreateAsync(string threadId, int expiresDays, CancellationToken ct);
+    ValueTask<DomainCliResult<ShareRevokeResult>> RevokeAsync(string shareId, CancellationToken ct);
+}
+
+/// <summary>Aggregated backend facade for all 10 domain CLI command groups.</summary>
+public sealed record DomainCliBackends(
+    IProjectCliBackend Projects,
+    ISecretCliBackend Secrets,
+    IMcpCliBackend Mcp,
+    ISkillCliBackend Skills,
+    ISandboxCliBackend Sandboxes,
+    IImageCliBackend Images,
+    IEventsCliBackend Events,
+    ILedgerCliBackend Ledger,
+    IWorkspaceCliBackend Workspaces,
+    IShareCliBackend Shares);
+
+/// <summary>Execution context carrying deterministic streams, config, clock, and injected backends.</summary>
+public sealed class DomainCliContext
+{
+    public DomainCliContext(
+        DomainCliBackends backends,
+        TextReader? input = null,
+        TextWriter? output = null,
+        TextWriter? error = null,
+        NoeConfig? config = null,
+        TimeProvider? clock = null,
+        CancellationToken cancellationToken = default)
+    {
+        Backends = backends ?? throw new ArgumentNullException(nameof(backends));
+        In = input ?? Console.In;
+        Out = output ?? Console.Out;
+        Error = error ?? Console.Error;
+        Config = config ?? new NoeConfig();
+        Clock = clock ?? TimeProvider.System;
+        CancellationToken = cancellationToken;
+    }
+
+    public DomainCliBackends Backends { get; }
+    public TextReader In { get; }
+    public TextWriter Out { get; }
+    public TextWriter Error { get; }
+    public NoeConfig Config { get; }
+    public TimeProvider Clock { get; }
+    public CancellationToken CancellationToken { get; }
+
+    public DomainCliContext WithCancellationToken(CancellationToken cancellationToken) =>
+        new(Backends, In, Out, Error, Config, Clock, cancellationToken);
+}
