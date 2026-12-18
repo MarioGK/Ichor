@@ -91,10 +91,17 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         if (!validation.IsSuccess)
             return NoeResult<PlacementDecision>.Failure(validation.Error);
 
+        if (!double.IsFinite(request.EstimatedDiskGrowthGiB))
+        {
+            return NoeResult<PlacementDecision>.Failure(
+                NoeErrorCode.ValidationFailed,
+                "EstimatedDiskGrowthGiB must be a finite non-negative number.");
+        }
+
         string effectiveKey = string.IsNullOrWhiteSpace(idempotencyKey)
             ? DeriveDefaultIdempotencyKey(request)
             : $"key:{idempotencyKey.Trim()}";
-        string requestFingerprint = ComputeRequestFingerprint(request);
+        string requestFingerprint = ComputeRequestFingerprint(request, budgetOptions);
 
         return await _store.ExecuteAtomicAsync(async innerCt =>
         {
@@ -200,7 +207,8 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 RuntimeType: plan.RuntimeType,
                 PoolName: plan.PoolName,
                 BudgetReservationId: budgetReservationId,
-                ExpectedSandboxGeneration: plan.ExpectedSandboxGeneration);
+                ExpectedSandboxGeneration: plan.ExpectedSandboxGeneration,
+                CommitConstraints: plan.CommitConstraints);
 
             bool committed = false;
             try
@@ -264,29 +272,44 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         if (additionalTtl <= TimeSpan.Zero)
             return false;
 
+        const int maxCasAttempts = 8;
+
         return await _store.ExecuteAtomicAsync(async innerCt =>
         {
-            var nowUtc = _timeProvider.GetUtcNow();
-            await _store.ReclaimExpiredAsync(nowUtc, innerCt).ConfigureAwait(false);
-
-            var existing = await _store.TryGetByIdAsync(reservationId, innerCt).ConfigureAwait(false);
-            if (existing is null || !existing.IsActive(nowUtc))
-                return false;
-
-            if (existing.BudgetReservationId is { } budgetReservationId)
+            for (int attempt = 0; attempt < maxCasAttempts; attempt++)
             {
-                if (_budgetService is not IExtendableSandboxBudgetService extendableBudgetService)
+                var nowUtc = _timeProvider.GetUtcNow();
+                await _store.ReclaimExpiredAsync(nowUtc, innerCt).ConfigureAwait(false);
+
+                var existing = await _store.TryGetByIdAsync(reservationId, innerCt).ConfigureAwait(false);
+                if (existing is null || !existing.IsActive(nowUtc))
                     return false;
 
-                var targetExpiresAtUtc = existing.Reservation.ExpiresAtUtc + additionalTtl;
-                bool budgetExtended = await extendableBudgetService
-                    .ExtendReservationAsync(budgetReservationId, targetExpiresAtUtc, innerCt)
+                DateTimeOffset expectedExpiresAtUtc = existing.Reservation.ExpiresAtUtc;
+                DateTimeOffset targetExpiresAtUtc = expectedExpiresAtUtc + additionalTtl;
+
+                if (existing.BudgetReservationId is { } budgetReservationId)
+                {
+                    if (_budgetService is not IExtendableSandboxBudgetService extendableBudgetService)
+                        return false;
+
+                    bool budgetExtended = await extendableBudgetService
+                        .ExtendReservationAsync(budgetReservationId, targetExpiresAtUtc, innerCt)
+                        .ConfigureAwait(false);
+                    if (!budgetExtended)
+                        return false;
+                }
+
+                // R-REVPN H4: Commit exact absolute target expiry with expected-expiry CAS so concurrent
+                // stores cannot stack additive deltas past the coordinated budget reservation expiry.
+                bool updated = await _store
+                    .TryExtendExactAsync(reservationId, expectedExpiresAtUtc, targetExpiresAtUtc, nowUtc, innerCt)
                     .ConfigureAwait(false);
-                if (!budgetExtended)
-                    return false;
+                if (updated)
+                    return true;
             }
 
-            return await _store.ExtendAsync(reservationId, additionalTtl, nowUtc, innerCt).ConfigureAwait(false);
+            return false;
         }, ct).ConfigureAwait(false);
     }
 
@@ -634,25 +657,57 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
     private static string DeriveDefaultIdempotencyKey(ReservationRequest request) =>
         $"place:{request.ProjectId.Value}:{request.ThreadId.Value}:{request.AuthorityTerm.Value.ToString(CultureInfo.InvariantCulture)}";
 
-    private static string ComputeRequestFingerprint(ReservationRequest request)
+    public static string ComputeRequestFingerprint(
+        ReservationRequest request,
+        BudgetReservationOptions? budgetOptions = null)
     {
-        string canonical = string.Join(
-            '|',
-            request.ProjectId.Value,
-            request.ThreadId.Value,
-            request.TrustGroup.ToString(),
-            request.PreferredPoolName.Trim().ToLowerInvariant(),
-            request.TurnSlots.ToString(CultureInfo.InvariantCulture),
-            request.EstimatedRamMb.ToString(CultureInfo.InvariantCulture),
-            request.EstimatedDiskGrowthGiB.ToString("R", CultureInfo.InvariantCulture),
-            request.EstimatedBudgetUsd.ToString(CultureInfo.InvariantCulture),
-            request.AuthorityTerm.Value.ToString(CultureInfo.InvariantCulture),
-            request.RepositoryId ?? string.Empty,
-            request.PreferredSandboxId?.Value ?? string.Empty,
-            request.RequiresVmRuntime ? "vm" : "std");
+        // R-REVPN H5: Encode every distinguishing field (including Ttl and budget work class/operation)
+        // with explicit UTF-8 byte-length prefixing so opaque identifiers containing delimiters cannot collide.
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
-        return Convert.ToHexStringLower(hash);
+        AppendField(hash, "v", "2");
+        AppendField(hash, "project_id", request.ProjectId.Value);
+        AppendField(hash, "thread_id", request.ThreadId.Value);
+        AppendField(hash, "trust_group", request.TrustGroup.ToString());
+        AppendField(hash, "preferred_pool_name", request.PreferredPoolName.Trim().ToLowerInvariant());
+        AppendField(hash, "turn_slots", request.TurnSlots.ToString(CultureInfo.InvariantCulture));
+        AppendField(hash, "estimated_ram_mb", request.EstimatedRamMb.ToString(CultureInfo.InvariantCulture));
+        AppendField(hash, "estimated_disk_growth_gib", request.EstimatedDiskGrowthGiB.ToString("R", CultureInfo.InvariantCulture));
+        AppendField(hash, "estimated_budget_usd", request.EstimatedBudgetUsd.ToString("G", CultureInfo.InvariantCulture));
+        AppendField(hash, "ttl_ticks", request.Ttl.Ticks.ToString(CultureInfo.InvariantCulture));
+        AppendField(hash, "authority_term", request.AuthorityTerm.Value.ToString(CultureInfo.InvariantCulture));
+        AppendField(hash, "repository_id", request.RepositoryId);
+        AppendField(hash, "preferred_sandbox_id", request.PreferredSandboxId?.Value);
+        AppendField(hash, "runtime", request.RequiresVmRuntime ? "vm" : "std");
+        AppendField(hash, "budget_work_class", (budgetOptions?.WorkClass ?? BudgetWorkClass.Foreground).ToString());
+        AppendField(hash, "budget_operation_kind", (budgetOptions?.OperationKind ?? BudgetOperationKind.RunTurn).ToString());
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    private static void AppendField(IncrementalHash hash, string name, string? value)
+    {
+        Span<byte> lengthPrefix = stackalloc byte[4];
+
+        byte[] nameBytes = Encoding.UTF8.GetBytes(name);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lengthPrefix, nameBytes.Length);
+        hash.AppendData(lengthPrefix);
+        hash.AppendData(nameBytes);
+
+        if (value is null)
+        {
+            Span<byte> nullMarker = [0];
+            hash.AppendData(nullMarker);
+            return;
+        }
+
+        Span<byte> presentMarker = [1];
+        hash.AppendData(presentMarker);
+
+        byte[] valueBytes = Encoding.UTF8.GetBytes(value);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lengthPrefix, valueBytes.Length);
+        hash.AppendData(lengthPrefix);
+        hash.AppendData(valueBytes);
     }
 
     private readonly record struct BudgetCheckResult(

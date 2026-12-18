@@ -100,6 +100,20 @@ public sealed class Agent37ClientOptions
         if (!providerValidation.IsSuccess)
             return NoeResult<Agent37ClientOptions>.Failure(providerValidation.Error);
 
+        if (!Provider.NativeAutoSleep)
+        {
+            return NoeResult<Agent37ClientOptions>.Failure(
+                NoeErrorCode.ValidationFailed,
+                "Provider NativeAutoSleep must remain true on managed Agent 37 sandboxes.");
+        }
+
+        if (Provider.NativeIdleTimeoutSeconds < SandboxDefaults.NativeIdleTimeoutSeconds)
+        {
+            return NoeResult<Agent37ClientOptions>.Failure(
+                NoeErrorCode.ValidationFailed,
+                $"Provider NativeIdleTimeoutSeconds ({Provider.NativeIdleTimeoutSeconds}) must be at least {SandboxDefaults.NativeIdleTimeoutSeconds} seconds.");
+        }
+
         if (!Uri.TryCreate(SandboxEdgeBase, UriKind.Absolute, out Uri? edgeUri) ||
             !string.Equals(edgeUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {

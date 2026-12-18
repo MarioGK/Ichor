@@ -519,7 +519,9 @@ public sealed class SnapshotPipelineTests
     {
         var time = new FakeTimeProvider(BaseUtc);
         var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 3_000_000_000L };
-        var pipeline = CreatePipeline(provider, timeProvider: time);
+        // T19-M7: Supply a registered artifact cleaner so confirmed external deletion marks snapshots Reaped.
+        var cleaner = new RecordingArtifactCleaner();
+        var pipeline = CreatePipeline(provider, timeProvider: time, artifactCleaner: cleaner);
 
         // Build 3 snapshots on Day 0, Day 1, Day 2 so S1 is outside KeepLatestPerPool=2,
         // retired on Day 1.
@@ -957,6 +959,12 @@ public sealed class SnapshotPipelineTests
                 new SnapshotBuildRequest("default", stamp, Mode: SnapshotMode.Filesystem, VerifyTwoChildHygiene: false),
                 CancellationToken.None);
             Assert.True(buildRes.IsSuccess, buildRes.Error?.Message);
+            // R-REVPN H6: Skipping two-child hygiene keeps CredentialFreeVerified == false and does NOT promote to Active.
+            Assert.False(buildRes.Value.CredentialFreeVerified);
+            BaseSnapshotRecord? unverifiedRec = await pipeline.GetRecordAsync(buildRes.Value.SnapshotId);
+            Assert.NotNull(unverifiedRec);
+            Assert.Equal(BaseSnapshotState.Building, unverifiedRec!.State);
+            Assert.False(unverifiedRec.IsReusableActive);
 
             // Verify M12: wire request body contains env.NOE_BUILDER_MODE="1" and env.NOE_ROLE="builder" with no bootstrap token
             Assert.NotNull(capturedCreateBody);
@@ -1089,6 +1097,269 @@ public sealed class SnapshotPipelineTests
         {
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task R_REVPN_H6_SkippedTwoChildHygiene_NeverMarksVerifiedNeverPromotesAndIsNotReused()
+    {
+        var time = new FakeTimeProvider(BaseUtc);
+        var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 4_000_000_000L };
+        var store = new InMemoryBaseSnapshotStore();
+        var pipeline = CreatePipeline(provider, store: store, timeProvider: time);
+
+        // 1. Build and promote a verified active snapshot S1
+        SnapshotStamp stamp1 = BuildValidStamp(noeVersion: "4.0.0");
+        NoeResult<SnapshotOutcome> s1Res = await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", stamp1, VerifyTwoChildHygiene: true),
+            CancellationToken.None);
+        Assert.True(s1Res.IsSuccess, s1Res.Error?.Message);
+        Assert.True(s1Res.Value.CredentialFreeVerified);
+
+        // 2. Build S2 with VerifyTwoChildHygiene: false -> MUST stay CredentialFreeVerified=false, Building, NOT Active, NOT reusable!
+        time.Advance(TimeSpan.FromMinutes(5));
+        SnapshotStamp stamp2 = BuildValidStamp(noeVersion: "4.1.0");
+        NoeResult<SnapshotOutcome> s2Res = await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", stamp2, VerifyTwoChildHygiene: false),
+            CancellationToken.None);
+        Assert.True(s2Res.IsSuccess, s2Res.Error?.Message);
+        Assert.False(s2Res.Value.CredentialFreeVerified);
+
+        BaseSnapshotRecord? s2Record = await pipeline.GetRecordAsync(s2Res.Value.SnapshotId);
+        Assert.NotNull(s2Record);
+        Assert.Equal(BaseSnapshotState.Building, s2Record!.State);
+        Assert.False(s2Record.HygienePassed);
+        Assert.False(s2Record.Outcome.CredentialFreeVerified);
+        Assert.False(s2Record.IsReusableActive);
+
+        // S1 MUST remain Active (unverified S2 did not supersede it)
+        BaseSnapshotRecord? s1Record = await pipeline.GetRecordAsync(s1Res.Value.SnapshotId);
+        Assert.Equal(BaseSnapshotState.Active, s1Record!.State);
+        Assert.True(s1Record.IsReusableActive);
+
+        // Reuse lookup MUST NOT return unverified S2
+        Assert.Null(await pipeline.FindByStampAsync("default", stamp2.ComputeDigest(), CancellationToken.None));
+        Assert.Null(await pipeline.FindByStampAsync(stamp2.ComputeDigest(), CancellationToken.None));
+
+        // Direct store promotion of an unverified snapshot MUST fail closed
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.PromoteActiveAsync(s2Record with { State = BaseSnapshotState.Active }, time.GetUtcNow(), CancellationToken.None).AsTask());
+
+        // Subsequent build for stamp2 WITH VerifyTwoChildHygiene: true MUST rebuild (not reuse S2) and promote verified S3
+        time.Advance(TimeSpan.FromMinutes(5));
+        NoeResult<SnapshotOutcome> s3Res = await pipeline.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", stamp2, VerifyTwoChildHygiene: true),
+            CancellationToken.None);
+        Assert.True(s3Res.IsSuccess, s3Res.Error?.Message);
+        Assert.NotEqual(s2Res.Value.SnapshotId, s3Res.Value.SnapshotId);
+        Assert.True(s3Res.Value.CredentialFreeVerified);
+        Assert.Equal(s3Res.Value.SnapshotId, (await pipeline.FindByStampAsync("default", stamp2.ComputeDigest(), CancellationToken.None))!.SnapshotId);
+    }
+
+    [Fact]
+    public async Task R_REVPN_M16_SqliteBaseSnapshotStore_PromotesSameStampInDefaultAndPublicPoolsIndependently()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-snap-m16-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(BaseUtc);
+            // Initialize with NoeDbInitializer (which creates the legacy global ux_base_snapshots_stamp_digest index)
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            await using var store = new SqliteBaseSnapshotStore(dbPath);
+            var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 4_500_000_000L };
+            var pipeline = CreatePipeline(provider, store: store, timeProvider: time);
+
+            SnapshotStamp sharedStamp = BuildValidStamp(noeVersion: "4.2.0");
+            Sha256Digest sharedDigest = sharedStamp.ComputeDigest();
+
+            // Promote identical stamp into "default" AND "public" pools -> must NOT throw unique constraint failure!
+            NoeResult<SnapshotOutcome> defaultRes = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", sharedStamp),
+                CancellationToken.None);
+            Assert.True(defaultRes.IsSuccess, defaultRes.Error?.Message);
+
+            time.Advance(TimeSpan.FromMinutes(5));
+            NoeResult<SnapshotOutcome> publicRes = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("public", sharedStamp),
+                CancellationToken.None);
+            Assert.True(publicRes.IsSuccess, publicRes.Error?.Message);
+            Assert.NotEqual(defaultRes.Value.SnapshotId, publicRes.Value.SnapshotId);
+
+            // Pool-scoped lookups return each pool's own verified active snapshot
+            SnapshotOutcome? foundDefault = await pipeline.FindByStampAsync("default", sharedDigest, CancellationToken.None);
+            SnapshotOutcome? foundPublic = await pipeline.FindByStampAsync("public", sharedDigest, CancellationToken.None);
+            Assert.NotNull(foundDefault);
+            Assert.NotNull(foundPublic);
+            Assert.Equal(defaultRes.Value.SnapshotId, foundDefault!.SnapshotId);
+            Assert.Equal(publicRes.Value.SnapshotId, foundPublic!.SnapshotId);
+
+            // Rebuilding "default" reuses "default"'s snapshot without provisioning new sandboxes
+            int createsBeforeReuse = provider.CreateRequests.Count;
+            NoeResult<SnapshotOutcome> reusedDefault = await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", sharedStamp),
+                CancellationToken.None);
+            Assert.True(reusedDefault.IsSuccess);
+            Assert.Equal(defaultRes.Value.SnapshotId, reusedDefault.Value.SnapshotId);
+            Assert.Equal(createsBeforeReuse, provider.CreateRequests.Count);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task R_REVPN_M17_LateHygieneVerification_DoesNotResurrectConcurrentlySupersededSnapshot()
+    {
+        string dbPath = Path.Combine(Path.GetTempPath(), $"noe-snap-m17-{Guid.NewGuid():N}.db");
+        try
+        {
+            var time = new FakeTimeProvider(BaseUtc);
+            var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 4_000_000_000L };
+            await using var store = new SqliteBaseSnapshotStore(dbPath);
+
+            var probeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseLateProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            SnapshotId? pauseTargetSnapshot = null;
+
+            var pausingRunner = new AsyncDelegateHygieneProbeRunner(async (child, candidate, label, ct) =>
+            {
+                if (pauseTargetSnapshot is { } target && candidate.SnapshotId == target && label == "child-a")
+                {
+                    probeEntered.TrySetResult();
+                    await releaseLateProbe.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+
+                return CleanProbe(child.ExternalId, label);
+            });
+
+            var pipeline = CreatePipeline(provider, store: store, probeRunner: pausingRunner, timeProvider: time);
+
+            // 1. Build and promote S1 (Active)
+            SnapshotOutcome s1 = (await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "5.0.0")),
+                CancellationToken.None)).Value;
+
+            // 2. Start VerifyTwoChildHygieneAsync(S1) which reads S1 as Active and pauses during async probe
+            pauseTargetSnapshot = s1.SnapshotId;
+            Task<NoeResult<SnapshotHygieneReport>> lateVerifyTask = pipeline
+                .VerifyTwoChildHygieneAsync(s1.SnapshotId, CancellationToken.None)
+                .AsTask();
+            await probeEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // 3. Concurrently build and promote S2 -> S1 becomes Superseded, S2 becomes Active
+            time.Advance(TimeSpan.FromMinutes(10));
+            SnapshotOutcome s2 = (await pipeline.BuildGoldenSnapshotAsync(
+                new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "5.1.0")),
+                CancellationToken.None)).Value;
+
+            // 4. Release S1's late hygiene check to complete as Passed
+            releaseLateProbe.TrySetResult();
+            NoeResult<SnapshotHygieneReport> lateVerifyResult = await lateVerifyTask;
+            Assert.True(lateVerifyResult.IsSuccess);
+            Assert.True(lateVerifyResult.Value.Passed);
+
+            // S1 MUST remain Superseded (NEVER resurrected to Active!), and strictly 1 Active row (S2) exists in the pool
+            BaseSnapshotRecord? s1After = await store.GetByIdAsync(s1.SnapshotId, CancellationToken.None);
+            BaseSnapshotRecord? s2After = await store.GetByIdAsync(s2.SnapshotId, CancellationToken.None);
+            Assert.Equal(BaseSnapshotState.Superseded, s1After!.State);
+            Assert.Equal(BaseSnapshotState.Active, s2After!.State);
+
+            IReadOnlyList<BaseSnapshotRecord> allInPool = await store.ListAsync("default", includeReaped: true, CancellationToken.None);
+            BaseSnapshotRecord onlyActive = Assert.Single(allInPool, r => r.State == BaseSnapshotState.Active);
+            Assert.Equal(s2.SnapshotId, onlyActive.Outcome.SnapshotId);
+        }
+        finally
+        {
+            TryDeleteFile(dbPath);
+            TryDeleteFile(dbPath + "-wal");
+            TryDeleteFile(dbPath + "-shm");
+        }
+    }
+
+    [Fact]
+    public async Task T19_M7_ReapWithoutArtifactCleanerOrUnconfirmedDelete_KeepsReapPendingWithZeroSavings()
+    {
+        var time = new FakeTimeProvider(BaseUtc);
+        var provider = new FakeSandboxProvider(time) { NextSnapshotSizeBytes = 5_000_000_000L };
+        var store = new InMemoryBaseSnapshotStore();
+
+        // Pipeline WITHOUT any ISnapshotArtifactCleaner registered
+        var pipelineWithoutCleaner = CreatePipeline(provider, store: store, timeProvider: time, artifactCleaner: null);
+
+        SnapshotOutcome s1 = (await pipelineWithoutCleaner.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "6.0.1")), CancellationToken.None)).Value;
+        time.Advance(TimeSpan.FromDays(1));
+        _ = (await pipelineWithoutCleaner.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "6.0.2")), CancellationToken.None)).Value;
+        time.Advance(TimeSpan.FromDays(1));
+        _ = (await pipelineWithoutCleaner.BuildGoldenSnapshotAsync(
+            new SnapshotBuildRequest("default", BuildValidStamp(noeVersion: "6.0.3")), CancellationToken.None)).Value;
+
+        // Advance well past 7-day grace period
+        time.Advance(TimeSpan.FromDays(10));
+
+        // 1. Missing cleaner -> S1 transitions to ReapPending, Reaped is empty, savings == $0
+        SnapshotReapReport noCleanerReport = await pipelineWithoutCleaner.ReapOrphanedSnapshotsAsync("default");
+        Assert.Empty(noCleanerReport.Reaped);
+        Assert.Equal(0L, noCleanerReport.TotalReclaimedBytes);
+        Assert.Equal(0m, noCleanerReport.TotalReclaimedGb);
+        Assert.Equal(0m, noCleanerReport.EstimatedMonthlySavingsUsd);
+        Assert.Contains(noCleanerReport.Skipped, s => s.SnapshotId == s1.SnapshotId && s.Reason == SnapshotReapSkipReason.CleanerNotConfigured);
+        Assert.Equal(BaseSnapshotState.ReapPending, (await store.GetByIdAsync(s1.SnapshotId, CancellationToken.None))!.State);
+
+        // 2. Cleaner returning Unconfirmed -> S1 stays ReapPending, savings == $0
+        var unconfirmedCleaner = new StubConfirmedArtifactCleaner(SnapshotArtifactDeletionStatus.Unconfirmed);
+        var pipelineUnconfirmed = CreatePipeline(provider, store: store, timeProvider: time, artifactCleaner: unconfirmedCleaner);
+        SnapshotReapReport unconfirmedReport = await pipelineUnconfirmed.ReapOrphanedSnapshotsAsync("default");
+        Assert.Empty(unconfirmedReport.Reaped);
+        Assert.Equal(0m, unconfirmedReport.EstimatedMonthlySavingsUsd);
+        Assert.Contains(unconfirmedReport.Skipped, s => s.SnapshotId == s1.SnapshotId && s.Reason == SnapshotReapSkipReason.ExternalCleanupUnconfirmed);
+        Assert.Equal(BaseSnapshotState.ReapPending, (await store.GetByIdAsync(s1.SnapshotId, CancellationToken.None))!.State);
+
+        // 3. Cleaner confirming AlreadyAbsent (404) -> S1 transitions ReapPending -> Reaped and claims $0.40/mo (5 GB * $0.08)
+        var absentCleaner = new StubConfirmedArtifactCleaner(SnapshotArtifactDeletionStatus.AlreadyAbsent);
+        var pipelineConfirmed = CreatePipeline(provider, store: store, timeProvider: time, artifactCleaner: absentCleaner);
+        SnapshotReapReport confirmedReport = await pipelineConfirmed.ReapOrphanedSnapshotsAsync("default");
+        ReapedSnapshotEntry reapedEntry = Assert.Single(confirmedReport.Reaped);
+        Assert.Equal(s1.SnapshotId, reapedEntry.SnapshotId);
+        Assert.Equal(5m, confirmedReport.TotalReclaimedGb);
+        Assert.Equal(0.40m, confirmedReport.EstimatedMonthlySavingsUsd);
+        Assert.Equal(BaseSnapshotState.Reaped, (await store.GetByIdAsync(s1.SnapshotId, CancellationToken.None))!.State);
+    }
+
+    private sealed class AsyncDelegateHygieneProbeRunner(
+        Func<SandboxInfo, SnapshotOutcome, string, CancellationToken, ValueTask<ChildHygieneProbeResult>> factory)
+        : IHygieneProbeRunner
+    {
+        public ValueTask<ChildHygieneProbeResult> ProbeChildAsync(
+            SandboxInfo childSandbox,
+            SnapshotOutcome candidateSnapshot,
+            string childLabel,
+            CancellationToken ct) =>
+            factory(childSandbox, candidateSnapshot, childLabel, ct);
+    }
+
+    private sealed class StubConfirmedArtifactCleaner(SnapshotArtifactDeletionStatus status) : IConfirmedSnapshotArtifactCleaner
+    {
+        public List<SnapshotId> AttemptedIds { get; } = [];
+
+        public ValueTask DeleteSnapshotArtifactAsync(SnapshotOutcome snapshot, CancellationToken ct)
+        {
+            AttemptedIds.Add(snapshot.SnapshotId);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<SnapshotArtifactDeletionStatus> TryDeleteSnapshotArtifactAsync(SnapshotOutcome snapshot, CancellationToken ct)
+        {
+            AttemptedIds.Add(snapshot.SnapshotId);
+            return ValueTask.FromResult(status);
         }
     }
 

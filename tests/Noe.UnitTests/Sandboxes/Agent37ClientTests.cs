@@ -1439,6 +1439,273 @@ public sealed class Agent37ClientTests
         Assert.Equal(allowedPath, Agent37IdValidator.ValidateGuestPath(allowedPath));
     }
 
+    [Fact]
+    public async Task R_REVPN_M18_SnapshotReadinessPoll_CancelsInFlightHttpSendAndBodyReadAtDeadline()
+    {
+        // Case 1: In-flight GET /v1/templates/{name} hangs past SnapshotReadyTimeout -> linked CTS cancels it & throws TimeoutException
+        var time1 = new FakeTimeProvider(FixedNow);
+        var pollStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool pollTokenCancelled = false;
+
+        var hangingSendHandler = new AsyncFakeHttpMessageHandler(async (req, ct) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Post && path.EndsWith("/snapshot", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent(
+                        """{"name":"noe-snap-m18-send","scope":"workspace","status":"saving","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612000}""",
+                        Encoding.UTF8,
+                        "application/json")
+                };
+            }
+
+            if (req.Method == HttpMethod.Get && path.EndsWith("/templates/noe-snap-m18-send", StringComparison.Ordinal))
+            {
+                pollStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    pollTokenCancelled = true;
+                    throw;
+                }
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        var options1 = CreateOptions();
+        options1.SnapshotReadyTimeout = TimeSpan.FromSeconds(5);
+        options1.SnapshotReadyPollInterval = TimeSpan.Zero;
+        options1.SnapshotReadyMaxPollAttempts = 5;
+
+        var provider1 = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(hangingSendHandler), options1),
+            new Agent37GuestClient(new HttpClient(hangingSendHandler), options1, time1),
+            options1,
+            timeProvider: time1);
+
+        Task<SnapshotOutcome> sendTask = provider1.SnapshotAsync(
+            new SandboxExternalId(TestInstanceId),
+            "noe-snap-m18-send",
+            description: null,
+            SnapshotMode.Filesystem,
+            CancellationToken.None);
+
+        await pollStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time1.Advance(TimeSpan.FromSeconds(5));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => sendTask);
+        Assert.True(pollTokenCancelled);
+
+        // Case 2: HTTP 200 headers arrive immediately, but response body read hangs past SnapshotReadyTimeout -> cancelled & throws TimeoutException
+        var time2 = new FakeTimeProvider(FixedNow);
+        var bodyReadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool bodyTokenCancelled = false;
+
+        var hangingBodyHandler = new AsyncFakeHttpMessageHandler((req, _) =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Post && path.EndsWith("/snapshot", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent(
+                        """{"name":"noe-snap-m18-body","scope":"workspace","status":"saving","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612000}""",
+                        Encoding.UTF8,
+                        "application/json")
+                });
+            }
+
+            if (req.Method == HttpMethod.Get && path.EndsWith("/templates/noe-snap-m18-body", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new HangingReadHttpContent(bodyReadStarted, () => bodyTokenCancelled = true)
+                });
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        var options2 = CreateOptions();
+        options2.SnapshotReadyTimeout = TimeSpan.FromSeconds(5);
+        options2.SnapshotReadyPollInterval = TimeSpan.Zero;
+        options2.SnapshotReadyMaxPollAttempts = 5;
+
+        var provider2 = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(hangingBodyHandler), options2),
+            new Agent37GuestClient(new HttpClient(hangingBodyHandler), options2, time2),
+            options2,
+            timeProvider: time2);
+
+        Task<SnapshotOutcome> bodyTask = provider2.SnapshotAsync(
+            new SandboxExternalId(TestInstanceId),
+            "noe-snap-m18-body",
+            description: null,
+            SnapshotMode.Filesystem,
+            CancellationToken.None);
+
+        await bodyReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time2.Advance(TimeSpan.FromSeconds(5));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => bodyTask);
+        Assert.True(bodyTokenCancelled);
+
+        // Case 3: Ready response returned after deadline already elapsed -> rejected with TimeoutException
+        var time3 = new FakeTimeProvider(FixedNow);
+        var lateReadyHandler = new FakeHttpMessageHandler(req =>
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Post && path.EndsWith("/snapshot", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent(
+                        """{"name":"noe-snap-m18-late","scope":"workspace","status":"saving","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612000}""",
+                        Encoding.UTF8,
+                        "application/json")
+                };
+            }
+
+            time3.Advance(TimeSpan.FromSeconds(6));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"name":"noe-snap-m18-late","scope":"workspace","status":"ready","revision":1,"mode":"filesystem","public":false,"created":1797612000,"updated":1797612006,"revisions":[{"revision":1,"created":1797612000,"snapshot_id":"sn_late_ready","size_bytes":4000000000,"mode":"filesystem"}]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var options3 = CreateOptions();
+        options3.SnapshotReadyTimeout = TimeSpan.FromSeconds(5);
+        options3.SnapshotReadyPollInterval = TimeSpan.Zero;
+        var provider3 = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(lateReadyHandler), options3),
+            new Agent37GuestClient(new HttpClient(lateReadyHandler), options3, time3),
+            options3,
+            timeProvider: time3);
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            provider3.SnapshotAsync(
+                new SandboxExternalId(TestInstanceId),
+                "noe-snap-m18-late",
+                description: null,
+                SnapshotMode.Filesystem,
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task T19_M4_CreateAndPatch_EnforceLockedManagedInstanceSleepPolicy()
+    {
+        using var patchFixture = LoadFixture("agent37_patch_unset_bootstrap_env_200.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(patchFixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var mgmt = new Agent37ManagementClient(new HttpClient(handler), options);
+        var provider = new Agent37SandboxProvider(mgmt, new Agent37GuestClient(new HttpClient(handler), options), options);
+        var id = new SandboxExternalId(TestInstanceId);
+
+        // 1. CreateInstanceAsync rejects idle_timeout_seconds < 3600, auto_sleep=false, auto_wake=true, auto_delete_seconds!=null
+        var baseCreate = new Agent37CreateInstanceRequest(
+            Template: "noe-sandbox-default@1",
+            Type: "default",
+            Region: "us",
+            Resources: new Agent37Resources(4, 16, 40),
+            Name: "noe-sbx-policy",
+            Metadata: null,
+            Env: null,
+            AutoSleep: true,
+            IdleTimeoutSeconds: SandboxDefaults.NativeIdleTimeoutSeconds,
+            AutoWake: false,
+            AutoDeleteSeconds: null);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            mgmt.CreateInstanceAsync(baseCreate with { IdleTimeoutSeconds = 3599 }, TestIdempotencyKey, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            mgmt.CreateInstanceAsync(baseCreate with { IdleTimeoutSeconds = 600 }, TestIdempotencyKey, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.CreateInstanceAsync(baseCreate with { AutoSleep = false }, TestIdempotencyKey, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.CreateInstanceAsync(baseCreate with { AutoWake = true }, TestIdempotencyKey, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.CreateInstanceAsync(baseCreate with { AutoDeleteSeconds = 3600 }, TestIdempotencyKey, CancellationToken.None));
+
+        // Provider CreateAsync also rejects idle_timeout_seconds < 3600 with zero HTTP calls
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            provider.CreateAsync(CreateDefaultRequest() with { IdleTimeoutSeconds = 1200 }, TestIdempotencyKey, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        // 2. PATCH rejects disabling auto_sleep, lowering idle_timeout_seconds < 3600, enabling auto_wake, or setting auto_delete_seconds
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.PatchInstanceAsync(id, new Agent37PatchInstanceRequest(AutoSleep: false), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            mgmt.PatchInstanceAsync(id, new Agent37PatchInstanceRequest(IdleTimeoutSeconds: 1800), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            mgmt.PatchInstanceAsync(id, new Agent37PatchInstanceRequest(IdleTimeoutSeconds: 3599), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.PatchInstanceAsync(id, new Agent37PatchInstanceRequest(AutoWake: true), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mgmt.PatchInstanceAsync(id, new Agent37PatchInstanceRequest(AutoDeleteSeconds: 60), CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        // 3. Valid PATCH keeping auto_sleep=true and idle_timeout_seconds >= 3600 succeeds
+        Agent37Instance patched = await mgmt.PatchInstanceAsync(
+            id,
+            new Agent37PatchInstanceRequest(AutoSleep: true, IdleTimeoutSeconds: 3600),
+            CancellationToken.None);
+        Assert.Equal(TestInstanceId, patched.Id);
+        Assert.Single(handler.Requests);
+
+        // 4. Options validation also rejects disabled NativeAutoSleep or NativeIdleTimeoutSeconds < 3600
+        Agent37ClientOptions badAutoSleepOpts = CreateOptions();
+        badAutoSleepOpts.Provider = new Agent37ProviderOptions(NativeAutoSleep: false);
+        Assert.False(badAutoSleepOpts.Validate().IsSuccess);
+
+        Agent37ClientOptions lowTimeoutOpts = CreateOptions();
+        lowTimeoutOpts.Provider = new Agent37ProviderOptions(NativeIdleTimeoutSeconds: 600);
+        Assert.False(lowTimeoutOpts.Validate().IsSuccess);
+    }
+
+    private sealed class AsyncFakeHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
+    }
+
+    private sealed class HangingReadHttpContent(TaskCompletionSource readStarted, Action onCancelled) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.CompletedTask;
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            readStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                onCancelled();
+                throw;
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     private sealed record CapturedRequest(
         HttpMethod Method,
         Uri? Uri,

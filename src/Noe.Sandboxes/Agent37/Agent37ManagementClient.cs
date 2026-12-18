@@ -203,7 +203,9 @@ public sealed class Agent37ManagementClient
 
     /// <summary>
     /// Updates mutable instance properties via <c>PATCH /v1/instances/{id}</c>.
-    /// Enforces Noe's security policy: <c>auto_wake</c> cannot be set true, <c>auto_delete_seconds</c> cannot be set,
+    /// Enforces Noe's security and managed sleep policy (T19-M4): <c>auto_sleep</c> cannot be disabled,
+    /// <c>idle_timeout_seconds</c> cannot be lowered below <see cref="SandboxDefaults.NativeIdleTimeoutSeconds"/>,
+    /// <c>auto_wake</c> cannot be set true, <c>auto_delete_seconds</c> cannot be set,
     /// and <c>env</c> entries in PATCH may ONLY be <c>null</c> (to unset keys; never deliver secrets via PATCH env).
     /// </summary>
     public async Task<Agent37Instance> PatchInstanceAsync(
@@ -213,6 +215,17 @@ public sealed class Agent37ManagementClient
     {
         ArgumentNullException.ThrowIfNull(patch);
         string validId = Agent37IdValidator.ValidateInstanceId(id, nameof(id));
+
+        if (patch.AutoSleep == false)
+            throw new ArgumentException("auto_sleep cannot be disabled via PATCH; managed sandboxes must keep auto_sleep enabled.", nameof(patch));
+
+        if (patch.IdleTimeoutSeconds is { } idleTimeout && idleTimeout < SandboxDefaults.NativeIdleTimeoutSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(patch),
+                idleTimeout,
+                $"idle_timeout_seconds ({idleTimeout}) cannot be lowered below {SandboxDefaults.NativeIdleTimeoutSeconds} seconds via PATCH.");
+        }
 
         if (patch.AutoWake == true)
             throw new ArgumentException("auto_wake must remain false on Noe sandboxes.", nameof(patch));
@@ -618,8 +631,13 @@ public sealed class Agent37ManagementClient
         if (!request.AutoSleep)
             throw new ArgumentException("auto_sleep must be true on user-work sandboxes.", nameof(request));
 
-        if (request.IdleTimeoutSeconds <= 0)
-            throw new ArgumentOutOfRangeException(nameof(request), "idle_timeout_seconds must be positive.");
+        if (request.IdleTimeoutSeconds < SandboxDefaults.NativeIdleTimeoutSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.IdleTimeoutSeconds,
+                $"idle_timeout_seconds ({request.IdleTimeoutSeconds}) must be at least {SandboxDefaults.NativeIdleTimeoutSeconds} seconds on managed Agent 37 sandboxes.");
+        }
 
         if (request.Resources is null || request.Resources.Cpu <= 0 || request.Resources.Memory <= 0 || request.Resources.Disk <= 0)
             throw new ArgumentException("Resources (cpu, memory, disk) must all be positive.", nameof(request));

@@ -15,6 +15,7 @@ public enum BaseSnapshotState
     Quarantined,
     FailedHygiene,
     Deprecated,
+    ReapPending,
     Reaped
 }
 
@@ -33,7 +34,14 @@ public sealed record BaseSnapshotRecord(
     IReadOnlyList<string>? Warnings = null,
     AuthorityTerm AuthorityTerm = default)
 {
-    public bool IsReusableActive => State == BaseSnapshotState.Active;
+    /// <summary>
+    /// A snapshot is eligible for production reuse ONLY when it is Active AND backed by
+    /// passing credential-free hygiene verification (R-REVPN H6).
+    /// </summary>
+    public bool IsReusableActive =>
+        State == BaseSnapshotState.Active &&
+        Outcome.CredentialFreeVerified &&
+        HygienePassed;
 }
 
 /// <summary>
@@ -145,7 +153,9 @@ public enum SnapshotReapSkipReason
     WithinGracePeriod,
     HasActiveDependencies,
     NotEligibleState,
-    ExternalCleanupFailed
+    ExternalCleanupFailed,
+    CleanerNotConfigured,
+    ExternalCleanupUnconfirmed
 }
 
 /// <summary>
