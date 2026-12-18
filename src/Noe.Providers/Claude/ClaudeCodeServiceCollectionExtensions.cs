@@ -1,0 +1,55 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Noe.Abstractions.Providers;
+using Noe.Providers.Claude.Compaction;
+using Noe.Providers.Claude.Protocol;
+using Noe.Providers.Claude.Transport;
+
+namespace Noe.Providers.Claude;
+
+/// <summary>DI registration for the Claude Code <c>stream-json</c> provider adapter (E06b).</summary>
+public static class ClaudeCodeServiceCollectionExtensions
+{
+    /// <summary>Keyed-service name under which the adapter is registered as <see cref="INoeProviderAdapter"/>.</summary>
+    public const string ServiceKey = "claude-code";
+
+    /// <summary>
+    /// Registers <see cref="ClaudeCodeProviderAdapter"/> as a singleton, as the keyed <see cref="INoeProviderAdapter"/>
+    /// <c>"claude-code"</c>, and as one more unkeyed <see cref="INoeProviderAdapter"/>. An
+    /// <see cref="IClaudeTranscriptCompactionSeam"/> or <see cref="IClaudeToolPermissionHandler"/> registered elsewhere
+    /// (for example by <c>Noe.Compaction</c>) is picked up; without one the adapter fails closed.
+    /// </summary>
+    public static IServiceCollection AddNoeClaudeCodeProvider(
+        this IServiceCollection services,
+        Action<ClaudeCodeProviderOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var optionsBuilder = services.AddOptions<ClaudeCodeProviderOptions>();
+        if (configure is not null)
+            optionsBuilder.Configure(configure);
+        optionsBuilder.Validate(options =>
+        {
+            options.Validate();
+            return true;
+        });
+
+        services.TryAddSingleton<IClaudeStreamTransportFactory>(sp =>
+            new ProcessClaudeStreamTransportFactory(sp.GetService<TimeProvider>()));
+        services.TryAddSingleton<IClaudeCliVersionRunner, ProcessClaudeCliVersionRunner>();
+
+        bool alreadyRegistered = services.Any(d => d.ServiceType == typeof(ClaudeCodeProviderAdapter));
+        services.TryAddSingleton(sp => new ClaudeCodeProviderAdapter(
+            sp.GetRequiredService<IOptions<ClaudeCodeProviderOptions>>().Value,
+            sp.GetRequiredService<IClaudeStreamTransportFactory>(),
+            sp.GetRequiredService<IClaudeCliVersionRunner>(),
+            sp.GetService<TimeProvider>(),
+            sp.GetService<IClaudeTranscriptCompactionSeam>(),
+            sp.GetService<IClaudeToolPermissionHandler>()));
+        services.TryAddKeyedSingleton<INoeProviderAdapter>(ServiceKey, (sp, _) => sp.GetRequiredService<ClaudeCodeProviderAdapter>());
+        if (!alreadyRegistered)
+            services.AddSingleton<INoeProviderAdapter>(sp => sp.GetRequiredService<ClaudeCodeProviderAdapter>());
+        return services;
+    }
+}
