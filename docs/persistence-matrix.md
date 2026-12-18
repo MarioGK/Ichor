@@ -212,4 +212,4 @@ These mismatches exist between the canonical EF Core schema in `src/Noe.Data/` (
     - `IPrStackStore` creates `pr_stacks` (separate from D02 `stacked_pr_chains`).
     - `ITaskFolderStore` creates `task_folders` matching D01 columns, without `STRICT`.
 11. **Checkpoint Git Ref Naming (`D12` vs Plan §20.5):**
-    - `src/Noe.Git/Worktrees/GitCheckpointManager.cs` defines `RefRoot = "refs/noe/checkpoints/"` (`refs/noe/checkpoints/<thread>/<seq>`), whereas Plan §20.5 wrote `refs/noe/ckpt/...`.
+    - `src/Noe.Git/Worktrees/GitCheckpointManager.cs` defines `RefRoot = "refs/noe/checkpoints/"` (`refs/noe/checkpoints/<thread>/<seq>`), whereas Plan §20.5 wrote `refs/noe/ckpt/...`. Four unit test files still reference `refs/noe/ckpt/`: `tests/Noe.UnitTests/Git/GitTransferPackageTests.cs`, `tests/Noe.UnitTests/Sandboxes/SandboxLifecycleTests.cs`, `tests/Noe.UnitTests/Contracts/AgentContractsTests.cs`, and `tests/Noe.UnitTests/Contracts/SandboxContractsTests.cs`.

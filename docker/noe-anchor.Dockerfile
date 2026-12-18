@@ -43,7 +43,9 @@ RUN set -eux; \
 # ---------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 
-# Optional pin for reproducible builds (empty = latest stable client package).
+# Optional APT version pin for reproducible builds (empty = latest stable client package;
+# upstream client reference version in docker/manifest/toolchain.lock.json is 0.85.2,
+# while Debian APT revisions vary by release/codename).
 ARG NETBIRD_VERSION=""
 
 LABEL org.opencontainers.image.title="noe-anchor" \

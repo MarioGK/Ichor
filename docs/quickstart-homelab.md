@@ -51,6 +51,7 @@ voters = []                          # quorum only: 3 (or 5) coordinator-eligibl
 recover_requires_step_up = true
 
 [web]
+# Direct Kestrel TLS defaults to 8443/9443 below; reverse-proxied HTTP deployments (Dockerfile, Compose, systemd) default to 8420/8421.
 private_listen = "https://0.0.0.0:8443"         # UI, SSE, commands, uploads, PTY (mesh only)
 public_listen  = "https://0.0.0.0:9443"         # /hooks/* (+ /s/* when share.public_route = true)
 private_hostname = "noe.example.dev"

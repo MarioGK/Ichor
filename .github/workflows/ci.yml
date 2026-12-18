@@ -45,15 +45,8 @@ jobs:
       - name: Check license inventory
         run: python3 scripts/check-licenses.py --inventory docs/licenses-inventory.json
 
-      - name: Check CodeAlta dependency closure (if present)
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f scripts/check-closure.py ]; then
-            python3 scripts/check-closure.py
-          else
-            echo "scripts/check-closure.py not present yet (created by packet C07a); skipping closure check."
-          fi
+      - name: Check CodeAlta dependency closure
+        run: python3 scripts/check-closure.py
 
       - name: ShellCheck scripts
         shell: bash
@@ -70,7 +63,7 @@ jobs:
             echo "No shell scripts found under scripts/*.sh or docker/*.sh."
           fi
 
-      - name: Check toolchain lockfile digests (if present)
+      - name: Check toolchain lockfile digests
         shell: bash
         run: bash scripts/verify-digests.sh --check-lockfile
 
@@ -80,14 +73,14 @@ jobs:
           set -euo pipefail
           shopt -s globstar nullglob
           js_files=(src/Noe.Web/wwwroot/js/**/*.js)
-          if [ "${#js_files[@]}" -gt 0 ]; then
-            for js in "${js_files[@]}"; do
-              echo "node --check $js"
-              node --check "$js"
-            done
-          else
-            echo "No JS files under src/Noe.Web/wwwroot/js yet; skipping node --check."
+          if [ "${#js_files[@]}" -eq 0 ]; then
+            echo "ERROR: No JS files found under src/Noe.Web/wwwroot/js." >&2
+            exit 1
           fi
+          for js in "${js_files[@]}"; do
+            echo "node --check $js"
+            node --check "$js"
+          done
 
       - name: Check THIRD_PARTY_NOTICES.md freshness
         shell: bash
@@ -97,25 +90,18 @@ jobs:
             echo "ERROR: THIRD_PARTY_NOTICES.md is missing or empty." >&2
             exit 1
           fi
-          generator=""
-          for candidate in scripts/generate-notices.py scripts/generate-third-party-notices.py; do
-            if [ -f "$candidate" ]; then
-              generator="$candidate"
-              break
-            fi
-          done
-          if [ -n "$generator" ] && [ -f docs/licenses-inventory.json ]; then
-            tmp_notices="$(mktemp)"
-            trap 'rm -f "$tmp_notices"' EXIT
-            python3 "$generator" --inventory docs/licenses-inventory.json --output "$tmp_notices"
-            if ! diff -u THIRD_PARTY_NOTICES.md "$tmp_notices"; then
-              echo "ERROR: THIRD_PARTY_NOTICES.md is stale. Re-run $generator." >&2
-              exit 1
-            fi
-            echo "THIRD_PARTY_NOTICES.md matches generated output."
-          else
-            echo "THIRD_PARTY_NOTICES.md is present and non-empty (generator from U12e / inventory from C07d not yet both present)."
+          if [ ! -f scripts/generate-notices.py ] || [ ! -f docs/licenses-inventory.json ]; then
+            echo "ERROR: scripts/generate-notices.py and docs/licenses-inventory.json are required." >&2
+            exit 1
           fi
+          tmp_notices="$(mktemp)"
+          trap 'rm -f "$tmp_notices"' EXIT
+          python3 scripts/generate-notices.py --inventory docs/licenses-inventory.json --output "$tmp_notices"
+          if ! diff -u THIRD_PARTY_NOTICES.md "$tmp_notices"; then
+            echo "ERROR: THIRD_PARTY_NOTICES.md is stale. Re-run scripts/generate-notices.py." >&2
+            exit 1
+          fi
+          echo "THIRD_PARTY_NOTICES.md matches generated output."
 
   build-and-test:
     name: Build, Test & linux-x64 ReadyToRun Publish

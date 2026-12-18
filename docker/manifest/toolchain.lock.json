@@ -408,13 +408,13 @@
       "url": "https://registry.npmjs.org/playwright/-/playwright-1.66.1.tgz",
       "coreTarballUrl": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.1.tgz",
       "unpackedBytesMeasured": 19261839,
-      "unpackedMeasurementNote": "playwright (5,110,164 B) + playwright-core (14,151,675 B). Browser binaries live on persistent disk at /home/node/.noe/cache/ms-playwright (measured locally: chromium-1243 410.3 MB + chromium_headless_shell-1243 272.5 MB + ffmpeg-1011 5.1 MB = 687.9 MB).",
+      "unpackedMeasurementNote": "playwright (5,110,164 B) + playwright-core (14,151,675 B). Browser binaries live on persistent disk at /home/node/.caches/ms-playwright (measured locally: chromium-1243 410.3 MB + chromium_headless_shell-1243 272.5 MB + ffmpeg-1011 5.1 MB = 687.9 MB).",
       "sha256": "TO_PIN_IN_CI",
       "integrity": "sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==",
       "coreIntegrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==",
       "digestSource": "npm dist.integrity (sha512 SRI only)",
       "license": "Apache-2.0",
-      "browsersPath": "/home/node/.noe/cache/ms-playwright",
+      "browsersPath": "/home/node/.caches/ms-playwright",
       "images": ["sandbox-vm"]
     }
   },
