@@ -7,6 +7,9 @@ using Noe.Primitives.Serialization;
 
 namespace Noe.Compaction.Transfer;
 
+internal sealed record TransferCommitPayload(ThreadId ThreadId, PeerId OwnerPeerId, OwnerEpoch OwnerEpoch,
+    TransferId TransferId, Sha256Digest PackageDigest, PeerId FromPeer, OwnerEpoch FromEpoch);
+
 /// <summary>CommitPending protects the gap between dispatch and a definitive AUTH response.
 /// It is a write-ahead marker, never evidence of ownership.</summary>
 public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRecord Record,
@@ -18,11 +21,9 @@ public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRec
     internal AuthoritativeCommand OwnershipCommand()
     {
         var owner = new ThreadOwnership(Record.ThreadId, Record.ToPeer, Record.DestinationEpoch);
-        var payload = JsonSerializer.SerializeToElement(new
-        {
-            owner.ThreadId, owner.OwnerPeerId, owner.OwnerEpoch, Record.TransferId, Record.PackageDigest,
-            Record.FromPeer, Record.FromEpoch
-        }, NoeJsonConventions.Options);
+        var payload = JsonSerializer.SerializeToElement(new TransferCommitPayload(owner.ThreadId, owner.OwnerPeerId,
+            owner.OwnerEpoch, Record.TransferId, Record.PackageDigest!.Value, Record.FromPeer, Record.FromEpoch),
+            NoeJsonConventions.Options);
         return new(Request.CommandId, CommandKind, Sha256Digest.Compute(payload.GetRawText()), payload, owner);
     }
 
@@ -67,15 +68,40 @@ public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRec
 
 public interface ITransferStore
 {
+    ValueTask<bool> BootstrapOwnershipAsync(ThreadOwnership owner, AuthorityTerm term, DateTimeOffset at, CancellationToken ct = default);
+    ValueTask ValidateFenceAsync(TransferFence fence, CancellationToken ct);
     ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term, CancellationToken ct);
     ValueTask<TransferSnapshot?> ReadAsync(TransferId id, CancellationToken ct);
-    ValueTask<bool> TrySaveAsync(TransferSnapshot previous, TransferSnapshot next, CommittedCommand? commit, CancellationToken ct);
+    ValueTask<bool> TrySaveAsync(TransferFence fence, TransferSnapshot next, CommittedCommand? commit, CancellationToken ct);
 }
 
 public sealed class InMemoryTransferStore : ITransferStore
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<TransferId, TransferSnapshot> _entries = [];
+
+    private readonly Dictionary<ThreadId, ThreadOwnership> _owners = [];
+
+    public ValueTask<bool> BootstrapOwnershipAsync(ThreadOwnership owner, AuthorityTerm term, DateTimeOffset at, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate) return ValueTask.FromResult(_owners.TryAdd(owner.ThreadId, owner));
+    }
+
+    public ValueTask ValidateFenceAsync(TransferFence fence, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate) ValidateFence(fence);
+        return ValueTask.CompletedTask;
+    }
+
+    private void ValidateFence(TransferFence fence, TransferSnapshot? next = null)
+    {
+        fence.RequireAuthority();
+        fence.RequireSnapshot(_entries.GetValueOrDefault(fence.TransferId), next);
+        if (_owners.GetValueOrDefault(fence.ExpectedOwner.ThreadId) != fence.ExpectedOwner)
+            throw new TransferFencedException(NoeErrorCode.StaleEpoch);
+    }
 
     public ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term, CancellationToken ct)
     {
@@ -87,10 +113,7 @@ public sealed class InMemoryTransferStore : ITransferStore
             if (existing != null || _entries.Values.Any(item => item.Request.CommandId == request.CommandId ||
                 (item.Record.ThreadId == request.ThreadId && !TransferStateMachine.IsTerminal(item.Record.State))))
                 return ValueTask.FromResult(NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.Conflict, "Transfer already reserved."));
-            var last = _entries.Values.Select(x => x.Record)
-                .Where(x => x.ThreadId == request.ThreadId && TransferStateMachine.IsCommitted(x.State))
-                .MaxBy(x => x.FromEpoch);
-            if (last != null && (last.DestinationEpoch != request.FromEpoch || last.ToPeer != request.FromPeer))
+            if (_owners.GetValueOrDefault(request.ThreadId) != new ThreadOwnership(request.ThreadId, request.FromPeer, request.FromEpoch))
                 return ValueTask.FromResult(NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.StaleEpoch, "Source is fenced."));
             var record = ThreadTransferRecord.Start(request, term);
             _entries.Add(request.TransferId, new(request, record));
@@ -105,14 +128,17 @@ public sealed class InMemoryTransferStore : ITransferStore
             return ValueTask.FromResult(_entries.GetValueOrDefault(id));
     }
 
-    public ValueTask<bool> TrySaveAsync(TransferSnapshot previous, TransferSnapshot next, CommittedCommand? commit, CancellationToken ct)
+    public ValueTask<bool> TrySaveAsync(TransferFence fence, TransferSnapshot next, CommittedCommand? commit, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            var id = previous.Record.TransferId;
+            var previous = fence.Snapshot;
+            var id = fence.TransferId;
             if (_entries[id] != previous) return ValueTask.FromResult(false);
+            if (commit == null) ValidateFence(fence, next);
             previous.ValidateChange(next, commit);
+            if (commit != null) _owners[next.Record.ThreadId] = commit.Command.Ownership!;
             _entries[id] = next with { Version = previous.Version + 1 };
             return ValueTask.FromResult(true);
         }

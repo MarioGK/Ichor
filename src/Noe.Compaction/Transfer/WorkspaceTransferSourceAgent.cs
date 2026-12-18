@@ -20,12 +20,12 @@ public sealed record FrozenWorkspace(string Repository, JournalGeneration Genera
 /// Drain waits for active turns, child branches, checkpoints and journal writers.</summary>
 public interface ITransferSourceRuntime
 {
-    ValueTask<NoeResult<bool>> FreezeAdmissionAsync(TransferRequest request, CancellationToken ct);
-    ValueTask CancelCompactionAsync(ThreadId threadId, OwnerEpoch epoch, CancellationToken ct);
-    ValueTask DrainAsync(TransferRequest request, CancellationToken ct);
+    ValueTask<NoeResult<bool>> FreezeAdmissionAsync(TransferFence fence, CancellationToken ct);
+    ValueTask CancelCompactionAsync(TransferFence fence, CancellationToken ct);
+    ValueTask DrainAsync(TransferFence fence, CancellationToken ct);
     ValueTask<FrozenWorkspace> SnapshotAsync(TransferRequest request, CancellationToken ct);
-    ValueTask UnfreezeAsync(TransferRequest request, CancellationToken ct);
-    ValueTask RetireAsync(ThreadTransferRecord committed, OwnerEpoch higherEpoch, CancellationToken ct);
+    ValueTask UnfreezeAsync(TransferFence fence, CancellationToken ct);
+    ValueTask RetireAsync(TransferFence fence, CancellationToken ct);
 }
 
 /// <summary>Private, transfer-scoped spool shared by local agents or mounted by the transport.
@@ -65,6 +65,7 @@ public sealed class TransferSpool(string root)
             stream.Flush(flushToDisk: true);
         }
         File.Move(path + ".tmp", path, overwrite: true);
+        DirectorySync.Flush(directory);
     }
 
     internal static T? Read<T>(string directory, string name) where T : class
@@ -78,6 +79,25 @@ public sealed class TransferSpool(string root)
 
     internal static ThreadJournalStore Journal(string root) =>
         new(new() { DataDirectory = root }, new InMemoryJournalReferenceStore());
+
+    internal static async Task VerifyDataAsync(string root, TransferPackage package, CancellationToken ct)
+    {
+        var tip = package.Journal;
+        var journal = new FileInfo(Journal(root).GetJournalPath(tip.ThreadId, tip.Generation));
+        if ((journal.Exists ? journal.Length : 0) != tip.ByteEnd)
+            throw new InvalidDataException("Staged journal length mismatch.");
+        if (tip.ByteEnd != 0)
+        {
+            await using var stream = journal.OpenRead();
+            var digest = new Sha256Digest(Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct)));
+            if (package.Manifest.JournalRefs.Single().Digest != digest)
+                throw new InvalidDataException("Staged journal digest mismatch.");
+        }
+        var cas = new AttachmentCasStore(new() { DataDirectory = root });
+        foreach (var digest in package.Attachments)
+            if (!(await cas.VerifyIntegrityAsync(digest, ct)).IsValid)
+                throw new InvalidDataException("Staged attachment digest mismatch.");
+    }
 
     internal static async Task<Sha256Digest> CopyJournalAsync(ThreadJournalStore source, string target,
         JournalReference frozen, OwnerEpoch epoch, CancellationToken ct)
@@ -117,13 +137,17 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
     ThreadJournalStore journals, IJournalReferenceStore references, AttachmentCasStore attachments,
     GitTransferPackageExporter exporter, WorktreeMutationLeaseManager leases, TimeProvider clock) : ITransferSourceAgent
 {
-    public async ValueTask<NoeResult<JournalReference>> FreezeAsync(TransferRequest request, CancellationToken ct)
+    public async ValueTask<NoeResult<JournalReference>> FreezeAsync(TransferFence fence, CancellationToken ct)
     {
-        var gate = await runtime.FreezeAdmissionAsync(request, ct);
+        var request = fence.Request;
+        await fence.RequireCurrentAsync(ct);
+        var gate = await runtime.FreezeAdmissionAsync(fence, ct);
         if (!gate.IsSuccess) return NoeResult<JournalReference>.Failure(gate.Error);
         if (!gate.Value) return NoeResult<JournalReference>.Failure(NoeErrorCode.Conflict, "Source admission still open.");
-        await runtime.CancelCompactionAsync(request.ThreadId, request.FromEpoch, ct);
-        await runtime.DrainAsync(request, ct);
+        await fence.RequireCurrentAsync(ct);
+        await runtime.CancelCompactionAsync(fence, ct);
+        await fence.RequireCurrentAsync(ct);
+        await runtime.DrainAsync(fence, ct);
         var workspace = await runtime.SnapshotAsync(request, ct);
         // D08 flushes to disk before publishing a reference. Never include an uncommitted tail.
         var tip = await references.GetReferenceAsync(request.ThreadId, workspace.Generation, ct) ??
@@ -134,15 +158,26 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
         return NoeResult<JournalReference>.Success(tip);
     }
 
-    public async ValueTask<TransferPackage> ExportAsync(TransferRequest request, JournalReference frozen, CancellationToken ct)
+    public async ValueTask<TransferPackage> ExportAsync(TransferFence fence, JournalReference frozen, CancellationToken ct)
     {
+        var request = fence.Request;
         var path = spool.PackagePath(request.TransferId);
-        if (TransferSpool.Read<TransferPackage>(path, "package.json") is { } prior) return prior;
+        if (TransferSpool.Read<TransferPackage>(path, "package.json") is { } prior)
+        {
+            if (!prior.Matches(fence.Record) || prior.Journal != frozen)
+                throw new InvalidDataException("Exported package mismatch.");
+            await TransferSpool.VerifyDataAsync(path, prior, ct);
+            await GitTransferPackageImporter.VerifyExportAsync(Path.Combine(path, "git"), prior.GitManifestDigest, ct);
+            if (prior.FallbackManifestDigest is { } fullDigest)
+                await GitTransferPackageImporter.VerifyExportAsync(Path.Combine(path, "full"), fullDigest, ct);
+            return prior;
+        }
         var workspace = await runtime.SnapshotAsync(request, ct);
         if (workspace.Generation != frozen.Generation) throw new InvalidDataException("Journal generation changed.");
         await using var lease = await leases.AcquireAllAsync(
             [new(workspace.Repository, request.ThreadId, request.FromEpoch.Value, "Thread transfer export")],
             cancellationToken: ct);
+        await fence.RequireCurrentAsync(ct);
         TransferSpool.Reset(path);
         var options = new GitTransferOptions(request.TransferId, request.ThreadId, frozen.Generation, request.FromEpoch)
             { DestinationBaseCommits = workspace.DestinationBaseCommits };
@@ -174,20 +209,26 @@ public sealed class WorkspaceTransferSourceAgent(ITransferSourceRuntime runtime,
             history.InlinePrefix, budget, history.Omitted.Select(i => i.ItemId).ToArray(), null, null, now);
         var package = TransferPackage.Create(request, frozen, digest, bundle, git.ManifestSha256, fallback,
             handoff, workspace.Attachments, now);
+        await fence.RequireCurrentAsync(ct);
         TransferSpool.Publish(path, "package.json", package);
         return package;
     }
 
-    public async ValueTask UnfreezeAsync(TransferRequest request, CancellationToken ct)
+    public async ValueTask UnfreezeAsync(TransferFence fence, CancellationToken ct)
     {
-        await runtime.UnfreezeAsync(request, ct);
-        TransferSpool.Delete(spool.PackagePath(request.TransferId));
+        await fence.RequireCleanupAsync(ct);
+        await runtime.UnfreezeAsync(fence, ct);
+        await fence.RequireCleanupAsync(ct);
+        TransferSpool.Delete(spool.PackagePath(fence.TransferId));
     }
 
-    public async ValueTask RetireAsync(ThreadTransferRecord committed, CancellationToken ct)
+    public async ValueTask RetireAsync(TransferFence fence, CancellationToken ct)
     {
+        var committed = fence.Record;
         if (committed.State != TransferState.DestinationActivated) throw new InvalidOperationException("Destination inactive.");
-        await runtime.RetireAsync(committed, committed.DestinationEpoch, ct);
+        await fence.RequireCurrentAsync(ct);
+        await runtime.RetireAsync(fence, ct);
+        await fence.RequireCurrentAsync(ct);
         TransferSpool.Delete(spool.PackagePath(committed.TransferId));
     }
 }

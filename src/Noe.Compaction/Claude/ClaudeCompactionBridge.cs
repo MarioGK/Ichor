@@ -175,7 +175,7 @@ public sealed partial class ClaudeCompactionBridge
             byte[] staged = [.. copyBytes, .. (copyBytes[^1] == '\n' ? Array.Empty<byte>() : "\n"u8.ToArray()), .. rendered];
             var intent = new ClaudeAdoptionIntent(copySessionId, fork.ThreadId, fork.OwnerEpoch, fork.SourcePath,
                 fork.CopyPath, _files.Spliced(copySessionId), settledCursor, Sha256Digest.Compute(sourceBytes),
-                Sha256Digest.Compute(copyBytes), Sha256Digest.Compute(staged), ClaudeAdoptionState.Prepared);
+                Sha256Digest.Compute(copyBytes), Sha256Digest.Compute(staged), ClaudeAdoptionState.Prepared, staged.Length);
 
             cancellationToken.ThrowIfCancellationRequested();
             _store.Save(intent);

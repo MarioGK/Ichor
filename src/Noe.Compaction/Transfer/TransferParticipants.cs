@@ -53,20 +53,20 @@ public sealed record TransferPackage(
 /// drains turns and children, cancels compaction and returns the fsynced D08 boundary.</summary>
 public interface ITransferSourceAgent
 {
-    ValueTask<NoeResult<JournalReference>> FreezeAsync(TransferRequest request, CancellationToken ct);
-    ValueTask<TransferPackage> ExportAsync(TransferRequest request, JournalReference frozen, CancellationToken ct);
-    ValueTask UnfreezeAsync(TransferRequest request, CancellationToken ct);
-    ValueTask RetireAsync(ThreadTransferRecord committed, CancellationToken ct);
+    ValueTask<NoeResult<JournalReference>> FreezeAsync(TransferFence fence, CancellationToken ct);
+    ValueTask<TransferPackage> ExportAsync(TransferFence fence, JournalReference frozen, CancellationToken ct);
+    ValueTask UnfreezeAsync(TransferFence fence, CancellationToken ct);
+    ValueTask RetireAsync(TransferFence fence, CancellationToken ct);
 }
 
 /// <summary>Prepare only inactive resources. A positive receipt must survive a restart.
 /// Activation must be idempotent even when its acknowledgement is lost.</summary>
 public interface ITransferDestinationAgent
 {
-    ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(ThreadTransferRecord record, TransferPackage package, CancellationToken ct);
+    ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(TransferFence fence, TransferPackage package, CancellationToken ct);
     ValueTask<DestinationReceipt?> LookupReceiptAsync(TransferId id, Sha256Digest digest, CancellationToken ct);
-    ValueTask<NoeResult<HandoffState>> ActivateAsync(ThreadTransferRecord committed, DestinationReceipt receipt, CancellationToken ct);
-    ValueTask DiscardAsync(TransferRequest request, CancellationToken ct);
+    ValueTask<NoeResult<HandoffState>> ActivateAsync(TransferFence fence, DestinationReceipt receipt, CancellationToken ct);
+    ValueTask DiscardAsync(TransferFence fence, CancellationToken ct);
 }
 
 /// <summary>Standalone participant for tests without a workspace or a provider.</summary>
@@ -81,26 +81,30 @@ public sealed class InMemoryTransferAgent : ITransferSourceAgent, ITransferDesti
     public bool IsFrozen(ThreadId id) { lock (_gate) return _frozen.ContainsKey(id); }
     public bool IsActivated(TransferId id) { lock (_gate) return _activated.Contains(id); }
 
-    public ValueTask<NoeResult<JournalReference>> FreezeAsync(TransferRequest request, CancellationToken ct)
+    public async ValueTask<NoeResult<JournalReference>> FreezeAsync(TransferFence fence, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
+        var request = fence.Request;
+        await fence.RequireCurrentAsync(ct);
         lock (_gate)
         {
+            fence.RequireAuthority();
             if ((_owners.TryGetValue(request.ThreadId, out var owner) && owner != (request.FromPeer, request.FromEpoch)) ||
                 (_frozen.TryGetValue(request.ThreadId, out var other) && other != request))
-                return ValueTask.FromResult(NoeResult<JournalReference>.Failure(NoeErrorCode.StaleEpoch, "Source is fenced."));
+                return NoeResult<JournalReference>.Failure(NoeErrorCode.StaleEpoch, "Source is fenced.");
             _frozen[request.ThreadId] = request;
             _owners[request.ThreadId] = (request.FromPeer, request.FromEpoch);
-            return ValueTask.FromResult(NoeResult<JournalReference>.Success(
-                new(request.ThreadId, JournalGeneration.New(), 0, 0, JournalFrame.GenesisPrevSha256)));
+            return NoeResult<JournalReference>.Success(
+                new(request.ThreadId, JournalGeneration.New(), 0, 0, JournalFrame.GenesisPrevSha256));
         }
     }
 
-    public ValueTask<TransferPackage> ExportAsync(TransferRequest request, JournalReference frozen, CancellationToken ct)
+    public async ValueTask<TransferPackage> ExportAsync(TransferFence fence, JournalReference frozen, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
+        var request = fence.Request;
+        await fence.RequireCurrentAsync(ct);
         lock (_gate)
         {
+            fence.RequireAuthority();
             if (_frozen.GetValueOrDefault(request.ThreadId) != request)
                 throw new InvalidOperationException("Export requires a frozen source.");
         }
@@ -108,38 +112,46 @@ public sealed class InMemoryTransferAgent : ITransferSourceAgent, ITransferDesti
         var git = new GitTransferBundle(empty, 0, true, null, null, false, empty, empty, empty, [], false, false);
         var handoff = new ContextHandoffPackage(request.ThreadId, request.FromEpoch.Next(), HandoffState.Pending,
             "", 0, [], null, null, request.RequestedAt);
-        return ValueTask.FromResult(TransferPackage.Create(request, frozen, empty, git, empty, null, handoff, [], request.RequestedAt));
+        return TransferPackage.Create(request, frozen, empty, git, empty, null, handoff, [], request.RequestedAt);
     }
 
-    public ValueTask UnfreezeAsync(TransferRequest request, CancellationToken ct)
+    public async ValueTask UnfreezeAsync(TransferFence fence, CancellationToken ct)
     {
-        lock (_gate)
-            if (!_activated.Contains(request.TransferId) && _frozen.GetValueOrDefault(request.ThreadId) == request)
-                _frozen.Remove(request.ThreadId);
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask RetireAsync(ThreadTransferRecord committed, CancellationToken ct)
-    {
+        var request = fence.Request;
+        await fence.RequireCleanupAsync(ct);
         lock (_gate)
         {
+            fence.RequireAuthority();
+            if (!_activated.Contains(request.TransferId) && _frozen.GetValueOrDefault(request.ThreadId) == request)
+                _frozen.Remove(request.ThreadId);
+        }
+    }
+
+    public async ValueTask RetireAsync(TransferFence fence, CancellationToken ct)
+    {
+        var committed = fence.Record;
+        await fence.RequireCurrentAsync(ct);
+        lock (_gate)
+        {
+            fence.RequireAuthority();
             if (committed.State != TransferState.DestinationActivated) throw new InvalidOperationException();
             if (_frozen.GetValueOrDefault(committed.ThreadId)?.TransferId == committed.TransferId)
                 _frozen.Remove(committed.ThreadId);
         }
-        return ValueTask.CompletedTask;
     }
 
-    public ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(ThreadTransferRecord record, TransferPackage package, CancellationToken ct)
+    public async ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(TransferFence fence, TransferPackage package, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
+        var record = fence.Record;
+        await fence.RequireCurrentAsync(ct);
         lock (_gate)
         {
+            fence.RequireAuthority();
             var digest = package.Manifest.PackageDigest;
             if (!package.Matches(record) || (_staged.TryGetValue(record.TransferId, out var stored) && stored.Manifest.PackageDigest != digest))
-                return ValueTask.FromResult(NoeResult<DestinationReceipt>.Failure(NoeErrorCode.IdempotencyConflict, "Invalid package."));
+                return NoeResult<DestinationReceipt>.Failure(NoeErrorCode.IdempotencyConflict, "Invalid package.");
             _staged[record.TransferId] = package;
-            return ValueTask.FromResult(NoeResult<DestinationReceipt>.Success(new(record.TransferId, digest)));
+            return NoeResult<DestinationReceipt>.Success(new(record.TransferId, digest));
         }
     }
 
@@ -150,24 +162,30 @@ public sealed class InMemoryTransferAgent : ITransferSourceAgent, ITransferDesti
                 ? new(id, digest) : null);
     }
 
-    public ValueTask<NoeResult<HandoffState>> ActivateAsync(ThreadTransferRecord committed, DestinationReceipt receipt, CancellationToken ct)
+    public async ValueTask<NoeResult<HandoffState>> ActivateAsync(TransferFence fence, DestinationReceipt receipt, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
+        var committed = fence.Record;
+        await fence.RequireCurrentAsync(ct);
         lock (_gate)
         {
+            fence.RequireAuthority();
             if (committed.State != TransferState.OwnershipCommitted || !committed.MatchesReceipt(receipt.TransferId, receipt.PackageDigest) ||
                 !_staged.TryGetValue(receipt.TransferId, out var package) || !package.Matches(committed))
-                return ValueTask.FromResult(NoeResult<HandoffState>.Failure(NoeErrorCode.Conflict, "No verified staging."));
+                return NoeResult<HandoffState>.Failure(NoeErrorCode.Conflict, "No verified staging.");
             if (_activated.Add(committed.TransferId))
                 _owners[committed.ThreadId] = (committed.ToPeer, committed.DestinationEpoch);
-            return ValueTask.FromResult(NoeResult<HandoffState>.Success(HandoffState.Inline));
+            return NoeResult<HandoffState>.Success(HandoffState.Inline);
         }
     }
 
-    public ValueTask DiscardAsync(TransferRequest request, CancellationToken ct)
+    public async ValueTask DiscardAsync(TransferFence fence, CancellationToken ct)
     {
+        var request = fence.Request;
+        await fence.RequireCleanupAsync(ct);
         lock (_gate)
+        {
+            fence.RequireAuthority();
             if (!_activated.Contains(request.TransferId)) _staged.Remove(request.TransferId);
-        return ValueTask.CompletedTask;
+        }
     }
 }

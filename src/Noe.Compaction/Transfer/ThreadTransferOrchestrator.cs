@@ -77,7 +77,8 @@ public sealed class ThreadTransferOrchestrator(
             if (!authority.IsAuthority) return Unavailable();
             if (authority.CurrentTerm < row.AuthorityTerm) return Stale();
             if (current.CommitPending && operation is Operation.Abort or Operation.Recover &&
-                store is SqliteTransferStore sqlite && await sqlite.TryCancelUnsubmittedAsync(current, ct))
+                store is SqliteTransferStore sqlite &&
+                await sqlite.TryCancelUnsubmittedAsync(new(current, authority.CurrentTerm, authority, store), ct))
                 current = current with { CommitPending = false, Version = current.Version + 1 };
             if (operation == Operation.Abort && current.CommitPending)
                 return Conflict("Ownership outcome unknown. Resolve the original command before aborting.");
@@ -99,6 +100,7 @@ public sealed class ThreadTransferOrchestrator(
                 }
             }, ct);
         }
+        catch (TransferFencedException e) { return Result.Failure(e.Code, e.Message); }
         catch (StaleAuthorityTermException) { return Stale(); }
         catch (EffectIntentConflictException) { return Mismatch(); }
         catch (InvalidDataException e) { return Result.Failure(NoeErrorCode.ValidationFailed, e.Message); }
@@ -124,22 +126,26 @@ public sealed class ThreadTransferOrchestrator(
 
     private async ValueTask<Result> RollBackAsync(TransferSnapshot current, string reason, CancellationToken ct)
     {
-        var rollback = current.Record.Abort(authority.CurrentTerm, clock.GetUtcNow(), reason);
+        var term = authority.CurrentTerm;
+        var fence = new TransferFence(current, term, authority, store);
+        var rollback = current.Record.Abort(term, clock.GetUtcNow(), reason);
         if (!rollback.IsSuccess) return rollback;
         if (current.AbortReason == null)
         {
             var reserved = current with { AbortReason = reason };
-            if (!await store.TrySaveAsync(current, reserved, null, ct)) return Changed();
+            if (!await store.TrySaveAsync(fence, reserved, null, ct)) return Changed();
             current = reserved with { Version = current.Version + 1 };
+            fence = new(current, term, authority, store);
         }
         // Cleanup is repeatable even after a crash between a participant call and its state write.
         // Keep the reservation until BOTH sides have acknowledged cleanup.
-        try
+        if (current.Record.State is TransferState.PackageDurable or TransferState.DestinationPrepared)
         {
-            if (current.Record.State is TransferState.PackageDurable or TransferState.DestinationPrepared)
-                await destination.DiscardAsync(current.Request, ct);
+            await fence.RequireCurrentAsync(ct);
+            await destination.DiscardAsync(fence, ct);
         }
-        finally { await source.UnfreezeAsync(current.Request, CancellationToken.None); }
+        await fence.RequireCurrentAsync(ct);
+        await source.UnfreezeAsync(fence, ct);
         if (current.Record.State == TransferState.DestinationPrepared)
         {
             var intent = ThreadTransferReconciler.Intent(current.Record);
@@ -147,11 +153,12 @@ public sealed class ThreadTransferOrchestrator(
             {
                 if (effect.IntentKey != intent.IntentKey || effect.EffectKind != intent.EffectKind ||
                     effect.PayloadJson != intent.PayloadJson) continue;
+                await fence.RequireCurrentAsync(ct);
                 await ledger.FailAsync(effect.EffectId, new("Transfer cancelled before ownership commit."), ct);
                 break;
             }
         }
-        return await SaveAsync(current, current with { Record = rollback.Value }, ct);
+        return await SaveAsync(fence, current with { Record = rollback.Value }, ct);
     }
 
     private async ValueTask<Result> StepAsync(TransferSnapshot current, AuthorityTerm term, CancellationToken ct)
@@ -159,11 +166,13 @@ public sealed class ThreadTransferOrchestrator(
         var row = current.Record;
         var next = current;
         if (current.Package != null && !current.Package.Matches(row)) return Mismatch();
+        var fence = new TransferFence(current, term, authority, store);
+        await fence.RequireCurrentAsync(ct);
         TransferState target;
         switch (row.State)
         {
             case TransferState.Requested:
-                var frozen = await source.FreezeAsync(current.Request, ct);
+                var frozen = await source.FreezeAsync(fence, ct);
                 if (!frozen.IsSuccess) return Result.Failure(frozen.Error);
                 if (frozen.Value.ThreadId != row.ThreadId) return Mismatch();
                 next = current with { Frozen = frozen.Value };
@@ -171,14 +180,14 @@ public sealed class ThreadTransferOrchestrator(
                 break;
 
             case TransferState.SourceFrozen:
-                var package = await source.ExportAsync(current.Request, current.Frozen!, ct);
+                var package = await source.ExportAsync(fence, current.Frozen!, ct);
                 if (!package.Matches(row) || package.Journal != current.Frozen) return Mismatch();
                 next = current with { Package = package };
                 target = TransferState.PackageDurable;
                 break;
 
             case TransferState.PackageDurable:
-                var prepared = await PrepareAsync(row, current.Package!, ct);
+                var prepared = await PrepareAsync(fence, current.Package!, ct);
                 if (!prepared.IsSuccess) return Result.Failure(prepared.Error);
                 if (!row.MatchesReceipt(prepared.Value.TransferId, prepared.Value.PackageDigest)) return Mismatch();
                 target = TransferState.DestinationPrepared;
@@ -190,10 +199,11 @@ public sealed class ThreadTransferOrchestrator(
                 if (receipt == null) return Conflict("Missing durable destination receipt.");
                 if (!row.MatchesReceipt(receipt.TransferId, receipt.PackageDigest)) return Mismatch();
                 if (row.State == TransferState.DestinationPrepared)
-                    return await CommitAsync(current, receipt, term, ct);
+                    return await CommitAsync(fence, receipt, ct);
 
                 await ConfirmAsync(row, receipt, ct);
-                var activated = await destination.ActivateAsync(row, receipt, ct);
+                await fence.RequireCurrentAsync(ct);
+                var activated = await destination.ActivateAsync(fence, receipt, ct);
                 if (!activated.IsSuccess) return Result.Failure(activated.Error);
                 if (activated.Value == HandoffState.ConfirmedUnsent)
                     return Conflict("Handoff confirmed unsent. Retry destination activation.");
@@ -202,7 +212,7 @@ public sealed class ThreadTransferOrchestrator(
                 break;
 
             case TransferState.DestinationActivated:
-                await source.RetireAsync(row, ct);
+                await source.RetireAsync(fence, ct);
                 target = TransferState.SourceRetired;
                 break;
 
@@ -210,13 +220,14 @@ public sealed class ThreadTransferOrchestrator(
         }
         var result = row.Advance(target, term, clock.GetUtcNow(), next.Package?.Manifest.PackageDigest);
         if (!result.IsSuccess) return result;
-        return await SaveAsync(current, next with { Record = result.Value }, ct);
+        return await SaveAsync(fence, next with { Record = result.Value }, ct);
     }
 
-    private async ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(ThreadTransferRecord row, TransferPackage package,
+    private async ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(TransferFence fence, TransferPackage package,
         CancellationToken ct)
     {
-        try { return await destination.PrepareAsync(row, package, ct); }
+        var row = fence.Record;
+        try { return await destination.PrepareAsync(fence, package, ct); }
         catch (Exception e) when (e is IOException or TimeoutException)
         {
             var receipt = await destination.LookupReceiptAsync(row.TransferId, row.PackageDigest!.Value, ct);
@@ -225,10 +236,12 @@ public sealed class ThreadTransferOrchestrator(
         }
     }
 
-    private async ValueTask<Result> CommitAsync(TransferSnapshot current, DestinationReceipt receipt, AuthorityTerm term,
-        CancellationToken ct)
+    private async ValueTask<Result> CommitAsync(TransferFence fence, DestinationReceipt receipt, CancellationToken ct)
     {
+        var current = fence.Snapshot;
+        var term = fence.ExpectedTerm;
         var row = current.Record;
+        await fence.RequireCurrentAsync(ct);
         var replay = current.CommitPending;
         var effect = await ledger.PlanAsync(ThreadTransferReconciler.Intent(row), ct);
         if (effect.EffectState == EffectState.Failed) return Conflict("Transfer effect already failed.");
@@ -238,12 +251,14 @@ public sealed class ThreadTransferOrchestrator(
         if (!current.CommitPending)
         {
             var pending = current with { CommitPending = true };
-            if (!await store.TrySaveAsync(current, pending, null, ct)) return Changed();
+            if (!await store.TrySaveAsync(fence, pending, null, ct)) return Changed();
             current = pending with { Version = current.Version + 1 };
+            fence = new(current, term, authority, store);
         }
 
         // A pending/ambiguous response must never reopen the source. Replaying the SAME
         // command ID and payload obtains the original commit after a lost acknowledgement.
+        await fence.RequireCurrentAsync(ct);
         CommandResult result;
         try { result = await authority.SubmitAsync(current.OwnershipCommand(), ct); }
         catch
@@ -256,14 +271,14 @@ public sealed class ThreadTransferOrchestrator(
         if (result.Status == CommandStatus.Rejected)
         {
             // A rejected replay does not disprove an earlier, unacknowledged commit.
-            if (!replay && !await store.TrySaveAsync(current, current with { CommitPending = false }, null, CancellationToken.None))
+            if (!replay && !await store.TrySaveAsync(fence, current with { CommitPending = false }, null, CancellationToken.None))
                 return Changed();
             return Result.Failure(result.Error!);
         }
         if (result.Commit is not { } entry) return Unavailable();
         if (entry.Term < row.AuthorityTerm || (!replay && entry.Term < term)) return Stale();
         var committed = current.Committed(entry);
-        if (!await store.TrySaveAsync(current, committed, entry, CancellationToken.None))
+        if (!await store.TrySaveAsync(fence, committed, entry, CancellationToken.None))
         {
             // Mode A may already have applied this projection in the log transaction.
             var saved = await GetAsync(row.TransferId, CancellationToken.None);
@@ -280,11 +295,8 @@ public sealed class ThreadTransferOrchestrator(
             await ledger.ConfirmAsync(effect.EffectId, ThreadTransferReconciler.Evidence(receipt), ct);
     }
 
-    private async ValueTask<Result> SaveAsync(TransferSnapshot current, TransferSnapshot next, CancellationToken ct)
-    {
-        if (!authority.IsAuthority || authority.CurrentTerm != next.Record.AuthorityTerm) return Stale();
-        return await store.TrySaveAsync(current, next, null, ct) ? Result.Success(next.Record) : Changed();
-    }
+    private async ValueTask<Result> SaveAsync(TransferFence fence, TransferSnapshot next, CancellationToken ct)
+        => await store.TrySaveAsync(fence, next, null, ct) ? Result.Success(next.Record) : Changed();
 
     private static Result Conflict(string reason) => Result.Failure(NoeErrorCode.Conflict, reason);
     private static Result Changed() => Conflict("Concurrent transfer change.");

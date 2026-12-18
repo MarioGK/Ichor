@@ -604,6 +604,28 @@ public sealed class ClaudeCompactionBridgeTests
     }
 
     [Fact]
+    public async Task CompletedRecoveryAllowsNewTurnsButRequiresTheCommittedPrefix()
+    {
+        using var r = new Replay();
+        r.Ready();
+        var staged = (await r.Bridge().StageAsync(r.Copy, r.Cursor, Exited)).Value!;
+        var pointers = new Pointers(r);
+        Assert.Equal(RollForward, r.Bridge().Recover(r.Copy, pointers));
+        var path = staged.Intent.SplicedPath;
+        var bytes = File.ReadAllBytes(path);
+        File.AppendAllText(path, "{}\n");
+        Assert.Equal(MarkAdopted, r.Bridge().Recover(r.Copy, pointers));
+        File.WriteAllBytes(path, bytes[..^1]);
+        Assert.Equal(NeedsYouBlockNativeCompact, r.Bridge().Recover(r.Copy, pointers));
+        bytes[0] ^= 1;
+        File.WriteAllBytes(path, bytes);
+        Assert.Equal(NeedsYouBlockNativeCompact, r.Bridge().Recover(r.Copy, pointers));
+        File.Delete(path);
+        Assert.Equal(NeedsYouBlockNativeCompact, r.Bridge().Recover(r.Copy, pointers));
+        Assert.Equal(1, pointers.Swaps);
+    }
+
+    [Fact]
     public async Task NextForkStartsAtTheAdoptedTail()
     {
         using var r = new Replay();

@@ -7,16 +7,19 @@ using Noe.Primitives;
 
 namespace Noe.Compaction.Transfer;
 
-public sealed record TransferActivation(ThreadTransferRecord Ownership, string DataDirectory,
-    string Worktree, JournalReference Journal, ContextHandoffPackage Handoff);
+public sealed record TransferActivation(TransferFence Fence, string DataDirectory,
+    string Worktree, JournalReference Journal, ContextHandoffPackage Handoff)
+{
+    public ThreadTransferRecord Ownership => Fence.Record;
+}
 
 public interface ITransferDestinationRuntime
 {
     /// <summary>Wake if needed, authenticate, synchronize and probe the guest.</summary>
-    ValueTask<GuestReadiness> EnsureAwakeAsync(ThreadTransferRecord record, CancellationToken ct);
+    ValueTask<GuestReadiness> EnsureAwakeAsync(TransferFence fence, CancellationToken ct);
 
     /// <summary>Optionally populate an inactive repository with available prerequisites.</summary>
-    ValueTask SeedRepositoryAsync(ThreadTransferRecord record, string worktree, CancellationToken ct) => ValueTask.CompletedTask;
+    ValueTask SeedRepositoryAsync(TransferFence fence, string worktree, CancellationToken ct) => ValueTask.CompletedTask;
 
     /// <summary>Adopt the staged D08 reference and worktree and open a fresh native session.
     /// Deduplicate by transfer ID and epoch. Return false only on a proven pre-delivery refusal.</summary>
@@ -26,16 +29,18 @@ public interface ITransferDestinationRuntime
 public sealed class WorkspaceTransferDestinationAgent(ITransferDestinationRuntime runtime, TransferSpool spool,
     GitTransferPackageImporter importer, CloneLockRegistry locks, WorktreeMutationLeaseManager leases) : ITransferDestinationAgent
 {
-    private sealed record Staging(DestinationReceipt Receipt, TransferPackage Package);
+    private sealed record Staging(DestinationReceipt Receipt, TransferPackage Package, GitTransferManifest Git);
     private const string ReceiptFile = "prepared.json";
     private const string ActivatedFile = "activated.json";
 
-    public async ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(ThreadTransferRecord record, TransferPackage package,
+    public async ValueTask<NoeResult<DestinationReceipt>> PrepareAsync(TransferFence fence, TransferPackage package,
         CancellationToken ct)
     {
+        var record = fence.Record;
         if (record.State != TransferState.PackageDurable || !package.Matches(record))
             return NoeResult<DestinationReceipt>.Failure(NoeErrorCode.IdempotencyConflict, "Wrong package.");
-        if (!(await runtime.EnsureAwakeAsync(record, ct)).IsPlacementEligible)
+        await fence.RequireCurrentAsync(ct);
+        if (!(await runtime.EnsureAwakeAsync(fence, ct)).IsPlacementEligible)
             return NoeResult<DestinationReceipt>.Failure(NoeErrorCode.Conflict, "Destination is not ExecutionReady.");
 
         var root = spool.DestinationPath(record.TransferId);
@@ -43,6 +48,7 @@ public sealed class WorkspaceTransferDestinationAgent(ITransferDestinationRuntim
         await using var cloneLock = await locks.AcquireAsync(worktree, cancellationToken: ct);
         if (TransferSpool.Read<Staging>(root, ReceiptFile) is { } existing)
             return existing.Package.Matches(record) && record.MatchesReceipt(existing.Receipt.TransferId, existing.Receipt.PackageDigest)
+                && await VerifyStagingAsync(root, existing, ct)
                 ? NoeResult<DestinationReceipt>.Success(existing.Receipt)
                 : NoeResult<DestinationReceipt>.Failure(NoeErrorCode.IdempotencyConflict, "Conflicting staging.");
         if (File.Exists(Path.Combine(root, ActivatedFile))) throw new InvalidDataException("Already active.");
@@ -52,13 +58,16 @@ public sealed class WorkspaceTransferDestinationAgent(ITransferDestinationRuntim
             throw new InvalidDataException("Source manifest mismatch.");
         await using var lease = await leases.AcquireAllAsync(
             [new(worktree, record.ThreadId, record.DestinationEpoch.Value, "Thread transfer import")], cancellationToken: ct);
+        await fence.RequireCurrentAsync(ct);
         TransferSpool.Reset(root);
         var digest = await TransferSpool.CopyJournalAsync(TransferSpool.Journal(input), root, package.Journal, record.FromEpoch, ct);
         if (package.Journal.ByteEnd != 0 && digest != package.Manifest.JournalRefs.Single().Digest)
             throw new InvalidDataException("Journal digest mismatch.");
         await TransferSpool.CopyAttachmentsAsync(new AttachmentCasStore(new() { DataDirectory = input }), root, package.Attachments, ct);
 
-        await runtime.SeedRepositoryAsync(record, worktree, ct);
+        await fence.RequireCurrentAsync(ct);
+        await runtime.SeedRepositoryAsync(fence, worktree, ct);
+        await fence.RequireCurrentAsync(ct);
         bool fallback = false;
         GitImportResult result;
         try
@@ -82,21 +91,44 @@ public sealed class WorkspaceTransferDestinationAgent(ITransferDestinationRuntim
             return NoeResult<DestinationReceipt>.Failure(NoeErrorCode.Conflict, "Git branch conflicts require resolution.");
 
         var receipt = new DestinationReceipt(record.TransferId, package.Manifest.PackageDigest, fallback);
-        TransferSpool.Publish(root, ReceiptFile, new Staging(receipt, package));
+        await fence.RequireCurrentAsync(ct);
+        TransferSpool.Publish(root, ReceiptFile, new Staging(receipt, package, git));
         return NoeResult<DestinationReceipt>.Success(receipt);
     }
 
-    public ValueTask<DestinationReceipt?> LookupReceiptAsync(TransferId id, Sha256Digest digest, CancellationToken ct)
+    public async ValueTask<DestinationReceipt?> LookupReceiptAsync(TransferId id, Sha256Digest digest, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var staged = TransferSpool.Read<Staging>(spool.DestinationPath(id), ReceiptFile);
-        return ValueTask.FromResult(staged != null && staged.Receipt.TransferId == id && staged.Receipt.PackageDigest == digest &&
-            staged.Package.HasDigest(id, digest) ? staged.Receipt : null);
+        var root = spool.DestinationPath(id);
+        var staged = TransferSpool.Read<Staging>(root, ReceiptFile);
+        if (staged == null || staged.Receipt.TransferId != id || staged.Receipt.PackageDigest != digest ||
+            !staged.Package.HasDigest(id, digest)) return null;
+        // Once activated, normal turns may have changed the workspace and extended the journal.
+        if (TransferSpool.Read<DestinationReceipt>(root, ActivatedFile) is { } active)
+            return active == staged.Receipt ? active : null;
+        return await VerifyStagingAsync(root, staged, ct) ? staged.Receipt : null;
     }
 
-    public async ValueTask<NoeResult<HandoffState>> ActivateAsync(ThreadTransferRecord committed, DestinationReceipt receipt,
+    private async Task<bool> VerifyStagingAsync(string root, Staging staged, CancellationToken ct)
+    {
+        var expected = staged.Receipt.UsedFallback ? staged.Package.FallbackManifestDigest : staged.Package.GitManifestDigest;
+        if (expected == null || staged.Git == null) return false;
+        try
+        {
+            await TransferSpool.VerifyDataAsync(root, staged.Package, ct);
+            await importer.VerifyRestoredAsync(Path.Combine(root, "worktree"), staged.Git, expected.Value, ct);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    public async ValueTask<NoeResult<HandoffState>> ActivateAsync(TransferFence fence, DestinationReceipt receipt,
         CancellationToken ct)
     {
+        var committed = fence.Record;
         var root = spool.DestinationPath(committed.TransferId);
         var staged = TransferSpool.Read<Staging>(root, ReceiptFile);
         if (committed.State != TransferState.OwnershipCommitted || !committed.MatchesReceipt(receipt.TransferId, receipt.PackageDigest) ||
@@ -104,21 +136,27 @@ public sealed class WorkspaceTransferDestinationAgent(ITransferDestinationRuntim
             return NoeResult<HandoffState>.Failure(NoeErrorCode.IdempotencyConflict, "Staging no longer matches the commit.");
         if (TransferSpool.Read<DestinationReceipt>(root, ActivatedFile) == receipt)
             return NoeResult<HandoffState>.Success(HandoffState.Inline);
-        if (!(await runtime.EnsureAwakeAsync(committed, ct)).IsPlacementEligible)
+        await fence.RequireCurrentAsync(ct);
+        if (!(await runtime.EnsureAwakeAsync(fence, ct)).IsPlacementEligible)
             return NoeResult<HandoffState>.Failure(NoeErrorCode.Conflict, "Destination is not ExecutionReady.");
-        var activation = new TransferActivation(committed, root, Path.Combine(root, "worktree"),
+        if (!await VerifyStagingAsync(root, staged, ct))
+            return NoeResult<HandoffState>.Failure(NoeErrorCode.ValidationFailed, "Staged content changed.");
+        var activation = new TransferActivation(fence, root, Path.Combine(root, "worktree"),
             staged.Package.Journal, staged.Package.Handoff.WithState(HandoffState.Inline).Value);
+        await fence.RequireCurrentAsync(ct);
         if (!await runtime.ActivateAsync(activation, ct))
             return NoeResult<HandoffState>.Success(HandoffState.ConfirmedUnsent);
+        await fence.RequireCurrentAsync(ct);
         TransferSpool.Publish(root, ActivatedFile, receipt);
         return NoeResult<HandoffState>.Success(HandoffState.Inline);
     }
 
-    public async ValueTask DiscardAsync(TransferRequest request, CancellationToken ct)
+    public async ValueTask DiscardAsync(TransferFence fence, CancellationToken ct)
     {
-        var root = spool.DestinationPath(request.TransferId);
+        var root = spool.DestinationPath(fence.TransferId);
         await using var cloneLock = await locks.AcquireAsync(Path.Combine(root, "worktree"), cancellationToken: ct);
         if (File.Exists(Path.Combine(root, ActivatedFile))) throw new InvalidOperationException("Cannot discard an active workspace.");
+        await fence.RequireCleanupAsync(ct);
         TransferSpool.Delete(root);
     }
 }

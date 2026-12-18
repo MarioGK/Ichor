@@ -126,6 +126,7 @@ public static class HardenedTarArchive
             entry.DataStream?.CopyTo(output);
             if (output.Position != entry.Length) throw new InvalidDataException("Truncated tar entry.");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(output.SafeFileHandle, entry.Mode & Permissions);
+            output.Flush(flushToDisk: true);
         }
     }
 

@@ -67,6 +67,14 @@ public sealed class WorktreeMutationLeaseManager
             {
                 foreach (var request in ordered)
                     granted.Add(await WaitForAsync(request, token));
+                // Waiting for later paths can outlive or lose any earlier grant.
+                if (granted.Count > 1)
+                    for (var i = 0; i < granted.Count; i++)
+                        granted[i] = await RenewAsync(granted[i], granted[i].OwnerEpoch, cancellationToken: token);
+                var now = _time.GetUtcNow();
+                foreach (var lease in granted)
+                    if (lease.IsExpiredAt(now))
+                        throw Failure(WorktreeLeaseFailure.Expired, lease.LeaseId, lease.WorktreePath);
                 return true;
             });
         }
@@ -158,6 +166,46 @@ public sealed class WorktreeMutationLeaseManager
         return current;
     }
 
+    // A removal cannot be preempted by TTL, takeover or a new owner once Git starts deleting.
+    // Acquire the exclusive reservation in the same CAS that checks the caller's write grant.
+    internal async Task WithRemovalLeaseAsync(string path, WorktreeMutationLease? holder, Func<Task> remove,
+        CancellationToken token)
+    {
+        if (holder != null && WorktreePath.Canonicalize(holder.WorktreePath) != path)
+            throw Failure(WorktreeLeaseFailure.PathMismatch, holder.LeaseId, path);
+        while (true)
+        {
+            var state = await _store.GetAsync(path, token);
+            var now = _time.GetUtcNow();
+            if (state.RemovalInProgress || state.Leases.Any(l => !l.IsExpiredAt(now) && l.LeaseId != holder?.LeaseId))
+                throw Failure(WorktreeLeaseFailure.Conflict, "(remove)", path);
+            if (holder != null)
+            {
+                var grant = Find(state, holder.LeaseId, holder.OwnerEpoch, now, holder.ThreadId, out var failure);
+                if (grant == null) throw Failure(failure!.Value, holder.LeaseId, path);
+                if (grant.Mode != LeaseMode.Write) throw Failure(WorktreeLeaseFailure.WrongMode, holder.LeaseId, path);
+            }
+            if (await CommitAsync(state with { RemovalInProgress = true }, state.LastFenceToken + 1, state.Leases, token))
+                break;
+        }
+
+        var removed = false;
+        try
+        {
+            await remove();
+            removed = true;
+        }
+        finally
+        {
+            while (true)
+            {
+                var state = await _store.GetAsync(path, CancellationToken.None);
+                if (await CommitAsync(state with { RemovalInProgress = false }, state.LastFenceToken,
+                    removed ? [] : state.Leases, CancellationToken.None)) break;
+            }
+        }
+    }
+
     /// <summary>Live leases on a worktree.</summary>
     public async Task<IReadOnlyList<WorktreeMutationLease>> GetActiveLeasesAsync(string worktreePath,
         CancellationToken cancellationToken = default)
@@ -216,8 +264,9 @@ public sealed class WorktreeMutationLeaseManager
             var now = _time.GetUtcNow();
             // Expired leases are reclaimed by whoever commits next.
             var live = state.Leases.Where(l => !l.IsExpiredAt(now)).ToList();
-            if (live.Any(l => l.ThreadId == request.ThreadId && l.OwnerEpoch > request.OwnerEpoch))
+            if (state.HighestEpochs.GetValueOrDefault(request.ThreadId) > request.OwnerEpoch)
                 throw Failure(WorktreeLeaseFailure.StaleOwnerEpoch, "(new)", request.WorktreePath);
+            if (state.RemovalInProgress) return (null, null);
             // A newer owner epoch for the same thread revokes grants made under the older one.
             live.RemoveAll(l => l.ThreadId == request.ThreadId && l.OwnerEpoch < request.OwnerEpoch);
             if (request.TakeOver)
@@ -232,7 +281,8 @@ public sealed class WorktreeMutationLeaseManager
                 request.Mode, request.ThreadId, request.RunId, request.OwnerEpoch, fence, now, now + request.Ttl,
                 request.Ttl, request.Reason);
             live.Add(lease);
-            if (await CommitAsync(state, fence, live, token))
+            var epochs = state.HighestEpochs.SetItem(request.ThreadId, request.OwnerEpoch);
+            if (await CommitAsync(state with { HighestEpochs = epochs }, fence, live, token))
                 return (lease, null);
         }
     }
@@ -254,7 +304,8 @@ public sealed class WorktreeMutationLeaseManager
         var current = state.Leases.FirstOrDefault(l => l.LeaseId == leaseId);
         failure = current switch
         {
-            null when threadId is { } thread && state.Leases.Any(l => l.ThreadId == thread && l.OwnerEpoch > ownerEpoch)
+            _ when state.RemovalInProgress => WorktreeLeaseFailure.Conflict,
+            null when threadId is { } thread && state.HighestEpochs.GetValueOrDefault(thread) > ownerEpoch
                 => WorktreeLeaseFailure.StaleOwnerEpoch,
             null => WorktreeLeaseFailure.NotFound,
             _ when current.OwnerEpoch != ownerEpoch => WorktreeLeaseFailure.StaleOwnerEpoch,

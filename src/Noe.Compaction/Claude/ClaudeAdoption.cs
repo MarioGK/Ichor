@@ -27,7 +27,7 @@ public sealed record ClaudeFork(
 public sealed record ClaudeAdoptionIntent(
     Guid IntentId, ThreadId ThreadId, OwnerEpoch OwnerEpoch, string SourcePath, string CopyPath,
     string SplicedPath, Guid SettledCursor, Sha256Digest SourceDigest, Sha256Digest CopyDigest,
-    Sha256Digest SplicedDigest, ClaudeAdoptionState State);
+    Sha256Digest SplicedDigest, ClaudeAdoptionState State, int? SplicedLength = null);
 
 public interface IClaudeAdoptionStore
 {
@@ -177,6 +177,17 @@ internal sealed class SessionFiles
             if (created)
                 File.Delete(Check(temp));
         }
+    }
+
+    // Completed transcripts can grow. Older intents only recorded the whole-file digest.
+    public bool MatchesCommittedSplice(ClaudeAdoptionIntent intent)
+    {
+        if (intent.SplicedLength is not { } length) return Matches(intent.SplicedPath, intent.SplicedDigest);
+        using var file = File.OpenRead(Check(intent.SplicedPath));
+        if (length <= 0 || file.Length < length) return false;
+        var prefix = new byte[length];
+        file.ReadExactly(prefix);
+        return Sha256Digest.Compute(prefix) == intent.SplicedDigest;
     }
 
     public bool Matches(string path, Sha256Digest digest)
