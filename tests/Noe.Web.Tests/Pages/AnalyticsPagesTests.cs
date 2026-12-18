@@ -54,11 +54,16 @@ public sealed partial class AnalyticsPagesTests
         Assert.Contains("reasoning", html, StringComparison.Ordinal);
         Assert.Contains("$1.10", html, StringComparison.Ordinal);
 
-        // 14-day pure SVG chart with vibrant OLED colors
+        // 14-day pure SVG chart with theme-aware CSS custom properties (OLED & light contrast)
         Assert.Contains("id=\"analytics-daily-chart\"", html, StringComparison.Ordinal);
-        Assert.Contains("#7c5cff", html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("#22d3ee", html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("#2ee59d", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("var(--noe-accent)", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("var(--noe-accent-cyan)", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("var(--noe-verified)", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("var(--noe-swarm)", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#7c5cff", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#22d3ee", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#2ee59d", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#ffe14d", html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("<polyline", html, StringComparison.Ordinal);
         Assert.Equal(28, CountOccurrences(html, "<rect ")); // 14 spend + 14 savings bars
 

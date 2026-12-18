@@ -137,7 +137,7 @@ public sealed partial class ChatPagesTests
         Assert.Contains("$0.041", decoded, StringComparison.Ordinal);
         Assert.Contains("href=\"/sandboxes\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/events\"", html, StringComparison.Ordinal);
-        Assert.Contains("href=\"/sandboxes#recoverability\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/sandboxes?tab=recoverability#recoverability\"", html, StringComparison.Ordinal);
         Assert.Contains("data-frag=\"/frag/sandboxes?tab=recoverability\"", html, StringComparison.Ordinal);
         Assert.Contains("data-scroll-target=\"recoverability\"", html, StringComparison.Ordinal);
     }
@@ -183,6 +183,7 @@ public sealed partial class ChatPagesTests
         Assert.Contains("@post('/cmd/share/create')", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/threads/thr-noe-bot/settle')", decoded, StringComparison.Ordinal);
         Assert.Contains("Wake sandbox", decoded, StringComparison.Ordinal);
+        Assert.Contains("/cmd/sandboxes/sbx-us-01/wake", decoded, StringComparison.Ordinal);
         Assert.Contains("<noe-stream-scroll", html, StringComparison.Ordinal);
         Assert.Contains("data-ignore-morph", html, StringComparison.Ordinal);
         Assert.Contains("id=\"messages\"", html, StringComparison.Ordinal);
@@ -193,6 +194,32 @@ public sealed partial class ChatPagesTests
         Assert.Contains("id=\"blk-thr-noe-bot-tail\"", html, StringComparison.Ordinal);
         Assert.Contains("noe-stream-tail", html, StringComparison.Ordinal);
         Assert.Contains("white-space: pre-wrap", html, StringComparison.Ordinal);
+
+        // Verify wake URL uses SandboxId.Value rather than display SandboxName.
+        var customWakeEnrichment = enrichment with
+        {
+            Wake = new SeededWakeMeta("Display Sandbox Name", "ExecutionReady", MedianWakeSeconds: 4, ElapsedSeconds: 1, IsWaking: true, SandboxId: new SandboxId("sbx-real-id"))
+        };
+        var wakeHtml = RazorTestHarness.Decode(await RazorTestHarness.RenderAsync<ProjectChatView>(new Dictionary<string, object?>
+        {
+            ["Chat"] = chat,
+            ["Enrichment"] = customWakeEnrichment,
+            ["WorkspaceSlug"] = "karaziaki-lab",
+            ["ProjectName"] = "Noe",
+            ["RepoName"] = "MarioGK/Noe",
+            ["Viewer"] = MarioViewer,
+            ["SandboxSleeping"] = true
+        }));
+        Assert.Contains("/cmd/sandboxes/sbx-real-id/wake", wakeHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Display%20Sandbox%20Name/wake", wakeHtml, StringComparison.Ordinal);
+
+        // Verify canonical command palette routes and dynamic theme toggle target.
+        var paletteOled = await reader.SearchCommandPaletteAsync(SeededIds.Workspace, "Actions");
+        Assert.Contains(paletteOled, p => p.Id == "act-toggle-theme" && p.CommandEndpoint == "/cmd/settings/theme?theme=light");
+        Assert.Contains(paletteOled, p => p.Id == "act-share-thread" && p.CommandEndpoint == "/cmd/share/create");
+        reader.SetDefaultTheme("light");
+        var paletteLight = await reader.SearchCommandPaletteAsync(SeededIds.Workspace, "Actions");
+        Assert.Contains(paletteLight, p => p.Id == "act-toggle-theme" && p.CommandEndpoint == "/cmd/settings/theme?theme=oled");
         Assert.Contains("noe-typing", html, StringComparison.Ordinal);
         Assert.Contains("Elena Vance is typing", decoded, StringComparison.Ordinal);
         Assert.Contains("<noe-composer", html, StringComparison.Ordinal);

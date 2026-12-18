@@ -77,8 +77,8 @@
         <RowTemplate Context="agent">
             @{
                 var targetThread = string.IsNullOrWhiteSpace(agent.ThreadId) ? agent.SubagentId : agent.ThreadId;
-                var openUrl = $"/frag/p/{EscSlug}/pane/thread?t={SidePaneFormatting.EscapeSegment(targetThread)}";
-                var openHref = $"/p/{EscSlug}/pane/thread?t={SidePaneFormatting.EscapeSegment(targetThread)}";
+                var openUrl = $"/frag/p/{EscSlug}/pane/thread?threadId={SidePaneFormatting.EscapeSegment(targetThread)}";
+                var openHref = $"/p/{EscSlug}/pane/thread?threadId={SidePaneFormatting.EscapeSegment(targetThread)}";
                 var openAction = NoeDisplayHelpers.BuildDatastarAction("get", openUrl);
                 var status = ProjectionViewModelMapper.ToBotStatus(agent.Status);
             }

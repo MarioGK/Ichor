@@ -557,6 +557,173 @@ public sealed class WebPushTests
     }
 
     [Fact]
+    public async Task MidBatchCancellation_PreservesEarlierEndpointReceiptOnRetry()
+    {
+        var queue = new FakeNoeQueue();
+        var store = new InMemoryPushSubscriptionStore();
+        int sendCalls = 0;
+        var sender = new FakeWebPushSender(_ =>
+        {
+            int call = Interlocked.Increment(ref sendCalls);
+            if (call == 2)
+            {
+                throw new OperationCanceledException("Simulated mid-batch cancellation");
+            }
+
+            return PushDeliveryResult.Sent();
+        });
+
+        var service = new WebPushNotificationService(store, sender, queue);
+        var user = new UserId("u-cancel");
+        await service.SubscribeAsync(new PushSubscriptionRecord(user, ValidFcmEndpoint, SampleP256dh, SampleAuth));
+        await service.SubscribeAsync(new PushSubscriptionRecord(user, ValidMozillaEndpoint, SampleP256dh, SampleAuth));
+
+        var item = new PushEscalationItem
+        {
+            RequestId = "req-cancel-1",
+            TargetUserIds = [user.Value],
+            Payload = PushPayload.Create("Cancel", "Mid-batch", "/"),
+            ScheduledAt = DateTimeOffset.UtcNow
+        };
+        await queue.EnqueueAsync(
+            new QueueName("notifications"),
+            new EnqueueRequest { PayloadJson = JsonSerializer.Serialize(item, WebPushJsonContext.Default.PushEscalationItem) },
+            CancellationToken.None);
+
+        QueueLease lease = queue.LeaseLast();
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await service.ProcessEscalationAsync(lease));
+        Assert.Equal(2, sender.SentRequests.Count);
+        string firstEndpoint = sender.SentRequests[0].Subscription.Endpoint;
+        string secondEndpoint = sender.SentRequests[1].Subscription.Endpoint;
+
+        sender.SentRequests.Clear();
+        PushEscalationProcessResult retry = await service.ProcessEscalationAsync(lease);
+        Assert.Equal(PushEscalationOutcome.Sent, retry.Outcome);
+        Assert.Equal(1, retry.Batch.Sent);
+        PushSendRequest retried = Assert.Single(sender.SentRequests);
+        Assert.Equal(secondEndpoint, retried.Subscription.Endpoint);
+        Assert.NotEqual(firstEndpoint, retried.Subscription.Endpoint);
+        Assert.Contains(lease.Id, queue.AckedIds);
+    }
+
+    [Fact]
+    public async Task FailedAck_RetainsDeliveryReceiptsAcrossRedelivery()
+    {
+        var queue = new FakeNoeQueue { AckResult = false };
+        var store = new InMemoryPushSubscriptionStore();
+        var sender = new FakeWebPushSender(_ => PushDeliveryResult.Sent());
+
+        var service = new WebPushNotificationService(store, sender, queue);
+        var user = new UserId("u-ack-fail");
+        await service.SubscribeAsync(new PushSubscriptionRecord(user, ValidFcmEndpoint, SampleP256dh, SampleAuth));
+
+        var item = new PushEscalationItem
+        {
+            RequestId = "req-ack-fail-1",
+            TargetUserIds = [user.Value],
+            Payload = PushPayload.Create("Ack", "Fail then succeed", "/"),
+            ScheduledAt = DateTimeOffset.UtcNow
+        };
+        await queue.EnqueueAsync(
+            new QueueName("notifications"),
+            new EnqueueRequest { PayloadJson = JsonSerializer.Serialize(item, WebPushJsonContext.Default.PushEscalationItem) },
+            CancellationToken.None);
+
+        QueueLease lease = queue.LeaseLast();
+        PushEscalationProcessResult first = await service.ProcessEscalationAsync(lease);
+        Assert.Equal(PushEscalationOutcome.Sent, first.Outcome);
+        Assert.Single(sender.SentRequests);
+
+        // Redelivery after failed AckAsync(false) must skip the already-delivered endpoint.
+        sender.SentRequests.Clear();
+        queue.AckResult = true;
+        PushEscalationProcessResult second = await service.ProcessEscalationAsync(lease);
+        Assert.Equal(PushEscalationOutcome.Sent, second.Outcome);
+        Assert.Equal(0, second.Batch.Sent);
+        Assert.Empty(sender.SentRequests);
+    }
+
+    [Fact]
+    public async Task SharedRequestId_TwoQueueItemsStayIsolatedIncludingPermanentFailure()
+    {
+        var queue = new FakeNoeQueue();
+        var store = new InMemoryPushSubscriptionStore();
+        int itemBAttempts = 0;
+        bool failRetryableOnA = true;
+        var sender = new FakeWebPushSender(req =>
+        {
+            if (req.Subscription.UserId.Value == "u-b")
+            {
+                Interlocked.Increment(ref itemBAttempts);
+                return PushDeliveryResult.Permanent(HttpStatusCode.BadRequest, "bad sub");
+            }
+
+            if (req.Subscription.Endpoint == ValidMozillaEndpoint && failRetryableOnA)
+            {
+                return PushDeliveryResult.Retryable(HttpStatusCode.ServiceUnavailable, TimeSpan.FromSeconds(5));
+            }
+
+            return PushDeliveryResult.Sent();
+        });
+
+        var service = new WebPushNotificationService(store, sender, queue);
+        var userA = new UserId("u-a");
+        var userB = new UserId("u-b");
+        await service.SubscribeAsync(new PushSubscriptionRecord(userA, ValidFcmEndpoint, SampleP256dh, SampleAuth));
+        await service.SubscribeAsync(new PushSubscriptionRecord(userA, ValidMozillaEndpoint, SampleP256dh, SampleAuth));
+        await service.SubscribeAsync(new PushSubscriptionRecord(userB, "https://fcm.googleapis.com/fcm/send/user-b-token", SampleP256dh, SampleAuth));
+
+        const string SharedRequestId = "req-shared-recipient";
+        var itemA = new PushEscalationItem
+        {
+            RequestId = SharedRequestId,
+            TargetUserIds = [userA.Value],
+            Payload = PushPayload.Create("Shared", "Recipient A", "/"),
+            ScheduledAt = DateTimeOffset.UtcNow
+        };
+        var itemB = new PushEscalationItem
+        {
+            RequestId = SharedRequestId,
+            TargetUserIds = [userB.Value],
+            Payload = PushPayload.Create("Shared", "Recipient B", "/"),
+            ScheduledAt = DateTimeOffset.UtcNow
+        };
+
+        await queue.EnqueueAsync(
+            new QueueName("notifications"),
+            new EnqueueRequest { PayloadJson = JsonSerializer.Serialize(itemA, WebPushJsonContext.Default.PushEscalationItem) },
+            CancellationToken.None);
+        QueueLease leaseA = queue.LeaseLast();
+
+        await queue.EnqueueAsync(
+            new QueueName("notifications"),
+            new EnqueueRequest { PayloadJson = JsonSerializer.Serialize(itemB, WebPushJsonContext.Default.PushEscalationItem) },
+            CancellationToken.None);
+        QueueLease leaseB = queue.LeaseLast();
+
+        // Item A delivers to ValidFcmEndpoint and fails retryably on ValidMozillaEndpoint.
+        PushEscalationProcessResult firstA = await service.ProcessEscalationAsync(leaseA);
+        Assert.Equal(PushEscalationOutcome.RetryableFailure, firstA.Outcome);
+        Assert.Equal(1, firstA.Batch.Sent);
+        Assert.Equal(1, firstA.Batch.RetryableFailures);
+
+        // Item B shares the same RequestId and dead-letters with all-permanent failure.
+        PushEscalationProcessResult resultB = await service.ProcessEscalationAsync(leaseB);
+        Assert.Equal(PushEscalationOutcome.PermanentFailure, resultB.Outcome);
+        Assert.Equal(NackOutcome.DeadLettered, resultB.NackOutcome);
+        Assert.Equal(1, itemBAttempts);
+
+        // Item A retry must still skip ValidFcmEndpoint — item B must never clear item A's receipts.
+        sender.SentRequests.Clear();
+        failRetryableOnA = false;
+        PushEscalationProcessResult secondA = await service.ProcessEscalationAsync(leaseA);
+        Assert.Equal(PushEscalationOutcome.Sent, secondA.Outcome);
+        Assert.Equal(1, secondA.Batch.Sent);
+        PushSendRequest retried = Assert.Single(sender.SentRequests);
+        Assert.Equal(ValidMozillaEndpoint, retried.Subscription.Endpoint);
+    }
+
+    [Fact]
     public void LibNetWebPushSender_ClassifyException_MapsStatusCodesAccurately()
     {
         Assert.Equal(
@@ -851,8 +1018,15 @@ public sealed class WebPushTests
         public IAsyncEnumerable<QueueLease> ConsumeAsync(QueueName queue, QueueLane lane, ConsumeOptions options, CancellationToken ct) =>
             throw new NotSupportedException();
 
+        public bool AckResult { get; set; } = true;
+
         public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct)
         {
+            if (!AckResult)
+            {
+                return ValueTask.FromResult(false);
+            }
+
             AckedIds.Add(lease.Id);
             FakeQueueEntry? entry = Entries.FirstOrDefault(e => e.Id == lease.Id);
             if (entry is not null)

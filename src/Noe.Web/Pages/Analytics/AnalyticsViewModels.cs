@@ -110,10 +110,10 @@ public sealed record AuditEntryDisplayModel(
 
 public static class AnalyticsDisplayDefaults
 {
-    public const string DefaultSpendColor = "#7c5cff";
-    public const string DefaultSavingsColor = "#22d3ee";
-    public const string DefaultCacheHitColor = "#2ee59d";
-    public const string DefaultCostPerPrColor = "#ffe14d";
+    public const string DefaultSpendColor = "var(--noe-accent)";
+    public const string DefaultSavingsColor = "var(--noe-accent-cyan)";
+    public const string DefaultCacheHitColor = "var(--noe-verified)";
+    public const string DefaultCostPerPrColor = "var(--noe-swarm)";
 
     public static string NormalizeTab(string? tab) =>
         tab?.Trim().ToLowerInvariant() switch
@@ -471,7 +471,7 @@ public static class AnalyticsDisplayDefaults
                     CacheHitPercent: hitPct,
                     EstimatedCostUsd: Math.Max(0m, m.EstimatedCostUsd),
                     CostSharePercent: share,
-                    AccentHex: "#b18cff"));
+                    AccentHex: "var(--noe-role-pm)"));
             }
             else if (lower.Contains("astra", StringComparison.Ordinal) || lower.Contains("gpt", StringComparison.Ordinal))
             {
@@ -492,7 +492,7 @@ public static class AnalyticsDisplayDefaults
                     CacheHitPercent: hitPct,
                     EstimatedCostUsd: Math.Max(0m, m.EstimatedCostUsd),
                     CostSharePercent: share,
-                    AccentHex: "#ff8a3d"));
+                    AccentHex: "var(--noe-role-review)"));
             }
             else
             {
@@ -758,7 +758,7 @@ public static class AnalyticsDisplayDefaults
 
         if (actLower.StartsWith("authority.", StringComparison.Ordinal))
         {
-            return ("/settings#authority", "/frag/settings", "Authority", "lock");
+            return ("/settings/general#authority", "/frag/settings/general", "Authority", "lock");
         }
 
         if (actLower.StartsWith("effects.", StringComparison.Ordinal))

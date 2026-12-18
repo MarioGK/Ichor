@@ -81,11 +81,11 @@
                 </div>
                 <div class="noe-kpi__delta" style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);margin-top:2px;">
                     <span class="noe-faint">Sandboxes never vote</span>
-                    <a href="/settings#authority"
+                    <a href="/settings/general#authority"
                        data-nav
-                       data-frag="/frag/settings"
+                       data-frag="/frag/settings/general"
                        data-scroll-target="authority"
-                       data-on:click__prevent="@@get('/frag/settings')"
+                       data-on:click__prevent="@@get('/frag/settings/general')"
                        style="color:var(--noe-accent);font-weight:500;">
                         Transfer →
                     </a>
@@ -332,7 +332,7 @@
                         <div>
                             <h2 id="snapshots-heading" class="noe-section__title">Golden Images &amp; Snapshots</h2>
                             <p class="noe-muted" style="font-size:var(--noe-text-xs);margin-top:2px;">
-                                Operator-built private <span class="noe-mono">filesystem</span> snapshots billed at <span class="noe-mono">@DiskRateText</span>. CI warns at 12 GB; platform limit is 15 GB.
+                                Operator-built private <span class="noe-mono">filesystem</span> template build images billed at <span class="noe-mono">@DiskRateText</span>. CI warns at 12 GB; template build image limit is 15 GB.
                             </p>
                         </div>
                         <NoeBadge Variant="NoeBadgeVariant.Verified" Icon="shield" Text="Credential-free builder mode" />

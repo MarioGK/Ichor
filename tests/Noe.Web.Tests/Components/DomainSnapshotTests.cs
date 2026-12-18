@@ -247,6 +247,7 @@ public sealed class DomainSnapshotTests
         Assert.Contains("data-text=\"$_swarm?.['t42']?.usd != null", decoded, StringComparison.Ordinal);
         Assert.Contains("183.4k", html, StringComparison.Ordinal);
         Assert.Contains("$0.041", html, StringComparison.Ordinal);
+        Assert.Contains("popovertarget=\"pane\"", html, StringComparison.Ordinal);
         Assert.Contains("data-on:click=\"@get('/frag/swarm/sw1')\"", decoded, StringComparison.Ordinal);
     }
 

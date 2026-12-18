@@ -65,10 +65,43 @@ function isSecureOrLoopback() {
   );
 }
 
+let swRegistrationPromise = null;
+
+function ensureServiceWorkerRegistered() {
+  if (!("serviceWorker" in navigator) || !isSecureOrLoopback()) {
+    return Promise.resolve(null);
+  }
+  if (!swRegistrationPromise) {
+    swRegistrationPromise = Promise.resolve()
+      .then(() => navigator.serviceWorker.register("/sw.js"))
+      .catch((err) => {
+        console.warn("noe: service worker registration failed", err?.message ?? err);
+        swRegistrationPromise = null;
+        return null;
+      });
+  }
+  return swRegistrationPromise;
+}
+
 function registerServiceWorker() {
-  if (!("serviceWorker" in navigator) || !isSecureOrLoopback()) return;
-  navigator.serviceWorker.register("/sw.js").catch((err) => {
-    console.warn("noe: service worker registration failed", err?.message ?? err);
+  void ensureServiceWorkerRegistered();
+}
+
+function waitForServiceWorkerReady(timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error("Service worker ready timed out"));
+    }, timeoutMs);
+    Promise.resolve(navigator.serviceWorker.ready).then(
+      (reg) => {
+        clearTimeout(timer);
+        resolve(reg);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
   });
 }
 
@@ -111,7 +144,10 @@ async function subscribeToWebPush(button) {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") return;
 
-    const reg = await navigator.serviceWorker.ready;
+    const registration = await ensureServiceWorkerRegistered();
+    if (!registration) return;
+
+    const reg = await waitForServiceWorkerReady();
     const keyRes = await fetch("/api/push/vapid-public-key", { credentials: "same-origin" });
     if (!keyRes.ok) return;
     const keyBody = await keyRes.json();

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
@@ -153,7 +152,7 @@ public sealed record PaneDiffTotals(
     int ResolvedFindings,
     int IrrelevantFindings);
 
-public static partial class SidePaneFormatting
+public static class SidePaneFormatting
 {
     public static string BuildUnifiedDiff(IReadOnlyList<SeededDiffFile>? files)
     {
@@ -270,18 +269,24 @@ public static partial class SidePaneFormatting
     }
 
     /// <summary>
-    /// Neutralizes HTML5 script-data breakout sequences inside &lt;script type="text/plain"&gt;
-    /// without HTML-entity encoding ordinary diff characters (&lt;, &gt;, &amp;).
+    /// Encodes inline diff text as a reversible HTML-safe JSON string literal so &lt;, &gt;, &amp;,
+    /// ', and " cannot break out of &lt;script&gt; and literal escape sequences round-trip losslessly.
     /// </summary>
     public static string EscapeInlineScriptText(string? raw)
     {
         if (string.IsNullOrEmpty(raw))
         {
-            return string.Empty;
+            return "\"\"";
         }
 
-        var escaped = ScriptCloseRegex().Replace(raw, static match => "<\\/" + match.Value[2..]);
-        return escaped.Replace("<!--", "<\\!--", StringComparison.Ordinal);
+        using var buffer = new MemoryStream();
+        var options = new JsonWriterOptions { Encoder = JavaScriptEncoder.Default };
+        using (var writer = new Utf8JsonWriter(buffer, options))
+        {
+            writer.WriteStringValue(raw);
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     /// <summary>
@@ -440,7 +445,4 @@ public static partial class SidePaneFormatting
                 break;
         }
     }
-
-    [GeneratedRegex("</script", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ScriptCloseRegex();
 }

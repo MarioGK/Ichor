@@ -133,7 +133,8 @@ public sealed record SeededWakeMeta(
     string StageLabel,
     int MedianWakeSeconds,
     int ElapsedSeconds,
-    bool IsWaking);
+    bool IsWaking,
+    SandboxId? SandboxId = null);
 
 public sealed record SeededThreadNavProjection(
     ProjectId ProjectId,

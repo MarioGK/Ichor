@@ -184,7 +184,7 @@ public sealed partial class SidePanePagesTests
         Assert.Contains("@post('/cmd/threads/thr-noe-bot/swarm/cancel')", html, StringComparison.Ordinal);
         Assert.Contains("TopicConnectionManager", html, StringComparison.Ordinal);
         Assert.Contains("wt/agt-01", html, StringComparison.Ordinal);
-        Assert.Contains("@get('/frag/p/noe/pane/thread?t=agt-01')", html, StringComparison.Ordinal);
+        Assert.Contains("@get('/frag/p/noe/pane/thread?threadId=agt-01')", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -238,13 +238,29 @@ public sealed partial class SidePanePagesTests
 
         // Exactly two <script> elements (plain diff + JSON findings), zero injected breakouts.
         Assert.Equal(2, Regex.Matches(html, "</script>", RegexOptions.IgnoreCase).Count);
-        Assert.Contains("<\\/script>", html, StringComparison.Ordinal);
-        Assert.Contains("<\\/SCRIPT>", html, StringComparison.Ordinal);
-        Assert.Contains("<\\!-- comment -->", html, StringComparison.Ordinal);
         Assert.Contains("\\u003C/script\\u003E", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u003C/SCRIPT\\u003E", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u003C!-- comment --\\u003E", html, StringComparison.OrdinalIgnoreCase);
+
+        var diffScriptMatch = Regex.Match(rawHtml, "<script type=\"text/plain\">(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        Assert.True(diffScriptMatch.Success);
+        var decodedDiff = System.Text.Json.JsonSerializer.Deserialize<string>(diffScriptMatch.Groups[1].Value);
+        Assert.Equal(maliciousDiff, decodedDiff);
 
         var outsideScripts = Regex.Replace(html, "<script\\b[^>]*>.*?</script>", string.Empty, RegexOptions.Singleline | RegexOptions.IgnoreCase);
         Assert.DoesNotContain("<img", outsideScripts, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void EscapeInlineScriptText_RoundTripsLiteralAndAlreadyEscapedBreakoutSequences()
+    {
+        const string input = "a</script>b</SCRIPT>c<!--d<\\/script>e<\\!--f\"g\\h\n";
+        var encoded = SidePaneFormatting.EscapeInlineScriptText(input);
+
+        Assert.DoesNotContain("</script", encoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<!--", encoded, StringComparison.Ordinal);
+        Assert.Equal(input, System.Text.Json.JsonSerializer.Deserialize<string>(encoded));
+        Assert.Equal(string.Empty, System.Text.Json.JsonSerializer.Deserialize<string>(SidePaneFormatting.EscapeInlineScriptText(string.Empty)));
     }
 
     [Fact]

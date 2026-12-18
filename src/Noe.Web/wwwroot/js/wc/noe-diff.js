@@ -53,9 +53,17 @@ function severityClass(severity) {
 
 function unescapeInlineScriptText(raw) {
   if (!raw) return "";
-  return String(raw)
-    .replace(/<\\\/(script)/gi, "</$1")
-    .replace(/<\\!--/g, "<!--");
+  const text = String(raw);
+  const trimmed = text.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+      // Leave unparseable text untouched rather than corrupting literal escape sequences.
+    }
+  }
+  return text;
 }
 
 function parseUnifiedDiff(raw) {
