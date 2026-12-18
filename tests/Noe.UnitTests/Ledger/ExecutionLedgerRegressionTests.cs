@@ -64,6 +64,30 @@ public sealed partial class ExecutionLedgerTests
     }
 
     [Fact]
+    public async Task Initialization_closes_only_the_open_matching_attempt_of_a_restored_unknown_effect()
+    {
+        var id = (await _ledger.PlanAsync(Intent)).EffectId;
+        await _ledger.MarkDispatchedAsync(id, _term);
+        await _ledger.MarkOutcomeUnknownAsync(id, "first timeout");
+        await _ledger.AuthorizeDispatchRetryAsync(id, 1, _term);
+        _writer.Scalar("UPDATE effects SET effect_state='outcome_unknown', failure_reason='restored_from_backup'");
+        var live = await _ledger.PlanAsync(Intent with { IntentKey = IntentKey.New() });
+        await _ledger.MarkDispatchedAsync(live.EffectId, _term);
+        await InitializeAsync();
+        Assert.Equal(1L, _writer.Scalar("""
+            SELECT count(*) FROM effect_attempts WHERE attempt_number=2 AND outcome='outcome_unknown'
+                AND completed_at_ms IS NOT NULL AND error_message='restored_from_backup'
+            """));
+        Assert.Equal(1L, _writer.Scalar("""
+            SELECT count(*) FROM effect_attempts WHERE attempt_number=1 AND outcome='dispatched' AND completed_at_ms IS NULL
+            """));
+        await InitializeAsync();
+        Assert.Equal("first timeout", _writer.Scalar("SELECT error_message FROM effect_attempts WHERE attempt_number=1 AND outcome='outcome_unknown'"));
+        Assert.Equal(1, await _ledger.MarkAllNonTerminalUnknownAsync("recovery"));
+        Assert.Equal("restored_from_backup", _writer.Scalar("SELECT error_message FROM effect_attempts WHERE attempt_number=2"));
+    }
+
+    [Fact]
     public async Task Restore_repairs_open_attempt_for_already_unknown_effect_once()
     {
         var id = (await _ledger.PlanAsync(Intent)).EffectId;

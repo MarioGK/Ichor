@@ -23,6 +23,57 @@ namespace Noe.UnitTests.Authority;
 
 public sealed class ModeBRaftAuthorityTests
 {
+    private sealed class CustomNotifier : ICommitNotifier
+    {
+        private readonly CommitNotifier _inner = new();
+
+        public void Publish(ReadOnlySpan<TopicKey> topics, long commitSeq) => _inner.Publish(topics, commitSeq);
+        public ValueTask<long> WaitAsync(TopicSet topics, long afterSeq, CancellationToken ct) =>
+            _inner.WaitAsync(topics, afterSeq, ct);
+    }
+
+    [Fact]
+    public async Task Custom_commit_notifier_shares_a_single_sequence_across_sqlite_and_raft()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        var root = Directory.CreateTempSubdirectory("noe-notifier-");
+        try
+        {
+            var notifier = new CustomNotifier();
+            var other = new TopicKey("queue:other");
+            var topics = TopicSet.From(other, new TopicKey("authority:log"));
+            await using var writer = new MainSqliteWriterActor(Path.Combine(root.FullName, "noe.db"), notifier);
+            var directory = root.CreateSubdirectory("raft");
+            await using var machine = new NoeRaftStateMachine(directory.CreateSubdirectory("snapshots"), 100, notifier, null, null);
+            await using var wal = new WriteAheadLog(new() { Location = directory.FullName }, machine);
+            await wal.InitializeAsync(ct);
+
+            long sequence = 0;
+            for (int i = 1; i <= 3; i++)
+            {
+                await writer.ExecuteAsync((unit, _) =>
+                {
+                    unit.RegisterPostCommitTopic(other);
+                    return ValueTask.FromResult(true);
+                }, ct);
+                Assert.Equal(sequence + 1, await notifier.WaitAsync(topics, sequence, ct));
+                sequence++;
+                var wake = notifier.WaitAsync(topics, sequence, ct);
+                var bytes = NoeRaftStateMachine.Encode(new("anchor"), Command(i), i);
+                long index = await wal.AppendAsync(new BinaryLogEntry { Term = 1, Content = bytes }, ct);
+                await wal.CommitAsync(index, ct);
+                await wal.WaitForApplyAsync(index, ct);
+                Assert.Equal(sequence + 1, await wake);
+                sequence++;
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void Membership_requires_three_or_five_distinct_voters_and_never_allows_sandboxes()
     {
@@ -280,6 +331,18 @@ public sealed class ModeBRaftAuthorityTests
     }
 
     [Fact]
+    public async Task Quorum_ledger_rejects_delayed_authorizations_and_settlements_after_retry()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        await using var cluster = new Cluster();
+        await cluster.StartAsync(ct);
+        var leader = await cluster.ElectAsync(ct);
+        Assert.Same(leader.Ledger, leader.Get<IAttemptSettlement>());
+        await AttemptFencing.AssertPinnedAsync(leader.Ledger, leader.Sqlite, leader.Log.CurrentTerm, ct);
+    }
+
+    [Fact]
     public async Task Concrete_dispatch_and_wrapped_retry_require_a_majority_even_with_a_valid_local_ticket()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -323,6 +386,8 @@ public sealed class ModeBRaftAuthorityTests
             leader.Sqlite.MarkDispatchedAsync(paused.EffectId, term, ct).AsTask());
         await Assert.ThrowsAsync<StaleAuthorityTermException>(() =>
             retries.AuthorizeDispatchRetryAsync(plan.EffectId, term, ct).AsTask());
+        await Assert.ThrowsAsync<StaleAuthorityTermException>(() =>
+            retries.AuthorizeDispatchRetryAsync(plan.EffectId, unknown.Attempts, term, ct).AsTask());
         Assert.Equal(paused, await leader.Sqlite.GetEffectAsync(paused.EffectId, ct));
         Assert.Equal(unknown, await leader.Sqlite.GetEffectAsync(plan.EffectId, ct));
     }

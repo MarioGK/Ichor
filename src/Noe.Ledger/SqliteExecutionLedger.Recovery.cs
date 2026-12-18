@@ -11,26 +11,28 @@ public sealed partial class SqliteExecutionLedger
         ExecuteAsync(unit => MarkAllNonTerminalUnknown(unit, reason), ct);
 
     /// <summary>Borrow the authority transaction so recovery and effect quarantine commit together.</summary>
-    public int MarkAllNonTerminalUnknown(IWriteUnit unit, string reason)
+    public int MarkAllNonTerminalUnknown(IWriteUnit unit, string reason) =>
+        QuarantineEffects(unit, reason, null);
+
+    /// <summary>Repair a historical recovery without fencing work dispatched under a later authority.</summary>
+    public int MarkPriorTermsUnknown(IWriteUnit unit, string reason, AuthorityTerm recoveryTerm) =>
+        QuarantineEffects(unit, reason, recoveryTerm);
+
+    private int QuarantineEffects(IWriteUnit unit, string reason, AuthorityTerm? beforeTerm)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         // Mode A may replay recovery during startup before the ledger hosted service runs.
-        LedgerSchemaInitializer.Initialize(unit);
+        LedgerSchemaInitializer.EnsureSchema(unit);
         long now = NowMs;
-        // Restore may have already quarantined the effect before opening the ledger.
-        // Close only outstanding attempts, preserving any earlier reconciliation evidence.
-        using var audit = unit.Command("""
-            UPDATE effect_attempts SET outcome = 'outcome_unknown', error_message = $reason, completed_at_ms = $now
-            WHERE outcome = 'dispatched' AND completed_at_ms IS NULL AND (effect_id, attempt_number) IN (
-                SELECT effect_id, attempts FROM effects WHERE effect_state IN ('dispatched','outcome_unknown')
-            )
-            """, ("$now", now), ("$reason", reason));
-        audit.ExecuteNonQuery();
         using var update = unit.Command("""
             UPDATE effects SET effect_state = 'outcome_unknown', failure_reason = $reason, updated_at_ms = $now
             WHERE effect_state IN ('planned','dispatched')
-            """, ("$reason", reason), ("$now", now));
-        return update.ExecuteNonQuery();
+                AND ($before IS NULL OR CASE effect_state WHEN 'planned' THEN planned_term
+                    ELSE coalesce(dispatched_term, planned_term) END < $before)
+            """, ("$reason", reason), ("$now", now), ("$before", beforeTerm?.Value));
+        int changed = update.ExecuteNonQuery();
+        LedgerSchemaInitializer.CloseUnknownAttempts(unit, reason, now);
+        return changed;
     }
 
     public async ValueTask<ReconcileResult> ReconcileAsync(EffectId id, CancellationToken ct = default)

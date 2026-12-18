@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
 using Noe.Primitives;
@@ -12,6 +13,15 @@ public interface ICommitSequenceSource
 
 public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
 {
+    // All producers sharing a notifier must advance the same cursor, including custom
+    // notifiers that do not allocate sequences themselves.
+    private static readonly ConditionalWeakTable<ICommitNotifier, StrongBox<long>> FallbackSequences = new();
+
+    public static long AllocateSequence(ICommitNotifier notifier) =>
+        notifier is ICommitSequenceSource source
+            ? source.NextSequence()
+            : Interlocked.Increment(ref FallbackSequences.GetOrCreateValue(notifier).Value);
+
     private sealed class State(long latestSeq)
     {
         public long LatestSeq { get; } = latestSeq;

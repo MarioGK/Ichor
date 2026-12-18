@@ -10,7 +10,7 @@ using Noe.Primitives.Serialization;
 namespace Noe.Authority.ModeA;
 
 internal sealed record ModeAState(AuthorityTerm Term, PeerId Holder, AuthorityTerm Highest, string? QuarantineReason,
-    long AppliedProjectionIndex, long LastIndex, bool RestoreQuarantined, string? Directory)
+    long AppliedProjectionIndex, long LastIndex, bool RestoreQuarantined, string? OrdinaryQuarantineReason, string? Directory)
 {
     internal bool ProjectionsReady => AppliedProjectionIndex == LastIndex;
 }
@@ -64,10 +64,15 @@ internal static partial class ModeAStore
         return query.ExecuteScalar() is 1L;
     }
 
-    internal static void VerifyRecovery(IWriteUnit unit)
+    internal static void VerifyRecovery(IWriteUnit unit, AuthorityTerm? beforeTerm = null)
     {
-        using var query = Command(unit.Connection, unit.Transaction,
-            "SELECT 1 FROM effects WHERE effect_state IN ('planned','dispatched') LIMIT 1");
+        using var query = beforeTerm is { } term
+            ? Command(unit.Connection, unit.Transaction, """
+                SELECT 1 FROM effects WHERE (effect_state='planned' AND planned_term < $before)
+                    OR (effect_state='dispatched' AND coalesce(dispatched_term, planned_term) < $before) LIMIT 1
+                """, ("$before", term.Value))
+            : Command(unit.Connection, unit.Transaction,
+                "SELECT 1 FROM effects WHERE effect_state IN ('planned','dispatched') LIMIT 1");
         if (query.ExecuteScalar() is 1L)
             throw new InvalidOperationException("Ledger recovery left active effects.");
     }
@@ -77,7 +82,7 @@ internal static partial class ModeAStore
         // RestoreService can replace the compatibility keys in a backup. Keep the
         // operator's ordinary quarantine independent of that replacement.
         if (reason != AuthorityQuarantine.RestoreReason)
-            Set(unit, "authority_quarantine_reason", reason ?? "");
+            Set(unit, "ordinary_quarantine_reason", reason ?? "");
         SetQuarantineStatus(unit, reason);
     }
 
@@ -93,12 +98,7 @@ internal static partial class ModeAStore
             File.Delete(Path.Combine(state.Directory, RestoreQuarantineState.QuarantineFileName));
         Set(unit, "restore_clear_reason", reason);
         Set(unit, "restore_quarantined", "false");
-        if (state.QuarantineReason == AuthorityQuarantine.RestoreReason)
-        {
-            using var ordinary = Command(unit.Connection, unit.Transaction,
-                "SELECT nullif(value, '') FROM authority_local_state WHERE key='authority_quarantine_reason'");
-            SetQuarantineStatus(unit, ordinary.ExecuteScalar() as string);
-        }
+        SetQuarantineStatus(unit, state.OrdinaryQuarantineReason);
     }
 
     internal static ModeAState Initialize(IWriteUnit unit, ModeAOptions options, long now)
@@ -106,6 +106,11 @@ internal static partial class ModeAStore
         var local = options.LocalPeerId;
         UpgradeStandaloneSchema(unit);
         Execute(unit, ModeAAuthoritySchemaSql.Create);
+        // Earlier builds used this name for the independent operator fence.
+        Execute(unit, """
+            UPDATE OR IGNORE authority_local_state SET key='ordinary_quarantine_reason'
+            WHERE key='authority_quarantine_reason'
+            """);
         using var peer = Command(unit.Connection, unit.Transaction,
             "SELECT value FROM authority_local_state WHERE key = 'local_peer_id'");
         if (peer.ExecuteScalar() is not string previous)
@@ -113,7 +118,8 @@ internal static partial class ModeAStore
             using var existing = Command(unit.Connection, unit.Transaction, """
                 SELECT EXISTS(SELECT 1 FROM authority_terms) OR EXISTS(SELECT 1 FROM authority_log)
                     OR EXISTS(SELECT 1 FROM authority_local_state
-                        WHERE key NOT IN ('quarantined','quarantine_reason','peer_incarnation','restore_quarantined'))
+                        WHERE key NOT IN ('quarantined','quarantine_reason','peer_incarnation','restore_quarantined',
+                                          'ordinary_quarantine_reason','restore_quarantine_reason'))
                 """);
             if (existing.ExecuteScalar() is 1L)
                 throw new InvalidDataException("Authority data has no local peer identity.");
@@ -129,9 +135,10 @@ internal static partial class ModeAStore
         }
         else if (previous != local.Value)
         {
-            // Import the backup service's legacy flag before replacing the ordinary reason.
-            ReadState(unit, new PeerId(previous));
-            Quarantine(unit, "Local peer identity changed after restore.");
+            // Changing identity requires ordinary quarantine too. Keep any existing
+            // operator reason intact when restoring on a different peer.
+            if (ReadState(unit, new PeerId(previous)).OrdinaryQuarantineReason is null)
+                Quarantine(unit, "Local peer identity changed after restore.");
             Set(unit, "local_peer_id", local.Value);
         }
         return ReadState(unit, local);
@@ -146,7 +153,8 @@ internal static partial class ModeAStore
                 (SELECT value FROM authority_local_state WHERE key = 'quarantine_reason'),
                 coalesce((SELECT value FROM authority_local_state WHERE key = 'applied_projection_index'), '0'),
                 (SELECT coalesce(max(log_index), 0) FROM authority_log),
-                (SELECT value FROM authority_local_state WHERE key = 'restore_quarantined')
+                (SELECT value FROM authority_local_state WHERE key = 'restore_quarantined'),
+                (SELECT nullif(value, '') FROM authority_local_state WHERE key = 'ordinary_quarantine_reason')
             FROM authority_terms WHERE ended_at_ms IS NULL AND mode = 'anchor_authoritative'
                 AND (SELECT value FROM authority_local_state WHERE key = 'local_peer_id') = $local
             """, ("$local", local.Value));
@@ -163,9 +171,23 @@ internal static partial class ModeAStore
         long last = row.GetInt64(6);
         var holder = new PeerId(row.GetString(1));
         bool restore = !row.IsDBNull(7) && !AuthorityQuarantine.IsClear(row.GetString(7));
+        string? ordinary = row.IsDBNull(8) ? null : row.GetString(8);
         if (applied < 0 || applied > last || row.Read())
             throw new InvalidDataException("Invalid projection cursor or multiple open authority terms.");
         row.Close();
+
+        // Import the legacy compatibility pair before a restore can replace it. A saved
+        // ordinary reason remains a fence even if only the compatibility flag was reset.
+        if (ordinary is null && reason is not null && reason != AuthorityQuarantine.RestoreReason)
+        {
+            ordinary = reason;
+            Set(unit, "ordinary_quarantine_reason", reason);
+        }
+        if (reason is null && ordinary is not null)
+        {
+            reason = ordinary;
+            SetQuarantineStatus(unit, reason);
+        }
 
         // Import the backup service's original key pair or a newly arrived manifest.
         // Once observed, removing the file alone cannot release the SQLite fence.
@@ -180,7 +202,7 @@ internal static partial class ModeAStore
             reason = AuthorityQuarantine.RestoreReason;
             SetQuarantineStatus(unit, reason);
         }
-        return new(term, holder, highest, reason, applied, last, restore, directory);
+        return new(term, holder, highest, reason, applied, last, restore, ordinary, directory);
     }
 
     internal static void StartTerm(IWriteUnit unit, AuthorityTerm epoch, PeerId holder, string reason, long now)
@@ -267,11 +289,13 @@ internal static partial class ModeAStore
         return entries;
     }
 
-    internal static Sha256Digest? PendingDigest(IWriteUnit unit, CommandId id)
+    internal static AuthoritativeCommand? FindPending(IWriteUnit unit, CommandId id)
     {
-        using var command = Command(unit.Connection, unit.Transaction,
-            "SELECT payload_digest FROM pending_authority_commands WHERE command_id = $id", ("$id", id.Value));
-        return command.ExecuteScalar() is string digest ? new Sha256Digest(digest) : null;
+        using var command = Command(unit.Connection, unit.Transaction, """
+            SELECT command_id, kind, payload_digest, payload_json FROM pending_authority_commands WHERE command_id = $id
+            """, ("$id", id.Value));
+        using var row = command.ExecuteReader();
+        return row.Read() ? ReadPendingCommand(row) : null;
     }
 
     internal static void Enqueue(IWriteUnit unit, AuthoritativeCommand command, UserId? actor, long now) =>
