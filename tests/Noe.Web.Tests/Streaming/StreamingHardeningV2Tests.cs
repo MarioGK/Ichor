@@ -160,11 +160,62 @@ public sealed class StreamingHardeningV2Tests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task H6_SynchronousSinkCannotTrapOverflowProducer(bool dispose)
+    {
+        var entered = Signal();
+        using var release = new ManualResetEventSlim();
+        using var cancel = new CancellationTokenSource();
+        int attempts = 0;
+        await using var tail = new TailDeltaCoalescer((_, _) =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                entered.SetResult();
+                release.Wait(Timeout + Timeout);
+                if (!dispose)
+                    throw new IOException("Late failure after cancellation");
+            }
+            return ValueTask.CompletedTask;
+        }, null, 4, 1, new ManualTimeProvider());
+
+        // Keep the test driver free even if AddAsync blocks before returning its ValueTask.
+        var add = Task.Run(() => tail.AddAsync("t", null, "full", ct: cancel.Token).AsTask());
+        Task? retry = null;
+        try
+        {
+            await entered.Task.WaitAsync(Timeout);
+            if (dispose)
+                await tail.DisposeAsync().AsTask().WaitAsync(Timeout);
+            else
+                await cancel.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => add.WaitAsync(Timeout));
+            Assert.Equal(4, tail.PendingChars);
+            if (!dispose)
+            {
+                retry = tail.FlushAllAsync().AsTask();
+                await Assert.ThrowsAsync<TimeoutException>(() => retry.WaitAsync(TimeSpan.FromMilliseconds(100)));
+                Assert.Equal(1, Volatile.Read(ref attempts));
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+        if (retry is not null)
+            await retry.WaitAsync(Timeout);
+        await AppTestHost.WaitUntilAsync(() => tail.PendingCount == 0, "the blocked delivery settles", Timeout);
+        Assert.Equal(dispose ? 1 : 2, attempts);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task M2_FailedSuffixPrecedesEarlierDeadlineOnTimerAndExplicitRetry(bool timer)
     {
         var time = new ManualTimeProvider();
+        var entered = Signal();
         var release = Signal();
         List<string> calls = [];
         await using var tail = new TailDeltaCoalescer(async (flush, _) =>
@@ -172,6 +223,7 @@ public sealed class StreamingHardeningV2Tests
             calls.Add(flush.Text);
             if (calls.Count == 1)
             {
+                entered.SetResult();
                 await release.Task;
                 throw new IOException();
             }
@@ -179,6 +231,7 @@ public sealed class StreamingHardeningV2Tests
         tail.Add("t", "numbered", "first");
         tail.Add("t", null, "second");
         var flush = tail.FlushAllAsync().AsTask();
+        await entered.Task.WaitAsync(Timeout);
         tail.Add("new", null, "third");
         time.Advance(tail.Window / 2);
         release.SetResult();
@@ -186,7 +239,10 @@ public sealed class StreamingHardeningV2Tests
         time.Advance(tail.Window / 2);
         Assert.Equal(["first"], calls);
         if (timer)
+        {
             time.Advance(tail.Window / 2);
+            await AppTestHost.WaitUntilAsync(() => tail.PendingCount == 0, "the timer retry completes", Timeout);
+        }
         else
             await tail.FlushAllAsync();
         Assert.Equal(["first", "first", "second", "third"], calls);
@@ -326,6 +382,63 @@ public sealed class StreamingHardeningV2Tests
     }
 
     [Fact]
+    public async Task M5_FailedWorkspaceRetryDoesNotBlockAnotherWorkspaceFinalizingTheSameBlock()
+    {
+        var events = Substitute.For<IEventStream>();
+        var other = new WorkspaceId("ws-other");
+        var thread = SeededIds.ThreadNoeBot;
+        var project = SeededIds.ProjectNoe;
+        bool failing = true;
+        List<StreamAppend> sent = [];
+        events.AppendAsync(Arg.Any<StreamAppend>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var append = call.Arg<StreamAppend>();
+            if (failing && append.WorkspaceId == other)
+                throw new IOException();
+            sent.Add(append);
+            return ValueTask.FromResult((long)sent.Count);
+        });
+        await using var publisher = new NoeStreamPublisher(events, Options.Create(new NoeWebStreamingOptions()),
+            new ManualTimeProvider(), NullLogger<NoeStreamPublisher>.Instance);
+        publisher.AppendDelta(other, project, thread, "block", "retry");
+        await Assert.ThrowsAsync<IOException>(() => publisher.FinalizeBlockAsync(other, project, thread, "block", "final").AsTask());
+
+        publisher.AppendDelta(SeededIds.Workspace, project, thread, "block", "ready");
+        await publisher.FinalizeBlockAsync(SeededIds.Workspace, project, thread, "block", "final");
+        Assert.Equal([NoeStreamKinds.TokenDelta, NoeStreamKinds.BlockFinal], sent.Select(static e => e.Kind));
+        Assert.All(sent, e => Assert.Equal(SeededIds.Workspace, e.WorkspaceId));
+        Assert.Equal(1, publisher.Tail.PendingCount);
+
+        failing = false;
+        await publisher.Tail.FlushAllAsync();
+        Assert.Equal(other, sent[^1].WorkspaceId);
+        Assert.Contains("retry", sent[^1].PayloadJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task M5_IndependentFailuresKeepTheirBackoffAndRetryOrder()
+    {
+        List<string> attempts = [];
+        await using var tail = new TailDeltaCoalescer((flush, _) =>
+        {
+            attempts.Add(flush.Text);
+            if (attempts.Count <= 2)
+                throw new IOException();
+            return ValueTask.CompletedTask;
+        }, timeProvider: new ManualTimeProvider());
+        tail.Add("t", "a", "A");
+        tail.Add("t", "b", "B");
+        tail.Add("t", "c", "C");
+        await Assert.ThrowsAsync<IOException>(() => tail.FlushAsync("t", "b").AsTask());
+        await Assert.ThrowsAsync<IOException>(() => tail.FlushAsync("t", "a").AsTask());
+        await tail.FlushAsync("t", "c");
+        await tail.FlushDueAsync();
+        Assert.Equal(["B", "A", "C"], attempts);
+        await tail.FlushAllAsync();
+        Assert.Equal(["B", "A", "C", "B", "A"], attempts);
+    }
+
+    [Fact]
     public async Task H8_L4_AsidesRequireIdentityAndMetadataRequiresMatchingThread()
     {
         var reader = new SeededNoeProjectionReader();
@@ -433,16 +546,97 @@ public sealed class StreamingHardeningV2Tests
     public async Task L3_StoppingOneTypistLeavesTheOtherUntilBothStop()
     {
         await using var host = await AppTestHost.StartAsync();
-        Task<string> Typing(long seq, string user, bool typing) => CaptureAsync(host, seq, NoeStreamKinds.Typing,
-            JsonSerializer.Serialize(new TypingPayload("thread", user, user, typing), NoeStreamingJsonContext.Default.TypingPayload));
-        Assert.Contains("Alice is typing", await Typing(1, "Alice", true), StringComparison.Ordinal);
-        Assert.Contains("Alice and Bob are typing", await Typing(2, "Bob", true), StringComparison.Ordinal);
-        string one = await Typing(3, "Alice", false);
+        Assert.Contains("Alice is typing", await TypingAsync(host, 1, "Alice", true), StringComparison.Ordinal);
+        Assert.Contains("Alice and Bob are typing", await TypingAsync(host, 2, "Bob", true), StringComparison.Ordinal);
+        string one = await TypingAsync(host, 3, "Alice", false);
         Assert.Contains("Bob is typing", one, StringComparison.Ordinal);
         Assert.Contains("\"_typing\":{\"thread\":\"Bob\"}", one, StringComparison.Ordinal);
-        string none = await Typing(4, "Bob", false);
+        string none = await TypingAsync(host, 4, "Bob", false);
         Assert.DoesNotContain("is typing", none, StringComparison.Ordinal);
         Assert.Contains("\"_typing\":{\"thread\":null}", none, StringComparison.Ordinal);
+        Assert.Contains("\"_presence\":{\"thread\":null}", none, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task L3_LateStopAppliesPerUserAndSurvivesReplayAfterFrameEviction()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        await TypingAsync(host, 1, "Alice", true);
+        await TypingAsync(host, 3, "Bob", true);
+        string stop = await TypingAsync(host, 2, "Alice", false);
+        Assert.Contains("Bob is typing", stop, StringComparison.Ordinal);
+        Assert.Contains("\"typingBy\":{\"Alice\":null}", stop, StringComparison.Ordinal);
+
+        var cache = host.Services.GetRequiredService<SharedSseFrameCache>();
+        cache.Clear();
+        string replay = await TypingAsync(host, 1, "Alice", true);
+        Assert.Contains("Bob is typing", replay, StringComparison.Ordinal);
+        Assert.Contains("\"typingBy\":{\"Alice\":null}", replay, StringComparison.Ordinal);
+
+        await TypingAsync(host, 4, "Bob", false);
+        cache.Clear();
+        string empty = await TypingAsync(host, 3, "Bob", true);
+        Assert.Contains("\"_typing\":{\"thread\":null}", empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task L3_TypistEvictionResetsTheOldestUserAndRetainsTheNewUser()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        for (int i = 1; i <= 64; i++)
+            await TypingAsync(host, i, $"user-{i}", true);
+        var signals = ReadSignals(await TypingAsync(host, 65, "user-65", true));
+        var users = signals.GetProperty("_presence").GetProperty("thread").GetProperty("typingBy");
+        Assert.Equal(JsonValueKind.Null, users.GetProperty("user-1").ValueKind);
+        Assert.Equal("user-65", users.GetProperty("user-65").GetString());
+        Assert.DoesNotContain("user-1", signals.GetProperty("_typing").GetProperty("thread").GetString()!.Split(", "));
+    }
+
+    [Fact]
+    public async Task L3_StopHistoryEvictionPreservesActiveAndRecentUserWatermarks()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        await TypingAsync(host, 2, "Alice", true);
+        for (int i = 1; i <= 150; i++)
+            await TypingAsync(host, 2 * i + 2, $"user-{i}", false);
+
+        string staleStop = await TypingAsync(host, 1, "Alice", false);
+        Assert.Contains("Alice is typing", staleStop, StringComparison.Ordinal);
+        string staleStart = await TypingAsync(host, 301, "user-150", true);
+        Assert.Contains("Alice is typing", staleStart, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task L3_ThreadEvictionResetsBothTypingSignals()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        await TypingAsync(host, 1, "Alice", true, "oldest");
+        for (int i = 2; i <= 1024; i++)
+        {
+            string thread = $"thread-{i}";
+            await TypingAsync(host, 2 * i, "Bob", true, thread);
+            var stop = ReadSignals(await TypingAsync(host, 2 * i + 1, "Bob", false, thread));
+            Assert.Equal(JsonValueKind.Null, stop.GetProperty("_presence").GetProperty(thread).ValueKind);
+            Assert.Equal(JsonValueKind.Null, stop.GetProperty("_typing").GetProperty(thread).ValueKind);
+        }
+        var signals = ReadSignals(await TypingAsync(host, 2050, "Bob", true, "newest"));
+        var presence = signals.GetProperty("_presence");
+        var typing = signals.GetProperty("_typing");
+        Assert.Equal(JsonValueKind.Null, presence.GetProperty("oldest").ValueKind);
+        Assert.Equal(JsonValueKind.Null, typing.GetProperty("oldest").ValueKind);
+        Assert.Equal("Bob", presence.GetProperty("newest").GetProperty("typingBy").GetProperty("Bob").GetString());
+        Assert.Equal("Bob", typing.GetProperty("newest").GetString());
+    }
+
+    private static Task<string> TypingAsync(AppTestHost host, long seq, string user, bool typing, string thread = "thread") =>
+        CaptureAsync(host, seq, NoeStreamKinds.Typing,
+            JsonSerializer.Serialize(new TypingPayload(thread, user, user, typing), NoeStreamingJsonContext.Default.TypingPayload));
+
+    private static JsonElement ReadSignals(string frame)
+    {
+        const string Prefix = "data: signals ";
+        string line = frame.Split('\n').Single(l => l.StartsWith(Prefix, StringComparison.Ordinal));
+        return JsonElement.Parse(line.AsSpan(Prefix.Length));
     }
 
     private static async Task<string> CaptureAsync(AppTestHost host, long seq, string kind, string json)

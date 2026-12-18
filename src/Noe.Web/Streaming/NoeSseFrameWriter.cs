@@ -52,13 +52,15 @@ public sealed class NoeSseFrameWriter(
 {
     private const int MaxTypingThreads = 1024;
     private const int MaxTypists = 64;
+    private const int MaxTypingWatermarks = 2 * MaxTypists;
     private readonly Lock _typingGate = new();
-    private readonly Dictionary<(WorkspaceId, ProjectId?, string), TypingState> _typing = [];
+    private readonly Dictionary<(WorkspaceId Workspace, ProjectId? Project, string Thread), TypingState> _typing = [];
 
     private sealed class TypingState
     {
-        public long LastSeq { get; set; } = -1;
-        public Dictionary<string, (long Seq, string Name)> Users { get; } = new(StringComparer.Ordinal);
+        public long LatestSeq { get; set; } = -1;
+        public Dictionary<string, long> Watermarks { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> Users { get; } = new(StringComparer.Ordinal);
     }
 
     public async ValueTask WriteAsync(StreamEntry entry, IDatastarFrameStream stream, NoeSseFrameContext context, CancellationToken ct)
@@ -229,61 +231,87 @@ public sealed class NoeSseFrameWriter(
         }), entry.Seq);
     }
 
-    private (string[] Names, string? Current, string? Removed) UpdateTyping(StreamEntry entry, TypingPayload p)
+    private (string[] Names, string? Current, string? RemovedUser, string? RemovedThread) UpdateTyping(StreamEntry entry, TypingPayload p)
     {
-        string? removed = null;
+        string? removedUser = null;
+        string? removedThread = null;
         lock (_typingGate)
         {
             var key = (entry.WorkspaceId, entry.ProjectId, p.ThreadId);
             if (!_typing.TryGetValue(key, out TypingState? state))
             {
                 if (_typing.Count >= MaxTypingThreads)
-                    _typing.Remove(_typing.MinBy(static t => t.Value.LastSeq).Key);
+                {
+                    var oldest = _typing.MinBy(static t => t.Value.LatestSeq).Key;
+                    _typing.Remove(oldest);
+                    // Never include a thread identifier from another scope in this shared frame.
+                    if (oldest.Workspace == entry.WorkspaceId && oldest.Project == entry.ProjectId)
+                        removedThread = oldest.Thread;
+                }
                 state = new TypingState();
                 _typing.Add(key, state);
             }
 
-            // A reconnect can replay an old entry after its frame has left the shared cache.
-            if (entry.Seq > state.LastSeq)
+            // A replay can arrive out of order across users, including after a stop left no active users.
+            if (!state.Watermarks.TryGetValue(p.UserId, out long lastSeq) || entry.Seq > lastSeq)
             {
-                state.LastSeq = entry.Seq;
+                state.LatestSeq = Math.Max(state.LatestSeq, entry.Seq);
+                state.Watermarks[p.UserId] = entry.Seq;
                 if (p.Typing && !string.IsNullOrWhiteSpace(p.DisplayName))
                 {
-                    state.Users[p.UserId] = (entry.Seq, p.DisplayName);
+                    state.Users[p.UserId] = p.DisplayName;
                     if (state.Users.Count > MaxTypists)
                     {
-                        removed = state.Users.MinBy(static u => u.Value.Seq).Key;
-                        state.Users.Remove(removed);
+                        removedUser = state.Users.Keys.MinBy(id => state.Watermarks[id])!;
+                        state.Users.Remove(removedUser);
                     }
                 }
                 else
                 {
                     state.Users.Remove(p.UserId);
                 }
+
+                // Retain all active watermarks and only the most recent inactive ones.
+                if (state.Watermarks.Count > MaxTypingWatermarks)
+                {
+                    var oldest = state.Watermarks.Where(u => !state.Users.ContainsKey(u.Key)).MinBy(static u => u.Value);
+                    state.Watermarks.Remove(oldest.Key);
+                }
             }
 
-            string? current = state.Users.TryGetValue(p.UserId, out var user) ? user.Name : null;
-            return (state.Users.Values.Select(static u => u.Name).ToArray(), current, removed);
+            return (state.Users.Values.ToArray(), state.Users.GetValueOrDefault(p.UserId), removedUser, removedThread);
         }
     }
 
     private async ValueTask<ReadOnlyMemory<byte>> TypingAsync(StreamEntry entry, CancellationToken ct)
     {
         TypingPayload p = Parse(entry, NoeStreamingJsonContext.Default.TypingPayload);
-        var (names, current, removed) = UpdateTyping(entry, p);
+        var (names, current, removedUser, removedThread) = UpdateTyping(entry, p);
         byte[] signals = DatastarSseFormatter.FormatPatchSignals(NoeStreamDom.WriteSignals(w =>
         {
             w.WriteStartObject("_presence");
-            w.WriteStartObject(p.ThreadId);
-            w.WriteStartObject("typingBy");
-            if (removed is not null)
-                w.WriteNull(removed);
-            w.WriteString(p.UserId, current);
-            w.WriteEndObject();
-            w.WriteEndObject();
+            if (removedThread is not null)
+                w.WriteNull(removedThread);
+            if (names.Length == 0)
+            {
+                // Deleting only the last user would leave an empty object per thread in Datastar.
+                w.WriteNull(p.ThreadId);
+            }
+            else
+            {
+                w.WriteStartObject(p.ThreadId);
+                w.WriteStartObject("typingBy");
+                if (removedUser is not null && removedUser != p.UserId)
+                    w.WriteNull(removedUser);
+                w.WriteString(p.UserId, current);
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
             w.WriteEndObject();
 
             w.WriteStartObject("_typing");
+            if (removedThread is not null)
+                w.WriteNull(removedThread);
             if (names.Length > 0)
                 w.WriteString(p.ThreadId, string.Join(", ", names));
             else
