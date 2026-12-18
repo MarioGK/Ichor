@@ -13,7 +13,8 @@
 # - Multi-stage linux/amd64 build.
 # - Nothing baked inside /home/node.
 
-ARG BASE_IMAGE=ghcr.io/mariogk/noe-sandbox-default:latest
+# Default matches local images.yml builds; override via --build-arg BASE_IMAGE=<private-registry-ref> as needed.
+ARG BASE_IMAGE=noe-sandbox-default:local
 FROM --platform=linux/amd64 ${BASE_IMAGE} AS vm-runtime
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -103,5 +104,9 @@ EXPOSE 18420
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
   CMD curl -fsS http://127.0.0.1:18420/_noe/livez >/dev/null || exit 1
+
+# Explicit root startup required for dockerd, persistent-disk ownership, and NetBird TUN;
+# entrypoint.sh drops `noe` to NOE_RUN_AS_USER=node (UID 1000) before exec.
+USER root
 
 ENTRYPOINT ["/opt/noe/bin/entrypoint.sh"]

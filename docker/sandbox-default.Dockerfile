@@ -14,29 +14,29 @@ ARG DEBIAN_VERSION=bookworm-slim
 ARG DOTNET_SDK_VERSION=11.0.100
 ARG DOTNET_SDK_SHA256=""
 ARG GO_VERSION=1.27.5
-ARG GO_SHA256=""
+ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 ARG NODE_VERSION=24.24.0
-ARG NODE_SHA256=""
+ARG NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
 ARG PNPM_VERSION=12.30.1
 ARG BUN_VERSION=1.4.5
-ARG BUN_SHA256=""
+ARG BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
 ARG UV_VERSION=0.14.0
-ARG UV_SHA256=""
+ARG UV_SHA256=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
 ARG GH_VERSION=2.108.0
-ARG GH_SHA256=""
+ARG GH_SHA256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
 ARG TTYD_VERSION=1.7.7
-ARG TTYD_SHA256=""
+ARG TTYD_SHA256=8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55
 ARG NETBIRD_VERSION=0.85.2
-ARG NETBIRD_SHA256=""
+ARG NETBIRD_SHA256=1bc4c4c2349919c64a3686df5c92ce4dd562a1d612d43d2af55035c656d0bf00
 ARG REQUIRE_PINNED_DIGESTS=false
 
 # Operator-build-arg hooks for vendor CLIs (private templates only; plan §2.2, §10.7)
 ARG INSTALL_VENDOR_CLIS=false
-ARG CLAUDE_CODE_VERSION=latest
-ARG CODEX_VERSION=latest
-ARG OPENCODE_VERSION=latest
+ARG CLAUDE_CODE_VERSION=2.1.352
+ARG CODEX_VERSION=0.179.0
+ARG OPENCODE_VERSION=2.6.4
 ARG OPENCODE_NPM_PACKAGE=@opencode/cli
-ARG PI_CODING_AGENT_VERSION=latest
+ARG PI_CODING_AGENT_VERSION=0.73.1
 ARG INSTALL_ANTIGRAVITY_ACP=false
 ARG ANTIGRAVITY_ACP_NPM_PACKAGE=""
 ARG ANTIGRAVITY_ACP_TARBALL_URL=""
@@ -288,15 +288,21 @@ RUN --mount=type=bind,source=.,target=/repo,ro \
       export DOTNET_CLI_HOME=/tmp/noe-build-home/.dotnet; \
       export NUGET_PACKAGES=/tmp/noe-build-home/.nuget; \
       export DOTNET_CLI_TELEMETRY_OPTOUT=1; \
-      mkdir -p "${HOME}" "${DOTNET_CLI_HOME}" "${NUGET_PACKAGES}"; \
+      mkdir -p "${HOME}" "${DOTNET_CLI_HOME}" "${NUGET_PACKAGES}" /tmp/noe-artifacts; \
+      /opt/dotnet/dotnet restore /repo/src/Noe.Host/Noe.Host.csproj \
+        -r linux-x64 \
+        -p:ArtifactsPath=/tmp/noe-artifacts \
+        -p:PublishReadyToRun=true; \
       /opt/dotnet/dotnet publish /repo/src/Noe.Host/Noe.Host.csproj \
         -c Release \
         -r linux-x64 \
+        --no-restore \
         --no-self-contained \
+        -p:ArtifactsPath=/tmp/noe-artifacts \
         -p:PublishReadyToRun=true \
         -o /opt/noe/bin; \
       chmod 0755 /opt/noe/bin/noe; \
-      rm -rf "${HOME}"; \
+      rm -rf "${HOME}" /tmp/noe-artifacts; \
     elif [[ -n "${NOE_BIN_URL}" ]]; then \
       /usr/local/bin/fetch-verified \
         "${NOE_BIN_URL}" \
@@ -471,6 +477,7 @@ ENV DOTNET_ROOT=/opt/dotnet \
     NOE_DEFAULTS_DIR=/opt/noe/defaults \
     NOE_MIGRATIONS_DIR=/opt/noe/home-migrations \
     NOE_NETBIRD_STATE_DIR=/home/node/.noe/netbird \
+    NOE_RUN_AS_USER=node \
     PATH="/opt/noe/bin:/opt/vendor-clis/bin:/opt/dotnet:/opt/go/bin:/opt/node/bin:/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # Verify /home/node was not polluted during build (Agent 37 mounts persistent disk here).
@@ -486,5 +493,11 @@ EXPOSE 18420
 # Never use /health (reserved by Agent 37 edge).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS http://127.0.0.1:18420/_noe/livez >/dev/null || exit 1
+
+# Starts as root so entrypoint.sh can chown a freshly mounted /home/node persistent disk
+# (kept empty in the image per Astra H10), initialize per-project UID homes, and start NetBird
+# kernel TUN when /dev/net/tun is present; entrypoint.sh then drops `noe` to NOE_RUN_AS_USER=node (UID 1000).
+# If launched directly as non-root `node` on a pre-chowned disk, entrypoint.sh skips root-only steps cleanly.
+USER root
 
 ENTRYPOINT ["/opt/noe/bin/entrypoint.sh"]

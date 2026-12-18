@@ -1278,10 +1278,11 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             CancellationToken? canceledBy = null;
             try
             {
+                var attemptStartMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
                 bool extended = await _queue.ExtendAsync(_lease, _visibility, ct).ConfigureAwait(false);
                 if (extended)
                 {
-                    long nextExpiryMs = _time.GetUtcNow().ToUnixTimeMilliseconds() + (long)_visibility.TotalMilliseconds;
+                    long nextExpiryMs = attemptStartMs + (long)_visibility.TotalMilliseconds;
                     UpdateExpiresAtMonotonic(nextExpiryMs);
                     status = ExtendStatus.Extended;
                     return status;
