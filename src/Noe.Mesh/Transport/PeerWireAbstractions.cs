@@ -241,6 +241,7 @@ public sealed class PeerTransportOptions
     public double BackoffJitterRatio { get; set; } = 0.2;
     public Func<double>? JitterSource { get; set; }
     public TimeSpan CloseHandshakeTimeout { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(10);
     public bool AutoReconnect { get; set; } = true;
     public int MaxReconnectAttempts { get; set; }
 }

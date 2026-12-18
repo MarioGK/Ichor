@@ -20,7 +20,24 @@ public sealed class JournalReplicationOptions
 
     /// <summary>Per-request timeout when replicating over <see cref="Noe.Abstractions.Mesh.IPeerTransport"/>.</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// When <see langword="true"/> (default, fail-closed), live replication and tip queries require
+    /// an <see cref="IAuthoritativeThreadOwnershipResolver"/> that resolves a known authoritative owner.
+    /// Set to <see langword="false"/> only for explicit legacy/test mode.
+    /// </summary>
+    public bool RequireAuthoritativeOwnership { get; set; } = true;
 }
+
+/// <summary>
+/// Committed transfer boundary authorizing bounded historical recovery of frames written under
+/// older owner epochs at offsets <c>&lt;= ByteEnd</c>. Frames past <see cref="ByteEnd"/> are
+/// strictly fenced to the live authoritative owner epoch.
+/// </summary>
+public sealed record CommittedHistoricalBoundary(
+    long ByteEnd,
+    Sha256Digest ExpectedDigest,
+    OwnerEpoch MaxHistoricalEpoch);
 
 /// <summary>
 /// Result of incrementally replicating a single thread journal generation.
@@ -89,7 +106,8 @@ internal sealed record ReplicationHeader(
     bool HasTip = false,
     long TipSeq = 0,
     long TipByteEnd = 0,
-    Sha256Digest? TipSha256 = null);
+    Sha256Digest? TipSha256 = null,
+    CommittedHistoricalBoundary? HistoricalBoundary = null);
 
 internal sealed record DecodedReplicationMessage(
     ReplicationMessageKind Kind,
