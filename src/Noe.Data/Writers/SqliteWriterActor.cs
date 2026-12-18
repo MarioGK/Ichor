@@ -136,7 +136,12 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                     batch.RemoveRange(0, processed);
                 }
             }
-            SqlitePragmaConfigurator.Optimize(connection);
+            try { SqlitePragmaConfigurator.Optimize(connection); }
+            catch (Exception error) when (error is SqliteException or InvalidOperationException)
+            {
+                // Shutdown maintenance is best effort. Always release the connection and file lock.
+                Trace.TraceWarning("SQLite shutdown optimization failed: {0}", error.Message);
+            }
         }
         catch (Exception error)
         {
@@ -267,27 +272,36 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
 
         long seq = 0;
-        if (succeeded > 0)
+        try
         {
-            seq = CommitNotifier.AllocateSequence(_notifier);
-            _diagnostics.Committed(seq, commitStarted);
-        }
-
-        _diagnostics.Batch(count);
-        for (int i = 0; i < count; i++)
-        {
-            var write = batch[i];
-            if (write.Error is { } error)
-                write.Fail(error);
-            else
+            if (succeeded > 0)
             {
-                write.Unit!.PostCommitCommitSeq = seq;
-                write.Succeed();
+                seq = CommitNotifier.AllocateSequence(_notifier);
+                _diagnostics.Committed(seq, commitStarted);
+                if (topics.Count > 0)
+                    _notifier.Publish([.. topics], seq);
             }
         }
-
-        if (topics.Count > 0)
-            _notifier.Publish([.. topics], seq);
+        catch (Exception error)
+        {
+            // COMMIT is durable. A broken notifier must never prompt a caller to repeat a write.
+            Trace.TraceWarning("SQLite post-commit notification failed: {0}", error.Message);
+        }
+        finally
+        {
+            _diagnostics.Batch(count);
+            for (int i = 0; i < count; i++)
+            {
+                var write = batch[i];
+                if (write.Error is { } error)
+                    write.Fail(error);
+                else
+                {
+                    write.Unit!.PostCommitCommitSeq = seq;
+                    write.Succeed();
+                }
+            }
+        }
         return count;
     }
 

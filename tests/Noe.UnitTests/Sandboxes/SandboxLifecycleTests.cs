@@ -52,14 +52,14 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
     private readonly ISandboxPeerStateObserver _observer = Substitute.For<ISandboxPeerStateObserver>();
     private AuthorityTerm _currentTerm = Term;
     private bool _follower;
-    private bool _guardAllows = true;
+    private Func<bool> _guardAllows = () => true;
     private SandboxInventory _data = new([Thread("active", ThreadVisibility.Active),
         Thread("settled", ThreadVisibility.Settled), Thread("archived", ThreadVisibility.Archived)],
         ["scratch"], [Sha256Digest.Compute("artifact")]);
 
     private static HostedThread Thread(string id, ThreadVisibility visibility) =>
         new(new(id), new("project"), visibility, new(3), 302, Sha256Digest.Compute(id), [Sha256Digest.Compute("attachment")],
-            ["refs/noe/ckpt/1"], true, Sha256Digest.Compute("bundle"), []);
+            ["refs/noe/checkpoints/1"], true, Sha256Digest.Compute("bundle"), []);
 
     public SandboxLifecycleTests()
     {
@@ -68,7 +68,7 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
             .AddSingleton(_drain).AddSingleton(_heartbeat).AddSingleton(_observer)
             .AddNoeSqliteWriters(_directory.FullName, new() { MaxBatchDelay = TimeSpan.Zero })
             .AddSingleton<Func<IWriteUnit, AuthorityTerm, bool>>((unit, term) =>
-                unit.Transaction.Connection == unit.Connection && _guardAllows && term == _currentTerm)
+                unit.Transaction.Connection == unit.Connection && _guardAllows() && term == _currentTerm)
             .AddNoeQueueEngine().AddNoeLedger(() => _follower ? throw new InvalidOperationException("Follower") : _currentTerm)
             .AddNoeSandboxLifecycle(evacuation: new() { ExpectedAnchorPeerId = new("anchor") })
             .BuildServiceProvider();
@@ -469,12 +469,12 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
     [Fact]
     public async Task TransactionGuardRejectsDrainAndWakeDespiteCachedTerm()
     {
-        _guardAllows = false;
+        _guardAllows = () => false;
         Assert.False((await _arbiter.TrySleepAsync(Id, Term)).IsSuccess);
         Assert.Empty(_events);
-        _guardAllows = true;
+        _guardAllows = () => true;
         await Sleep();
-        _guardAllows = false;
+        _guardAllows = () => false;
         Assert.False((await _arbiter.WakeAsync(Id, Term, "run", default)).IsSuccess);
         await _provider.DidNotReceiveWithAnyArgs().StartAsync(default, default);
     }
@@ -613,13 +613,13 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         var due = (await _store.GetStatusAsync(Id)).DeadlineUtc!.Value;
         _clock.SetUtcNow(due);
         await WriteSql($"UPDATE restore_drills SET executed_at_ms = {_clock.GetUtcNow().ToUnixTimeMilliseconds()}");
-        _guardAllows = false;
+        _guardAllows = () => false;
         await Worker.StartAsync(default);
         try
         {
             Assert.Equal(due, (await _store.GetStatusAsync(Id)).DeadlineUtc);
             await _provider.DidNotReceiveWithAnyArgs().DeleteAsync(default, default, default);
-            _guardAllows = true;
+            _guardAllows = () => true;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             while ((await _store.GetStatusAsync(Id, timeout.Token)).State == SandboxState.Sleeping)
             {
@@ -986,6 +986,39 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LosingAuthorityWhileRearmingDeadLetterDoesNotStopNextDelivery()
+    {
+        await Hold(HoldKind.ActiveTurn);
+        var original = (await _store.GetStatusAsync(Id)).DeadlineUtc!.Value;
+        Assert.Equal(1, await WriteSql("UPDATE queue_items SET max_attempts = 1 WHERE status = 'ready'"));
+        var lostAuthority = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _heartbeat.SendAsync(External, 18420, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            // Let the post-NACK authority check succeed, then fence the rearm transaction.
+            int checks = 0;
+            _guardAllows = () =>
+            {
+                if (++checks != 2)
+                    return true;
+                lostAuthority.SetResult();
+                return false;
+            };
+            return Task.FromResult(false);
+        }, _ => Task.FromResult(true));
+        await Worker.StartAsync(default);
+        try
+        {
+            _clock.SetUtcNow(original);
+            await lostAuthority.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(original, (await _store.GetStatusAsync(Id)).DeadlineUtc);
+            await _store.ReconcileDeadlinesAsync();
+            await WaitUntil(s => s.DeadlineUtc > original);
+            await _heartbeat.Received(2).SendAsync(External, 18420, Arg.Any<CancellationToken>());
+        }
+        finally { await Worker.StopAsync(default); }
+    }
+
+    [Fact]
     public async Task DeadlineWorkerSendsHeartbeatThenSleepsOnceAfterRelease()
     {
         var held = await Hold(HoldKind.ActiveTurn);
@@ -1192,6 +1225,62 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateSandboxDeleteResultCannotSettleAnotherDispatch(bool timedOut)
+    {
+        await Verified();
+        var sqlite = _services.GetRequiredService<SqliteExecutionLedger>();
+        _provider.GetAsync(External, Arg.Any<CancellationToken>()).Returns(Observed(SandboxState.Sleeping));
+        _provider.DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            // A recovery actor has already started attempt two when the first response arrives.
+            var first = Assert.Single(await sqlite.ListUnsettledAsync().ToListAsync(), e => e.EffectKind == "sbx-delete");
+            await sqlite.MarkOutcomeUnknownAsync(first.EffectId, "response delayed", first.Attempts);
+            await sqlite.AuthorizeDispatchRetryAsync(first.EffectId, first.Attempts, Term);
+            if (timedOut)
+                throw new TimeoutException();
+        }, _ => Task.CompletedTask);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.DeleteWithEvacuationAsync(Id, Term).AsTask());
+        var second = Assert.Single(await sqlite.ListUnsettledAsync().ToListAsync(), e => e.EffectKind == "sbx-delete");
+        Assert.Equal(2, second.Attempts);
+        Assert.Equal(EffectState.Dispatched, second.EffectState);
+        Assert.Equal(SandboxState.Deleting, (await _store.GetStatusAsync(Id)).State);
+        await _mesh.DidNotReceiveWithAnyArgs().DeletePeerAsync("", default);
+
+        Assert.True((await _service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var confirmed = await sqlite.GetEffectAsync(second.EffectId);
+        Assert.Equal(3, confirmed.Attempts);
+        Assert.Equal(EffectState.Confirmed, confirmed.EffectState);
+    }
+
+    [Fact]
+    public async Task UnknownPeerDeleteRequiresCurrentAttemptEvenAfterTwoLostResponses()
+    {
+        await Verified();
+        var identity = new MeshPeerIdentity(new(PeerId.New(), PeerIncarnationId.New()), Peer, "100.64.0.1", Sha256Digest.New());
+        _mesh.ListPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            new[] { new MeshPeer(identity, NodeRole.Sandbox, PeerTrustLevel.Sandbox, false) });
+        _mesh.DeletePeerAsync(Peer, Arg.Any<CancellationToken>()).Returns(
+            Task.FromException(new TimeoutException()), Task.FromException(new TimeoutException()), Task.CompletedTask);
+        Assert.True((await _service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var first = Assert.Single(await _ledger.ListUnsettledAsync(default).ToListAsync());
+        Assert.False(await _service.RetryNetBirdPeerDeleteAsync(first, Term, default));
+        var second = Assert.Single(await _ledger.ListUnsettledAsync(default).ToListAsync());
+        Assert.Equal(2, second.Attempts);
+        Assert.Equal(EffectState.OutcomeUnknown, second.EffectState);
+
+        Assert.False(await _service.RetryNetBirdPeerDeleteAsync(first, Term, default));
+        await _mesh.Received(2).DeletePeerAsync(Peer, Arg.Any<CancellationToken>());
+        Assert.True(await _service.RetryNetBirdPeerDeleteAsync(second, Term, default));
+        var final = await _services.GetRequiredService<SqliteExecutionLedger>().GetEffectAsync(first.EffectId);
+        Assert.Equal(3, final.Attempts);
+        Assert.Equal(EffectState.Confirmed, final.EffectState);
+        await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task QuorumLedgerPlansBothDeletesAtomicallyAndRequiresFreshAuthorityForUnknownRetry()
     {
@@ -1255,7 +1344,7 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         ledger.ReconcileAsync(unknown.EffectId, Arg.Any<CancellationToken>())
             .Returns(call => _ledger.ReconcileAsync(unknown.EffectId, call.Arg<CancellationToken>()));
         if (ledger is IDispatchRetryAuthorizer retry)
-            retry.AuthorizeDispatchRetryAsync(unknown.EffectId, Term, Arg.Any<CancellationToken>()).Returns(unknown);
+            retry.AuthorizeDispatchRetryAsync(unknown.EffectId, unknown.Attempts, Term, Arg.Any<CancellationToken>()).Returns(unknown);
 
         Assert.False((await WithLedger(ledger).DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
         await _provider.Received(1).GetAsync(External, Arg.Any<CancellationToken>());

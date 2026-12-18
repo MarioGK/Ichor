@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
@@ -83,6 +84,23 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
     {
         await new NoeDbInitializer().InitializeAsync(Path.Combine(AnchorDir, "noe.db"), AnchorDir);
         await RegisterAsync(Store);
+        await _services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+        {
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = """
+                INSERT INTO thread_owners
+                    (thread_id, owner_epoch, owner_peer_id, authority_term, authority_log_index, committed_at_ms)
+                VALUES ($active, $epoch, $guest, $term, 1, $now), ($archived, $epoch, $guest, $term, 2, $now)
+                """;
+            command.Parameters.Add(new SqliteParameter("$active", Active.Value));
+            command.Parameters.Add(new SqliteParameter("$archived", Archived.Value));
+            command.Parameters.Add(new SqliteParameter("$epoch", Epoch.Value));
+            command.Parameters.Add(new SqliteParameter("$guest", _guest.PeerId.Value));
+            command.Parameters.Add(new SqliteParameter("$term", Term.Value));
+            command.Parameters.Add(new SqliteParameter("$now", _clock.GetUtcNow().ToUnixTimeMilliseconds()));
+            return ValueTask.FromResult(command.ExecuteNonQuery());
+        });
 
         using var content = new MemoryStream(Attachment);
         Assert.Equal(Digest, (await _guestCas.StageAsync(content)).Digest);
@@ -180,7 +198,8 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
             ownership.GetAuthoritativeOwnershipAsync(thread, Arg.Any<CancellationToken>())
                 .Returns(new ThreadOwnership(thread, _guest.PeerId, Epoch));
         var receiver = new JournalAttachmentReplicator(_anchor.PeerId, _services.GetRequiredService<ThreadJournalStore>(),
-            AnchorCas, _services.GetRequiredService<IJournalReferenceStore>(), timeProvider: _clock, ownershipResolver: ownership);
+            AnchorCas, _services.GetRequiredService<IJournalReferenceStore>(), timeProvider: _clock, ownershipResolver: ownership,
+            journalWriter: _services.GetRequiredService<ISqliteWriteExecutor>());
         foreach (var entry in manifest.Threads)
             receiver.RegisterExpectedGeneration(entry.ThreadId, entry.JournalGeneration);
 

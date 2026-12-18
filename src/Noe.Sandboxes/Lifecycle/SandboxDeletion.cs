@@ -115,8 +115,8 @@ public sealed partial class SandboxEvacuationService
                 if (present is null || present.State == SandboxState.Deleted)
                 {
                     if (effect.EffectState == EffectState.Planned)
-                        await execution.MarkDispatchedAsync(effect.EffectId, term, ct);
-                    effect = await execution.ConfirmAsync(effect.EffectId, new("""{"sandbox":"absent"}""", 404), ct);
+                        effect = await execution.MarkDispatchedAsync(effect.EffectId, term, ct);
+                    effect = await ConfirmAttempt(execution, effect, new("""{"sandbox":"absent"}""", 404), ct);
                 }
                 else
                 {
@@ -125,7 +125,13 @@ public sealed partial class SandboxEvacuationService
                     if (!renewed.IsSuccess)
                         return Refuse<DeletionReceipt>(renewed.Error.Message);
                     if (effect.EffectState != EffectState.Failed)
-                        await execution.FailAsync(effect.EffectId, new("Superseded after management confirmed presence."), ct);
+                    {
+                        var failure = new EffectFailure("Superseded after management confirmed presence.");
+                        if (execution is IAttemptSettlement settlement)
+                            await settlement.FailAsync(effect.EffectId, failure, effect.Attempts, ct);
+                        else
+                            await execution.FailAsync(effect.EffectId, failure, ct);
+                    }
                     receipt = renewed.Value.Receipt;
                     effect = await execution.PlanAsync(renewed.Value.Sandbox, ct);
                 }
@@ -137,8 +143,8 @@ public sealed partial class SandboxEvacuationService
                 var observed = await new SandboxDeleteReconciler(provider()).ReconcileAsync(effect, ct);
                 if (observed.Outcome == ReconcileOutcome.Confirmed)
                 {
-                    await execution.MarkDispatchedAsync(effect.EffectId, term, ct);
-                    effect = await execution.ConfirmAsync(effect.EffectId, observed.Receipt!, ct);
+                    effect = await execution.MarkDispatchedAsync(effect.EffectId, term, ct);
+                    effect = await ConfirmAttempt(execution, effect, observed.Receipt!, ct);
                 }
             }
             if (!await Dispatch(execution, effect, term,
@@ -290,7 +296,8 @@ public sealed partial class SandboxEvacuationService
             if (intent is null || prior is not null && prior.IntentKey != intent.IntentKey)
                 return false;
             var record = await ledger().PlanAsync(intent, ct);
-            return (prior is null || prior.EffectId == record.EffectId) && await DeletePeer(record, term, ct);
+            return (prior is null || prior.EffectId == record.EffectId && prior.Attempts == record.Attempts) &&
+                await DeletePeer(record, term, ct);
         }
         finally { gate.Release(); }
     }
@@ -312,6 +319,12 @@ public sealed partial class SandboxEvacuationService
         }, CancellationToken.None);
     }
 
+    private static ValueTask<EffectRecord> ConfirmAttempt(IExecutionLedger ledger, EffectRecord effect,
+        ExternalReceipt receipt, CancellationToken ct) =>
+        ledger is IAttemptSettlement settlement
+            ? settlement.ConfirmAsync(effect.EffectId, receipt, effect.Attempts, ct)
+            : ledger.ConfirmAsync(effect.EffectId, receipt, ct);
+
     private static async ValueTask<bool> Dispatch(IExecutionLedger ledger, EffectRecord effect, AuthorityTerm term,
         Func<bool, ValueTask<bool>> authorized, Func<CancellationToken, Task> delete, CancellationToken ct)
     {
@@ -332,10 +345,10 @@ public sealed partial class SandboxEvacuationService
             if (ledger is not IDispatchRetryAuthorizer authorizer || !await authorized(false))
                 return false;
             EffectRecord retry;
-            try { retry = await authorizer.AuthorizeDispatchRetryAsync(effect.EffectId, term, ct); }
-            catch (StaleAuthorityTermException) { return false; }
+            try { retry = await authorizer.AuthorizeDispatchRetryAsync(effect.EffectId, effect.Attempts, term, ct); }
+            catch (InvalidOperationException) { return false; } // Authority or attempt changed after the lookup.
             if (retry is not { EffectState: EffectState.Dispatched } || retry.EffectId != effect.EffectId ||
-                retry.DispatchedTerm != term || retry.Attempts <= effect.Attempts)
+                retry.DispatchedTerm != term || retry.Attempts != effect.Attempts + 1)
                 return false;
             effect = retry;
         }
@@ -351,13 +364,16 @@ public sealed partial class SandboxEvacuationService
         catch (Exception ex) when (SandboxDeleteReconciler.IsNotFound(ex)) { response = 404; }
         catch (Exception ex)
         {
-            if (effect.EffectState == EffectState.Dispatched)
-                await ledger.MarkOutcomeUnknownAsync(effect.EffectId, $"Unconfirmed DELETE ({ex.GetType().Name}).", CancellationToken.None);
+            var reason = $"Unconfirmed DELETE ({ex.GetType().Name}).";
+            if (ledger is IAttemptSettlement settlement)
+                await settlement.MarkOutcomeUnknownAsync(effect.EffectId, reason, effect.Attempts, CancellationToken.None);
+            else
+                await ledger.MarkOutcomeUnknownAsync(effect.EffectId, reason, CancellationToken.None);
             if (ex is OperationCanceledException && ct.IsCancellationRequested)
                 throw;
             return false;
         }
-        await ledger.ConfirmAsync(effect.EffectId, new("""{"deleted":true}""", response), CancellationToken.None);
+        await ConfirmAttempt(ledger, effect, new("""{"deleted":true}""", response), CancellationToken.None);
         return true;
     }
 }

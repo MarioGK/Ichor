@@ -10,6 +10,7 @@ public sealed class SqliteReadConnectionPool(string databasePath, SqliteWriterOp
     {
         DataSource = Path.GetFullPath(databasePath),
         Mode = SqliteOpenMode.ReadOnly,
+        DefaultTimeout = 5,
         Pooling = true
     }.ToString();
     private int _disposed;
