@@ -81,11 +81,7 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        // The full drill uses the runtime D07/D08 schemas. On InitialCreate the ledger queries
-        // effects.state (migrated as effect_state) and D08/D14 read journal_refs.sha256 (migrated
-        // as frame_sha256 with a per-frame key). Exercise the migrated S04 catalog separately.
-        await _services.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
-        await ((SqliteJournalReferenceStore)_services.GetRequiredService<IJournalReferenceStore>()).EnsureSchemaAsync();
+        await new NoeDbInitializer().InitializeAsync(Path.Combine(AnchorDir, "noe.db"), AnchorDir);
         await RegisterAsync(Store);
 
         using var content = new MemoryStream(Attachment);
@@ -179,8 +175,12 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
         Assert.True(await inbound.AttachChannelAsync(server));
 
         var sender = new JournalAttachmentReplicator(_guest.PeerId, _guestJournals, _guestCas, _guestRefs, timeProvider: _clock);
+        var ownership = Substitute.For<IAuthoritativeThreadOwnershipResolver>();
+        foreach (var thread in new[] { Active, Archived })
+            ownership.GetAuthoritativeOwnershipAsync(thread, Arg.Any<CancellationToken>())
+                .Returns(new ThreadOwnership(thread, _guest.PeerId, Epoch));
         var receiver = new JournalAttachmentReplicator(_anchor.PeerId, _services.GetRequiredService<ThreadJournalStore>(),
-            AnchorCas, _services.GetRequiredService<IJournalReferenceStore>());
+            AnchorCas, _services.GetRequiredService<IJournalReferenceStore>(), timeProvider: _clock, ownershipResolver: ownership);
         foreach (var entry in manifest.Threads)
             receiver.RegisterExpectedGeneration(entry.ThreadId, entry.JournalGeneration);
 
@@ -303,7 +303,9 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
         Assert.Empty(result.ReplicatedAttachments);
         Assert.False(AnchorCas.Exists(Digest));
         Assert.False(AnchorCas.Exists(Sha256Digest.Compute(corrupt)));
-        Assert.Empty(Directory.EnumerateFiles(AnchorCas.TempDirectoryPath));
+        // The sender can catch corruption before the anchor even creates its staging directory.
+        if (Directory.Exists(AnchorCas.TempDirectoryPath))
+            Assert.Empty(Directory.EnumerateFileSystemEntries(AnchorCas.TempDirectoryPath));
 
         var journals = result.ThreadAcks.Select(a => new EvacuationThreadAck(a.Ownership.ThreadId,
             a.Generation, a.ByteLength, a.Sha256, null, [])).ToArray();

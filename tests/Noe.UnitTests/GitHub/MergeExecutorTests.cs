@@ -194,25 +194,6 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         var initializer = new NoeDbInitializer();
         Assert.True((await initializer.InitializeAsync(path, _directory.FullName)).Created);
         _services = BuildServices(path, durable: true);
-        var ledgerSchema = _services.GetRequiredService<LedgerSchemaInitializer>();
-        try { await ledgerSchema.InitializeAsync(); }
-        catch (SqliteException ex) when (ex.Message.Contains("no such column: state", StringComparison.Ordinal))
-        {
-            // InitialCreate v1 uses effect_state, while the standalone ledger expects state.
-            // Keep the migrated verification, merge and queue tables and use the real ledger
-            // initializer for its two incompatible, still-empty tables in this fresh fixture.
-            await _services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
-            {
-                using var command = unit.Connection.CreateCommand();
-                command.Transaction = unit.Transaction;
-                command.CommandText = """
-                    ALTER TABLE effects RENAME TO initial_effects;
-                    ALTER TABLE effect_attempts RENAME TO initial_effect_attempts;
-                    """;
-                return ValueTask.FromResult(command.ExecuteNonQuery());
-            });
-            await ledgerSchema.InitializeAsync();
-        }
 
         var request = await VerifyAsync(protect: true);
         var binding = new RoundBinding(request.RoundKey, Head, InitialBase, Digest, false);

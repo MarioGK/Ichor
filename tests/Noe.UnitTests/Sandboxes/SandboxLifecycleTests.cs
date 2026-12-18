@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
@@ -7,9 +8,12 @@ using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
+using Noe.Authority.ModeB;
 using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Sandboxes;
+using Noe.Data;
 using Noe.Data.Writers;
 using Noe.Ledger;
 using Noe.Mesh.Transport;
@@ -37,13 +41,13 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
     private readonly IMeshProvider _mesh = Substitute.For<IMeshProvider>();
     private readonly ISandboxDrainHook _drain = Substitute.For<ISandboxDrainHook>();
     private readonly ISandboxHeartbeat _heartbeat = Substitute.For<ISandboxHeartbeat>();
-    private readonly SqliteSandboxEvacuationInventory _inventory;
+    private SqliteSandboxEvacuationInventory _inventory => _services.GetRequiredService<SqliteSandboxEvacuationInventory>();
     private readonly ServiceProvider _services;
-    private readonly SandboxLifecycleStore _store;
-    private readonly SandboxLifecycleArbiter _arbiter;
-    private readonly SandboxEvacuationService _service;
-    private readonly INoeQueue _queue;
-    private readonly IExecutionLedger _ledger;
+    private SandboxLifecycleStore _store => _services.GetRequiredService<SandboxLifecycleStore>();
+    private SandboxLifecycleArbiter _arbiter => _services.GetRequiredService<SandboxLifecycleArbiter>();
+    private SandboxEvacuationService _service => _services.GetRequiredService<SandboxEvacuationService>();
+    private INoeQueue _queue => _services.GetRequiredService<INoeQueue>();
+    private IExecutionLedger _ledger => _services.GetRequiredService<IExecutionLedger>();
     private readonly List<string> _events = [];
     private readonly ISandboxPeerStateObserver _observer = Substitute.For<ISandboxPeerStateObserver>();
     private AuthorityTerm _currentTerm = Term;
@@ -68,12 +72,6 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
             .AddNoeQueueEngine().AddNoeLedger(() => _follower ? throw new InvalidOperationException("Follower") : _currentTerm)
             .AddNoeSandboxLifecycle(evacuation: new() { ExpectedAnchorPeerId = new("anchor") })
             .BuildServiceProvider();
-        _store = _services.GetRequiredService<SandboxLifecycleStore>();
-        _arbiter = _services.GetRequiredService<SandboxLifecycleArbiter>();
-        _service = _services.GetRequiredService<SandboxEvacuationService>();
-        _queue = _services.GetRequiredService<INoeQueue>();
-        _ledger = _services.GetRequiredService<IExecutionLedger>();
-        _inventory = _services.GetRequiredService<SqliteSandboxEvacuationInventory>();
         _drain.FlushAndCloseConnectionsAsync(Id, Arg.Any<CancellationToken>()).Returns(_ =>
         {
             _events.Add("closed");
@@ -91,7 +89,7 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await _services.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
+        await new NoeDbInitializer().InitializeAsync(Path.Combine(_directory.FullName, "noe.db"), _directory.FullName);
         await _store.InitializeAsync();
         await WriteSql($"""
             INSERT INTO restore_drills(drill_id,backup_manifest_id,target_kind,outcome,duration_ms,verified_rows,
@@ -1192,6 +1190,77 @@ public sealed class SandboxLifecycleTests : IAsyncLifetime
         Assert.True(await _service.RetryNetBirdPeerDeleteAsync(peer, Term, default));
         Assert.Empty(await _ledger.ListUnsettledAsync(default).ToListAsync());
         await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task QuorumLedgerPlansBothDeletesAtomicallyAndRequiresFreshAuthorityForUnknownRetry()
+    {
+        await Verified();
+        var guard = Substitute.For<IAsyncAuthorityDispatchGuard>();
+        guard.EnsureCanDispatchAsync(Term, Arg.Any<CancellationToken>()).Returns(true, false, true);
+        var sqlite = new SqliteExecutionLedger(_services.GetRequiredService<ISqliteWriteExecutor>(),
+            _services.GetServices<IEffectReconciler>(), _clock, () => Term, dispatchGuard: guard);
+        // Use the actual Mode B wrapper over the fixture writer, without starting a voter.
+        var voters = Enumerable.Range(1, 3).Select(i => new QuorumVoter(PeerId.New(),
+            new IPEndPoint(IPAddress.Loopback, 8000 + i), NodeRole.Worker, true)).ToArray();
+        await using var services = new ServiceCollection().AddSingleton(sqlite)
+            .AddNoeAuthorityModeB(new(voters[0].PeerId, voters, _directory.FullName)).BuildServiceProvider();
+        var ledger = services.GetRequiredService<IExecutionLedger>();
+        var service = WithLedger(ledger);
+        await WriteSql("""
+            CREATE TRIGGER reject_peer BEFORE INSERT ON effects WHEN NEW.effect_kind = 'nb-delete'
+            BEGIN SELECT RAISE(ABORT, 'peer plan failed'); END
+            """);
+        await Assert.ThrowsAsync<SqliteException>(() => service.DeleteWithEvacuationAsync(Id, Term).AsTask());
+        Assert.Equal(SandboxState.Sleeping, (await _store.GetStatusAsync(Id)).State);
+        Assert.Empty(await ledger.ListUnsettledAsync(default).ToListAsync());
+        await WriteSql("DROP TRIGGER reject_peer");
+
+        _provider.DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new TimeoutException()), Task.CompletedTask);
+        _provider.GetAsync(External, Arg.Any<CancellationToken>()).Returns(Observed(SandboxState.Sleeping));
+        Assert.False((await service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var unknown = Assert.Single(await ledger.ListUnsettledAsync(default).ToListAsync(), e => e.EffectKind == "sbx-delete");
+        Assert.Equal(EffectState.OutcomeUnknown, unknown.EffectState);
+        Assert.False((await service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        await guard.Received(2).EnsureCanDispatchAsync(Term, Arg.Any<CancellationToken>());
+        await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+        Assert.Equal(1, (await sqlite.GetEffectAsync(unknown.EffectId)).Attempts);
+
+        Assert.True((await service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var confirmed = await sqlite.GetEffectAsync(unknown.EffectId);
+        Assert.Equal(EffectState.Confirmed, confirmed.EffectState);
+        Assert.Equal(2, confirmed.Attempts);
+        await _provider.Received(2).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+        await _mesh.Received(1).DeletePeerAsync(Peer, Arg.Any<CancellationToken>());
+    }
+
+    private SandboxEvacuationService WithLedger(IExecutionLedger ledger) =>
+        new(_store, _inventory, () => _arbiter, () => _provider, () => ledger, _mesh, _services.GetRequiredService<IRestoreDrillGate>());
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnknownDeleteRefusesMissingAuthorizerOrUndispatchedResult(bool hasAuthorizer)
+    {
+        await Verified();
+        _provider.DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new TimeoutException()));
+        Assert.False((await _service.DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        var unknown = Assert.Single(await _ledger.ListUnsettledAsync(default).ToListAsync(), e => e.EffectKind == "sbx-delete");
+        _provider.GetAsync(External, Arg.Any<CancellationToken>()).Returns(Observed(SandboxState.Sleeping));
+        var ledger = hasAuthorizer ? Substitute.For<IExecutionLedger, IDispatchRetryAuthorizer>() : Substitute.For<IExecutionLedger>();
+        ledger.PlanAsync(Arg.Any<EffectIntent>(), Arg.Any<CancellationToken>())
+            .Returns(call => _ledger.PlanAsync(call.Arg<EffectIntent>(), call.Arg<CancellationToken>()));
+        ledger.ReconcileAsync(unknown.EffectId, Arg.Any<CancellationToken>())
+            .Returns(call => _ledger.ReconcileAsync(unknown.EffectId, call.Arg<CancellationToken>()));
+        if (ledger is IDispatchRetryAuthorizer retry)
+            retry.AuthorizeDispatchRetryAsync(unknown.EffectId, Term, Arg.Any<CancellationToken>()).Returns(unknown);
+
+        Assert.False((await WithLedger(ledger).DeleteWithEvacuationAsync(Id, Term)).IsSuccess);
+        await _provider.Received(1).GetAsync(External, Arg.Any<CancellationToken>());
+        await _provider.Received(1).DeleteAsync(External, Arg.Any<DeletionReceiptId>(), Arg.Any<CancellationToken>());
+        Assert.Equal(SandboxState.Deleting, (await _store.GetStatusAsync(Id)).State);
     }
 
     [Fact]

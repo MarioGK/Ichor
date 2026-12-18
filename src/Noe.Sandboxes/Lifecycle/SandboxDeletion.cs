@@ -250,13 +250,12 @@ public sealed partial class SandboxEvacuationService
     {
         var sandbox = DeleteIntent(box, receipt);
         var peer = PeerIntent(box);
-        // The SQLite ledger shares the receipt and Deleting transaction. The quorum
-        // wrapper needs to expose this same write-unit planning operation.
-        if (execution is SqliteExecutionLedger sqlite)
+        // Commit both intents with the receipt and Deleting transition, including in Mode B.
+        if (execution is ITransactionalEffectPlanner planner)
         {
-            sqlite.Plan(box.Db.Unit, sandbox);
+            planner.Plan(box.Db.Unit, sandbox);
             if (peer is not null)
-                sqlite.Plan(box.Db.Unit, peer);
+                planner.Plan(box.Db.Unit, peer);
         }
         if (peer is not null)
         {
@@ -329,8 +328,16 @@ public sealed partial class SandboxEvacuationService
             var result = await ledger.ReconcileAsync(effect.EffectId, ct);
             if (result.Outcome != ReconcileOutcome.Retryable || effect.DispatchedTerm != term)
                 return result.Outcome == ReconcileOutcome.Confirmed;
-            // Retry only a previously dispatched idempotent DELETE, after GET proves it still exists.
-            effect = effect with { EffectState = EffectState.OutcomeUnknown };
+            // GET established presence. A retry still needs live evidence and its own fenced attempt.
+            if (ledger is not IDispatchRetryAuthorizer authorizer || !await authorized(false))
+                return false;
+            EffectRecord retry;
+            try { retry = await authorizer.AuthorizeDispatchRetryAsync(effect.EffectId, term, ct); }
+            catch (StaleAuthorityTermException) { return false; }
+            if (retry is not { EffectState: EffectState.Dispatched } || retry.EffectId != effect.EffectId ||
+                retry.DispatchedTerm != term || retry.Attempts <= effect.Attempts)
+                return false;
+            effect = retry;
         }
         else
             return false;
