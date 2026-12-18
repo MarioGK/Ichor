@@ -71,6 +71,11 @@ public sealed partial class NoeHostGuardsMiddleware
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
         var remote = context.Connection.RemoteIpAddress;
+        if (remote is not null && remote.IsIPv4MappedToIPv6)
+        {
+            remote = remote.MapToIPv4();
+        }
+
         var guardOptions = _guard.Options;
 
         var decision = _guard.Evaluate(new HostGuardRequest(
@@ -140,12 +145,15 @@ public sealed partial class NoeHostGuardsMiddleware
 
     private async ValueTask<PeerId?> ResolvePeerAsync(IPAddress? remote, CancellationToken ct)
     {
-        if (!_options.ResolveMeshPeer || _mesh is null || remote is null || IPAddress.IsLoopback(remote))
+        if (!_options.ResolveMeshPeer || _mesh is null || remote is null)
+            return null;
+
+        var address = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
+        if (IPAddress.IsLoopback(address))
             return null;
 
         try
         {
-            var address = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
             var identity = await _mesh.ResolvePeerByAddressAsync(address, ct);
             return identity?.Peer.PeerId;
         }

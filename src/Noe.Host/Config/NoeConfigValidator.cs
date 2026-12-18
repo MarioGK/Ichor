@@ -28,8 +28,34 @@ public static partial class NoeConfigValidator
         return v.Errors;
     }
 
-    /// <summary>True for a vault reference name (never a literal secret): <c>[a-z0-9][a-z0-9._/-]{0,127}</c>.</summary>
-    public static bool IsSecretReference(string value) => SecretReferenceRegex().IsMatch(value);
+    /// <summary>
+    /// True for a vault reference name (never a literal secret): <c>[a-z0-9][a-z0-9._/-]{0,127}</c>,
+    /// with no leading/trailing <c>/</c> or <c>.</c>, no empty (<c>//</c>), <c>.</c>, or <c>..</c> segments, and no <c>..</c>.
+    /// </summary>
+    public static bool IsSecretReference(string value)
+    {
+        if (string.IsNullOrEmpty(value) || !SecretReferenceRegex().IsMatch(value))
+        {
+            return false;
+        }
+
+        if (value.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var span = value.AsSpan();
+        foreach (var range in span.Split('/'))
+        {
+            var segment = span[range];
+            if (segment.IsEmpty || segment[0] == '.' || segment[^1] == '.')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static void ValidateNode(NoeNodeConfig node, Collector v)
     {
@@ -477,7 +503,7 @@ public static partial class NoeConfigValidator
     [GeneratedRegex("^[1-9][0-9]{0,2}x[1-9][0-9]{0,3}$", RegexOptions.CultureInvariant)]
     private static partial Regex ShapeRegex();
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9._/-]{0,127}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9._/-]{0,127}\z", RegexOptions.CultureInvariant)]
     private static partial Regex SecretReferenceRegex();
 
     private sealed class Collector(string source)

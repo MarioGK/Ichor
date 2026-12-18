@@ -71,7 +71,7 @@ public sealed class NoePaths
         return System.IO.Path.Combine(Journals, threadId);
     }
 
-    /// <summary>Creates every directory in <see cref="Directories"/>. On Unix new directories are owner-only (0700).</summary>
+    /// <summary>Creates every directory in <see cref="Directories"/>. On Unix directories are tightened to owner-only (0700).</summary>
     public void EnsureCreated()
     {
         foreach (var directory in Directories)
@@ -82,7 +82,24 @@ public sealed class NoePaths
             }
             else
             {
-                Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                Directory.CreateDirectory(directory, ownerOnly);
+
+                try
+                {
+                    var info = new DirectoryInfo(directory);
+                    var attributes = info.Attributes;
+                    if (info.LinkTarget is null
+                        && (attributes == (FileAttributes)(-1) || (attributes & FileAttributes.ReparsePoint) == 0)
+                        && File.GetUnixFileMode(directory) != ownerOnly)
+                    {
+                        File.SetUnixFileMode(directory, ownerOnly);
+                    }
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+                {
+                    // Directory may not be owned/writable by this user; leave existing mode untouched.
+                }
             }
         }
     }

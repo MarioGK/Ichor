@@ -6,8 +6,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Noe.Host.Config;
 using Noe.Host.Hosting;
+using OpenTelemetry.Instrumentation.AspNetCore;
 
 namespace Noe.UnitTests.Host;
 
@@ -275,6 +277,39 @@ public sealed class NoeConfigTests : IDisposable
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(paths.Root));
         }
+    }
+
+    [Fact]
+    public void NoePaths_EnsureCreated_TightensPreExistingUnixDirectoryWithoutFollowingSymlinks()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        const UnixFileMode worldReadable =
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        var home = Path.Combine(_root, "preexisting-home");
+        var paths = new NoePaths(home);
+        Directory.CreateDirectory(paths.Root);
+        Directory.CreateDirectory(paths.Journals);
+        File.SetUnixFileMode(paths.Root, worldReadable);
+        File.SetUnixFileMode(paths.Journals, worldReadable);
+
+        var externalTarget = Path.Combine(_root, "external-target");
+        Directory.CreateDirectory(externalTarget);
+        File.SetUnixFileMode(externalTarget, worldReadable);
+        Directory.CreateSymbolicLink(paths.Logs, externalTarget);
+
+        paths.EnsureCreated();
+
+        Assert.Equal(ownerOnly, File.GetUnixFileMode(paths.Root));
+        Assert.Equal(ownerOnly, File.GetUnixFileMode(paths.Journals));
+        Assert.Equal(worldReadable, File.GetUnixFileMode(externalTarget));
     }
 
     [Fact]
@@ -551,6 +586,37 @@ public sealed class NoeConfigTests : IDisposable
         Assert.All(expected, path => Assert.Contains(errors, e => e.Path == path));
     }
 
+    [Theory]
+    [InlineData("github/app-key", true)]
+    [InlineData("agent37.api_key", true)]
+    [InlineData("netbird-pat", true)]
+    [InlineData("dns-token", true)]
+    [InlineData("vault-valid-ref-1", true)]
+    [InlineData("a", true)]
+    [InlineData("a/b_c.d-e/1", true)]
+    [InlineData("", false)]
+    [InlineData("a\n", false)]
+    [InlineData(".", false)]
+    [InlineData("..", false)]
+    [InlineData(".a", false)]
+    [InlineData("a.", false)]
+    [InlineData("/a", false)]
+    [InlineData("a/", false)]
+    [InlineData("a//b", false)]
+    [InlineData("a/../b", false)]
+    [InlineData("a/..", false)]
+    [InlineData("../a", false)]
+    [InlineData("a/./b", false)]
+    [InlineData("a/.", false)]
+    [InlineData("./a", false)]
+    [InlineData("a/.b", false)]
+    [InlineData("a/b.", false)]
+    [InlineData("a..b", false)]
+    public void IsSecretReference_ValidatesStrictSegmentSyntax(string value, bool expected)
+    {
+        Assert.Equal(expected, NoeConfigValidator.IsSecretReference(value));
+    }
+
     [Fact]
     public void Validation_QuorumAcceptsThreeVoters()
     {
@@ -713,8 +779,9 @@ public sealed class NoeConfigTests : IDisposable
             }
 
             // Webhooks only on the public listener, with the 25 MB GitHub cap.
-            using (var hooksOnPrivate = await http.PostAsync(privateAddress + "/hooks/github", new StringContent("{}"), Ct))
+            foreach (var hookPath in new[] { "/hooks/github", "/Hooks/github", "/HOOKS/github" })
             {
+                using var hooksOnPrivate = await http.PostAsync(privateAddress + hookPath, new StringContent("{}"), Ct);
                 Assert.Equal(HttpStatusCode.NotFound, hooksOnPrivate.StatusCode);
             }
 
@@ -722,6 +789,12 @@ public sealed class NoeConfigTests : IDisposable
             {
                 Assert.Equal(HttpStatusCode.OK, hooksOnPublic.StatusCode);
                 Assert.Equal((25L * 1024 * 1024).ToString(System.Globalization.CultureInfo.InvariantCulture), await hooksOnPublic.Content.ReadAsStringAsync(Ct));
+            }
+
+            // Public allowlist stays strict (Ordinal) and fail-closed on non-canonical casing.
+            using (var wrongCaseOnPublic = await http.PostAsync(publicAddress + "/Hooks/github", new StringContent("{}"), Ct))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, wrongCaseOnPublic.StatusCode);
             }
 
             Assert.True(File.Exists(Path.Combine(home, "noe.lock")));
@@ -780,6 +853,30 @@ public sealed class NoeConfigTests : IDisposable
 
         var ex = Assert.Throws<NoeConfigException>(() => NoeHostBuilder.CreateWebApplication([], config));
         Assert.Contains(ex.Errors, e => e.Path == "web.public_listen");
+    }
+
+    [Fact]
+    public void HostBuilder_TelemetryFilterExcludesNoePathsCaseInsensitively()
+    {
+        var config = HostConfig(Path.Combine(_root, "otel-home"));
+        config.Telemetry.Enabled = true;
+        var app = NoeHostBuilder.CreateWebApplication([], config);
+
+        var filter = app.Services.GetRequiredService<IOptions<AspNetCoreTraceInstrumentationOptions>>().Value.Filter;
+        Assert.NotNull(filter);
+
+        Assert.False(filter(ContextForPath("/_noe/livez")));
+        Assert.False(filter(ContextForPath("/_NOE/readyz")));
+        Assert.False(filter(ContextForPath("/_Noe/livez")));
+        Assert.True(filter(ContextForPath("/_noex/livez")));
+        Assert.True(filter(ContextForPath("/threads/123")));
+
+        static DefaultHttpContext ContextForPath(string path)
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Request.Path = path;
+            return ctx;
+        }
     }
 
     private sealed class RecordingHook(NoeReadiness readiness) : INoeShutdownHook

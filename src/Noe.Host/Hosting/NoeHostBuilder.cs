@@ -195,7 +195,7 @@ public static class NoeHostBuilder
                 .AddSource(sources)
                 .SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(telemetry.TraceSampleRatio)))
                 .AddAspNetCoreInstrumentation(options =>
-                    options.Filter = context => !context.Request.Path.StartsWithSegments("/_noe", StringComparison.Ordinal))
+                    options.Filter = context => !context.Request.Path.StartsWithSegments("/_noe", StringComparison.OrdinalIgnoreCase))
                 .AddHttpClientInstrumentation();
             if (OtlpEndpoint(telemetry, "v1/traces") is { } endpoint)
             {
