@@ -9,6 +9,8 @@ using Noe.Contracts.Queues;
 using Noe.Data.Writers;
 using Noe.Identity.Multiplayer;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
+using Noe.Queues.Engine;
 using NSubstitute;
 
 namespace Noe.UnitTests.Identity;
@@ -215,6 +217,192 @@ public sealed class MultiplayerSemanticsTests
         Assert.True(await reader.ReadAsync());
         Assert.Equal(1L, reader.GetInt64(0));
         Assert.Equal(winnerId.Value, reader.GetString(1));
+    }
+
+    [Fact]
+    public async Task NeedsYou_Sqlite_QueuedExpiryIsOneShotAndCannotReopenRenewal()
+    {
+        await using var harness = await SqliteHarness.CreateAsync();
+        await harness.Writer.ExecuteAsync(async (unit, token) =>
+        {
+            await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, token);
+            return 0;
+        });
+        await using var scheduler = new DeadlineScheduler(harness.Time);
+        using var queue = new SqliteQueueEngine(harness.Writer, new CommitNotifier(), scheduler, timeProvider: harness.Time);
+        var service = new MultiplayerService(new MultiplayerOptions(), harness.Store, queue: queue, timeProvider: harness.Time);
+        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        var actor = Collaborator();
+        await service.RegisterNeedsYouRequestAsync(request);
+        harness.Time.Advance(TimeSpan.FromTicks(1234)); // SQLite and queue_items store millisecond timestamps.
+        var first = (await service.ClaimNeedsYouAsync(request.RequestId, actor)).Value;
+        harness.Time.Advance(TimeSpan.FromMinutes(5));
+        var renewal = (await service.ClaimNeedsYouAsync(request.RequestId, actor, expectedVersion: first.Version)).Value;
+        Assert.Equal(renewal.ClaimExpiresAt, (await service.GetNeedsYouRequestAsync(request.RequestId))!.ClaimExpiresAt);
+        Assert.Empty(await DequeueAsync());
+
+        harness.Time.SetUtcNow(first.ClaimExpiresAt!.Value);
+        var (staleLease, stale) = await TakeDeadlineAsync(first);
+        Assert.False(await ApplyAsync(stale));
+        Assert.True(await queue.AckAsync(staleLease, default));
+        Assert.Equal(actor.UserId, (await service.GetNeedsYouRequestAsync(request.RequestId))!.ClaimedByUserId);
+
+        harness.Time.SetUtcNow(renewal.ClaimExpiresAt!.Value);
+        var (dueLease, due) = await TakeDeadlineAsync(renewal);
+        Assert.False(await ApplyAsync(due with { ExpectedVersion = first.Version }));
+        Assert.False(await ApplyAsync(due with { ExpectedExpiresAtUtc = first.ClaimExpiresAt.Value }));
+        Assert.True(await ApplyAsync(due));
+        Assert.False(await ApplyAsync(due));
+        Assert.True(await queue.AckAsync(dueLease, default));
+        Assert.Empty(await DequeueAsync());
+        var reopened = await harness.Store.GetNeedsYouRequestAsync(request.RequestId, default);
+        Assert.Equal(NeedsYouState.Open, reopened!.State);
+        Assert.Equal(renewal.Version + 1, reopened.Version);
+        Assert.Null(reopened.ClaimedByUserId);
+        Assert.Null(reopened.ClaimedAt);
+        Assert.Null(reopened.ClaimExpiresAt);
+        Assert.True((await service.ClaimNeedsYouAsync(request.RequestId, Collaborator(), expectedVersion: reopened.Version)).IsSuccess);
+
+        ValueTask<IReadOnlyList<QueueLease>> DequeueAsync() =>
+            queue.DequeueAsync(NeedsYouClaimDeadline.Queue, QueueLane.Default, 10, TimeSpan.FromSeconds(30), default);
+
+        async Task<(QueueLease, NeedsYouClaimDeadline)> TakeDeadlineAsync(NeedsYouClaimResult claim)
+        {
+            var lease = Assert.Single(await DequeueAsync());
+            var payload = JsonSerializer.Deserialize<NeedsYouClaimDeadline>(lease.PayloadJson, NoeJsonConventions.Options);
+            Assert.NotNull(payload);
+            Assert.Equal(new NeedsYouClaimDeadline(claim.RequestId, claim.Version, claim.ClaimExpiresAt!.Value), payload);
+            return (lease, payload);
+        }
+
+        ValueTask<bool> ApplyAsync(NeedsYouClaimDeadline item) =>
+            service.TryReopenExpiredClaimAsync(item.RequestId, item.ExpectedVersion, item.ExpectedExpiresAtUtc);
+    }
+
+    [Fact]
+    public async Task NeedsYou_InMemory_RejectsEarlyAndStaleDeadlinesAndReopensOnRead()
+    {
+        var (service, store, time, queue, _) = CreateInMemoryHarness();
+        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        await service.RegisterNeedsYouRequestAsync(request);
+        var actor = Collaborator();
+        var first = (await service.ClaimNeedsYouAsync(request.RequestId, actor)).Value;
+        time.Advance(TimeSpan.FromMinutes(1));
+        var renewed = (await service.ClaimNeedsYouAsync(request.RequestId, actor)).Value;
+        await queue.Received(2).EnqueueAsync(NeedsYouClaimDeadline.Queue, Arg.Any<EnqueueRequest>(), Arg.Any<CancellationToken>());
+        time.SetUtcNow(first.ClaimExpiresAt!.Value);
+        Assert.False(await service.TryReopenExpiredClaimAsync(request.RequestId, first.Version, first.ClaimExpiresAt.Value));
+        Assert.False(await service.TryReopenExpiredClaimAsync(request.RequestId, renewed.Version, renewed.ClaimExpiresAt!.Value));
+        Assert.Equal(NeedsYouState.Claimed, (await service.GetNeedsYouRequestAsync(request.RequestId))!.State);
+
+        time.SetUtcNow(renewed.ClaimExpiresAt.Value);
+        Assert.False(await service.TryReopenExpiredClaimAsync(request.RequestId, first.Version, renewed.ClaimExpiresAt.Value));
+        Assert.False(await service.TryReopenExpiredClaimAsync(request.RequestId, renewed.Version, first.ClaimExpiresAt.Value));
+        var withoutWorker = new MultiplayerService(new MultiplayerOptions(), store, timeProvider: time);
+        var reopened = await withoutWorker.GetNeedsYouRequestAsync(request.RequestId);
+        Assert.Equal(NeedsYouState.Open, reopened!.State);
+        Assert.Equal(renewed.Version + 1, reopened.Version);
+        Assert.Null(reopened.ClaimedByUserId);
+        Assert.Null(reopened.ClaimedAt);
+        Assert.Null(reopened.ClaimExpiresAt);
+        Assert.False(await service.TryReopenExpiredClaimAsync(request.RequestId, renewed.Version, renewed.ClaimExpiresAt.Value));
+        Assert.Equal(reopened, await store.GetNeedsYouRequestAsync(request.RequestId, default));
+        Assert.True((await service.ClaimNeedsYouAsync(request.RequestId, actor, expectedVersion: reopened.Version)).IsSuccess);
+        Assert.True((await service.ReleaseNeedsYouAsync(request.RequestId, actor)).IsSuccess);
+        var audit = await store.QueryAuditAsync(new AuditQueryFilter(ProjectId: request.ProjectId), default);
+        Assert.Equal(["needs_you.claim", "needs_you.claim_renew", "needs_you.claim", "needs_you.release"],
+            audit.Select(x => x.Entry.Action));
+    }
+
+    [Fact]
+    public async Task NeedsYou_Sqlite_AuditFailureRollsBackClaimRenewalAndRelease()
+    {
+        await using var harness = await SqliteHarness.CreateAsync();
+        var service = harness.Service;
+        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        await service.RegisterNeedsYouRequestAsync(request);
+        var actor = Collaborator();
+
+        // Fail the second audit insert, after the request, claim and audit_log rows were written.
+        await SetAuditFailureAsync(true);
+        await Assert.ThrowsAsync<SqliteException>(async () => await service.ClaimNeedsYouAsync(request.RequestId, actor));
+        Assert.Equal(request, await service.GetNeedsYouRequestAsync(request.RequestId));
+        Assert.Empty(await harness.Store.QueryAuditAsync(new AuditQueryFilter(), default));
+        harness.Queue.DidNotReceive().Enqueue(Arg.Any<IWriteUnit>(), Arg.Any<QueueName>(), Arg.Any<EnqueueRequest>());
+
+        await SetAuditFailureAsync(false);
+        Assert.True((await service.ClaimNeedsYouAsync(request.RequestId, actor)).IsSuccess);
+        var claimed = await service.GetNeedsYouRequestAsync(request.RequestId);
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await SetAuditFailureAsync(true);
+        await Assert.ThrowsAsync<SqliteException>(async () => await service.ClaimNeedsYouAsync(request.RequestId, actor));
+        Assert.Equal(claimed, await service.GetNeedsYouRequestAsync(request.RequestId));
+        await Assert.ThrowsAsync<SqliteException>(async () => await service.ReleaseNeedsYouAsync(request.RequestId, actor));
+        Assert.Equal(claimed, await service.GetNeedsYouRequestAsync(request.RequestId));
+        await SetAuditFailureAsync(false);
+        Assert.True((await service.ReleaseNeedsYouAsync(request.RequestId, actor)).IsSuccess);
+        var audit = await harness.Store.QueryAuditAsync(new AuditQueryFilter(WorkspaceId: request.WorkspaceId), default);
+        Assert.Equal(["needs_you.claim", "needs_you.release"], audit.Select(x => x.Entry.Action));
+        Assert.All(audit, entry => Assert.Equal(actor.UserId, entry.Entry.Attribution.ActorUserId));
+
+        async Task SetAuditFailureAsync(bool fail)
+        {
+            await harness.Writer.ExecuteAsync(async (unit, token) =>
+            {
+                await using var command = unit.Connection.CreateCommand();
+                command.Transaction = unit.Transaction;
+                command.CommandText = fail ? """
+                    CREATE TRIGGER reject_audit BEFORE INSERT ON audit_log_meta
+                    BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END;
+                    """ : "DROP TRIGGER reject_audit;";
+                return await command.ExecuteNonQueryAsync(token);
+            });
+        }
+    }
+
+    [Fact]
+    public async Task NeedsYou_InMemory_FailedDeadlineAndCancelledReleaseLeaveStateAndAuditTogether()
+    {
+        var (service, store, time, queue, _) = CreateInMemoryHarness();
+        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        await service.RegisterNeedsYouRequestAsync(request);
+        var actor = Collaborator();
+        queue.EnqueueAsync(NeedsYouClaimDeadline.Queue, Arg.Any<EnqueueRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromException<EnqueueResult>(new IOException("simulated queue failure")));
+        await Assert.ThrowsAsync<IOException>(async () => await service.ClaimNeedsYouAsync(request.RequestId, actor));
+        Assert.Equal(request, await service.GetNeedsYouRequestAsync(request.RequestId));
+        Assert.Empty(await store.QueryAuditAsync(new AuditQueryFilter(), default));
+
+        var withoutQueue = new MultiplayerService(new MultiplayerOptions(), store, timeProvider: time);
+        Assert.True((await withoutQueue.ClaimNeedsYouAsync(request.RequestId, actor)).IsSuccess);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await withoutQueue.ReleaseNeedsYouAsync(request.RequestId, actor, ct: cancelled.Token));
+        Assert.Equal(actor.UserId, (await service.GetNeedsYouRequestAsync(request.RequestId))!.ClaimedByUserId);
+        Assert.Equal("needs_you.claim", Assert.Single(await store.QueryAuditAsync(new AuditQueryFilter(), default)).Entry.Action);
+    }
+
+    [Fact]
+    public async Task NeedsYou_InvalidTtlOrCancellationDoesNotMutateOrAudit()
+    {
+        var (service, store, _, queue, _) = CreateInMemoryHarness();
+        var request = OpenRequest(WorkspaceId.New(), ProjectId.New());
+        await service.RegisterNeedsYouRequestAsync(request);
+        var actor = Collaborator();
+        foreach (var ttl in new[] { TimeSpan.Zero, TimeSpan.FromTicks(-1), TimeSpan.MaxValue, DateTimeOffset.MaxValue - BaseTime + TimeSpan.FromTicks(1) })
+        {
+            var result = await service.ClaimNeedsYouAsync(request.RequestId, actor, ttl);
+            Assert.Equal(NoeErrorCode.ValidationFailed, result.Error!.Code);
+        }
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await service.ClaimNeedsYouAsync(request.RequestId, actor, ct: cancelled.Token));
+        Assert.Equal(request, await service.GetNeedsYouRequestAsync(request.RequestId));
+        Assert.Empty(await store.QueryAuditAsync(new AuditQueryFilter(), default));
+        await queue.DidNotReceive().EnqueueAsync(Arg.Any<QueueName>(), Arg.Any<EnqueueRequest>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

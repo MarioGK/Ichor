@@ -430,6 +430,54 @@ public sealed class NetBirdProviderTests
     }
 
     [Fact]
+    public async Task UpAndDown_SerializeFromFirstStatusThroughConfirmedJoinAndDisconnect()
+    {
+        var (provider, _, cli) = CreateSut(CreateOptions(), (_, _) => new HttpResponseMessage(HttpStatusCode.OK));
+        using var lifetime = provider;
+        var status = new TaskCompletionSource<NetBirdCliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var down = new TaskCompletionSource<NetBirdCliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<string> calls = [];
+        cli.OnRunAsync = args =>
+        {
+            calls.Add(args[0]);
+            return args[0] switch
+            {
+                "status" when calls.Count == 1 => status.Task,
+                "status" => Task.FromResult(new NetBirdCliResult(0,
+                    """{"netbirdIp":"100.64.0.42/16","peerId":"peer-a","management":{"connected":true}}""", "")),
+                "up" => Task.FromResult(new NetBirdCliResult(0, "", "")),
+                "down" => down.Task,
+                _ => throw new InvalidOperationException()
+            };
+        };
+
+        var first = provider.UpAsync(new MeshUpOptions(new PeerId("peer-a")), CancellationToken.None);
+        var second = provider.UpAsync(new MeshUpOptions(new PeerId("peer-b")), CancellationToken.None);
+        using var cancelDown = new CancellationTokenSource();
+        var queuedDown = provider.DownAsync(cancelDown.Token);
+        Assert.Equal(["status"], calls);
+        Assert.False(second.IsCompleted);
+        Assert.False(queuedDown.IsCompleted);
+        // Cancel this waiter before releasing the first join so the test does not assume FIFO scheduling.
+        cancelDown.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queuedDown);
+        status.SetResult(new NetBirdCliResult(0, "{}", ""));
+        Assert.False((await first).AlreadyJoined);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second);
+
+        var disconnect = provider.DownAsync(CancellationToken.None);
+        using var cancel = new CancellationTokenSource();
+        var waiting = provider.UpAsync(new MeshUpOptions(new PeerId("peer-a")), cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        provider.Dispose();
+        down.SetResult(new NetBirdCliResult(0, "", ""));
+        await disconnect;
+        Assert.Equal(["status", "up", "status", "down"], calls);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => provider.DownAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task UpAndDown_UsesNetstackModeSocks5AndEnforcesSingleSandboxIdentity()
     {
         var options = CreateOptions();
@@ -601,6 +649,7 @@ public sealed class NetBirdProviderTests
 
     private sealed class FakeCliRunner : INetBirdCliRunner
     {
+        public Func<IReadOnlyList<string>, Task<NetBirdCliResult>>? OnRunAsync { get; set; }
         public Func<IReadOnlyList<string>, IReadOnlyDictionary<string, string?>?, NetBirdCliResult>? OnRun { get; set; }
 
         public Task<NetBirdCliResult> RunAsync(
@@ -609,6 +658,8 @@ public sealed class NetBirdProviderTests
             TimeSpan? timeout = null,
             CancellationToken ct = default)
         {
+            if (OnRunAsync is not null)
+                return OnRunAsync(arguments);
             if (OnRun is null)
                 return Task.FromResult(new NetBirdCliResult(1, "", "unconfigured fake"));
             return Task.FromResult(OnRun(arguments, environment));

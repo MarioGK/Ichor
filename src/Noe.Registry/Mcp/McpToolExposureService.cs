@@ -1,9 +1,9 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Noe.Primitives;
+using Noe.Primitives.Serialization;
 
 namespace Noe.Registry.Mcp;
 
@@ -64,6 +64,7 @@ public delegate ValueTask<JsonNode?> McpToolInvoker(
 public sealed class McpToolExposureService
 {
     public const int DefaultMaxProxySchemaBytes = 8 * 1024;
+    public const int DefaultMaxToolSearchResponseBytes = 8 * 1024;
     public const int DefaultSearchLimit = 20;
 
     private readonly IMcpUpstreamAdapter _adapter;
@@ -88,19 +89,22 @@ public sealed class McpToolExposureService
     public McpToolExposureService(
         McpToolInvoker? invoker = null,
         IMcpUpstreamAdapter? adapter = null,
-        int maxProxySchemaBytes = DefaultMaxProxySchemaBytes)
+        int maxProxySchemaBytes = DefaultMaxProxySchemaBytes,
+        int maxToolSearchResponseBytes = DefaultMaxToolSearchResponseBytes)
     {
-        if (maxProxySchemaBytes <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxProxySchemaBytes), maxProxySchemaBytes, "Schema byte budget must be positive.");
-        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxProxySchemaBytes, 2);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxToolSearchResponseBytes, 2);
 
         _invoker = invoker;
         _adapter = adapter ?? StandaloneMcpUpstreamAdapter.Default;
         _maxProxySchemaBytes = maxProxySchemaBytes;
+        MaxToolSearchResponseBytes = maxToolSearchResponseBytes;
     }
 
     public int MaxProxySchemaBytes => _maxProxySchemaBytes;
+
+    /// <summary>Maximum UTF-8 size of the complete JSON array returned by tool_search.</summary>
+    public int MaxToolSearchResponseBytes { get; }
 
     /// <summary>
     /// Replaces the tool catalog and optional hidden-tool filter for <paramref name="serverKey"/>.
@@ -116,6 +120,8 @@ public sealed class McpToolExposureService
 
         var toolList = tools
             .Where(t => t.ServerKey.Equals(serverKey, StringComparison.Ordinal))
+            .Select(static t => t.InputSchema.ValueKind == JsonValueKind.Undefined
+                ? t : t with { InputSchema = t.InputSchema.Clone() })
             .OrderBy(static t => t.ToolName, StringComparer.Ordinal)
             .ToArray();
 
@@ -172,7 +178,8 @@ public sealed class McpToolExposureService
 
     /// <summary>
     /// Implements lazy <c>tool_search(query, limit)</c> over registered MCP tools.
-    /// Excludes disabled and hidden tools, and guarantees every returned schema fits within <see cref="MaxProxySchemaBytes"/>.
+    /// Returns the ranked prefix fitting both the count limit and <see cref="MaxToolSearchResponseBytes"/>.
+    /// The first match may be further compacted to leave space for descriptor metadata.
     /// </summary>
     public IReadOnlyList<McpExposedTool> Search(
         string? query = null,
@@ -215,12 +222,61 @@ public sealed class McpToolExposureService
             scored.Add((entry, score));
         }
 
-        return scored
-            .OrderByDescending(static x => x.Score)
-            .ThenBy(static x => x.Entry.Alias, StringComparer.Ordinal)
-            .Take(limit)
-            .Select(static x => ToExposedTool(x.Entry))
-            .ToArray();
+        List<McpExposedTool> results = [];
+        int remaining = MaxToolSearchResponseBytes - 2; // Array brackets.
+        foreach (var (entry, _) in scored.OrderByDescending(static x => x.Score)
+                     .ThenBy(static x => x.Entry.Alias, StringComparer.Ordinal).Take(limit))
+        {
+            var tool = ToExposedTool(entry);
+            int bytes = DescriptorBytes(tool);
+            if (results.Count == 0 && bytes > remaining)
+            {
+                (tool, bytes) = CompactFirstMatch(tool, remaining);
+            }
+
+            int separator = results.Count == 0 ? 0 : 1;
+            if (bytes > remaining - separator)
+            {
+                break;
+            }
+
+            results.Add(tool);
+            remaining -= bytes + separator;
+        }
+
+        return results;
+    }
+
+    private static int DescriptorBytes(McpExposedTool tool) =>
+        JsonSerializer.SerializeToUtf8Bytes(tool, NoeJsonConventions.Options).Length;
+
+    private (McpExposedTool Tool, int Bytes) CompactFirstMatch(McpExposedTool tool, int budget)
+    {
+        // Reserve the envelope (including the original byte-count digits) before compacting the schema.
+        var envelope = tool with { InputSchema = JsonElement.Parse("{}"), WasCompacted = true };
+        int envelopeBytes = DescriptorBytes(envelope);
+        if (envelopeBytes > budget)
+        {
+            envelope = envelope with { Title = null, Description = null };
+            envelopeBytes = DescriptorBytes(envelope);
+        }
+
+        int schemaBudget = Math.Min(MaxProxySchemaBytes, budget - envelopeBytes + 2);
+        if (schemaBudget >= 2)
+        {
+            // Normalize literal Unicode to the wire encoding before sizing the reduced schema.
+            var encoded = JsonSerializer.SerializeToElement(tool.InputSchema, NoeJsonConventions.Options);
+            var schema = _adapter.CompactSchemaToBudget(encoded, schemaBudget);
+            var compact = envelope with { InputSchema = schema, SchemaByteLength = GetSchemaByteLength(schema) };
+            int bytes = DescriptorBytes(compact);
+            if (bytes <= budget)
+            {
+                return (compact, bytes);
+            }
+        }
+
+        var minimal = envelope with { SchemaByteLength = 2 };
+        return (minimal, DescriptorBytes(minimal));
     }
 
     /// <summary>
@@ -387,9 +443,9 @@ public sealed class McpToolExposureService
                 }
 
                 var originalBytes = GetSchemaByteLength(tool.InputSchema);
-                var compacted = _adapter.CompactSchemaToBudget(tool.InputSchema, _maxProxySchemaBytes);
+                var compacted = _adapter.CompactSchemaToBudget(tool.InputSchema, _maxProxySchemaBytes).Clone();
                 var compactedBytes = GetSchemaByteLength(compacted);
-                bool wasCompacted = compactedBytes < originalBytes || compactedBytes != originalBytes;
+                bool wasCompacted = compactedBytes != originalBytes;
 
                 bool isHidden = IsHiddenBySet(tool.ServerKey, tool.ToolName, uniqueAlias, _globalHiddenTools);
                 if (!isHidden && _serverHiddenTools.TryGetValue(tool.ServerKey, out var perServerHidden))

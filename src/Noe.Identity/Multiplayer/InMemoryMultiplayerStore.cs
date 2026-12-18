@@ -1,4 +1,6 @@
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Policy;
+using Noe.Contracts.Queues;
 using Noe.Primitives;
 
 namespace Noe.Identity.Multiplayer;
@@ -15,6 +17,9 @@ public sealed class InMemoryMultiplayerStore : IMultiplayerStore
     private readonly List<EventId> _asideOrder = [];
     private readonly Dictionary<EventId, PromotedMessageRecord> _promotedMessages = [];
     private readonly List<EventId> _promotedOrder = [];
+    // Keep request mutations serialized while asynchronously scheduling a deadline. Audit readers
+    // use _gate, so publish the mutation and its audit together under that lock as well.
+    private readonly SemaphoreSlim _needsYouGate = new(1, 1);
     private readonly Dictionary<RequestId, NeedsYouRequestRecord> _requests = [];
     private readonly Dictionary<RequestId, ActiveClaim> _claims = [];
     private readonly Dictionary<(UserId UserId, ProjectId ProjectId), UserNoteRecord> _notes = [];
@@ -173,10 +178,11 @@ public sealed class InMemoryMultiplayerStore : IMultiplayerStore
         }
     }
 
-    public ValueTask UpsertNeedsYouRequestAsync(NeedsYouRequestRecord request, CancellationToken ct)
+    public async ValueTask UpsertNeedsYouRequestAsync(NeedsYouRequestRecord request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        lock (_gate)
+        await _needsYouGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
             _requests[request.RequestId] = request;
             if (request.State == NeedsYouState.Claimed
@@ -191,131 +197,125 @@ public sealed class InMemoryMultiplayerStore : IMultiplayerStore
                 _claims.Remove(request.RequestId);
             }
         }
-
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask<NeedsYouRequestRecord?> GetNeedsYouRequestAsync(RequestId requestId, CancellationToken ct)
-    {
-        lock (_gate)
+        finally
         {
-            _requests.TryGetValue(requestId, out NeedsYouRequestRecord? request);
-            return ValueTask.FromResult(request);
+            _needsYouGate.Release();
         }
     }
 
-    public ValueTask<NeedsYouMutationResult> TryClaimNeedsYouAsync(
+    public async ValueTask<NeedsYouRequestRecord?> GetNeedsYouRequestAsync(RequestId requestId, CancellationToken ct)
+    {
+        await _needsYouGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            _requests.TryGetValue(requestId, out NeedsYouRequestRecord? request);
+            return request;
+        }
+        finally
+        {
+            _needsYouGate.Release();
+        }
+    }
+
+    public async ValueTask<NeedsYouMutationResult> TryClaimNeedsYouAsync(
         RequestId requestId,
         UserId claimantUserId,
         long expectedVersion,
         AuthorityTerm authorityTerm,
         DateTimeOffset now,
         DateTimeOffset expiresAt,
-        CancellationToken ct)
+        CancellationToken ct,
+        INoeQueue? queue = null)
     {
-        lock (_gate)
+        await _needsYouGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
             if (!_requests.TryGetValue(requestId, out NeedsYouRequestRecord? request))
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.NotFound,
-                    Message: $"NeedsYou request '{requestId.Value}' was not found."));
+                    Message: $"NeedsYou request '{requestId.Value}' was not found.");
             }
 
             if (request.State is NeedsYouState.Answered or NeedsYouState.Dismissed or NeedsYouState.Expired)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.InvalidState,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"NeedsYou request '{requestId.Value}' cannot be claimed in state '{request.State}'."));
+                    Message: $"NeedsYou request '{requestId.Value}' cannot be claimed in state '{request.State}'.");
             }
 
-            if (request.State == NeedsYouState.Claimed && _claims.TryGetValue(requestId, out ActiveClaim? existing))
+            bool renewed = _claims.TryGetValue(requestId, out ActiveClaim? existing)
+                && request.State == NeedsYouState.Claimed && existing.ExpiresAt > now;
+            if (renewed && existing!.ClaimedByUserId != claimantUserId)
             {
-                if (existing.ExpiresAt > now)
-                {
-                    if (existing.ClaimedByUserId == claimantUserId)
-                    {
-                        if (expectedVersion > 0 && request.Version != expectedVersion)
-                        {
-                            return ValueTask.FromResult(new NeedsYouMutationResult(
-                                NeedsYouMutationStatus.VersionConflict,
-                                Kind: request.Kind,
-                                WorkspaceId: request.WorkspaceId,
-                                ProjectId: request.ProjectId,
-                                Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}."));
-                        }
-
-                        long renewedVersion = request.Version + 1;
-                        _claims[requestId] = new ActiveClaim(claimantUserId, authorityTerm, existing.ClaimedAt, expiresAt);
-                        NeedsYouRequestRecord renewed = request with
-                        {
-                            Version = renewedVersion,
-                            AuthorityTerm = authorityTerm,
-                            ClaimExpiresAt = expiresAt,
-                            UpdatedAt = now
-                        };
-                        _requests[requestId] = renewed;
-
-                        return ValueTask.FromResult(new NeedsYouMutationResult(
-                            NeedsYouMutationStatus.Renewed,
-                            Claim: ToClaimResult(renewed),
-                            ExistingClaimant: claimantUserId,
-                            Kind: renewed.Kind,
-                            WorkspaceId: renewed.WorkspaceId,
-                            ProjectId: renewed.ProjectId));
-                    }
-
-                    return ValueTask.FromResult(new NeedsYouMutationResult(
-                        NeedsYouMutationStatus.AlreadyClaimed,
-                        Claim: ToClaimResult(request),
-                        ExistingClaimant: existing.ClaimedByUserId,
-                        Kind: request.Kind,
-                        WorkspaceId: request.WorkspaceId,
-                        ProjectId: request.ProjectId,
-                        Message: $"{MultiplayerConstants.AlreadyClaimedPrefix}: request '{requestId.Value}' is claimed by '{existing.ClaimedByUserId.Value}'."));
-                }
-
-                // Expired claim: drop it so a new responder can atomically acquire the request.
-                _claims.Remove(requestId);
+                return new NeedsYouMutationResult(
+                    NeedsYouMutationStatus.AlreadyClaimed,
+                    Claim: ToClaimResult(request),
+                    ExistingClaimant: existing.ClaimedByUserId,
+                    Kind: request.Kind,
+                    WorkspaceId: request.WorkspaceId,
+                    ProjectId: request.ProjectId,
+                    Message: $"{MultiplayerConstants.AlreadyClaimedPrefix}: request '{requestId.Value}' is claimed by '{existing.ClaimedByUserId.Value}'.");
             }
 
             if (expectedVersion > 0 && request.Version != expectedVersion)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.VersionConflict,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}."));
+                    Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}.");
             }
 
-            long nextVersion = request.Version + 1;
-            _claims[requestId] = new ActiveClaim(claimantUserId, authorityTerm, now, expiresAt);
+            DateTimeOffset claimedAt = renewed ? existing!.ClaimedAt : now;
             NeedsYouRequestRecord updated = request with
             {
                 State = NeedsYouState.Claimed,
-                Version = nextVersion,
+                Version = request.Version + 1,
                 ClaimedByUserId = claimantUserId,
-                ClaimedAt = now,
+                ClaimedAt = claimedAt,
                 ClaimExpiresAt = expiresAt,
                 AuthorityTerm = authorityTerm,
                 UpdatedAt = now
             };
-            _requests[requestId] = updated;
+            var audit = NeedsYouClaimAudit.Create(request, claimantUserId, authorityTerm, now, expiresAt, renewed);
+            if (queue is not null)
+            {
+                var deadline = new NeedsYouClaimDeadline(requestId, updated.Version, expiresAt);
+                var queued = await queue.EnqueueAsync(NeedsYouClaimDeadline.Queue,
+                    deadline.ToEnqueueRequest(claimantUserId, authorityTerm), ct).ConfigureAwait(false);
+                if (queued is { Status: EnqueueStatus.IdempotencyConflict })
+                {
+                    throw new InvalidOperationException(queued.ErrorMessage ?? "Conflicting claim deadline.");
+                }
+            }
 
-            return ValueTask.FromResult(new NeedsYouMutationResult(
-                NeedsYouMutationStatus.Succeeded,
+            lock (_gate)
+            {
+                _auditLog.Add(audit);
+                _claims[requestId] = new ActiveClaim(claimantUserId, authorityTerm, claimedAt, expiresAt);
+                _requests[requestId] = updated;
+            }
+
+            return new NeedsYouMutationResult(
+                renewed ? NeedsYouMutationStatus.Renewed : NeedsYouMutationStatus.Succeeded,
                 Claim: ToClaimResult(updated),
+                ExistingClaimant: renewed ? claimantUserId : null,
                 Kind: updated.Kind,
                 WorkspaceId: updated.WorkspaceId,
-                ProjectId: updated.ProjectId));
+                ProjectId: updated.ProjectId);
+        }
+        finally
+        {
+            _needsYouGate.Release();
         }
     }
 
-    public ValueTask<NeedsYouMutationResult> TryReleaseNeedsYouAsync(
+    public async ValueTask<NeedsYouMutationResult> TryReleaseNeedsYouAsync(
         RequestId requestId,
         UserId actorUserId,
         bool isOwnerOverride,
@@ -324,69 +324,96 @@ public sealed class InMemoryMultiplayerStore : IMultiplayerStore
         DateTimeOffset now,
         CancellationToken ct)
     {
-        lock (_gate)
+        await _needsYouGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
             if (!_requests.TryGetValue(requestId, out NeedsYouRequestRecord? request))
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.NotFound,
-                    Message: $"NeedsYou request '{requestId.Value}' was not found."));
+                    Message: $"NeedsYou request '{requestId.Value}' was not found.");
             }
 
-            if (request.State != NeedsYouState.Claimed || !_claims.TryGetValue(requestId, out ActiveClaim? claim))
+            if (request.State != NeedsYouState.Claimed || !_claims.TryGetValue(requestId, out ActiveClaim? claim) || claim.ExpiresAt <= now)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.InvalidState,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"NeedsYou request '{requestId.Value}' is not currently claimed."));
+                    Message: $"NeedsYou request '{requestId.Value}' is not currently claimed.");
             }
 
             if (claim.ClaimedByUserId != actorUserId && !isOwnerOverride)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.Forbidden,
                     ExistingClaimant: claim.ClaimedByUserId,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"Only claimant '{claim.ClaimedByUserId.Value}' or a workspace owner may release request '{requestId.Value}'."));
+                    Message: $"Only claimant '{claim.ClaimedByUserId.Value}' or a workspace owner may release request '{requestId.Value}'.");
             }
 
             if (expectedVersion > 0 && request.Version != expectedVersion)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.VersionConflict,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}."));
+                    Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}.");
             }
 
-            _claims.Remove(requestId);
-            NeedsYouRequestRecord updated = request with
+            var audit = NeedsYouClaimAudit.Create(request, actorUserId, authorityTerm, now, expiresAt: null);
+            NeedsYouRequestRecord updated;
+            lock (_gate)
             {
-                State = NeedsYouState.Open,
-                Version = request.Version + 1,
-                ClaimedByUserId = null,
-                ClaimedAt = null,
-                ClaimExpiresAt = null,
-                AuthorityTerm = authorityTerm,
-                UpdatedAt = now
-            };
-            _requests[requestId] = updated;
+                _auditLog.Add(audit);
+                updated = Reopen(request, authorityTerm, now);
+            }
 
-            return ValueTask.FromResult(new NeedsYouMutationResult(
+            return new NeedsYouMutationResult(
                 NeedsYouMutationStatus.Succeeded,
                 Claim: ToClaimResult(updated),
                 Kind: updated.Kind,
                 WorkspaceId: updated.WorkspaceId,
-                ProjectId: updated.ProjectId));
+                ProjectId: updated.ProjectId);
+        }
+        finally
+        {
+            _needsYouGate.Release();
         }
     }
 
-    public ValueTask<NeedsYouMutationResult> TryAnswerNeedsYouAsync(
+    public async ValueTask<bool> TryReopenExpiredClaimAsync(
+        RequestId requestId,
+        long expectedVersion,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset now,
+        AuthorityTerm authorityTerm,
+        CancellationToken ct)
+    {
+        await _needsYouGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_requests.TryGetValue(requestId, out var request) || request.State != NeedsYouState.Claimed
+                || request.Version != expectedVersion || request.ClaimExpiresAt != expectedExpiresAtUtc
+                || now < expectedExpiresAtUtc)
+            {
+                return false;
+            }
+
+            Reopen(request, authorityTerm, now);
+            return true;
+        }
+        finally
+        {
+            _needsYouGate.Release();
+        }
+    }
+
+    public async ValueTask<NeedsYouMutationResult> TryAnswerNeedsYouAsync(
         RequestId requestId,
         UserId actorUserId,
         bool isOwnerOverride,
@@ -396,55 +423,56 @@ public sealed class InMemoryMultiplayerStore : IMultiplayerStore
         DateTimeOffset now,
         CancellationToken ct)
     {
-        lock (_gate)
+        await _needsYouGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
             if (!_requests.TryGetValue(requestId, out NeedsYouRequestRecord? request))
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.NotFound,
-                    Message: $"NeedsYou request '{requestId.Value}' was not found."));
+                    Message: $"NeedsYou request '{requestId.Value}' was not found.");
             }
 
             if (request.State is NeedsYouState.Answered or NeedsYouState.Dismissed or NeedsYouState.Expired)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.InvalidState,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"NeedsYou request '{requestId.Value}' is already in terminal state '{request.State}'."));
+                    Message: $"NeedsYou request '{requestId.Value}' is already in terminal state '{request.State}'.");
             }
 
             bool hasActiveClaim = _claims.TryGetValue(requestId, out ActiveClaim? claim) && claim.ExpiresAt > now;
             if (!hasActiveClaim && !isOwnerOverride)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.Forbidden,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"NeedsYou request '{requestId.Value}' must be actively claimed before answering."));
+                    Message: $"NeedsYou request '{requestId.Value}' must be actively claimed before answering.");
             }
 
             if (hasActiveClaim && claim!.ClaimedByUserId != actorUserId && !isOwnerOverride)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.Forbidden,
                     ExistingClaimant: claim.ClaimedByUserId,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"Only active claimant '{claim.ClaimedByUserId.Value}' or a workspace owner may answer request '{requestId.Value}'."));
+                    Message: $"Only active claimant '{claim.ClaimedByUserId.Value}' or a workspace owner may answer request '{requestId.Value}'.");
             }
 
             if (expectedVersion > 0 && request.Version != expectedVersion)
             {
-                return ValueTask.FromResult(new NeedsYouMutationResult(
+                return new NeedsYouMutationResult(
                     NeedsYouMutationStatus.VersionConflict,
                     Kind: request.Kind,
                     WorkspaceId: request.WorkspaceId,
                     ProjectId: request.ProjectId,
-                    Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}."));
+                    Message: $"Version mismatch for request '{requestId.Value}': expected {expectedVersion}, actual {request.Version}.");
             }
 
             _claims.Remove(requestId);
@@ -461,13 +489,35 @@ public sealed class InMemoryMultiplayerStore : IMultiplayerStore
             };
             _requests[requestId] = updated;
 
-            return ValueTask.FromResult(new NeedsYouMutationResult(
+            return new NeedsYouMutationResult(
                 NeedsYouMutationStatus.Succeeded,
                 Claim: ToClaimResult(updated),
                 Kind: updated.Kind,
                 WorkspaceId: updated.WorkspaceId,
-                ProjectId: updated.ProjectId));
+                ProjectId: updated.ProjectId);
         }
+        finally
+        {
+            _needsYouGate.Release();
+        }
+    }
+
+    private NeedsYouRequestRecord Reopen(NeedsYouRequestRecord request, AuthorityTerm authorityTerm, DateTimeOffset now)
+    {
+        _claims.Remove(request.RequestId);
+        NeedsYouRequestRecord updated = request with
+        {
+            State = NeedsYouState.Open,
+            Version = request.Version + 1,
+            ClaimedByUserId = null,
+            ClaimedAt = null,
+            ClaimExpiresAt = null,
+            AuthorityTerm = authorityTerm,
+            UpdatedAt = now
+        };
+        _requests[request.RequestId] = updated;
+
+        return updated;
     }
 
     public ValueTask<UserNoteRecord?> GetUserNoteAsync(UserId ownerUserId, ProjectId projectId, CancellationToken ct)

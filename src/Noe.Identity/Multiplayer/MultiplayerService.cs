@@ -14,6 +14,12 @@ namespace Noe.Identity.Multiplayer;
 /// atomic first-responder <c>Needs you</c> claim/release/answer with push-escalation cancellation,
 /// private per-user notes, Drive learning approval gating, provider grants, and append-only audit log.
 /// </summary>
+/// <remarks>
+/// HTTP callers should use the verified Noe principal. NoeHostGuards currently stores it in
+/// <c>HttpContext.Items</c>. Downstream consumers of <c>HttpContext.User</c> need a host bridge
+/// that maps the authenticated session's user ID to <c>ClaimTypes.NameIdentifier</c> before dispatch
+/// and leaves anonymous demo requests unauthenticated.
+/// </remarks>
 public sealed class MultiplayerService : IMultiplayerService
 {
     private static readonly WorkspaceId UnscopedWorkspace = new("workspace:default");
@@ -463,8 +469,28 @@ public sealed class MultiplayerService : IMultiplayerService
     public ValueTask RegisterNeedsYouRequestAsync(NeedsYouRequestRecord request, CancellationToken ct = default) =>
         _store.UpsertNeedsYouRequestAsync(request, ct);
 
-    public ValueTask<NeedsYouRequestRecord?> GetNeedsYouRequestAsync(RequestId requestId, CancellationToken ct = default) =>
-        _store.GetNeedsYouRequestAsync(requestId, ct);
+    public async ValueTask<NeedsYouRequestRecord?> GetNeedsYouRequestAsync(RequestId requestId, CancellationToken ct = default)
+    {
+        var request = await _store.GetNeedsYouRequestAsync(requestId, ct).ConfigureAwait(false);
+        if (request is { State: NeedsYouState.Claimed, ClaimExpiresAt: { } expiry } && expiry <= _timeProvider.GetUtcNow())
+        {
+            // Also repair on read when the deadline worker is delayed or no queue is configured.
+            // A concurrent renewal or answer may have won the race, so return the committed state.
+            await TryReopenExpiredClaimAsync(requestId, request.Version, expiry, ct).ConfigureAwait(false);
+            return await _store.GetNeedsYouRequestAsync(requestId, ct).ConfigureAwait(false);
+        }
+
+        return request;
+    }
+
+    /// <summary>Apply a due <see cref="NeedsYouClaimDeadline"/>. Early, stale and duplicate deliveries are no-ops.</summary>
+    public ValueTask<bool> TryReopenExpiredClaimAsync(
+        RequestId requestId,
+        long expectedVersion,
+        DateTimeOffset expectedExpiresAtUtc,
+        CancellationToken ct = default) =>
+        _store.TryReopenExpiredClaimAsync(requestId, expectedVersion, expectedExpiresAtUtc,
+            _timeProvider.GetUtcNow(), CurrentTerm, ct);
 
     public ValueTask<NoeResult<NeedsYouClaimResult>> ClaimAsync(
         Principal actor,
@@ -489,12 +515,13 @@ public sealed class MultiplayerService : IMultiplayerService
         }
 
         TimeSpan effectiveTtl = ttl ?? _options.DefaultClaimTtl;
-        if (effectiveTtl <= TimeSpan.Zero)
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        if (effectiveTtl <= TimeSpan.Zero || effectiveTtl > DateTimeOffset.MaxValue - now)
         {
-            return NoeResult<NeedsYouClaimResult>.Failure(NoeErrorCode.ValidationFailed, "Claim TTL must be positive.");
+            return NoeResult<NeedsYouClaimResult>.Failure(
+                NoeErrorCode.ValidationFailed, "Claim TTL must be positive and within the supported date range.");
         }
 
-        DateTimeOffset now = _timeProvider.GetUtcNow();
         DateTimeOffset expiresAt = now.Add(effectiveTtl);
         AuthorityTerm term = _authorityTermProvider.CurrentTerm;
 
@@ -505,18 +532,11 @@ public sealed class MultiplayerService : IMultiplayerService
             term,
             now,
             expiresAt,
-            ct).ConfigureAwait(false);
+            ct,
+            _queue).ConfigureAwait(false);
 
         if (result.Status is NeedsYouMutationStatus.Succeeded or NeedsYouMutationStatus.Renewed && result.Claim is not null)
         {
-            await RecordAuditInternalAsync(
-                result.WorkspaceId ?? UnscopedWorkspace,
-                new ActorAttribution(actorUserId, actorUserId, RunAsPolicy.Actor, term),
-                action: result.Status == NeedsYouMutationStatus.Renewed ? "needs_you.claim_renew" : "needs_you.claim",
-                target: new ResourceRef("needs_you", requestId.Value, result.ProjectId, result.WorkspaceId),
-                projectId: result.ProjectId,
-                summary: $"Claimed NeedsYou request '{requestId.Value}' until {expiresAt:O}.",
-                ct).ConfigureAwait(false);
             return NoeResult<NeedsYouClaimResult>.Success(result.Claim);
         }
 
@@ -559,14 +579,6 @@ public sealed class MultiplayerService : IMultiplayerService
 
         if (result.Status == NeedsYouMutationStatus.Succeeded && result.Claim is not null)
         {
-            await RecordAuditInternalAsync(
-                result.WorkspaceId ?? UnscopedWorkspace,
-                new ActorAttribution(actorUserId, actorUserId, RunAsPolicy.Actor, term),
-                action: "needs_you.release",
-                target: new ResourceRef("needs_you", requestId.Value, result.ProjectId, result.WorkspaceId),
-                projectId: result.ProjectId,
-                summary: $"Released NeedsYou request '{requestId.Value}'.",
-                ct).ConfigureAwait(false);
             return NoeResult<NeedsYouClaimResult>.Success(result.Claim);
         }
 
