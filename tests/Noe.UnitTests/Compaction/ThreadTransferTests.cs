@@ -1,0 +1,486 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Providers;
+using Noe.Abstractions.Sandboxes;
+using Noe.Authority.ModeA;
+using Noe.Compaction.Handoff;
+using Noe.Compaction.Transfer;
+using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Sandboxes;
+using Noe.Data.Journals;
+using Noe.Data.Writers;
+using Noe.Git.Runner;
+using Noe.Ledger;
+using Noe.Primitives;
+using Noe.Primitives.Serialization;
+using NSubstitute;
+
+namespace Noe.UnitTests.Compaction;
+
+public sealed class ThreadTransferTests : IDisposable
+{
+    private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("noe-k06-");
+    private readonly InMemoryTransferAgent _agent = new();
+    private readonly TransferRequest _request = new(TransferId.New(), CommandId.New(), ThreadId.New(),
+        new("source"), new(9), new("destination"), TransferTrigger.UserRequest, false, DateTimeOffset.UtcNow);
+    private static readonly PeerId Anchor = new("anchor");
+    private TransferId Id => _request.TransferId;
+    private string PathFor(string name) => Path.Combine(_temp.FullName, name);
+    public void Dispose() => _temp.Delete(true);
+
+    private async Task<ServiceProvider> OpenAsync(Action<IServiceCollection>? configure = null,
+        bool workspace = false, bool coCommit = true)
+    {
+        var services = new ServiceCollection().AddNoeSqliteWriters(PathFor("anchor"))
+            .AddNoeAuthorityModeA(new(Anchor, NodeRole.Anchor, Anchor, _ => NodeRole.Worker,
+                coCommit ? SqliteTransferStore.CoCommitAsync : null))
+            .AddNoeLedger();
+        configure?.Invoke(services);
+        if (!workspace)
+        {
+            if (!services.Any(s => s.ServiceType == typeof(ITransferSourceAgent)))
+                services.AddSingleton<ITransferSourceAgent>(_agent);
+            if (!services.Any(s => s.ServiceType == typeof(ITransferDestinationAgent)))
+                services.AddSingleton<ITransferDestinationAgent>(_agent);
+        }
+        var provider = services.AddNoeThreadTransfer(PathFor("spool")).BuildServiceProvider();
+        foreach (var service in provider.GetServices<IHostedService>()) await service.StartAsync(default);
+        return provider;
+    }
+
+    private static ThreadTransferOrchestrator Service(IServiceProvider provider) =>
+        Assert.IsType<ThreadTransferOrchestrator>(provider.GetRequiredService<IThreadTransferService>());
+
+    private static ThreadTransferRecord Ok(NoeResult<ThreadTransferRecord> result)
+    {
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        return result.Value;
+    }
+
+    private async Task<ThreadTransferRecord> ReachAsync(ThreadTransferOrchestrator service, TransferState boundary)
+    {
+        var row = Ok(await service.RequestAsync(_request));
+        foreach (var state in TransferStateMachine.ForwardStates)
+        {
+            Assert.Equal(state, row.State);
+            Assert.Equal(row, await service.GetAsync(Id));
+            if (row.State == boundary) return row;
+            var digest = row.PackageDigest;
+            row = Ok(await service.AdvanceAsync(Id));
+            if (digest != null) Assert.Equal(digest, row.PackageDigest);
+        }
+        throw new InvalidOperationException();
+    }
+
+    [Theory]
+    [InlineData(TransferState.Requested)]
+    [InlineData(TransferState.SourceFrozen)]
+    [InlineData(TransferState.PackageDurable)]
+    [InlineData(TransferState.DestinationPrepared)]
+    [InlineData(TransferState.OwnershipCommitted)]
+    [InlineData(TransferState.DestinationActivated)]
+    [InlineData(TransferState.SourceRetired)]
+    public async Task RestartAtEveryBoundaryHonorsTheOwnershipCommit(TransferState boundary)
+    {
+        ThreadTransferRecord row;
+        await using (var before = await OpenAsync())
+            row = await ReachAsync(Service(before), boundary);
+
+        await using var after = await OpenAsync();
+        var service = Service(after);
+        Assert.Equal(row, await service.GetAsync(Id));
+        if (TransferStateMachine.CanAbort(boundary))
+        {
+            Assert.Equal(boundary != TransferState.Requested, _agent.IsFrozen(row.ThreadId));
+            if (boundary == TransferState.DestinationPrepared)
+                Assert.NotNull(await service.LookupReceiptAsync(Id, row.PackageDigest!.Value));
+            Assert.Equal(TransferState.RolledBack, Ok(await service.RecoverTransferAsync(Id)).State);
+            Assert.False(_agent.IsActivated(Id));
+            if (row.PackageDigest is { } digest) Assert.Null(await service.LookupReceiptAsync(Id, digest));
+            var retry = _request with { TransferId = TransferId.New(), CommandId = CommandId.New() };
+            Ok(await service.RequestAsync(retry));
+            Assert.Equal(TransferState.SourceFrozen, Ok(await service.AdvanceAsync(retry.TransferId)).State);
+            Ok(await service.AbortAsync(retry.TransferId, "cleanup"));
+        }
+        else
+        {
+            Assert.Equal("PointOfNoReturnPassed", (await service.AbortAsync(Id, "refused")).Error!.Message);
+            var recovered = Ok(await service.RecoverTransferAsync(Id));
+            Assert.Equal(TransferState.SourceRetired, recovered.State);
+            Assert.Equal(new OwnerEpoch(10), recovered.DestinationEpoch);
+            Assert.Equal(row.PackageDigest, recovered.PackageDigest);
+            Assert.True(_agent.IsActivated(Id));
+            Assert.Equal(NoeErrorCode.StaleEpoch, (await service.RequestAsync(_request with
+                { TransferId = TransferId.New(), CommandId = CommandId.New() })).Error!.Code);
+        }
+        Assert.False(_agent.IsFrozen(row.ThreadId));
+        var terminal = await service.GetAsync(Id);
+        Assert.Equal(terminal, Ok(await service.RecoverTransferAsync(Id)));
+    }
+
+    [Fact]
+    public async Task AnchorAndLedgerCommitOneOwnerAndOneConfirmedEffect()
+    {
+        await using var provider = await OpenAsync();
+        var service = Service(provider);
+        var row = await ReachAsync(service, TransferState.SourceRetired);
+        var log = provider.GetRequiredService<AnchorAuthorityLog>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var stream = log.FollowAsync(0, timeout.Token).GetAsyncEnumerator();
+        Assert.True(await stream.MoveNextAsync());
+        var entry = stream.Current;
+        Assert.Equal("xfer.commit", entry.Command.Kind);
+        Assert.Equal(_request.CommandId, entry.Command.CommandId);
+        Assert.Equal(new ThreadOwnership(row.ThreadId, row.ToPeer, row.FromEpoch.Next()), entry.Command.Ownership);
+        Assert.Equal(row.PackageDigest!.Value.Value, entry.Command.Payload.GetProperty("packageDigest").GetString());
+        Assert.Equal(Id.Value, entry.Command.Payload.GetProperty("transferId").GetString());
+        await using var db = await provider.GetRequiredService<SqliteReadConnectionPool>().OpenAsync();
+        using var query = db.CreateCommand();
+        query.CommandText = """
+            SELECT e.effect_id,o.owner_peer_id,o.owner_epoch,o.authority_log_index,(SELECT count(*) FROM authority_log)
+            FROM effects e CROSS JOIN thread_owners o WHERE o.superseded_at_ms IS NULL
+            """;
+        using var reader = query.ExecuteReader();
+        Assert.True(reader.Read());
+        var id = new EffectId(reader.GetString(0));
+        Assert.Equal(row.ToPeer.Value, reader.GetString(1));
+        Assert.Equal(10, reader.GetInt64(2));
+        Assert.Equal(entry.Index, reader.GetInt64(3));
+        Assert.Equal(1, reader.GetInt64(4));
+        Assert.False(reader.Read());
+        var effect = await provider.GetRequiredService<SqliteExecutionLedger>().GetEffectAsync(id);
+        Assert.Equal($"xfer:{Id}", effect.IntentKey.Value);
+        Assert.Equal("thread.transfer", effect.EffectKind);
+        Assert.Equal(EffectState.Confirmed, effect.EffectState);
+        Assert.Equal(1, effect.Attempts);
+        Assert.Equal(row.PackageDigest, JsonSerializer.Deserialize<DestinationReceipt>(
+            effect.ReceiptJson!, NoeJsonConventions.Options)!.PackageDigest);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LostAuthorityReplyNeverRevivesSourceAndReconcilesViaOriginalReceipt(bool coCommit)
+    {
+        await using (var provider = await OpenAsync(services => services.AddSingleton<IAuthorityLog>(sp =>
+        {
+            var log = sp.GetRequiredService<AnchorAuthorityLog>();
+            var proxy = Substitute.For<IAuthorityLog>();
+            proxy.CurrentTerm.Returns(_ => log.CurrentTerm);
+            proxy.IsAuthority.Returns(_ => log.IsAuthority);
+            proxy.SubmitAsync(Arg.Any<AuthoritativeCommand>(), Arg.Any<CancellationToken>())
+                .Returns(call => LoseReplyAsync(log, call.Arg<AuthoritativeCommand>()));
+            return proxy;
+        }), coCommit: coCommit))
+        {
+            var service = Service(provider);
+            await ReachAsync(service, TransferState.DestinationPrepared);
+            await Assert.ThrowsAsync<TimeoutException>(() => service.AdvanceAsync(Id).AsTask());
+            Assert.False((await service.AbortAsync(Id, "unsafe")).IsSuccess);
+            Assert.True(_agent.IsFrozen(_request.ThreadId));
+        }
+        await using var after = await OpenAsync(coCommit: coCommit);
+        var ledger = after.GetRequiredService<SqliteExecutionLedger>();
+        var unknown = new List<EffectRecord>();
+        await foreach (var effect in ledger.ListUnsettledAsync()) unknown.Add(effect);
+        var outstanding = Assert.Single(unknown);
+        Assert.Equal(EffectState.OutcomeUnknown, outstanding.EffectState);
+        Assert.Equal(ReconcileOutcome.Confirmed, (await ledger.ReconcileAsync(outstanding.EffectId)).Outcome);
+        var recovered = Ok(await Service(after).RecoverTransferAsync(Id));
+        Assert.Equal(TransferState.SourceRetired, recovered.State);
+        Assert.True(_agent.IsActivated(Id));
+        Assert.False(_agent.IsFrozen(_request.ThreadId));
+        Assert.Equal(1, (await ledger.GetEffectAsync(outstanding.EffectId)).Attempts);
+
+        static async ValueTask<CommandResult> LoseReplyAsync(AnchorAuthorityLog log, AuthoritativeCommand command)
+        {
+            Assert.Equal(CommandStatus.Committed, (await log.SubmitAsync(command)).Status);
+            throw new TimeoutException("Lost after commit.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectsTamperedReceiptAtPrepareAndCommit(bool atCommit)
+    {
+        var dest = Substitute.For<ITransferDestinationAgent>();
+        var incorrect = new DestinationReceipt(Id, Sha256Digest.New());
+        dest.PrepareAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(NoeResult<DestinationReceipt>.Success(atCommit
+                ? new DestinationReceipt(Id, call.Arg<TransferPackage>().Manifest.PackageDigest) : incorrect)));
+        dest.LookupReceiptAsync(Id, Arg.Any<Sha256Digest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<DestinationReceipt?>(incorrect));
+        await using var provider = await OpenAsync(s => s.AddSingleton(dest));
+        var service = Service(provider);
+        var prior = await ReachAsync(service, atCommit ? TransferState.DestinationPrepared : TransferState.PackageDurable);
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, (await service.AdvanceAsync(Id)).Error!.Code);
+        Assert.Equal(prior, await service.GetAsync(Id));
+        Assert.Null(await service.LookupReceiptAsync(Id, incorrect.PackageDigest));
+        Assert.Equal(TransferState.RolledBack, Ok(await service.AbortAsync(Id, "tampering")).State);
+        Assert.False(_agent.IsFrozen(_request.ThreadId));
+    }
+
+    [Fact]
+    public async Task CrashBeforeSubmissionCanBeProvedUncommittedByTheAnchor()
+    {
+        var holds = new Holds();
+        var proxy = Substitute.For<IAuthorityLog>();
+        proxy.CurrentTerm.Returns(AuthorityTerm.New());
+        proxy.IsAuthority.Returns(true);
+        proxy.SubmitAsync(Arg.Any<AuthoritativeCommand>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromException<CommandResult>(new TimeoutException()));
+        await using (var before = await OpenAsync(s => s.AddSingleton(proxy).AddSingleton(holds.Arbiter)))
+        {
+            var service = Service(before);
+            Ok(await service.RequestAsync(_request));
+            await Assert.ThrowsAsync<TimeoutException>(() => service.RunAsync(Id).AsTask());
+            Assert.Empty(holds.Active);
+            Assert.Equal(TransferState.DestinationPrepared, (await service.GetAsync(Id))!.State);
+        }
+        await using var after = await OpenAsync();
+        var recovered = Ok(await Service(after).RecoverTransferAsync(Id));
+        Assert.Equal(TransferState.RolledBack, recovered.State);
+        Assert.False(_agent.IsFrozen(recovered.ThreadId));
+        Assert.False(_agent.IsActivated(Id));
+        Assert.Null(await Service(after).LookupReceiptAsync(Id, recovered.PackageDigest!.Value));
+        await foreach (var effect in after.GetRequiredService<IExecutionLedger>().ListUnsettledAsync(default))
+            Assert.NotEqual($"xfer:{Id}", effect.IntentKey.Value);
+    }
+
+    [Fact]
+    public async Task OlderTermCannotFreezeOrAbort()
+    {
+        var log = Substitute.For<IAuthorityLog>();
+        log.IsAuthority.Returns(true);
+        log.CurrentTerm.Returns(new AuthorityTerm(4));
+        await using var provider = await OpenAsync(s => s.AddSingleton(log));
+        var service = Service(provider);
+        var requested = Ok(await service.RequestAsync(_request));
+        log.CurrentTerm.Returns(new AuthorityTerm(3));
+        Assert.Equal(NoeErrorCode.StaleTerm, (await service.AdvanceAsync(Id)).Error!.Code);
+        Assert.Equal(NoeErrorCode.StaleTerm, (await service.AbortAsync(Id, "stale")).Error!.Code);
+        Assert.Equal(requested, await service.GetAsync(Id));
+        Assert.False(_agent.IsFrozen(_request.ThreadId));
+    }
+
+    [Fact]
+    public async Task LostPrepareReplyUsesReceiptAndUnsentHandoffOnlyRetriesActivation()
+    {
+        var dest = Substitute.For<ITransferDestinationAgent>();
+        DestinationReceipt? receipt = null;
+        dest.PrepareAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                receipt = new(Id, call.Arg<TransferPackage>().Manifest.PackageDigest);
+                return ValueTask.FromException<NoeResult<DestinationReceipt>>(new TimeoutException());
+            });
+        dest.LookupReceiptAsync(Id, Arg.Any<Sha256Digest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<Sha256Digest>() == receipt?.PackageDigest ? receipt : null));
+        dest.ActivateAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<DestinationReceipt>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(NoeResult<HandoffState>.Success(HandoffState.ConfirmedUnsent)),
+                ValueTask.FromResult(NoeResult<HandoffState>.Success(HandoffState.Inline)));
+        await using var provider = await OpenAsync(s => s.AddSingleton(dest));
+        var service = Service(provider);
+        var committed = await ReachAsync(service, TransferState.OwnershipCommitted);
+        Assert.False((await service.AdvanceAsync(Id)).IsSuccess);
+        Assert.Equal(committed, await service.GetAsync(Id));
+        Assert.True(_agent.IsFrozen(_request.ThreadId));
+        Assert.Equal("PointOfNoReturnPassed", (await service.AbortAsync(Id, "unsafe")).Error!.Message);
+        Assert.Equal(TransferState.SourceRetired, Ok(await service.RecoverTransferAsync(Id)).State);
+        await dest.Received(1).PrepareAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<TransferPackage>(), Arg.Any<CancellationToken>());
+        await dest.Received(2).ActivateAsync(committed, receipt!, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentReservationIsUniqueAndSamePeerIsInvalid(bool memory)
+    {
+        await using var provider = await OpenAsync(s =>
+        {
+            if (memory) s.AddSingleton<ITransferStore, InMemoryTransferStore>();
+        });
+        var service = Service(provider);
+        Assert.Equal(NoeErrorCode.ValidationFailed, (await service.RequestAsync(_request with { ToPeer = _request.FromPeer })).Error!.Code);
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Task.Run(async () =>
+            await service.RequestAsync(_request with { TransferId = TransferId.New(), CommandId = CommandId.New() }))));
+        var winner = Assert.Single(results, r => r.IsSuccess).Value;
+        Assert.All(results.Where(r => !r.IsSuccess), r => Assert.Equal(NoeErrorCode.Conflict, r.Error!.Code));
+        Ok(await service.AbortAsync(winner.TransferId, "cancel"));
+        Ok(await service.RequestAsync(_request));
+    }
+
+    private sealed class Holds
+    {
+        public ISandboxLifecycleArbiter Arbiter { get; } = Substitute.For<ISandboxLifecycleArbiter>();
+        public ConcurrentDictionary<LeaseId, LifecycleHold> Active { get; } = new();
+        public ConcurrentQueue<HoldRequest> Requests { get; } = new();
+
+        public Holds(bool refuseDestination = false)
+        {
+            Arbiter.AcquireHoldAsync(Arg.Any<HoldRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+            {
+                var r = call.Arg<HoldRequest>();
+                Requests.Enqueue(r);
+                if (refuseDestination && r.SandboxId.Value == "destination")
+                    return ValueTask.FromResult(NoeResult<LifecycleHold>.Failure(NoeErrorCode.Conflict, "draining"));
+                var hold = new LifecycleHold(LeaseId.New(), r.SandboxId, r.Kind, r.OwnerRef, r.AuthorityTerm, DateTimeOffset.UtcNow);
+                Assert.True(Active.TryAdd(hold.HoldId, hold));
+                return ValueTask.FromResult(NoeResult<LifecycleHold>.Success(hold));
+            });
+            Arbiter.ReleaseHoldAsync(Arg.Any<LeaseId>(), CancellationToken.None)
+                .Returns(call => ValueTask.FromResult(Active.TryRemove(call.Arg<LeaseId>(), out _)));
+        }
+    }
+
+    [Fact]
+    public async Task PartialHoldFailureDoesNotFreezeOrLeak()
+    {
+        var holds = new Holds(refuseDestination: true);
+        await using var provider = await OpenAsync(s => s.AddSingleton(holds.Arbiter));
+        var service = Service(provider);
+        Ok(await service.RequestAsync(_request));
+        Assert.False((await service.RunAsync(Id)).IsSuccess);
+        Assert.Empty(holds.Active);
+        Assert.False(_agent.IsFrozen(_request.ThreadId));
+        Assert.Equal(TransferState.Requested, (await service.GetAsync(Id))!.State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyDestinationFallsBackWithOneSealedDigestAndVerifiedJournal(bool abort)
+    {
+        var repo = Directory.CreateDirectory(PathFor("source")).FullName;
+        var runner = new Noe.Git.Runner.GitProcessRunner();
+        async Task<string> Git(string root, params string[] args)
+        {
+            var result = await runner.RunAsync(root, args);
+            Assert.True(result.ExitCode == 0, result.Stderr);
+            return result.Stdout.TrimEnd('\r', '\n');
+        }
+        await Git(repo, "init", "-b", "main");
+        await Git(repo, "config", "user.name", "K06");
+        await Git(repo, "config", "user.email", "transfer@noe.invalid");
+        var file = Path.Combine(repo, "tracked");
+        File.WriteAllText(file, "base");
+        await Git(repo, "add", ".");
+        await Git(repo, "-c", "commit.gpgsign=false", "commit", "-m", "base");
+        var head = await Git(repo, "rev-parse", "HEAD");
+        File.WriteAllText(file, "index");
+        await Git(repo, "add", "tracked");
+        File.WriteAllText(file, "worktree");
+        File.WriteAllText(Path.Combine(repo, "untracked"), "new");
+
+        var holds = new Holds();
+        var source = Substitute.For<ITransferSourceRuntime>();
+        var dest = Substitute.For<ITransferDestinationRuntime>();
+        var events = new List<string>();
+        source.FreezeAdmissionAsync(_request, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Assert.Equal(2, holds.Active.Count);
+            events.Add("freeze");
+            return ValueTask.FromResult(NoeResult<bool>.Success(true));
+        });
+        source.CancelCompactionAsync(_request.ThreadId, _request.FromEpoch, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            events.Add("cancel");
+            return ValueTask.CompletedTask;
+        });
+        source.DrainAsync(_request, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            events.Add("drain");
+            return ValueTask.CompletedTask;
+        });
+        dest.EnsureAwakeAsync(Arg.Any<ThreadTransferRecord>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var row = call.Arg<ThreadTransferRecord>();
+            Assert.NotNull(row.PackageDigest);
+            events.Add(row.State.ToString());
+            return ValueTask.FromResult(new GuestReadiness(new("guest"), GuestReadinessStage.ExecutionReady,
+                true, true, true, true, DateTimeOffset.UtcNow));
+        });
+        TransferActivation? activation = null;
+        dest.ActivateAsync(Arg.Any<TransferActivation>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            activation = call.Arg<TransferActivation>();
+            events.Add("activate");
+            return ValueTask.FromResult(true);
+        });
+        source.RetireAsync(Arg.Any<ThreadTransferRecord>(), new OwnerEpoch(10), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            events.Add("retire");
+            return ValueTask.CompletedTask;
+        });
+        await using var provider = await OpenAsync(s => s.AddSingleton(holds.Arbiter).AddSingleton(source)
+            .AddSingleton(dest).AddNoeJournals(o => o.DataDirectory = PathFor("source-data")), workspace: true);
+        var journals = provider.GetRequiredService<ThreadJournalStore>();
+        var generation = new JournalGeneration(3);
+        var appended = await journals.AppendAsync(_request.ThreadId, generation, _request.FromEpoch, """{"message":"hello"}""");
+        var cas = provider.GetRequiredService<AttachmentCasStore>();
+        var attachment = await cas.StageAsync(new MemoryStream([1, 2, 3]));
+        var history = new ContextHandoff("handoff", _request.ThreadId.Value, HandoffStrategy.FullThreadSummary,
+            [new("user", 1, HandoffItemKind.User, "carry this context"), new("secret", 2, HandoffItemKind.User, "omit this", Authorized: false)]);
+        source.SnapshotAsync(_request, Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(
+            new FrozenWorkspace(repo, generation, [history], new("resume"), [head], [attachment.Digest])));
+        var spool = provider.GetRequiredService<TransferSpool>();
+        var service = Service(provider);
+        ThreadTransferRecord row;
+        if (abort) row = await ReachAsync(service, TransferState.DestinationPrepared);
+        else
+        {
+            Ok(await service.RequestAsync(_request));
+            row = Ok(await service.RunAsync(Id));
+            Assert.Equal(TransferState.SourceRetired, row.State);
+            Assert.Equal(new OwnerEpoch(10), row.DestinationEpoch);
+            Assert.Equal(["freeze", "cancel", "drain", "PackageDurable", "OwnershipCommitted", "activate", "retire"], events);
+            Assert.Equal(["source", "destination"], holds.Requests.Select(r => r.SandboxId.Value));
+        }
+        Assert.All(holds.Requests, r => Assert.Equal(HoldKind.Migration, r.Kind));
+        Assert.Empty(holds.Active);
+        var manifest = Assert.IsType<TransferPackageManifest>(await service.GetManifestAsync(Id));
+        Assert.False(manifest.Git.SelfContained);
+        Assert.Equal(row.PackageDigest, manifest.PackageDigest);
+        var agent = provider.GetRequiredService<ITransferDestinationAgent>();
+        var receipt = Assert.IsType<DestinationReceipt>(await agent.LookupReceiptAsync(Id, manifest.PackageDigest, default));
+        Assert.True(receipt.UsedFallback);
+        var root = spool.DestinationPath(Id);
+        var work = Path.Combine(root, "worktree");
+        Assert.Equal(head, await Git(work, "rev-parse", "HEAD"));
+        Assert.Equal("index", await Git(work, "show", ":tracked"));
+        Assert.Equal("worktree", File.ReadAllText(Path.Combine(work, "tracked")));
+        Assert.Equal("new", File.ReadAllText(Path.Combine(work, "untracked")));
+        var options = new JournalStorageOptions { DataDirectory = root };
+        var staged = new ThreadJournalStore(options, new InMemoryJournalReferenceStore());
+        var frames = await staged.ReadFramesAsync(row.ThreadId, generation, appended.Reference.ByteEnd);
+        Assert.Equal(appended.Frames.Single(), Assert.Single(frames));
+        Assert.True((await new AttachmentCasStore(options).VerifyIntegrityAsync(attachment.Digest)).IsValid);
+        if (abort)
+        {
+            Assert.Null(activation);
+            Ok(await service.AbortAsync(Id, "test"));
+            Assert.False(Directory.Exists(root));
+            await source.Received(1).UnfreezeAsync(_request, Arg.Any<CancellationToken>());
+            Assert.Equal("worktree", File.ReadAllText(file));
+            Assert.Equal(appended.Frames.Single(), Assert.Single(await journals.ReadFramesAsync(row.ThreadId, generation)));
+        }
+        else
+        {
+            Assert.NotNull(activation);
+            Assert.Equal(appended.Reference, activation.Journal);
+            Assert.Equal(HandoffState.Inline, activation.Handoff.State);
+            Assert.Equal(row.DestinationEpoch, activation.Handoff.OwnerEpoch);
+            Assert.Contains("carry this context", activation.Handoff.Payload);
+            Assert.DoesNotContain("omit this", activation.Handoff.Payload);
+            Assert.Equal(manifest.Session.HandoffDigest, activation.Handoff.PayloadDigest);
+        }
+        Assert.False(Directory.Exists(spool.PackagePath(Id)));
+    }
+}
