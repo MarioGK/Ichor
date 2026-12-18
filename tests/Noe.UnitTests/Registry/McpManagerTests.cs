@@ -1,0 +1,748 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Noe.Abstractions.Mesh;
+using Noe.Contracts.Mesh;
+using Noe.Contracts.Providers;
+using Noe.Primitives;
+using Noe.Registry.Mcp;
+using Noe.Secrets.Service;
+
+namespace Noe.UnitTests.Registry;
+
+public sealed class McpManagerTests : IDisposable
+{
+    private readonly string _tempRoot;
+
+    public McpManagerTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"noe-mcp-tests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempRoot))
+        {
+            try
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. CRUD & Nullable Scope Uniqueness
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Crud_And_NullableScopeUniqueness_GlobalAndProjectsAllowSameName()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-18T12:00:00Z"));
+        var store = new InMemoryMcpStore();
+        var service = new McpRegistryService(store, timeProvider: clock);
+
+        var global = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "github",
+            Scope = McpScope.Global,
+            ScopeId = null,
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://api.githubcopilot.com/mcp",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer ${secret:mcp/github-global}" }
+        });
+        Assert.True(global.IsSuccess);
+
+        var p1 = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "github",
+            Scope = McpScope.Project,
+            ScopeId = "p1",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://api.githubcopilot.com/mcp",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer ${secret:mcp/github-p1}" }
+        });
+        Assert.True(p1.IsSuccess);
+
+        var p2 = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "github",
+            Scope = McpScope.Project,
+            ScopeId = "p2",
+            Transport = McpTransportKind.Stdio,
+            Command = "/usr/local/bin/github-mcp",
+            Env = new Dictionary<string, string> { ["GITHUB_TOKEN"] = "${secret:mcp/github-p2}" }
+        });
+        Assert.True(p2.IsSuccess);
+
+        // Duplicate in Global scope must fail (case-insensitive).
+        var dupGlobal = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "GitHub",
+            Scope = McpScope.Global,
+            ScopeId = null,
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://example.com/mcp"
+        });
+        Assert.False(dupGlobal.IsSuccess);
+        Assert.Equal(NoeErrorCode.Conflict, dupGlobal.Error.Code);
+
+        // Duplicate in Project p1 must fail.
+        var dupP1 = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "github",
+            Scope = McpScope.Project,
+            ScopeId = "p1",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://example.com/mcp"
+        });
+        Assert.False(dupP1.IsSuccess);
+        Assert.Equal(NoeErrorCode.Conflict, dupP1.Error.Code);
+
+        Assert.Equal(3, (await service.ListServersAsync()).Count);
+        Assert.Single(await service.ListServersAsync(McpScope.Global));
+        Assert.Single(await service.ListServersAsync(McpScope.Project, "p1"));
+        Assert.Single(await service.ListServersAsync(McpScope.Project, "p2"));
+
+        // Update works and preserves CreatedAt while advancing UpdatedAt.
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var updated = await service.UpdateServerAsync(p1.Value.ServerId, new McpServerRegistrationRequest
+        {
+            Name = "github",
+            Scope = McpScope.Project,
+            ScopeId = "p1",
+            Transport = McpTransportKind.Sse,
+            Url = "https://sse.example.com/mcp",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer ${secret:mcp/github-p1-v2}" }
+        });
+        Assert.True(updated.IsSuccess);
+        Assert.Equal(McpTransportKind.Sse, updated.Value.Transport);
+        Assert.Equal(p1.Value.CreatedAt, updated.Value.CreatedAt);
+        Assert.True(updated.Value.UpdatedAt > p1.Value.UpdatedAt);
+
+        // Delete removes the server and frees the scope key.
+        var deleted = await service.DeleteServerAsync(p1.Value.ServerId);
+        Assert.True(deleted.IsSuccess);
+        Assert.Null(await service.GetServerAsync(p1.Value.ServerId));
+
+        var reregistered = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "github",
+            Scope = McpScope.Project,
+            ScopeId = "p1",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://api.githubcopilot.com/mcp"
+        });
+        Assert.True(reregistered.IsSuccess);
+
+        // IMcpRegistry contract surface works too.
+        IMcpRegistry registry = service;
+        var list = await registry.ListAsync(CancellationToken.None);
+        Assert.Equal(3, list.Count);
+    }
+
+    [Fact]
+    public async Task Register_InvalidScopeCombinations_Rejected()
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+
+        var globalWithScopeId = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "bad-global",
+            Scope = McpScope.Global,
+            ScopeId = "p1",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://example.com/mcp"
+        });
+        Assert.False(globalWithScopeId.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, globalWithScopeId.Error.Code);
+
+        var projectWithoutScopeId = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "bad-project",
+            Scope = McpScope.Project,
+            ScopeId = null,
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://example.com/mcp"
+        });
+        Assert.False(projectWithoutScopeId.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, projectWithoutScopeId.Error.Code);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Secret-Safe Validation & ToString Redaction
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Register_RejectsSecretTemplateInArgsAndCommand()
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+
+        var inArgs = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "leaky-args",
+            Transport = McpTransportKind.Stdio,
+            Command = "npx",
+            Args = ["-y", "my-mcp", "--token=${secret:mcp/github-token}"]
+        });
+        Assert.False(inArgs.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, inArgs.Error.Code);
+        Assert.Contains("arguments", inArgs.Error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var inCmd = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "leaky-cmd",
+            Transport = McpTransportKind.Stdio,
+            Command = "${secret:mcp/bin}"
+        });
+        Assert.False(inCmd.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, inCmd.Error.Code);
+    }
+
+    [Theory]
+    [InlineData("X-Injected\r\nEvil", "value")]
+    [InlineData("X-Injected\nEvil", "value")]
+    [InlineData("Bad Header Name", "value")]
+    [InlineData("Bad:Header", "value")]
+    [InlineData("X-Valid", "line1\r\nX-Smuggled: 1")]
+    [InlineData("X-Valid", "line1\nX-Smuggled: 1")]
+    public async Task Register_RejectsCrlfAndInvalidRfc7230Headers(string headerName, string headerValue)
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+
+        var result = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "bad-headers",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://mcp.example.com/rpc",
+            Headers = new Dictionary<string, string> { [headerName] = headerValue }
+        });
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, result.Error.Code);
+    }
+
+    [Theory]
+    [InlineData("http://remote.example.com/mcp", false)]
+    [InlineData("ftp://remote.example.com/mcp", false)]
+    [InlineData("file:///etc/passwd", false)]
+    [InlineData("http://127.0.0.1:8080/mcp", true)]
+    [InlineData("http://localhost:3000/mcp", true)]
+    [InlineData("http://[::1]:9090/mcp", true)]
+    [InlineData("https://mcp.example.com/v1", true)]
+    public void ValidateEndpointUrl_EnforcesHttpsOrLoopbackHttp(string url, bool expectedValid)
+    {
+        Assert.Equal(expectedValid, McpSecretValidator.IsValidEndpointUrl(url));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("mcp; rm -rf /")]
+    [InlineData("mcp | cat /etc/passwd")]
+    [InlineData("mcp && whoami")]
+    [InlineData("$(evil)")]
+    [InlineData("mcp`id`")]
+    public async Task Register_RejectsEmptyOrShellMetaCommands(string command)
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+
+        var result = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "bad-cmd",
+            Transport = McpTransportKind.Stdio,
+            Command = command
+        });
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, result.Error.Code);
+    }
+
+    [Fact]
+    public async Task ToString_NeverLeaksHeadersSecretsOrQueryStrings()
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+        const string secretRef = "${secret:mcp/super-secret-ref}";
+        const string resolvedToken = "ghp_resolvedPlaintextToken1234567890";
+        const string querySecret = "api_key=super_secret_query_token";
+
+        var result = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "diag-check",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = $"https://mcp.example.com/api?{querySecret}#frag",
+            Headers = new Dictionary<string, string>
+            {
+                ["Authorization"] = $"Bearer {secretRef}",
+                ["X-Custom"] = "custom-header-value"
+            },
+            Env = new Dictionary<string, string>
+            {
+                ["SERVICE_TOKEN"] = secretRef
+            },
+            OAuth = new McpOAuthConfig
+            {
+                Enabled = true,
+                ClientId = "noe-client",
+                ClientSecretRef = "${secret:mcp/oauth-client-secret}"
+            }
+        });
+
+        Assert.True(result.IsSuccess);
+        var text = result.Value.ToString();
+        Assert.DoesNotContain(secretRef, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("mcp/oauth-client-secret", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("custom-header-value", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(querySecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("?", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("#frag", text, StringComparison.Ordinal);
+        Assert.Contains("https://mcp.example.com/api", text, StringComparison.Ordinal);
+
+        var config = await service.BuildHarnessMcpConfigAsync(
+            HarnessParity.ClaudeCode,
+            [result.Value],
+            new MapSecretResolver(new Dictionary<string, string>
+            {
+                [secretRef] = resolvedToken,
+                ["mcp/super-secret-ref"] = resolvedToken
+            }));
+
+        var configText = config.ToString();
+        Assert.DoesNotContain(resolvedToken, configText, StringComparison.Ordinal);
+        Assert.DoesNotContain(querySecret, configText, StringComparison.Ordinal);
+        // Materialized content itself has the expanded secret only in memory.
+        Assert.Contains(resolvedToken, config.Content, StringComparison.Ordinal);
+        // Original stored record remains strictly secret-reference only.
+        Assert.Equal($"Bearer {secretRef}", result.Value.Headers["Authorization"]);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. .mcp.json Importer
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void Importer_ParsesStandardClaudeAndVscodeFlavors()
+    {
+        const string standardJson = """
+        {
+          "mcpServers": {
+            "docs": {
+              "command": "npx",
+              "args": ["-y", "@modelcontextprotocol/server-docs"],
+              "env": { "DOCS_TOKEN": "${secret:mcp/docs-token}" }
+            },
+            "remote": {
+              "type": "http",
+              "url": "https://mcp.example.com/v1",
+              "headers": { "Authorization": "Bearer ${secret:mcp/remote-token}" }
+            }
+          }
+        }
+        """;
+
+        var stdResult = McpConfigImporter.Default.Import(standardJson, McpScope.Project, "proj-1", ".mcp.json");
+        Assert.True(stdResult.IsSuccess);
+        Assert.Equal("mcpServers", stdResult.Value.RootKey);
+        Assert.Equal(2, stdResult.Value.Servers.Count);
+        Assert.Empty(stdResult.Value.Warnings);
+        Assert.Empty(stdResult.Value.RejectedEntries);
+
+        const string vscodeJson = """
+        {
+          "servers": {
+            "events": {
+              "type": "sse",
+              "url": "http://127.0.0.1:4000/sse"
+            }
+          }
+        }
+        """;
+
+        var vsResult = McpConfigImporter.Default.Import(vscodeJson, McpScope.Global, null, ".vscode/mcp.json");
+        Assert.True(vsResult.IsSuccess);
+        Assert.Equal("vscode", vsResult.Value.Flavor);
+        Assert.Equal("servers", vsResult.Value.RootKey);
+        Assert.Single(vsResult.Value.Servers);
+        Assert.Equal(McpTransportKind.Sse, vsResult.Value.Servers[0].Transport);
+    }
+
+    [Fact]
+    public async Task Importer_RejectsOversizedPayloadOver1MiB()
+    {
+        var oversized = "{\"mcpServers\":{\"a\":{\"url\":\"https://example.com/" +
+                        new string('x', (1024 * 1024) + 128) + "\"}}}";
+
+        var fromString = McpConfigImporter.Default.Import(oversized, McpScope.Global);
+        Assert.False(fromString.IsSuccess);
+        Assert.Equal(NoeErrorCode.BudgetExceeded, fromString.Error.Code);
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(oversized));
+        var fromStream = await McpConfigImporter.Default.ImportFromStreamAsync(stream, McpScope.Global);
+        Assert.False(fromStream.IsSuccess);
+        Assert.Equal(NoeErrorCode.BudgetExceeded, fromStream.Error.Code);
+    }
+
+    [Theory]
+    [InlineData("ghp_1234567890abcdefghijklmnopqrstuvwxyz")]
+    [InlineData("sk-proj-1234567890abcdefghijklmnop")]
+    public void Importer_RejectsPlaintextCredentialsAndEmitsRedactedWarning(string rawCredential)
+    {
+        var json = $$"""
+        {
+          "mcpServers": {
+            "unsafe": {
+              "type": "http",
+              "url": "https://mcp.example.com/api",
+              "headers": {
+                "Authorization": "Bearer {{rawCredential}}"
+              }
+            },
+            "safe": {
+              "type": "http",
+              "url": "https://mcp.example.com/safe",
+              "headers": {
+                "Authorization": "Bearer ${secret:mcp/safe-token}"
+              }
+            }
+          }
+        }
+        """;
+
+        var result = McpConfigImporter.Default.Import(json, McpScope.Project, "proj-sec", ".mcp.json");
+        Assert.True(result.IsSuccess);
+        Assert.True(result.Value.HasWarnings);
+        Assert.True(result.Value.HasRejections);
+
+        // Unsafe entry must never be returned for persistence.
+        var single = Assert.Single(result.Value.Servers);
+        Assert.Equal("safe", single.Name);
+
+        var rejected = Assert.Single(result.Value.RejectedEntries);
+        Assert.Equal("unsafe", rejected.ServerName);
+        Assert.Equal("plaintext_credential_detected", rejected.ReasonCode);
+
+        // Neither warnings nor rejection messages may echo the raw credential.
+        foreach (var w in result.Value.Warnings)
+        {
+            Assert.DoesNotContain(rawCredential, w.Message, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(rawCredential, rejected.Message, StringComparison.Ordinal);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. 7-Harness Compatibility Matrix
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void CompatibilityMatrix_EvaluatesAll7HarnessParityEntriesDeterministically()
+    {
+        var matrix = McpCompatibilityMatrix.Default;
+        var httpServer = new McpServerRegistration(McpServerId.New(), "http-mcp", McpTransport.Http, "https://mcp.example.com");
+        var stdioServer = new McpServerRegistration(McpServerId.New(), "stdio-mcp", McpTransport.Stdio, "npx");
+        var sseServer = new McpServerRegistration(McpServerId.New(), "sse-mcp", McpTransport.Sse, "https://sse.example.com");
+
+        var allHttp = matrix.EvaluateAll(httpServer);
+        Assert.Equal(7, allHttp.Count);
+        Assert.Equal(ProviderGeneration.ParityEntries, allHttp.Select(static e => e.Harness).ToArray());
+
+        // Determinism check.
+        Assert.Equal(allHttp, matrix.EvaluateAll(httpServer));
+
+        // DirectApi supports all transports including OAuth.
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(httpServer, HarnessParity.DirectApi).Status);
+        Assert.True(matrix.Evaluate(httpServer, HarnessParity.DirectApi).SupportsOAuth);
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(stdioServer, HarnessParity.DirectApi).Status);
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(sseServer, HarnessParity.DirectApi).Status);
+
+        // OpenCode v1 & v2: HTTP Supported, SSE Degraded, Stdio Unsupported.
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(httpServer, HarnessParity.OpenCodeV1).Status);
+        Assert.Equal(McpCompatibilityStatus.Degraded, matrix.Evaluate(sseServer, HarnessParity.OpenCodeV1).Status);
+        Assert.Equal(McpCompatibilityStatus.Unsupported, matrix.Evaluate(stdioServer, HarnessParity.OpenCodeV1).Status);
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(httpServer, HarnessParity.OpenCodeV2).Status);
+        Assert.Equal(McpCompatibilityStatus.Degraded, matrix.Evaluate(sseServer, HarnessParity.OpenCodeV2).Status);
+        Assert.Equal(McpCompatibilityStatus.Unsupported, matrix.Evaluate(stdioServer, HarnessParity.OpenCodeV2).Status);
+
+        // Claude Code & Codex: stdio/http Supported, sse Degraded.
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(stdioServer, HarnessParity.ClaudeCode).Status);
+        Assert.Equal(McpCompatibilityStatus.Degraded, matrix.Evaluate(sseServer, HarnessParity.ClaudeCode).Status);
+        Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(stdioServer, HarnessParity.Codex).Status);
+        Assert.Equal(McpCompatibilityStatus.Degraded, matrix.Evaluate(sseServer, HarnessParity.Codex).Status);
+
+        // Antigravity requires readiness check; unconfirmed readiness degrades.
+        var agyReady = matrix.Evaluate(httpServer, HarnessParity.Antigravity, new McpCompatibilityContext(AntigravityReadinessConfirmed: true));
+        Assert.Equal(McpCompatibilityStatus.Supported, agyReady.Status);
+        Assert.True(agyReady.RequiresReadinessCheck);
+
+        var agyNotReady = matrix.Evaluate(httpServer, HarnessParity.Antigravity, new McpCompatibilityContext(AntigravityReadinessConfirmed: false));
+        Assert.Equal(McpCompatibilityStatus.Degraded, agyNotReady.Status);
+        Assert.NotNull(agyNotReady.Reason);
+
+        // Pi uses extension wrapper (Degraded when available, Unsupported when missing).
+        var piWithExt = matrix.Evaluate(httpServer, HarnessParity.Pi, new McpCompatibilityContext(PiExtensionAvailable: true));
+        Assert.Equal(McpCompatibilityStatus.Degraded, piWithExt.Status);
+        var piNoExt = matrix.Evaluate(httpServer, HarnessParity.Pi, new McpCompatibilityContext(PiExtensionAvailable: false));
+        Assert.Equal(McpCompatibilityStatus.Unsupported, piNoExt.Status);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. McpToolExposureService (search, aliasing, hidden filter, <= 8 KiB, traceparent)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ToolExposure_SearchAliasHiddenCompactionAndTracePropagation()
+    {
+        string? capturedServer = null;
+        string? capturedTool = null;
+        JsonObject? capturedMeta = null;
+
+        var exposure = new McpToolExposureService(
+            invoker: (server, tool, args, meta, ct) =>
+            {
+                capturedServer = server;
+                capturedTool = tool;
+                capturedMeta = meta;
+                return ValueTask.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
+            });
+
+        // Build an intentionally oversized schema (> 20 KiB).
+        var bigProps = new JsonObject();
+        for (int i = 0; i < 120; i++)
+        {
+            bigProps[$"field_{i}"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = new string('d', 200),
+                ["examples"] = new JsonArray("example-value-1", "example-value-2")
+            };
+        }
+
+        var bigSchemaObj = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = bigProps,
+            ["required"] = new JsonArray("field_0")
+        };
+        using var bigDoc = JsonDocument.Parse(bigSchemaObj.ToJsonString());
+        using var smallDoc = JsonDocument.Parse("""{"type":"object","properties":{"q":{"type":"string"}}}""");
+
+        Assert.True(Encoding.UTF8.GetByteCount(bigDoc.RootElement.GetRawText()) > McpToolExposureService.DefaultMaxProxySchemaBytes);
+
+        // Register two servers whose sanitized keys collide ("foo-bar" vs "foo_bar").
+        exposure.SetServerTools(
+            "foo-bar",
+            [
+                new McpToolDefinition("foo-bar", "search", "Search Issues", "Find issues with huge schema", bigDoc.RootElement.Clone()),
+                new McpToolDefinition("foo-bar", "delete_all", "Danger", "Deletes everything", smallDoc.RootElement.Clone())
+            ],
+            hiddenTools: ["foo-bar.delete_all"]);
+
+        exposure.SetServerTools(
+            "foo_bar",
+            [
+                new McpToolDefinition("foo_bar", "search", "Search Docs", "Find docs quickly", smallDoc.RootElement.Clone())
+            ]);
+
+        // Search returns both colliding "search" tools with distinct deterministic aliases, excludes hidden delete_all.
+        var results = exposure.Search("search", limit: 10);
+        Assert.Equal(2, results.Count);
+        Assert.NotEqual(results[0].Alias, results[1].Alias);
+        Assert.All(results, static r => Assert.StartsWith("foo_bar__search__", r.Alias, StringComparison.Ordinal));
+        Assert.All(results, static r => Assert.True(r.SchemaByteLength <= McpToolExposureService.DefaultMaxProxySchemaBytes));
+
+        // Oversized schema was compacted to <= 8 KiB while keeping JSON validity.
+        var compacted = results.Single(static r => r.ServerKey == "foo-bar");
+        Assert.True(compacted.WasCompacted);
+        Assert.InRange(compacted.SchemaByteLength, 1, 8 * 1024);
+        Assert.Equal(JsonValueKind.Object, compacted.InputSchema.ValueKind);
+
+        // Hidden tool is excluded from search and denied on direct CallAsync.
+        Assert.Empty(exposure.Search("delete_all"));
+        var hiddenCall = await exposure.CallAsync("foo-bar.delete_all");
+        Assert.False(hiddenCall.IsSuccess);
+        Assert.Equal(NoeErrorCode.PolicyDenied, hiddenCall.Error.Code);
+
+        // Propagate W3C traceparent/tracestate via _meta without mutating caller meta.
+        using var activitySource = new ActivitySource("Noe.UnitTests.Mcp");
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == activitySource.Name,
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var activity = activitySource.StartActivity("mcp-call-test", ActivityKind.Client);
+        Assert.NotNull(activity);
+        activity.TraceStateString = "noe=1";
+        var originalMeta = new JsonObject { ["caller"] = "test" };
+
+        var callResult = await exposure.CallAsync(
+            compacted.Alias,
+            arguments: new JsonObject { ["field_0"] = "hello" },
+            meta: originalMeta);
+
+        Assert.True(callResult.IsSuccess);
+        Assert.Equal("foo-bar", capturedServer);
+        Assert.Equal("search", capturedTool);
+        Assert.NotNull(capturedMeta);
+        Assert.Equal(activity.Id, capturedMeta!["traceparent"]?.GetValue<string>());
+        Assert.Equal("noe=1", capturedMeta["tracestate"]?.GetValue<string>());
+        Assert.Equal("test", capturedMeta["caller"]?.GetValue<string>());
+        Assert.False(originalMeta.ContainsKey("traceparent"));
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Single OAuth Refresh Authority via OAuthRefreshCoordinator (D10)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task OAuthRefresh_DelegatesThroughCoordinator_SingleFlightOnAuthorityOnly()
+    {
+        var coordinator = new OAuthRefreshCoordinator();
+        var service = new McpRegistryService(new InMemoryMcpStore(), oauthCoordinator: coordinator);
+
+        var server = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "oauth-mcp",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://oauth.example.com/mcp",
+            OAuth = new McpOAuthConfig
+            {
+                Enabled = true,
+                ClientId = "client-1",
+                ClientSecretRef = "${secret:mcp/oauth-secret}"
+            }
+        });
+        Assert.True(server.IsSuccess);
+
+        var authorityPeer = PeerId.New();
+        var otherPeer = PeerId.New();
+        var grant = new McpOAuthGrant(
+            ServerId: server.Value.ServerId,
+            GrantId: GrantId.New(),
+            RefreshAuthorityPeerId: authorityPeer,
+            SecretRef: SecretId.New());
+
+        var regGrant = await service.RegisterGrantAsync(grant);
+        Assert.True(regGrant.IsSuccess);
+
+        // Non-authority peer never invokes the refresh callback.
+        int nonAuthorityCalls = 0;
+        var delegated = await service.RefreshGrantAsync(
+            grant.GrantId,
+            otherPeer,
+            _ =>
+            {
+                Interlocked.Increment(ref nonAuthorityCalls);
+                return Task.CompletedTask;
+            });
+
+        var delegatedResult = Assert.IsType<DelegatedToAuthority>(delegated);
+        Assert.Equal(authorityPeer, delegatedResult.RefreshAuthorityPeerId);
+        Assert.Equal(0, nonAuthorityCalls);
+
+        // 5 concurrent refresh requests on the authority peer invoke exchange exactly once.
+        int authorityCalls = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var tasks = Enumerable.Range(0, 5)
+            .Select(_ => service.RefreshGrantAsync(
+                grant.GrantId,
+                authorityPeer,
+                async _ =>
+                {
+                    Interlocked.Increment(ref authorityCalls);
+                    started.TrySetResult();
+                    await release.Task.ConfigureAwait(false);
+                }).AsTask())
+            .ToArray();
+
+        await started.Task;
+        release.SetResult();
+        var results = await Task.WhenAll(tasks);
+
+        Assert.Equal(1, authorityCalls);
+        Assert.All(results, static r => Assert.IsType<Refreshed>(r));
+
+        // Authority transfer updates both coordinator and persisted grant.
+        Assert.True(await service.TransferGrantAuthorityAsync(grant.GrantId, authorityPeer, otherPeer));
+        var updatedGrant = await service.GetGrantAsync(grant.GrantId);
+        Assert.Equal(otherPeer, updatedGrant?.RefreshAuthorityPeerId);
+
+        int postTransferCalls = 0;
+        var nowDelegated = await service.RefreshGrantAsync(grant.GrantId, authorityPeer, _ =>
+        {
+            Interlocked.Increment(ref postTransferCalls);
+            return Task.CompletedTask;
+        });
+        Assert.Equal(otherPeer, Assert.IsType<DelegatedToAuthority>(nowDelegated).RefreshAuthorityPeerId);
+        Assert.Equal(0, postTransferCalls);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Harness Config Generation, JSON Store Persistence & DI Wiring
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task BuildHarnessConfigs_JsonFileStore_And_ServiceCollectionExtensions()
+    {
+        var storePath = Path.Combine(_tempRoot, "mcp-store.json");
+        var services = new ServiceCollection();
+        services.AddNoeMcpRegistry(options =>
+        {
+            options.StoreFilePath = storePath;
+            options.MaxConfigBytes = 1024 * 1024;
+        });
+
+        await using var sp = services.BuildServiceProvider();
+        var registry = sp.GetRequiredService<McpRegistryService>();
+        Assert.Same(registry, sp.GetRequiredService<IMcpRegistry>());
+
+        var reg = await registry.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "search",
+            Scope = McpScope.Global,
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://search.example.com/mcp",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer ${secret:mcp/search-key}" }
+        });
+        Assert.True(reg.IsSuccess);
+
+        var resolver = new MapSecretResolver(new Dictionary<string, string>
+        {
+            ["${secret:mcp/search-key}"] = "resolved-ephemeral-token"
+        });
+
+        var codex = await registry.BuildHarnessMcpConfigAsync(HarnessParity.Codex, [reg.Value], resolver);
+        Assert.Equal("CODEX_HOME/config.toml", codex.TargetPath);
+        Assert.Contains("[mcp_servers.search]", codex.Content, StringComparison.Ordinal);
+        Assert.Contains("resolved-ephemeral-token", codex.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("resolved-ephemeral-token", codex.ToString(), StringComparison.Ordinal);
+
+        var opencode = await registry.BuildHarnessMcpConfigAsync(HarnessParity.OpenCodeV2, [reg.Value], resolver);
+        Assert.Equal("opencode.json", opencode.TargetPath);
+        Assert.Contains("\"type\": \"remote\"", opencode.Content, StringComparison.Ordinal);
+
+        // Reload from atomic JSON store confirms persistence with secret ref intact (never plaintext).
+        var reloadedStore = new JsonFileMcpStore(storePath);
+        var reloaded = await reloadedStore.GetServerAsync(reg.Value.ServerId);
+        Assert.NotNull(reloaded);
+        Assert.Equal("Bearer ${secret:mcp/search-key}", reloaded!.Headers["Authorization"]);
+        var rawFile = await File.ReadAllTextAsync(storePath);
+        Assert.DoesNotContain("resolved-ephemeral-token", rawFile, StringComparison.Ordinal);
+    }
+
+    private sealed class MapSecretResolver(IReadOnlyDictionary<string, string> secrets) : ISecretGrantResolver
+    {
+        public ValueTask<string?> ResolveSecretAsync(string secretReference, McpServerRecord server, CancellationToken ct = default)
+            => ValueTask.FromResult(secrets.GetValueOrDefault(secretReference));
+    }
+}
