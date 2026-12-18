@@ -42,31 +42,49 @@ public sealed class DurableCallLedger(ICallStore store, TimeProvider? timeProvid
     public ICallStore Store { get; } = store ?? throw new ArgumentNullException(nameof(store));
 
     /// <summary>Open the call session of one execution attempt of a handler run.</summary>
-    public CallSession OpenSession(string handlerRunId, string scriptDigest, int attempt)
+    public CallSession OpenSession(
+        string handlerRunId,
+        string scriptDigest,
+        int attempt,
+        string? handlerVersion = null,
+        string? manifestDigest = null,
+        string? policyDigest = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(handlerRunId);
         ArgumentException.ThrowIfNullOrEmpty(scriptDigest);
         ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
-        return new CallSession(this, handlerRunId, scriptDigest, attempt);
+        var header = new PinnedRunVersion(handlerRunId, scriptDigest, handlerVersion, manifestDigest, policyDigest);
+        return new CallSession(this, header, attempt);
     }
 
     /// <summary>
-    /// Record the outcome of a persisted <c>events.waitFor</c> (the awaited event or the timeout). The run then resumes by
-    /// replaying its callback, which reads this result.
+    /// Open and atomically pin/validate the call session of one execution attempt of a handler run before any host call
+    /// is accepted or dispatched (RMERGE-H9).
     /// </summary>
-    public async ValueTask<bool> ResolveWaitAsync(string handlerRunId, string stepKey, string? itemKey, JsonNode? result, CancellationToken cancellationToken = default)
+    /// <exception cref="ReplayDivergenceException">The run's pinned script, handler version, manifest or policy digest changed.</exception>
+    public async ValueTask<CallSession> OpenSessionAsync(
+        string handlerRunId,
+        string scriptDigest,
+        int attempt,
+        string? handlerVersion = null,
+        string? manifestDigest = null,
+        string? policyDigest = null,
+        CancellationToken cancellationToken = default)
+    {
+        var session = OpenSession(handlerRunId, scriptDigest, attempt, handlerVersion, manifestDigest, policyDigest);
+        await session.EnsurePinnedAsync(cancellationToken).ConfigureAwait(false);
+        return session;
+    }
+
+    /// <summary>
+    /// Atomically record the outcome of a persisted <c>events.waitFor</c> (the awaited event or the timeout).
+    /// Only records currently in <see cref="CallState.Waiting"/> transition to <see cref="CallState.Done"/>; concurrent
+    /// completions return <c>false</c> without overwriting the winning result (RMERGE-M6).
+    /// </summary>
+    public ValueTask<bool> ResolveWaitAsync(string handlerRunId, string stepKey, string? itemKey, JsonNode? result, CancellationToken cancellationToken = default)
     {
         var identity = CallIdentity.Compute(handlerRunId, stepKey, itemKey);
-        var record = await Store.GetAsync(identity, cancellationToken).ConfigureAwait(false);
-        if (record is not { State: CallState.Waiting })
-        {
-            return false;
-        }
-
-        await Store.UpdateAsync(
-            record with { State = CallState.Done, ResultJson = Hashing.CanonicalJson(result), CompletedAtMs = NowMs() },
-            cancellationToken).ConfigureAwait(false);
-        return true;
+        return Store.TryCompleteWaitingAsync(identity, Hashing.CanonicalJson(result), NowMs(), cancellationToken);
     }
 
     internal long NowMs() => _time.GetUtcNow().ToUnixTimeMilliseconds();
@@ -78,31 +96,61 @@ public sealed class CallSession
     private readonly DurableCallLedger _ledger;
     private readonly Lock _gate = new();
     private readonly HashSet<CallIdentity> _seen = [];
+    private volatile bool _pinnedValidated;
 
-    internal CallSession(DurableCallLedger ledger, string handlerRunId, string scriptDigest, int attempt)
+    internal CallSession(DurableCallLedger ledger, PinnedRunVersion runVersion, int attempt)
     {
         _ledger = ledger;
-        HandlerRunId = handlerRunId;
-        ScriptDigest = scriptDigest;
+        RunVersion = runVersion;
         Attempt = attempt;
     }
 
-    public string HandlerRunId { get; }
+    public PinnedRunVersion RunVersion { get; }
 
-    public string ScriptDigest { get; }
+    public string HandlerRunId => RunVersion.HandlerRunId;
+
+    public string ScriptDigest => RunVersion.ScriptDigest;
+
+    public string? HandlerVersion => RunVersion.HandlerVersion;
+
+    public string? ManifestDigest => RunVersion.ManifestDigest;
+
+    public string? PolicyDigest => RunVersion.PolicyDigest;
 
     public int Attempt { get; }
 
     /// <summary>
-    /// Begin a call: compute its identity, reject a duplicate live identity, and either write the <c>started</c> row
-    /// (first execution) or validate it against the recorded call (replay).
+    /// Atomically persists or validates the run's pinned version header against the store before any call executes.
+    /// </summary>
+    /// <exception cref="ReplayDivergenceException">The recorded run header has a different script, handler version, manifest or policy digest.</exception>
+    public async ValueTask EnsurePinnedAsync(CancellationToken cancellationToken = default)
+    {
+        if (_pinnedValidated)
+        {
+            return;
+        }
+
+        var pinned = await _ledger.Store.GetOrPinRunAsync(RunVersion, cancellationToken).ConfigureAwait(false);
+        if (pinned.Differences(RunVersion).Count > 0)
+        {
+            throw new ReplayDivergenceException(pinned, RunVersion);
+        }
+
+        _pinnedValidated = true;
+    }
+
+    /// <summary>
+    /// Begin a call: validate the run-level pinned version, compute its identity, reject a duplicate live identity, and
+    /// either write the <c>started</c> row (first execution) or validate it against the recorded call (replay).
     /// </summary>
     /// <exception cref="DuplicateStepKeyException">The identity was already used in this attempt.</exception>
-    /// <exception cref="ReplayDivergenceException">The recorded call has a different operation, argument or script digest.</exception>
+    /// <exception cref="ReplayDivergenceException">The run version or recorded call has a different operation, argument or script digest.</exception>
     /// <exception cref="CallInterruptedException">A non-resumable call was left in flight by a crash.</exception>
     public async ValueTask<CallTicket> BeginAsync(CallRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        await EnsurePinnedAsync(cancellationToken).ConfigureAwait(false);
+
         var identity = CallIdentity.Compute(HandlerRunId, request.StepKey, request.ItemKey);
         lock (_gate)
         {

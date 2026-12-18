@@ -218,6 +218,9 @@ public sealed partial class DurableHandlerExecutor
                 Event = evt,
                 Attempt = run.Attempt + 1,
                 Clock = DateTimeOffset.FromUnixTimeMilliseconds(run.ClockMs),
+                HandlerVersion = versionId.Value,
+                ManifestDigest = ExecutionScripts.ManifestDigest(script.Meta).Value,
+                PolicyDigest = policyDigest.Value,
             }, ct).ConfigureAwait(false);
             usage = result.Usage;
             status = result.Status switch
@@ -479,6 +482,30 @@ public sealed partial class DurableHandlerExecutor
                 return ValueTask.FromResult(list);
             }
         }
+
+        public ValueTask<PinnedRunVersion> GetOrPinRunAsync(PinnedRunVersion header, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(header);
+            if (operationAndInputOnly || recorded.Count == 0)
+            {
+                return ValueTask.FromResult(header);
+            }
+
+            var first = recorded[0].Validation;
+            return ValueTask.FromResult(new PinnedRunVersion(
+                header.HandlerRunId,
+                first.ScriptDigest.Value,
+                header.HandlerVersion,
+                first.ManifestDigest.Value,
+                first.PolicyDigest.Value));
+        }
+
+        public ValueTask<bool> TryCompleteWaitingAsync(
+            Noe.Events.Replay.CallIdentity identity,
+            string? resultJson,
+            long completedAtMs,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(false);
 
         private void Remember(CallRecord record)
         {

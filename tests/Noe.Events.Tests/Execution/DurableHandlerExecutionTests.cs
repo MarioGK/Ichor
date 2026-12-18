@@ -259,6 +259,42 @@ public sealed class DurableHandlerExecutionTests : IAsyncLifetime
         Assert.Equal(recorded, await ScalarAsync("SELECT result_json FROM handler_calls WHERE operation = 'bot.postSummary'"));
     }
 
+    [Fact]
+    public async Task PolicyDigestChangeWithNewFirstStep_InterruptsBeforeDispatchingNewFirstStep()
+    {
+        var version = await PublishAsync(Release, ReleaseScript(), ReleaseManifest, ReleaseGrants);
+        var run = await Executor.RunAsync(version.VersionId, Event("custom.release.candidate", Candidate()));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+        Assert.Equal(EventHandlerRunStatus.Waiting, (await Executor.GetRunAsync(run.RunId))!.Status);
+        var firstEffect = Assert.Single(_effects.Calls);
+
+        // Even if the script were forced to include a new first step AND run header was re-pinned, policy drift in
+        // recorded ledger calls must reject the session BEFORE the new first step executes (RMERGE-H9).
+        var newFirstStepScript = ReleaseScript().Replace(
+            """  await bot.postSummary({ text: `Release candidate ${mergeSha.slice(0, 7)} on ${channel}.`, stepKey: "announce" });""",
+            """
+  await bot.postSummary({ text: "new-first-step", stepKey: "new-first" });
+  await bot.postSummary({ text: `Release candidate ${mergeSha.slice(0, 7)} on ${channel}.`, stepKey: "announce" });
+""",
+            StringComparison.Ordinal);
+        var forced = HandlerVersionRecord.FromScript(Release, version.VersionId, Project, newFirstStepScript, EventHandlerStatus.Active, Start);
+        await ScalarAsync(
+            "UPDATE handler_versions SET script_source = $source, script_digest = $digest WHERE handler_version_id = $version",
+            ("$source", forced.ScriptSource), ("$digest", forced.ScriptDigest.Value), ("$version", version.VersionId.Value));
+        await ScalarAsync(
+            "UPDATE handler_runs SET script_digest = $digest, manifest_digest = $manifest WHERE handler_run_id = $run",
+            ("$digest", forced.ScriptDigest.Value), ("$manifest", forced.ManifestDigest.Value), ("$run", run.RunId.Value));
+
+        Assert.Single(await Executor.NotifyEventAsync(Event("custom.release.approved", Approved())));
+        Assert.Equal(1, await Executor.ProcessPendingAsync());
+
+        var interrupted = (await Executor.GetRunAsync(run.RunId))!;
+        Assert.Equal(EventHandlerRunStatus.Interrupted, interrupted.Status);
+        Assert.Equal("ReplayMismatch", interrupted.ErrorCode);
+        Assert.Contains("ScriptDigest", interrupted.ErrorMessage, StringComparison.Ordinal);
+        Assert.Same(firstEffect, Assert.Single(_effects.Calls));
+    }
+
     // ---- Persistent waits ------------------------------------------------------------------------------------------
 
     [Fact]
