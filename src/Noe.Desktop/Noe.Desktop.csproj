@@ -2,12 +2,13 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>noe-desktop</AssemblyName>
+    <NeoAstraFrontendEnabled>false</NeoAstraFrontendEnabled>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Photino.NET" />
+    <PackageReference Include="NeoAstra" />
   </ItemGroup>
 </Project>

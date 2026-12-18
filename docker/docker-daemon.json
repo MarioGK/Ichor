@@ -1,7 +1,8 @@
 {
   "data-root": "/home/node/.docker-data",
   "features": {
-    "buildkit": true
+    "buildkit": true,
+    "containerd-snapshotter": false
   },
   "log-driver": "json-file",
   "log-opts": {
