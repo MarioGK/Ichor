@@ -561,8 +561,10 @@ public sealed class StreamingFinalFixesTests
         Assert.True(unclaimed.Allowed);
         Assert.Equal(bound, unclaimed.WorkspaceId);
 
-        // An instance admin may cross, but its ws-a role is not carried over (least privilege without an authority).
-        PtyAccessDecision admin = await Authorize(Context("ws-b", instanceAdmin: true));
+        // An instance admin may cross, but its ws-a role is not carried over — even when mirrored in role claims.
+        DefaultHttpContext adminCtx = Context("ws-b", instanceAdmin: true);
+        ((ClaimsIdentity)adminCtx.User.Identity!).AddClaim(new Claim("noe:role", "Owner"));
+        PtyAccessDecision admin = await Authorize(adminCtx);
         Assert.True(admin.Allowed);
         Assert.True(admin.ReadOnly);
         Assert.Equal(new WorkspaceId("ws-b"), admin.WorkspaceId);

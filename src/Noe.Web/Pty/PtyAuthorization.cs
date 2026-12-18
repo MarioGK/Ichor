@@ -99,8 +99,9 @@ public sealed class DefaultPtyAccessAuthorizer : IPtyAccessAuthorizer
                     "Authenticated principal is bound to a different workspace.");
             }
 
-            WorkspaceRole? resolvedRole = (boundElsewhere ? null : hostPrincipal.WorkspaceRole)
-                ?? ResolveRole(httpContext.User, _options.RoleClaimType);
+            WorkspaceRole? resolvedRole = boundElsewhere
+                ? null
+                : hostPrincipal.WorkspaceRole ?? ResolveRole(httpContext.User, _options.RoleClaimType);
             if (resolvedRole is null && _identitySessions is not null)
             {
                 MembershipLookupResult membership = await ResolveMembershipRoleAsync(hostUserId, workspaceId.Value, ct)
