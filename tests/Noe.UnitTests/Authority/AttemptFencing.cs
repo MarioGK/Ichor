@@ -17,12 +17,17 @@ internal static class AttemptFencing
         await settlement.MarkOutcomeUnknownAsync(id, "timeout", first.Attempts, ct);
         var second = await retry.AuthorizeDispatchRetryAsync(id, first.Attempts, term, ct);
         Assert.Equal(2, second.Attempts);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.FailAsync(id, new("late"), ct).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.ConfirmAsync(id, new("{}"), ct).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.MarkOutcomeUnknownAsync(id, "late", ct).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => settlement.FailAsync(id, new("late"), 1, ct).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => settlement.ConfirmAsync(id, new("{}"), 1, ct).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => settlement.MarkOutcomeUnknownAsync(id, "late", 1, ct).AsTask());
         Assert.Equal(second, await store.GetEffectAsync(id, ct));
 
         var unknown = await settlement.MarkOutcomeUnknownAsync(id, "second timeout", second.Attempts, ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.ConfirmAsync(id, new("{}"), ct).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.FailAsync(id, new("late"), ct).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => retry.AuthorizeDispatchRetryAsync(id, 1, term, ct).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => retry.AuthorizeDispatchRetryAsync(id, term, ct).AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => settlement.FailAsync(id, new("late"), 1, ct).AsTask());

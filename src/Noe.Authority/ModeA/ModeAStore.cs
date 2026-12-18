@@ -106,11 +106,7 @@ internal static partial class ModeAStore
         var local = options.LocalPeerId;
         UpgradeStandaloneSchema(unit);
         Execute(unit, ModeAAuthoritySchemaSql.Create);
-        // Earlier builds used this name for the independent operator fence.
-        Execute(unit, """
-            UPDATE OR IGNORE authority_local_state SET key='ordinary_quarantine_reason'
-            WHERE key='authority_quarantine_reason'
-            """);
+        ImportLegacyQuarantine(unit);
         using var peer = Command(unit.Connection, unit.Transaction,
             "SELECT value FROM authority_local_state WHERE key = 'local_peer_id'");
         if (peer.ExecuteScalar() is not string previous)
@@ -144,7 +140,7 @@ internal static partial class ModeAStore
         return ReadState(unit, local);
     }
 
-    internal static ModeAState ReadState(IWriteUnit unit, PeerId local)
+    internal static ModeAState ReadState(IWriteUnit unit, PeerId local, bool restoreObserved = false)
     {
         using var command = Command(unit.Connection, unit.Transaction, """
             SELECT term, authority_peer_id,
@@ -189,10 +185,9 @@ internal static partial class ModeAStore
             SetQuarantineStatus(unit, reason);
         }
 
-        // Import the backup service's original key pair or a newly arrived manifest.
-        // Once observed, removing the file alone cannot release the SQLite fence.
+        // Import the backup service's original key pair or a previously observed manifest.
         var directory = Path.GetDirectoryName(unit.Connection.DataSource);
-        if (!restore && (reason == AuthorityQuarantine.RestoreReason || AuthorityQuarantine.ReadRestoreMarker(directory)))
+        if (!restore && (reason == AuthorityQuarantine.RestoreReason || restoreObserved))
         {
             Set(unit, "restore_quarantined", "true");
             restore = true;
@@ -324,11 +319,15 @@ internal static partial class ModeAStore
 
     internal static int FinishPending(IWriteUnit unit, AuthoritativeCommand command, string? error)
     {
-        const string match = " WHERE command_id = $id AND payload_digest = $digest";
+        // The writer holds BEGIN IMMEDIATE across the comparison and mutation. Ownership
+        // is in the envelope, outside the digest, and a replacement can reuse the rowid.
+        var current = FindPending(unit, command.CommandId);
+        if (current is null || !AuthorityCommandIdentity.Matches(current, command))
+            return 0;
+        const string match = " WHERE command_id = $id AND state = 'pending_authority'";
         return error is null
-            ? Execute(unit, "DELETE FROM pending_authority_commands" + match,
-                ("$id", command.CommandId.Value), ("$digest", command.PayloadDigest.Value))
+            ? Execute(unit, "DELETE FROM pending_authority_commands" + match, ("$id", command.CommandId.Value))
             : Execute(unit, "UPDATE pending_authority_commands SET last_error = $error" + match,
-                ("$id", command.CommandId.Value), ("$digest", command.PayloadDigest.Value), ("$error", error));
+                ("$id", command.CommandId.Value), ("$error", error));
     }
 }

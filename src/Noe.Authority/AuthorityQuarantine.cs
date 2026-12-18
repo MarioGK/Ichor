@@ -47,8 +47,10 @@ internal static class AuthorityQuarantine
         return false;
     }
 
-    internal static bool ReadMarker(string? directory) => !string.IsNullOrEmpty(directory) &&
-        (File.Exists(Path.Combine(directory, ManualMarker)) || ReadRestoreMarker(directory));
+    internal static bool ReadMarker(string? directory) => ReadManualMarker(directory) || ReadRestoreMarker(directory);
+
+    internal static bool ReadManualMarker(string? directory) => !string.IsNullOrEmpty(directory) &&
+        File.Exists(Path.Combine(directory, ManualMarker));
 
     internal static bool ReadRestoreMarker(string? directory)
     {

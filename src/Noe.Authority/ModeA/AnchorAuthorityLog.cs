@@ -14,7 +14,7 @@ namespace Noe.Authority.ModeA;
 /// <summary>Resolve remote roles from trusted membership. Unknown peers are ineligible.
 /// Both callbacks borrow the caller's FULL write unit and must not re-enter the writer.
 /// Local submissions run CoCommit first, then all projection hooks in registration order.
-/// OnForcedRecovery can run during historical repair. Limit quarantine to terms before the entry's term.
+/// OnForcedRecovery handles live and replicated recovery. Historical repair uses a term-bounded ledger update.
 /// Replication runs the hooks without CoCommit. Hooks must tolerate already-applied work.</summary>
 public sealed record ModeAOptions(
     PeerId LocalPeerId, NodeRole LocalRole, PeerId InitialAnchor, Func<PeerId, NodeRole?> ResolvePeerRole,
@@ -43,12 +43,12 @@ public sealed partial class AnchorAuthorityLog(
     public AuthorityTerm CurrentTerm => _state?.Term ?? default;
     public PeerId HolderPeerId => _state?.Holder ?? default;
     public AuthorityTerm HighestObservedEpoch => new(Math.Max(_state?.Highest.Value ?? 0, Volatile.Read(ref _observed)));
-    public string? QuarantineReason => _state is { } state ? QuarantineOf(state) : null;
+    public string? QuarantineReason => _state is { } state ? QuarantineOf(ObserveRestore(state)) : null;
     private static string? QuarantineOf(ModeAState state) => state.QuarantineReason ??
-        (AuthorityQuarantine.ReadMarker(state.Directory) ? "Authority fenced by a local marker." : null);
+        (AuthorityQuarantine.ReadManualMarker(state.Directory) ? "Authority fenced by a local marker." : null);
     public bool IsQuarantined => QuarantineReason is not null;
     public bool ProjectionsReady => _state?.ProjectionsReady == true;
-    public bool IsAuthority => _state is { } state && CanWrite(state);
+    public bool IsAuthority => _state is { } state && CanWrite(ObserveRestore(state));
 
     private long Now => timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
     private PeerId Local => options.LocalPeerId;
@@ -63,8 +63,54 @@ public sealed partial class AnchorAuthorityLog(
     {
         if (_state is null)
             return false;
-        var state = ModeAStore.ReadState(unit, Local);
+        // A rejected dispatch rolls back its write unit. Persist a newly observed
+        // manifest independently, just as for a synchronous cached read.
+        var state = ObserveRestore(ModeAStore.ReadState(unit, Local));
         return state.Term == term && CanWrite(state);
+    }
+
+    private ModeAState ReadState(IWriteUnit unit) => ObserveRestore(ModeAStore.ReadState(unit, Local), unit);
+
+    private const int NoRestoreWrite = 0, WritingRestore = 1, RetryRestore = 2;
+    private int _restoreWrite;
+
+    private ModeAState ObserveRestore(ModeAState state, IWriteUnit? unit = null)
+    {
+        if (state.RestoreQuarantined)
+            return state;
+        int pending = Volatile.Read(ref _restoreWrite);
+        if (pending == NoRestoreWrite && !AuthorityQuarantine.ReadRestoreMarker(state.Directory))
+            return state;
+
+        if (unit is not null)
+            return ModeAStore.ReadState(unit, Local, restoreObserved: true);
+
+        // Properties can run inside the SQLite writer (e.g. when planning an effect).
+        // Fence immediately, then enqueue without blocking the writer on its own queue.
+        if (pending != WritingRestore && Interlocked.CompareExchange(ref _restoreWrite, WritingRestore, pending) == pending)
+            _ = PersistRestoreAsync();
+        return state with { RestoreQuarantined = true, QuarantineReason = state.QuarantineReason ?? AuthorityQuarantine.RestoreReason };
+    }
+
+    private async Task PersistRestoreAsync()
+    {
+        await _changes.WaitAsync();
+        try
+        {
+            _state = await writer.ExecuteAsync((unit, _) =>
+                ValueTask.FromResult(ModeAStore.ReadState(unit, Local, restoreObserved: true)));
+            Volatile.Write(ref _restoreWrite, NoRestoreWrite);
+        }
+        catch (Exception error)
+        {
+            // Keep the in-memory fence and retry on the next read even if the file is gone.
+            Volatile.Write(ref _restoreWrite, RetryRestore);
+            System.Diagnostics.Trace.TraceError("Failed to persist restore quarantine: {0}", error);
+        }
+        finally
+        {
+            _changes.Release();
+        }
     }
 
     Task IHostedService.StartAsync(CancellationToken cancellationToken) => InitializeAsync(cancellationToken).AsTask();
@@ -85,9 +131,9 @@ public sealed partial class AnchorAuthorityLog(
 
             _state = await writer.ExecuteAsync(async (unit, token) =>
             {
-                var state = ModeAStore.Initialize(unit, options, Now);
+                var state = ObserveRestore(ModeAStore.Initialize(unit, options, Now), unit);
                 await ModeAStore.RepairProjectionsAsync(unit, state.AppliedProjectionIndex, RepairProjectionAsync, token);
-                return ModeAStore.ReadState(unit, Local);
+                return ReadState(unit);
             }, ct);
             await CatchUpLockedAsync(ct);
         }
@@ -101,13 +147,18 @@ public sealed partial class AnchorAuthorityLog(
     {
         if (entry.Command.Kind == Recover)
         {
-            await ProjectRecoveryAsync(unit, entry, historical: true);
+            // A legacy callback can quarantine every dispatch, including work from later terms.
+            if (ModeAStore.HasEffects(unit))
+            {
+                SqliteExecutionLedger.MarkPriorTermsUnknown(unit, "Historical forced authority recovery.", entry.Term, Now);
+                ModeAStore.VerifyRecovery(unit, entry.Term);
+            }
             return;
         }
-        if (_projections.Length == 0 && !ModeAStore.HasOwnershipProjection(unit, entry))
-            throw new InvalidOperationException("Missing ownership projection requires an authority projection hook.");
         foreach (var hook in _projections)
             await hook.ApplyAsync(unit, entry, ct);
+        if (!ModeAStore.HasOwnershipProjection(unit, entry))
+            throw new InvalidOperationException($"Missing or stale ownership projection at authority index {entry.Index}.");
     }
 
     /// <summary>Resume after a projection failure. A promoted follower stays fenced until the last page commits.</summary>
@@ -131,7 +182,7 @@ public sealed partial class AnchorAuthorityLog(
         {
             _state = await writer.ExecuteAsync(async (unit, token) =>
             {
-                var state = ModeAStore.ReadState(unit, Local);
+                var state = ReadState(unit);
                 long applied = state.AppliedProjectionIndex;
                 var page = ModeAStore.Replay(unit.Connection, applied, unit.Transaction);
                 foreach (var entry in page)
@@ -148,7 +199,7 @@ public sealed partial class AnchorAuthorityLog(
                     applied = entry.Index;
                 }
                 ModeAStore.SetAppliedIndex(unit, applied);
-                return ModeAStore.ReadState(unit, Local);
+                return ReadState(unit);
             }, ct);
         }
     }
@@ -164,10 +215,12 @@ public sealed partial class AnchorAuthorityLog(
         {
             var receipt = await writer.ExecuteAsync(async (unit, _) =>
             {
-                T result = await change(unit, ModeAStore.ReadState(unit, Local));
-                return (Result: result, State: ModeAStore.ReadState(unit, Local));
+                T result = await change(unit, ReadState(unit));
+                return (Result: result, State: ReadState(unit));
             }, ct);
             _state = receipt.State;
+            if (receipt.State.RestoreQuarantined)
+                Interlocked.CompareExchange(ref _restoreWrite, NoRestoreWrite, RetryRestore);
             return receipt.Result;
         }
         finally
@@ -197,24 +250,32 @@ public sealed partial class AnchorAuthorityLog(
         var result = await writer.ExecuteAsync(async (unit, token) =>
         {
             var state = ModeAStore.ReadState(unit, Local);
-            if (QuarantineOf(state) is not null)
+            CommandResult? CheckQuarantine()
             {
-                if (state.RestoreQuarantined)
-                    fenced = state;
+                var observed = ObserveRestore(state, unit);
+                if (QuarantineOf(observed) is null)
+                    return null;
+                if (observed.RestoreQuarantined)
+                    fenced = observed;
                 return Reject(NoeErrorCode.AuthorityUnavailable, "The restored peer is quarantined.");
             }
 
+            if (CheckQuarantine() is { } rejected)
+                return rejected;
             var existing = ModeAStore.Find(unit, id);
             if (existing is not null && !AuthorityCommandIdentity.Matches(existing.Command, command))
                 return Reject(NoeErrorCode.IdempotencyConflict, "This command ID already identifies another command.");
             if (!Valid(command))
                 return Reject(NoeErrorCode.ValidationFailed, "Invalid command or payload digest.");
 
-            // A replicated receipt wins over a conflicting local draft after a transfer.
+            // Recheck after each lookup. A marker discovered after the state read must
+            // commit its fence even when returning an existing receipt or queuing a draft.
             if (existing is not null && CanWrite(state))
-                return new CommandResult(id, CommandStatus.Committed, existing);
+                return CheckQuarantine() ?? new CommandResult(id, CommandStatus.Committed, existing);
 
             var pending = ModeAStore.FindPending(unit, id);
+            if (CheckQuarantine() is { } lateRejection)
+                return lateRejection;
             if (pending is not null && !AuthorityCommandIdentity.Matches(pending, command))
                 return Reject(NoeErrorCode.IdempotencyConflict, "This command ID is queued with another command.");
             if (!CanWrite(state))
@@ -253,7 +314,7 @@ public sealed partial class AnchorAuthorityLog(
             // while the submission was committing. Never overwrite it with an older snapshot.
             _state = committed is not null && ReferenceEquals(_state, previous)
                 ? committed
-                : await writer.ExecuteAsync((unit, _) => ValueTask.FromResult(ModeAStore.ReadState(unit, Local)), ct);
+                : await writer.ExecuteAsync((unit, _) => ValueTask.FromResult(ReadState(unit)), ct);
         }
         finally
         {
