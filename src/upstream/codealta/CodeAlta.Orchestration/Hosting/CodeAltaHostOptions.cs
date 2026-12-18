@@ -13,6 +13,9 @@ namespace CodeAlta.Orchestration.Hosting;
 /// </summary>
 public sealed class CodeAltaHostOptions
 {
+    // NOE: Null preserves upstream behavior, including plugin activation and local coordination.
+    public NoeBridge.NoeOrchestrationBridgeOptions? NoeBridge { get; init; }
+
     /// <summary>
     /// Gets the global CodeAlta data root. When unset, the host uses the user's <c>.alta</c> directory.
     /// </summary>

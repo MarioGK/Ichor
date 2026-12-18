@@ -42,6 +42,9 @@ internal sealed partial class SessionFallbackCoordinator
     /// <summary>Gets or sets where the resumes that wait are kept across a restart; none are kept when null.</summary>
     internal SessionResumeStore? ResumeStore { get; set; }
 
+    // NOE: Store absence alone still permits in-memory timers after a new quota failure.
+    internal bool ResumesDisabled { get; set; }
+
     /// <summary>Gets the resumes that wait.</summary>
     public IReadOnlyList<SessionResumeSnapshot> PendingResumes
     {
@@ -173,7 +176,7 @@ internal sealed partial class SessionFallbackCoordinator
     /// <returns>A task that completes once they are armed.</returns>
     public async Task RestoreResumesAsync()
     {
-        if (ResumeStore is not { } store || _closing.IsCancellationRequested) return;
+        if (ResumesDisabled || ResumeStore is not { } store || _closing.IsCancellationRequested) return; // NOE: No restore.
         IReadOnlyList<SessionResumeRecord> records;
         try { records = await store.ReadAllAsync(_closing.Token).ConfigureAwait(false); }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -203,6 +206,7 @@ internal sealed partial class SessionFallbackCoordinator
     private async Task<bool> TryScheduleResumeAsync(RunFailureNotice notice, ModelTier tier, AgentFailureInfo failure,
         (string Provider, string Model, string Ref) from, IReadOnlyList<ModelProviderStateSnapshot> states, SessionRuntimeService.HeldRunFailure? held)
     {
+        if (ResumesDisabled) return false; // NOE: Do not hold the failure, save a row or arm a timer.
         var fallback = notice.Scope.Fallback;
         if (!fallback.Resume || failure.Kind is not (AgentFailureKind.QuotaExhausted or AgentFailureKind.RateLimited)) return false;
         int attempt;

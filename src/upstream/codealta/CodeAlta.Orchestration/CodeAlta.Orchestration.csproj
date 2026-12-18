@@ -20,6 +20,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- NOE: C08b standalone smoke test runs as a file-based app. -->
+    <Compile Remove="NoeBridge/Tests/**/*.cs" />
     <Compile Remove="CodeAltaOrchestrationServiceCollectionExtensions.cs" />
     <Compile Remove="Context\SearchContextProvider.cs" />
     <Compile Remove="Mcp\**\*.cs" />
