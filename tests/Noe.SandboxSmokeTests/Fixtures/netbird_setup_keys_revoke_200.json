@@ -1,0 +1,52 @@
+{
+  "fixture_id": "netbird_setup_keys_revoke_200",
+  "provider": "netbird",
+  "plane": "management",
+  "recorded_from": "openapi-verified-2026-12-18",
+  "live_captured": false,
+  "description": "PUT /api/setup-keys/{keyId} revoking an enrollment key immediately after sandbox enrollment or upon Noe's 1-hour deadline.",
+  "request": {
+    "method": "PUT",
+    "url": "https://api.netbird.io/api/setup-keys/2531583362",
+    "headers": {
+      "Authorization": "Token nbp_test_redacted",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "revoked": true,
+      "auto_groups": [
+        "grp_noe_sandboxes_private"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": "2531583362",
+      "key": "A6160****",
+      "name": "noe-sbx-ab12cd34ef-gen1",
+      "expires": "2026-12-19T19:30:00Z",
+      "type": "one-off",
+      "valid": false,
+      "revoked": true,
+      "used_times": 1,
+      "last_used": "2026-12-18T19:30:18Z",
+      "state": "revoked",
+      "auto_groups": [
+        "grp_noe_sandboxes_private"
+      ],
+      "updated_at": "2026-12-18T19:30:20Z",
+      "usage_limit": 1,
+      "ephemeral": false,
+      "allow_extra_dns_labels": false
+    }
+  },
+  "contract_assertions": {
+    "revoked": true,
+    "state": "revoked",
+    "key_masked": true
+  }
+}

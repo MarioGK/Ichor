@@ -1,0 +1,67 @@
+{
+  "fixture_id": "netbird_peers_list_200",
+  "provider": "netbird",
+  "plane": "management",
+  "recorded_from": "openapi-verified-2026-12-18",
+  "live_captured": false,
+  "description": "GET /api/peers returns JSON array of PeerBatch objects. Supports optional ?name=, ?ip=, and ?mac= query filters.",
+  "request": {
+    "method": "GET",
+    "url": "https://api.netbird.io/api/peers?name=noe-sbx-ab12cd34ef",
+    "headers": {
+      "Authorization": "Token nbp_test_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "id": "chacbco6lnnbn6cg5s90",
+        "name": "noe-sbx-ab12cd34ef",
+        "created_at": "2026-12-18T19:30:18Z",
+        "ip": "100.64.0.42",
+        "ipv6": "fd00:4e42:ab12::42",
+        "connection_ip": "198.51.100.24",
+        "connected": true,
+        "last_seen": "2026-12-18T19:35:00Z",
+        "os": "linux 6.8",
+        "kernel_version": "6.8.0",
+        "geoname_id": 5128581,
+        "version": "0.60.0",
+        "groups": [
+          {
+            "id": "grp_noe_sandboxes_private",
+            "name": "noe-sandboxes-private",
+            "peers_count": 3,
+            "resources_count": 1,
+            "issued": "api"
+          }
+        ],
+        "ssh_enabled": false,
+        "user_id": "",
+        "hostname": "noe-sbx-ab12cd34ef",
+        "ui_version": "",
+        "dns_label": "noe-sbx-ab12cd34ef.netbird.cloud",
+        "login_expiration_enabled": false,
+        "login_expired": false,
+        "last_login": "2026-12-18T19:30:18Z",
+        "inactivity_expiration_enabled": false,
+        "approval_required": false,
+        "country_code": "US",
+        "city_name": "Ashburn",
+        "serial_number": "",
+        "extra_dns_labels": [],
+        "ephemeral": false,
+        "accessible_peers_count": 1
+      }
+    ]
+  },
+  "contract_assertions": {
+    "ephemeral": false,
+    "one_peer_per_sandbox": true
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "fixture_id": "agent37_guest_409_auto_wake_disabled",
+  "provider": "agent37",
+  "plane": "guest_transport",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "Guest URL request to a sleeping instance with auto_wake=false returns flat transport error 409 {\"error\": \"auto_wake_disabled\"} without waking the instance.",
+  "request": {
+    "method": "GET",
+    "url": "https://ab12cd34ef-18420.agent37.app/_noe/livez",
+    "headers": {
+      "X-Agent37-Key": "sk_live_test_redacted",
+      "X-Noe-Token": "noe_inst_test_token_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "auto_wake_disabled",
+      "message": "Instance ab12cd34ef is sleeping with auto_wake disabled. Call POST /v1/instances/ab12cd34ef/start to wake it."
+    }
+  },
+  "contract_assertions": {
+    "error_envelope": "flat_string",
+    "error_code": "auto_wake_disabled",
+    "woke_instance": false
+  }
+}

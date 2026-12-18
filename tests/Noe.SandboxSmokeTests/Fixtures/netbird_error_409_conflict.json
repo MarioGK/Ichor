@@ -1,0 +1,36 @@
+{
+  "fixture_id": "netbird_error_409_conflict",
+  "provider": "netbird",
+  "plane": "management",
+  "recorded_from": "openapi-verified-2026-12-18",
+  "live_captured": false,
+  "description": "NetBird 409 Conflict ErrorResponse when creating a reverse proxy service on a domain already in use.",
+  "request": {
+    "method": "POST",
+    "url": "https://api.netbird.io/api/reverse-proxies/services",
+    "headers": {
+      "Authorization": "Token nbp_test_redacted",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "name": "noe-private-ui-dup",
+      "domain": "noe.proxy.noe.example.com",
+      "mode": "http",
+      "enabled": true
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-Id": "req_01947c9e8b2a7d10"
+    },
+    "body": {
+      "message": "domain noe.proxy.noe.example.com is already assigned to another service"
+    }
+  },
+  "contract_assertions": {
+    "error_field": "message",
+    "status": 409
+  }
+}
