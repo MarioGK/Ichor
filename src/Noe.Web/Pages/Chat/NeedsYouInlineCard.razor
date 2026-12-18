@@ -1,0 +1,97 @@
+@namespace Noe.Web.Pages.Chat
+@* Pure Static SSR Needs-you card wrapper (Packet U04). Viewer-aware claim controls & safe secret-request fulfillment. *@
+
+<div class="noe-needs-you-wrapper"
+     data-request-id="@Item.RequestId.Value"
+     data-claimed-by="@ClaimedByTag"
+     @attributes="AdditionalAttributes">
+    <NoeNeedsYouCard Model="@CardModel" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public NeedsYouSummary Item { get; set; } = default!;
+    [Parameter] public SeededNeedsYouMeta? Meta { get; set; }
+    [Parameter] public string? AccentHex { get; set; }
+    [Parameter] public ViewerContext? Viewer { get; set; }
+    [Parameter] public bool ShowTriageBar { get; set; }
+    [Parameter] public int? TriageIndex { get; set; }
+    [Parameter] public int? TriageTotal { get; set; }
+    [Parameter] public string? TriagePrevFragUrl { get; set; }
+    [Parameter] public string? TriageNextFragUrl { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private bool IsClaimedByMe =>
+        Viewer is not null &&
+        Item.State == NeedsYouState.Claimed &&
+        Item.ClaimedByUserId == Viewer.UserId;
+
+    private bool IsClaimedByOther =>
+        Viewer is not null &&
+        Item.State == NeedsYouState.Claimed &&
+        Item.ClaimedByUserId is not null &&
+        Item.ClaimedByUserId != Viewer.UserId;
+
+    private bool CanViewerAct =>
+        !IsClaimedByOther || Viewer?.Role == WorkspaceRole.Owner;
+
+    private string? ClaimedByTag => IsClaimedByMe
+        ? "me"
+        : IsClaimedByOther
+            ? "other"
+            : null;
+
+    private bool IsSecretRequest => Item.Kind is NeedsYouKind.Secret or NeedsYouKind.OAuth;
+
+    private NoeNeedsYouModel CardModel
+    {
+        get
+        {
+            var baseModel = ProjectionViewModelMapper.ToNeedsYouModel(
+                Item,
+                AccentHex,
+                Meta,
+                triageBar: ShowTriageBar,
+                triageIndex: TriageIndex,
+                triageTotal: TriageTotal);
+
+            var id = Uri.EscapeDataString(Item.RequestId.Value);
+            var claimantLabel = Meta?.ClaimantLabel ?? Item.ClaimedByUserId?.Value;
+            if (IsClaimedByMe)
+            {
+                claimantLabel = string.IsNullOrWhiteSpace(claimantLabel) ? "You" : $"{claimantLabel} (you)";
+            }
+
+            string? answerUrl = baseModel.AnswerActionUrl;
+            if (IsSecretRequest && Item.State is NeedsYouState.Open or NeedsYouState.Claimed)
+            {
+                // Route secret submissions directly to the vault fulfillment endpoint; never store or echo values.
+                answerUrl = CanViewerAct ? $"/cmd/secrets/request-fulfill?requestId={id}" : null;
+            }
+            else if (!CanViewerAct)
+            {
+                answerUrl = null;
+            }
+
+            var releaseUrl = Item.State == NeedsYouState.Claimed && CanViewerAct
+                ? $"/cmd/needs-you/{id}/release"
+                : null;
+
+            var dismissUrl = Item.State is NeedsYouState.Open or NeedsYouState.Claimed && CanViewerAct
+                ? $"/cmd/needs-you/{id}/dismiss"
+                : null;
+
+            return baseModel with
+            {
+                ClaimantLabel = claimantLabel,
+                ClaimActionUrl = Item.State == NeedsYouState.Open ? $"/cmd/needs-you/{id}/claim" : null,
+                ReleaseActionUrl = releaseUrl,
+                AnswerActionUrl = answerUrl,
+                DismissActionUrl = dismissUrl,
+                SecretInputName = IsSecretRequest ? "secretValue" : null,
+                SecretHint = IsSecretRequest ? $"Provide {Item.Title} (transmitted once, never rendered)" : null,
+                TriagePrevFragUrl = TriagePrevFragUrl,
+                TriageNextFragUrl = TriageNextFragUrl
+            };
+        }
+    }
+}
