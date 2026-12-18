@@ -15,7 +15,7 @@ public static class McpRedactionHelper
     [
         "--token", "--api-key", "--apikey", "--secret", "--password", "--pass",
         "--auth", "--authorization", "--access-token", "--bearer", "--key",
-        "-p"
+        "-p", "-t"
     ];
 
     public static bool IsSecretFlag(string arg)
@@ -29,6 +29,44 @@ public static class McpRedactionHelper
         }
 
         return false;
+    }
+
+    public static bool IsHeaderFlag(string arg)
+        => arg.Equals("--header", StringComparison.OrdinalIgnoreCase) ||
+           arg.Equals("-H", StringComparison.Ordinal);
+
+    public static bool TryGetAttachedShortSecretFlag(string arg, out string flag, out string value)
+    {
+        if (arg.Length > 2 && arg[0] == '-' && (arg[1] is 'p' or 't') && arg[2] != '=')
+        {
+            flag = arg[..2];
+            value = arg[2..];
+            return true;
+        }
+
+        flag = string.Empty;
+        value = string.Empty;
+        return false;
+    }
+
+    public static string RedactHeaderArgument(string headerArgument)
+    {
+        if (string.IsNullOrEmpty(headerArgument))
+        {
+            return headerArgument;
+        }
+
+        int colon = headerArgument.IndexOf(':');
+        if (colon > 0)
+        {
+            var name = headerArgument[..colon];
+            var value = headerArgument[(colon + 1)..].Trim();
+            return $"{name}: {RedactValue(name, value)}";
+        }
+
+        return McpSecretValidator.LooksLikeRawCredential(headerArgument) || McpSecretValidator.ContainsSecretTemplate(headerArgument)
+            ? RedactedMarker
+            : headerArgument;
     }
 
     public static bool IsSensitiveKey(string? key)
@@ -85,7 +123,22 @@ public static class McpRedactionHelper
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
             int qIndex = url.IndexOfAny(['?', '#']);
-            return qIndex >= 0 ? url[..qIndex] : url;
+            var stripped = qIndex >= 0 ? url[..qIndex] : url;
+
+            int schemeEnd = stripped.IndexOf("://", StringComparison.Ordinal);
+            int authorityStart = schemeEnd >= 0 ? schemeEnd + 3 : 0;
+            int pathStart = stripped.IndexOf('/', authorityStart);
+            int authorityEnd = pathStart >= 0 ? pathStart : stripped.Length;
+            if (authorityEnd > authorityStart)
+            {
+                int atIndex = stripped.LastIndexOf('@', authorityEnd - 1, authorityEnd - authorityStart);
+                if (atIndex >= authorityStart)
+                {
+                    stripped = string.Concat(stripped.AsSpan(0, authorityStart), stripped.AsSpan(atIndex + 1));
+                }
+            }
+
+            return stripped;
         }
 
         var builder = new UriBuilder(uri)
@@ -136,19 +189,19 @@ public static partial class McpSecretValidator
         "whsec_"
     ];
 
-    [GeneratedRegex(@"^\$\{secret:([A-Za-z0-9._:/-]+)\}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A\$\{secret:([A-Za-z0-9._:/-]+)\}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ExactSecretRefRegex();
 
     [GeneratedRegex(@"\$\{secret:([^}]*)\}", RegexOptions.CultureInvariant)]
     private static partial Regex AnySecretRefRegex();
 
-    [GeneratedRegex(@"^(?:Bearer|Basic)\s+(\S.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?:Bearer|Basic)[ \t]+(\S.*)\z", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex AuthSchemeValueRegex();
 
-    [GeneratedRegex(@"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex Rfc7230HeaderNameRegex();
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex EnvVarNameRegex();
 
     /// <summary>
@@ -291,9 +344,10 @@ public static partial class McpSecretValidator
         => !string.IsNullOrEmpty(headerName) && Rfc7230HeaderNameRegex().IsMatch(headerName);
 
     /// <summary>
-    /// Validates that a string contains no CR, LF, or NUL control characters.
+    /// Validates that a string contains no disallowed C0 or DEL control characters.
+    /// HTAB (<c>\t</c>) is permitted only when <paramref name="allowTab"/> is <see langword="true"/>.
     /// </summary>
-    public static bool ContainsControlOrCrlf(string? value)
+    public static bool ContainsControlOrCrlf(string? value, bool allowTab = false)
     {
         if (string.IsNullOrEmpty(value))
         {
@@ -302,7 +356,12 @@ public static partial class McpSecretValidator
 
         foreach (char ch in value)
         {
-            if (ch is '\r' or '\n' or '\0')
+            if (ch == '\t' && allowTab)
+            {
+                continue;
+            }
+
+            if (ch < 0x20 || ch == 0x7F)
             {
                 return true;
             }
@@ -347,15 +406,32 @@ public static partial class McpSecretValidator
 
         // Validate args hygiene for all transports if provided.
         bool prevWasSecretFlag = false;
+        bool prevWasHeaderFlag = false;
         for (int i = 0; i < request.Args.Count; i++)
         {
             var arg = request.Args[i];
             bool isValueForSecretFlag = prevWasSecretFlag;
+            bool isValueForHeaderFlag = prevWasHeaderFlag;
             prevWasSecretFlag = false;
+            prevWasHeaderFlag = false;
 
             if (ContainsControlOrCrlf(arg))
             {
-                diagnostics.Add(new McpDiagnostic("invalid_arg", "Command argument contains CR, LF, or NUL control characters.", request.Name, $"args[{i}]"));
+                diagnostics.Add(new McpDiagnostic("invalid_arg", "Command argument contains disallowed control characters.", request.Name, $"args[{i}]"));
+            }
+            else if (isValueForHeaderFlag)
+            {
+                if (!string.IsNullOrEmpty(arg))
+                {
+                    ValidateCliHeaderArg(arg, request.Name, $"args[{i}]", diagnostics);
+                }
+            }
+            else if (TryExtractHeaderFlagValue(arg, out var inlineHeaderVal))
+            {
+                if (!string.IsNullOrEmpty(inlineHeaderVal))
+                {
+                    ValidateCliHeaderArg(inlineHeaderVal, request.Name, $"args[{i}]", diagnostics);
+                }
             }
             else if (ContainsSecretTemplate(arg))
             {
@@ -379,6 +455,19 @@ public static partial class McpSecretValidator
                 diagnostics.Add(new McpDiagnostic(
                     "plaintext_credential_detected",
                     "CLI argument appears to contain a raw plaintext credential. Use a vault reference in 'env' or 'headers' instead.",
+                    request.Name,
+                    $"args[{i}]"));
+            }
+            else if (McpRedactionHelper.IsHeaderFlag(arg))
+            {
+                prevWasHeaderFlag = true;
+            }
+            else if (McpRedactionHelper.TryGetAttachedShortSecretFlag(arg, out var shortFlag, out var shortVal))
+            {
+                var code = LooksLikeRawCredential(shortVal) ? "plaintext_credential_detected" : "secret_reference_required";
+                diagnostics.Add(new McpDiagnostic(
+                    code,
+                    $"CLI flag '{shortFlag}' must not pass a literal secret value. Pass secrets via 'env' or 'headers' using '${{secret:...}}' instead.",
                     request.Name,
                     $"args[{i}]"));
             }
@@ -417,7 +506,7 @@ public static partial class McpSecretValidator
 
             if (ContainsControlOrCrlf(value))
             {
-                diagnostics.Add(new McpDiagnostic("invalid_env_value", $"Environment variable '{key}' contains CR, LF, or NUL control characters.", request.Name, $"env.{key}"));
+                diagnostics.Add(new McpDiagnostic("invalid_env_value", $"Environment variable '{key}' contains disallowed control characters.", request.Name, $"env.{key}"));
                 continue;
             }
 
@@ -454,9 +543,9 @@ public static partial class McpSecretValidator
                 continue;
             }
 
-            if (ContainsControlOrCrlf(value))
+            if (ContainsControlOrCrlf(value, allowTab: true))
             {
-                diagnostics.Add(new McpDiagnostic("invalid_header_value", $"HTTP header '{key}' contains CR, LF, or NUL control characters.", request.Name, $"headers.{key}"));
+                diagnostics.Add(new McpDiagnostic("invalid_header_value", $"HTTP header '{key}' contains disallowed control characters.", request.Name, $"headers.{key}"));
                 continue;
             }
 
@@ -489,7 +578,15 @@ public static partial class McpSecretValidator
         {
             if (!string.IsNullOrEmpty(oauth.ClientSecretRef))
             {
-                if (LooksLikeRawCredential(oauth.ClientSecretRef) || !IsExactSecretReference(oauth.ClientSecretRef))
+                if (ContainsControlOrCrlf(oauth.ClientSecretRef))
+                {
+                    diagnostics.Add(new McpDiagnostic(
+                        "invalid_secret_ref",
+                        "OAuth client secret reference contains disallowed control characters.",
+                        request.Name,
+                        "oauth.clientSecretRef"));
+                }
+                else if (LooksLikeRawCredential(oauth.ClientSecretRef) || !IsExactSecretReference(oauth.ClientSecretRef))
                 {
                     diagnostics.Add(new McpDiagnostic(
                         "plaintext_credential_detected",
@@ -621,6 +718,93 @@ public static partial class McpSecretValidator
                     request.Name,
                     "url"));
             }
+
+            if (!string.IsNullOrEmpty(uri.Fragment))
+            {
+                var fragment = uri.Fragment.TrimStart('#');
+                if (!string.IsNullOrEmpty(fragment) && (LooksLikeRawCredential(fragment) || HasSensitiveQueryParameter(fragment)))
+                {
+                    diagnostics.Add(new McpDiagnostic(
+                        "plaintext_credential_detected",
+                        "MCP transport URL fragment appears to contain a raw credential. Use headers with '${secret:...}' instead.",
+                        request.Name,
+                        "url"));
+                }
+            }
+        }
+    }
+
+    private static bool TryExtractHeaderFlagValue(string arg, out string value)
+    {
+        if (arg.StartsWith("--header=", StringComparison.OrdinalIgnoreCase))
+        {
+            value = arg["--header=".Length..];
+            return true;
+        }
+
+        if (arg.StartsWith("-H=", StringComparison.Ordinal))
+        {
+            value = arg[3..];
+            return true;
+        }
+
+        if (arg.Length > 2 && arg.StartsWith("-H", StringComparison.Ordinal))
+        {
+            value = arg[2..];
+            return true;
+        }
+
+        value = string.Empty;
+        return false;
+    }
+
+    private static void ValidateCliHeaderArg(string headerSpec, string serverName, string field, List<McpDiagnostic> diagnostics)
+    {
+        int colon = headerSpec.IndexOf(':');
+        if (colon > 0)
+        {
+            var name = headerSpec[..colon].Trim();
+            var value = headerSpec[(colon + 1)..].Trim();
+
+            if (!AreAllSecretTemplatesValid(value))
+            {
+                diagnostics.Add(new McpDiagnostic("invalid_secret_ref", $"CLI header '{name}' contains a malformed vault secret reference.", serverName, field));
+            }
+            else if (LooksLikeRawCredential(value))
+            {
+                diagnostics.Add(new McpDiagnostic(
+                    "plaintext_credential_detected",
+                    $"CLI header '{name}' appears to contain a raw plaintext credential. Store it as '${{secret:...}}' instead.",
+                    serverName,
+                    field));
+            }
+            else if (McpRedactionHelper.IsSensitiveKey(name) && !IsAllowedSensitiveValue(value))
+            {
+                diagnostics.Add(new McpDiagnostic(
+                    "secret_reference_required",
+                    $"Sensitive CLI header '{name}' must reference a vault secret ('${{secret:...}}').",
+                    serverName,
+                    field));
+            }
+
+            return;
+        }
+
+        if (ContainsSecretTemplate(headerSpec))
+        {
+            diagnostics.Add(new McpDiagnostic(
+                "vault_secret_in_arguments",
+                "CLI arguments must not reference '${secret:...}' because process arguments leak via ps and /proc/pid/cmdline. Pass secrets via 'env' or 'headers' instead.",
+                serverName,
+                field));
+        }
+        else if (LooksLikeRawCredential(headerSpec))
+        {
+            diagnostics.Add(new McpDiagnostic(
+                "plaintext_credential_detected",
+                "CLI argument appears to contain a raw plaintext credential. Use a vault reference in 'env' or 'headers' instead.",
+                serverName,
+                field));
         }
     }
 
@@ -638,7 +822,7 @@ public static partial class McpSecretValidator
     private static bool HasSensitiveQueryParameter(string query)
     {
         var trimmed = query.TrimStart('?');
-        foreach (var pair in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var pair in trimmed.Split(['&', ';'], StringSplitOptions.RemoveEmptyEntries))
         {
             int eq = pair.IndexOf('=');
             if (eq <= 0)

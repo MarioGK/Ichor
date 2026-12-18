@@ -118,7 +118,7 @@ public sealed record McpServerRecord
 
         if (!string.IsNullOrEmpty(Command))
         {
-            sb.Append(", Command = ").Append(Command);
+            sb.Append(", Command = ").Append(McpRedactionHelper.RedactValue("command", Command));
         }
 
         if (Args.Length > 0)
@@ -199,7 +199,7 @@ public sealed record McpServerRegistrationRequest
 
         if (!string.IsNullOrEmpty(Command))
         {
-            sb.Append(", Command = ").Append(Command);
+            sb.Append(", Command = ").Append(McpRedactionHelper.RedactValue("command", Command));
         }
 
         if (Args.Count > 0)
