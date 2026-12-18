@@ -82,7 +82,7 @@ public static class QueueSqlStatements
             lease_expires_ms = NULL,
             updated_at_ms = @now
         WHERE id = @id AND status = 'leased' AND lease_token = @token AND lease_expires_ms > @now
-        RETURNING id;
+        RETURNING id, queue_name, ordering_key;
         """;
 
     public const string Nack = """
@@ -95,7 +95,7 @@ public static class QueueSqlStatements
             lease_expires_ms = NULL,
             updated_at_ms = @now
         WHERE id = @id AND status = 'leased' AND lease_token = @token AND lease_expires_ms > @now
-        RETURNING id, status;
+        RETURNING id, status, queue_name, lane, ordering_key;
         """;
 
     public const string Extend = """
@@ -111,7 +111,7 @@ public static class QueueSqlStatements
         SET status = 'cancelled',
             updated_at_ms = @now
         WHERE queue_name = @q AND idempotency_key = @idem AND status = 'ready'
-        RETURNING id, lane, ordering_key;
+        RETURNING id, seq, lane, ordering_key;
         """;
 
     public const string RecoverExpiredLeases = """
@@ -124,7 +124,25 @@ public static class QueueSqlStatements
             lease_expires_ms = NULL,
             updated_at_ms = @now
         WHERE status = 'leased' AND lease_expires_ms <= @now
-        RETURNING id, queue_name, lane, status;
+        RETURNING id, queue_name, lane, status, ordering_key;
+        """;
+
+    public const string SelectEligibleGroupHead = """
+        SELECT h.id, h.seq, h.lane, h.status, h.visible_at_ms
+        FROM queue_items AS h
+        WHERE h.queue_name = @q
+          AND h.ordering_key = @okey
+          AND h.ordering_key IS NOT NULL
+          AND h.status IN ('ready','leased')
+          AND NOT EXISTS (
+            SELECT 1 FROM queue_items AS l
+            WHERE l.queue_name = @q
+              AND l.ordering_key = @okey
+              AND l.ordering_key IS NOT NULL
+              AND l.status = 'leased'
+          )
+        ORDER BY h.seq ASC
+        LIMIT 1;
         """;
 
     public const string PurgeCompleted = """
@@ -165,7 +183,7 @@ public static class QueueSqlStatements
             lease_expires_ms = NULL,
             updated_at_ms = @now
         WHERE id = @id AND status = 'dead'
-        RETURNING queue_name, lane;
+        RETURNING queue_name, lane, ordering_key;
         """;
 
     public const string ListDeadLetters = """
@@ -294,21 +312,23 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
 
     public async ValueTask<IReadOnlyList<RecoveredLease>> RecoverAndSeedDeadlinesAsync(CancellationToken ct = default)
     {
-        var (recovered, nextVisibleMs, nextLeaseMs) = await _writeExecutor.ExecuteAsync(
+        var (recovery, nextVisibleMs, nextLeaseMs) = await _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
                 if (!await QueueTableExistsAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false))
                 {
-                    return ((IReadOnlyList<RecoveredLease>)Array.Empty<RecoveredLease>(), (long?)null, (long?)null);
+                    return (LeaseRecoveryResult.Empty, (long?)null, (long?)null);
                 }
 
                 long nowMs = NowMs();
                 var recoveredLeases = await RecoverExpiredLeasesCoreAsync(unit, nowMs, token).ConfigureAwait(false);
                 var (visibleMs, leaseMs) = await QueryEarliestDeadlinesAsync(unit.Connection, unit.Transaction, nowMs, token)
                     .ConfigureAwait(false);
-                return ((IReadOnlyList<RecoveredLease>)recoveredLeases, visibleMs, leaseMs);
+                return (recoveredLeases, visibleMs, leaseMs);
             },
             ct).ConfigureAwait(false);
+
+        ScheduleFutureDeadlines(recovery.FutureDeadlines);
 
         if (nextVisibleMs is { } visibleMs)
         {
@@ -320,7 +340,7 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
             _deadlineScheduler.Schedule(leaseMs);
         }
 
-        return recovered;
+        return recovery.Recovered;
     }
 
     public async ValueTask<EnqueueResult> EnqueueAsync(QueueName queue, EnqueueRequest request, CancellationToken ct)
@@ -453,35 +473,53 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
         }
     }
 
-    public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct)
+    public async ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(lease);
 
-        return _writeExecutor.ExecuteAsync(
+        var (acked, futureDeadline) = await _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
                 long nowMs = NowMs();
-                await using var cmd = unit.Connection.CreateCommand();
-                cmd.Transaction = unit.Transaction;
-                cmd.CommandText = QueueSqlStatements.Ack;
-                AddParam(cmd, "@now", nowMs);
-                AddParam(cmd, "@id", lease.Id);
-                AddParam(cmd, "@token", lease.LeaseToken);
+                QueueName queue;
+                string? orderingKey;
 
-                object? returned = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                if (returned is null || returned is DBNull)
+                await using (var cmd = unit.Connection.CreateCommand())
                 {
-                    return false;
+                    cmd.Transaction = unit.Transaction;
+                    cmd.CommandText = QueueSqlStatements.Ack;
+                    AddParam(cmd, "@now", nowMs);
+                    AddParam(cmd, "@id", lease.Id);
+                    AddParam(cmd, "@token", lease.LeaseToken);
+
+                    await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        return (false, ((long DeadlineMs, TopicKey Topic)?)null);
+                    }
+
+                    queue = new QueueName(reader.GetString(1));
+                    orderingKey = reader.IsDBNull(2) ? null : reader.GetString(2);
                 }
 
-                if (lease.OrderingKey is not null)
+                (long DeadlineMs, TopicKey Topic)? deadline = null;
+                if (orderingKey is not null)
                 {
-                    RegisterTopic(unit, QueueTopic(lease.Queue, lease.Lane));
+                    var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, token)
+                        .ConfigureAwait(false);
+                    deadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
                 }
 
-                return true;
+                return (true, deadline);
             },
-            ct);
+            ct).ConfigureAwait(false);
+
+        if (futureDeadline is { } scheduled)
+        {
+            _deadlineScheduler.Schedule(scheduled.DeadlineMs, scheduled.Topic);
+        }
+
+        return acked;
     }
 
     public async ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct)
@@ -492,52 +530,69 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
         long backoffMs = ComputeBackoffMs(lease.Attempt, failure.RetryAfter);
         string formattedError = FormatFailure(failure);
 
-        var (outcome, nextVisibleAtMs) = await _writeExecutor.ExecuteAsync(
+        var (outcome, futureDeadline) = await _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
                 long nowMs = NowMs();
                 long visibleAtMs = checked(nowMs + backoffMs);
+                string newStatus;
+                QueueName queue;
+                QueueLane lane;
+                string? orderingKey;
 
-                await using var cmd = unit.Connection.CreateCommand();
-                cmd.Transaction = unit.Transaction;
-                cmd.CommandText = QueueSqlStatements.Nack;
-                AddParam(cmd, "@permanent", failure.Permanent ? 1 : 0);
-                AddParam(cmd, "@visible_at_ms", visibleAtMs);
-                AddParam(cmd, "@error", formattedError);
-                AddParam(cmd, "@now", nowMs);
-                AddParam(cmd, "@id", lease.Id);
-                AddParam(cmd, "@token", lease.LeaseToken);
-
-                await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
-                if (!await reader.ReadAsync(token).ConfigureAwait(false))
+                await using (var cmd = unit.Connection.CreateCommand())
                 {
-                    return (NackOutcome.LeaseLost, (long?)null);
-                }
+                    cmd.Transaction = unit.Transaction;
+                    cmd.CommandText = QueueSqlStatements.Nack;
+                    AddParam(cmd, "@permanent", failure.Permanent ? 1 : 0);
+                    AddParam(cmd, "@visible_at_ms", visibleAtMs);
+                    AddParam(cmd, "@error", formattedError);
+                    AddParam(cmd, "@now", nowMs);
+                    AddParam(cmd, "@id", lease.Id);
+                    AddParam(cmd, "@token", lease.LeaseToken);
 
-                string newStatus = reader.GetString(1);
-                if (string.Equals(newStatus, "dead", StringComparison.Ordinal))
-                {
-                    if (lease.OrderingKey is not null)
+                    await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        RegisterTopic(unit, QueueTopic(lease.Queue, lease.Lane));
+                        return (NackOutcome.LeaseLost, ((long DeadlineMs, TopicKey Topic)?)null);
                     }
 
-                    return (NackOutcome.DeadLettered, (long?)null);
+                    newStatus = reader.GetString(1);
+                    queue = new QueueName(reader.GetString(2));
+                    lane = LaneFromDb(reader.GetString(3));
+                    orderingKey = reader.IsDBNull(4) ? null : reader.GetString(4);
                 }
 
+                bool deadLettered = string.Equals(newStatus, "dead", StringComparison.Ordinal);
+                NackOutcome nackOutcome = deadLettered ? NackOutcome.DeadLettered : NackOutcome.Requeued;
+
+                if (orderingKey is not null)
+                {
+                    var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, token)
+                        .ConfigureAwait(false);
+                    var headDeadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
+                    return (nackOutcome, headDeadline);
+                }
+
+                if (deadLettered)
+                {
+                    return (NackOutcome.DeadLettered, ((long DeadlineMs, TopicKey Topic)?)null);
+                }
+
+                var topic = QueueTopic(queue, lane);
                 if (visibleAtMs <= nowMs)
                 {
-                    RegisterTopic(unit, QueueTopic(lease.Queue, lease.Lane));
-                    return (NackOutcome.Requeued, (long?)null);
+                    RegisterTopic(unit, topic);
+                    return (NackOutcome.Requeued, ((long DeadlineMs, TopicKey Topic)?)null);
                 }
 
-                return (NackOutcome.Requeued, (long?)visibleAtMs);
+                return (NackOutcome.Requeued, ((long DeadlineMs, TopicKey Topic)?)(visibleAtMs, topic));
             },
             ct).ConfigureAwait(false);
 
-        if (outcome == NackOutcome.Requeued && nextVisibleAtMs is { } futureMs)
+        if (futureDeadline is { } deadline)
         {
-            _deadlineScheduler.Schedule(futureMs, QueueTopic(lease.Queue, lease.Lane));
+            _deadlineScheduler.Schedule(deadline.DeadlineMs, deadline.Topic);
         }
 
         return outcome;
@@ -581,48 +636,69 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
         return extended;
     }
 
-    public ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct)
+    public async ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct)
     {
         ValidateQueueName(queue);
         ArgumentException.ThrowIfNullOrEmpty(idempotencyKey);
 
-        return _writeExecutor.ExecuteAsync(
+        var (cancelled, futureDeadline) = await _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
                 long nowMs = NowMs();
-                await using var cmd = unit.Connection.CreateCommand();
-                cmd.Transaction = unit.Transaction;
-                cmd.CommandText = QueueSqlStatements.CancelByKey;
-                AddParam(cmd, "@now", nowMs);
-                AddParam(cmd, "@q", queue.Value);
-                AddParam(cmd, "@idem", idempotencyKey);
+                long cancelledSeq;
+                string? orderingKey;
 
-                await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
-                if (!await reader.ReadAsync(token).ConfigureAwait(false))
+                await using (var cmd = unit.Connection.CreateCommand())
                 {
-                    return false;
+                    cmd.Transaction = unit.Transaction;
+                    cmd.CommandText = QueueSqlStatements.CancelByKey;
+                    AddParam(cmd, "@now", nowMs);
+                    AddParam(cmd, "@q", queue.Value);
+                    AddParam(cmd, "@idem", idempotencyKey);
+
+                    await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        return (false, ((long DeadlineMs, TopicKey Topic)?)null);
+                    }
+
+                    cancelledSeq = reader.GetInt64(1);
+                    orderingKey = reader.IsDBNull(3) ? null : reader.GetString(3);
                 }
 
-                QueueLane lane = LaneFromDb(reader.GetString(1));
-                if (!reader.IsDBNull(2))
+                (long DeadlineMs, TopicKey Topic)? deadline = null;
+                if (orderingKey is not null)
                 {
-                    RegisterTopic(unit, QueueTopic(queue, lane));
+                    var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, token)
+                        .ConfigureAwait(false);
+                    deadline = HandleEligibleGroupHead(
+                        unit,
+                        queue,
+                        head,
+                        nowMs,
+                        minHeadSeqExclusive: cancelledSeq);
                 }
 
-                return true;
+                return (true, deadline);
             },
-            ct);
+            ct).ConfigureAwait(false);
+
+        if (futureDeadline is { } scheduled)
+        {
+            _deadlineScheduler.Schedule(scheduled.DeadlineMs, scheduled.Topic);
+        }
+
+        return cancelled;
     }
 
-    public ValueTask<IReadOnlyList<RecoveredLease>> RecoverExpiredLeasesAsync(CancellationToken ct = default)
+    public async ValueTask<IReadOnlyList<RecoveredLease>> RecoverExpiredLeasesAsync(CancellationToken ct = default)
     {
-        return _writeExecutor.ExecuteAsync(
-            async (unit, token) =>
-            {
-                var recovered = await RecoverExpiredLeasesCoreAsync(unit, NowMs(), token).ConfigureAwait(false);
-                return (IReadOnlyList<RecoveredLease>)recovered;
-            },
-            ct);
+        var recovery = await _writeExecutor.ExecuteAsync(
+            (unit, token) => RecoverExpiredLeasesCoreAsync(unit, NowMs(), token),
+            ct).ConfigureAwait(false);
+
+        ScheduleFutureDeadlines(recovery.FutureDeadlines);
+        return recovery.Recovered;
     }
 
     public ValueTask<int> PurgeCompletedAsync(DateTimeOffset olderThan, int? maxRows = null, CancellationToken ct = default)
@@ -708,24 +784,43 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
             {
                 long nowMs = NowMs();
                 long visibleAtMs = notBefore?.ToUnixTimeMilliseconds() ?? nowMs;
+                QueueName queue;
+                QueueLane lane;
+                string? orderingKey;
 
-                await using var cmd = unit.Connection.CreateCommand();
-                cmd.Transaction = unit.Transaction;
-                cmd.CommandText = QueueSqlStatements.ReplayDeadLetter;
-                AddParam(cmd, "@visible_at_ms", visibleAtMs);
-                AddParam(cmd, "@now", nowMs);
-                AddParam(cmd, "@id", itemId);
-
-                await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
-                if (!await reader.ReadAsync(token).ConfigureAwait(false))
+                await using (var cmd = unit.Connection.CreateCommand())
                 {
-                    return (false, ((long DeadlineMs, TopicKey Topic)?)null);
+                    cmd.Transaction = unit.Transaction;
+                    cmd.CommandText = QueueSqlStatements.ReplayDeadLetter;
+                    AddParam(cmd, "@visible_at_ms", visibleAtMs);
+                    AddParam(cmd, "@now", nowMs);
+                    AddParam(cmd, "@id", itemId);
+
+                    await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        return (false, ((long DeadlineMs, TopicKey Topic)?)null);
+                    }
+
+                    queue = new QueueName(reader.GetString(0));
+                    lane = LaneFromDb(reader.GetString(1));
+                    orderingKey = reader.IsDBNull(2) ? null : reader.GetString(2);
                 }
 
-                var queue = new QueueName(reader.GetString(0));
-                var lane = LaneFromDb(reader.GetString(1));
-                var topic = QueueTopic(queue, lane);
+                if (orderingKey is not null)
+                {
+                    var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, token)
+                        .ConfigureAwait(false);
+                    var headDeadline = HandleEligibleGroupHead(
+                        unit,
+                        queue,
+                        head,
+                        nowMs,
+                        requiredHeadId: itemId);
+                    return (true, headDeadline);
+                }
 
+                var topic = QueueTopic(queue, lane);
                 if (visibleAtMs <= nowMs)
                 {
                     RegisterTopic(unit, topic);
@@ -1250,7 +1345,7 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
 
     private async ValueTask OnDeadlineDueAsync(IReadOnlyCollection<TopicKey> dueTopics, CancellationToken ct)
     {
-        var (_, nextVisibleMs, nextLeaseMs) = await _writeExecutor.ExecuteAsync(
+        var (recovery, nextVisibleMs, nextLeaseMs) = await _writeExecutor.ExecuteAsync(
             async (unit, token) =>
             {
                 long nowMs = NowMs();
@@ -1260,6 +1355,8 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
                 return (recovered, visibleMs, leaseMs);
             },
             ct).ConfigureAwait(false);
+
+        ScheduleFutureDeadlines(recovery.FutureDeadlines);
 
         if (nextVisibleMs is { } futureVisibleMs)
         {
@@ -1273,36 +1370,191 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IDisposabl
 
         if (dueTopics.Count > 0)
         {
-            var topicsArray = dueTopics as TopicKey[] ?? [.. dueTopics];
-            PublishTopics(topicsArray);
+            if (recovery.RegisteredTopics is { Count: > 0 } alreadyPublished)
+            {
+                List<TopicKey>? remaining = null;
+                foreach (var topic in dueTopics)
+                {
+                    if (!alreadyPublished.Contains(topic))
+                    {
+                        remaining ??= [];
+                        remaining.Add(topic);
+                    }
+                }
+
+                if (remaining is { Count: > 0 })
+                {
+                    PublishTopics(remaining.ToArray());
+                }
+            }
+            else
+            {
+                var topicsArray = dueTopics as TopicKey[] ?? [.. dueTopics];
+                PublishTopics(topicsArray);
+            }
         }
     }
 
-    private async ValueTask<List<RecoveredLease>> RecoverExpiredLeasesCoreAsync(
+    private async ValueTask<LeaseRecoveryResult> RecoverExpiredLeasesCoreAsync(
         IWriteUnit unit,
         long nowMs,
         CancellationToken ct)
     {
         var recovered = new List<RecoveredLease>();
+        HashSet<TopicKey>? registeredTopics = null;
+        HashSet<(string Queue, string OrderingKey)>? affectedGroups = null;
 
-        await using var cmd = unit.Connection.CreateCommand();
-        cmd.Transaction = unit.Transaction;
-        cmd.CommandText = QueueSqlStatements.RecoverExpiredLeases;
-        AddParam(cmd, "@now", nowMs);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        await using (var cmd = unit.Connection.CreateCommand())
         {
-            long id = reader.GetInt64(0);
-            var queue = new QueueName(reader.GetString(1));
-            var lane = LaneFromDb(reader.GetString(2));
-            var status = StatusFromDb(reader.GetString(3));
+            cmd.Transaction = unit.Transaction;
+            cmd.CommandText = QueueSqlStatements.RecoverExpiredLeases;
+            AddParam(cmd, "@now", nowMs);
 
-            recovered.Add(new RecoveredLease(id, queue, lane, status));
-            RegisterTopic(unit, QueueTopic(queue, lane));
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                long id = reader.GetInt64(0);
+                var queue = new QueueName(reader.GetString(1));
+                var lane = LaneFromDb(reader.GetString(2));
+                var status = StatusFromDb(reader.GetString(3));
+                string? orderingKey = reader.IsDBNull(4) ? null : reader.GetString(4);
+
+                recovered.Add(new RecoveredLease(id, queue, lane, status));
+
+                if (orderingKey is not null)
+                {
+                    affectedGroups ??= [];
+                    affectedGroups.Add((queue.Value, orderingKey));
+                }
+                else if (status == QueueStatus.Ready)
+                {
+                    registeredTopics ??= [];
+                    var topic = QueueTopic(queue, lane);
+                    if (registeredTopics.Add(topic))
+                    {
+                        RegisterTopic(unit, topic);
+                    }
+                }
+            }
         }
 
-        return recovered;
+        List<(long DeadlineMs, TopicKey Topic)>? futureDeadlines = null;
+        if (affectedGroups is not null)
+        {
+            registeredTopics ??= [];
+            foreach (var (queueName, orderingKey) in affectedGroups)
+            {
+                var queue = new QueueName(queueName);
+                var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, ct)
+                    .ConfigureAwait(false);
+                var deadline = HandleEligibleGroupHead(unit, queue, head, nowMs, registeredTopics);
+                if (deadline is { } future)
+                {
+                    futureDeadlines ??= [];
+                    futureDeadlines.Add(future);
+                }
+            }
+        }
+
+        return new LeaseRecoveryResult(recovered, registeredTopics, futureDeadlines);
+    }
+
+    private static async ValueTask<EligibleGroupHead?> QueryEligibleGroupHeadAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        QueueName queue,
+        string orderingKey,
+        CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = QueueSqlStatements.SelectEligibleGroupHead;
+        AddParam(cmd, "@q", queue.Value);
+        AddParam(cmd, "@okey", orderingKey);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return new EligibleGroupHead(
+            Id: reader.GetInt64(0),
+            Seq: reader.GetInt64(1),
+            Lane: LaneFromDb(reader.GetString(2)),
+            Status: reader.GetString(3),
+            VisibleAtMs: reader.GetInt64(4));
+    }
+
+    private (long DeadlineMs, TopicKey Topic)? HandleEligibleGroupHead(
+        IWriteUnit unit,
+        QueueName queue,
+        EligibleGroupHead? head,
+        long nowMs,
+        HashSet<TopicKey>? registeredTopics = null,
+        long? minHeadSeqExclusive = null,
+        long? requiredHeadId = null)
+    {
+        if (head is not { } successor)
+        {
+            return null;
+        }
+
+        if (!string.Equals(successor.Status, "ready", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (minHeadSeqExclusive is { } minSeq && successor.Seq <= minSeq)
+        {
+            return null;
+        }
+
+        if (requiredHeadId is { } expectedId && successor.Id != expectedId)
+        {
+            return null;
+        }
+
+        var topic = QueueTopic(queue, successor.Lane);
+        if (successor.VisibleAtMs <= nowMs)
+        {
+            if (registeredTopics is null || registeredTopics.Add(topic))
+            {
+                RegisterTopic(unit, topic);
+            }
+
+            return null;
+        }
+
+        return (successor.VisibleAtMs, topic);
+    }
+
+    private void ScheduleFutureDeadlines(List<(long DeadlineMs, TopicKey Topic)>? futureDeadlines)
+    {
+        if (futureDeadlines is null)
+        {
+            return;
+        }
+
+        foreach (var (deadlineMs, topic) in futureDeadlines)
+        {
+            _deadlineScheduler.Schedule(deadlineMs, topic);
+        }
+    }
+
+    private readonly record struct EligibleGroupHead(
+        long Id,
+        long Seq,
+        QueueLane Lane,
+        string Status,
+        long VisibleAtMs);
+
+    private readonly record struct LeaseRecoveryResult(
+        List<RecoveredLease> Recovered,
+        HashSet<TopicKey>? RegisteredTopics,
+        List<(long DeadlineMs, TopicKey Topic)>? FutureDeadlines)
+    {
+        public static LeaseRecoveryResult Empty => new([], null, null);
     }
 
     private static async ValueTask<bool> QueueTableExistsAsync(

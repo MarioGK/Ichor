@@ -155,6 +155,16 @@ public sealed class SqliteQueueEngineTests : IAsyncLifetime
         Assert.Contains(expiryPlan, line =>
             line.StartsWith("SEARCH queue_items USING INDEX ix_queue_lease_expiry", StringComparison.Ordinal) ||
             line.StartsWith("SEARCH queue_items USING COVERING INDEX ix_queue_lease_expiry", StringComparison.Ordinal));
+
+        var groupHeadPlan = await ExplainAsync(QueueSqlStatements.SelectEligibleGroupHead, cmd =>
+        {
+            cmd.Parameters.AddWithValue("@q", "jobs");
+            cmd.Parameters.AddWithValue("@okey", "g1");
+        });
+
+        AssertNoScanOrTempBTree(groupHeadPlan);
+        Assert.Contains(groupHeadPlan, line => line.StartsWith("SEARCH h USING INDEX ix_queue_group_head", StringComparison.Ordinal));
+        Assert.Contains(groupHeadPlan, line => line.StartsWith("SEARCH l USING COVERING INDEX ix_queue_leased", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1178,6 +1188,312 @@ public sealed class SqliteQueueEngineTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task CancelByKey_on_turns_head_wakes_ready_housekeeping_successor_immediately()
+    {
+        var queue = new QueueName("cross-lane-cancel");
+        var turnsTopic = SqliteQueueEngine.QueueTopic(queue, QueueLane.Turns);
+        var housekeepingTopic = SqliteQueueEngine.QueueTopic(queue, QueueLane.Housekeeping);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Turns,
+            OrderingKey = "thread:42",
+            IdempotencyKey = "turn-head-1",
+            PayloadJson = "{\"kind\":\"turn\"}"
+        }, cts.Token);
+
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Housekeeping,
+            OrderingKey = "thread:42",
+            IdempotencyKey = "housekeeping-tail-1",
+            PayloadJson = "{\"kind\":\"housekeeping\"}"
+        }, cts.Token);
+
+        var received = new TaskCompletionSource<QueueLease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumerTask = Task.Run(async () =>
+        {
+            await foreach (var lease in _engine.ConsumeAsync(queue, QueueLane.Housekeeping, new ConsumeOptions
+            {
+                MaxBatch = 4,
+                VisibilityTimeout = TimeSpan.FromSeconds(30),
+                OwnerId = "housekeeping-worker"
+            }, cts.Token))
+            {
+                received.TrySetResult(lease);
+                break;
+            }
+        }, cts.Token);
+
+        await _notifier.WaitForSubscriberAsync(housekeepingTopic, cts.Token);
+        Assert.False(received.Task.IsCompleted);
+
+        long turnsSeqBeforeCancel = _notifier.LatestSeq(turnsTopic);
+        long housekeepingSeqBeforeCancel = _notifier.LatestSeq(housekeepingTopic);
+        var housekeepingWaiter = _notifier.WaitAsync(TopicSet.From(housekeepingTopic), housekeepingSeqBeforeCancel, cts.Token).AsTask();
+        Assert.False(housekeepingWaiter.IsCompleted);
+
+        // Cancelling the ready turns head must immediately wake the housekeeping lane subscriber and consumer.
+        Assert.True(await _engine.CancelByKeyAsync(queue, "turn-head-1", cts.Token));
+
+        long wakeSeq = await housekeepingWaiter.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        Assert.True(wakeSeq > housekeepingSeqBeforeCancel);
+        Assert.Equal(turnsSeqBeforeCancel, _notifier.LatestSeq(turnsTopic));
+
+        var lease = await received.Task.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        await consumerTask.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+
+        Assert.Equal(QueueLane.Housekeeping, lease.Lane);
+        Assert.Equal("{\"kind\":\"housekeeping\"}", lease.PayloadJson);
+        Assert.Equal("thread:42", lease.OrderingKey);
+        Assert.True(await _engine.AckAsync(lease, cts.Token));
+    }
+
+    [Fact]
+    public async Task Ack_dead_letter_and_expiry_on_turns_head_wake_ready_housekeeping_successor_immediately()
+    {
+        var queue = new QueueName("cross-lane-remove");
+        var housekeepingTopic = SqliteQueueEngine.QueueTopic(queue, QueueLane.Housekeeping);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        // 1. Acking a leased turns head wakes a ready housekeeping successor on the same ordering key.
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Turns,
+            OrderingKey = "thread:ack",
+            PayloadJson = "{\"case\":\"ack-head\"}"
+        }, cts.Token);
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Housekeeping,
+            OrderingKey = "thread:ack",
+            PayloadJson = "{\"case\":\"ack-tail\"}"
+        }, cts.Token);
+
+        var ackHead = Assert.Single(await _engine.DequeueAsync(queue, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Empty(await _engine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+
+        long seqBeforeAck = _notifier.LatestSeq(housekeepingTopic);
+        var ackWaiter = _notifier.WaitAsync(TopicSet.From(housekeepingTopic), seqBeforeAck, cts.Token).AsTask();
+        Assert.False(ackWaiter.IsCompleted);
+
+        Assert.True(await _engine.AckAsync(ackHead, cts.Token));
+
+        long ackWakeSeq = await ackWaiter.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        Assert.True(ackWakeSeq > seqBeforeAck);
+
+        var ackTail = Assert.Single(await _engine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Equal("{\"case\":\"ack-tail\"}", ackTail.PayloadJson);
+        Assert.True(await _engine.AckAsync(ackTail, cts.Token));
+
+        // 2. Dead-lettering a leased turns head via permanent Nack wakes a ready housekeeping successor.
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Turns,
+            OrderingKey = "thread:dlq",
+            PayloadJson = "{\"case\":\"dlq-head\"}"
+        }, cts.Token);
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Housekeeping,
+            OrderingKey = "thread:dlq",
+            PayloadJson = "{\"case\":\"dlq-tail\"}"
+        }, cts.Token);
+
+        var dlqHead = Assert.Single(await _engine.DequeueAsync(queue, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Empty(await _engine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+
+        long seqBeforeDlq = _notifier.LatestSeq(housekeepingTopic);
+        var dlqWaiter = _notifier.WaitAsync(TopicSet.From(housekeepingTopic), seqBeforeDlq, cts.Token).AsTask();
+        Assert.False(dlqWaiter.IsCompleted);
+
+        Assert.Equal(
+            NackOutcome.DeadLettered,
+            await _engine.NackAsync(dlqHead, new QueueFailure("fatal", Permanent: true), cts.Token));
+
+        long dlqWakeSeq = await dlqWaiter.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        Assert.True(dlqWakeSeq > seqBeforeDlq);
+
+        var dlqTail = Assert.Single(await _engine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Equal("{\"case\":\"dlq-tail\"}", dlqTail.PayloadJson);
+        Assert.True(await _engine.AckAsync(dlqTail, cts.Token));
+
+        // 3. Lease expiry recovery that dead-letters a turns head wakes a ready housekeeping successor.
+        await using var manualScheduler = new DeadlineScheduler(new FakeTimeProvider(_time.GetUtcNow()));
+        using var manualEngine = new SqliteQueueEngine(
+            _executor,
+            _notifier,
+            manualScheduler,
+            new QueueEngineOptions { LeaseOwner = "worker-expiry-cross-lane" },
+            _time,
+            new Random(42));
+
+        await manualEngine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Turns,
+            OrderingKey = "thread:exp",
+            MaxAttempts = 1,
+            PayloadJson = "{\"case\":\"exp-head\"}"
+        }, cts.Token);
+        await manualEngine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Housekeeping,
+            OrderingKey = "thread:exp",
+            PayloadJson = "{\"case\":\"exp-tail\"}"
+        }, cts.Token);
+
+        var expHead = Assert.Single(await manualEngine.DequeueAsync(queue, QueueLane.Turns, 1, TimeSpan.FromSeconds(5), cts.Token));
+        Assert.Empty(await manualEngine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+
+        long seqBeforeRecover = _notifier.LatestSeq(housekeepingTopic);
+        var recoverWaiter = _notifier.WaitAsync(TopicSet.From(housekeepingTopic), seqBeforeRecover, cts.Token).AsTask();
+        Assert.False(recoverWaiter.IsCompleted);
+
+        _time.Advance(TimeSpan.FromSeconds(6));
+        var recovered = await manualEngine.RecoverExpiredLeasesAsync(cts.Token);
+        var rec = Assert.Single(recovered);
+        Assert.Equal(expHead.Id, rec.Id);
+        Assert.Equal(QueueStatus.Dead, rec.NewStatus);
+
+        long recoverWakeSeq = await recoverWaiter.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        Assert.True(recoverWakeSeq > seqBeforeRecover);
+
+        var expTail = Assert.Single(await manualEngine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Equal("{\"case\":\"exp-tail\"}", expTail.PayloadJson);
+        Assert.True(await manualEngine.AckAsync(expTail, cts.Token));
+    }
+
+    [Fact]
+    public async Task Removing_head_when_successor_is_delayed_does_not_wake_early_and_schedules_deadline()
+    {
+        var queue = new QueueName("cross-lane-delayed");
+        var turnsTopic = SqliteQueueEngine.QueueTopic(queue, QueueLane.Turns);
+        var housekeepingTopic = SqliteQueueEngine.QueueTopic(queue, QueueLane.Housekeeping);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        // 1. CancelByKey path: enqueue with _engine, then remove head on a fresh engine/scheduler that has no prior deadline armed.
+        DateTimeOffset t0 = _time.GetUtcNow();
+        DateTimeOffset cancelDue = t0.AddSeconds(15);
+
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Turns,
+            OrderingKey = "thread:delayed-cancel",
+            IdempotencyKey = "delayed-turn-head",
+            PayloadJson = "{\"kind\":\"turn-cancel\"}"
+        }, cts.Token);
+        await _engine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Housekeeping,
+            OrderingKey = "thread:delayed-cancel",
+            NotBefore = cancelDue,
+            PayloadJson = "{\"kind\":\"delayed-housekeeping-cancel\"}"
+        }, cts.Token);
+
+        // Simulate a fresh scheduler/engine instance with no enqueue-time deadline armed.
+        _engine.Dispose();
+        await _scheduler.DisposeAsync();
+
+        var freshNotifier = new TestCommitNotifier();
+        using var freshExecutor = new TestSqliteWriteExecutor(_connection, freshNotifier);
+        await using var freshScheduler = new DeadlineScheduler(_time);
+        using var freshEngine = new SqliteQueueEngine(
+            freshExecutor,
+            freshNotifier,
+            freshScheduler,
+            new QueueEngineOptions { LeaseOwner = "worker-fresh-delayed" },
+            _time,
+            new Random(42));
+
+        Assert.Null(freshScheduler.NextDeadlineMs);
+
+        var housekeepingWaiter = freshNotifier.WaitAsync(TopicSet.From(housekeepingTopic), 0, cts.Token).AsTask();
+        var turnsWaiter = freshNotifier.WaitAsync(TopicSet.From(turnsTopic), 0, cts.Token).AsTask();
+
+        Assert.True(await freshEngine.CancelByKeyAsync(queue, "delayed-turn-head", cts.Token));
+
+        // Removing the head must NOT falsely emit a ready wake on either lane before visible_at_ms.
+        Assert.False(housekeepingWaiter.IsCompleted);
+        Assert.False(turnsWaiter.IsCompleted);
+        Assert.Equal(cancelDue.ToUnixTimeMilliseconds(), freshScheduler.NextDeadlineMs);
+
+        // 1 second before due time: still not woken and not dequeuable.
+        _time.Advance(TimeSpan.FromSeconds(14));
+        Assert.False(housekeepingWaiter.IsCompleted);
+        Assert.Empty(await freshEngine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+
+        // At exact due time: deadline fires and wakes the housekeeping waiter!
+        _time.Advance(TimeSpan.FromSeconds(1));
+        long cancelWakeSeq = await housekeepingWaiter.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        Assert.True(cancelWakeSeq > 0);
+        Assert.False(turnsWaiter.IsCompleted);
+
+        var cancelSuccessor = Assert.Single(await freshEngine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Equal("{\"kind\":\"delayed-housekeeping-cancel\"}", cancelSuccessor.PayloadJson);
+        Assert.True(await freshEngine.AckAsync(cancelSuccessor, cts.Token));
+
+        // 2. Ack path with a delayed housekeeping successor on a fresh scheduler.
+        DateTimeOffset t1 = _time.GetUtcNow();
+        DateTimeOffset ackDue = t1.AddSeconds(20);
+
+        await freshEngine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Turns,
+            OrderingKey = "thread:delayed-ack",
+            PayloadJson = "{\"kind\":\"turn-ack\"}"
+        }, cts.Token);
+        await freshEngine.EnqueueAsync(queue, new EnqueueRequest
+        {
+            Lane = QueueLane.Housekeeping,
+            OrderingKey = "thread:delayed-ack",
+            NotBefore = ackDue,
+            PayloadJson = "{\"kind\":\"delayed-housekeeping-ack\"}"
+        }, cts.Token);
+
+        var ackHead = Assert.Single(await freshEngine.DequeueAsync(queue, QueueLane.Turns, 1, TimeSpan.FromSeconds(60), cts.Token));
+
+        freshEngine.Dispose();
+        await freshScheduler.DisposeAsync();
+        freshExecutor.Dispose();
+
+        var ackNotifier = new TestCommitNotifier();
+        using var ackExecutor = new TestSqliteWriteExecutor(_connection, ackNotifier);
+        await using var ackScheduler = new DeadlineScheduler(_time);
+        using var ackEngine = new SqliteQueueEngine(
+            ackExecutor,
+            ackNotifier,
+            ackScheduler,
+            new QueueEngineOptions { LeaseOwner = "worker-ack-delayed" },
+            _time,
+            new Random(42));
+
+        Assert.Null(ackScheduler.NextDeadlineMs);
+
+        var ackHousekeepingWaiter = ackNotifier.WaitAsync(TopicSet.From(housekeepingTopic), 0, cts.Token).AsTask();
+        var ackTurnsWaiter = ackNotifier.WaitAsync(TopicSet.From(turnsTopic), 0, cts.Token).AsTask();
+
+        Assert.True(await ackEngine.AckAsync(ackHead, cts.Token));
+
+        Assert.False(ackHousekeepingWaiter.IsCompleted);
+        Assert.False(ackTurnsWaiter.IsCompleted);
+        Assert.Equal(ackDue.ToUnixTimeMilliseconds(), ackScheduler.NextDeadlineMs);
+
+        _time.Advance(TimeSpan.FromSeconds(19));
+        Assert.False(ackHousekeepingWaiter.IsCompleted);
+        Assert.Empty(await ackEngine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        long ackWakeSeq = await ackHousekeepingWaiter.WaitAsync(TimeSpan.FromSeconds(3), cts.Token);
+        Assert.True(ackWakeSeq > 0);
+        Assert.False(ackTurnsWaiter.IsCompleted);
+
+        var ackSuccessor = Assert.Single(await ackEngine.DequeueAsync(queue, QueueLane.Housekeeping, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.Equal("{\"kind\":\"delayed-housekeeping-ack\"}", ackSuccessor.PayloadJson);
+        Assert.True(await ackEngine.AckAsync(ackSuccessor, cts.Token));
+    }
+
     private async Task<List<string>> ExplainAsync(string sql, Action<SqliteCommand> bindParameters)
     {
         await using var cmd = _connection.CreateCommand();
@@ -1282,6 +1598,14 @@ public sealed class SqliteQueueEngineTests : IAsyncLifetime
         private readonly Dictionary<TopicKey, long> _latestByTopic = [];
         private readonly List<Waiter> _waiters = [];
         private readonly Dictionary<TopicKey, TaskCompletionSource> _subscriberReady = [];
+
+        public long LatestSeq(TopicKey topic)
+        {
+            lock (_lock)
+            {
+                return _latestByTopic.GetValueOrDefault(topic);
+            }
+        }
 
         public void Publish(ReadOnlySpan<TopicKey> topics, long commitSeq)
         {
