@@ -1,0 +1,80 @@
+// noe.js: client entry point, loaded by NoeShell.razor after datastar-1.0.5.js (plan §18.4).
+// No build step, no npm runtime dependencies: plain ES modules served by MapStaticAssets.
+
+import "./noe-watchdog.js";
+import "./noe-nav.js";
+import "./noe-drafts.js";
+import "./noe-kbd.js";
+import { uuidv7 } from "./noe-uuid.js";
+import { postCommand, connectionId } from "./noe-nav.js";
+
+export { uuidv7 };
+
+// --- Web Components (Packet U13). Loaded dynamically so a missing wc/index.js cannot break the shell. ---------
+import("./wc/index.js").catch((err) => {
+  console.warn("noe: web components unavailable", err?.message ?? err);
+});
+
+// --- Theme: `oled` (default) ↔ `light`, persisted in localStorage ----------------------------------------------
+
+const THEME_KEY = "noe:theme";
+const THEMES = ["oled", "light"];
+const THEME_COLOR = { oled: "#000000", light: "#ffffff" };
+const root = document.documentElement;
+
+export function getTheme() {
+  const t = root.getAttribute("data-theme");
+  return THEMES.includes(t) ? t : "oled";
+}
+
+export function setTheme(theme) {
+  if (!THEMES.includes(theme)) theme = "oled";
+  root.setAttribute("data-theme", theme);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[theme]);
+  try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage disabled */ }
+  window.dispatchEvent(new CustomEvent("noe-theme", { detail: theme }));
+  return theme;
+}
+
+export function toggleTheme() {
+  return setTheme(getTheme() === "oled" ? "light" : "oled");
+}
+
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (THEMES.includes(saved) && saved !== root.getAttribute("data-theme")) setTheme(saved);
+} catch { /* storage disabled */ }
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.("[data-noe-theme-toggle]")) toggleTheme();
+});
+
+// --- Desktop-active heartbeat: POST /cmd/ui/heartbeat at most once per 60 s, only while visible --------------
+// Feeds "desktop active within 3 min" push escalation (plan §18.9); activity resets the "idle" flag.
+
+const HEARTBEAT_MS = 60_000;
+let lastBeatSent = 0;
+let lastActivity = Date.now();
+
+function heartbeat() {
+  if (document.visibilityState !== "visible") return;
+  const now = Date.now();
+  if (now - lastBeatSent < HEARTBEAT_MS) return;
+  lastBeatSent = now;
+  postCommand("/cmd/ui/heartbeat", {
+    cid: connectionId(),
+    focused: document.hasFocus(),
+    idleMs: now - lastActivity,
+  });
+}
+
+const onActivity = () => { lastActivity = Date.now(); heartbeat(); };
+for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+  window.addEventListener(type, onActivity, { passive: true, capture: true });
+}
+window.addEventListener("focus", heartbeat);
+document.addEventListener("visibilitychange", heartbeat);
+setInterval(heartbeat, HEARTBEAT_MS);
+heartbeat();
+
+window.noe = Object.assign(window.noe || {}, { uuidv7, setTheme, getTheme, toggleTheme, postCommand });

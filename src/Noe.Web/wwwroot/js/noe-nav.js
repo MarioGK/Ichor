@@ -1,0 +1,142 @@
+// noe-nav.js: fragment navigation (plan §18.4). Every fragment URL has a full-page twin, so links keep real hrefs.
+//
+// Two link styles are supported:
+//   1. Datastar-driven: <a href="/p/x" data-on:click__prevent="@get('/frag/p/x')">. Datastar fetches and patches
+//      #main; this module only pushes the URL (captured before Datastar's handler runs).
+//   2. Plain: <a href="/p/x" data-nav [data-frag="/frag/p/x"]>. This module pushes the URL and dispatches
+//      `noe-nav` on window; the shell's sink `data-on:noe-nav__window="@get(evt.detail.frag)"` fetches it.
+// Back/forward (`popstate`) always goes through the `noe-nav` sink, or falls back to a full load when none exists.
+
+import { uuidv7 } from "./noe-uuid.js";
+
+const SINK_SELECTOR = "[data-on\\:noe-nav__window]";
+const NAV_LINK_SELECTOR = "a[data-nav], a[data-on\\:click__prevent], a[data-on\\:click]";
+const NAV_SCOPE_SELECTOR = "[data-nav-scope], nav";
+
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+
+/** The tab's SSE connection id, from `#noe-sse[data-cid]` or the `cid=` query in its data-init URL. */
+export function connectionId() {
+  const sse = document.getElementById("noe-sse");
+  if (!sse) return "";
+  if (sse.dataset.cid) return sse.dataset.cid;
+  const m = /[?&]cid=([^&'"\s)]+)/.exec(sse.getAttribute("data-init") || "");
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+/** CSRF-safe command POST: same-origin, session cookie, `X-Noe-Csrf: 1`, UUIDv7 `clientCommandId`. Never throws. */
+export async function postCommand(path, body = {}, { keepalive = false } = {}) {
+  const clientCommandId = body.clientCommandId || uuidv7();
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive,
+      headers: { "Content-Type": "application/json", "X-Noe-Csrf": "1" },
+      body: JSON.stringify({ ...body, clientCommandId }),
+    });
+    return { ok: res.ok, status: res.status, clientCommandId };
+  } catch {
+    return { ok: false, status: 0, clientCommandId };
+  }
+}
+
+const scroller = () => document.getElementById("main");
+
+function saveScroll() {
+  const main = scroller();
+  const state = { ...(history.state || {}), noe: true, sx: scrollX, sy: scrollY, mt: main ? main.scrollTop : 0 };
+  history.replaceState(state, "");
+}
+
+function restoreScroll(state) {
+  const apply = () => {
+    const main = scroller();
+    if (main) main.scrollTop = state?.mt || 0;
+    scrollTo(state?.sx || 0, state?.sy || 0);
+  };
+  // Wait for the fragment patch to land in #main, then apply once (2 s cap).
+  const main = scroller();
+  if (!main) return requestAnimationFrame(apply);
+  let done = false;
+  const finish = () => { if (done) return; done = true; mo.disconnect(); clearTimeout(t); requestAnimationFrame(apply); };
+  const mo = new MutationObserver(finish);
+  mo.observe(main, { childList: true, subtree: true });
+  const t = setTimeout(finish, 2_000);
+}
+
+/** Marks the sidebar/rail link that best matches the current path with aria-current="page". */
+export function syncActiveNav(pathname = location.pathname) {
+  const links = [...document.querySelectorAll(NAV_SCOPE_SELECTOR)].flatMap((s) => [...s.querySelectorAll("a[href]")]);
+  let best = null;
+  let bestLen = -1;
+  for (const a of links) {
+    const p = new URL(a.href, location.href).pathname.replace(/\/+$/, "") || "/";
+    const match = p === pathname || (p !== "/" && pathname.startsWith(p + "/"));
+    if (match && p.length > bestLen) { best = a; bestLen = p.length; }
+  }
+  for (const a of links) {
+    if (a === best) a.setAttribute("aria-current", "page");
+    else if (a.getAttribute("aria-current") === "page") a.removeAttribute("aria-current");
+  }
+}
+
+let lastFocus = "";
+/** Tells the server which project/thread this tab is focused on so it can retarget the SSE topic set. */
+export function reportFocus(pathname = location.pathname) {
+  if (pathname === lastFocus) return;
+  lastFocus = pathname;
+  const m = /^\/p\/([^/]+)(?:\/t\/([^/]+))?/.exec(pathname);
+  postCommand("/cmd/ui/focus", {
+    cid: connectionId(),
+    path: pathname,
+    projectSlug: m ? decodeURIComponent(m[1]) : null,
+    threadId: m && m[2] ? decodeURIComponent(m[2]) : null,
+  });
+}
+
+const fragFor = (url, link) => link?.dataset.frag || "/frag" + (url.pathname === "/" ? "/home" : url.pathname) + url.search;
+
+/** Pushes a navigation entry (and optionally asks the sink to fetch its fragment). */
+export function navigate(href, { link = null, fetchFragment = true } = {}) {
+  const url = new URL(href, location.href);
+  if (url.origin !== location.origin) { location.assign(url); return; }
+  const frag = fragFor(url, link);
+  if (url.href !== location.href) {
+    saveScroll();
+    history.pushState({ noe: true, frag, sx: 0, sy: 0, mt: 0 }, "", url);
+  }
+  if (fetchFragment) window.dispatchEvent(new CustomEvent("noe-nav", { detail: { url: url.href, frag } }));
+  syncActiveNav(url.pathname);
+  reportFocus(url.pathname);
+  const main = scroller();
+  if (main) main.scrollTop = 0;
+}
+
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest?.(NAV_LINK_SELECTOR);
+  if (!a || !a.href || a.target === "_blank" || a.hasAttribute("download") || a.dataset.nav === "off") return;
+  const datastarFetches = !a.hasAttribute("data-nav") && /@get\(/.test(a.getAttribute("data-on:click__prevent") || a.getAttribute("data-on:click") || "");
+  if (!datastarFetches && !a.hasAttribute("data-nav")) return;
+  e.preventDefault();
+  navigate(a.href, { link: a, fetchFragment: !datastarFetches });
+}, true); // capture: runs before Datastar's own click handler
+
+window.addEventListener("popstate", (e) => {
+  if (!document.querySelector(SINK_SELECTOR)) { location.reload(); return; }
+  const url = new URL(location.href);
+  const frag = e.state?.frag || fragFor(url, null);
+  window.dispatchEvent(new CustomEvent("noe-nav", { detail: { url: url.href, frag, pop: true } }));
+  restoreScroll(e.state);
+  syncActiveNav(url.pathname);
+  reportFocus(url.pathname);
+});
+
+window.addEventListener("pagehide", saveScroll);
+
+if (!history.state?.noe) history.replaceState({ ...(history.state || {}), noe: true, frag: fragFor(new URL(location.href), null) }, "");
+syncActiveNav();
+lastFocus = location.pathname; // the full-page render already set the server-side focus
+
+window.noeNav = { navigate, syncActiveNav, reportFocus, postCommand, connectionId };
