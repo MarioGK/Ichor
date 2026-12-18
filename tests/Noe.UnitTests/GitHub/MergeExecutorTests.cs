@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Agents;
@@ -11,11 +12,15 @@ using Noe.Contracts.Agents;
 using Noe.Contracts.Events;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
+using Noe.Data;
 using Noe.Data.Configurations;
+using Noe.Data.Entities;
+using Noe.Data.Journals;
 using Noe.Data.Writers;
 using Noe.Events.Bus;
 using Noe.Git.Runner;
 using Noe.GitHub.Cleanup;
+using Noe.GitHub.Evidence;
 using Noe.GitHub.Merge;
 using Noe.GitHub.Verification;
 using Noe.Ledger;
@@ -59,6 +64,8 @@ public sealed class MergeExecutorTests : IAsyncLifetime
     private NoeMergeExecutor Executor => _services.GetRequiredService<NoeMergeExecutor>();
     private SqliteExecutionLedger Ledger => _services.GetRequiredService<SqliteExecutionLedger>();
     private VerificationRoundCoordinator Rounds => _services.GetRequiredService<VerificationRoundCoordinator>();
+    private AttachmentCasStore Cas => _services.GetRequiredService<AttachmentCasStore>();
+    private IVerificationRoundStore Store => _services.GetRequiredService<IVerificationRoundStore>();
     private INoeQueue Queue => _services.GetRequiredService<INoeQueue>();
     private int _roundNumber;
 
@@ -82,15 +89,7 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         _policy.GetEffectiveAsync(Project, Arg.Any<GitRevision>(), Arg.Any<CancellationToken>())
             .Returns(call => _effective with { TrustedBase = call.Arg<GitRevision>() });
 
-        _services = new ServiceCollection()
-            .AddSingleton<ICommitNotifier, CommitNotifier>()
-            .AddSingleton<ISqliteWriteExecutor>(sp => new MainSqliteWriterActor(
-                Path.Combine(_directory.FullName, "noe.db"), sp.GetRequiredService<ICommitNotifier>(),
-                new() { MaxBatchDelay = TimeSpan.Zero }))
-            .AddSingleton(_app).AddSingleton(_policy).AddSingleton(_contexts).AddSingleton(_freeze)
-            .AddNoeQueueEngine().AddNoeEventBus().AddNoeLedger(() => _term)
-            .AddNoeGitHubMerge(builder => builder.ConfigurePrimaryHttpMessageHandler(() => _forge))
-            .BuildServiceProvider();
+        _services = BuildServices(Path.Combine(_directory.FullName, "noe.db"));
         await _services.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
         await using var model = new IntentSchema();
         var sql = model.Database.GenerateCreateScript();
@@ -102,6 +101,21 @@ public sealed class MergeExecutorTests : IAsyncLifetime
             command.CommandText = sql;
             return await command.ExecuteNonQueryAsync(ct);
         });
+    }
+
+    private ServiceProvider BuildServices(string path, bool durable = false)
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<ICommitNotifier, CommitNotifier>()
+            .AddSingleton<ISqliteWriteExecutor>(sp => new MainSqliteWriterActor(
+                path, sp.GetRequiredService<ICommitNotifier>(),
+                new() { MaxBatchDelay = TimeSpan.Zero }))
+            .AddSingleton(_app).AddSingleton(_policy).AddSingleton(_contexts).AddSingleton(_freeze)
+            .AddNoeQueueEngine().AddNoeEventBus().AddNoeLedger(() => _term)
+            .AddNoeJournals(o => o.DataDirectory = _directory.FullName)
+            .AddNoeGitHubMerge(builder => builder.ConfigurePrimaryHttpMessageHandler(() => _forge));
+        if (durable) services.AddNoeSqliteVerificationRounds();
+        return services.BuildServiceProvider();
     }
 
     private sealed class IntentSchema : DbContext
@@ -135,19 +149,28 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         var head = group ? _forge.Group!.Value : GitRevision.Parse(_forge.Pr.HeadSha);
         var round = (await Rounds.OpenAsync(policy, Repo, number, ++_roundNumber, head, Tree, group, protect)).Round;
         var binding = round.Binding;
-        await Rounds.RecordCheckAsync(binding, new(EvidenceId.New(), "build", "dotnet build", 0, TimeSpan.Zero,
-            Tree, Tree, Tree, Tree, Tree, [], null, Now), 1);
+        var check = await VerificationRoundReceipts.StageAsync(Cas, binding, new(EvidenceId.New(), "build",
+            "dotnet build", 0, TimeSpan.FromTicks(12345), Tree, Tree, Tree, Tree, Tree, [], null, Now));
+        await Rounds.RecordCheckAsync(binding, check, 1);
         foreach (var kind in new[] { EvidenceKind.Qa, EvidenceKind.Review })
             await Rounds.RecordEvidenceAsync(binding, new(EvidenceId.New(), binding.RoundKey, kind, kind.ToString(),
                 1, head, Tree, Digest, Tree, EvidenceVerdict.Passed, [], null, Now));
         var decision = await Rounds.RecordExternalCheckAsync(binding, new(EvidenceId.New(), new("ci", "actions"),
             1, head, EvidenceVerdict.Passed, null, Now));
         if (!protect) Assert.Equal(VerificationState.Verified, decision.Snapshot.VerificationState);
-        return new(RequestId.New(), Project, Repo, number, Base, binding.RoundKey, head, policy.TrustedBase,
+        return new(RequestId.New(), Project, Repo, number, _forge.Pr.BaseRef, binding.RoundKey, head, policy.TrustedBase,
             Digest, _term, group, null, Now);
     }
 
     private async Task<MergeOutcome> RunAsync(MergeRequest request) => (await Executor.ExecuteMergeAsync(request)).Value;
+    private ValueTask<MergeIntentEntity> ReadIntentAsync(RoundKey key) =>
+        _services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+        {
+            using var db = new NoeDbContext(NoeDbContext.CreateOptions((SqliteConnection)unit.Connection));
+            db.Database.UseTransaction(unit.Transaction);
+            return ValueTask.FromResult(db.MergeIntents.Single(m => m.RoundKey == key.Value));
+        });
+
     private ValueTask<IReadOnlyList<QueueLease>> LeaseAsync(QueueName name) =>
         Queue.DequeueAsync(name, QueueLane.Default, 10, TimeSpan.FromMinutes(1), default);
 
@@ -159,6 +182,64 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         Assert.Empty(_forge.Enqueues);
         Assert.Empty(_forge.Deletes);
         Assert.Empty(await LeaseAsync(EventBusQueues.Events));
+    }
+
+    [Fact]
+    public async Task RestartReloadsMigratedVerificationRoundAndReconcilesAlreadyMergedSubmission()
+    {
+        await _services.DisposeAsync();
+        var path = Path.Combine(_directory.FullName, "migrated.db");
+        var initializer = new NoeDbInitializer();
+        Assert.True((await initializer.InitializeAsync(path, _directory.FullName)).Created);
+        _services = BuildServices(path, durable: true);
+        var ledgerSchema = _services.GetRequiredService<LedgerSchemaInitializer>();
+        try { await ledgerSchema.InitializeAsync(); }
+        catch (SqliteException ex) when (ex.Message.Contains("no such column: state", StringComparison.Ordinal))
+        {
+            // InitialCreate v1 uses effect_state, while the standalone ledger expects state.
+            // Keep the migrated verification, merge and queue tables and use the real ledger
+            // initializer for its two incompatible, still-empty tables in this fresh fixture.
+            await _services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+            {
+                using var command = unit.Connection.CreateCommand();
+                command.Transaction = unit.Transaction;
+                command.CommandText = """
+                    ALTER TABLE effects RENAME TO initial_effects;
+                    ALTER TABLE effect_attempts RENAME TO initial_effect_attempts;
+                    """;
+                return ValueTask.FromResult(command.ExecuteNonQuery());
+            });
+            await ledgerSchema.InitializeAsync();
+        }
+
+        var request = await VerifyAsync(protect: true);
+        var binding = new RoundBinding(request.RoundKey, Head, InitialBase, Digest, false);
+        var finding = new ReviewFinding(FindingId.New(), "a.cs", 3, FindingSeverity.High, FindingTriage.Open, "bugs", "fix");
+        await Rounds.ApplyFindingsAsync(binding, [finding]);
+        await Rounds.TriageAsync(binding, finding.FindingId, FindingTriage.Resolved, UserId.New());
+        var owner = new Principal(PrincipalKind.User, UserId.New(), WorkspaceRole.Owner);
+        var verified = await Rounds.ApproveAsync(binding, new(binding, owner, Now));
+        Assert.Equal(VerificationState.Verified, verified.Snapshot.VerificationState);
+        _onMerge = _ => throw new TimeoutException();
+        Assert.Equal(MergeStatus.NeedsYou, (await RunAsync(request)).Status);
+        var effect = Assert.Single(_puts).EffectId!.Value;
+        Assert.Equal(EffectState.OutcomeUnknown, (await Ledger.GetEffectAsync(effect)).EffectState);
+
+        await _services.DisposeAsync();
+        _forge.Confirm();
+        Assert.False((await initializer.InitializeAsync(path, _directory.FullName)).Created);
+        _services = BuildServices(path, durable: true);
+        Assert.IsType<SqliteVerificationRoundStore>(Store);
+        var loaded = Assert.IsType<VerificationRound>(await Store.GetAsync(request.RoundKey));
+        Assert.Equal(JsonSerializer.Serialize(verified.Round), JsonSerializer.Serialize(loaded));
+        Assert.NotNull(await EvidenceReceipt.ReadVerifiedAsync(Cas, loaded.Binding, Assert.Single(loaded.CheckResults)));
+        Assert.True(ProofOfWorkPacketBuilder.Build(loaded, PowId.New(), WorkItemId.New(), [], Now).IsSuccess);
+        Assert.Equal(MergeStatus.Merged, (await RunAsync(request)).Status);
+        Assert.Equal(EffectState.Confirmed, (await Ledger.GetEffectAsync(effect)).EffectState);
+        Assert.Equal(MergeStatus.Merged, (await RunAsync(request)).Status);
+        Assert.Single(_puts);
+        Assert.Single(_forge.Deletes);
+        Assert.Single(await LeaseAsync(EventBusQueues.Events));
     }
 
     [Fact]
@@ -336,6 +417,86 @@ public sealed class MergeExecutorTests : IAsyncLifetime
         await AssertNoSideEffectsAsync();
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task FinalRefusalAbortsOnlyTheUnsubmittedIntentAndFailsItsEffect(bool queue, bool invalidate)
+    {
+        _protection = _protection with { UsesMergeQueue = queue };
+        var request = await VerifyAsync();
+        if (invalidate)
+        {
+            var binding = new RoundBinding(request.RoundKey, Head, InitialBase, Digest, false);
+            var reads = 0;
+            async ValueTask<bool> CheckFreezeAsync()
+            {
+                if (++reads == 2) await Rounds.InvalidateAsync(binding, "Base moved");
+                return false;
+            }
+            _freeze.IsLocallyFrozenAsync(Project, default).Returns(_ => CheckFreezeAsync());
+        }
+        else _freeze.IsLocallyFrozenAsync(Project, default).Returns(false, false, true);
+
+        var result = await RunAsync(request);
+        Assert.Equal(invalidate ? MergeStatus.BlockedByChecks : MergeStatus.BlockedByPolicy, result.Status);
+        var intent = await ReadIntentAsync(request.RoundKey);
+        Assert.Equal("aborted", intent.Status);
+        Assert.NotNull(intent.CompletedAtMs);
+        var failed = await Ledger.GetEffectAsync(new(intent.EffectId!));
+        Assert.Equal(EffectState.Failed, failed.EffectState);
+        Assert.Equal(intent.Reason, failed.FailureReason);
+        Assert.Equal(queue ? "github.enqueue" : "github.merge", failed.EffectKind);
+        _freeze.IsLocallyFrozenAsync(Project, default).Returns(false);
+        Assert.Equal(result.Status, (await RunAsync(request)).Status);
+        await AssertNoSideEffectsAsync();
+    }
+
+    [Fact]
+    public async Task AbortedUpdateReleasesTheReservationBeforeTheNextRound()
+    {
+        var request = await VerifyAsync();
+        _forge.Pr = _forge.Pr with { BaseSha = GitRevision.New().Value };
+        _freeze.IsLocallyFrozenAsync(Project, default).Returns(false, false, true);
+        Assert.Equal(MergeStatus.BlockedByPolicy, (await RunAsync(request)).Status);
+        var intent = await ReadIntentAsync(request.RoundKey);
+        Assert.Equal("aborted", intent.Status);
+        Assert.Equal(0, intent.UpdateAttempts);
+        await AssertNoSideEffectsAsync();
+
+        _freeze.IsLocallyFrozenAsync(Project, default).Returns(false);
+        var next = await VerifyAsync();
+        _forge.Pr = _forge.Pr with { BaseSha = GitRevision.New().Value };
+        var updated = await RunAsync(next);
+        Assert.Equal(MergeStatus.BaseMoved, updated.Status);
+        Assert.Equal(1, updated.UpdateAttempts);
+        Assert.Single(_forge.Updates);
+    }
+
+    [Fact]
+    public async Task FailedLedgerAuditRollsBackTheAbortMarker()
+    {
+        var request = await VerifyAsync();
+        _freeze.IsLocallyFrozenAsync(Project, default).Returns(false, false, true);
+        await _services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
+        {
+            using var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = """
+                CREATE TRIGGER reject_failure BEFORE INSERT ON effect_attempts WHEN NEW.outcome='failed'
+                BEGIN SELECT RAISE(ABORT, 'ledger audit failed'); END
+                """;
+            return ValueTask.FromResult(command.ExecuteNonQuery());
+        });
+        await Assert.ThrowsAsync<SqliteException>(() => RunAsync(request));
+        var intent = await ReadIntentAsync(request.RoundKey);
+        Assert.Equal("merging", intent.Status);
+        Assert.Null(intent.CompletedAtMs);
+        Assert.Equal(EffectState.Dispatched, (await Ledger.GetEffectAsync(new(intent.EffectId!))).EffectState);
+        await AssertNoSideEffectsAsync();
+    }
+
     [Fact]
     public async Task ExactOwnerApprovalAndTrustedCheckSourcePermitMergeDespiteOtherAppsUsingTheName()
     {
@@ -385,6 +546,28 @@ public sealed class MergeExecutorTests : IAsyncLifetime
             }
         }
         Assert.Equal(limit, _forge.Updates.Count);
+        Assert.Empty(_puts);
+    }
+
+    [Fact]
+    public async Task RetargetingToReleaseCannotResetTheThreeAttemptBudget()
+    {
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            var request = await VerifyAsync();
+            _forge.Pr = _forge.Pr with { BaseSha = GitRevision.New().Value };
+            Assert.Equal(MergeStatus.BaseMoved, (await RunAsync(request)).Status);
+        }
+
+        _forge.Pr = _forge.Pr with { BaseRef = "release" };
+        _app.GetBranchProtectionAsync(Repo, "release", default).Returns(_protection with { Branch = "release" });
+        var retargeted = await VerifyAsync();
+        _forge.Pr = _forge.Pr with { BaseSha = GitRevision.New().Value };
+        var blocked = await RunAsync(retargeted);
+        Assert.Equal(MergeStatus.NeedsYou, blocked.Status);
+        Assert.Equal(3, blocked.UpdateAttempts);
+        Assert.Contains("3 update-branch attempts", blocked.Reason);
+        Assert.Equal(3, _forge.Updates.Count);
         Assert.Empty(_puts);
     }
 

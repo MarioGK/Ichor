@@ -2,13 +2,16 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Noe.Contracts.Agents;
 using Noe.Contracts.Policy;
+using Noe.Data.Journals;
+using Noe.GitHub.Evidence;
 using Noe.Primitives;
 
 namespace Noe.GitHub.Verification;
 
 /// <summary>The sole path from a trusted, round-bound event to a verified outbox intent.</summary>
 public sealed class VerificationRoundCoordinator(
-    IVerificationRoundStore store, VerificationRoundReducer reducer, TimeProvider clock)
+    IVerificationRoundStore store, VerificationRoundReducer reducer, TimeProvider clock,
+    AttachmentCasStore? artifacts = null)
 {
     public const string VerifiedEffectKind = "proof_of_work.verified";
 
@@ -58,16 +61,21 @@ public sealed class VerificationRoundCoordinator(
     private VerificationRound Close(VerificationRound round, VerificationState state, string reason, DateTimeOffset now) =>
         round with { Snapshot = reducer.Invalidate(round.Snapshot, state, reason, now), ClosedReason = reason };
 
-    public ValueTask<VerificationDecision> RecordCheckAsync(
+    public async ValueTask<VerificationDecision> RecordCheckAsync(
         RoundBinding binding, EvidenceCheckResult result, int attempt, CancellationToken ct = default)
     {
         var check = result with { ArtifactDigests = result.ArtifactDigests.ToImmutableArray() };
-        return UpdateAsync(binding, round =>
+        // Hash the runner's original execution (including its evidence ID) outside the writer.
+        // UpdateAsync rechecks the binding against the stored round after the artifact reads.
+        var receipt = artifacts == null ? null : await EvidenceReceipt.ReadVerifiedAsync(artifacts, binding, check, ct);
+        return await UpdateAsync(binding, round =>
         {
             if (check.TreeMutated) return new(round, VerificationReason.MutatedTree);
             if (check.TreeShaBefore != round.TreeDigest) return new(round, VerificationReason.TreeMismatch);
             if (check.EnvDigest == default || check.CheckDefinitionDigest == default || check.DependencyInputsDigest == default)
                 return new(round, VerificationReason.InvalidEvidence);
+            if (receipt == null || !round.Snapshot.ExpectedRequiredChecks.Contains(check.CheckName, StringComparer.Ordinal))
+                return new(round, VerificationReason.ReceiptBindingMismatch);
 
             var evidence = new EvidenceRecord(check.EvidenceId, binding.RoundKey, EvidenceKind.Check, check.CheckName,
                 attempt, binding.HeadSha, round.TreeDigest, binding.PolicyDigest, check.EnvDigest,

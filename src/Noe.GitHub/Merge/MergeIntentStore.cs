@@ -3,6 +3,7 @@ using Noe.Abstractions.Events;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Agents;
 using Noe.Contracts.Events;
+using Noe.Ledger;
 using Noe.Primitives;
 
 namespace Noe.GitHub.Merge;
@@ -18,9 +19,9 @@ public sealed class MergeIntentStore(ISqliteWriteExecutor writer, TimeProvider c
     {
         using var query = Command(unit, """
             SELECT coalesce(max(update_attempts), 0) FROM merge_intents
-            WHERE project_id=$project AND repository_id=$repo AND pr_number=$number AND base_branch=$base
+            WHERE project_id=$project AND repository_id=$repo AND pr_number=$number
             """, ("$project", request.ProjectId.Value), ("$repo", request.RepositoryId),
-            ("$number", request.PrNumber), ("$base", request.BaseBranch));
+            ("$number", request.PrNumber));
         return Math.Max(initial, Convert.ToInt32(query.ExecuteScalar()));
     }
 
@@ -39,6 +40,32 @@ public sealed class MergeIntentStore(ISqliteWriteExecutor writer, TimeProvider c
         int attempts, bool queue, CancellationToken ct) =>
         writer.ExecuteAsync((unit, _) => ValueTask.FromResult(Write(unit, request, method, effect, attempts,
             queue ? "enqueueing" : "merging")), ct);
+
+    internal ValueTask<bool> AbortBeforeSubmissionAsync(MergeRequest request, EffectId effect, string reason) =>
+        writer.ExecuteAsync(async (unit, _) =>
+        {
+            using var abort = Command(unit, """
+                UPDATE merge_intents SET status='aborted', reason=$reason, updated_at_ms=$now, completed_at_ms=$now,
+                    update_attempts=update_attempts - CASE WHEN status='base_moved' THEN 1 ELSE 0 END
+                WHERE round_key=$round AND effect_id=$effect AND status IN ('merging', 'enqueueing', 'base_moved')
+                  AND completed_at_ms IS NULL
+                """, ("$round", request.RoundKey.Value), ("$effect", effect.Value), ("$reason", reason),
+                ("$now", clock.GetUtcNow().ToUnixTimeMilliseconds()));
+            if (abort.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException("The dispatch no longer owns the merge intent.");
+
+            // FailAsync also appends the immutable attempt. Run it on this transaction so a
+            // failure rolls back both changes and the actor never waits on its own queue.
+            var ledger = new SqliteExecutionLedger(new TransactionWriter(unit), [], clock, () => request.AuthorityTerm);
+            await ledger.FailAsync(effect, new(reason), CancellationToken.None);
+            return true;
+        });
+
+    private sealed class TransactionWriter(IWriteUnit unit) : ISqliteWriteExecutor
+    {
+        public ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, CancellationToken, ValueTask<T>> operation,
+            CancellationToken ct = default) => operation(unit, ct);
+    }
 
     internal ValueTask<Submission?> SubmissionAsync(MergeRequest request, CancellationToken ct) =>
         writer.ExecuteAsync<Submission?>((unit, _) =>

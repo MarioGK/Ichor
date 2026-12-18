@@ -23,6 +23,8 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
     MergeIntentStore intents, PostMergeCleanupService cleanup, TimeProvider clock) : IMergeExecutor
 {
     public static readonly QueueName MergeQueue = new("merge");
+    private const string RoundChanged = "Round changed during dispatch.";
+    private const string DispatchBlocked = "Frozen or stale before submission.";
 
     // The queue serializes workers across leases. Also protect overlapping direct invocations
     // (including a worker whose lease expired) without retaining a lock per repository forever.
@@ -169,16 +171,25 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
         var current = await rounds.GetAsync(request.RoundKey, ct);
         if (current == null || MergeAuthorization.Round(request, current) != null)
         {
-            await ledger.FailAsync(id, new("Round changed during dispatch."), CancellationToken.None);
-            return Outcome(request, MergeStatus.BlockedByChecks, "Round changed during dispatch.");
+            await AbortAsync(request, id, RoundChanged);
+            return Outcome(request, MergeStatus.BlockedByChecks, RoundChanged);
         }
         if (await FrozenOrStaleAsync(request, ct))
         {
-            await ledger.FailAsync(id, new("Frozen or stale before submission."), CancellationToken.None);
+            await AbortAsync(request, id, DispatchBlocked);
             return Blocked(request);
         }
 
         return await SubmitAsync(request, pull, effect, policy.MergePolicy.Method, attempts, ct);
+    }
+
+    private async ValueTask AbortAsync(MergeRequest request, EffectId id, string reason)
+    {
+        // A synthetic merge-group check has no submission of its own. Leave the PR's queue entry intact.
+        if (request.IsMergeGroup)
+            await ledger.FailAsync(id, new(reason), CancellationToken.None);
+        else
+            await intents.AbortBeforeSubmissionAsync(request, id, reason);
     }
 
     private async Task<Result> SubmitAsync(MergeRequest request, LivePull pull, EffectRecord effect,
@@ -344,6 +355,10 @@ public sealed class NoeMergeExecutor(INoeQueue queue, IGitHubAppClient app, GitH
                 Outcome(request, MergeStatus.EnqueuedInMergeQueue, null, attempts),
             (EffectState.Confirmed, "github.update-branch") =>
                 Outcome(request, MergeStatus.BaseMoved, "Waiting for a fresh round.", attempts),
+            (EffectState.Failed, _) when effect.FailureReason == RoundChanged =>
+                Outcome(request, MergeStatus.BlockedByChecks, RoundChanged, attempts),
+            (EffectState.Failed, _) when effect.FailureReason == DispatchBlocked =>
+                Outcome(request, MergeStatus.BlockedByPolicy, "Aborted before submission. A fresh round is required.", attempts),
             _ => Outcome(request, MergeStatus.NeedsYou, "Existing dispatch must be resolved before retrying.", attempts)
         };
 
