@@ -54,14 +54,20 @@ public sealed class SnapshotInstaller(SqliteOplogStore store, ISnapshotStateAppl
         var (result, positions) = await store.ExecuteAsync<(NoeResult<SnapshotInstallResult>, PeerCursorTracker.Position[])>(
             async (unit, token) =>
             {
-                if (SnapshotGenerationManager.Latest(unit)?.Generation >= snapshot.Generation ||
-                    SnapshotGenerationManager.Find(unit, snapshot.SnapshotId) is not null)
+                var latest = SnapshotGenerationManager.Latest(unit);
+                if (SnapshotGenerationManager.Find(unit, snapshot.SnapshotId) is not null ||
+                    (latest is not null && !snapshot.RequiresInstall(latest.Watermarks) && snapshot.Generation <= latest.Generation))
                     return (NoeResult<SnapshotInstallResult>.Failure(NoeErrorCode.StaleEpoch, "Snapshot is not newer."), []);
 
                 // A replacement image cannot omit history that is already unavailable for replay.
                 if (SnapshotGenerationManager.Floors(unit).Any(c => marks.GetValueOrDefault(c.Origin) < c.ContiguousSeq))
                     return (NoeResult<SnapshotInstallResult>.Failure(NoeErrorCode.Conflict,
                         "Snapshot predates compacted history."), []);
+
+                // Remote peers number generations independently; allocate a strictly greater local
+                // generation while preserving the incoming generation when it already leads.
+                long localGeneration = checked(Math.Max((latest?.Generation ?? 0) + 1, snapshot.Generation));
+                var localSnapshot = new OplogSnapshotMeta(snapshot.SnapshotId, localGeneration, snapshot.Digest, snapshot.Watermarks);
 
                 long now = store.Now;
                 var prior = store.Cursors.ReadAll(unit).ToDictionary(p => p.Cursor.Origin);
@@ -73,7 +79,7 @@ public sealed class SnapshotInstaller(SqliteOplogStore store, ISnapshotStateAppl
                     var position = prior.GetValueOrDefault(origin) ?? new(new(origin, 0), 0, 0);
                     long covered = marks.GetValueOrDefault(origin);
                     if (covered > position.Cursor.ContiguousSeq)
-                        position = store.Cursors.Advance(unit, position, position.MaxSeen, now, covered, snapshot.Generation);
+                        position = store.Cursors.Advance(unit, position, position.MaxSeen, now, covered, localGeneration);
                     preserved.AddRange(OplogRows.ReadRange(unit, new(origin, covered), position.Cursor.ContiguousSeq));
                 }
 
@@ -90,14 +96,14 @@ public sealed class SnapshotInstaller(SqliteOplogStore store, ISnapshotStateAppl
                     unit.Execute("""
                         INSERT INTO oplog_rebase_conflicts(generation, origin_peer_id, incarnation, seq, entry_json)
                         VALUES ($generation, $peer, $inc, $seq, $json)
-                        """, ("$generation", snapshot.Generation), ("$peer", delta.Dot.Origin.PeerId.Value),
+                        """, ("$generation", localGeneration), ("$peer", delta.Dot.Origin.PeerId.Value),
                         ("$inc", delta.Dot.Origin.Incarnation.Value), ("$seq", delta.Dot.Seq),
                         ("$json", JsonSerializer.Serialize(delta, NoeJsonConventions.Options)));
                 }
 
                 token.ThrowIfCancellationRequested();
-                SnapshotGenerationManager.Save(unit, snapshot, body, store.Local.PeerId, now);
-                SnapshotGenerationManager.Compact(unit, snapshot, now);
+                SnapshotGenerationManager.Save(unit, localSnapshot, body, store.Local.PeerId, now);
+                SnapshotGenerationManager.Compact(unit, localSnapshot, now);
                 var updated = store.Cursors.ReadAll(unit);
                 var installed = new SnapshotInstallResult([.. updated.Select(p => p.Cursor)], conflicts.ToImmutable());
                 return (NoeResult<SnapshotInstallResult>.Success(installed), updated);

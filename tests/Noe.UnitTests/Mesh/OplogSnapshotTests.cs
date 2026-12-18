@@ -312,6 +312,45 @@ public sealed class OplogSnapshotTests : IDisposable
         Assert.Same(provider.GetRequiredService<SnapshotInstaller>(), provider.GetRequiredService<IOplogSnapshotSync>());
     }
 
+    [Fact]
+    public async Task RdurM7_PeerAcceptsRemoteGenerationOneSnapshotCoveringMissingCompactedHistoryAfterLocalGenerationOne()
+    {
+        var anchorState = new Projection();
+        await using var anchor = new InMemoryOplogStore(_anchor, _peers, _time, anchorState);
+        var anchorGenerations = new SnapshotGenerationManager(anchor);
+        await anchor.ApplyAsync(_laptop, [Entry(_laptop, 1, new AddToSet("shared"))]);
+        await anchor.ApplyAsync(_anchor, [Entry(_anchor, 1, new AddToSet("from-a-1")), Entry(_anchor, 2, new AddToSet("from-a-2"))]);
+        var remoteSnap = await anchorGenerations.CreateSnapshotGenerationAsync(
+            (unit, _) => ValueTask.FromResult<ReadOnlyMemory<byte>>(Projection.Bytes(unit)));
+        Assert.Equal(1, remoteSnap.Generation);
+        await anchorGenerations.CompactBelowWatermarkAsync(remoteSnap.SnapshotId);
+
+        await using var writer = Writer();
+        var laptopState = new Projection();
+        var laptop = new SqliteOplogStore(writer, _laptop, _peers, _time, laptopState);
+        var laptopGenerations = new SnapshotGenerationManager(laptop);
+        await laptop.AppendAsync(Entry(_laptop, 1, new AddToSet("shared")));
+        var localSnap = await laptopGenerations.CreateSnapshotGenerationAsync(
+            (unit, _) => ValueTask.FromResult<ReadOnlyMemory<byte>>(Projection.Bytes(unit)));
+        Assert.Equal(1, localSnap.Generation);
+        await laptopGenerations.CompactBelowWatermarkAsync(localSnap.SnapshotId);
+
+        var installer = new SnapshotInstaller(laptop, laptopState, laptopState);
+        using var content = await anchorGenerations.OpenReadAsync(remoteSnap.SnapshotId);
+        var installed = await installer.InstallAsync(remoteSnap, content, default);
+        Assert.True(installed.IsSuccess);
+        Assert.Equal(2, (await installer.GetLatestAsync())?.Generation);
+        Assert.Equal(2, laptop.Cursors.GetVersionVector().Contiguous(_anchor));
+        Assert.True((await Projection.ReadAsync(writer)).Tags.Contains("from-a-2"));
+
+        // Reinstalling the same remote snapshot or a non-advancing snapshot with the same generation is still rejected.
+        using var duplicateContent = await anchorGenerations.OpenReadAsync(remoteSnap.SnapshotId);
+        Assert.Equal(NoeErrorCode.StaleEpoch, (await installer.InstallAsync(remoteSnap, duplicateContent, default)).Error?.Code);
+        using var nonAdvancing = await anchorGenerations.OpenReadAsync(remoteSnap.SnapshotId);
+        Assert.Equal(NoeErrorCode.StaleEpoch,
+            (await installer.InstallAsync(remoteSnap with { SnapshotId = SnapshotId.New() }, nonAdvancing, default)).Error?.Code);
+    }
+
     private static DbCommand Sql(IWriteUnit unit, string sql)
     {
         var command = unit.Connection.CreateCommand();

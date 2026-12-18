@@ -3,6 +3,7 @@ using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
+using Noe.Execution.Events;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -70,13 +71,19 @@ public sealed class DurableCommandAdmissionService(
 
         var lane = LaneFor(command);
         var admitted = new AdmittedCommand(command, epoch, term, lane, sequence, null, now);
+        // Future-scheduled imported resumes must not sit at the head of thread:{id}:turns where
+        // their invisible NotBefore would block runnable foreground turns on the same thread.
+        bool futureResume = resumeAt.HasValue && resumeAt.Value > now;
+        string orderingKey = futureResume
+            ? $"thread:{command.ThreadId.Value}:resume:{command.CommandId.Value}"
+            : FourLaneOutbox.OrderingKeyFor(command.ThreadId, lane);
         queue.Enqueue(unit, Effects, new EnqueueRequest
         {
             PayloadJson = JsonSerializer.Serialize(admitted, NoeJsonConventions.Options),
             Lane = lane,
-            // D05's group head is queue-wide. Sharing a key across lanes would block a control
-            // behind the very turn it needs to interrupt. Preserve FIFO within each group.
-            OrderingKey = lane == QueueLane.Control ? $"control:thread:{command.ThreadId}" : $"thread:{command.ThreadId}",
+            // D05's group head is queue-wide. Lane-qualified keys (matching FourLaneOutbox) keep
+            // lanes independent so a blocked or slow turns head cannot strand control or housekeeping.
+            OrderingKey = orderingKey,
             IdempotencyKey = command.CommandId.Value,
             CorrelationId = $"command:{command.CommandId}",
             Priority = command.Foreground ? 1 : 0,
