@@ -14,6 +14,9 @@ public static class ClaudeCodeServiceCollectionExtensions
     /// <summary>Keyed-service name under which the adapter is registered as <see cref="INoeProviderAdapter"/>.</summary>
     public const string ServiceKey = "claude-code";
 
+    private static readonly System.Reflection.MethodInfo ResolveAdapterMethod =
+        ((Func<IServiceProvider, INoeProviderAdapter>)ResolveAdapter).Method;
+
     /// <summary>
     /// Registers <see cref="ClaudeCodeProviderAdapter"/> as a singleton, as the keyed <see cref="INoeProviderAdapter"/>
     /// <c>"claude-code"</c>, and as one more unkeyed <see cref="INoeProviderAdapter"/>. An
@@ -39,7 +42,6 @@ public static class ClaudeCodeServiceCollectionExtensions
             new ProcessClaudeStreamTransportFactory(sp.GetService<TimeProvider>()));
         services.TryAddSingleton<IClaudeCliVersionRunner, ProcessClaudeCliVersionRunner>();
 
-        bool alreadyRegistered = services.Any(d => d.ServiceType == typeof(ClaudeCodeProviderAdapter));
         services.TryAddSingleton(sp => new ClaudeCodeProviderAdapter(
             sp.GetRequiredService<IOptions<ClaudeCodeProviderOptions>>().Value,
             sp.GetRequiredService<IClaudeStreamTransportFactory>(),
@@ -48,8 +50,15 @@ public static class ClaudeCodeServiceCollectionExtensions
             sp.GetService<IClaudeTranscriptCompactionSeam>(),
             sp.GetService<IClaudeToolPermissionHandler>()));
         services.TryAddKeyedSingleton<INoeProviderAdapter>(ServiceKey, (sp, _) => sp.GetRequiredService<ClaudeCodeProviderAdapter>());
-        if (!alreadyRegistered)
-            services.AddSingleton<INoeProviderAdapter>(sp => sp.GetRequiredService<ClaudeCodeProviderAdapter>());
+        // Identified by this extension's own factory, so a ClaudeCodeProviderAdapter registered directly beforehand still
+        // joins IEnumerable<INoeProviderAdapter>, and repeated calls add it only once.
+        if (!services.Any(d =>
+                !d.IsKeyedService
+                && d.ServiceType == typeof(INoeProviderAdapter)
+                && d.ImplementationFactory?.Method == ResolveAdapterMethod))
+            services.AddSingleton<INoeProviderAdapter>(ResolveAdapter);
         return services;
     }
+
+    private static INoeProviderAdapter ResolveAdapter(IServiceProvider sp) => sp.GetRequiredService<ClaudeCodeProviderAdapter>();
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using Noe.Primitives;
 using Noe.Providers.Claude.Transport;
 
@@ -25,6 +26,12 @@ public sealed class ClaudeCodeProviderOptions
     /// <summary>Default per-line ceiling for stdout JSONL frames (8 MiB).</summary>
     public const int DefaultMaxLineBytes = 8 * 1024 * 1024;
 
+    /// <summary>
+    /// Upper bound for <see cref="ShutdownGracePeriod"/>. Callers with a tighter deadline (the transcript bridge's exit
+    /// confirmation, for example) cut the grace period short through their cancellation token; the tree is then killed.
+    /// </summary>
+    public static readonly TimeSpan MaxShutdownGracePeriod = TimeSpan.FromSeconds(30);
+
     /// <summary>Stable provider instance identity registered with Noe.</summary>
     public ProviderInstanceId InstanceId { get; set; } = new("claude-code-default");
 
@@ -34,7 +41,12 @@ public sealed class ClaudeCodeProviderOptions
     /// <summary>Working directory used when a session request has no workspace path.</summary>
     public string? DefaultWorkingDirectory { get; set; }
 
-    /// <summary>Isolated <c>CLAUDE_CONFIG_DIR</c> for this instance. Null keeps the CLI's default config location.</summary>
+    /// <summary>
+    /// Isolated <c>CLAUDE_CONFIG_DIR</c> for this instance; the host's <c>$HOME/.claude</c> is never used. Null creates a
+    /// private per-instance directory (mode <c>0700</c> on Unix) that is deleted when the adapter is disposed. An explicit
+    /// directory is created with mode <c>0700</c> when missing; an existing one must be a real directory (no symlink or
+    /// reparse point) that grants nothing to group or others, or the adapter refuses to launch the CLI.
+    /// </summary>
     public string? ConfigDirectory { get; set; }
 
     /// <summary><c>--model</c> value. Null lets the CLI choose.</summary>
@@ -52,7 +64,10 @@ public sealed class ClaudeCodeProviderOptions
     /// <summary><c>--mcp-config &lt;path&gt;</c>. Must be an absolute path.</summary>
     public string? McpConfigPath { get; set; }
 
-    /// <summary>Adds <c>--strict-mcp-config</c> whenever <see cref="McpConfigPath"/> is set, so ambient MCP servers never load.</summary>
+    /// <summary>
+    /// Adds <c>--strict-mcp-config</c> to every launch (default), so only servers from <see cref="McpConfigPath"/> load and
+    /// ambient user or project MCP configuration never does; without <see cref="McpConfigPath"/> no MCP server loads.
+    /// </summary>
     public bool StrictMcpConfig { get; set; } = true;
 
     /// <summary>Adds <c>--include-partial-messages</c> so text and thinking arrive as incremental <c>stream_event</c> deltas.</summary>
@@ -64,10 +79,18 @@ public sealed class ClaudeCodeProviderOptions
     /// </summary>
     public bool PermissionPromptViaStdio { get; set; }
 
-    /// <summary>Explicit Anthropic API key passed as <c>ANTHROPIC_API_KEY</c>. Never sourced from the host environment.</summary>
+    /// <summary>
+    /// Explicit Anthropic API key passed as <c>ANTHROPIC_API_KEY</c>. Never sourced from the host environment and never
+    /// serialized.
+    /// </summary>
+    [JsonIgnore]
     public string? ApiKey { get; set; }
 
-    /// <summary>Explicit OAuth token passed as <c>CLAUDE_CODE_OAUTH_TOKEN</c>. Never sourced from the host environment.</summary>
+    /// <summary>
+    /// Explicit OAuth token passed as <c>CLAUDE_CODE_OAUTH_TOKEN</c>. Never sourced from the host environment and never
+    /// serialized.
+    /// </summary>
+    [JsonIgnore]
     public string? OAuthToken { get; set; }
 
     /// <summary>Explicit, non-secret environment overrides. Credential-shaped keys are rejected; use the dedicated options.</summary>
@@ -91,7 +114,7 @@ public sealed class ClaudeCodeProviderOptions
     /// <summary>Maximum characters of stderr kept for diagnostics.</summary>
     public int MaxStderrChars { get; set; } = 32 * 1024;
 
-    /// <summary>Grace period between closing stdin and killing the process tree.</summary>
+    /// <summary>Grace period between closing stdin and killing the process tree. At most <see cref="MaxShutdownGracePeriod"/>.</summary>
     public TimeSpan ShutdownGracePeriod { get; set; } = TimeSpan.FromSeconds(3);
 
     /// <summary>Timeout for a <c>control_response</c> to an outbound <c>control_request</c>.</summary>
@@ -136,6 +159,7 @@ public sealed class ClaudeCodeProviderOptions
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxLineBytes, 1024, nameof(MaxLineBytes));
         ArgumentOutOfRangeException.ThrowIfNegative(MaxStderrChars, nameof(MaxStderrChars));
         ArgumentOutOfRangeException.ThrowIfLessThan(ShutdownGracePeriod, TimeSpan.Zero, nameof(ShutdownGracePeriod));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ShutdownGracePeriod, MaxShutdownGracePeriod, nameof(ShutdownGracePeriod));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ControlResponseTimeout, TimeSpan.Zero, nameof(ControlResponseTimeout));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(InterruptDrainTimeout, TimeSpan.Zero, nameof(InterruptDrainTimeout));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(VersionProbeTimeout, TimeSpan.Zero, nameof(VersionProbeTimeout));
@@ -157,7 +181,7 @@ public sealed class ClaudeCodeProviderOptions
     {
         var sb = new StringBuilder("ClaudeCodeProviderOptions { ");
         sb.Append(CultureInfo.InvariantCulture, $"InstanceId = {InstanceId}, BinaryPath = {BinaryPath}, ");
-        sb.Append(CultureInfo.InvariantCulture, $"ConfigDirectory = {ConfigDirectory ?? "(cli default)"}, ");
+        sb.Append(CultureInfo.InvariantCulture, $"ConfigDirectory = {ConfigDirectory ?? "(private per-instance)"}, ");
         sb.Append(CultureInfo.InvariantCulture, $"Model = {Model ?? "(cli default)"}, ");
         sb.Append(CultureInfo.InvariantCulture, $"PermissionMode = {(PermissionMode is { } mode ? ToWire(mode) : "(cli default)")}, ");
         sb.Append(CultureInfo.InvariantCulture, $"MaxTurns = {(MaxTurns?.ToString(CultureInfo.InvariantCulture) ?? "(cli default)")}, ");

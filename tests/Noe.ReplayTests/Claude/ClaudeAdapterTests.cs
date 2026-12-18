@@ -1,11 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Providers;
@@ -79,7 +81,7 @@ public sealed class ClaudeAdapterTests
         Assert.Equal(ClaudeStreamProcessRole.LiveSession, transport.Spec.Role);
         Assert.Equal(
             new[] { "--print", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose",
-                    "--include-partial-messages", "--session-id", SessionA },
+                    "--include-partial-messages", "--session-id", SessionA, "--strict-mcp-config" },
             transport.Spec.Arguments);
 
         var run = new RunId("run-claude-full");
@@ -273,7 +275,9 @@ public sealed class ClaudeAdapterTests
     [Fact]
     public async Task ChildEnvironmentIsIsolatedAndCredentialsAreRedacted()
     {
-        string configDir = Path.Combine(Path.GetTempPath(), "noe-claude-config");
+        var configRoot = Directory.CreateTempSubdirectory("noe-claude-env-");
+        string configDir = Path.Combine(configRoot.FullName, "config");
+        await using var cleanup = new DeleteOnDispose(configRoot);
         await using var h = new Harness(o =>
         {
             o.ConfigDirectory = configDir;
@@ -317,16 +321,24 @@ public sealed class ClaudeAdapterTests
     [Fact]
     public void AmbientCredentialsNeverReachTheChildWithoutExplicitOptions()
     {
-        var env = ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions(), hostEnvironment: HostEnvironment);
+        // Without an isolated config directory the build fails instead of letting the CLI fall back to ~/.claude.
+        Assert.Throws<InvalidOperationException>(() =>
+            ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions(), hostEnvironment: HostEnvironment));
+
+        string isolated = Path.Combine(Path.GetTempPath(), "noe-claude-isolated-config");
+        var env = ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions(), hostEnvironment: HostEnvironment,
+            configDirectory: isolated);
         Assert.False(env.ContainsKey("ANTHROPIC_API_KEY"));
         Assert.False(env.ContainsKey("CLAUDE_CODE_OAUTH_TOKEN"));
-        Assert.False(env.ContainsKey(ClaudeEnvironmentBuilder.ConfigDirVariable));
+        Assert.Equal(Path.GetFullPath(isolated), env[ClaudeEnvironmentBuilder.ConfigDirVariable]);
+        Assert.NotEqual(HostEnvironment[ClaudeEnvironmentBuilder.ConfigDirVariable], env[ClaudeEnvironmentBuilder.ConfigDirVariable]);
         Assert.All(env.Keys, key => Assert.True(
-            ClaudeEnvironmentBuilder.InheritedHostVariables.Contains(key) || key is "DISABLE_AUTOUPDATER" or "NOE_PROVIDER_INSTANCE_ID",
+            ClaudeEnvironmentBuilder.InheritedHostVariables.Contains(key)
+                || key is "DISABLE_AUTOUPDATER" or "NOE_PROVIDER_INSTANCE_ID" or ClaudeEnvironmentBuilder.ConfigDirVariable,
             key));
 
         var oauthOnly = ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions { OAuthToken = "sk-ant-oat01-EXPLICITOAUTH0123456789" },
-            hostEnvironment: HostEnvironment);
+            hostEnvironment: HostEnvironment, configDirectory: isolated);
         Assert.Equal("sk-ant-oat01-EXPLICITOAUTH0123456789", oauthOnly["CLAUDE_CODE_OAUTH_TOKEN"]);
         Assert.False(oauthOnly.ContainsKey("ANTHROPIC_API_KEY"));
     }
@@ -719,8 +731,13 @@ public sealed class ClaudeAdapterTests
         Assert.Equal(Ids(apply["tailSourceUuids"]), staged.Tail.TailSourceUuids);
         Assert.Equal(Id(apply["copyHeadUuid"]), staged.Tail.CopyHeadUuid);
         Assert.Equal(Id(apply["settledCursor"]), staged.Intent.SettledCursor);
-        Assert.Equal(ClaudeAdoptionState.Spliced, new JsonClaudeAdoptionStore(fx.Root).Load(fx.Copy)!.State);
         Assert.True(File.Exists(staged.Intent.SplicedPath));
+        // Compacted is reported only after the pointer swap committed through the bridge's recovery.
+        Assert.Equal(new[] { "StageAsync", "CommitAsync" }, seam.Calls);
+        Assert.Equal(ClaudeRecoveryDecision.RollForward, seam.LastCommit);
+        Assert.Equal(staged.Intent.SplicedPath, seam.Pointers.Read(Thread, Epoch));
+        Assert.Equal(ClaudeAdoptionState.Completed, new JsonClaudeAdoptionStore(fx.Root).Load(fx.Copy)!.State);
+        Assert.Contains($"committed intent {fx.Copy:D}", outcome.Reason, StringComparison.Ordinal);
         Assert.Empty(uuids);
 
         // The retired session takes no more turns, and the handle cannot be adopted twice.
@@ -1204,7 +1221,8 @@ public sealed class ClaudeAdapterTests
                 """);
             string pidFile = Path.Combine(dir.FullName, "grandchild.pid");
             var spec = new ClaudeStreamLaunchSpec(ClaudeStreamProcessRole.LiveSession, script, [pidFile], dir.FullName,
-                ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions()), TimeSpan.FromMilliseconds(200), 64 * 1024, 4096);
+                ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions(), configDirectory: dir.FullName),
+                TimeSpan.FromMilliseconds(200), 64 * 1024, 4096);
 
             await using var transport = ProcessClaudeStreamTransport.Start(spec);
             var lines = transport.ReadLinesAsync(CancellationToken.None).GetAsyncEnumerator();
@@ -1245,7 +1263,7 @@ public sealed class ClaudeAdapterTests
         var dir = Directory.CreateTempSubdirectory("noe-claude-ver-");
         try
         {
-            var env = ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions());
+            var env = ClaudeEnvironmentBuilder.Build(new ClaudeCodeProviderOptions(), configDirectory: dir.FullName);
             var probe = new ClaudeVersionProbe(new ProcessClaudeCliVersionRunner());
             string ok = WriteScript(dir.FullName, "claude-ok", "#!/bin/sh\n[ \"$1\" = \"--version\" ] && echo '2.1.352 (Claude Code)'\n");
             var ready = await probe.ProbeAsync(ok, dir.FullName, env, TimeSpan.FromSeconds(10), CancellationToken.None);
@@ -1308,6 +1326,621 @@ public sealed class ClaudeAdapterTests
         services.AddNoeClaudeCodeProvider(o => o.BinaryPath = "--evil");
         using var provider = services.BuildServiceProvider();
         Assert.ThrowsAny<ArgumentException>(() => provider.GetRequiredService<ClaudeCodeProviderAdapter>());
+    }
+
+    // ================================================================ R-E06B regressions
+
+    private const string CopyC = "c0c0c0c0-0000-4000-8000-0000000000c1";
+    private const UnixFileMode OwnerOnlyMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    // ---- H1: owner fencing on close and resume
+
+    [Fact]
+    public async Task ResumingAnOpenSessionFencesStaleEpochsAndUpgradesToAHigherOne()
+    {
+        await using var h = new Harness();
+        h.Factory.OnStart = t => t.OnUserMessage = (transport, prompt) =>
+            transport.Emit(SimpleTurnScript(SessionA, "msg_" + prompt, prompt, Usage(1, 1, 0, 0)));
+        var epoch7 = await h.Adapter.OpenSessionAsync(OpenRequest(resume: SessionA), CancellationToken.None);
+
+        var same = await Assert.ThrowsAsync<ClaudeSessionFenceException>(() =>
+            h.Adapter.OpenSessionAsync(OpenRequest(resume: SessionA), CancellationToken.None));
+        Assert.Equal(NoeErrorCode.StaleEpoch, same.Error.Code);
+        var lower = await Assert.ThrowsAsync<ClaudeSessionFenceException>(() =>
+            h.Adapter.OpenSessionAsync(OpenRequest(resume: SessionA) with { OwnerEpoch = new OwnerEpoch(6) }, CancellationToken.None));
+        Assert.Equal(NoeErrorCode.StaleEpoch, lower.Error.Code);
+        var otherThread = await Assert.ThrowsAsync<ClaudeSessionFenceException>(() => h.Adapter.OpenSessionAsync(
+            OpenRequest(resume: SessionA, thread: new ThreadId("thread-other")) with { OwnerEpoch = new OwnerEpoch(9) },
+            CancellationToken.None));
+        Assert.Equal(NoeErrorCode.Conflict, otherThread.Error.Code);
+        var original = Assert.Single(h.Factory.Started);
+        Assert.False(original.IsClosed);
+
+        var epoch8 = await h.Adapter.OpenSessionAsync(OpenRequest(resume: SessionA) with { OwnerEpoch = new OwnerEpoch(8) },
+            CancellationToken.None);
+        Assert.Equal(2, h.Factory.Started.Count);
+        Assert.True(original.IsClosed); // the old owner's CLI is gone before the new owner resumes the transcript
+        Assert.Equal(1, original.DisposeCalls);
+        var args = h.Factory.Started[1].Spec.Arguments;
+        Assert.Equal(SessionA, args[args.ToList().IndexOf("--resume") + 1]);
+
+        var stale = Assert.IsType<ProviderEvent.TurnFailed>(
+            Assert.Single(await Collect(h.Adapter.RunTurnAsync(epoch7, Turn("old"), CancellationToken.None))));
+        Assert.Contains("OwnerEpochMismatch", stale.Message, StringComparison.Ordinal);
+
+        // A stale owner's close is a no-op: it can never kill the newer owner's session.
+        await h.Adapter.CloseSessionAsync(epoch7);
+        Assert.False(h.Factory.Started[1].IsClosed);
+        var events = await Collect(h.Adapter.RunTurnAsync(epoch8, Turn("new"), CancellationToken.None));
+        Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+        Assert.Equal(2, h.Factory.Started.Count);
+
+        await h.Adapter.CloseSessionAsync(epoch8);
+        Assert.True(h.Factory.Started[1].IsClosed);
+    }
+
+    // ---- H2: a turn waiting on the gate never relaunches a closed or retired session
+
+    [Fact]
+    public async Task ATurnWaitingOnTheGateNeverRelaunchesAClosedSession()
+    {
+        await using var h = new Harness(guids: Sequence(SessionA));
+        var interruptSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Factory.OnStart = t =>
+        {
+            t.OnUserMessage = (transport, _) => transport.Emit(Init(SessionA),
+                Event(SessionA, """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Busy"}}"""));
+            t.OnControlRequest = (_, _, _) => interruptSeen.TrySetResult(); // never answered
+        };
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        var first = h.Adapter.RunTurnAsync(session, Turn("first"), CancellationToken.None).GetAsyncEnumerator();
+        Assert.True(await first.MoveNextAsync());
+        var firstRest = Task.Run(async () =>
+        {
+            var rest = new List<ProviderEvent>();
+            while (await first.MoveNextAsync())
+                rest.Add(first.Current);
+            return rest;
+        });
+
+        var waiting = Collect(h.Adapter.RunTurnAsync(session, Turn("second", "run-2") with { Delivery = DeliveryMode.Interrupt },
+            CancellationToken.None));
+        await interruptSeen.Task.WaitAsync(TestTimeout);
+        await h.Adapter.CloseSessionAsync(session);
+
+        var refused = Assert.IsType<ProviderEvent.TurnFailed>(Assert.Single(await waiting.WaitAsync(TestTimeout)));
+        Assert.False(refused.Retryable);
+        Assert.IsType<ProviderEvent.TurnFailed>((await firstRest.WaitAsync(TestTimeout))[^1]);
+        await first.DisposeAsync();
+        var only = Assert.Single(h.Factory.Started); // zero orphans: nothing was relaunched for the closed session
+        Assert.True(only.IsClosed);
+    }
+
+    [Fact]
+    public async Task ATurnWaitingDuringAdoptionNeverResumesTheSourceTranscript()
+    {
+        var seam = new ScriptedSeam([CliVersion]);
+        var (h, session, prepared, handle) = await PrepareScriptedAdoptionAsync(seam);
+        await using var scope = h;
+        Task<List<ProviderEvent>>? waiting = null;
+        seam.DuringStage = async _ =>
+        {
+            // Passes the fence now and waits for the gate the adoption holds.
+            waiting = Collect(h.Adapter.RunTurnAsync(session, Turn("sneak", "run-sneak") with { Delivery = DeliveryMode.Interrupt },
+                CancellationToken.None));
+            await Task.Delay(100);
+        };
+
+        var outcome = await prepared.AdoptAsync(session, handle, Intent(session, handle), CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        var refused = Assert.IsType<ProviderEvent.TurnFailed>(Assert.Single(await waiting!.WaitAsync(TestTimeout)));
+        Assert.False(refused.Retryable);
+        Assert.Equal(2, h.Factory.Started.Count); // the live CLI and the helper; never `--resume <source>` again
+        Assert.All(h.Factory.Started, t => Assert.True(t.IsClosed));
+    }
+
+    // ---- H3: isolated CLAUDE_CONFIG_DIR
+
+    [Fact]
+    public async Task WithoutAConfigDirectoryAPrivateOwnerOnlyDirectoryIsUsedAndDeletedOnDispose()
+    {
+        var h = new Harness(guids: Sequence(SessionA));
+        await h.Adapter.ProbeAsync(CancellationToken.None);
+        await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        var spec = Assert.Single(h.Factory.Started).Spec;
+        string dir = spec.Environment[ClaudeEnvironmentBuilder.ConfigDirVariable];
+        Assert.Equal(dir, h.Runner.LastEnvironment![ClaudeEnvironmentBuilder.ConfigDirVariable]);
+        Assert.NotEqual(HostEnvironment[ClaudeEnvironmentBuilder.ConfigDirVariable], dir);
+        Assert.False(dir.StartsWith(HostEnvironment["HOME"], StringComparison.Ordinal), dir);
+        Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), dir, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(dir));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(OwnerOnlyMode, File.GetUnixFileMode(dir));
+        Assert.Contains("--strict-mcp-config", spec.Arguments); // no ambient MCP server loads, even without --mcp-config
+        Assert.DoesNotContain("--mcp-config", spec.Arguments);
+        Assert.Contains("ConfigDirectory = (private per-instance)", h.Options.ToString(), StringComparison.Ordinal);
+
+        await h.DisposeAsync();
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
+    public async Task ExplicitConfigDirectoryIsCreatedOwnerOnlyAndUnsafeOnesAreRejected()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var root = Directory.CreateTempSubdirectory("noe-claude-cfg-");
+        await using var cleanup = new DeleteOnDispose(root);
+
+        string fresh = Path.Combine(root.FullName, "fresh", "config");
+        await using (var h = new Harness(o => o.ConfigDirectory = fresh, guids: Sequence(SessionA)))
+        {
+            await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+            Assert.Equal(fresh, Assert.Single(h.Factory.Started).Spec.Environment[ClaudeEnvironmentBuilder.ConfigDirVariable]);
+            Assert.Equal(OwnerOnlyMode, File.GetUnixFileMode(fresh));
+        }
+        Assert.True(Directory.Exists(fresh)); // an explicit directory is never deleted
+
+        string shared = Path.Combine(root.FullName, "shared");
+        Directory.CreateDirectory(shared);
+        File.SetUnixFileMode(shared, OwnerOnlyMode | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        await using (var h = new Harness(o => o.ConfigDirectory = shared, guids: Sequence(SessionA)))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None));
+            Assert.Contains("0755", refused.Message, StringComparison.Ordinal);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => h.Adapter.ProbeAsync(CancellationToken.None));
+            Assert.Empty(h.Factory.Started);
+        }
+
+        string link = Path.Combine(root.FullName, "link");
+        Directory.CreateSymbolicLink(link, fresh);
+        await using (var h = new Harness(o => o.ConfigDirectory = link, guids: Sequence(SessionA)))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None));
+            Assert.Contains("symbolic link", refused.Message, StringComparison.Ordinal);
+            Assert.Empty(h.Factory.Started);
+        }
+    }
+
+    // ---- M1: a consumer that stops at TurnCompleted has not abandoned the turn
+
+    [Fact]
+    public async Task StoppingAtTurnCompletedNeitherInterruptsNorRelaunchesTheCli()
+    {
+        await using var h = new Harness(guids: Sequence(SessionA));
+        h.Factory.OnStart = t => t.OnUserMessage = (transport, prompt) =>
+            transport.Emit(SimpleTurnScript(SessionA, "msg_" + prompt, prompt, Usage(1, 1, 0, 0)));
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        await foreach (var e in h.Adapter.RunTurnAsync(session, Turn("one"), CancellationToken.None))
+            if (e is ProviderEvent.TurnCompleted)
+                break;
+
+        var second = await Collect(h.Adapter.RunTurnAsync(session, Turn("two", "run-2"), CancellationToken.None));
+        Assert.Equal("two", Text(Assert.Single(second, e => e is ProviderEvent.TextDelta), "msg_two"));
+        Assert.IsType<ProviderEvent.TurnCompleted>(second[^1]);
+        var transport = Assert.Single(h.Factory.Started);
+        Assert.Equal(new string?[] { "user", "user" }, transport.SentFrames.Select(f => (string?)f["type"]));
+    }
+
+    // ---- M2: a cancelled in-flight prompt never answers into the next turn
+
+    [Fact]
+    public async Task ACancelledInFlightPromptNeverAnswersIntoTheNextTurn()
+    {
+        await using var h = new Harness(guids: Sequence(SessionA));
+        h.Factory.OnStart = t =>
+        {
+            t.OnUserMessage = (transport, prompt) => transport.Emit(
+                SimpleTurnScript(SessionA, "msg_" + prompt, prompt.ToUpperInvariant(), Usage(1, 1, 0, 0)));
+            t.OnControlRequest = (transport, id, _) => transport.Emit(ControlOk(id));
+        };
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        var cli = Assert.Single(h.Factory.Started);
+        cli.HoldNextUserWrite();
+
+        using var cts = new CancellationTokenSource();
+        var first = Collect(h.Adapter.RunTurnAsync(session, Turn("one"), cts.Token));
+        await cli.HeldWriteStarted.Task.WaitAsync(TestTimeout);
+        await cts.CancelAsync();
+        await Task.Delay(50);
+        cli.ReleaseHeldWrite(); // the prompt reaches the CLI after all
+
+        var firstEvents = await first.WaitAsync(TestTimeout);
+        Assert.Equal(TurnStopReason.Interrupted, Assert.IsType<ProviderEvent.TurnCompleted>(firstEvents[^1]).StopReason);
+
+        var second = await Collect(h.Adapter.RunTurnAsync(session, Turn("two", "run-2"), CancellationToken.None));
+        Assert.Equal(new[] { "TWO" }, second.OfType<ProviderEvent.TextDelta>().Select(d => d.Text));
+        Assert.Equal(TurnStopReason.EndTurn, Assert.IsType<ProviderEvent.TurnCompleted>(second[^1]).StopReason);
+        Assert.Same(cli, Assert.Single(h.Factory.Started)); // interrupted and drained, never left running unsupervised
+        Assert.Equal(new string?[] { "user", "control_request", "user" }, cli.SentFrames.Select(f => (string?)f["type"]));
+    }
+
+    // ---- M3: saturating usage
+
+    [Fact]
+    public async Task ExtremeWireTokenCountsAndCostsSaturateInsteadOfOverflowing()
+    {
+        string huge = Usage(long.MaxValue, long.MaxValue, long.MaxValue, long.MaxValue);
+        await using var h = new Harness(guids: Sequence(SessionA));
+        h.Factory.OnStart = t => t.OnUserMessage = (transport, _) => transport.Emit(
+            Init(SessionA),
+            Event(SessionA, $$$"""{"type":"message_start","message":{"id":"msg_01","usage":{{{huge}}}}}"""),
+            Assistant(SessionA, Guid.NewGuid().ToString("D"), "msg_01", """[{"type":"text","text":"a"}]""", huge),
+            Event(SessionA, """{"type":"message_stop"}"""),
+            Event(SessionA, $$$"""{"type":"message_start","message":{"id":"msg_02","usage":{{{huge}}}}}"""),
+            Assistant(SessionA, Guid.NewGuid().ToString("D"), "msg_02", """[{"type":"text","text":"b"}]""", huge),
+            Event(SessionA, """{"type":"message_stop"}"""),
+            Result(SessionA, cost: "79228162514264337593543950335", usage: huge));
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+
+        var events = await Collect(h.Adapter.RunTurnAsync(session, Turn("go"), CancellationToken.None));
+        var completed = Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+        Assert.Equal(new TokenUsage(1L << 53, 1L << 53, 1L << 53, 1L << 53, 0, 1_000_000_000m), completed.Usage);
+        Assert.Equal(4 * (1L << 53), completed.Usage.Total);
+        Assert.True((completed.Usage + completed.Usage).Total > 0); // downstream sums stay far from overflow
+        var updates = events.OfType<ProviderEvent.UsageUpdated>().ToList();
+        Assert.Equal(2, updates.Count);
+        Assert.All(updates, u => Assert.Equal(u.Usage.Total, u.UsedContextTokens));
+    }
+
+    // ---- M4: discard and adopt never both win
+
+    [Fact]
+    public async Task DiscardAndAdoptionClaimThePreparedCopyExactlyOnce()
+    {
+        var discardFirst = new ScriptedSeam([CliVersion]);
+        var (h1, session1, prepared1, handle1) = await PrepareScriptedAdoptionAsync(discardFirst);
+        await using (h1)
+        {
+            await prepared1.DiscardAsync(handle1, CancellationToken.None);
+            var refused = await prepared1.AdoptAsync(session1, handle1, Intent(session1, handle1), CancellationToken.None);
+            Assert.Equal(CompactionOutcomeKind.Failed, refused.Kind);
+            Assert.Contains("already consumed", refused.Reason, StringComparison.Ordinal);
+            Assert.DoesNotContain(nameof(IClaudeTranscriptCompactionSeam.StageAsync), discardFirst.Calls);
+            Assert.IsType<ProviderEvent.TurnCompleted>(
+                (await Collect(h1.Adapter.RunTurnAsync(session1, Turn("still-live", "run-live"), CancellationToken.None)))[^1]);
+        }
+
+        var adoptFirst = new ScriptedSeam([CliVersion]);
+        var (h2, session2, prepared2, handle2) = await PrepareScriptedAdoptionAsync(adoptFirst);
+        await using (h2)
+        {
+            // The adoption claimed the copy before staging: a discard racing it is a no-op, not a second winner.
+            adoptFirst.DuringStage = ct => prepared2.DiscardAsync(handle2, ct);
+            var outcome = await prepared2.AdoptAsync(session2, handle2, Intent(session2, handle2), CancellationToken.None);
+            Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+            Assert.Equal(PreparedCompactionValidity.NotReady,
+                await prepared2.CheckValidityAsync(handle2, handle2.SourceCursor, Epoch, CancellationToken.None));
+        }
+    }
+
+    // ---- M5: expanded redaction
+
+    [Theory]
+    [InlineData("api_key=abc123xyz", "abc123xyz")]
+    [InlineData("{\"apiKey\":\"s3cr3t-value\"}", "s3cr3t-value")]
+    [InlineData("{\"access_token\": \"tok-123\"}", "tok-123")]
+    [InlineData("refresh_token=rt-xyz&x=1", "rt-xyz")]
+    [InlineData("token: tokval", "tokval")]
+    [InlineData("password: hunter2", "hunter2")]
+    [InlineData("passwd=hunter2", "hunter2")]
+    [InlineData("pwd=hunter2", "hunter2")]
+    [InlineData("client_secret='cs-abc'", "cs-abc")]
+    [InlineData("secret=topsecret", "topsecret")]
+    [InlineData("AccountKey=abcDEF==;Endpoint=x", "abcDEF==")]
+    [InlineData("private_key: \"-----BEGIN KEY-----\"", "BEGIN KEY")]
+    [InlineData("https://user:p4ssw0rd@example.com/repo", "p4ssw0rd")]
+    [InlineData("https://:p4ssw0rd@example.com/repo", "p4ssw0rd")]
+    [InlineData("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz")]
+    [InlineData("authorization=Token abc123", "abc123")]
+    [InlineData("curl -H 'Authorization: Bearer abc.def'", "abc.def")]
+    [InlineData("x-api-key: k-123", "k-123")]
+    [InlineData("X-Api-Key=k-123", "k-123")]
+    [InlineData("Bearer xyz", "xyz")]
+    public void SecretRedactorCoversPairsHeadersUrlsAndShortBearerTokens(string text, string secret)
+    {
+        string scrubbed = ClaudeSecretRedactor.Scrub(text);
+        Assert.DoesNotContain(secret, scrubbed);
+        Assert.Contains(ClaudeSecretRedactor.Redacted, scrubbed);
+    }
+
+    [Fact]
+    public void SecretRedactorKeepsKeyNamesAndLeavesUsageFieldsAlone()
+    {
+        Assert.Equal("api_key=[redacted] next", ClaudeSecretRedactor.Scrub("api_key=abc next"));
+        Assert.Equal("https://[redacted]@host/x", ClaudeSecretRedactor.Scrub("https://user:pw@host/x"));
+        Assert.Equal("Authorization: [redacted]", ClaudeSecretRedactor.Scrub("Authorization: Basic dXNlcjpwYXNz"));
+        const string usage = """{"input_tokens":12,"max_tokens":4096,"cache_read_input_tokens":3,"apiKeySource":"none"}""";
+        Assert.Equal(usage, ClaudeSecretRedactor.Scrub(usage));
+    }
+
+    // ---- M6: native /compact under cancellation or process loss
+
+    [Fact]
+    public async Task NativeCompactKilledBeforeItsResultIsUncertainAndColdensTheCache()
+    {
+        await using var h = new Harness(guids: Sequence(SessionA));
+        h.Factory.OnStart = t => t.OnUserMessage = (transport, prompt) =>
+        {
+            if (prompt == "/compact")
+            {
+                transport.Emit(Init(SessionA), Line(
+                    $$$"""{"type":"system","subtype":"status","status":"compacting","session_id":"{{{SessionA}}}"}"""));
+                transport.Exit(137, "Killed");
+            }
+            else
+            {
+                transport.Emit(SimpleTurnScript(SessionA, "msg_01", "Warm.", Usage(3, 1, 40_000, 0)));
+            }
+        };
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        await Collect(h.Adapter.RunTurnAsync(session, Turn("warm up"), CancellationToken.None));
+        Assert.True(h.Adapter.GetCacheWarmth(session)!.IsWarm);
+
+        var outcome = await h.Adapter.CompactAsync(session, NativeCompaction(), CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
+        Assert.Contains("uncertain", outcome.Reason, StringComparison.Ordinal);
+        Assert.False(h.Adapter.GetCacheWarmth(session)!.IsWarm);
+    }
+
+    [Fact]
+    public async Task NativeCompactCancelledAfterItsBoundaryReportsTheCompletedCompaction()
+    {
+        await using var h = new Harness(o =>
+        {
+            o.ControlResponseTimeout = TimeSpan.FromMilliseconds(250);
+            o.InterruptDrainTimeout = TimeSpan.FromMilliseconds(250);
+        }, guids: Sequence(SessionA));
+        var boundarySeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Factory.OnStart = t =>
+        {
+            t.OnUserMessage = (transport, _) =>
+            {
+                transport.Emit(Init(SessionA), Line(
+                    $$$"""{"type":"system","subtype":"compact_boundary","session_id":"{{{SessionA}}}","uuid":"{{{Guid.NewGuid():D}}}","compact_metadata":{"trigger":"manual","pre_tokens":120000,"post_tokens":15000}}"""));
+                boundarySeen.TrySetResult();
+            };
+            t.OnControlRequest = (_, _, _) => { }; // the CLI never settles: it is torn down
+        };
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        using var cts = new CancellationTokenSource();
+        var compact = h.Adapter.CompactAsync(session, NativeCompaction(), cts.Token);
+        await boundarySeen.Task.WaitAsync(TestTimeout);
+        await h.Factory.Started[0].WaitUntilReadAsync();
+        await Task.Delay(50);
+        await cts.CancelAsync();
+
+        var outcome = await compact.WaitAsync(TestTimeout);
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        Assert.Equal(120_000, outcome.TokensBefore);
+        Assert.Equal(15_000, outcome.TokensAfter);
+        Assert.Contains("ended without a result", outcome.Reason, StringComparison.Ordinal);
+        Assert.True(h.Factory.Started[0].IsClosed);
+    }
+
+    // ---- M7: the pointer swap commits before Compacted
+
+    [Fact]
+    public async Task AdoptionCommitsThePointerBeforeReportingCompacted()
+    {
+        var seam = new ScriptedSeam([CliVersion]);
+        var (h, session, prepared, handle) = await PrepareScriptedAdoptionAsync(seam);
+        await using var scope = h;
+        var outcome = await prepared.AdoptAsync(session, handle, Intent(session, handle), CancellationToken.None);
+
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        Assert.Equal(new[] { "Prepare", "StageAsync", "CommitAsync" }, seam.Calls);
+        Assert.Equal(80_000, outcome.TokensBefore);
+        Assert.Equal(12_000, outcome.TokensAfter);
+        Assert.Equal(SessionA, outcome.RetiredProviderThreadId?.Value);
+        Assert.Contains($"committed intent {CopyC}", outcome.Reason, StringComparison.Ordinal);
+        Assert.Contains($"ResumeToken={CopyC}", outcome.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUncertainCommitNeverReportsCompactedNorResumesTheSource(bool throws)
+    {
+        var seam = new ScriptedSeam([CliVersion]);
+        if (throws)
+            seam.CommitThrows = new IOException("pointer store unreachable");
+        else
+            seam.Commit = _ => ClaudeSeamResult<ClaudeTranscriptCommitted>.Fail("NeedsYouBlockNativeCompact");
+        var (h, session, prepared, handle) = await PrepareScriptedAdoptionAsync(seam);
+        await using var scope = h;
+
+        var outcome = await prepared.AdoptAsync(session, handle, Intent(session, handle), CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
+        Assert.Contains("uncertain", outcome.Reason, StringComparison.Ordinal);
+        Assert.Contains("recovery", outcome.Reason, StringComparison.Ordinal);
+        Assert.Equal("CommitAsync", seam.Calls[^1]);
+
+        // Fail closed: the source is not resumed, by a turn or by a native /compact fallback.
+        Assert.IsType<ProviderEvent.TurnFailed>(
+            Assert.Single(await Collect(h.Adapter.RunTurnAsync(session, Turn("after"), CancellationToken.None))));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            h.Adapter.CompactAsync(session, NativeCompaction(), CancellationToken.None));
+        Assert.Equal(2, h.Factory.Started.Count);
+        Assert.All(h.Factory.Started, t => Assert.True(t.IsClosed));
+    }
+
+    // ---- L1: a failing process-tree kill never stops close or dispose
+
+    [Fact]
+    public void ProcessKillFailuresIncludingAggregateExceptionsAreAbsorbed()
+    {
+        var tryKill = typeof(ProcessClaudeStreamTransport).GetMethod("TryKill", BindingFlags.NonPublic | BindingFlags.Static)!;
+        bool Kill(Action action) => (bool)tryKill.Invoke(null, [action])!;
+        Assert.False(Kill(() => throw new AggregateException(new Win32Exception(1, "Operation not permitted"))));
+        Assert.False(Kill(() => throw new InvalidOperationException("No process is associated with this object.")));
+        Assert.False(Kill(() => throw new Win32Exception(3, "No such process")));
+        Assert.True(Kill(() => { }));
+        var unrelated = Assert.Throws<TargetInvocationException>(() => Kill(() => throw new ArgumentException("bug")));
+        Assert.IsType<ArgumentException>(unrelated.InnerException);
+    }
+
+    // ---- L2: a backward clock step never extends warmth past one TTL
+
+    [Fact]
+    public void CacheWarmthNeverExceedsOneTtlWhenTheClockStepsBackwards()
+    {
+        var time = new FakeTimeProvider(T0);
+        var cache = new ClaudeCachePolicy(time);
+        cache.RecordCacheActivity(T0, 1_000, 0);
+        time.Advance(-TimeSpan.FromHours(2));
+        var snapshot = cache.Snapshot();
+        Assert.True(snapshot.IsWarm);
+        Assert.Equal(cache.EffectiveTtl - ClaudeCachePolicy.CompactionSafetyMargin, snapshot.RemainingBeforeSafetyMargin);
+    }
+
+    // ---- L3: a directly registered adapter still joins IEnumerable<INoeProviderAdapter>
+
+    [Fact]
+    public async Task ADirectlyRegisteredAdapterIsEnumeratedExactlyOnce()
+    {
+        var factory = new FakeTransportFactory();
+        await using var direct = new ClaudeCodeProviderAdapter(new ClaudeCodeProviderOptions(), factory, new FakeVersionRunner());
+        var services = new ServiceCollection();
+        services.AddSingleton(direct);
+        services.AddSingleton<IClaudeStreamTransportFactory>(factory);
+        services.AddNoeClaudeCodeProvider();
+        services.AddNoeClaudeCodeProvider();
+
+        await using var provider = services.BuildServiceProvider();
+        Assert.Same(direct, Assert.Single(provider.GetServices<INoeProviderAdapter>()));
+        Assert.Same(direct, provider.GetRequiredKeyedService<INoeProviderAdapter>(ClaudeCodeServiceCollectionExtensions.ServiceKey));
+    }
+
+    // ---- L4: session_id drift never rebinds the session
+
+    [Fact]
+    public async Task SessionIdDriftIsReportedButNeverRebindsTheSession()
+    {
+        await using var h = new Harness(guids: Sequence(SessionA));
+        int launches = 0;
+        h.Factory.OnStart = t => t.OnUserMessage = ++launches == 1
+            ? (transport, _) => transport.Emit(SimpleTurnScript(SessionB, "msg_01", "Drift.", Usage(1, 1, 0, 0)))
+            : (transport, _) => transport.Emit(SimpleTurnScript(SessionA, "msg_02", "Back.", Usage(1, 1, 0, 0)));
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+
+        var events = await Collect(h.Adapter.RunTurnAsync(session, Turn("go"), CancellationToken.None));
+        var drift = Assert.Single(events.OfType<ProviderEvent.RawDiagnostic>());
+        Assert.Equal("claude.session_id.drift", drift.Source);
+        Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+        Assert.NotNull(h.Adapter.GetCacheWarmth(session)); // still keyed under the bound session ID
+
+        h.Factory.Started[0].Exit(1);
+        var again = await Collect(h.Adapter.RunTurnAsync(session, Turn("again", "run-2"), CancellationToken.None));
+        Assert.IsType<ProviderEvent.TurnCompleted>(again[^1]);
+        var relaunch = h.Factory.Started[1];
+        Assert.Equal(SessionA, relaunch.Spec.Arguments[relaunch.Spec.Arguments.ToList().IndexOf("--resume") + 1]);
+        Assert.Equal(SessionA, (string?)Assert.Single(relaunch.SentFrames)["session_id"]);
+    }
+
+    // ---- L5: credentials are never serialized
+
+    [Fact]
+    public void CredentialOptionsAreNeverSerialized()
+    {
+        foreach (string name in new[] { nameof(ClaudeCodeProviderOptions.ApiKey), nameof(ClaudeCodeProviderOptions.OAuthToken) })
+            Assert.NotNull(typeof(ClaudeCodeProviderOptions).GetProperty(name)!.GetCustomAttribute<JsonIgnoreAttribute>());
+        var options = new ClaudeCodeProviderOptions { ApiKey = ExplicitApiKey, OAuthToken = "sk-ant-oat01-EXPLICITOAUTH0123456789" };
+        string json = JsonSerializer.Serialize(options);
+        Assert.DoesNotContain(ExplicitApiKey, json, StringComparison.Ordinal);
+        Assert.DoesNotContain("EXPLICITOAUTH", json, StringComparison.Ordinal);
+    }
+
+    // ---- L6: the bridge's deadline reaches the source shutdown; the grace period is capped
+
+    [Fact]
+    public async Task AdoptionForwardsTheBridgeTokenIntoTheSourceShutdown()
+    {
+        using var bridgeDeadline = new CancellationTokenSource();
+        var seam = new ScriptedSeam([CliVersion]) { CloseToken = bridgeDeadline.Token };
+        var (h, session, prepared, handle) = await PrepareScriptedAdoptionAsync(seam);
+        await using var scope = h;
+        var outcome = await prepared.AdoptAsync(session, handle, Intent(session, handle), CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Compacted, outcome.Kind);
+        Assert.Contains(bridgeDeadline.Token, h.Factory.Started[0].CloseTokens);
+    }
+
+    [Fact]
+    public void ShutdownGracePeriodIsCapped()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(30), ClaudeCodeProviderOptions.MaxShutdownGracePeriod);
+        new ClaudeCodeProviderOptions { ShutdownGracePeriod = ClaudeCodeProviderOptions.MaxShutdownGracePeriod }.Validate();
+        Assert.ThrowsAny<ArgumentException>(() =>
+            new ClaudeCodeProviderOptions { ShutdownGracePeriod = TimeSpan.FromSeconds(31) }.Validate());
+    }
+
+    // ---- L7: a stalled consumer never buffers unbounded parsed frames
+
+    [Fact]
+    public async Task AStalledConsumerBuffersABoundedNumberOfFrames()
+    {
+        const int heartbeats = 3_000;
+        const int capacity = 2_048;
+        await using var h = new Harness(guids: Sequence(SessionA));
+        h.Factory.OnStart = t => t.OnUserMessage = (transport, _) =>
+        {
+            transport.Emit(Enumerable.Repeat("""{"type":"keep_alive"}""", heartbeats));
+            transport.Emit(Result(SessionA, usage: Usage(1, 1, 0, 0)));
+        };
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        var turn = h.Adapter.RunTurnAsync(session, Turn("flood"), CancellationToken.None).GetAsyncEnumerator();
+        try
+        {
+            Assert.True(await turn.MoveNextAsync()); // the consumer now stalls
+            var cli = Assert.Single(h.Factory.Started);
+            var deadline = DateTime.UtcNow + TestTimeout;
+            while (cli.Consumed < capacity && DateTime.UtcNow < deadline)
+                await Task.Delay(10);
+            await Task.Delay(200);
+            Assert.InRange(cli.Consumed, capacity, capacity + 8);
+
+            int seen = 1;
+            ProviderEvent last = turn.Current;
+            while (await turn.MoveNextAsync())
+            {
+                last = turn.Current;
+                if (last is ProviderEvent.Heartbeat)
+                    seen++;
+            }
+            Assert.Equal(heartbeats, seen);
+            Assert.IsType<ProviderEvent.TurnCompleted>(last);
+        }
+        finally
+        {
+            await turn.DisposeAsync();
+        }
+    }
+
+    /// <summary>Probes, opens, settles one turn and prepares a scripted bridge copy ready for adoption.</summary>
+    private static async Task<(Harness H, ProviderSession Session, IPreparedCompactionSupport Prepared, PreparedCompactionHandle Handle)>
+        PrepareScriptedAdoptionAsync(ScriptedSeam seam)
+    {
+        var h = new Harness(o => o.VerifiedCompactionCliVersions = [CliVersion], seam: seam, guids: Sequence(SessionA, CopyC));
+        h.Factory.OnStart = t =>
+        {
+            if (t.Spec.Role == ClaudeStreamProcessRole.CompactionHelper)
+                t.OnUserMessage = (transport, _) => transport.Emit(CompactScript(CopyC, 80_000, 12_000));
+            else
+                t.OnUserMessage = (transport, prompt) =>
+                    transport.Emit(SimpleTurnScript(SessionA, "msg_" + prompt, prompt, Usage(2, 1, 0, 0)));
+        };
+        await h.Adapter.ProbeAsync(CancellationToken.None);
+        var prepared = h.Adapter.PreparedCompaction!;
+        var session = await h.Adapter.OpenSessionAsync(OpenRequest(), CancellationToken.None);
+        Assert.IsType<ProviderEvent.TurnCompleted>(
+            (await Collect(h.Adapter.RunTurnAsync(session, Turn("settle"), CancellationToken.None)))[^1]);
+        var result = await prepared.PrepareAsync(session,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, null, null, null), CancellationToken.None);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        return (h, session, prepared, result.Value);
     }
 
     // ================================================================ helpers
@@ -1593,8 +2226,12 @@ public sealed class ClaudeAdapterTests
         private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock _lock = new();
         private readonly List<string> _sent = [];
+        private readonly List<CancellationToken> _closeTokens = [];
+        private readonly SemaphoreSlim _writeLock = new(1, 1);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int? _exitCode;
         private int _disposeCalls;
+        private int _holdNextUserWrite;
         private long _emitted;
         private long _consumed;
 
@@ -1617,6 +2254,30 @@ public sealed class ClaudeAdapterTests
         public string StderrDiagnostics { get; private set; } = string.Empty;
 
         public int DisposeCalls => Volatile.Read(ref _disposeCalls);
+
+        /// <summary>Lines the reader (the adapter's stdout pump) has finished with.</summary>
+        public long Consumed => Interlocked.Read(ref _consumed);
+
+        /// <summary>Completes when a held user write began.</summary>
+        public TaskCompletionSource HeldWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IReadOnlyList<CancellationToken> CloseTokens
+        {
+            get
+            {
+                lock (_lock)
+                    return _closeTokens.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Holds the next user frame "in the pipe" until <see cref="ReleaseHeldWrite"/>, keeping the write slot. A writer
+        /// whose token is cancelled meanwhile gets an OperationCanceledException, yet the frame is still delivered on
+        /// release: exactly a flush cancelled after the bytes reached the CLI.
+        /// </summary>
+        public void HoldNextUserWrite() => Volatile.Write(ref _holdNextUserWrite, 1);
+
+        public void ReleaseHeldWrite() => _release.TrySetResult();
 
         public IReadOnlyList<JsonNode> SentFrames
         {
@@ -1657,11 +2318,49 @@ public sealed class ClaudeAdapterTests
             _exited.TrySetResult();
         }
 
-        public ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
+        public async ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             if (IsClosed)
                 throw new IOException("The fake CLI's stdin is closed.");
+            await _writeLock.WaitAsync(ct);
+            bool handedOff = false;
+            try
+            {
+                if ((string?)JsonNode.Parse(jsonLine)!["type"] == "user" && Interlocked.Exchange(ref _holdNextUserWrite, 0) == 1)
+                {
+                    HeldWriteStarted.TrySetResult();
+                    var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (ct.Register(() => cancelled.TrySetResult()))
+                        await Task.WhenAny(_release.Task, cancelled.Task);
+                    if (!_release.Task.IsCompleted)
+                    {
+                        handedOff = true;
+                        _ = _release.Task.ContinueWith(_ =>
+                        {
+                            try
+                            {
+                                Deliver(jsonLine);
+                            }
+                            finally
+                            {
+                                _writeLock.Release();
+                            }
+                        }, TaskScheduler.Default);
+                        throw new OperationCanceledException(ct);
+                    }
+                }
+                Deliver(jsonLine);
+            }
+            finally
+            {
+                if (!handedOff)
+                    _writeLock.Release();
+            }
+        }
+
+        private void Deliver(string jsonLine)
+        {
             Assert.DoesNotContain('\n', jsonLine);
             lock (_lock)
                 _sent.Add(jsonLine);
@@ -1683,7 +2382,6 @@ public sealed class ClaudeAdapterTests
                     OnControlResponse?.Invoke(this, frame);
                     break;
             }
-            return ValueTask.CompletedTask;
         }
 
         public async IAsyncEnumerable<ClaudeStreamLine> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct)
@@ -1711,6 +2409,8 @@ public sealed class ClaudeAdapterTests
 
         public Task CloseAsync(CancellationToken ct = default)
         {
+            lock (_lock)
+                _closeTokens.Add(ct);
             Exit(0);
             return Task.CompletedTask;
         }
@@ -1747,12 +2447,21 @@ public sealed class ClaudeAdapterTests
             Calls.Add(nameof(StageAsync));
             return Task.FromResult(ClaudeSeamResult<ClaudeTranscriptStaged>.Fail("stub"));
         }
+
+        public Task<ClaudeSeamResult<ClaudeTranscriptCommitted>> CommitAsync(ClaudeTranscriptStaged staged, CancellationToken ct)
+        {
+            Calls.Add(nameof(CommitAsync));
+            return Task.FromResult(ClaudeSeamResult<ClaudeTranscriptCommitted>.Fail("stub"));
+        }
     }
 
     /// <summary>The production seam shape: wraps the real <see cref="ClaudeCompactionBridge"/> from Noe.Compaction.</summary>
     private sealed class RealBridgeSeam(ClaudeCompactionBridge bridge, IReadOnlyCollection<string> versions) : IClaudeTranscriptCompactionSeam
     {
         public ClaudeStagedCopy? LastStaged { get; private set; }
+        public ClaudeRecoveryDecision? LastCommit { get; private set; }
+        public TestSessionPointers Pointers { get; } = new();
+        public List<string> Calls { get; } = [];
         public IReadOnlyCollection<string> VerifiedCliVersions => versions;
 
         public ClaudeSeamResult<ClaudeTranscriptFork> Prepare(string cliVersion, ThreadId threadId, OwnerEpoch ownerEpoch,
@@ -1776,6 +2485,7 @@ public sealed class ClaudeAdapterTests
         public async Task<ClaudeSeamResult<ClaudeTranscriptStaged>> StageAsync(Guid copySessionId, Guid settledCursor,
             Func<Guid, CancellationToken, Task<bool>> closeAndConfirmExit, CancellationToken ct)
         {
+            Calls.Add(nameof(StageAsync));
             var result = await bridge.StageAsync(copySessionId, settledCursor, closeAndConfirmExit, ct);
             if (result is not { IsSuccess: true, Value: { } staged })
                 return ClaudeSeamResult<ClaudeTranscriptStaged>.Fail(result.Reason.ToString());
@@ -1785,7 +2495,122 @@ public sealed class ClaudeAdapterTests
                 intent.SettledCursor, intent.SourceDigest, intent.CopyDigest, intent.SplicedDigest, Tail(staged.Tail)));
         }
 
+        /// <summary>Commits through the bridge's recovery for IntentId == CopySessionId, as the production seam does.</summary>
+        public Task<ClaudeSeamResult<ClaudeTranscriptCommitted>> CommitAsync(ClaudeTranscriptStaged staged, CancellationToken ct)
+        {
+            Calls.Add(nameof(CommitAsync));
+            var intent = LastStaged!.Intent;
+            Assert.Equal(intent.IntentId, staged.IntentId);
+            Pointers.Initialize(intent.ThreadId, intent.OwnerEpoch, intent.SourcePath);
+            var decision = bridge.Recover(staged.IntentId, Pointers);
+            LastCommit = decision;
+            return Task.FromResult(decision is ClaudeRecoveryDecision.RollForward or ClaudeRecoveryDecision.MarkAdopted
+                ? ClaudeSeamResult<ClaudeTranscriptCommitted>.Ok(new ClaudeTranscriptCommitted(staged.IntentId, intent.SplicedPath))
+                : ClaudeSeamResult<ClaudeTranscriptCommitted>.Fail(decision.ToString()));
+        }
+
         private static ClaudeTranscriptTail Tail(ClaudeTail tail) => new(tail.TailSourceUuids, tail.CopyHeadUuid);
+    }
+
+    /// <summary>In-memory native transcript pointers, fenced by thread and owner epoch.</summary>
+    private sealed class TestSessionPointers : IClaudeSessionPointers
+    {
+        private readonly Dictionary<(ThreadId, OwnerEpoch), string> _pointers = [];
+
+        public void Initialize(ThreadId threadId, OwnerEpoch ownerEpoch, string path) => _pointers.TryAdd((threadId, ownerEpoch), path);
+
+        public string? Read(ThreadId threadId, OwnerEpoch ownerEpoch) => _pointers.GetValueOrDefault((threadId, ownerEpoch));
+
+        public bool TrySwap(ThreadId threadId, OwnerEpoch ownerEpoch, string expectedPath, string newPath)
+        {
+            if (Read(threadId, ownerEpoch) != expectedPath)
+                return false;
+            _pointers[(threadId, ownerEpoch)] = newPath;
+            return true;
+        }
+
+        public bool IsUnused(string path) => true;
+    }
+
+    /// <summary>A transcript seam that succeeds by default and records every call; each step can be scripted.</summary>
+    private sealed class ScriptedSeam(IReadOnlyCollection<string> versions) : IClaudeTranscriptCompactionSeam
+    {
+        private readonly Lock _lock = new();
+        private readonly List<string> _calls = [];
+        private Guid _source;
+
+        public IReadOnlyCollection<string> VerifiedCliVersions => versions;
+
+        public IReadOnlyList<string> Calls
+        {
+            get
+            {
+                lock (_lock)
+                    return _calls.ToArray();
+            }
+        }
+
+        /// <summary>Runs inside StageAsync once both writers were closed, before the splice is reported staged.</summary>
+        public Func<CancellationToken, Task>? DuringStage { get; set; }
+
+        /// <summary>The token handed to the source writer's close callback (the bridge's exit deadline).</summary>
+        public CancellationToken? CloseToken { get; set; }
+
+        public Func<ClaudeTranscriptStaged, ClaudeSeamResult<ClaudeTranscriptCommitted>>? Commit { get; set; }
+        public Exception? CommitThrows { get; set; }
+
+        public ClaudeSeamResult<ClaudeTranscriptFork> Prepare(string cliVersion, ThreadId threadId, OwnerEpoch ownerEpoch,
+            Guid sourceSessionId, Guid? copySessionId)
+        {
+            Record(nameof(Prepare));
+            _source = sourceSessionId;
+            return ClaudeSeamResult<ClaudeTranscriptFork>.Ok(new ClaudeTranscriptFork(copySessionId ?? Guid.NewGuid(), sourceSessionId,
+                cliVersion, Guid.NewGuid(), Sha256Digest.Compute("source"), Sha256Digest.Compute("fork")));
+        }
+
+        public ClaudeSeamResult<ClaudeTranscriptTail> Preview(Guid copySessionId)
+        {
+            Record(nameof(Preview));
+            return ClaudeSeamResult<ClaudeTranscriptTail>.Ok(new ClaudeTranscriptTail([], Guid.NewGuid()));
+        }
+
+        public async Task<ClaudeSeamResult<ClaudeTranscriptStaged>> StageAsync(Guid copySessionId, Guid settledCursor,
+            Func<Guid, CancellationToken, Task<bool>> closeAndConfirmExit, CancellationToken ct)
+        {
+            Record(nameof(StageAsync));
+            if (!await closeAndConfirmExit(copySessionId, ct) || !await closeAndConfirmExit(_source, CloseToken ?? ct))
+                return ClaudeSeamResult<ClaudeTranscriptStaged>.Fail("WriterNotExited");
+            if (DuringStage is { } during)
+                await during(ct);
+            return ClaudeSeamResult<ClaudeTranscriptStaged>.Ok(new ClaudeTranscriptStaged(copySessionId, "/noe/spliced.jsonl",
+                settledCursor, Sha256Digest.Compute("source"), Sha256Digest.Compute("copy"), Sha256Digest.Compute("spliced"),
+                new ClaudeTranscriptTail([], Guid.NewGuid())));
+        }
+
+        public Task<ClaudeSeamResult<ClaudeTranscriptCommitted>> CommitAsync(ClaudeTranscriptStaged staged, CancellationToken ct)
+        {
+            Record(nameof(CommitAsync));
+            if (CommitThrows is { } ex)
+                return Task.FromException<ClaudeSeamResult<ClaudeTranscriptCommitted>>(ex);
+            return Task.FromResult(Commit?.Invoke(staged)
+                ?? ClaudeSeamResult<ClaudeTranscriptCommitted>.Ok(new ClaudeTranscriptCommitted(staged.IntentId, staged.SplicedPath)));
+        }
+
+        private void Record(string call)
+        {
+            lock (_lock)
+                _calls.Add(call);
+        }
+    }
+
+    private sealed class DeleteOnDispose(DirectoryInfo directory) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            if (directory.Exists)
+                directory.Delete(recursive: true);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class RecordingPermissionHandler(bool allow) : IClaudeToolPermissionHandler

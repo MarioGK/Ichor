@@ -8,7 +8,6 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
 {
     private readonly Lock _lock = new();
     private ClaudeStreamConnection? _connection;
-    private string _nativeSessionId;
     private string? _lastTranscriptUuid;
     private string? _observedCliVersion;
     private string? _observedModel;
@@ -20,13 +19,13 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
     private int _compacting;
     private int _hasTranscript;
     private int _retired;
+    private int _closed;
 
     public ClaudeLiveSession(ProviderSession session, OpenSessionRequest openRequest, bool resumed, ClaudeCachePolicy cache,
         long? contextWindowTokens)
     {
         Session = session;
         OpenRequest = openRequest;
-        _nativeSessionId = session.NativeSessionId.Value;
         _hasTranscript = resumed ? 1 : 0;
         Cache = cache;
         _contextWindowTokens = contextWindowTokens;
@@ -47,17 +46,24 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
         get { lock (_lock) return _connection; }
     }
 
-    public string NativeSessionId
-    {
-        get { lock (_lock) return _nativeSessionId; }
-    }
+    /// <summary>
+    /// The native session ID bound at open. It never changes afterwards: the adapter's session map, the
+    /// <see cref="ProviderSession"/>, the resume token and every adoption check all key on it.
+    /// </summary>
+    public string NativeSessionId => Session.NativeSessionId.Value;
 
     /// <summary>True once the CLI wrote (or was resumed from) a transcript, so a relaunch must use <c>--resume</c>.</summary>
     public bool HasTranscript => Volatile.Read(ref _hasTranscript) != 0;
 
     public bool IsTurnActive => Volatile.Read(ref _turnActive) != 0;
     public bool IsCompacting => Volatile.Read(ref _compacting) != 0;
+
+    /// <summary>Set once the session was handed over (transcript adoption or a newer owner); it never takes turns again.</summary>
     public bool IsRetired => Volatile.Read(ref _retired) != 0;
+
+    /// <summary>Set once the session was closed or disposed; no CLI process is ever attached to it again.</summary>
+    public bool IsClosed => Volatile.Read(ref _closed) != 0;
+
     public long Cursor => Interlocked.Read(ref _cursor);
     public long CompactionEpoch => Interlocked.Read(ref _compactionEpoch);
 
@@ -81,10 +87,20 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
         get { lock (_lock) return _contextWindowTokens; }
     }
 
-    public void SetConnection(ClaudeStreamConnection? connection)
+    /// <summary>
+    /// Attaches a freshly started connection. Refused (false) once the session is closed or retired: the caller must
+    /// dispose the connection, so no CLI process outlives the session that launched it.
+    /// </summary>
+    public bool TrySetConnection(ClaudeStreamConnection connection)
     {
+        ArgumentNullException.ThrowIfNull(connection);
         lock (_lock)
+        {
+            if (_closed != 0 || _retired != 0)
+                return false;
             _connection = connection;
+            return true;
+        }
     }
 
     public ClaudeStreamConnection? TakeConnection()
@@ -115,15 +131,25 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
 
     public void SetCompacting(bool compacting) => Volatile.Write(ref _compacting, compacting ? 1 : 0);
 
-    public void Retire() => Volatile.Write(ref _retired, 1);
+    /// <summary>Retires the session atomically with respect to <see cref="TrySetConnection"/>.</summary>
+    public void Retire()
+    {
+        lock (_lock)
+            Volatile.Write(ref _retired, 1);
+    }
 
-    public void ObserveSessionId(string? sessionId)
+    /// <summary>
+    /// Records a main-chain <c>session_id</c>. Returns false on drift (a different ID): the bound ID is kept, never
+    /// overwritten, so the session map, resume token and adoption checks stay in sync. Missing IDs are ignored.
+    /// </summary>
+    public bool ObserveSessionId(string? sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
-            return;
+            return true;
+        if (!string.Equals(sessionId, NativeSessionId, StringComparison.Ordinal))
+            return false;
         Volatile.Write(ref _hasTranscript, 1);
-        lock (_lock)
-            _nativeSessionId = sessionId;
+        return true;
     }
 
     public void ObserveInit(string? cliVersion, string? model)
@@ -162,12 +188,25 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
         return Interlocked.Increment(ref _compactionEpoch);
     }
 
+    /// <summary>Tears down the current CLI process. The session stays usable: the next turn relaunches it.</summary>
     public async Task CloseConnectionAsync()
     {
         if (TakeConnection() is { } connection)
             await connection.DisposeAsync().ConfigureAwait(false);
     }
 
-    // The gate is not disposed: a turn that is still unwinding must be able to release it.
-    public ValueTask DisposeAsync() => new(CloseConnectionAsync());
+    /// <summary>Closes the session for good: marks it closed and tears down its CLI process in one atomic step.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        // The gate is not disposed: a turn that is still unwinding must be able to release it.
+        ClaudeStreamConnection? connection;
+        lock (_lock)
+        {
+            Volatile.Write(ref _closed, 1);
+            connection = _connection;
+            _connection = null;
+        }
+        if (connection is not null)
+            await connection.DisposeAsync().ConfigureAwait(false);
+    }
 }

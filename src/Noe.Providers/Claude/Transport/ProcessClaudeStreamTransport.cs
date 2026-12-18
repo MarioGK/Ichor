@@ -101,18 +101,26 @@ public sealed class ProcessClaudeStreamTransport : IClaudeStreamTransport
         return new ProcessClaudeStreamTransport(process, spec, timeProvider ?? TimeProvider.System);
     }
 
+    /// <summary>
+    /// Writes one line. <paramref name="ct"/> is honored only while waiting for the write slot: once the write begins the
+    /// whole line (and its LF) is written and flushed without the caller's token, so cancellation can never leave a
+    /// partial frame on the CLI's stdin. An <see cref="OperationCanceledException"/> therefore means nothing was written.
+    /// </summary>
     public async ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jsonLine);
         if (jsonLine.AsSpan().IndexOfAny('\r', '\n') >= 0)
             throw new ArgumentException("A stream-json frame must be a single line.", nameof(jsonLine));
+        ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(IsClosed, this);
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(IsClosed, this);
-            await _process.StandardInput.WriteAsync(string.Concat(jsonLine, "\n").AsMemory(), ct).ConfigureAwait(false);
-            await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var line = string.Concat(jsonLine, "\n").AsMemory();
+            await _process.StandardInput.WriteAsync(line, CancellationToken.None).ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
@@ -224,24 +232,40 @@ public sealed class ProcessClaudeStreamTransport : IClaudeStreamTransport
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        await CloseAsync(CancellationToken.None).ConfigureAwait(false);
-        _process.Exited -= OnExited;
-        _process.Dispose();
-        _writeLock.Dispose();
-    }
-
-    private void KillTree()
-    {
         try
         {
-            if (!_process.HasExited)
-                _process.Kill(entireProcessTree: true);
+            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }
-        catch (InvalidOperationException)
+        finally
         {
+            _process.Exited -= OnExited;
+            _process.Dispose();
+            _writeLock.Dispose();
         }
-        catch (Win32Exception)
+    }
+
+    private void KillTree() => TryKill(() =>
+    {
+        if (!_process.HasExited)
+            _process.Kill(entireProcessTree: true);
+    });
+
+    /// <summary>
+    /// Runs a process kill and absorbs every failure <see cref="Process.Kill(bool)"/> reports, including the
+    /// <see cref="AggregateException"/> raised when some descendants could not be killed, so close and dispose always
+    /// go on to cancel the read loop and release the process. Returns false when the kill reported a failure.
+    /// </summary>
+    internal static bool TryKill(Action kill)
+    {
+        ArgumentNullException.ThrowIfNull(kill);
+        try
         {
+            kill();
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or NotSupportedException)
+        {
+            return false;
         }
     }
 
@@ -349,16 +373,7 @@ public sealed class ProcessClaudeCliVersionRunner : IClaudeCliVersionRunner
             }
             catch (OperationCanceledException)
             {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (InvalidOperationException)
-                {
-                }
-                catch (Win32Exception)
-                {
-                }
+                ProcessClaudeStreamTransport.TryKill(() => process.Kill(entireProcessTree: true));
                 ct.ThrowIfCancellationRequested();
                 return new ClaudeVersionCommandResult(false, -1, string.Empty, "claude --version timed out.");
             }
