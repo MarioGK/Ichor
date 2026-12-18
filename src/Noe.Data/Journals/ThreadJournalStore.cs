@@ -1,5 +1,9 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Noe.Contracts.Mesh;
 using Noe.Primitives;
 
@@ -138,6 +142,7 @@ public sealed class ThreadJournalStore
 
             var lastRef = await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
             long committedByteEnd = lastRef?.ByteEnd ?? 0;
+            RecoverPendingAppend(journalPath, committedByteEnd);
             long prevSeq = lastRef?.Seq ?? 0;
             var prevSha256 = lastRef?.Sha256 ?? JournalFrame.GenesisPrevSha256;
 
@@ -299,6 +304,7 @@ public sealed class ThreadJournalStore
 
             var lastRef = await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
             long committedByteEnd = lastRef?.ByteEnd ?? 0;
+            RecoverPendingAppend(journalPath, committedByteEnd);
             long prevSeq = lastRef?.Seq ?? 0;
             var prevSha256 = lastRef?.Sha256 ?? JournalFrame.GenesisPrevSha256;
 
@@ -324,7 +330,7 @@ public sealed class ThreadJournalStore
                 expectedFirstPrevSha256: prevSha256,
                 expectedEpoch: expectedEpoch,
                 maxAllowedEpoch: maxAllowedEpoch,
-                maxFrameLineBytes: _options.MaxFrameLineBytes);
+                maxFrameLineBytes: Math.Min(_options.MaxFrameLineBytes, JournalStorageOptions.DefaultMaxFrameLineBytes));
 
             var threadDir = Path.GetDirectoryName(journalPath)!;
             JournalPathGuard.EnsurePrivateDirectory(_journalsRoot, threadDir);
@@ -344,6 +350,8 @@ public sealed class ThreadJournalStore
                 }
 
                 stream.Seek(committedByteEnd, SeekOrigin.Begin);
+                if (tryCommitUnderFence is not null)
+                    WritePendingMarker(journalPath, committedByteEnd);
                 try
                 {
                     await stream.WriteAsync(chunkBytes, ct).ConfigureAwait(false);
@@ -364,9 +372,13 @@ public sealed class ThreadJournalStore
                     {
                         stream.SetLength(committedByteEnd);
                         stream.Flush(flushToDisk: true);
+                        DeletePendingMarker(journalPath);
                     }
                     throw;
                 }
+
+                if (tryCommitUnderFence is not null)
+                    DeletePendingMarker(journalPath);
             }
 
             var tip = storedFrames[^1];
@@ -611,6 +623,7 @@ public sealed class ThreadJournalStore
 
             var lastRef = await _referenceStore.GetReferenceAsync(threadId, generation, ct).ConfigureAwait(false);
             long committedByteEnd = lastRef?.ByteEnd ?? 0;
+            RecoverPendingAppend(journalPath, committedByteEnd);
             long expectedSeq = (lastRef?.Seq ?? 0) + 1;
             var expectedPrev = lastRef?.Sha256 ?? JournalFrame.GenesisPrevSha256;
 
@@ -784,6 +797,98 @@ public sealed class ThreadJournalStore
             gate.Release();
         }
     }
+
+    // A complete JSONL line is normally adoptable. Publish this intent durably before the
+    // first fenced byte so even a crash between lines cannot turn a rejected batch into orphans.
+    private static void WritePendingMarker(string journalPath, long committedOffset)
+    {
+        string marker = journalPath + ".pending";
+        string temp = marker + ".tmp";
+        using (var stream = new FileStream(temp, JournalPathGuard.CreateFileStreamOptions(
+            FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+        {
+            Span<byte> bytes = stackalloc byte[20];
+            if (!committedOffset.TryFormat(bytes, out int written, provider: CultureInfo.InvariantCulture))
+                throw new InvalidOperationException("Cannot encode the committed offset.");
+            stream.Write(bytes[..written]);
+            stream.Flush(flushToDisk: true);
+        }
+        File.Move(temp, marker);
+        SyncParentDirectory(journalPath);
+    }
+
+    private static void DeletePendingMarker(string journalPath)
+    {
+        File.Delete(journalPath + ".pending");
+        SyncParentDirectory(journalPath);
+    }
+
+    // Called under the journal lock on recovery and before either kind of append. A failed
+    // marker read must never fall through to ordinary orphan adoption.
+    private void RecoverPendingAppend(string journalPath, long durableEnd)
+    {
+        string marker = journalPath + ".pending";
+        string temp = marker + ".tmp";
+        if (File.Exists(temp))
+            File.Delete(temp); // Publication never started before the rename.
+
+        JournalPathGuard.EnsureNoEscapingSymlinks(_journalsRoot, marker);
+        try
+        {
+            using var input = File.OpenRead(marker);
+            Span<byte> bytes = stackalloc byte[20];
+            int count = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+            if (count == bytes.Length ||
+                !long.TryParse(bytes[..count], NumberStyles.None, CultureInfo.InvariantCulture, out long start) ||
+                start > durableEnd)
+                throw new InvalidDataException($"Invalid pending append offset for '{journalPath}'.");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+
+        // The reference transaction commits all frames together. Keep a committed batch
+        // after a crash during marker removal, but never adopt bytes beyond that transaction.
+        try
+        {
+            using var file = new FileStream(journalPath, FileMode.Open, FileAccess.Write, FileShare.Read);
+            if (file.Length < durableEnd)
+                throw new JournalVerificationException(JournalQuarantineReason.TruncatedLine,
+                    $"Journal '{journalPath}' is shorter than its committed reference.");
+            if (file.Length > durableEnd)
+                file.SetLength(durableEnd);
+            // A previous recovery may itself have stopped between truncate and fsync.
+            file.Flush(flushToDisk: true);
+        }
+        catch (FileNotFoundException ex)
+        {
+            if (durableEnd != 0)
+                throw new JournalVerificationException(JournalQuarantineReason.TruncatedLine,
+                    $"Committed journal '{journalPath}' is missing.", ex);
+        }
+        DeletePendingMarker(journalPath);
+    }
+
+    private static void SyncParentDirectory(string journalPath)
+    {
+        string directory = Path.GetDirectoryName(journalPath)!;
+        // File.OpenHandle disallows directories. Open a directory handle for the rename barrier.
+        using var handle = OperatingSystem.IsWindows()
+            ? CreateFileW(directory, 0x40000000 /* GENERIC_WRITE */, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, 0x02000000 /* FILE_FLAG_BACKUP_SEMANTICS */, IntPtr.Zero)
+            : new SafeFileHandle(OpenDirectory(directory, 0 /* O_RDONLY */), ownsHandle: true);
+        if (handle.IsInvalid)
+            throw new IOException($"Cannot open directory '{directory}' for sync.", new Win32Exception(Marshal.GetLastPInvokeError()));
+        RandomAccess.FlushToDisk(handle);
+    }
+
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenDirectory([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint desiredAccess, FileShare shareMode,
+        IntPtr securityAttributes, FileMode creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
 
     private SemaphoreSlim GetLock(ThreadId threadId, JournalGeneration generation)
         => _locks.GetOrAdd((threadId, generation), static _ => new SemaphoreSlim(1, 1));

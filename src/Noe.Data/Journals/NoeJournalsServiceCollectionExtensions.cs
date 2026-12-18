@@ -41,13 +41,22 @@ public static class NoeJournalsServiceCollectionExtensions
 
         services.Replace(ServiceDescriptor.Singleton<IJournalReferenceStore>(sp =>
         {
-            var writeExecutor = sp.GetRequiredService<ISqliteWriteExecutor>();
             Func<CancellationToken, ValueTask<DbConnection>>? factory = readConnectionFactory is null
                 ? null
                 : ct => readConnectionFactory(sp, ct);
-            return new SqliteJournalReferenceStore(writeExecutor, factory);
+            return new SqliteJournalReferenceStore(new DeferredWriter(sp), factory);
         }));
 
         return services;
+    }
+
+    // Resolving the writer actor acquires noe.db.lock. Leave that to the first operation
+    // so the host can construct singleton services before database initialization.
+    private sealed class DeferredWriter(IServiceProvider services) : ISqliteWriteExecutor
+    {
+        public ValueTask<T> ExecuteAsync<T>(
+            Func<IWriteUnit, CancellationToken, ValueTask<T>> operation,
+            CancellationToken ct = default) =>
+            services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync(operation, ct);
     }
 }

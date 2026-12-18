@@ -15,6 +15,17 @@ public sealed class JournalReplicationOptions
     /// <summary>Maximum frame-aligned chunk size sent per replication frame (default 256 KiB).</summary>
     public int MaxChunkBytes { get; set; } = DefaultMaxChunkBytes;
 
+    /// <summary>Largest unpublished historical range for one transfer.</summary>
+    public int MaxHistoricalTransferBytes { get; set; } = 64 * 1024 * 1024;
+
+    /// <summary>Total buffer capacity reserved across all unfinished historical transfers.</summary>
+    public long MaxHistoricalStagedBytes { get; set; } = 256L * 1024 * 1024;
+
+    public int MaxConcurrentHistoricalTransfers { get; set; } = 128;
+
+    /// <summary>Idle lifetime of historical pins and their unpublished bytes.</summary>
+    public TimeSpan HistoricalStagingTtl { get; set; } = TimeSpan.FromMinutes(15);
+
     /// <summary>Maximum allowed attachment size (defaults to 50 MiB).</summary>
     public long MaxAttachmentBytes { get; set; } = JournalStorageOptions.DefaultAttachmentMaxBytes;
 
