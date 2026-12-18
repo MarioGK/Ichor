@@ -341,7 +341,8 @@ public sealed class StreamingHardeningTests
         Assert.DoesNotContain("id: 6\n", text, StringComparison.Ordinal);
         Assert.DoesNotContain("id: 8\n", text, StringComparison.Ordinal);
         Assert.DoesNotContain("id: 9\n", text, StringComparison.Ordinal);
-        Assert.Equal(10, host.Connections.Get("tab-reset")?.CursorSeq);
+        // The resume cursor is published once the morph was flushed, which may trail the client's read by a moment.
+        await SseTestHost.WaitUntilAsync(() => host.Connections.Get("tab-reset")?.CursorSeq == 10, "the morph's cursor was committed");
 
         // Subsequent live event 11 still streams cleanly.
         resetStream.ReleaseLive(11);
@@ -573,8 +574,9 @@ public sealed class StreamingHardeningTests
 
         // Drawer filter "unclaimed" preserved (tab-ny-unclaimed active)
         Assert.Contains("id=\"tab-ny-unclaimed\" type=\"button\" class=\"noe-tab is-active\"", nyFrame, StringComparison.Ordinal);
-        // Inline card patched directly by #ny-{id} using Replace (bypasses data-ignore-morph)
-        Assert.Contains("data: selector #ny-req-noe-auth-freeze\n", nyFrame, StringComparison.Ordinal);
+        // Inline card patched by the M9 conversation-scoped selector (#messages #ny-{id}, never the drawer's copy)
+        // using Replace (bypasses data-ignore-morph)
+        Assert.Contains("data: selector #messages #ny-req-noe-auth-freeze\n", nyFrame, StringComparison.Ordinal);
         Assert.Contains("data: mode replace\n", nyFrame, StringComparison.Ordinal);
         // Sidebar count element and _needsYou signal updated
         Assert.Contains("data: selector .noe-needs-you-pill__count\n", nyFrame, StringComparison.Ordinal);

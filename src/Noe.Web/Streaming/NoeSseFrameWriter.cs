@@ -346,18 +346,23 @@ public sealed class NoeSseFrameWriter(
         string rawFilter = tabs.GetNeedsYouFilter(viewer.UserId, context.ConnectionId)
             ?? (tabs.TryGet(viewer.UserId, context.ConnectionId, out NoeTabFocus focus) ? focus.Route.Get("filter") : null)
             ?? "all";
-        string filter = rawFilter is "unclaimed" or "mine" or "resolved" ? rawFilter : "all";
+        string filter = NoeTabRouteRegistry.NormalizeFilter(rawFilter);
 
+        // The re-rendered drawer's filter clicks carry this tab's cid (M8), so the frame is per connection.
         return cache.GetOrRenderAsync(
-            new SseFrameKey(entry.Seq, $"needs-you:{viewer.WorkspaceId.Value}:{viewer.UserId.Value}:{filter}"),
-            (entry.Seq, Payload: payload, Filter: filter, Viewer: viewer),
+            new SseFrameKey(entry.Seq, $"needs-you:{viewer.WorkspaceId.Value}:{viewer.UserId.Value}:{filter}:{context.ConnectionId}"),
+            (entry.Seq, Payload: payload, Filter: filter, Viewer: viewer, Cid: context.ConnectionId),
             async (s, token) =>
             {
                 ViewerContext viewerContext = composer.CreateViewer(s.Viewer.WorkspaceId, s.Viewer.UserId);
                 ShellProjection shell = await composer.Reader.GetShellAsync(viewerContext.WorkspaceId, token).ConfigureAwait(false);
                 int openCount = s.Payload.OpenCount >= 0 ? s.Payload.OpenCount : shell.OpenNeedsYouCount;
 
-                RenderFragment drawer = composer.ComposeNeedsYouDrawer(shell, viewerContext, s.Filter, open: false, preserveOpenState: true);
+                RenderFragment drawer = await composer.QualifyNeedsYouDrawerAsync(
+                        composer.ComposeNeedsYouDrawer(shell, viewerContext, s.Filter, open: false, preserveOpenState: true),
+                        s.Cid,
+                        token)
+                    .ConfigureAwait(false);
                 byte[] drawerPatch = await RenderFragmentPatchAsync(drawer, "#needs-you-drawer", PatchMode.Outer, s.Seq, token).ConfigureAwait(false);
 
                 // The drawer reuses the card id but has its own triage controls.

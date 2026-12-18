@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Options;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
@@ -12,137 +13,126 @@ namespace Noe.Web.Streaming;
 public sealed record NoeTabFocus(NoeAppRoute Route, ProjectId? ProjectId, ThreadId? ThreadId, DateTimeOffset UpdatedAt);
 
 /// <summary>
-/// Bounded map <c>(viewerId, cid) → current route</c>. Fed by full-page renders (the page mints the tab's cid), by
-/// <c>POST /cmd/ui/focus</c> (client navigation) and by the <c>/sse/app</c> request itself; read by the frame writer
-/// (is this tab focused on the thread a token belongs to?) and the fat morph (which <c>#main</c> to re-render).
-/// Active SSE connections never expire their route while connected; only disconnected tabs expire past
-/// <see cref="NoeWebStreamingOptions.TabRouteTtl"/> or are evicted past <see cref="NoeWebStreamingOptions.MaxTrackedTabs"/>.
+/// Bounded map <c>(viewerId, cid) → tab state</c>: the tab's current route, its Needs-you drawer filter and whether it
+/// is connected, stored together so they share one lifecycle. Fed by full-page renders (the page mints the tab's cid),
+/// <c>/frag/*</c> navigations, <c>POST /cmd/ui/focus</c>, the <c>/sse/app</c> request itself and drawer filter clicks;
+/// read by the frame writer (is this tab focused on the thread a token belongs to?) and the fat morph (which
+/// <c>#main</c> to re-render, which drawer filter to keep).
+/// <list type="bullet">
+/// <item>Every entry is scoped to a viewer: a write without an established viewer identity is skipped (fail closed) and
+/// a lookup never falls back to another viewer's, or an unscoped, entry for the same cid.</item>
+/// <item>Connected tabs (marked, or holding a live SSE connection for the same viewer) never expire and are never
+/// evicted. Disconnected tabs expire <see cref="NoeWebStreamingOptions.TabRouteTtl"/> after their last write and are
+/// evicted oldest-first past <see cref="NoeWebStreamingOptions.MaxTrackedTabs"/>.</item>
+/// </list>
 /// </summary>
 public sealed class NoeTabRouteRegistry(
     TimeProvider timeProvider,
     IOptions<NoeWebStreamingOptions> options,
     NoeSseConnectionRegistry? connections = null)
 {
-    private readonly ConcurrentDictionary<TabKey, NoeTabFocus> _tabs = new();
-    private readonly ConcurrentDictionary<TabKey, byte> _activeTabs = new();
-    private readonly ConcurrentDictionary<TabKey, string> _needsYouFilters = new();
+    private readonly ConcurrentDictionary<TabKey, TabState> _tabs = new();
     private int _writes;
 
+    /// <summary>Tracked tabs (any state: route, filter or connection).</summary>
     public int Count => _tabs.Count;
 
-    public void Record(string cid, NoeAppRoute route, ProjectId? projectId, ThreadId? threadId) =>
-        RecordCore(viewerScope: string.Empty, cid, route, projectId, threadId);
-
-    /// <summary>Records a route scoped strictly to <paramref name="viewerId"/> and <paramref name="cid"/>.</summary>
-    public void Record(UserId viewerId, string cid, NoeAppRoute route, ProjectId? projectId, ThreadId? threadId) =>
-        RecordCore(viewerId.Value, cid, route, projectId, threadId);
-
-    /// <summary>Marks a tab as actively connected so its route does not expire while idle on the same page.</summary>
-    public void MarkConnected(string cid, UserId? viewerId = null)
+    /// <summary>Records the route the tab of <paramref name="viewerId"/> shows; skipped without a viewer identity.</summary>
+    /// <returns><see langword="false"/> when nothing was recorded (no viewer identity or invalid cid).</returns>
+    public bool Record(UserId viewerId, string cid, NoeAppRoute route, ProjectId? projectId, ThreadId? threadId)
     {
-        ArgumentException.ThrowIfNullOrEmpty(cid);
-        _activeTabs[new TabKey(viewerId?.Value ?? string.Empty, cid)] = 0;
+        ArgumentNullException.ThrowIfNull(route);
+        if (!TryKey(viewerId, cid, out TabKey key))
+            return false;
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        var focus = new NoeTabFocus(route, projectId, threadId, now);
+        string? routeFilter = route.Get("filter") is { } filter ? NormalizeFilter(filter) : null;
+        _tabs.AddOrUpdate(
+            key,
+            static (_, a) => new TabState(a.Focus, a.Filter, Connected: false, a.Now),
+            static (_, state, a) => state with { Focus = a.Focus, NeedsYouFilter = a.Filter ?? state.NeedsYouFilter, UpdatedAt = a.Now },
+            (Focus: focus, Filter: routeFilter, Now: now));
+        AfterWrite();
+        return true;
     }
 
-    /// <summary>Marks a tab as disconnected so its route ages out after <see cref="NoeWebStreamingOptions.TabRouteTtl"/>.</summary>
-    public void MarkDisconnected(string cid, UserId? viewerId = null)
+    /// <summary>
+    /// Invalidates the route of a tab (an unknown or unparsable location): the tab keeps its filter and connection, but
+    /// a fat morph no longer re-renders a stale route for it.
+    /// </summary>
+    public bool Clear(UserId viewerId, string? cid)
     {
-        ArgumentException.ThrowIfNullOrEmpty(cid);
-        var key = new TabKey(viewerId?.Value ?? string.Empty, cid);
-        _activeTabs.TryRemove(key, out _);
-        if (_tabs.TryGetValue(key, out NoeTabFocus? found))
-            _tabs[key] = found with { UpdatedAt = timeProvider.GetUtcNow() };
-    }
+        if (!TryKey(viewerId, cid, out TabKey key))
+            return false;
 
-    /// <summary>Remembers the viewer's active Needs-you drawer filter so live SSE updates preserve it.</summary>
-    public void SetNeedsYouFilter(string cid, string? filter, UserId? viewerId = null)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(cid);
-        string normalized = filter is "unclaimed" or "mine" or "resolved" ? filter : "all";
-        _needsYouFilters[new TabKey(viewerId?.Value ?? string.Empty, cid)] = normalized;
-    }
-
-    public string? GetNeedsYouFilter(UserId viewerId, string? cid)
-    {
-        if (string.IsNullOrEmpty(cid))
-            return null;
-
-        if (_needsYouFilters.TryGetValue(new TabKey(viewerId.Value, cid), out string? scoped))
-            return scoped;
-
-        return _needsYouFilters.TryGetValue(new TabKey(string.Empty, cid), out string? fallback) ? fallback : null;
-    }
-
-    public bool TryGet(string? cid, out NoeTabFocus focus)
-    {
-        if (!string.IsNullOrEmpty(cid))
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        while (_tabs.TryGetValue(key, out TabState? state))
         {
-            var unscoped = new TabKey(string.Empty, cid);
-            if (TryGetByKey(unscoped, out focus))
+            if (state.Focus is null || _tabs.TryUpdate(key, state with { Focus = null, UpdatedAt = now }, state))
                 return true;
-
-            // If an active connection owns this cid, check its viewer-scoped entry too.
-            if (connections?.GetActive(cid) is { } active
-                && TryGetByKey(new TabKey(active.Viewer.UserId.Value, cid), out focus))
-            {
-                return true;
-            }
         }
 
-        focus = null!;
+        return true;
+    }
+
+    /// <summary>Marks a tab as actively connected so its state does not expire while idle on the same page.</summary>
+    public bool MarkConnected(string cid, UserId viewerId)
+    {
+        if (!TryKey(viewerId, cid, out TabKey key))
+            return false;
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        _tabs.AddOrUpdate(
+            key,
+            static (_, at) => new TabState(null, null, Connected: true, at),
+            static (_, state, at) => state with { Connected = true, UpdatedAt = at },
+            now);
+        AfterWrite();
+        return true;
+    }
+
+    /// <summary>Marks a tab as disconnected: its state ages out <see cref="NoeWebStreamingOptions.TabRouteTtl"/> from now.</summary>
+    public bool MarkDisconnected(string cid, UserId viewerId)
+    {
+        if (!TryKey(viewerId, cid, out TabKey key))
+            return false;
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        while (_tabs.TryGetValue(key, out TabState? state))
+        {
+            if (_tabs.TryUpdate(key, state with { Connected = false, UpdatedAt = now }, state))
+                return true;
+        }
+
         return false;
     }
+
+    /// <summary>Remembers the viewer's validated Needs-you drawer filter so live SSE updates and fat morphs preserve it.</summary>
+    /// <returns><see langword="false"/> when nothing was recorded (no viewer identity or invalid cid).</returns>
+    public bool SetNeedsYouFilter(string cid, string? filter, UserId viewerId)
+    {
+        if (!TryKey(viewerId, cid, out TabKey key))
+            return false;
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        _tabs.AddOrUpdate(
+            key,
+            static (_, a) => new TabState(null, a.Filter, Connected: false, a.Now),
+            static (_, state, a) => state with { NeedsYouFilter = a.Filter, UpdatedAt = a.Now },
+            (Filter: NormalizeFilter(filter), Now: now));
+        AfterWrite();
+        return true;
+    }
+
+    /// <summary>The drawer filter of the tab of <paramref name="viewerId"/>, or <see langword="null"/>; never another viewer's.</summary>
+    public string? GetNeedsYouFilter(UserId viewerId, string? cid) =>
+        TryGetLive(viewerId, cid, out TabState? state) ? state.NeedsYouFilter : null;
 
     /// <summary>Looks up a tab route scoped to <paramref name="viewerId"/>; never leaks another viewer's route.</summary>
     public bool TryGet(UserId viewerId, string? cid, out NoeTabFocus focus)
     {
-        if (!string.IsNullOrEmpty(cid))
-        {
-            if (TryGetByKey(new TabKey(viewerId.Value, cid), out focus))
-                return true;
-
-            // Refuse fallback if another viewer explicitly owns a viewer-scoped entry for this cid.
-            foreach (TabKey key in _tabs.Keys)
-            {
-                if (key.ViewerScope.Length > 0
-                    && string.Equals(key.Cid, cid, StringComparison.Ordinal)
-                    && !string.Equals(key.ViewerScope, viewerId.Value, StringComparison.Ordinal))
-                {
-                    focus = null!;
-                    return false;
-                }
-            }
-
-            // Fall back to unscoped entry (recorded by legacy callers) only if not bound to a different active viewer.
-            NoeSseConnection? active = connections?.GetActive(cid);
-            if ((active is null || active.Viewer.UserId == viewerId)
-                && TryGetByKey(new TabKey(string.Empty, cid), out focus))
-            {
-                return true;
-            }
-        }
-
-        focus = null!;
-        return false;
-    }
-
-    private void RecordCore(string viewerScope, string cid, NoeAppRoute route, ProjectId? projectId, ThreadId? threadId)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(cid);
-        ArgumentNullException.ThrowIfNull(route);
-        var key = new TabKey(viewerScope, cid);
-        _tabs[key] = new NoeTabFocus(route, projectId, threadId, timeProvider.GetUtcNow());
-        if (route.Get("filter") is { } filter)
-            _needsYouFilters[key] = filter is "unclaimed" or "mine" or "resolved" ? filter : "all";
-
-        if ((Interlocked.Increment(ref _writes) & 255) == 0 || _tabs.Count > options.Value.MaxTrackedTabs)
-            Prune();
-    }
-
-    private bool TryGetByKey(TabKey key, out NoeTabFocus focus)
-    {
-        if (_tabs.TryGetValue(key, out NoeTabFocus? found)
-            && (IsActive(key) || timeProvider.GetUtcNow() - found.UpdatedAt <= options.Value.TabRouteTtl))
+        if (TryGetLive(viewerId, cid, out TabState? state) && state.Focus is { } found)
         {
             focus = found;
             return true;
@@ -152,50 +142,72 @@ public sealed class NoeTabRouteRegistry(
         return false;
     }
 
-    private bool IsActive(TabKey key)
+    /// <summary>The filter values the drawer understands; anything else is <c>all</c>.</summary>
+    public static string NormalizeFilter(string? filter) =>
+        filter?.Trim().ToLowerInvariant() is { } normalized && normalized is "unclaimed" or "mine" or "resolved" ? normalized : "all";
+
+    private static bool TryKey(UserId viewerId, string? cid, out TabKey key)
     {
-        if (_activeTabs.ContainsKey(key))
+        key = default;
+        if (viewerId.Value.Length == 0 || !NoeConnectionIds.IsValid(cid))
+            return false;
+
+        key = new TabKey(viewerId.Value, cid);
+        return true;
+    }
+
+    private bool TryGetLive(UserId viewerId, string? cid, [NotNullWhen(true)] out TabState? state)
+    {
+        if (TryKey(viewerId, cid, out TabKey key) && _tabs.TryGetValue(key, out state)
+            && (IsActive(key, state) || timeProvider.GetUtcNow() - state.UpdatedAt <= options.Value.TabRouteTtl))
+        {
             return true;
+        }
 
-        if (key.ViewerScope.Length == 0 && _activeTabs.Keys.Any(k => string.Equals(k.Cid, key.Cid, StringComparison.Ordinal)))
-            return true;
-
-        if (connections?.GetActive(key.Cid) is { } active)
-            return key.ViewerScope.Length == 0 || string.Equals(active.Viewer.UserId.Value, key.ViewerScope, StringComparison.Ordinal);
-
+        state = null;
         return false;
+    }
+
+    private bool IsActive(TabKey key, TabState state) =>
+        state.Connected
+        || (connections?.GetActive(key.Cid) is { } active
+            && string.Equals(active.Viewer.UserId.Value, key.ViewerScope, StringComparison.Ordinal));
+
+    private void AfterWrite()
+    {
+        if ((Interlocked.Increment(ref _writes) & 255) == 0 || _tabs.Count > options.Value.MaxTrackedTabs)
+            Prune();
     }
 
     private void Prune()
     {
         NoeWebStreamingOptions o = options.Value;
         DateTimeOffset cutoff = timeProvider.GetUtcNow() - o.TabRouteTtl;
-        foreach (var (key, focus) in _tabs)
+        List<KeyValuePair<TabKey, TabState>>? evictable = null;
+        foreach (KeyValuePair<TabKey, TabState> pair in _tabs)
         {
-            if (!IsActive(key) && focus.UpdatedAt < cutoff)
-            {
-                _tabs.TryRemove(new KeyValuePair<TabKey, NoeTabFocus>(key, focus));
-                _needsYouFilters.TryRemove(key, out _);
-            }
+            if (IsActive(pair.Key, pair.Value))
+                continue;
+
+            if (pair.Value.UpdatedAt < cutoff)
+                _tabs.TryRemove(pair);
+            else
+                (evictable ??= []).Add(pair);
         }
 
         int excess = _tabs.Count - o.MaxTrackedTabs;
-        if (excess <= 0)
+        if (excess <= 0 || evictable is null)
             return;
 
-        // Evict disconnected tabs first; only touch active tabs if the hard cap is still exceeded.
-        foreach (var (key, focus) in _tabs
-                     .OrderBy(p => IsActive(p.Key) ? 1 : 0)
-                     .ThenBy(static p => p.Value.UpdatedAt)
-                     .Take(excess)
-                     .ToArray())
-        {
-            _tabs.TryRemove(new KeyValuePair<TabKey, NoeTabFocus>(key, focus));
-            _needsYouFilters.TryRemove(key, out _);
-        }
+        // Only disconnected tabs are evicted (oldest first); connected tabs keep their route and filter.
+        foreach (KeyValuePair<TabKey, TabState> pair in evictable.OrderBy(static p => p.Value.UpdatedAt).Take(excess))
+            _tabs.TryRemove(pair);
     }
 
     private readonly record struct TabKey(string ViewerScope, string Cid);
+
+    /// <summary>One tab's state; <see cref="UpdatedAt"/> is the last write and starts the TTL once disconnected.</summary>
+    private sealed record TabState(NoeTabFocus? Focus, string? NeedsYouFilter, bool Connected, DateTimeOffset UpdatedAt);
 }
 
 /// <summary>Project slug ↔ id ↔ Project Bot thread lookups over <see cref="INoeProjectionReader"/>.</summary>

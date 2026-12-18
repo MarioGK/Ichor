@@ -80,7 +80,10 @@
                 <RowTemplate Context="row">
                     @{
                         var scopeKey = SettingsFormatting.ScopeKey(row.Scope);
-                        var deletePath = $"/cmd/secrets/{SettingsFormatting.EscapeSegment(row.SecretId)}/delete";
+                        // The scope (and qualified scope id) travel with the delete: secrets in qualified provider,
+                        // MCP or webhook scopes cannot be found from their id alone.
+                        var deletePath = $"/cmd/secrets/{SettingsFormatting.EscapeSegment(row.SecretId)}/delete?scope={Uri.EscapeDataString(scopeKey)}"
+                            + (string.IsNullOrWhiteSpace(row.ScopeId) ? string.Empty : $"&scopeId={Uri.EscapeDataString(row.ScopeId)}");
                         var deleteAction = NoeDisplayHelpers.BuildDatastarAction("post", deletePath);
                     }
                     <tr data-secret-id="@row.SecretId" data-secret-scope="@scopeKey">

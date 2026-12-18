@@ -580,6 +580,9 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             ]
         };
 
+        // Crew chips and subagent rows open these threads in the side pane (and at /p/noe/t/{id}).
+        SeedCrewAndSubagentThreads(noeCrew, noePow, noePowDetail);
+
         var h1 = new HandlerId("hdl-default-pr-flow");
         var h1v = new HandlerVersionId("hv-default-pr-flow-4");
         var h2 = new HandlerId("hdl-check-failure-triage");
@@ -1775,8 +1778,8 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
         return new SidebarProjection(
             projectSummaries,
             needsYouList,
-            TotalWorkingThreads: _threads.Values.Count(static t => t.Status == ThreadStatus.Working),
-            TotalFailedThreads: _threads.Values.Count(static t => t.Status == ThreadStatus.Failed),
+            TotalWorkingThreads: _threads.Values.Count(static t => IsConversationThread(t) && t.Status == ThreadStatus.Working),
+            TotalFailedThreads: _threads.Values.Count(static t => IsConversationThread(t) && t.Status == ThreadStatus.Failed),
             activeSandboxes,
             sleepingSandboxes,
             _revision);
@@ -1798,6 +1801,119 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
         DateTimeOffset UpdatedAt);
 
     private sealed record NeedsYouStateEntry(NeedsYouSummary Summary, SeededNeedsYouMeta Meta);
+
+    // Specialist crew and subagent threads are reported by their parent bot's crew/swarm badges, not counted twice.
+    private static bool IsConversationThread(ChatThreadState thread) => thread.Kind is not (ThreadKind.Specialist or ThreadKind.Subagent);
+
+    private static readonly IReadOnlyDictionary<string, (string Picked, string Latest)> CrewTranscripts =
+        new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+        {
+            ["pm"] = (
+                "Scoped U01 into 18 flash tasks across coding and QA. Acceptance criteria are pinned to the multiplexed SSE replay contract.",
+                "Waiting on Mario: confirm the 10k-event / 4 MiB lag threshold before the QA matrix runs."),
+            ["coding"] = (
+                "Implementing `TopicConnectionManager` cursor retention with a 10-minute TTL and atomic focus swaps.",
+                "12 subtasks done, 5 running. Next: expiry boundary assertions in `CursorRetentionPruner`."),
+            ["qa"] = (
+                "Running the retention-floor matrix: behind-floor resume, lag overflow and empty-reset cursor parity.",
+                "4 suites green so far; 2 subagents still running the reconnect cases."),
+            ["review"] = (
+                "Reviewed round 3 of PR #142: one open finding on replay batching, no protected paths touched.",
+                "Idle until round 4 lands; the round 3 proof of work is attached to this thread."),
+        };
+
+    /// <summary>
+    /// Seeds a thread for every Noe crew member (<c>thr-crew-*</c>) and every swarm subagent (<c>agt-01…04</c>) so the
+    /// side pane can open their transcripts. Sequence numbers stay below the Project Bot seeds' successors.
+    /// </summary>
+    private void SeedCrewAndSubagentThreads(IReadOnlyList<CrewMemberSummary> crew, PowSummary botPow, SeededPowDetail botPowDetail)
+    {
+        long seq = 111;
+        foreach (CrewMemberSummary member in crew)
+        {
+            NoeSpecialistRole role = ProjectionViewModelMapper.ToSpecialistRole(member.Role);
+            (string picked, string latest) = CrewTranscripts.TryGetValue(member.Role, out var lines)
+                ? lines
+                : ($"{member.DisplayLabel} picked up its share of the round.", $"{member.DisplayLabel} is {member.Status.ToString().ToLowerInvariant()}.");
+            string first = $"blk-{member.ThreadId.Value}-1";
+            string second = $"blk-{member.ThreadId.Value}-2";
+            List<MessageBlockProjection> blocks =
+            [
+                new(first, seq, "assistant", member.DisplayLabel, picked, null, false, false, true, member.UpdatedAt.AddMinutes(-6), 38),
+                new(second, seq + 1, "assistant", member.DisplayLabel, latest, null, false, false, true, member.UpdatedAt, 41),
+            ];
+            seq += 10;
+
+            // The review specialist carries its own proof of work (a review pass over the same round).
+            PowSummary? pow = role == NoeSpecialistRole.Review
+                ? botPow with { PowId = new PowId("pow-noe-142-r3-review"), UpdatedAt = member.UpdatedAt }
+                : null;
+            SeededPowDetail? powDetail = pow is null ? null : botPowDetail with { PowId = pow.PowId, Title = "Round 3 · Review pass" };
+
+            _threads[member.ThreadId] = new ChatThreadState(
+                SeededIds.ProjectNoe,
+                "noe",
+                member.ThreadId,
+                $"{member.DisplayLabel} specialist",
+                ThreadKind.Specialist,
+                member.Status,
+                ThreadVisibility.Active,
+                OwnerEpoch.New(),
+                NoeAccentViolet,
+                blocks,
+                new Dictionary<string, SeededMessageMeta>(StringComparer.Ordinal)
+                {
+                    [first] = new(first, Specialist: role, AuthorInitials: NoeDisplayHelpers.GetInitials(member.DisplayLabel)),
+                    [second] = new(second, Specialist: role, AuthorInitials: NoeDisplayHelpers.GetInitials(member.DisplayLabel)),
+                },
+                [],
+                [],
+                new Dictionary<string, SeededSwarmDetail>(StringComparer.Ordinal),
+                LatestPow: pow,
+                PowDetail: powDetail,
+                HasMoreHistory: false,
+                StackLabel: null,
+                StackIndex: 0,
+                StackTotal: 0,
+                TypingLabel: null,
+                Wake: null);
+        }
+
+        seq = 151;
+        foreach (SeededSubagentDetail agent in _subagents)
+        {
+            if (!ThreadId.TryParse(agent.SubagentId, out ThreadId threadId))
+                continue;
+
+            string block = $"blk-{agent.SubagentId}-1";
+            _threads[threadId] = new ChatThreadState(
+                SeededIds.ProjectNoe,
+                "noe",
+                threadId,
+                agent.Label,
+                ThreadKind.Subagent,
+                agent.Status,
+                ThreadVisibility.Active,
+                OwnerEpoch.New(),
+                NoeAccentViolet,
+                [new(block, seq++, "assistant", agent.Label, agent.CurrentTask + ".", null, false, false, true, _baseTime.AddMinutes(-3), 40)],
+                new Dictionary<string, SeededMessageMeta>(StringComparer.Ordinal)
+                {
+                    [block] = new(block, Specialist: agent.Role, AuthorInitials: NoeDisplayHelpers.GetInitials(agent.Label)),
+                },
+                [],
+                [],
+                new Dictionary<string, SeededSwarmDetail>(StringComparer.Ordinal),
+                LatestPow: null,
+                PowDetail: null,
+                HasMoreHistory: false,
+                StackLabel: null,
+                StackIndex: 0,
+                StackTotal: 0,
+                TypingLabel: null,
+                Wake: null);
+        }
+    }
 
     private sealed record ChatThreadState(
         ProjectId ProjectId,

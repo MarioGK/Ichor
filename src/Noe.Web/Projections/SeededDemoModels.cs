@@ -68,6 +68,16 @@ public interface ISeededDemoMutator
         out NeedsYouSummary? updated,
         out string? error);
 
+    /// <summary>
+    /// Moves an open (or the actor's claimed) request to <see cref="NeedsYouState.Dismissed"/> without recording any
+    /// answer text; resolved requests and requests claimed by someone else are refused.
+    /// </summary>
+    bool DismissNeedsYou(
+        RequestId requestId,
+        UserId actor,
+        out NeedsYouSummary? updated,
+        out string? error);
+
     bool TryTriageFinding(
         FindingId findingId,
         FindingTriage triage,

@@ -344,7 +344,7 @@ public sealed partial class ChatPagesTests
         });
         var pageDecoded = RazorTestHarness.Decode(pageHtml);
         AssertCleanStaticSsr(pageHtml, pageDecoded);
-        Assert.Contains("@get('/frag/p/noe/pane/drive?page=pg-sse-spec')", pageDecoded, StringComparison.Ordinal);
+        Assert.Contains("@get('/frag/p/noe/pane/library?page=pg-sse-spec')", pageDecoded, StringComparison.Ordinal);
     }
 
     [Fact]

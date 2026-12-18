@@ -695,7 +695,9 @@ public sealed partial class NoeWebTransportTests
 
         string cid = Attr(html, "noe-sse", "data-cid");
         Assert.True(NoeConnectionIds.IsValid(cid));
-        Assert.Equal($"@get('/sse/app?cid={cid}&rev=0')", Attr(html, "noe-sse", "data-init"));
+        // No known stream position: the URL carries no rev (rev=0 would replay the whole stream).
+        Assert.Equal($"@get('/sse/app?cid={cid}')", Attr(html, "noe-sse", "data-init"));
+        Assert.DoesNotContain("data-rev=", html, StringComparison.Ordinal);
         Assert.Equal(Attr(html, "noe-sse", "data-init"), Attr(html, "noe-sse", "data-on:noe-reconnect__window"));
         Assert.Contains("<main id=\"main\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"noe-shell\"", html, StringComparison.Ordinal);

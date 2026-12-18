@@ -140,7 +140,8 @@ public sealed partial class SettingsPagesTests
         Assert.Contains("Rotate vault key", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/secrets/set', {contentType: 'form'})", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/secrets/rotate')", html, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/secrets/sec-gh-app-key/delete')", html, StringComparison.Ordinal);
+        // Deletes carry their scope (FX-WEB-AUTH #4): secrets in qualified scopes cannot be found from the id alone.
+        Assert.Contains("@post('/cmd/secrets/sec-gh-app-key/delete?scope=global')", html, StringComparison.Ordinal);
         Assert.Contains("vk-2026-q4-01", html, StringComparison.Ordinal);
         Assert.Contains("fmt v1", html, StringComparison.Ordinal);
         Assert.Contains("TrustedAdmin", html, StringComparison.Ordinal);

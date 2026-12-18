@@ -142,7 +142,8 @@ public sealed partial class SidePanePagesTests
         Assert.Contains("Take over", takeOverHtml, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/threads/thr-noe-bot/takeover')", takeOverHtml, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/threads/thr-noe-bot/compact')", takeOverHtml, StringComparison.Ordinal);
-        Assert.Contains("@get('/frag/threads/thr-noe-bot/history?before=101')", takeOverHtml, StringComparison.Ordinal);
+        // "Load earlier" targets the pane's transcript, never the main conversation (FX-WEB-AUTH #3).
+        Assert.Contains("@get('/frag/threads/thr-noe-bot/history?before=101&target=pane')", takeOverHtml, StringComparison.Ordinal);
         Assert.Contains("<strong>TopicConnectionManager</strong>", takeOverHtml, StringComparison.Ordinal);
         Assert.Contains("noe-cost-chip", takeOverHtml, StringComparison.Ordinal);
         Assert.Contains("noe-specialist", takeOverHtml, StringComparison.Ordinal);
