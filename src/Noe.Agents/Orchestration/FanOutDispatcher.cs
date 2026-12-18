@@ -239,7 +239,7 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         }
         finally
         {
-            await ReacquireParentPermitsAsync(parentSemaphoreLease, parentPermitLease, CancellationToken.None)
+            await ReacquireParentPermitsAsync(parentSemaphoreLease, parentPermitLease, ct)
                 .ConfigureAwait(false);
         }
     }
@@ -342,6 +342,9 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         SemaphoreLease? semLease = null;
         PermitLease? aimdLease = null;
         WorktreeMutationLease? wtLease = null;
+        using var expiry = new CancellationTokenSource(Timeout.InfiniteTimeSpan, _time);
+        using var branch = CancellationTokenSource.CreateLinkedTokenSource(batchCt, expiry.Token);
+        var renewal = Task.CompletedTask;
 
         try
         {
@@ -353,7 +356,16 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
             if (_aimdGovernor is not null)
             {
-                aimdLease = await _aimdGovernor.AcquireAsync(plan.Routing.Wire.Endpoint, batchCt).ConfigureAwait(false);
+                try
+                {
+                    aimdLease = await _aimdGovernor.AcquireAsync(plan.Routing.Wire.Endpoint, batchCt).ConfigureAwait(false);
+                }
+                catch
+                {
+                    semLease?.Dispose();
+                    semLease = null;
+                    throw;
+                }
             }
 
             // Acquire worktree lease: exclusive Write for canEditRepo, shared Read for read-only branches.
@@ -381,15 +393,13 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                 return new BranchExecutionRecord(null);
             }
 
+            if (_options.DefaultBranchTimeout is { } timeout)
+                branch.CancelAfter(timeout);
+            var runToken = branch.Token;
+            renewal = RenewBranchLeaseAsync(wtLease, expiry, branch);
+
             batch.MarkRunning(branchKey, plan.ChildThreadId);
             batch.NotifyProgress();
-
-            using var timeoutCts = _options.DefaultBranchTimeout is { } timeout
-                ? CancellationTokenSource.CreateLinkedTokenSource(batchCt)
-                : null;
-            if (timeoutCts is not null && _options.DefaultBranchTimeout is { } t)
-                timeoutCts.CancelAfter(t);
-            var runToken = timeoutCts?.Token ?? batchCt;
 
             BranchRunResult? lastResult = null;
             string? retryHint = null;
@@ -404,6 +414,10 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                     ? plan.Branch.Prompt
                     : $"{plan.Branch.Prompt}\n\n[Format correction required: {retryHint}]";
 
+                // Each attempt can mutate the worktree. Fence it against expiry and takeover.
+                runToken.ThrowIfCancellationRequested();
+                wtLease = await _leaseManager.RequireValidLeaseAsync(
+                    wtLease, plan.CanonicalWorktreePath, leaseMode, runToken).ConfigureAwait(false);
                 var context = new BranchRunContext(
                     RequestId: batch.Request.RequestId,
                     WorkItemId: batch.Request.WorkItemId,
@@ -420,9 +434,16 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                     CausationDepth: batch.Request.CausationDepth,
                     OwnerEpoch: batch.Request.ParentOwnerEpoch,
                     Attempt: attempt,
-                    RetryHint: retryHint);
+                    RetryHint: retryHint)
+                {
+                    LeaseManager = _leaseManager
+                };
 
                 lastResult = await _runner.RunAsync(context, runToken).ConfigureAwait(false);
+                runToken.ThrowIfCancellationRequested();
+                if (lastResult is null)
+                    break;
+
                 totalCost += lastResult.CostUsd;
                 totalIn += lastResult.InputTokens;
                 totalOut += lastResult.OutputTokens;
@@ -442,7 +463,7 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                     break;
                 }
 
-                if (!lastResult.Succeeded)
+                if (!lastResult.Succeeded || !string.IsNullOrWhiteSpace(lastResult.ErrorMessage))
                 {
                     break;
                 }
@@ -495,7 +516,13 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                 CostUsd = totalCost,
             };
 
-            if (aggregated.Succeeded)
+            await _leaseManager.RequireValidLeaseAsync(
+                wtLease, plan.CanonicalWorktreePath, leaseMode, runToken).ConfigureAwait(false);
+            runToken.ThrowIfCancellationRequested();
+            var validPort = plan.Branch.Role is not (ContractRole.Qa or ContractRole.Review)
+                || (aggregated.OutputPort is { } port && plan.Specialist.OutputPorts.Contains(port, StringComparer.Ordinal));
+            if (aggregated.Succeeded && string.IsNullOrWhiteSpace(aggregated.ErrorMessage) && validPort
+                && (aggregated.OutputPort != "pass" || aggregated.FaultKind is null))
             {
                 aimdLease?.ReportSuccess();
                 batch.MarkCompleted(
@@ -542,13 +569,50 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         }
         finally
         {
-            if (wtLease is not null)
+            try
             {
-                await _leaseManager.ReleaseAsync(wtLease, CancellationToken.None).ConfigureAwait(false);
+                await branch.CancelAsync().ConfigureAwait(false);
+                await renewal.ConfigureAwait(false);
             }
+            finally
+            {
+                aimdLease?.Dispose();
+                semLease?.Dispose();
+                if (wtLease is not null)
+                    await _leaseManager.ReleaseAsync(wtLease, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
 
-            aimdLease?.Dispose();
-            semLease?.Dispose();
+    private async Task RenewBranchLeaseAsync(
+        WorktreeMutationLease lease, CancellationTokenSource expiry, CancellationTokenSource branch)
+    {
+        try
+        {
+            while (!branch.IsCancellationRequested)
+            {
+                // A separate deadline also fences a renewal whose storage call stalls.
+                var remaining = lease.ExpiresAt - _time.GetUtcNow();
+                if (remaining <= TimeSpan.Zero)
+                {
+                    await branch.CancelAsync().ConfigureAwait(false);
+                    return;
+                }
+                expiry.CancelAfter(remaining);
+                var delay = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, remaining.Ticks / 3));
+                await Task.Delay(delay, _time, branch.Token).ConfigureAwait(false);
+                lease = await _leaseManager.RenewAsync(lease, lease.OwnerEpoch,
+                    cancellationToken: branch.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (branch.IsCancellationRequested)
+        {
+            // The branch ended or its deadline elapsed.
+        }
+        catch (Exception)
+        {
+            // A revoked lease or a failed renewal must stop the runner immediately.
+            await branch.CancelAsync().ConfigureAwait(false);
         }
     }
 
@@ -644,14 +708,19 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         PermitLease? parentPermitLease,
         CancellationToken ct)
     {
-        if (parentPermitLease is not null && !parentPermitLease.IsDisposed)
-        {
-            await parentPermitLease.ReacquireAfterChildrenAsync(ct).ConfigureAwait(false);
-        }
-
-        if (parentSemaphoreLease is not null && !parentSemaphoreLease.IsDisposed)
-        {
+        // Use the same order as child acquisition. Never hold a provider permit while waiting for a turn.
+        if (parentSemaphoreLease is { IsDisposed: false })
             await parentSemaphoreLease.ReacquireAfterChildrenAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            if (parentPermitLease is { IsDisposed: false })
+                await parentPermitLease.ReacquireAfterChildrenAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            parentSemaphoreLease?.ReleaseWhileWaitingForChildren();
+            throw;
         }
     }
 

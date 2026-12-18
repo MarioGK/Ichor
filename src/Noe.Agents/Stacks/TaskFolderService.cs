@@ -23,8 +23,7 @@ public sealed class TaskFolderService : ITaskFolderService
     private readonly TimeProvider _timeProvider;
     private readonly TaskFolderServiceOptions _options;
 
-    private readonly ConcurrentDictionary<WorkItemId, ActiveTaskFolderRuntime> _activeRuntimes = new();
-    private readonly ConcurrentDictionary<(WorkItemId WorkItemId, ProjectId ProjectId), GitRevision> _recordedMergeCommits = new();
+    private readonly ConcurrentDictionary<WorkItemId, WorktreeLeaseGroup> _activeLeases = new();
 
     public TaskFolderService(
         ITaskFolderStore store,
@@ -49,7 +48,7 @@ public sealed class TaskFolderService : ITaskFolderService
         _store.ListByWorkspaceAsync(workspaceId, ct);
 
     public WorktreeLeaseGroup? GetActiveLeaseGroup(WorkItemId workItemId) =>
-        _activeRuntimes.TryGetValue(workItemId, out var runtime) ? runtime.LeaseGroup : null;
+        _activeLeases.GetValueOrDefault(workItemId);
 
     public async Task<NoeResult<TaskFolderDescriptor>> CreateFolderAsync(TaskFolderDescriptor descriptor, CancellationToken ct)
     {
@@ -190,7 +189,7 @@ public sealed class TaskFolderService : ITaskFolderService
             now,
             now);
 
-        var saved = await _store.TryCreateAsync(descriptor, ct).ConfigureAwait(false);
+        var saved = await _store.TryCreateAsync(descriptor, ct, provisioned: true).ConfigureAwait(false);
         if (!saved.IsSuccess)
         {
             await leaseGroup.DisposeAsync().ConfigureAwait(false);
@@ -198,7 +197,7 @@ public sealed class TaskFolderService : ITaskFolderService
             return saved;
         }
 
-        _activeRuntimes[request.WorkItemId] = new ActiveTaskFolderRuntime(gitFolder, leaseGroup);
+        _activeLeases[request.WorkItemId] = leaseGroup;
         return saved;
     }
 
@@ -244,15 +243,9 @@ public sealed class TaskFolderService : ITaskFolderService
             var group = await _leaseManager.AcquireAllAsync(requests, waitTimeout ?? _options.DefaultLeaseWaitTimeout, ct)
                 .ConfigureAwait(false);
 
-            if (_activeRuntimes.TryGetValue(workItemId, out var existingRuntime))
-            {
-                await existingRuntime.LeaseGroup.DisposeAsync().ConfigureAwait(false);
-                _activeRuntimes[workItemId] = existingRuntime with { LeaseGroup = group };
-            }
-            else
-            {
-                _activeRuntimes[workItemId] = new ActiveTaskFolderRuntime(GitFolder: null, LeaseGroup: group);
-            }
+            if (_activeLeases.TryGetValue(workItemId, out var previous))
+                await previous.DisposeAsync().ConfigureAwait(false);
+            _activeLeases[workItemId] = group;
 
             return NoeResult<WorktreeLeaseGroup>.Success(group);
         }
@@ -281,6 +274,13 @@ public sealed class TaskFolderService : ITaskFolderService
         if (entryError is not null)
             return NoeResult<TaskFolderDescriptor>.Failure(entryError);
 
+        entry = entry with
+        {
+            RepositoryId = entry.RepositoryId.Trim(),
+            RelativePath = entry.RelativePath.Trim(),
+            WorktreeId = entry.WorktreeId.Trim()
+        };
+
         NoeError? updateError = null;
         var updated = await _store.UpdateAsync(workItemId, existing =>
         {
@@ -296,7 +296,7 @@ public sealed class TaskFolderService : ITaskFolderService
             {
                 if (i == idx)
                     continue;
-                if (string.Equals(list[i].RelativePath, entry.RelativePath.Trim(), StringComparison.Ordinal))
+                if (string.Equals(list[i].RelativePath, entry.RelativePath, StringComparison.Ordinal))
                 {
                     updateError = new NoeError(NoeErrorCode.ValidationFailed, $"Duplicate repository slug '{entry.RelativePath}' in task folder.");
                     return existing;
@@ -308,12 +308,14 @@ public sealed class TaskFolderService : ITaskFolderService
                 }
             }
 
-            list[idx] = entry with
+            var samePr = StoredTaskFolder.SamePr(list[idx], entry);
+            if (entry.IsMerged && (!samePr || !list[idx].IsMerged))
             {
-                RepositoryId = entry.RepositoryId.Trim(),
-                RelativePath = entry.RelativePath.Trim(),
-                WorktreeId = entry.WorktreeId.Trim()
-            };
+                updateError = new NoeError(NoeErrorCode.ValidationFailed, "A confirmed merge outcome is required to mark a PR merged.");
+                return existing;
+            }
+
+            list[idx] = entry with { IsMerged = samePr && list[idx].IsMerged };
 
             return existing with
             {
@@ -341,31 +343,30 @@ public sealed class TaskFolderService : ITaskFolderService
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        var existing = await _store.GetAsync(workItemId, ct).ConfigureAwait(false);
+        var existing = await _store.GetRecordAsync(workItemId, ct).ConfigureAwait(false);
         if (existing is null)
             return NoeResult<bool>.Failure(NoeErrorCode.NotFound, $"Task folder '{workItemId.Value}' was not found.");
 
-        if (_activeRuntimes.TryRemove(workItemId, out var runtime))
-        {
-            await runtime.LeaseGroup.DisposeAsync().ConfigureAwait(false);
+        // Git refuses removal while leased. The durable cleanup target survives lease release,
+        // failed cleanup, and a process restart. Never clean up a descriptor-only registration.
+        if (_activeLeases.TryRemove(workItemId, out var leases))
+            await leases.DisposeAsync().ConfigureAwait(false);
 
-            if (cleanupWorktrees && runtime.GitFolder is not null && _gitFolders is not null)
+        if (cleanupWorktrees && existing.Provisioned)
+        {
+            if (_gitFolders is null || _gitFolders.GetTaskPath(workItemId.Value) != existing.Folder.FolderPath)
+                return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "The configured Git root does not match the provisioned task folder.");
+            try
             {
-                try
-                {
-                    await _gitFolders.CleanupAsync(runtime.GitFolder.TaskId, forceCleanup, ct).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is WorktreeDirtyException or IOException or InvalidOperationException)
-                {
-                    return NoeResult<bool>.Failure(NoeErrorCode.Conflict, $"Failed to clean up task folder worktrees: {ex.Message}");
-                }
+                await _gitFolders.CleanupAsync(workItemId.Value, forceCleanup, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is WorktreeDirtyException or IOException or InvalidOperationException)
+            {
+                return NoeResult<bool>.Failure(NoeErrorCode.Conflict, $"Failed to clean up task folder worktrees: {ex.Message}");
             }
         }
 
         var deleted = await _store.DeleteAsync(workItemId, ct).ConfigureAwait(false);
-        foreach (var repo in existing.Repositories)
-            _recordedMergeCommits.TryRemove((workItemId, repo.ProjectId), out _);
-
         return NoeResult<bool>.Success(deleted);
     }
 
@@ -408,36 +409,12 @@ public sealed class TaskFolderService : ITaskFolderService
         if (string.IsNullOrEmpty(request.PolicyDigest.Value))
             return NoeResult<TaskFolderMergeOutcome>.Failure(NoeErrorCode.ValidationFailed, "PolicyDigest is required.");
 
-        var folder = await _store.GetAsync(request.WorkItemId, ct).ConfigureAwait(false);
-        if (folder is null)
+        var batch = await _store.UpdateRecordAsync(request.WorkItemId, record => PrepareBatch(record, request), ct)
+            .ConfigureAwait(false);
+        if (batch is null)
             return NoeResult<TaskFolderMergeOutcome>.Failure(NoeErrorCode.NotFound, $"Task folder '{request.WorkItemId.Value}' was not found.");
 
-        var ordered = folder.Repositories
-            .OrderBy(r => r.MergeOrder)
-            .ThenBy(r => r.RelativePath, StringComparer.Ordinal)
-            .ToArray();
-
-        var unmerged = ordered.Where(r => !r.IsMerged).ToArray();
-        if (unmerged.Length == 0)
-        {
-            return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
-                folder.WorkItemId,
-                folder.MergePolicy,
-                TaskFolderMergeStatus.AllMerged,
-                RaisesNeedsYou: false,
-                NeedsYouKind: null,
-                AlreadyMergedPrs: [],
-                FailedPr: null,
-                SkippedPrs: [],
-                RevertActions: [],
-                UpdatedFolder: folder,
-                Summary: "All repositories in the task folder are already merged.",
-                CompletedAtUtc: _timeProvider.GetUtcNow()));
-        }
-
-        return folder.MergePolicy == StackMergePolicy.AllOrNone
-            ? await ExecuteAllOrNoneMergeAsync(folder, unmerged, request, mergeExecutor, ct).ConfigureAwait(false)
-            : await ExecuteIndependentMergeAsync(folder, ordered, unmerged, request, mergeExecutor, ct).ConfigureAwait(false);
+        return await ExecuteBatchAsync(batch, request, mergeExecutor, ct).ConfigureAwait(false);
     }
 
     public string GeneratePrBodyFooter(TaskFolderDescriptor folder, ProjectId? currentProjectId = null, string? taskIdOverride = null) =>
@@ -450,276 +427,196 @@ public sealed class TaskFolderService : ITaskFolderService
         string? taskIdOverride = null) =>
         PrBodyFooterGenerator.UpsertTaskFolderFooter(existingBody, folder, currentProjectId, taskIdOverride);
 
-    private async Task<NoeResult<TaskFolderMergeOutcome>> ExecuteAllOrNoneMergeAsync(
-        TaskFolderDescriptor folder,
-        TaskFolderRepoEntry[] unmerged,
-        TaskFolderMergeRequest request,
-        IMergeExecutor mergeExecutor,
-        CancellationToken ct)
+    private static StoredTaskFolder PrepareBatch(StoredTaskFolder record, TaskFolderMergeRequest request)
     {
-        // AllOrNone gate: hold EVERY merge until ALL unmerged repos have Verified rounds and complete PR metadata.
-        var notReady = unmerged.Where(r => !IsReadyForMerge(r, out _)).ToArray();
-        if (notReady.Length > 0)
-        {
-            var skipped = unmerged.Select(r =>
-            {
-                var reason = IsReadyForMerge(r, out var notReadyReason)
-                    ? $"Held by all-or-none policy waiting for {notReady.Length} unverified repository(ies)."
-                    : notReadyReason!;
-                return new SkippedTaskRepoPr(r.ProjectId, r.RepositoryId, r.MergeOrder, r.PrNumber, r.VerificationState, reason);
-            }).ToArray();
+        var remaining = record.Folder.Repositories.Where(r => !r.IsMerged).ToArray();
+        if (remaining.Length == 0 || (record.Folder.MergePolicy == StackMergePolicy.AllOrNone &&
+            remaining.Any(r => !IsReadyForMerge(r, out _))))
+            return record;
 
-            return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
-                folder.WorkItemId,
-                folder.MergePolicy,
-                TaskFolderMergeStatus.HeldWaitingForVerification,
-                RaisesNeedsYou: false,
-                NeedsYouKind: null,
-                AlreadyMergedPrs: [],
-                FailedPr: null,
-                SkippedPrs: Array.AsReadOnly(skipped),
-                RevertActions: [],
-                UpdatedFolder: folder,
-                Summary: $"Held all {unmerged.Length} repository merge(s) under all-or-none policy; {notReady.Length} repository(ies) not yet verified.",
-                CompletedAtUtc: _timeProvider.GetUtcNow()));
+        // Reserve every member before the first external call. Completed batches have no
+        // unfinished members, so their merge commits cannot leak into a later batch's reverts.
+        var progress = record.Progress;
+        var batchId = record.ActiveBatchId ?? Guid.NewGuid();
+        foreach (var repo in remaining)
+        {
+            if (string.IsNullOrEmpty(progress.GetValueOrDefault(repo.ProjectId)?.BaseBranch) && IsReadyForMerge(repo, out _))
+                progress = progress.SetItem(repo.ProjectId, new TaskRepoMergeProgress(
+                    batchId, ResolveBaseBranch(request, repo.ProjectId)));
         }
 
-        var currentFolder = folder;
-        var merged = new List<MergedTaskRepoPr>(unmerged.Length);
-
-        for (var i = 0; i < unmerged.Length; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var repo = unmerged[i];
-            var baseBranch = ResolveBaseBranch(request, repo.ProjectId);
-            var mergeRequest = BuildMergeRequest(request, repo, baseBranch);
-
-            var mergeResult = await mergeExecutor.ExecuteMergeAsync(mergeRequest, ct).ConfigureAwait(false);
-            if (IsMergeSucceeded(mergeResult, out var outcome, out var failureReason))
-            {
-                var mergeCommitSha = outcome!.MergeCommitSha ?? repo.HeadSha!.Value;
-                _recordedMergeCommits[(folder.WorkItemId, repo.ProjectId)] = mergeCommitSha;
-                currentFolder = await MarkRepoMergedAsync(currentFolder.WorkItemId, repo.ProjectId, ct).ConfigureAwait(false)
-                    ?? currentFolder;
-
-                merged.Add(new MergedTaskRepoPr(
-                    repo.ProjectId,
-                    repo.RepositoryId,
-                    repo.MergeOrder,
-                    repo.PrNumber!.Value,
-                    repo.HeadSha!.Value,
-                    mergeCommitSha,
-                    outcome));
-                continue;
-            }
-
-            // Failure at index i: IMMEDIATELY STOP — never attempt repos i+1..n-1.
-            var failedPr = new FailedTaskRepoPr(
-                repo.ProjectId,
-                repo.RepositoryId,
-                repo.MergeOrder,
-                repo.PrNumber!.Value,
-                repo.HeadSha!.Value,
-                mergeResult.IsSuccess ? mergeResult.Value.Status : null,
-                mergeResult.IsSuccess ? null : mergeResult.Error,
-                failureReason!,
-                mergeResult.IsSuccess ? mergeResult.Value : null);
-
-            var skippedRemaining = unmerged
-                .Skip(i + 1)
-                .Select(r => new SkippedTaskRepoPr(
-                    r.ProjectId,
-                    r.RepositoryId,
-                    r.MergeOrder,
-                    r.PrNumber,
-                    r.VerificationState,
-                    $"Stopped after earlier repository '{repo.RepositoryId}' (PR #{repo.PrNumber}) failed to merge."))
-                .ToArray();
-
-            if (merged.Count > 0)
-            {
-                // Non-atomic cross-repo partial failure (§20.9): raise Needs you with ready-to-submit revert-PR actions!
-                var mergedWithRevert = new List<MergedTaskRepoPr>(merged.Count);
-                var revertActions = new List<RevertPrAction>(merged.Count);
-
-                foreach (var item in merged)
-                {
-                    var itemBaseBranch = ResolveBaseBranch(request, item.ProjectId);
-                    var revert = BuildRevertPrAction(folder.WorkItemId, item, failedPr, itemBaseBranch);
-                    mergedWithRevert.Add(item with { RevertAction = revert });
-                    revertActions.Add(revert);
-                }
-
-                // Present revert actions in reverse merge order so rolling back undoes dependencies cleanly.
-                revertActions.Reverse();
-
-                return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
-                    folder.WorkItemId,
-                    folder.MergePolicy,
-                    TaskFolderMergeStatus.PartialFailureNeedsYou,
-                    RaisesNeedsYou: true,
-                    NeedsYouKind: NeedsYouKind.Error,
-                    AlreadyMergedPrs: Array.AsReadOnly(mergedWithRevert.ToArray()),
-                    FailedPr: failedPr,
-                    SkippedPrs: Array.AsReadOnly(skippedRemaining),
-                    RevertActions: Array.AsReadOnly(revertActions.ToArray()),
-                    UpdatedFolder: currentFolder,
-                    Summary: $"Partial cross-repo merge failure: {mergedWithRevert.Count} PR(s) already merged before '{failedPr.RepositoryId}' PR #{failedPr.PrNumber} failed ({failedPr.Reason}); {skippedRemaining.Length} remaining PR(s) stopped. Human action required (revert-PR actions prepared).",
-                    CompletedAtUtc: _timeProvider.GetUtcNow()));
-            }
-
-            var needsYouKind = mergeResult.IsSuccess ? mergeResult.Value.NeedsYouKind : null;
-            return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
-                folder.WorkItemId,
-                folder.MergePolicy,
-                TaskFolderMergeStatus.FailedBeforeAnyMerge,
-                RaisesNeedsYou: needsYouKind is not null,
-                NeedsYouKind: needsYouKind,
-                AlreadyMergedPrs: [],
-                FailedPr: failedPr,
-                SkippedPrs: Array.AsReadOnly(skippedRemaining),
-                RevertActions: [],
-                UpdatedFolder: currentFolder,
-                Summary: $"Merge failed on first repository '{failedPr.RepositoryId}' PR #{failedPr.PrNumber} before any repository merged ({failedPr.Reason}).",
-                CompletedAtUtc: _timeProvider.GetUtcNow()));
-        }
-
-        return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
-            folder.WorkItemId,
-            folder.MergePolicy,
-            TaskFolderMergeStatus.AllMerged,
-            RaisesNeedsYou: false,
-            NeedsYouKind: null,
-            AlreadyMergedPrs: Array.AsReadOnly(merged.ToArray()),
-            FailedPr: null,
-            SkippedPrs: [],
-            RevertActions: [],
-            UpdatedFolder: currentFolder,
-            Summary: $"Merged all {merged.Count} repository PR(s) in declared order.",
-            CompletedAtUtc: _timeProvider.GetUtcNow()));
+        return progress == record.Progress ? record : record with { Progress = progress };
     }
 
-    private async Task<NoeResult<TaskFolderMergeOutcome>> ExecuteIndependentMergeAsync(
-        TaskFolderDescriptor folder,
-        TaskFolderRepoEntry[] allOrdered,
-        TaskFolderRepoEntry[] unmerged,
-        TaskFolderMergeRequest request,
-        IMergeExecutor mergeExecutor,
-        CancellationToken ct)
+    private async Task<NoeResult<TaskFolderMergeOutcome>> ExecuteBatchAsync(
+        StoredTaskFolder batch, TaskFolderMergeRequest request, IMergeExecutor mergeExecutor, CancellationToken ct)
     {
-        var currentFolder = folder;
+        var folder = batch.Folder;
+        var ordered = folder.MergePolicy == StackMergePolicy.AllOrNone;
+        var remaining = folder.Repositories.Where(r => !r.IsMerged).OrderBy(r => r.MergeOrder).ToArray();
         var merged = new List<MergedTaskRepoPr>();
         var skipped = new List<SkippedTaskRepoPr>();
-        FailedTaskRepoPr? firstFailure = null;
+        var reverts = new List<RevertPrAction>();
+        FailedTaskRepoPr? failure = null;
+        var pending = false;
 
-        foreach (var repo in unmerged)
+        NoeResult<TaskFolderMergeOutcome> Finish(TaskFolderMergeStatus status, string summary)
+        {
+            var needsYou = status is TaskFolderMergeStatus.PartialFailureNeedsYou or TaskFolderMergeStatus.ReconciliationRequired
+                ? NeedsYouKind.Error : failure?.Outcome?.NeedsYouKind;
+            return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
+                folder.WorkItemId, folder.MergePolicy, status, needsYou is not null, needsYou,
+                merged.AsReadOnly(), failure, skipped.AsReadOnly(), reverts.AsReadOnly(),
+                folder, summary, _timeProvider.GetUtcNow()));
+        }
+
+        if (ordered && batch.ActiveBatchId is { } batchId)
+        {
+            foreach (var repo in folder.Repositories.Where(r => r.IsMerged).OrderBy(r => r.MergeOrder))
+            {
+                if (batch.Progress.TryGetValue(repo.ProjectId, out var saved) && saved.BatchId == batchId &&
+                    saved.Outcome is { } outcome && IsMergeSucceeded(outcome))
+                    merged.Add(ConfirmedPr(repo, outcome));
+            }
+        }
+
+        if (ordered && remaining.Any(r => !IsReadyForMerge(r, out _)))
+        {
+            foreach (var repo in remaining)
+            {
+                IsReadyForMerge(repo, out var reason);
+                skipped.Add(Skip(repo, reason ?? "Held until all repositories are verified."));
+            }
+            return Finish(TaskFolderMergeStatus.HeldWaitingForVerification, "Waiting for all repositories to be verified.");
+        }
+
+        for (var i = 0; i < remaining.Length; i++)
         {
             ct.ThrowIfCancellationRequested();
+            var repo = remaining[i];
             if (!IsReadyForMerge(repo, out var reason))
             {
-                skipped.Add(new SkippedTaskRepoPr(
-                    repo.ProjectId,
-                    repo.RepositoryId,
-                    repo.MergeOrder,
-                    repo.PrNumber,
-                    repo.VerificationState,
-                    reason!));
+                skipped.Add(Skip(repo, reason!));
                 continue;
             }
 
-            var baseBranch = ResolveBaseBranch(request, repo.ProjectId);
-            var mergeRequest = BuildMergeRequest(request, repo, baseBranch);
-            var mergeResult = await mergeExecutor.ExecuteMergeAsync(mergeRequest, ct).ConfigureAwait(false);
+            // A prior completion may have observed a replacement of a later batch member.
+            if (!folder.Repositories.Contains(repo))
+                return Finish(TaskFolderMergeStatus.ReconciliationRequired, $"PR changed before merging {repo.RepositoryId}.");
 
-            if (IsMergeSucceeded(mergeResult, out var outcome, out var failureReason))
+            var progress = batch.Progress[repo.ProjectId];
+            // Retrying the same round lets the executor reconcile a queued PR against the live PR.
+            var mergeRequest = BuildMergeRequest(request, repo, progress.BaseBranch);
+            var result = await mergeExecutor.ExecuteMergeAsync(mergeRequest, ct).ConfigureAwait(false);
+            var outcome = result.IsSuccess ? result.Value : null;
+            if (outcome is { Status: MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue })
             {
-                var mergeCommitSha = outcome!.MergeCommitSha ?? repo.HeadSha!.Value;
-                _recordedMergeCommits[(folder.WorkItemId, repo.ProjectId)] = mergeCommitSha;
-                currentFolder = await MarkRepoMergedAsync(currentFolder.WorkItemId, repo.ProjectId, ct).ConfigureAwait(false)
-                    ?? currentFolder;
+                if (outcome.PrNumber != repo.PrNumber || outcome.RoundKey != repo.ActiveRoundKey ||
+                    outcome.ExpectedHeadSha != repo.HeadSha ||
+                    (outcome.Status == MergeStatus.Merged && !IsMergeSucceeded(outcome)))
+                {
+                    return Finish(TaskFolderMergeStatus.ReconciliationRequired,
+                        $"Missing merge commit or mismatched PR identity for {repo.RepositoryId}#{repo.PrNumber}.");
+                }
 
-                merged.Add(new MergedTaskRepoPr(
-                    repo.ProjectId,
-                    repo.RepositoryId,
-                    repo.MergeOrder,
-                    repo.PrNumber!.Value,
-                    repo.HeadSha!.Value,
-                    mergeCommitSha,
-                    outcome));
+                // Once the external side effect is confirmed, finish this write even if the caller cancels.
+                var (updated, applied) = await RecordOutcomeAsync(folder.WorkItemId, repo, progress, outcome)
+                    .ConfigureAwait(false);
+                folder = updated?.Folder ?? folder;
+                if (IsMergeSucceeded(outcome))
+                    merged.Add(ConfirmedPr(repo, outcome));
+                if (!applied)
+                    return Finish(TaskFolderMergeStatus.ReconciliationRequired,
+                        $"PR changed during merge of {repo.RepositoryId}#{repo.PrNumber}. Reconcile the original result.");
+
+                if (outcome.Status == MergeStatus.EnqueuedInMergeQueue)
+                {
+                    pending = true;
+                    skipped.Add(Skip(repo, "Queued, awaiting confirmation of the merge commit."));
+                    if (ordered)
+                    {
+                        skipped.AddRange(remaining.Skip(i + 1).Select(r => Skip(r, "Waiting for the preceding queued PR.")));
+                        break;
+                    }
+                }
+                continue;
             }
-            else
+
+            failure ??= new FailedTaskRepoPr(
+                repo.ProjectId, repo.RepositoryId, repo.MergeOrder, repo.PrNumber!.Value, repo.HeadSha!.Value,
+                outcome?.Status, result.Error,
+                outcome is null ? $"{result.Error?.Code}: {result.Error?.Message}" : $"{outcome.Status}: {outcome.Reason}",
+                outcome);
+            if (!ordered)
+                continue;
+
+            skipped.AddRange(remaining.Skip(i + 1).Select(r => Skip(r, $"Stopped after {repo.RepositoryId} failed.")));
+            if (merged.Count > 0)
             {
-                firstFailure ??= new FailedTaskRepoPr(
-                    repo.ProjectId,
-                    repo.RepositoryId,
-                    repo.MergeOrder,
-                    repo.PrNumber!.Value,
-                    repo.HeadSha!.Value,
-                    mergeResult.IsSuccess ? mergeResult.Value.Status : null,
-                    mergeResult.IsSuccess ? null : mergeResult.Error,
-                    failureReason!,
-                    mergeResult.IsSuccess ? mergeResult.Value : null);
+                // Revert dependencies in reverse merge order, using the original target branches.
+                for (var j = merged.Count - 1; j >= 0; j--)
+                {
+                    var item = merged[j];
+                    var revert = BuildRevertPrAction(folder.WorkItemId, item, failure, batch.Progress[item.ProjectId].BaseBranch);
+                    merged[j] = item with { RevertAction = revert };
+                    reverts.Add(revert);
+                }
+                return Finish(TaskFolderMergeStatus.PartialFailureNeedsYou,
+                    $"{merged.Count} PR(s) merged before {failure.RepositoryId}#{failure.PrNumber} failed ({failure.Reason}). Revert actions prepared.");
             }
+            break;
         }
 
-        var allNowMerged = currentFolder.Repositories.All(r => r.IsMerged);
-        TaskFolderMergeStatus status;
-        string summary;
-        if (allNowMerged)
-        {
-            status = TaskFolderMergeStatus.AllMerged;
-            summary = $"All {allOrdered.Length} repository PR(s) in the task folder are merged.";
-        }
-        else if (merged.Count > 0)
-        {
-            status = TaskFolderMergeStatus.PartiallyMergedIndependent;
-            summary = $"Merged {merged.Count} verified repository PR(s) independently; {skipped.Count} pending/skipped{(firstFailure is not null ? ", 1 failed" : string.Empty)}.";
-        }
-        else if (firstFailure is not null)
-        {
-            status = TaskFolderMergeStatus.FailedBeforeAnyMerge;
-            summary = $"Verified repository PR '{firstFailure.RepositoryId}' #{firstFailure.PrNumber} failed to merge ({firstFailure.Reason}).";
-        }
-        else
-        {
-            status = TaskFolderMergeStatus.HeldWaitingForVerification;
-            summary = $"No repositories are currently verified; {skipped.Count} waiting for verification.";
-        }
-
-        var needsYouKind = firstFailure?.Outcome?.NeedsYouKind;
-        return NoeResult<TaskFolderMergeOutcome>.Success(new TaskFolderMergeOutcome(
-            folder.WorkItemId,
-            folder.MergePolicy,
-            status,
-            RaisesNeedsYou: needsYouKind is not null,
-            NeedsYouKind: needsYouKind,
-            AlreadyMergedPrs: Array.AsReadOnly(merged.ToArray()),
-            FailedPr: firstFailure,
-            SkippedPrs: Array.AsReadOnly(skipped.ToArray()),
-            RevertActions: [],
-            UpdatedFolder: currentFolder,
-            Summary: summary,
-            CompletedAtUtc: _timeProvider.GetUtcNow()));
+        if (pending)
+            return Finish(TaskFolderMergeStatus.PendingMergeQueue, "Waiting for merge queue confirmation.");
+        if (folder.Repositories.All(r => r.IsMerged))
+            return Finish(TaskFolderMergeStatus.AllMerged, "All repositories in the task folder are merged.");
+        if (!ordered && merged.Count > 0)
+            return Finish(TaskFolderMergeStatus.PartiallyMergedIndependent, $"Merged {merged.Count} verified PR(s) independently.");
+        if (failure is not null)
+            return Finish(TaskFolderMergeStatus.FailedBeforeAnyMerge,
+                $"Merge failed for {failure.RepositoryId}#{failure.PrNumber} ({failure.Reason}).");
+        return Finish(TaskFolderMergeStatus.HeldWaitingForVerification, "Waiting for verification.");
     }
 
-    private async Task<TaskFolderDescriptor?> MarkRepoMergedAsync(
-        WorkItemId workItemId,
-        ProjectId projectId,
-        CancellationToken ct)
+    private async Task<(StoredTaskFolder? Record, bool Applied)> RecordOutcomeAsync(
+        WorkItemId workItemId, TaskFolderRepoEntry expected, TaskRepoMergeProgress progress, MergeOutcome outcome)
     {
-        return await _store.UpdateAsync(workItemId, existing =>
+        var applied = false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var updated = await _store.UpdateRecordAsync(workItemId, current =>
         {
-            var updatedRepos = existing.Repositories
-                .Select(r => r.ProjectId == projectId ? r with { IsMerged = true } : r)
-                .ToArray();
+            var repos = current.Folder.Repositories.ToArray();
+            var index = Array.FindIndex(repos, r => r.ProjectId == expected.ProjectId);
+            if (index < 0 || !StoredTaskFolder.SamePr(expected, repos[index]) || repos[index].IsMerged ||
+                current.Progress.GetValueOrDefault(expected.ProjectId) != progress)
+                return current;
 
-            return existing with
+            var confirmed = IsMergeSucceeded(outcome);
+            repos[index] = repos[index] with { IsMerged = confirmed };
+            applied = true;
+            return current with
             {
-                Repositories = Array.AsReadOnly(updatedRepos),
-                UpdatedAtUtc = _timeProvider.GetUtcNow()
+                Folder = current.Folder with
+                {
+                    Repositories = Array.AsReadOnly(repos),
+                    UpdatedAtUtc = _timeProvider.GetUtcNow()
+                },
+                Progress = current.Progress.SetItem(expected.ProjectId, progress with
+                {
+                    Outcome = confirmed ? outcome : outcome with { MergeCommitSha = null }
+                })
             };
-        }, ct).ConfigureAwait(false);
+        }, timeout.Token).ConfigureAwait(false);
+        return (updated, applied);
     }
+
+    private static SkippedTaskRepoPr Skip(TaskFolderRepoEntry repo, string reason) =>
+        new(repo.ProjectId, repo.RepositoryId, repo.MergeOrder, repo.PrNumber, repo.VerificationState, reason);
+
+    private static MergedTaskRepoPr ConfirmedPr(TaskFolderRepoEntry repo, MergeOutcome outcome) =>
+        new(repo.ProjectId, repo.RepositoryId, repo.MergeOrder, outcome.PrNumber, outcome.ExpectedHeadSha,
+            outcome.MergeCommitSha!.Value, outcome);
 
     private MergeRequest BuildMergeRequest(
         TaskFolderMergeRequest request,
@@ -825,30 +722,8 @@ public sealed class TaskFolderService : ITaskFolderService
         return true;
     }
 
-    private static bool IsMergeSucceeded(
-        NoeResult<MergeOutcome> result,
-        out MergeOutcome? outcome,
-        out string? failureReason)
-    {
-        if (!result.IsSuccess)
-        {
-            outcome = null;
-            failureReason = $"{result.Error.Code}: {result.Error.Message}";
-            return false;
-        }
-
-        outcome = result.Value;
-        if (outcome.Status is MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue)
-        {
-            failureReason = null;
-            return true;
-        }
-
-        failureReason = string.IsNullOrWhiteSpace(outcome.Reason)
-            ? $"Merge executor returned status '{outcome.Status}'."
-            : $"{outcome.Status}: {outcome.Reason}";
-        return false;
-    }
+    private static bool IsMergeSucceeded(MergeOutcome outcome) =>
+        outcome.Status == MergeStatus.Merged && !string.IsNullOrWhiteSpace(outcome.MergeCommitSha?.Value);
 
     private static string ResolveWorktreePath(TaskFolderDescriptor folder, TaskFolderRepoEntry repo)
     {
@@ -1017,6 +892,4 @@ public sealed class TaskFolderService : ITaskFolderService
 
         return null;
     }
-
-    private sealed record ActiveTaskFolderRuntime(TaskFolder? GitFolder, WorktreeLeaseGroup LeaseGroup);
 }

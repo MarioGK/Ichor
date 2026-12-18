@@ -103,7 +103,19 @@ public sealed record BranchRunContext(
     int CausationDepth,
     OwnerEpoch OwnerEpoch,
     int Attempt,
-    string? RetryHint);
+    string? RetryHint)
+{
+    internal WorktreeMutationLeaseManager? LeaseManager { get; init; }
+
+    /// <summary>Runners call this before each write to obtain the current, fenced grant after renewals.</summary>
+    public Task<WorktreeMutationLease> RequireMutationLeaseAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (LeaseManager is null || Lease is null || Lease.ThreadId != ThreadId || Lease.OwnerEpoch != OwnerEpoch.Value)
+            throw new InvalidOperationException("This branch has no matching mutation lease.");
+        return LeaseManager.RequireValidLeaseAsync(Lease, Lease.WorktreePath, LeaseMode.Write, ct);
+    }
+}
 
 /// <summary>
 /// Result returned by an <see cref="IBranchRunner"/>.
