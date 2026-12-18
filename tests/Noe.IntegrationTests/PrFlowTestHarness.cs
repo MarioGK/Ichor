@@ -61,10 +61,10 @@ internal sealed record PrFlowOptions
 /// <summary>
 /// T10 end-to-end PR flow harness. Everything durable lives in one file-backed temp <c>noe.db</c> that survives a
 /// simulated crash: the real D04 writer, D05 queue engine, D07 ledger, N05 Mode A authority log, V03 durable handler
-/// tables, G01 inbox and the merge intents. The trusted host glue that production wires in <c>Noe.Host</c> is
-/// reproduced here as explicit pumps (inbox → bus, events → router, handler_runs → executor, ledger outbox →
-/// proof_of_work.verified, merge queue → G02c). GitHub is an in-process HTTP fake backed by a real local Git repository;
-/// the LLM is a deterministic <see cref="DelegateBranchRunner"/>. Nothing touches the network.
+/// tables, G01 inbox, G02b's SQLite verification rounds and the G02c merge intents. The trusted host glue that
+/// production wires in <c>Noe.Host</c> is reproduced here as explicit pumps (inbox → bus, events → router, handler_runs →
+/// executor, ledger outbox → proof_of_work.verified, merge queue → G02c). GitHub is an in-process HTTP fake backed by a
+/// real local Git repository; the LLM is a deterministic <see cref="DelegateBranchRunner"/>. Nothing touches the network.
 /// </summary>
 internal sealed class PrFlowHarness : IAsyncDisposable
 {
@@ -108,9 +108,9 @@ internal sealed class PrFlowHarness : IAsyncDisposable
         return rsa.ExportRSAPrivateKeyPem();
     });
 
-    private static readonly Lazy<string> MergeIntentsDdl = new(() =>
+    private static readonly Lazy<string> VerificationAndMergeDdl = new(() =>
     {
-        using var model = new MergeIntentSchema();
+        using var model = new VerificationAndMergeSchema();
         return model.Database.GenerateCreateScript();
     });
 
@@ -650,7 +650,10 @@ internal sealed class PrFlowHarness : IAsyncDisposable
     public async Task<VerificationRound?> LatestRoundAsync(int prNumber = PrNumber, CancellationToken ct = default)
     {
         var key = await ScalarAsync(
-            "SELECT round_key FROM t10_verification_latest WHERE project_id = $p AND repository_id = $r AND pr_number = $n",
+            """
+            SELECT round_key FROM verification_rounds WHERE project_id = $p AND repository_id = $r AND pr_number = $n
+            ORDER BY round_number DESC LIMIT 1
+            """,
             ("$p", Project.Value), ("$r", Repository), ("$n", prNumber));
         return key is string text ? await Stack.RoundStore.GetAsync(new RoundKey(text), ct) : null;
     }
@@ -816,26 +819,22 @@ internal sealed class PrFlowHarness : IAsyncDisposable
     public async Task<long> CountAsync(string sql, params (string Name, object? Value)[] args) =>
         Convert.ToInt64(await ScalarAsync(sql, args), CultureInfo.InvariantCulture);
 
-    /// <summary>Mode A forced recovery hook (same write unit): quarantine every effect still dispatched under the old term.</summary>
-    internal static ValueTask QuarantineDispatchedEffects(IWriteUnit unit, CommittedCommand entry)
-    {
-        using var command = unit.Connection.CreateCommand();
-        command.Transaction = unit.Transaction;
-        command.CommandText = "UPDATE effects SET state = 'outcome_unknown' WHERE state = 'dispatched'";
-        command.ExecuteNonQuery();
-        _ = entry;
-        return ValueTask.CompletedTask;
-    }
-
-    internal static string MergeIntentsCreateScript => MergeIntentsDdl.Value;
-
     internal static string PrivateKey => PrivateKeyPem.Value;
 
-    private sealed class MergeIntentSchema : DbContext
+    internal static string VerificationAndMergeCreateScript => VerificationAndMergeDdl.Value;
+
+    /// <summary>The EF tables behind <c>AddNoeSqliteVerificationRounds</c> (G02b) and the G02c merge intents.</summary>
+    private sealed class VerificationAndMergeSchema : DbContext
     {
         protected override void OnConfiguring(DbContextOptionsBuilder builder) => builder.UseSqlite("Data Source=:memory:");
 
-        protected override void OnModelCreating(ModelBuilder builder) => builder.ApplyConfiguration(new MergeIntentEntityConfiguration());
+        protected override void OnModelCreating(ModelBuilder builder) => builder
+            .ApplyConfiguration(new VerificationRoundEntityConfiguration())
+            .ApplyConfiguration(new CheckAttemptEntityConfiguration())
+            .ApplyConfiguration(new EvidenceRecordEntityConfiguration())
+            .ApplyConfiguration(new ReviewFindingEntityConfiguration())
+            .ApplyConfiguration(new ApprovalRecordEntityConfiguration())
+            .ApplyConfiguration(new MergeIntentEntityConfiguration());
     }
 }
 
@@ -910,12 +909,18 @@ internal sealed class PrFlowStack : IAsyncDisposable
 
     public static async Task<PrFlowStack> OpenAsync(PrFlowHarness harness)
     {
+        ServiceProvider? self = null;
         var services = new ServiceCollection()
             .AddSingleton<TimeProvider>(harness.Clock)
             .AddNoeSqliteWriters(harness.DataDirectory, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero })
             .AddNoeAuthorityModeA(new ModeAOptions(PrFlowHarness.Anchor, NodeRole.Anchor, PrFlowHarness.Anchor,
                 peer => peer == PrFlowHarness.Anchor ? NodeRole.Anchor : null,
-                OnForcedRecovery: PrFlowHarness.QuarantineDispatchedEffects))
+                // Mode A forced recovery quarantines every non-terminal effect in the same write unit as the term change.
+                OnForcedRecovery: (unit, _) =>
+                {
+                    self!.GetRequiredService<SqliteExecutionLedger>().MarkAllNonTerminalUnknown(unit, "Mode A forced recovery.");
+                    return ValueTask.CompletedTask;
+                }))
             .AddNoeQueueEngine(o => o.LeaseOwner = "t10-host")
             .AddNoeEventBus()
             .AddNoeLedger()
@@ -924,10 +929,7 @@ internal sealed class PrFlowStack : IAsyncDisposable
             .AddSingleton<IHandlerManifestStore>(harness.Manifests)
             .AddSingleton<IRoundPolicyContextStore>(harness.RoundContexts)
             .AddNoePolicy()
-            .AddSingleton<IVerificationRoundStore>(sp => new SqliteVerificationRoundStore(
-                sp.GetRequiredService<ISqliteWriteExecutor>(), sp.GetRequiredService<SqliteExecutionLedger>(),
-                unit => new SqliteRoundRows(unit)))
-            .AddNoeVerificationReducer()
+            .AddNoeSqliteVerificationRounds()
             .AddNoeJournals(o => o.DataDirectory = Path.Combine(harness.DataDirectory, "journals"))
             .AddNoeEvidenceRunner()
             .AddSingleton(_ => new GitHubAppClient(
@@ -945,8 +947,11 @@ internal sealed class PrFlowStack : IAsyncDisposable
                 sp.GetRequiredService<GitHubAppClient>(), harness.Git.Path, harness.Thread))
             .AddNoeGitHubMerge(builder => builder.ConfigurePrimaryHttpMessageHandler(() => new FakeGitHubHandler(harness.GitHub)))
             .BuildServiceProvider();
+        self = services;
         try
         {
+            // Each runtime store creates its own tables (idempotent). The EF-only G02b/G02c tables come from the EF model,
+            // as D02 would create them. The full D02 migration is not run: its handler_versions table predates V03's store.
             var writer = services.GetRequiredService<MainSqliteWriterActor>();
             await services.GetRequiredService<LedgerSchemaInitializer>().InitializeAsync();
             await writer.ExecuteAsync(async (unit, ct) =>
@@ -954,16 +959,15 @@ internal sealed class PrFlowStack : IAsyncDisposable
                 await QueueSchemaInitializer.InitializeAsync(unit.Connection, unit.Transaction, ct);
                 using var exists = unit.Connection.CreateCommand();
                 exists.Transaction = unit.Transaction;
-                exists.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'merge_intents'";
+                exists.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'verification_rounds'";
                 if (Convert.ToInt64(exists.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
                 {
                     using var create = unit.Connection.CreateCommand();
                     create.Transaction = unit.Transaction;
-                    create.CommandText = PrFlowHarness.MergeIntentsCreateScript;
+                    create.CommandText = PrFlowHarness.VerificationAndMergeCreateScript;
                     create.ExecuteNonQuery();
                 }
 
-                SqliteRoundRows.EnsureSchema(unit);
                 return true;
             });
             await new DurableEventsSchemaInitializer(writer).InitializeAsync();
@@ -984,77 +988,6 @@ internal sealed class PrFlowStack : IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1)
             return;
         await _services.DisposeAsync();
-    }
-}
-
-/// <summary>Durable verification_rounds mapping (JSON rows) for G02b's SQLite store hook, in the writer's transaction.</summary>
-internal sealed class SqliteRoundRows(IWriteUnit unit) : ISqliteVerificationRoundRows
-{
-    public static void EnsureSchema(IWriteUnit unit)
-    {
-        using var command = unit.Connection.CreateCommand();
-        command.Transaction = unit.Transaction;
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS t10_verification_rounds (
-                round_key TEXT PRIMARY KEY, project_id TEXT NOT NULL, repository_id TEXT NOT NULL,
-                pr_number INTEGER NOT NULL, round_json TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS t10_verification_latest (
-                project_id TEXT NOT NULL, repository_id TEXT NOT NULL, pr_number INTEGER NOT NULL, round_key TEXT NOT NULL,
-                PRIMARY KEY (project_id, repository_id, pr_number));
-            """;
-        command.ExecuteNonQuery();
-    }
-
-    public VerificationRound? Get(RoundKey key)
-    {
-        using var command = Command("SELECT round_json FROM t10_verification_rounds WHERE round_key = $k", ("$k", key.Value));
-        return command.ExecuteScalar() is string json
-            ? JsonSerializer.Deserialize<VerificationRound>(json, NoeJsonConventions.Options)
-            : null;
-    }
-
-    public VerificationRound? Latest(ProjectId projectId, string repositoryId, int prNumber)
-    {
-        using var command = Command(
-            "SELECT round_key FROM t10_verification_latest WHERE project_id = $p AND repository_id = $r AND pr_number = $n",
-            ("$p", projectId.Value), ("$r", repositoryId), ("$n", prNumber));
-        return command.ExecuteScalar() is string key ? Get(new RoundKey(key)) : null;
-    }
-
-    public void Save(VerificationRound round)
-    {
-        var snapshot = round.Snapshot;
-        using (var upsert = Command("""
-            INSERT INTO t10_verification_rounds (round_key, project_id, repository_id, pr_number, round_json)
-            VALUES ($k, $p, $r, $n, $j)
-            ON CONFLICT(round_key) DO UPDATE SET round_json = excluded.round_json
-            """, ("$k", snapshot.RoundKey.Value), ("$p", snapshot.ProjectId.Value), ("$r", snapshot.RepositoryId),
-            ("$n", snapshot.PrNumber), ("$j", JsonSerializer.Serialize(round, NoeJsonConventions.Options))))
-        {
-            upsert.ExecuteNonQuery();
-        }
-
-        using var latest = Command("""
-            INSERT INTO t10_verification_latest (project_id, repository_id, pr_number, round_key) VALUES ($p, $r, $n, $k)
-            ON CONFLICT(project_id, repository_id, pr_number) DO UPDATE SET round_key = excluded.round_key
-            """, ("$p", snapshot.ProjectId.Value), ("$r", snapshot.RepositoryId), ("$n", snapshot.PrNumber), ("$k", snapshot.RoundKey.Value));
-        latest.ExecuteNonQuery();
-    }
-
-    private System.Data.Common.DbCommand Command(string sql, params (string Name, object Value)[] args)
-    {
-        var command = unit.Connection.CreateCommand();
-        command.Transaction = unit.Transaction;
-        command.CommandText = sql;
-        foreach (var (name, value) in args)
-        {
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = name;
-            parameter.Value = value;
-            command.Parameters.Add(parameter);
-        }
-
-        return command;
     }
 }
 

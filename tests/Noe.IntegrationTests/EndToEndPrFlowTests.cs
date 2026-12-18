@@ -83,7 +83,7 @@ public sealed class EndToEndPrFlowTests
 
         // G02b: exactly one proof_of_work.verified effect, published once.
         Assert.Equal(1L, await h.CountAsync("SELECT count(*) FROM effects WHERE effect_kind = 'proof_of_work.verified'"));
-        Assert.Equal("confirmed", await h.ScalarAsync("SELECT state FROM effects WHERE intent_key = $k", ("$k", $"pow-verified:{round.Binding.RoundKey}")));
+        Assert.Equal("confirmed", await h.ScalarAsync("SELECT effect_state FROM effects WHERE intent_key = $k", ("$k", $"pow-verified:{round.Binding.RoundKey}")));
         Assert.Single(h.DeliveredEvents, e => e.EventType == "proof_of_work.verified");
 
         // merge.request never reached a GitHub-calling bridge: it only enqueued onto the serialized merge queue.
@@ -110,7 +110,7 @@ public sealed class EndToEndPrFlowTests
         Assert.Equal("hello from noe\n", await h.Git.GitAsync("show", "main:src/greeting.txt") + "\n");
         var mergeEffectId = (string)(await h.ScalarAsync("SELECT effect_id FROM effects WHERE intent_key = $k",
             ("$k", $"merge:{PrFlowHarness.Repository}:{PrFlowHarness.PrNumber}:{round.Binding.RoundKey}")))!;
-        Assert.Equal("confirmed", await h.ScalarAsync("SELECT state FROM effects WHERE effect_id = $id", ("$id", mergeEffectId)));
+        Assert.Equal("confirmed", await h.ScalarAsync("SELECT effect_state FROM effects WHERE effect_id = $id", ("$id", mergeEffectId)));
         Assert.Contains($"Noe-Effect: {mergeEffectId}", put.CommitMessage, StringComparison.Ordinal);
 
         // G02d: the verified tip was deleted remotely (compare-and-delete) and locally (landed in origin/main).
@@ -368,7 +368,7 @@ public sealed class PrFlowCrashAroundDispatchTests
         await accepted.Task.WaitAsync(Deadline);
         var round = (await h.LatestRoundAsync())!;
         var intent = $"merge:{PrFlowHarness.Repository}:{PrFlowHarness.PrNumber}:{round.Binding.RoundKey}";
-        Assert.Equal("dispatched", await h.ScalarAsync("SELECT state FROM effects WHERE intent_key = $k", ("$k", intent)));
+        Assert.Equal("dispatched", await h.ScalarAsync("SELECT effect_state FROM effects WHERE intent_key = $k", ("$k", intent)));
 
         await h.CrashAsync();
         h.GitHub.AfterMergeAccepted = null;
@@ -380,7 +380,7 @@ public sealed class PrFlowCrashAroundDispatchTests
         // Restart: the dispatched merge is moved to outcome_unknown and resolved by a remote lookup.
         var reconciled = Assert.Single(await h.ReopenAsync());
         Assert.Equal(ReconcileOutcome.Confirmed, reconciled.Outcome);
-        Assert.Equal("confirmed", await h.ScalarAsync("SELECT state FROM effects WHERE intent_key = $k", ("$k", intent)));
+        Assert.Equal("confirmed", await h.ScalarAsync("SELECT effect_state FROM effects WHERE intent_key = $k", ("$k", intent)));
         Assert.Equal(1L, await h.CountAsync("SELECT attempts FROM effects WHERE intent_key = $k", ("$k", intent)));
 
         // The redelivered merge item settles from the recorded submission and finishes cleanup exactly once.
@@ -475,7 +475,7 @@ public sealed class PrFlowCrashInFlightAndTermChangeTests
 
         // The node restarts into restore quarantine; the owner force-recovers authority to T+1.
         await h.OpenAsync();
-        Assert.Equal("dispatched", await h.ScalarAsync("SELECT state FROM effects WHERE intent_key = $k", ("$k", intent)));
+        Assert.Equal("dispatched", await h.ScalarAsync("SELECT effect_state FROM effects WHERE intent_key = $k", ("$k", intent)));
         await h.Stack.Authority.QuarantineAsync("restored after an unclean shutdown");
         Assert.False(h.Stack.Authority.IsAuthority);
         Assert.Throws<InvalidOperationException>(() => h.Stack.CurrentTerm());
@@ -487,7 +487,7 @@ public sealed class PrFlowCrashInFlightAndTermChangeTests
         Assert.Equal(term.Next(), h.Stack.CurrentTerm());
 
         // The T-term merge still in flight was quarantined in the same write unit as the term change.
-        Assert.Equal("outcome_unknown", await h.ScalarAsync("SELECT state FROM effects WHERE intent_key = $k", ("$k", intent)));
+        Assert.Equal("outcome_unknown", await h.ScalarAsync("SELECT effect_state FROM effects WHERE intent_key = $k", ("$k", intent)));
         Assert.Equal(term.Value, await h.CountAsync("SELECT dispatched_term FROM effects WHERE intent_key = $k", ("$k", intent)));
 
         // Ledger fencing: nothing may be dispatched under the stale term.
@@ -516,7 +516,7 @@ public sealed class PrFlowCrashInFlightAndTermChangeTests
         Assert.Single(h.DeliveredEvents, e => e.EventType == "pr.merged");
         Assert.Single(h.GitHub.Comments);
         Assert.Equal(term.Next().Value, await h.CountAsync(
-            "SELECT dispatched_term FROM effects WHERE effect_kind = 'github.comment' AND state = 'confirmed'"));
+            "SELECT dispatched_term FROM effects WHERE effect_kind = 'github.comment' AND effect_state = 'confirmed'"));
     }
 }
 
