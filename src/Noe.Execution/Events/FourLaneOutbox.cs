@@ -207,22 +207,44 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         return new OutboxRetirementReport(retired, 0, released, deadLettered, 0);
     }
 
+    public const string PendingRetirementsSchemaSql = """
+        CREATE TABLE IF NOT EXISTS execution_pending_retirements (
+            queue_item_id INTEGER NOT NULL PRIMARY KEY,
+            effect_id TEXT NOT NULL,
+            effect_type TEXT NOT NULL,
+            lane TEXT NOT NULL,
+            thread_id TEXT NOT NULL,
+            owner_epoch INTEGER NOT NULL,
+            process_incarnation TEXT NOT NULL,
+            run_id TEXT,
+            attempt_id TEXT,
+            reason TEXT NOT NULL,
+            was_in_flight INTEGER NOT NULL,
+            envelope_json TEXT NOT NULL,
+            retired_at_ms INTEGER NOT NULL
+        ) STRICT;
+        """;
+
     private async ValueTask<OutboxRetirementReport> RetireStaleIncarnationsSqliteAsync(CancellationToken ct)
     {
         var writer = _writer!;
         int retired = 0, released = 0, deadLettered = 0;
-        var pendingRetirements = new List<(OutboxEnvelope Envelope, OutboxRetirementReason Reason, long ItemId)>();
+
+        // First replay any persisted retirements left behind by an earlier crashed sweep.
+        retired += await DrainPersistedRetirementsAsync(writer, laneFilter: null, ct).ConfigureAwait(false);
 
         foreach (var lane in Lanes)
         {
             string laneName = OutboxEnvelope.LaneName(lane);
-            var (laneRetired, laneReleased, laneDeadLettered, laneRetirements) = await writer.ExecuteAsync(
+            var (laneRetired, laneReleased, laneDeadLettered, toUntrack, laneRetirements) = await writer.ExecuteAsync(
                 (unit, token) =>
                 {
                     token.ThrowIfCancellationRequested();
+                    EnsurePendingRetirementsTable(unit);
                     long nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
                     int r = 0, rel = 0, dead = 0;
-                    var ret = new List<(OutboxEnvelope, OutboxRetirementReason, long)>();
+                    var untrack = new List<(OutboxEnvelope Envelope, string? IdempotencyKey)>();
+                    var persisted = new List<PersistedRetirement>();
 
                     using var select = unit.Connection.CreateCommand();
                     select.Transaction = unit.Transaction;
@@ -278,8 +300,14 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                                 : $"{RetiredStaleEpochCode}: retired: owner epoch superseded";
                             if (DeadLetterReadyRow(unit, row.Id, error, nowMs))
                             {
-                                Untrack(envelope, row.IdempotencyKey);
-                                ret.Add((envelope, reason, row.Id));
+                                // Defer in-memory untracking until after commit and persist the retirement record
+                                // atomically in the same write unit so a rollback retains tracking and a later lane
+                                // failure never loses retirement records for already-dead rows.
+                                var retirement = new PersistedRetirement(
+                                    row.Id, envelope, reason, WasInFlight: false, DateTimeOffset.FromUnixTimeMilliseconds(nowMs));
+                                PersistPendingRetirement(unit, retirement, row.PayloadJson);
+                                untrack.Add((envelope, row.IdempotencyKey));
+                                persisted.Add(retirement);
                                 r++;
                                 notifyLane |= row.OrderingKey is not null;
                             }
@@ -292,25 +320,31 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                     if (notifyLane)
                         unit.RegisterPostCommitTopic(new TopicKey($"queue:{QueueNameValue}:{laneName}"));
 
-                    return ValueTask.FromResult((r, rel, dead, ret));
+                    return ValueTask.FromResult((r, rel, dead, untrack, persisted));
                 }, ct).ConfigureAwait(false);
+
+            // Post-commit: the write unit succeeded, so it is now safe to untrack in-memory pending entries.
+            foreach (var (envelope, idempotencyKey) in toUntrack)
+                Untrack(envelope, idempotencyKey);
 
             retired += laneRetired;
             released += laneReleased;
             deadLettered += laneDeadLettered;
-            pendingRetirements.AddRange(laneRetirements);
 
             var laneState = GetLaneOrNull(lane);
             for (int i = 0; i < laneDeadLettered; i++)
                 laneState?.Count(OutboxDispatchOutcome.DeadLettered);
             for (int i = 0; i < laneReleased; i++)
                 laneState?.Count(OutboxDispatchOutcome.Released);
-        }
 
-        foreach (var (envelope, reason, itemId) in pendingRetirements)
-        {
-            await RecordRetirementAsync(envelope, reason, wasInFlight: false, queueItemId: itemId).ConfigureAwait(false);
-            GetLaneOrNull(envelope.Lane)?.Count(OutboxDispatchOutcome.Retired);
+            // Immediately process and acknowledge this lane's persisted retirements before touching the next lane.
+            foreach (var item in laneRetirements)
+            {
+                await RecordRetirementAsync(item.Envelope, item.Reason, item.WasInFlight, item.QueueItemId, item.RetiredAt)
+                    .ConfigureAwait(false);
+                GetLaneOrNull(item.Envelope.Lane)?.Count(OutboxDispatchOutcome.Retired);
+                await DeletePersistedRetirementAsync(writer, item.QueueItemId, ct).ConfigureAwait(false);
+            }
         }
 
         if (retired + deadLettered > 0)
@@ -321,6 +355,139 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
         return new OutboxRetirementReport(retired, 0, released, deadLettered, 0);
     }
+
+    private async ValueTask<int> DrainPersistedRetirementsAsync(ISqliteWriteExecutor writer, QueueLane? laneFilter, CancellationToken ct)
+    {
+        var items = await writer.ExecuteAsync((unit, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            EnsurePendingRetirementsTable(unit);
+            using var select = unit.Connection.CreateCommand();
+            select.Transaction = unit.Transaction;
+            select.CommandText = laneFilter is { } filter
+                ? """
+                  SELECT queue_item_id, reason, was_in_flight, envelope_json, retired_at_ms
+                  FROM execution_pending_retirements
+                  WHERE lane = $lane
+                  ORDER BY queue_item_id ASC
+                  """
+                : """
+                  SELECT queue_item_id, reason, was_in_flight, envelope_json, retired_at_ms
+                  FROM execution_pending_retirements
+                  ORDER BY queue_item_id ASC
+                  """;
+            if (laneFilter is { } f)
+                AddParameter(select, "$lane", OutboxEnvelope.LaneName(f));
+
+            var list = new List<PersistedRetirement>();
+            using var reader = select.ExecuteReader();
+            while (reader.Read())
+            {
+                long itemId = reader.GetInt64(0);
+                var reason = reader.GetString(1) == RetiredStaleEpochCode
+                    ? OutboxRetirementReason.StaleEpoch
+                    : OutboxRetirementReason.StaleIncarnation;
+                bool wasInFlight = reader.GetInt64(2) != 0;
+                string envelopeJson = reader.GetString(3);
+                var retiredAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(4));
+                if (OutboxEnvelope.TryParse(envelopeJson, out var envelope))
+                    list.Add(new PersistedRetirement(itemId, envelope, reason, wasInFlight, retiredAt));
+            }
+            return ValueTask.FromResult(list);
+        }, ct).ConfigureAwait(false);
+
+        int count = 0;
+        foreach (var item in items)
+        {
+            await RecordRetirementAsync(item.Envelope, item.Reason, item.WasInFlight, item.QueueItemId, item.RetiredAt)
+                .ConfigureAwait(false);
+            GetLaneOrNull(item.Envelope.Lane)?.Count(OutboxDispatchOutcome.Retired);
+            await DeletePersistedRetirementAsync(writer, item.QueueItemId, ct).ConfigureAwait(false);
+            count++;
+        }
+        return count;
+    }
+
+    private static void EnsurePendingRetirementsTable(IWriteUnit unit)
+    {
+        using var setup = unit.Connection.CreateCommand();
+        setup.Transaction = unit.Transaction;
+        setup.CommandText = PendingRetirementsSchemaSql;
+        setup.ExecuteNonQuery();
+    }
+
+    private static void PersistPendingRetirement(IWriteUnit unit, PersistedRetirement item, string envelopeJson)
+    {
+        using var insert = unit.Connection.CreateCommand();
+        insert.Transaction = unit.Transaction;
+        insert.CommandText = """
+            INSERT OR IGNORE INTO execution_pending_retirements (
+                queue_item_id, effect_id, effect_type, lane, thread_id, owner_epoch,
+                process_incarnation, run_id, attempt_id, reason, was_in_flight, envelope_json, retired_at_ms
+            )
+            VALUES (
+                $itemId, $effectId, $effectType, $lane, $threadId, $ownerEpoch,
+                $incarnation, $runId, $attemptId, $reason, $wasInFlight, $envelopeJson, $retiredAtMs
+            )
+            """;
+        AddParameter(insert, "$itemId", item.QueueItemId);
+        AddParameter(insert, "$effectId", item.Envelope.EffectId.Value);
+        AddParameter(insert, "$effectType", item.Envelope.EffectType);
+        AddParameter(insert, "$lane", OutboxEnvelope.LaneName(item.Envelope.Lane));
+        AddParameter(insert, "$threadId", item.Envelope.ThreadId.Value);
+        AddParameter(insert, "$ownerEpoch", item.Envelope.OwnerEpoch.Value);
+        AddParameter(insert, "$incarnation", item.Envelope.ProcessIncarnation.ToString("D"));
+        AddParameter(insert, "$runId", item.Envelope.RunId?.Value);
+        AddParameter(insert, "$attemptId", item.Envelope.AttemptId?.Value);
+        AddParameter(insert, "$reason", item.Reason == OutboxRetirementReason.StaleEpoch ? RetiredStaleEpochCode : RetiredStaleIncarnationCode);
+        AddParameter(insert, "$wasInFlight", item.WasInFlight ? 1 : 0);
+        AddParameter(insert, "$envelopeJson", envelopeJson);
+        AddParameter(insert, "$retiredAtMs", item.RetiredAt.ToUnixTimeMilliseconds());
+        insert.ExecuteNonQuery();
+    }
+
+    private static ValueTask<bool> DeletePersistedRetirementAsync(ISqliteWriteExecutor writer, long queueItemId, CancellationToken ct) =>
+        writer.ExecuteAsync((unit, _) =>
+        {
+            using var delete = unit.Connection.CreateCommand();
+            delete.Transaction = unit.Transaction;
+            delete.CommandText = "DELETE FROM execution_pending_retirements WHERE queue_item_id = $itemId";
+            AddParameter(delete, "$itemId", queueItemId);
+            return ValueTask.FromResult(delete.ExecuteNonQuery() > 0);
+        }, ct);
+
+    private ValueTask<bool> ReleaseLeaseAttemptNeutralAsync(QueueLease lease, CancellationToken ct) =>
+        _writer!.ExecuteAsync((unit, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            long nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
+            using var update = unit.Connection.CreateCommand();
+            update.Transaction = unit.Transaction;
+            update.CommandText = """
+                UPDATE queue_items
+                SET status = 'ready',
+                    lease_owner = NULL,
+                    lease_token = NULL,
+                    lease_expires_ms = NULL,
+                    attempts = MAX(0, attempts - 1),
+                    updated_at_ms = $now
+                WHERE id = $id AND status = 'leased' AND lease_token = $token
+                """;
+            AddParameter(update, "$now", nowMs);
+            AddParameter(update, "$id", lease.Id);
+            AddParameter(update, "$token", lease.LeaseToken);
+            bool released = update.ExecuteNonQuery() == 1;
+            if (released)
+                unit.RegisterPostCommitTopic(new TopicKey($"queue:{QueueNameValue}:{OutboxEnvelope.LaneName(lease.Lane)}"));
+            return ValueTask.FromResult(released);
+        }, ct);
+
+    private sealed record PersistedRetirement(
+        long QueueItemId,
+        OutboxEnvelope Envelope,
+        OutboxRetirementReason Reason,
+        bool WasInFlight,
+        DateTimeOffset RetiredAt);
 
     private static bool DeadLetterReadyRow(IWriteUnit unit, long id, string error, long nowMs)
     {
@@ -404,13 +571,18 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             return await DeadLetterAsync(lease, envelope, OutboxFailureClass.UnknownEffectType, null).ConfigureAwait(false);
         }
 
+        if (lease.LeaseExpiresAt <= _time.GetUtcNow())
+            return lane.Count(OutboxDispatchOutcome.LeaseLost);
+
         using var keeper = new LeaseKeeper(_queue, lease, Options.VisibilityTimeout, _time);
         using var dispatchCts = CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken);
 
         SemaphoreLease permit;
+        bool waitedForPermit;
         try
         {
-            permit = await AcquirePermitAsync(lane, envelope, dispatchCts.Token).ConfigureAwait(false);
+            var priority = envelope.Foreground ? TurnPriority.Foreground : TurnPriority.Background;
+            (permit, waitedForPermit) = await AcquirePermitAsync(lane, priority, envelope.EffectId.Value, dispatchCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (keeper.Lost)
         {
@@ -431,6 +603,25 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                 // Re-check after registration: ownership may have moved while the lease waited for a permit.
                 if (FenceOf(envelope) is { } lateReason)
                     return await RetireAsync(lease, envelope, lateReason, wasInFlight: false).ConfigureAwait(false);
+
+                // Revalidate/renew the lease right before invoking the handler so an expired or stolen lease
+                // can never execute after another consumer owns the replacement lease.
+                bool leaseValid;
+                try
+                {
+                    leaseValid = await keeper.EnsureValidBeforeDispatchAsync(forceRenew: waitedForPermit, dispatchCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (keeper.Lost)
+                {
+                    return lane.Count(OutboxDispatchOutcome.LeaseLost);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return await AbandonAsync(lease, lane).ConfigureAwait(false);
+                }
+
+                if (!leaseValid)
+                    return lane.Count(OutboxDispatchOutcome.LeaseLost);
 
                 lane.Increment(ref lane.Dispatched);
                 ExecutionEventsTelemetry.EffectsDispatched.Add(1, ExecutionEventsTelemetry.Lane(lane.Name));
@@ -488,6 +679,13 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         var lane = GetLaneOrNull(lease.Lane);
         if (_commandDispatcher is null)
         {
+            if (_writer is not null)
+            {
+                bool released = await ReleaseLeaseAttemptNeutralAsync(lease, CancellationToken.None).ConfigureAwait(false);
+                var releasedOutcome = released ? OutboxDispatchOutcome.Released : OutboxDispatchOutcome.LeaseLost;
+                return lane?.Count(releasedOutcome) ?? releasedOutcome;
+            }
+
             if (lease.Attempt >= lease.MaxAttempts)
             {
                 // Avoid calling NackAsync on the final attempt, which would mark the item dead in the queue engine.
@@ -508,20 +706,43 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             return lane?.Count(unroutedOutcome) ?? unroutedOutcome;
         }
 
+        if (lease.LeaseExpiresAt <= _time.GetUtcNow())
+            return lane?.Count(OutboxDispatchOutcome.LeaseLost) ?? OutboxDispatchOutcome.LeaseLost;
+
         using var keeper = new LeaseKeeper(_queue, lease, Options.VisibilityTimeout, _time);
         using var dispatchCts = CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken);
+        SemaphoreLease? permit = null;
+        bool waitedForPermit = false;
         try
         {
-            lane?.Increment(ref lane.Dispatched);
-            var cmdOutcome = await _commandDispatcher.DispatchAsync(lease, dispatchCts.Token).ConfigureAwait(false);
-            var outcome = cmdOutcome switch
+            if (lane is not null)
             {
-                CommandDispatchOutcome.Completed => OutboxDispatchOutcome.Acked,
-                CommandDispatchOutcome.Requeued => OutboxDispatchOutcome.Requeued,
-                CommandDispatchOutcome.DeadLettered => OutboxDispatchOutcome.DeadLettered,
-                _ => OutboxDispatchOutcome.LeaseLost,
-            };
-            return lane?.Count(outcome) ?? outcome;
+                var priority = AdmittedCommandDispatcher.PriorityOf(lease);
+                (permit, waitedForPermit) = await AcquirePermitAsync(
+                        lane, priority, lease.IdempotencyKey ?? lease.Id.ToString(), dispatchCts.Token)
+                    .ConfigureAwait(false);
+            }
+
+            using (permit)
+            {
+                bool leaseValid = await keeper.EnsureValidBeforeDispatchAsync(forceRenew: waitedForPermit, dispatchCts.Token)
+                    .ConfigureAwait(false);
+                if (!leaseValid)
+                    return lane?.Count(OutboxDispatchOutcome.LeaseLost) ?? OutboxDispatchOutcome.LeaseLost;
+
+                lane?.Increment(ref lane.Dispatched);
+                var cmdOutcome = lane is not null
+                    ? await _commandDispatcher.DispatchWithHeldPermitAsync(lease, dispatchCts.Token).ConfigureAwait(false)
+                    : await _commandDispatcher.DispatchAsync(lease, dispatchCts.Token).ConfigureAwait(false);
+                var outcome = cmdOutcome switch
+                {
+                    CommandDispatchOutcome.Completed => OutboxDispatchOutcome.Acked,
+                    CommandDispatchOutcome.Requeued => OutboxDispatchOutcome.Requeued,
+                    CommandDispatchOutcome.DeadLettered => OutboxDispatchOutcome.DeadLettered,
+                    _ => OutboxDispatchOutcome.LeaseLost,
+                };
+                return lane?.Count(outcome) ?? outcome;
+            }
         }
         catch (OperationCanceledException) when (keeper.Lost)
         {
@@ -582,9 +803,12 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         return null;
     }
 
-    private async ValueTask<SemaphoreLease> AcquirePermitAsync(LaneState lane, OutboxEnvelope envelope, CancellationToken ct)
+    private async ValueTask<(SemaphoreLease Permit, bool Waited)> AcquirePermitAsync(
+        LaneState lane, TurnPriority priority, string itemLabel, CancellationToken ct)
     {
-        var priority = envelope.Foreground ? TurnPriority.Foreground : TurnPriority.Background;
+        if (lane.Permits.TryAcquire(priority, out var immediate))
+            return (immediate!, false);
+
         Interlocked.Increment(ref lane.Waiting);
         try
         {
@@ -592,13 +816,13 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             {
                 var permit = await lane.Permits.TryAcquireAsync(priority, lane.Limits.SlotWait, ct).ConfigureAwait(false);
                 if (permit is not null)
-                    return permit;
+                    return (permit, true);
 
                 // Saturated past slotWait: keep waiting (the lease keeper renews visibility) but make it observable.
                 lane.Increment(ref lane.SlotWaitTimeouts);
                 ExecutionEventsTelemetry.SlotWaitTimeouts.Add(1, ExecutionEventsTelemetry.Lane(lane.Name));
-                _logger.LogDebug("Outbox lane {Lane} saturated: effect {EffectId} waited longer than {SlotWait}.",
-                    lane.Name, envelope.EffectId.Value, lane.Limits.SlotWait);
+                _logger.LogDebug("Outbox lane {Lane} saturated: item {ItemLabel} waited longer than {SlotWait}.",
+                    lane.Name, itemLabel, lane.Limits.SlotWait);
             }
         }
         finally
@@ -681,9 +905,10 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         return lane.Count(OutboxDispatchOutcome.Abandoned);
     }
 
-    private async ValueTask RecordRetirementAsync(OutboxEnvelope envelope, OutboxRetirementReason reason, bool wasInFlight, long? queueItemId)
+    private async ValueTask RecordRetirementAsync(
+        OutboxEnvelope envelope, OutboxRetirementReason reason, bool wasInFlight, long? queueItemId, DateTimeOffset? retiredAt = null)
     {
-        var now = _time.GetUtcNow();
+        var now = retiredAt ?? _time.GetUtcNow();
         _retirements.Record(new OutboxRetirement(envelope.EffectId, envelope.EffectType, envelope.Lane, envelope.ThreadId, envelope.OwnerEpoch,
             envelope.ProcessIncarnation, envelope.RunId, reason, wasInFlight, queueItemId, now));
         var lane = GetLaneOrNull(envelope.Lane);
@@ -699,10 +924,18 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
         try
         {
-            var attemptId = TryExtractAttemptId(envelope.PayloadJson);
-            var target = attemptId is { } boundAttemptId
-                ? await _attempts.GetAsync(boundAttemptId, CancellationToken.None).ConfigureAwait(false)
-                : await _attempts.GetLatestAsync(runId, CancellationToken.None).ConfigureAwait(false);
+            var attemptId = envelope.AttemptId ?? TryExtractAttemptId(envelope.PayloadJson);
+            if (attemptId is not { } boundAttemptId)
+            {
+                // Do not guess or interrupt the latest attempt when attemptId is missing or invalid:
+                // doing so could kill a newer attempt running under the same epoch.
+                _logger.LogWarning(
+                    "Retired legacy turn effect {EffectId} for run {RunId} has no valid attemptId; skipping attempt interruption.",
+                    envelope.EffectId.Value, runId.Value);
+                return;
+            }
+
+            var target = await _attempts.GetAsync(boundAttemptId, CancellationToken.None).ConfigureAwait(false);
             if (target is null || target.IsTerminal || target.Attempt.RunId != runId ||
                 target.Attempt.ThreadId != envelope.ThreadId || target.Attempt.OwnerEpoch > envelope.OwnerEpoch)
                 return;
@@ -765,8 +998,9 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         }
 
         var effectId = request.EffectId ?? EffectId.New();
+        var attemptId = request.AttemptId ?? TryExtractAttemptId(request.PayloadJson);
         var envelope = new OutboxEnvelope(effectId, request.EffectType, request.Lane, request.ThreadId, request.OwnerEpoch, Incarnation.Id,
-            request.Foreground, request.RunId, _time.GetUtcNow(), request.PayloadJson);
+            request.Foreground, request.RunId, _time.GetUtcNow(), request.PayloadJson, attemptId);
         string payload;
         try
         {
@@ -894,8 +1128,10 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         private readonly INoeQueue _queue;
         private readonly QueueLease _lease;
         private readonly TimeSpan _visibility;
+        private readonly TimeProvider _time;
         private readonly CancellationTokenSource _lost = new();
         private readonly ITimer _timer;
+        private long _expiresAtMs;
         private int _extending;
         private int _disposed;
 
@@ -904,12 +1140,56 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             _queue = queue;
             _lease = lease;
             _visibility = visibility;
+            _time = time;
+            _expiresAtMs = lease.LeaseExpiresAt.ToUnixTimeMilliseconds();
             var period = visibility / 2;
             _timer = time.CreateTimer(static state => ((LeaseKeeper)state!).Tick(), this, period, period);
         }
 
         public CancellationToken LostToken => _lost.Token;
         public bool Lost => _lost.IsCancellationRequested;
+        public DateTimeOffset ExpiresAt => DateTimeOffset.FromUnixTimeMilliseconds(Interlocked.Read(ref _expiresAtMs));
+
+        public async ValueTask<bool> EnsureValidBeforeDispatchAsync(bool forceRenew, CancellationToken ct)
+        {
+            if (Lost || Volatile.Read(ref _disposed) != 0)
+                return false;
+
+            var now = _time.GetUtcNow();
+            var expiresAt = ExpiresAt;
+            if (expiresAt <= now)
+            {
+                await CancelLostAsync().ConfigureAwait(false);
+                return false;
+            }
+
+            var remaining = expiresAt - now;
+            if (!forceRenew && remaining > _visibility / 2)
+                return true;
+
+            try
+            {
+                bool extended = await _queue.ExtendAsync(_lease, _visibility, ct).ConfigureAwait(false);
+                if (!extended)
+                {
+                    await CancelLostAsync().ConfigureAwait(false);
+                    return false;
+                }
+
+                long nextExpiryMs = _time.GetUtcNow().ToUnixTimeMilliseconds() + (long)_visibility.TotalMilliseconds;
+                Interlocked.Exchange(ref _expiresAtMs, nextExpiryMs);
+                return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                await CancelLostAsync().ConfigureAwait(false);
+                return false;
+            }
+        }
 
         private void Tick()
         {
@@ -923,8 +1203,15 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             try
             {
                 bool extended = await _queue.ExtendAsync(_lease, _visibility, CancellationToken.None).ConfigureAwait(false);
-                if (!extended && Volatile.Read(ref _disposed) == 0)
-                    await _lost.CancelAsync().ConfigureAwait(false);
+                if (extended)
+                {
+                    long nextExpiryMs = _time.GetUtcNow().ToUnixTimeMilliseconds() + (long)_visibility.TotalMilliseconds;
+                    Interlocked.Exchange(ref _expiresAtMs, nextExpiryMs);
+                }
+                else
+                {
+                    await CancelLostAsync().ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -933,6 +1220,20 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             finally
             {
                 Volatile.Write(ref _extending, 0);
+            }
+        }
+
+        private async ValueTask CancelLostAsync()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+            try
+            {
+                await _lost.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Disposed concurrently.
             }
         }
 

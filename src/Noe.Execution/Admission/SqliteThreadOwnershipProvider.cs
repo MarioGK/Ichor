@@ -11,18 +11,45 @@ public interface IThreadOwnershipProvider
 
 /// <summary>
 /// Noe.Data has one current owner and at most one nonterminal transfer per thread. Keep admission
-/// closed from source freeze through ownership commit until the destination is activated.
+/// closed from source freeze through ownership commit until the destination is activated, and respect
+/// any explicit <c>thread_owners.frozen</c> flag or uncommitted transfer activation fence written by
+/// follower replay.
 /// </summary>
 public sealed class SqliteThreadOwnershipProvider : IThreadOwnershipProvider
 {
     public (PeerId OwnerPeerId, OwnerEpoch OwnerEpoch, bool IsFrozenForTransfer) GetOwnership(IWriteUnit unit, ThreadId threadId)
     {
-        using var query = SqliteCommandReceiptStore.Command(unit, """
+        bool hasFrozenColumn = SqliteExecutionReadinessGuard.HasColumn(unit, "thread_owners", "frozen");
+        bool hasTransferIdColumn = SqliteExecutionReadinessGuard.HasColumn(unit, "thread_owners", "transfer_id");
+        bool hasTransfersTable = SqliteExecutionReadinessGuard.HasTable(unit, "thread_transfers");
+
+        string frozenExpr = hasFrozenColumn ? "coalesce(o.frozen, 0) <> 0" : "0";
+        string inFlightExpr = hasTransfersTable
+            ? """
+              EXISTS (
+                  SELECT 1 FROM thread_transfers t
+                  WHERE t.thread_id = o.thread_id
+                    AND t.state IN ('source_frozen','package_durable','destination_prepared','ownership_committed')
+              )
+              """
+            : "0";
+        string uncommittedActivationExpr = hasTransferIdColumn && hasTransfersTable
+            ? """
+              (o.transfer_id IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM thread_transfers act
+                  WHERE act.transfer_id = o.transfer_id
+                    AND act.state IN ('destination_activated', 'source_retired')
+              ))
+              """
+            : "0";
+
+        using var query = SqliteCommandReceiptStore.Command(unit, $"""
             SELECT o.owner_peer_id, o.owner_epoch,
-                coalesce(t.state IN ('source_frozen','package_durable','destination_prepared','ownership_committed'), 0)
+                CASE
+                    WHEN ({frozenExpr}) OR ({inFlightExpr}) OR ({uncommittedActivationExpr}) THEN 1
+                    ELSE 0
+                END
             FROM thread_owners o
-            LEFT JOIN thread_transfers t ON t.thread_id = o.thread_id
-                AND t.state NOT IN ('source_retired','rolled_back','failed')
             WHERE o.thread_id = $thread AND o.superseded_at_ms IS NULL
             """, ("$thread", threadId.Value));
         using var row = query.ExecuteReader();

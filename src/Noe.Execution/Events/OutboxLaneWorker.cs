@@ -32,9 +32,9 @@ public sealed class OutboxLaneWorker
     {
         int capacity = _limits.HardCap + _outbox.Options.MaxWaitingLeasesPerLane;
         using var intake = new SemaphoreSlim(capacity, capacity);
-        var consume = new ConsumeOptions
+        var singleConsume = new ConsumeOptions
         {
-            MaxBatch = _limits.Soft,
+            MaxBatch = 1,
             VisibilityTimeout = _outbox.Options.VisibilityTimeout,
             OwnerId = $"{_outbox.Incarnation.Id:N}:{OutboxEnvelope.LaneName(Lane)}",
         };
@@ -45,7 +45,7 @@ public sealed class OutboxLaneWorker
             {
                 try
                 {
-                    await ConsumeAsync(intake, consume, ct).ConfigureAwait(false);
+                    await ConsumeAsync(intake, singleConsume, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -73,30 +73,67 @@ public sealed class OutboxLaneWorker
         }
     }
 
-    private async Task ConsumeAsync(SemaphoreSlim intake, ConsumeOptions consume, CancellationToken ct)
+    private async Task ConsumeAsync(SemaphoreSlim intake, ConsumeOptions singleConsume, CancellationToken ct)
     {
-        await using var leases = _outbox.Queue.ConsumeAsync(FourLaneOutbox.QueueName, Lane, consume, ct).GetAsyncEnumerator(ct);
-        while (true)
+        while (!ct.IsCancellationRequested)
         {
             await intake.WaitAsync(ct).ConfigureAwait(false);
-            bool hasLease;
+            int reserved = 1;
             try
             {
-                hasLease = await leases.MoveNextAsync().ConfigureAwait(false);
+                // Bound batch acquisition by currently available intake capacity (drops to 1 when near saturation)
+                // so no leased item ever sits buffered behind a full intake gate without a lease keeper.
+                while (reserved < _limits.Soft && intake.Wait(0))
+                    reserved++;
+
+                var batch = await _outbox.Queue.DequeueAsync(
+                        FourLaneOutbox.QueueName, Lane, reserved, _outbox.Options.VisibilityTimeout, ct)
+                    .ConfigureAwait(false);
+
+                if (batch.Count > 0)
+                {
+                    int unused = reserved - batch.Count;
+                    if (unused > 0)
+                        intake.Release(unused);
+                    reserved = Math.Min(reserved, batch.Count);
+
+                    for (int i = 0; i < batch.Count; i++)
+                    {
+                        if (reserved > 0)
+                            reserved--;
+                        else
+                            await intake.WaitAsync(ct).ConfigureAwait(false);
+                        _ = DispatchAsync(batch[i], intake, ct);
+                    }
+                    continue;
+                }
+
+                // Queue is currently idle: release extra permits and wait on a single-item consumer so we never buffer.
+                if (reserved > 1)
+                {
+                    intake.Release(reserved - 1);
+                    reserved = 1;
+                }
+
+                await using var leases = _outbox.Queue.ConsumeAsync(FourLaneOutbox.QueueName, Lane, singleConsume, ct)
+                    .GetAsyncEnumerator(ct);
+                if (!await leases.MoveNextAsync().ConfigureAwait(false))
+                {
+                    intake.Release();
+                    reserved = 0;
+                    return;
+                }
+
+                var lease = leases.Current;
+                reserved = 0;
+                _ = DispatchAsync(lease, intake, ct);
             }
             catch
             {
-                intake.Release();
+                if (reserved > 0)
+                    intake.Release(reserved);
                 throw;
             }
-
-            if (!hasLease)
-            {
-                intake.Release();
-                return;
-            }
-
-            _ = DispatchAsync(leases.Current, intake, ct);
         }
     }
 

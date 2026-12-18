@@ -12,8 +12,10 @@ using Noe.Abstractions.Ui;
 using Noe.Contracts.Agents;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
+using Noe.Data.Writers;
 using Noe.Execution.Events;
 using Noe.Primitives;
+using Noe.Queues.Engine;
 using NSubstitute;
 
 namespace Noe.UnitTests.Execution;
@@ -453,12 +455,13 @@ public sealed class EventSinkTests
         var threadId = ThreadId.New();
         var runId = RunId.New();
         var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("native"), null, T0);
-        await attempts.UpsertAsync(new RunAttemptRecord(NewAttempt(runId, session, 1, RunStatus.Running)), CancellationToken.None);
+        var activeAttempt = NewAttempt(runId, session, 1, RunStatus.Running);
+        await attempts.UpsertAsync(new RunAttemptRecord(activeAttempt), CancellationToken.None);
 
         // The crashed process enqueued effects in three lanes.
         var crashed = new OutboxHarness(queue: queue, time: time);
         await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Control, threadId, new OwnerEpoch(1)), CancellationToken.None);
-        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId), CancellationToken.None);
+        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId) with { AttemptId = activeAttempt.AttemptId }, CancellationToken.None);
         await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Housekeeping, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
 
         // The restarted process (new incarnation) enqueues one fresh effect before its sweep.
@@ -1127,6 +1130,378 @@ public sealed class EventSinkTests
         Assert.Equal(1, report.Retired);
         Assert.Equal(RunStatus.Interrupted, (await attempts.GetAsync(oldAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
         Assert.Equal(RunStatus.Running, (await attempts.GetAsync(newAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+    }
+
+    [Fact]
+    public async Task RReldqH8_ExpiredOrUnextendableBufferedLease_DoesNotInvokeHandler_AndWorkerBoundsBatchByIntakeCapacity()
+    {
+        // Part A: Already-expired lease skips handler invocation completely.
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var o = new OutboxHarness(queue: queue, time: time);
+        await o.Outbox.EnqueueAsync(o.Request(QueueLane.Turns, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+        var expiredLease = Assert.Single(await queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        time.Advance(TimeSpan.FromSeconds(31));
+
+        Assert.Equal(OutboxDispatchOutcome.LeaseLost, await o.Outbox.ProcessLeaseAsync(expiredLease, CancellationToken.None));
+        Assert.Empty(o.Handler(QueueLane.Turns).Dispatched);
+
+        // Part B: Close-to-expiry lease where ExtendAsync returns false (replacement consumer took lease) skips handler!
+        var queueB = new FakeQueue(time);
+        var oB = new OutboxHarness(queue: queueB, time: time);
+        await oB.Outbox.EnqueueAsync(oB.Request(QueueLane.Turns, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+        var bufferedLease = Assert.Single(await queueB.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+        // Advance into the close-to-expiry window (> VisibilityTimeout / 2) and simulate stolen lease token.
+        time.Advance(TimeSpan.FromSeconds(20));
+        var stolenLease = bufferedLease with { LeaseToken = bufferedLease.LeaseToken + 42 };
+
+        Assert.Equal(OutboxDispatchOutcome.LeaseLost, await oB.Outbox.ProcessLeaseAsync(stolenLease, CancellationToken.None));
+        Assert.Empty(oB.Handler(QueueLane.Turns).Dispatched);
+
+        // Part C: OutboxLaneWorker bounds batch acquisition to available intake capacity (never over-leases).
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int entered = 0;
+        var workerOptions = new FourLaneOutboxOptions
+        {
+            Control = new OutboxLaneLimits(Soft: 1, HardCap: 1, SlotWait: TimeSpan.FromSeconds(5)),
+            MaxWaitingLeasesPerLane = 1, // Total intake capacity = HardCap(1) + MaxWaiting(1) = 2
+        };
+        var oC = new OutboxHarness(workerOptions, control: async (_, ct) =>
+        {
+            Interlocked.Increment(ref entered);
+            await release.Task.WaitAsync(ct);
+            return OutboxEffectResult.Success;
+        });
+        for (int i = 0; i < 6; i++)
+            await oC.Outbox.EnqueueAsync(oC.Request(QueueLane.Control, ThreadId.New(), new OwnerEpoch(1)), CancellationToken.None);
+
+        using var stop = new CancellationTokenSource();
+        var workerTask = oC.Outbox.CreateWorker(QueueLane.Control).RunAsync(stop.Token);
+        try
+        {
+            await WaitUntilAsync(() => Volatile.Read(ref entered) == 1 && oC.Queue.Snapshot().Count(i => i.Status == QueueStatus.Leased) == 2,
+                "intake saturated at 2 leased items");
+            await Task.Delay(50);
+            // Must never lease more than intake capacity (2), leaving the other 4 items untouched as Ready!
+            Assert.Equal(2, oC.Queue.Snapshot().Count(i => i.Status == QueueStatus.Leased));
+            Assert.Equal(4, oC.Queue.Snapshot().Count(i => i.Status == QueueStatus.Ready));
+
+            release.SetResult();
+            await WaitUntilAsync(() => oC.Outbox.GetLaneSnapshot(QueueLane.Control).Acked == 6, "all 6 control effects drained");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await workerTask.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task RRegitcH14_TerminalEventCancellationAndPlannerException_RetryAndPersistTerminalFrameAndEffects()
+    {
+        // Part A: Cancellation during RunFact recording must NOT mark run Terminal early or drop terminal frame/effects.
+        int factCalls = 0;
+        var cancellingFacts = new CancellingFactStore(new InMemoryRunFactStore(), () => Interlocked.Increment(ref factCalls) == 1);
+        var planner = new DelegatePlanner((session, e) => e is ProviderEvent.TurnCompleted
+            ? [new OutboxEffectRequest { EffectType = "title.test", Lane = QueueLane.Titles, ThreadId = session.ThreadId, OwnerEpoch = session.OwnerEpoch, PayloadJson = "{}" }]
+            : []);
+        var enqueuer = new RecordingEnqueuer();
+        var journal = new RecordingJournal();
+        var stream = new RecordingStream();
+        var attempts = new InMemoryRunAttemptStore();
+        var epochs = new OwnerEpochTracker();
+        var time = new FakeTimeProvider(T0);
+        var sink = new ExecutionEventSink(attempts, new RunFactRecorder(cancellingFacts), epochs, AlwaysFocusedThreadFocusChecker.Instance,
+            stream, journal, null, new ExecutionEventsOptions { BackgroundFlushInterval = null }, time, planner, enqueuer);
+
+        var session = new ProviderSession(Instance, Generation, ThreadId.New(), new OwnerEpoch(1), new ProviderThreadId("n1"), null, T0);
+        var runId = RunId.New();
+        await sink.IngestAsync(session, Text(session, runId, 0, "answer"), CancellationToken.None);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => sink.IngestAsync(session, Completed(session, runId, 1), CancellationToken.None).AsTask());
+        Assert.Equal(0, journal.Writes);
+        Assert.Empty(stream.Payloads(ExecutionStreamKinds.TurnCompleted));
+        Assert.Empty(enqueuer.Requests);
+
+        // Redelivery must resume pending terminal state (NOT enter late-event ignore branch!).
+        var retried = await sink.IngestAsync(session, Completed(session, runId, 1), CancellationToken.None);
+        Assert.True(retried.IsSuccess);
+        Assert.Equal(0, sink.Counters.LateEventsIgnored);
+        Assert.Equal(1, journal.Writes);
+        Assert.Contains(journal.Frames, f => f.Kind == JournalFrameKind.TurnCompleted);
+        Assert.Single(stream.Payloads(ExecutionStreamKinds.TurnCompleted));
+        Assert.Single(enqueuer.Requests);
+        Assert.Single(await cancellingFacts.QueryAsync(RunFactQuery.All, CancellationToken.None));
+
+        // Part B: Exception thrown by planner on terminal event must NOT mark Terminal early; retry persists frame & effect.
+        int planCalls = 0;
+        var flakyPlanner = new DelegatePlanner((s, e) =>
+        {
+            if (e is not ProviderEvent.TurnCompleted)
+                return [];
+            if (Interlocked.Increment(ref planCalls) == 1)
+                throw new InvalidOperationException("planner transient boom");
+            return [new OutboxEffectRequest { EffectType = "title.test", Lane = QueueLane.Titles, ThreadId = s.ThreadId, OwnerEpoch = s.OwnerEpoch, PayloadJson = "{}" }];
+        });
+        var enqueuerB = new RecordingEnqueuer();
+        var hB = new SinkHarness(planner: flakyPlanner, enqueuer: enqueuerB);
+        var sessionB = hB.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runIdB = RunId.New();
+        await hB.Sink.IngestAsync(sessionB, Text(sessionB, runIdB, 0, "hello"), CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => hB.Sink.IngestAsync(sessionB, Completed(sessionB, runIdB, 1), CancellationToken.None).AsTask());
+        Assert.Equal(0, hB.Journal.Writes);
+        Assert.Empty(enqueuerB.Requests);
+
+        var retriedB = await hB.Sink.IngestAsync(sessionB, Completed(sessionB, runIdB, 1), CancellationToken.None);
+        Assert.True(retriedB.IsSuccess);
+        Assert.Equal(0, hB.Sink.Counters.LateEventsIgnored);
+        Assert.Equal(1, hB.Journal.Writes);
+        Assert.Contains(hB.Journal.Frames, f => f.Kind == JournalFrameKind.TurnCompleted);
+        Assert.Single(enqueuerB.Requests);
+        Assert.Single(await hB.Facts.QueryAsync(RunFactQuery.All, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RRegitcH15_FailedEnqueueResult_DoesNotAdvanceNextEffectIndex_AndRetriesCleanly()
+    {
+        var planner = new DelegatePlanner((session, e) => e is ProviderEvent.TurnCompleted
+            ?
+            [
+                new OutboxEffectRequest { EffectType = "effect.first", Lane = QueueLane.Titles, ThreadId = session.ThreadId, OwnerEpoch = session.OwnerEpoch, PayloadJson = "{\"i\":0}" },
+                new OutboxEffectRequest { EffectType = "effect.second", Lane = QueueLane.Titles, ThreadId = session.ThreadId, OwnerEpoch = session.OwnerEpoch, PayloadJson = "{\"i\":1}" },
+            ]
+            : []);
+
+        int secondCalls = 0;
+        var enqueuer = new RecordingEnqueuer((req, _) =>
+        {
+            if (req.EffectType == "effect.second" && Interlocked.Increment(ref secondCalls) == 1)
+                return ValueTask.FromResult(NoeResult<OutboxEnqueueReceipt>.Failure(NoeErrorCode.RateLimited, "queue saturated"));
+            return ValueTask.FromResult(NoeResult<OutboxEnqueueReceipt>.Success(
+                new OutboxEnqueueReceipt(req.EffectId!.Value, req.IdempotencyKey ?? $"effect:{req.EffectId!.Value.Value}", req.Lane, "k", null)));
+        });
+
+        var h = new SinkHarness(planner: planner, enqueuer: enqueuer);
+        var session = h.Session(ThreadId.New(), new OwnerEpoch(1));
+        var runId = RunId.New();
+
+        var first = await h.Sink.IngestAsync(session, Completed(session, runId, 0), CancellationToken.None);
+        Assert.False(first.IsSuccess);
+        Assert.Equal(NoeErrorCode.RateLimited, first.Error!.Code);
+        Assert.Equal(0, h.Sink.Counters.Ingested);
+        Assert.Equal(2, enqueuer.Requests.Count);
+
+        // Redelivery must NOT re-enqueue effect.first (NextEffectIndex == 1) and must retry effect.second with same EffectId.
+        var retry = await h.Sink.IngestAsync(session, Completed(session, runId, 0), CancellationToken.None);
+        Assert.True(retry.IsSuccess);
+        Assert.Equal(1, h.Sink.Counters.Ingested);
+        Assert.Equal(3, enqueuer.Requests.Count);
+        Assert.Equal("effect.second", enqueuer.Requests[2].EffectType);
+        Assert.Equal(enqueuer.Requests[1].EffectId, enqueuer.Requests[2].EffectId);
+
+        // Subsequent redelivery after completion is rejected as a duplicate.
+        var dup = await h.Sink.IngestAsync(session, Completed(session, runId, 0), CancellationToken.None);
+        Assert.Equal(NoeErrorCode.Conflict, dup.Error!.Code);
+    }
+
+    [Fact]
+    public async Task RRegitcH16_SqliteExecutionStateStore_SurvivesRestartWithIdenticalDeterministicEffectIds()
+    {
+        var dir = Directory.CreateTempSubdirectory("noe-exec-state-");
+        try
+        {
+            var time = new FakeTimeProvider(T0);
+            var threadId = new ThreadId("thr-restart-h16");
+            var runId = new RunId("run-restart-h16");
+            var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("n1"), null, T0);
+            var planner = new DelegatePlanner((s, e) => e is ProviderEvent.TurnCompleted
+                ? [new OutboxEffectRequest { EffectType = "title.generate", Lane = QueueLane.Titles, ThreadId = s.ThreadId, OwnerEpoch = s.OwnerEpoch, PayloadJson = "{}" }]
+                : []);
+
+            EffectId? firstEffectId = null;
+            var journal = new RecordingJournal();
+            var stream = new RecordingStream();
+
+            // Process 1: ingest seq 0, then seq 1 (TurnCompleted) fails at effect enqueue after persisting durable state.
+            {
+                var services = new ServiceCollection();
+                services.AddSingleton<TimeProvider>(time);
+                services.AddNoeSqliteWriters(dir.FullName);
+                services.AddNoeQueueEngine();
+                services.AddNoeSqliteExecutionStateStore();
+                services.AddSingleton<IJournalFrameAppender>(journal);
+                services.AddSingleton<IEventStream>(stream);
+                services.AddSingleton<IOutboxEffectPlanner>(planner);
+                services.AddSingleton<IOutboxEffectEnqueuer>(new RecordingEnqueuer((req, _) =>
+                {
+                    firstEffectId = req.EffectId;
+                    return ValueTask.FromResult(NoeResult<OutboxEnqueueReceipt>.Failure(NoeErrorCode.AuthorityUnavailable, "crash before enqueue"));
+                }));
+                services.AddNoeExecutionEvents(o =>
+                {
+                    o.HostOutboxWorkers = false;
+                    o.BackgroundFlushInterval = null;
+                });
+
+                await using var sp1 = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+                var sink1 = sp1.GetRequiredService<ExecutionEventSink>();
+                Assert.IsType<SqliteExecutionEventStateStore>(sp1.GetRequiredService<IRunAttemptStore>());
+                Assert.IsType<SqliteExecutionEventStateStore>(sp1.GetRequiredService<IRunFactStore>());
+                Assert.IsType<SqliteExecutionEventStateStore>(sp1.GetRequiredService<IExecutionPendingEventStore>());
+
+                Assert.True((await sink1.IngestAsync(session, Text(session, runId, 0, "hello"), CancellationToken.None)).IsSuccess);
+                var failed = await sink1.IngestAsync(session, Completed(session, runId, 1), CancellationToken.None);
+                Assert.False(failed.IsSuccess);
+                Assert.NotNull(firstEffectId);
+                Assert.Equal(1, journal.Writes);
+                Assert.Single(stream.Payloads(ExecutionStreamKinds.TurnCompleted));
+            }
+
+            // Process 2 (fresh DI container on same SQLite DB): redeliver seq 1 and verify identical deterministic EffectId
+            // and zero duplicate journal writes, stream rows, or run facts!
+            var enqueuer2 = new RecordingEnqueuer();
+            {
+                var services = new ServiceCollection();
+                services.AddSingleton<TimeProvider>(time);
+                services.AddNoeSqliteWriters(dir.FullName);
+                services.AddNoeQueueEngine();
+                services.AddSingleton<IJournalFrameAppender>(journal);
+                services.AddSingleton<IEventStream>(stream);
+                services.AddSingleton<IOutboxEffectPlanner>(planner);
+                services.AddSingleton<IOutboxEffectEnqueuer>(enqueuer2);
+                services.AddNoeExecutionEvents(o =>
+                {
+                    o.HostOutboxWorkers = false;
+                    o.BackgroundFlushInterval = null;
+                });
+
+                await using var sp2 = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+                // Auto-selection picks SqliteExecutionEventStateStore when ISqliteWriteExecutor is registered.
+                Assert.IsType<SqliteExecutionEventStateStore>(sp2.GetRequiredService<IRunAttemptStore>());
+
+                var sink2 = sp2.GetRequiredService<ExecutionEventSink>();
+                var recovered = await sink2.IngestAsync(session, Completed(session, runId, 1), CancellationToken.None);
+                Assert.True(recovered.IsSuccess);
+                Assert.Equal(1, journal.Writes);
+                Assert.Single(stream.Payloads(ExecutionStreamKinds.TurnCompleted));
+
+                var retriedReq = Assert.Single(enqueuer2.Requests);
+                Assert.Equal(firstEffectId, retriedReq.EffectId);
+                Assert.NotNull(retriedReq.AttemptId);
+
+                // Attempt and fact survived restart in SQLite.
+                var attemptsStore = sp2.GetRequiredService<IRunAttemptStore>();
+                var factsStore = sp2.GetRequiredService<IRunFactStore>();
+                var storedAttempt = await attemptsStore.GetLatestAsync(runId, CancellationToken.None);
+                Assert.NotNull(storedAttempt);
+                Assert.Equal(RunStatus.Completed, storedAttempt.Attempt.Status);
+                Assert.Single(await factsStore.QueryAsync(RunFactQuery.All, CancellationToken.None));
+
+                // Verify deterministic EffectId derivation matches across independent calls.
+                Assert.Equal(
+                    firstEffectId,
+                    ExecutionEventSink.DeriveDeterministicEffectId(storedAttempt.Attempt.AttemptId, runId, session.OwnerEpoch, 1, 0));
+
+                // Verify all 3 tables are STRICT.
+                var writer = sp2.GetRequiredService<ISqliteWriteExecutor>();
+                foreach (string table in new[] { "execution_attempts_state", "execution_run_facts_state", "execution_pending_events" })
+                {
+                    long strict = await writer.ExecuteAsync((unit, _) =>
+                    {
+                        using var cmd = unit.Connection.CreateCommand();
+                        cmd.Transaction = unit.Transaction;
+                        cmd.CommandText = $"SELECT strict FROM pragma_table_list WHERE name = '{table}'";
+                        return ValueTask.FromResult((long)cmd.ExecuteScalar()!);
+                    });
+                    Assert.Equal(1L, strict);
+                }
+            }
+
+            // Process 3: another restart still rejects duplicate seq 1 cleanly as Conflict.
+            {
+                var services = new ServiceCollection();
+                services.AddSingleton<TimeProvider>(time);
+                services.AddNoeSqliteWriters(dir.FullName);
+                services.AddNoeQueueEngine();
+                services.AddNoeExecutionEvents(o =>
+                {
+                    o.HostOutboxWorkers = false;
+                    o.BackgroundFlushInterval = null;
+                });
+
+                await using var sp3 = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+                var sink3 = sp3.GetRequiredService<ExecutionEventSink>();
+                var duplicate = await sink3.IngestAsync(session, Completed(session, runId, 1), CancellationToken.None);
+                Assert.Equal(NoeErrorCode.Conflict, duplicate.Error!.Code);
+            }
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RReldqM5_RetirementWithoutValidAttemptId_DoesNotInterruptNewerSameEpochAttempt()
+    {
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var attempts = new InMemoryRunAttemptStore();
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+        var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("native"), null, T0);
+        var olderAttempt = NewAttempt(runId, session, attemptNumber: 1, RunStatus.Running);
+        var newerAttempt = NewAttempt(runId, session, attemptNumber: 2, RunStatus.Running);
+        await attempts.UpsertAsync(new RunAttemptRecord(olderAttempt), CancellationToken.None);
+        await attempts.UpsertAsync(new RunAttemptRecord(newerAttempt), CancellationToken.None);
+
+        // Crashed process enqueued a legacy turn effect with NO attemptId in envelope or payload.
+        var crashed = new OutboxHarness(queue: queue, time: time);
+        var legacyRequest = crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId) with
+        {
+            AttemptId = null,
+            PayloadJson = "{\"legacy\":true}",
+        };
+        await crashed.Outbox.EnqueueAsync(legacyRequest, CancellationToken.None);
+
+        var restarted = new OutboxHarness(queue: queue, time: time, attempts: attempts);
+        var report = await restarted.Outbox.RetireStaleIncarnationsAsync(CancellationToken.None);
+
+        // Effect is retired & recorded, yet neither attempt (especially newerAttempt) is interrupted!
+        Assert.Equal(1, report.Retired);
+        Assert.Single(restarted.Outbox.Retirements.Snapshot());
+        Assert.Equal(RunStatus.Running, (await attempts.GetAsync(olderAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+        Assert.Equal(RunStatus.Running, (await attempts.GetAsync(newerAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+
+        // Now enqueue a typed AttemptId effect for olderAttempt: envelope metadata persists attemptId and interrupts ONLY olderAttempt.
+        var typedRequest = crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId) with
+        {
+            AttemptId = olderAttempt.AttemptId,
+            PayloadJson = "{\"step\":1}",
+        };
+        await crashed.Outbox.EnqueueAsync(typedRequest, CancellationToken.None);
+        var persistedItem = queue.Snapshot().Last();
+        Assert.True(OutboxEnvelope.TryParse(persistedItem.Request.PayloadJson, out var parsedEnvelope));
+        Assert.Equal(olderAttempt.AttemptId, parsedEnvelope.AttemptId);
+
+        var typedReport = await restarted.Outbox.RetireStaleIncarnationsAsync(CancellationToken.None);
+        Assert.Equal(1, typedReport.Retired);
+        Assert.Equal(RunStatus.Interrupted, (await attempts.GetAsync(olderAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+        Assert.Equal(RunStatus.Running, (await attempts.GetAsync(newerAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+    }
+
+    private sealed class CancellingFactStore(IRunFactStore inner, Func<bool> shouldCancel) : IRunFactStore
+    {
+        public ValueTask<bool> AppendAsync(RunFactRecord record, CancellationToken ct)
+        {
+            if (shouldCancel())
+                throw new OperationCanceledException("simulated cancellation during fact recording");
+            return inner.AppendAsync(record, ct);
+        }
+
+        public ValueTask<IReadOnlyList<RunFactRecord>> QueryAsync(RunFactQuery query, CancellationToken ct) =>
+            inner.QueryAsync(query, ct);
     }
 
     private sealed class SinkHarness

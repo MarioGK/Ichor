@@ -16,7 +16,8 @@ public sealed class DurableCommandAdmissionService(
     IThreadOwnershipProvider ownership,
     PeerId localPeerId,
     Func<AuthorityTerm> currentTerm,
-    TimeProvider clock) : ICommandAdmissionService
+    TimeProvider clock,
+    IExecutionReadinessGuard? readinessGuard = null) : ICommandAdmissionService
 {
     internal static readonly QueueName Effects = new("effects");
 
@@ -55,15 +56,22 @@ public sealed class DurableCommandAdmissionService(
             return new(outcome, command.CommandId, epoch, null, prior, null);
         if (outcome == AdmissionOutcome.RejectedDigestMismatch)
             return Reject(outcome, "DigestMismatch");
+
+        var term = ResolveCurrentTerm(unit);
+        var readiness = readinessGuard?.CheckReadiness(unit, command.ThreadId, term) ?? ExecutionReadinessResult.Ready;
+        if (!readiness.IsReady && readiness.Status is ExecutionReadinessStatus.Quarantined or ExecutionReadinessStatus.ProjectionsIncomplete)
+            return Reject(AdmissionOutcome.RejectedPolicy, readiness.Reason ?? readiness.Status.ToString());
+
         if (owner == default || owner != localPeerId)
             return Reject(AdmissionOutcome.RejectedNotOwner, "NotOwner");
         if (frozen)
             return Reject(AdmissionOutcome.RejectedPolicy, "ThreadFrozen");
         if (outcome == AdmissionOutcome.RejectedStaleEpoch)
             return Reject(outcome, "StaleEpoch");
+        if (!readiness.IsReady)
+            return Reject(AdmissionOutcome.RejectedPolicy, readiness.Reason ?? readiness.Status.ToString());
 
         var now = DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().ToUnixTimeMilliseconds());
-        var term = currentTerm();
         var receipt = new CommandReceipt(command.CommandId, command.ThreadId, owner, epoch, command.PayloadDigest,
             AdmissionOutcome.Admitted, null, term, now);
         if (!receipts.TryRecord(unit, receipt, command.Kind, out long sequence))
@@ -150,13 +158,47 @@ public sealed class DurableCommandAdmissionService(
             return DispatchCheck.InvalidCommand;
         if (receipt.ResultJson is not null) return DispatchCheck.Completed;
 
+        var liveTerm = ResolveCurrentTerm(unit);
+        if (readinessGuard is not null)
+        {
+            var readiness = readinessGuard.CheckReadiness(unit, command.ThreadId, admitted.AuthorityTerm);
+            if (!readiness.IsReady)
+            {
+                return readiness.Status switch
+                {
+                    ExecutionReadinessStatus.Quarantined => DispatchCheck.Quarantined,
+                    ExecutionReadinessStatus.ProjectionsIncomplete => DispatchCheck.ProjectionsIncomplete,
+                    ExecutionReadinessStatus.StaleTerm => DispatchCheck.StaleTerm,
+                    _ => DispatchCheck.NotReady,
+                };
+            }
+        }
+
         var (owner, epoch, frozen) = ownership.GetOwnership(unit, command.ThreadId);
         if (owner != localPeerId || owner != receipt.OwnerPeerId) return DispatchCheck.NotOwner;
         if (epoch != admitted.OwnerEpoch) return DispatchCheck.StaleEpoch;
         if (frozen) return DispatchCheck.ThreadFrozen;
-        if (currentTerm() != admitted.AuthorityTerm) return DispatchCheck.StaleTerm;
+        if (liveTerm != admitted.AuthorityTerm) return DispatchCheck.StaleTerm;
         return DispatchCheck.Ready;
     }
+
+    private AuthorityTerm ResolveCurrentTerm(IWriteUnit unit) =>
+        readinessGuard is not null && readinessGuard.TryGetCurrentTerm(unit, out var term)
+            ? term
+            : currentTerm();
 }
 
-internal enum DispatchCheck { Ready, Completed, LeaseLost, InvalidCommand, NotOwner, StaleEpoch, ThreadFrozen, StaleTerm }
+internal enum DispatchCheck
+{
+    Ready,
+    Completed,
+    LeaseLost,
+    InvalidCommand,
+    NotOwner,
+    StaleEpoch,
+    ThreadFrozen,
+    StaleTerm,
+    Quarantined,
+    ProjectionsIncomplete,
+    NotReady,
+}

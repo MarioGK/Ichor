@@ -12,10 +12,28 @@ namespace Noe.Execution.Events;
 public static class NoeExecutionEventsServiceCollectionExtensions
 {
     /// <summary>
+    /// Explicitly registers the durable SQLite-backed execution state store (<see cref="SqliteExecutionEventStateStore"/>)
+    /// for <see cref="IRunAttemptStore"/>, <see cref="IRunFactStore"/>, and <see cref="IExecutionPendingEventStore"/>.
+    /// Requires <see cref="ISqliteWriteExecutor"/> to be registered.
+    /// </summary>
+    public static IServiceCollection AddNoeSqliteExecutionStateStore(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton(sp => new SqliteExecutionEventStateStore(
+            sp.GetRequiredService<ISqliteWriteExecutor>(),
+            sp.GetService<TimeProvider>()));
+        services.TryAddSingleton<IRunAttemptStore>(sp => sp.GetRequiredService<SqliteExecutionEventStateStore>());
+        services.TryAddSingleton<IRunFactStore>(sp => sp.GetRequiredService<SqliteExecutionEventStateStore>());
+        services.TryAddSingleton<IExecutionPendingEventStore>(sp => sp.GetRequiredService<SqliteExecutionEventStateStore>());
+        return services;
+    }
+
+    /// <summary>
     /// Registers the E01 execution event services: <see cref="ExecutionEventSink"/> (<see cref="IExecutionEventSink"/>),
-    /// the <c>effects</c> <see cref="FourLaneOutbox"/> with its hosted lane workers, run attempt and run fact stores
-    /// (in-memory defaults; register a SQLite implementation first to replace them), the process incarnation, the owner
-    /// epoch tracker and the thread focus checker.
+    /// the <c>effects</c> <see cref="FourLaneOutbox"/> with its hosted lane workers, run attempt, run fact and pending
+    /// event stores (automatically backed by <see cref="SqliteExecutionEventStateStore"/> when an
+    /// <see cref="ISqliteWriteExecutor"/> is registered, falling back to in-memory defaults otherwise), the process
+    /// incarnation, the owner epoch tracker and the thread focus checker.
     /// </summary>
     /// <remarks>
     /// Focus: when an <see cref="ITopicConnectionManager"/> is registered (Noe.Web projections), token deltas are written
@@ -35,8 +53,16 @@ public static class NoeExecutionEventsServiceCollectionExtensions
         services.TryAddSingleton(options.Outbox);
         services.TryAddSingleton(sp => ProcessIncarnation.Boot(sp.GetService<TimeProvider>()));
         services.TryAddSingleton<IOwnerEpochTracker, OwnerEpochTracker>();
-        services.TryAddSingleton<IRunAttemptStore, InMemoryRunAttemptStore>();
-        services.TryAddSingleton<IRunFactStore, InMemoryRunFactStore>();
+        services.TryAddSingleton(sp => new OptionalSqliteExecutionStateStore(
+            sp.GetService<ISqliteWriteExecutor>() is { } writer
+                ? new SqliteExecutionEventStateStore(writer, sp.GetService<TimeProvider>())
+                : null));
+        services.TryAddSingleton<IRunAttemptStore>(sp =>
+            sp.GetRequiredService<OptionalSqliteExecutionStateStore>().Store ?? (IRunAttemptStore)new InMemoryRunAttemptStore());
+        services.TryAddSingleton<IRunFactStore>(sp =>
+            sp.GetRequiredService<OptionalSqliteExecutionStateStore>().Store ?? (IRunFactStore)new InMemoryRunFactStore());
+        services.TryAddSingleton<IExecutionPendingEventStore>(sp =>
+            sp.GetRequiredService<OptionalSqliteExecutionStateStore>().Store ?? (IExecutionPendingEventStore)NullExecutionPendingEventStore.Instance);
         services.TryAddSingleton<IOutboxRetirementLog>(_ => new InMemoryOutboxRetirementLog());
         services.TryAddSingleton(sp => new RunFactRecorder(sp.GetRequiredService<IRunFactStore>(), sp.GetService<ILogger<RunFactRecorder>>()));
         services.TryAddSingleton<IThreadFocusChecker>(sp =>
@@ -55,7 +81,8 @@ public static class NoeExecutionEventsServiceCollectionExtensions
             sp.GetService<IRunAttemptStore>(),
             sp.GetService<TimeProvider>(),
             sp.GetService<ILogger<FourLaneOutbox>>(),
-            sp.GetService<AdmittedCommandDispatcher>()));
+            sp.GetService<AdmittedCommandDispatcher>(),
+            sp.GetService<ISqliteWriteExecutor>()));
         services.TryAddSingleton<IOutboxEffectEnqueuer>(sp => sp.GetRequiredService<FourLaneOutbox>());
 
         services.TryAddSingleton(sp =>
@@ -73,7 +100,8 @@ public static class NoeExecutionEventsServiceCollectionExtensions
                 sp.GetService<TimeProvider>(),
                 planner,
                 planner is null ? null : sp.GetService<IOutboxEffectEnqueuer>(),
-                sp.GetService<ILogger<ExecutionEventSink>>());
+                sp.GetService<ILogger<ExecutionEventSink>>(),
+                sp.GetService<IExecutionPendingEventStore>());
         });
         services.TryAddSingleton<IExecutionEventSink>(sp => sp.GetRequiredService<ExecutionEventSink>());
 
@@ -81,5 +109,10 @@ public static class NoeExecutionEventsServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, FourLaneOutboxHostedService>());
 
         return services;
+    }
+
+    private sealed class OptionalSqliteExecutionStateStore(SqliteExecutionEventStateStore? store)
+    {
+        public SqliteExecutionEventStateStore? Store { get; } = store;
     }
 }

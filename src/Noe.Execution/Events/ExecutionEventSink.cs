@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -52,6 +55,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
     private readonly IThreadStreamScopeResolver? _scopes;
     private readonly IOutboxEffectPlanner? _planner;
     private readonly IOutboxEffectEnqueuer? _enqueuer;
+    private readonly IExecutionPendingEventStore? _pendingStore;
     private readonly ExecutionEventsOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
@@ -76,7 +80,8 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         TimeProvider? timeProvider = null,
         IOutboxEffectPlanner? planner = null,
         IOutboxEffectEnqueuer? enqueuer = null,
-        ILogger<ExecutionEventSink>? logger = null)
+        ILogger<ExecutionEventSink>? logger = null,
+        IExecutionPendingEventStore? pendingStore = null)
     {
         _attempts = attempts ?? throw new ArgumentNullException(nameof(attempts));
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
@@ -87,6 +92,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         _scopes = scopes;
         _planner = planner;
         _enqueuer = enqueuer;
+        _pendingStore = pendingStore;
         _options = options ?? new ExecutionEventsOptions();
         if (_options.JournalMaxBlockAge <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options), "JournalMaxBlockAge must be positive.");
@@ -145,6 +151,8 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                 return StaleOwner(threadId, session.OwnerEpoch);
 
             var run = state.GetRun(providerEvent.RunId);
+            if (run is null && _pendingStore is not null)
+                run = await TryRestoreRunAsync(state, threadId, providerEvent.RunId, ct).ConfigureAwait(false);
             if (run is not null && run.OwnerEpoch < session.OwnerEpoch)
             {
                 // A newer owner continues the run: start a fresh attempt window.
@@ -165,7 +173,9 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                     && (pending.AttemptId is null || run.Attempt?.Attempt.AttemptId == pending.AttemptId))
                 {
                     // Redelivery after a failed durable stage: resume from the first incomplete stage.
-                    await CompletePendingAsync(run, pending, ct).ConfigureAwait(false);
+                    var pendingError = await CompletePendingAsync(run, pending, session, providerEvent, ct).ConfigureAwait(false);
+                    if (pendingError is not null)
+                        return NoeResult<long>.Failure(pendingError);
                     Interlocked.Increment(ref _ingested);
                     ExecutionEventsTelemetry.EventsIngested.Add(1);
                     return NoeResult<long>.Success(run.LastIngestSeq);
@@ -173,7 +183,9 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
 
                 // A later sequence arrived while the previous event still has incomplete durable stages:
                 // finish the earlier event before accepting the next one.
-                await CompletePendingAsync(run, pending, ct).ConfigureAwait(false);
+                var drainError = await CompletePendingAsync(run, pending, pending.Session, pending.Event, ct).ConfigureAwait(false);
+                if (drainError is not null)
+                    return NoeResult<long>.Failure(drainError);
                 Interlocked.Increment(ref _ingested);
                 ExecutionEventsTelemetry.EventsIngested.Add(1);
             }
@@ -191,10 +203,13 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                 run.LastSequence = providerEvent.Sequence;
                 run.LastIngestSeq = Interlocked.Increment(ref _ingestSeq);
                 Interlocked.Increment(ref _lateIgnored);
+                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
                 return NoeResult<long>.Success(run.LastIngestSeq);
             }
 
-            await ProcessAsync(state, run, session, providerEvent, ct).ConfigureAwait(false);
+            var processError = await ProcessAsync(state, run, session, providerEvent, ct).ConfigureAwait(false);
+            if (processError is not null)
+                return NoeResult<long>.Failure(processError);
             Interlocked.Increment(ref _ingested);
             ExecutionEventsTelemetry.EventsIngested.Add(1);
             return NoeResult<long>.Success(run.LastIngestSeq);
@@ -231,6 +246,9 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
             _epochs.Advance(attempt.ThreadId, attempt.OwnerEpoch);
 
             var run = state.GetRun(attempt.RunId);
+            if (run is null && _pendingStore is not null)
+                run = await TryRestoreRunAsync(state, attempt.ThreadId, attempt.RunId, ct).ConfigureAwait(false);
+
             if (!record.IsTerminal)
             {
                 // A new attempt for the run opens a fresh sequence window (retries restart adapter sequences).
@@ -240,6 +258,8 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                     run = state.AddRun(attempt.RunId, attempt.OwnerEpoch);
                 }
                 run.Attempt = record;
+                run.LastActivityAt = _time.GetUtcNow();
+                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -255,10 +275,12 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                     ToolCallCount = Math.Max(record.ToolCallCount, run.ToolCalls),
                     CompactionCount = Math.Max(record.CompactionCount, run.Compactions),
                 };
-                run.Terminal = true;
                 await RecordRunFactAsync(run, attempt.ThreadId, attempt.Generation, now, ct).ConfigureAwait(false);
                 await WriteFramesAsync(run, frames, ct).ConfigureAwait(false);
                 await PublishAsync(appends, ct).ConfigureAwait(false);
+                run.Terminal = true;
+                run.LastActivityAt = now;
+                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -299,7 +321,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
 
     public void Dispose() => _flushTimer?.Dispose();
 
-    private async ValueTask ProcessAsync(ThreadState state, RunState run, ProviderSession session, ProviderEvent e, CancellationToken ct)
+    private async ValueTask<NoeError?> ProcessAsync(ThreadState state, RunState run, ProviderSession session, ProviderEvent e, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
         var threadId = session.ThreadId;
@@ -429,57 +451,107 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
 
         FlushAged(run, threadId, epoch, frames, now);
 
-        if (terminal is { } end)
-        {
-            await FinishAttemptAsync(run, end.Status, end.Fault, end.Failure, now, ct).ConfigureAwait(false);
-            run.Terminal = true;
-            await RecordRunFactAsync(run, threadId, session.Generation, now, ct).ConfigureAwait(false);
-        }
-
-        IReadOnlyList<OutboxEffectRequest> planned = _planner is null
-            ? []
-            : PreparePlannedEffects(_planner.Plan(session, e));
-
         if (frames.Count > 0)
             run.Unwritten.AddRange(frames);
 
+        ExecutionPendingTerminalState? terminalState = terminal is { } end
+            ? new ExecutionPendingTerminalState(end.Status, end.Fault, end.Failure, run.Usage, run.ToolCalls, run.Compactions, session.Generation)
+            : null;
+
+        // Establish and persist retryable pending state BEFORE running fallible attempt finish,
+        // fact recording, effect planning, journal append, or effect enqueue. Terminal is only
+        // marked true after the pending terminal event is fully persisted and drained.
         var pending = new PendingEvent(
             run.Attempt?.Attempt.AttemptId,
             e.Sequence,
             Interlocked.Increment(ref _ingestSeq),
+            now,
+            terminalState,
             appends,
-            planned)
+            [])
         {
             Completed = ProcessingStages.Built,
+            Session = session,
+            Event = e,
         };
         run.Pending = pending;
+        await PersistRunStateAsync(run, ct).ConfigureAwait(false);
 
-        await CompletePendingAsync(run, pending, ct).ConfigureAwait(false);
+        return await CompletePendingAsync(run, pending, session, e, ct).ConfigureAwait(false);
     }
 
-    private async ValueTask CompletePendingAsync(RunState run, PendingEvent pending, CancellationToken ct)
+    private async ValueTask<NoeError?> CompletePendingAsync(
+        RunState run,
+        PendingEvent pending,
+        ProviderSession? session,
+        ProviderEvent? providerEvent,
+        CancellationToken ct)
     {
+        if (!pending.Completed.HasFlag(ProcessingStages.AttemptFinished))
+        {
+            if (pending.Terminal is { } term)
+            {
+                run.Usage = term.Usage;
+                run.ToolCalls = Math.Max(run.ToolCalls, term.ToolCallCount);
+                run.Compactions = Math.Max(run.Compactions, term.CompactionCount);
+                await FinishAttemptAsync(run, term.Status, term.Fault, term.FailureKind, pending.OccurredAt, ct).ConfigureAwait(false);
+            }
+            pending.Completed |= ProcessingStages.AttemptFinished;
+            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+        }
+
+        if (!pending.Completed.HasFlag(ProcessingStages.FactRecorded))
+        {
+            if (pending.Terminal is { } term)
+                await RecordRunFactAsync(run, run.ThreadId, term.Generation, pending.OccurredAt, ct).ConfigureAwait(false);
+            pending.Completed |= ProcessingStages.FactRecorded;
+            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+        }
+
+        if (!pending.Completed.HasFlag(ProcessingStages.EffectsPrepared))
+        {
+            if (_planner is not null && session is not null && providerEvent is not null)
+            {
+                pending.PlannedEffects = PreparePlannedEffects(
+                    _planner.Plan(session, providerEvent),
+                    pending.AttemptId ?? run.Attempt?.Attempt.AttemptId,
+                    run.RunId,
+                    run.OwnerEpoch,
+                    pending.Sequence);
+            }
+            pending.Completed |= ProcessingStages.EffectsPrepared;
+            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+        }
+
         if (!pending.Completed.HasFlag(ProcessingStages.Journaled))
         {
             await WriteFramesAsync(run, [], ct).ConfigureAwait(false);
             pending.Completed |= ProcessingStages.Journaled;
+            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
         }
 
         if (!pending.Completed.HasFlag(ProcessingStages.Published))
         {
             await PublishPendingAsync(pending, ct).ConfigureAwait(false);
             pending.Completed |= ProcessingStages.Published;
+            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
         }
 
         if (!pending.Completed.HasFlag(ProcessingStages.EffectsPlanned))
         {
-            await EnqueuePendingEffectsAsync(pending, ct).ConfigureAwait(false);
+            var enqueueError = await EnqueuePendingEffectsAsync(run, pending, ct).ConfigureAwait(false);
+            if (enqueueError is not null)
+                return enqueueError;
             pending.Completed |= ProcessingStages.EffectsPlanned;
         }
 
         run.LastSequence = pending.Sequence;
         run.LastIngestSeq = pending.IngestSeq;
+        if (pending.Terminal is not null)
+            run.Terminal = true;
         run.Pending = null;
+        await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+        return null;
     }
 
     private void OnDelta(ThreadState state, RunState run, ProviderSession session, ProviderEvent e, BlockChannel channel, string text,
@@ -764,7 +836,27 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         }
     }
 
-    private static IReadOnlyList<OutboxEffectRequest> PreparePlannedEffects(IReadOnlyList<OutboxEffectRequest> planned)
+    public static EffectId DeriveDeterministicEffectId(
+        RunAttemptId? attemptId, RunId runId, OwnerEpoch ownerEpoch, long eventSequence, int effectIndex)
+    {
+        string key = attemptId is { } aid
+            ? string.Create(CultureInfo.InvariantCulture, $"noe:exec-effect:v1:{aid.Value}:{eventSequence}:{effectIndex}")
+            : string.Create(CultureInfo.InvariantCulture, $"noe:exec-effect:v1:run:{runId.Value}:{ownerEpoch.Value}:{eventSequence}:{effectIndex}");
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(key), hash);
+        Span<byte> guidBytes = stackalloc byte[16];
+        hash[..16].CopyTo(guidBytes);
+        guidBytes[6] = (byte)((guidBytes[6] & 0x0F) | 0x50);
+        guidBytes[8] = (byte)((guidBytes[8] & 0x3F) | 0x80);
+        return new EffectId(new Guid(guidBytes, bigEndian: true).ToString("D"));
+    }
+
+    private static IReadOnlyList<OutboxEffectRequest> PreparePlannedEffects(
+        IReadOnlyList<OutboxEffectRequest> planned,
+        RunAttemptId? attemptId,
+        RunId runId,
+        OwnerEpoch ownerEpoch,
+        long eventSequence)
     {
         if (planned.Count == 0)
             return [];
@@ -773,23 +865,23 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         for (int i = 0; i < planned.Count; i++)
         {
             var request = planned[i];
-            stabilized[i] = request.EffectId is null && request.IdempotencyKey is null
-                ? request with { EffectId = EffectId.New() }
-                : request;
+            var effectId = request.EffectId ?? DeriveDeterministicEffectId(attemptId, runId, ownerEpoch, eventSequence, i);
+            var boundAttemptId = request.AttemptId ?? attemptId;
+            stabilized[i] = request with { EffectId = effectId, AttemptId = boundAttemptId };
         }
         return stabilized;
     }
 
-    private async ValueTask EnqueuePendingEffectsAsync(PendingEvent pending, CancellationToken ct)
+    private async ValueTask<NoeError?> EnqueuePendingEffectsAsync(RunState run, PendingEvent pending, CancellationToken ct)
     {
         if (pending.PlannedEffects.Count == 0)
-            return;
+            return null;
         if (_enqueuer is null)
         {
             _logger.LogWarning("Outbox effects were planned but no outbox is registered; {Count} effects dropped.",
                 pending.PlannedEffects.Count - pending.NextEffectIndex);
             pending.NextEffectIndex = pending.PlannedEffects.Count;
-            return;
+            return null;
         }
 
         while (pending.NextEffectIndex < pending.PlannedEffects.Count)
@@ -797,8 +889,125 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
             var request = pending.PlannedEffects[pending.NextEffectIndex];
             var result = await _enqueuer.EnqueueAsync(request, ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                _logger.LogWarning("Planned effect {EffectType} was not enqueued: {Code}.", request.EffectType, result.Error.Code);
+            {
+                _logger.LogWarning("Planned effect {EffectType} was not enqueued: {Code}. Retaining pending event at index {Index} for retry.",
+                    request.EffectType, result.Error.Code, pending.NextEffectIndex);
+                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+                return result.Error;
+            }
+
+            if (result.Value.Queue is { Status: EnqueueStatus.IdempotencyConflict })
+            {
+                var conflict = new NoeError(NoeErrorCode.IdempotencyConflict,
+                    $"Planned effect '{request.EffectType}' encountered an idempotency conflict.");
+                _logger.LogWarning("Planned effect {EffectType} hit idempotency conflict; retaining pending event at index {Index}.",
+                    request.EffectType, pending.NextEffectIndex);
+                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+                return conflict;
+            }
+
             pending.NextEffectIndex++;
+            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private async ValueTask<RunState?> TryRestoreRunAsync(ThreadState state, ThreadId threadId, RunId runId, CancellationToken ct)
+    {
+        if (_pendingStore is null)
+            return null;
+
+        var snapshot = await _pendingStore.GetAsync(threadId, runId, ct).ConfigureAwait(false);
+        if (snapshot is null)
+            return null;
+
+        AdvanceIngestSeqFloor(Math.Max(snapshot.LastIngestSeq, snapshot.Pending?.IngestSeq ?? 0));
+        var run = state.AddRun(runId, snapshot.OwnerEpoch);
+        run.LastSequence = snapshot.LastSequence;
+        run.LastIngestSeq = snapshot.LastIngestSeq;
+        run.Terminal = snapshot.IsTerminal;
+        run.LastActivityAt = snapshot.UpdatedAt;
+
+        if (snapshot.AttemptId is { } attemptId)
+        {
+            run.Attempt = await _attempts.GetAsync(attemptId, ct).ConfigureAwait(false);
+            if (run.Attempt is { } attemptRecord)
+            {
+                run.Usage = attemptRecord.Attempt.Usage;
+                run.ToolCalls = attemptRecord.ToolCallCount;
+                run.Compactions = attemptRecord.CompactionCount;
+            }
+        }
+
+        if (snapshot.Pending is { } pendingSnap)
+        {
+            if (pendingSnap.UnwrittenFrames.Count > 0)
+                run.Unwritten.AddRange(pendingSnap.UnwrittenFrames);
+
+            run.Pending = new PendingEvent(
+                pendingSnap.AttemptId,
+                pendingSnap.Sequence,
+                pendingSnap.IngestSeq,
+                pendingSnap.OccurredAt,
+                pendingSnap.Terminal,
+                [.. pendingSnap.PendingAppends],
+                pendingSnap.PlannedEffects)
+            {
+                Completed = (ProcessingStages)pendingSnap.CompletedStages,
+                NextAppendIndex = pendingSnap.NextAppendIndex,
+                NextEffectIndex = pendingSnap.NextEffectIndex,
+            };
+        }
+
+        return run;
+    }
+
+    private ValueTask PersistRunStateAsync(RunState run, CancellationToken ct)
+    {
+        if (_pendingStore is null)
+            return ValueTask.CompletedTask;
+
+        ExecutionPendingEventSnapshot? pendingSnap = null;
+        if (run.Pending is { } pending)
+        {
+            pendingSnap = new ExecutionPendingEventSnapshot(
+                pending.AttemptId,
+                pending.Sequence,
+                pending.IngestSeq,
+                pending.OccurredAt,
+                (int)pending.Completed,
+                pending.Terminal,
+                [.. run.Unwritten],
+                [.. pending.PendingAppends],
+                pending.NextAppendIndex,
+                pending.PlannedEffects,
+                pending.NextEffectIndex);
+        }
+
+        var snapshot = new ExecutionRunStateSnapshot(
+            run.ThreadId,
+            run.RunId,
+            run.OwnerEpoch,
+            run.Attempt?.Attempt.AttemptId ?? run.Pending?.AttemptId,
+            run.LastSequence,
+            run.LastIngestSeq,
+            run.Terminal,
+            pendingSnap,
+            _time.GetUtcNow());
+
+        return _pendingStore.SaveAsync(snapshot, ct);
+    }
+
+    private void AdvanceIngestSeqFloor(long floor)
+    {
+        while (true)
+        {
+            long current = Interlocked.Read(ref _ingestSeq);
+            if (current >= floor)
+                return;
+            if (Interlocked.CompareExchange(ref _ingestSeq, floor, current) == current)
+                return;
         }
     }
 
@@ -848,7 +1057,10 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                         continue;
                     await WriteFramesAsync(run, frames, ct).ConfigureAwait(false);
                     if (run.Pending is { } pendingEvent && !pendingEvent.Completed.HasFlag(ProcessingStages.Journaled))
+                    {
                         pendingEvent.Completed |= ProcessingStages.Journaled;
+                        await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+                    }
                     written += _journal is null ? 0 : pending;
                 }
 
@@ -986,7 +1198,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
 
         public RunState AddRun(RunId runId, OwnerEpoch epoch)
         {
-            var run = new RunState(runId, epoch);
+            var run = new RunState(ThreadId, runId, epoch);
             Runs[runId] = run;
             return run;
         }
@@ -1004,33 +1216,43 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
     {
         None = 0,
         Built = 1 << 0,
-        Journaled = 1 << 1,
-        Published = 1 << 2,
-        EffectsPlanned = 1 << 3,
+        AttemptFinished = 1 << 1,
+        FactRecorded = 1 << 2,
+        EffectsPrepared = 1 << 3,
+        Journaled = 1 << 4,
+        Published = 1 << 5,
+        EffectsPlanned = 1 << 6,
     }
 
     private sealed class PendingEvent(
         RunAttemptId? attemptId,
         long sequence,
         long ingestSeq,
+        DateTimeOffset occurredAt,
+        ExecutionPendingTerminalState? terminal,
         List<StreamAppend> pendingAppends,
         IReadOnlyList<OutboxEffectRequest> plannedEffects)
     {
         public RunAttemptId? AttemptId { get; } = attemptId;
         public long Sequence { get; } = sequence;
         public long IngestSeq { get; } = ingestSeq;
+        public DateTimeOffset OccurredAt { get; } = occurredAt;
+        public ExecutionPendingTerminalState? Terminal { get; } = terminal;
         public ProcessingStages Completed { get; set; }
         public List<StreamAppend> PendingAppends { get; } = pendingAppends;
         public int NextAppendIndex { get; set; }
-        public IReadOnlyList<OutboxEffectRequest> PlannedEffects { get; } = plannedEffects;
+        public IReadOnlyList<OutboxEffectRequest> PlannedEffects { get; set; } = plannedEffects;
         public int NextEffectIndex { get; set; }
+        public ProviderSession? Session { get; set; }
+        public ProviderEvent? Event { get; set; }
     }
 
-    private sealed class RunState(RunId runId, OwnerEpoch ownerEpoch)
+    private sealed class RunState(ThreadId threadId, RunId runId, OwnerEpoch ownerEpoch)
     {
         private readonly BlockState _text = new();
         private readonly BlockState _reasoning = new();
 
+        public ThreadId ThreadId { get; } = threadId;
         public RunId RunId { get; } = runId;
         public OwnerEpoch OwnerEpoch { get; } = ownerEpoch;
         public long LastSequence { get; set; } = -1;
