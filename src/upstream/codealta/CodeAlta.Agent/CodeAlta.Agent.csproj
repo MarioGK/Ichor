@@ -18,7 +18,6 @@
     <InternalsVisibleTo Include="CodeAlta.Catalog" />
     <InternalsVisibleTo Include="CodeAlta.Orchestration" />
     <InternalsVisibleTo Include="CodeAlta.Orchestration.Tests" />
-    <!-- The sandbox worker: the shell of the tools and the serialization of tool calls and permission requests. -->
     <InternalsVisibleTo Include="CodeAlta.Tests" />
     <InternalsVisibleTo Include="CodeAlta.Tui.Tests" />
     <InternalsVisibleTo Include="alta" />

@@ -19,13 +19,10 @@
     <PackageVersion Include="System.ServiceProcess.ServiceController" Version="11.0.1" />
 
     <!-- UI / Datastar / Markdown / WebPush / Desktop Shell -->
-    <PackageVersion Include="StarFederation.Datastar" Version="1.4.0" />
-    <PackageVersion Include="StarFederation.Datastar.FSharp" Version="1.4.0" />
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <PackageVersion Include="DiffPlex" Version="1.9.0" />
     <PackageVersion Include="Lib.Net.Http.WebPush" Version="3.3.1" />
     <PackageVersion Include="NeoAstra" Version="1.15.1" />
-    <PackageVersion Include="Photino.NET" Version="4.0.16" />
 
     <!-- Authority / Raft (Mode B) -->
     <PackageVersion Include="DotNext.Net.Cluster" Version="6.18.0" />
@@ -74,8 +71,6 @@
     <PackageVersion Include="OpenAI" Version="2.15.0" />
     <PackageVersion Include="Azure.AI.OpenAI" Version="2.9.0-beta.1" />
     <PackageVersion Include="Google.GenAI" Version="2.7.0" />
-    <PackageVersion Include="Microsoft.Copilot.SDK" Version="2.0.16" />
-    <PackageVersion Include="Microsoft.Mxc.Sdk" Version="1.2.0" />
     <PackageVersion Include="Nerdbank.MessagePack" Version="1.4.108" />
     <PackageVersion Include="NuGet.Versioning" Version="8.0.1" />
     <PackageVersion Include="AngleSharp" Version="1.11.1" />
