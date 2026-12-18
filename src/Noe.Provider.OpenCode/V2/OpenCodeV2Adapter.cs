@@ -183,70 +183,122 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
             ServerPassword = _serverPassword,
         };
 
-        await using var subscription = await _sseReader.SubscribeAsync(sseUri, sseOptions, ct).ConfigureAwait(false);
-        await using var enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
-
-        while (!terminated)
+        OpenCodeSseSubscription? subscription = null;
+        IAsyncEnumerator<OpenCodeSseFrame>? enumerator = null;
+        try
         {
-            OpenCodeSseFrame? frame = null;
-            Exception? streamError = null;
-            var wasStalled = false;
-
+            OpenCodeSseProtocolException? subscribeProtocolError = null;
             try
             {
-                if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-                {
-                    frame = enumerator.Current;
-                }
+                subscription = await _sseReader.SubscribeAsync(sseUri, sseOptions, ct).ConfigureAwait(false);
+                enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
             }
-            catch (OpenCodeSseStallException ex) when (!ct.IsCancellationRequested)
+            catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
             {
-                wasStalled = true;
-                streamError = ex;
-            }
-            catch (Exception ex) when (ex is IOException or HttpRequestException or OpenCodeSseProtocolException && !ct.IsCancellationRequested)
-            {
-                streamError = ex;
+                subscribeProtocolError = ex;
             }
 
-            if (frame is null)
+            if (subscribeProtocolError is not null)
             {
-                if (!terminated)
+                yield return new ProviderEvent.TurnFailed(
+                    ProviderFailureKind.Protocol,
+                    Redact(subscribeProtocolError.Message),
+                    Retryable: false)
                 {
-                    var kind = wasStalled ? ProviderFailureKind.StreamStalled : ProviderFailureKind.Transport;
-                    var msg = streamError?.Message ?? "OpenCode v2 SSE stream ended unexpectedly before terminal execution event.";
-                    yield return new ProviderEvent.TurnFailed(kind, Redact(msg), Retryable: true)
-                    {
-                        InstanceId = InstanceId,
-                        ThreadId = session.ThreadId,
-                        OwnerEpoch = session.OwnerEpoch,
-                        RunId = runId,
-                        Sequence = NextSeq(),
-                        OccurredAt = _timeProvider.GetUtcNow(),
-                    };
-                }
-
+                    InstanceId = InstanceId,
+                    ThreadId = session.ThreadId,
+                    OwnerEpoch = session.OwnerEpoch,
+                    RunId = runId,
+                    Sequence = NextSeq(),
+                    OccurredAt = _timeProvider.GetUtcNow(),
+                };
                 yield break;
             }
 
-            if (!string.IsNullOrEmpty(frame.Id) && !seenFrameIds.Add(frame.Id))
+            while (!terminated)
             {
-                continue;
+                OpenCodeSseFrame? frame = null;
+                Exception? streamError = null;
+                var wasStalled = false;
+                var wasProtocolError = false;
+
+                try
+                {
+                    if (await enumerator!.MoveNextAsync().ConfigureAwait(false))
+                    {
+                        frame = enumerator.Current;
+                    }
+                }
+                catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
+                {
+                    wasProtocolError = true;
+                    streamError = ex;
+                }
+                catch (OpenCodeSseStallException ex) when (!ct.IsCancellationRequested)
+                {
+                    wasStalled = true;
+                    streamError = ex;
+                }
+                catch (Exception ex) when (ex is IOException or HttpRequestException && !ct.IsCancellationRequested)
+                {
+                    streamError = ex;
+                }
+
+                if (frame is null)
+                {
+                    if (!terminated)
+                    {
+                        var kind = wasProtocolError
+                            ? ProviderFailureKind.Protocol
+                            : wasStalled
+                                ? ProviderFailureKind.StreamStalled
+                                : ProviderFailureKind.Transport;
+                        var msg = streamError?.Message ?? "OpenCode v2 SSE stream ended unexpectedly before terminal execution event.";
+                        yield return new ProviderEvent.TurnFailed(kind, Redact(msg), Retryable: !wasProtocolError)
+                        {
+                            InstanceId = InstanceId,
+                            ThreadId = session.ThreadId,
+                            OwnerEpoch = session.OwnerEpoch,
+                            RunId = runId,
+                            Sequence = NextSeq(),
+                            OccurredAt = _timeProvider.GetUtcNow(),
+                        };
+                    }
+
+                    yield break;
+                }
+
+                if (!string.IsNullOrEmpty(frame.Id) && !seenFrameIds.Add(frame.Id))
+                {
+                    continue;
+                }
+
+                foreach (var evt in ProcessSseFrame(
+                             frame,
+                             session,
+                             syntheticTurn,
+                             sessionId,
+                             emittedTextLengths,
+                             lastDurableSeqByAggregate,
+                             compactionSummaryBuffer,
+                             ref latestUsage,
+                             ref terminated,
+                             NextSeq))
+                {
+                    yield return evt;
+                }
+            }
+        }
+        finally
+        {
+            if (enumerator is not null)
+            {
+                await enumerator.DisposeAsync().ConfigureAwait(false);
             }
 
-            foreach (var evt in ProcessSseFrame(
-                         frame,
-                         session,
-                         syntheticTurn,
-                         sessionId,
-                         emittedTextLengths,
-                         lastDurableSeqByAggregate,
-                         compactionSummaryBuffer,
-                         ref latestUsage,
-                         ref terminated,
-                         NextSeq))
+            if (subscription is not null)
             {
-                yield return evt;
+                await subscription.DisposeAsync().ConfigureAwait(false);
             }
         }
     }
@@ -375,17 +427,26 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
         var pendingFrames = new Queue<OpenCodeSseFrame>();
 
         // 1. Subscribe to SSE BEFORE dispatching session.prompt (subscribe-before-dispatch, Astra H15).
-        OpenCodeSseSubscription? subscription = await _sseReader.SubscribeAsync(sseUri, sseOptions, ct).ConfigureAwait(false);
-        IAsyncEnumerator<OpenCodeSseFrame>? enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
+        OpenCodeSseSubscription? subscription = null;
+        IAsyncEnumerator<OpenCodeSseFrame>? enumerator = null;
 
         try
         {
             bool hasInitialFrame;
             Exception? initialStreamError = null;
             var initialStalled = false;
+            var initialProtocolFailure = false;
             try
             {
+                subscription = await _sseReader.SubscribeAsync(sseUri, sseOptions, ct).ConfigureAwait(false);
+                enumerator = subscription.ReadFramesAsync(ct).GetAsyncEnumerator(ct);
                 hasInitialFrame = await enumerator.MoveNextAsync().ConfigureAwait(false);
+            }
+            catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
+            {
+                hasInitialFrame = false;
+                initialProtocolFailure = true;
+                initialStreamError = ex;
             }
             catch (OpenCodeSseStallException ex)
             {
@@ -406,9 +467,13 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
 
             if (!hasInitialFrame)
             {
-                var failureKind = initialStalled ? ProviderFailureKind.StreamStalled : ProviderFailureKind.Transport;
+                var failureKind = initialProtocolFailure
+                    ? ProviderFailureKind.Protocol
+                    : initialStalled
+                        ? ProviderFailureKind.StreamStalled
+                        : ProviderFailureKind.Transport;
                 var message = initialStreamError?.Message ?? "OpenCode v2 SSE stream closed before dispatching prompt.";
-                yield return new ProviderEvent.TurnFailed(failureKind, Redact(message), Retryable: true)
+                yield return new ProviderEvent.TurnFailed(failureKind, Redact(message), Retryable: !initialProtocolFailure)
                 {
                     InstanceId = InstanceId,
                     ThreadId = session.ThreadId,
@@ -420,7 +485,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                 yield break;
             }
 
-            var first = enumerator.Current;
+            var first = enumerator!.Current;
             if (first.Retry is { } firstRetry)
             {
                 lastRetryHint = firstRetry;
@@ -448,6 +513,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
 
                 OpenCodeSseFrame? frame = null;
                 Exception? disconnectError = null;
+                OpenCodeSseProtocolException? protocolError = null;
                 var wasStalled = false;
 
                 if (pendingFrames.Count > 0)
@@ -463,6 +529,10 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                             frame = enumerator.Current;
                         }
                     }
+                    catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
+                    {
+                        protocolError = ex;
+                    }
                     catch (OpenCodeSseStallException ex)
                     {
                         wasStalled = true;
@@ -476,10 +546,23 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                     {
                         disconnectError = ex;
                     }
-                    catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
+                }
+
+                if (protocolError is not null)
+                {
+                    yield return new ProviderEvent.TurnFailed(
+                        ProviderFailureKind.Protocol,
+                        Redact(protocolError.Message),
+                        Retryable: false)
                     {
-                        disconnectError = ex;
-                    }
+                        InstanceId = InstanceId,
+                        ThreadId = session.ThreadId,
+                        OwnerEpoch = session.OwnerEpoch,
+                        RunId = turn.RunId,
+                        Sequence = NextSeq(),
+                        OccurredAt = _timeProvider.GetUtcNow(),
+                    };
+                    yield break;
                 }
 
                 if (frame is not null)
@@ -587,12 +670,17 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                         reconnected = true;
                         break;
                     }
+                    catch (OpenCodeSseProtocolException ex) when (!ct.IsCancellationRequested)
+                    {
+                        protocolError = ex;
+                        break;
+                    }
                     catch (OpenCodeSseStallException ex) when (!ct.IsCancellationRequested)
                     {
                         wasStalled = true;
                         disconnectError = ex;
                     }
-                    catch (Exception ex) when (ex is IOException or HttpRequestException or OpenCodeSseProtocolException or OpenCodeProtocolException or TimeoutException &&
+                    catch (Exception ex) when (ex is IOException or HttpRequestException or OpenCodeProtocolException or TimeoutException &&
                                                !ct.IsCancellationRequested)
                     {
                         disconnectError = ex;
@@ -611,9 +699,25 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                     }
                 }
 
+                if (protocolError is not null)
+                {
+                    yield return new ProviderEvent.TurnFailed(
+                        ProviderFailureKind.Protocol,
+                        Redact(protocolError.Message),
+                        Retryable: false)
+                    {
+                        InstanceId = InstanceId,
+                        ThreadId = session.ThreadId,
+                        OwnerEpoch = session.OwnerEpoch,
+                        RunId = turn.RunId,
+                        Sequence = NextSeq(),
+                        OccurredAt = _timeProvider.GetUtcNow(),
+                    };
+                    yield break;
+                }
+
                 if (!reconnected)
                 {
-                    _compactionCoordinator.ClearNativeCompaction(sessionId, session.OwnerEpoch);
                     var failureKind = wasStalled ? ProviderFailureKind.StreamStalled : ProviderFailureKind.Transport;
                     var message = disconnectError?.Message ?? "OpenCode v2 SSE stream ended unexpectedly before execution completed.";
                     yield return new ProviderEvent.TurnFailed(failureKind, Redact(message), Retryable: true)
@@ -1338,18 +1442,50 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
         Func<long> nextSeq)
     {
         var results = new List<ProviderEvent>();
-        var startIndex = 0;
-
-        if (!string.IsNullOrWhiteSpace(promptUserMessageId))
+        if (string.IsNullOrWhiteSpace(promptUserMessageId))
         {
-            for (var i = 0; i < messages.Count; i++)
+            // Without a prompt user message anchor from POST /prompt, only resume assistant messages
+            // already observed on this turn's SSE stream so prior turns are never replayed.
+            foreach (var msg in messages)
             {
-                if (string.Equals(messages[i].Id, promptUserMessageId, StringComparison.Ordinal))
+                if (string.Equals(msg.Type, "assistant", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrEmpty(msg.Text) &&
+                    emittedTextLengths.TryGetValue(msg.Id, out var alreadyEmitted) &&
+                    msg.Text.Length > alreadyEmitted)
                 {
-                    startIndex = i + 1;
-                    break;
+                    var delta = msg.Text[alreadyEmitted..];
+                    emittedTextLengths[msg.Id] = msg.Text.Length;
+                    var occurredAt = OpenCodeHttpHelpers.FromUnixTimeMsOrFallback(msg.CreatedMs, _timeProvider.GetUtcNow());
+
+                    results.Add(new ProviderEvent.TextDelta(delta, msg.Id)
+                    {
+                        InstanceId = InstanceId,
+                        ThreadId = session.ThreadId,
+                        OwnerEpoch = session.OwnerEpoch,
+                        RunId = turn.RunId,
+                        Sequence = nextSeq(),
+                        OccurredAt = occurredAt,
+                    });
                 }
             }
+
+            return results;
+        }
+
+        var startIndex = -1;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            if (string.Equals(messages[i].Id, promptUserMessageId, StringComparison.Ordinal))
+            {
+                startIndex = i + 1;
+                break;
+            }
+        }
+
+        if (startIndex < 0)
+        {
+            // Prompt user message is not yet visible in message.list; fail closed and do not replay prior turns.
+            return results;
         }
 
         for (var i = startIndex; i < messages.Count; i++)

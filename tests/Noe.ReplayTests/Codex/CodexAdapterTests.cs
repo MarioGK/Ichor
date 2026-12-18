@@ -656,6 +656,74 @@ public sealed class CodexAdapterTests
         Assert.Contains(diagnostics, d => d.Kind == CodexRpcDiagnosticKind.DuplicateResponseId && d.Message.Contains($"'{total}'", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Recheck_Low2_UsageParsing_ClampsNegativesAndSaturatesExtremeInputSideWithoutOverflow()
+    {
+        var transport = new FakeInteractiveTransport();
+        var options = new CodexProviderOptions
+        {
+            InstanceId = DefaultInstanceId,
+            DefaultModel = "gpt-6.3-astra",
+            EnableAsyncCompaction = false,
+        };
+
+        await using var adapter = new CodexProviderAdapter(
+            options,
+            new SingleTransportFactory(transport),
+            new FakeVersionRunner("codex-cli 0.163.5\n"));
+
+        var openTask = adapter.OpenSessionAsync(
+            CreateOpenRequest(new ThreadId("thread-codex-usage-clamp"), new OwnerEpoch(1), TestWorkspace),
+            CancellationToken.None);
+
+        await transport.WaitForOutboundCountAsync(1);
+        transport.EmitInbound("""{"id":1,"result":{"userAgent":"codex-cli/0.163.5"}}""");
+        await transport.WaitForOutboundCountAsync(3);
+        transport.EmitInbound("""{"id":2,"result":{"config":{}}}""");
+        await transport.WaitForOutboundCountAsync(4);
+        transport.EmitInbound("""{"id":3,"result":{"thread":{"id":"thr-usage-clamp"}}}""");
+
+        var session = await openTask;
+
+        var events = new List<ProviderEvent>();
+        var turnTask = Task.Run(async () =>
+        {
+            await foreach (var ev in adapter.RunTurnAsync(session, CreateTurnRequest("run-usage-clamp", "hi"), CancellationToken.None))
+            {
+                events.Add(ev);
+            }
+        });
+
+        await transport.WaitForOutboundCountAsync(5);
+        transport.EmitInbound("""{"id":4,"result":{"turn":{"id":"turn-usage-clamp"}}}""");
+
+        // 1. Negative raw counts must clamp to 0 before subtraction (so cached=-50 does NOT inflate Input to 150).
+        transport.EmitInbound("""{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"modelContextWindow":200000,"total":{"inputTokens":100,"cachedInputTokens":-50,"cacheWriteTokens":-10,"outputTokens":40,"reasoningOutputTokens":-20,"costUsd":-2.5}}}}""");
+
+        // 2. Extreme wire values must saturate UsedContextTokens to long.MaxValue without throwing OverflowException.
+        transport.EmitInbound("""{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"modelContextWindow":200000,"total":{"inputTokens":9223372036854775807,"cachedInputTokens":0,"cacheWriteTokens":500,"outputTokens":10,"reasoningOutputTokens":0,"costUsd":0.01}}}}""");
+
+        transport.EmitInbound("""{"method":"turn/completed","params":{"turn":{"id":"turn-usage-clamp","status":"completed"}}}""");
+
+        await turnTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var usageEvents = events.OfType<ProviderEvent.UsageUpdated>().ToList();
+        Assert.Equal(2, usageEvents.Count);
+
+        Assert.Equal(100, usageEvents[0].Usage.Input);
+        Assert.Equal(0, usageEvents[0].Usage.CacheRead);
+        Assert.Equal(0, usageEvents[0].Usage.CacheWrite);
+        Assert.Equal(40, usageEvents[0].Usage.Output);
+        Assert.Equal(0, usageEvents[0].Usage.Reasoning);
+        Assert.Equal(0m, usageEvents[0].Usage.CostUsd);
+        Assert.Equal(100, usageEvents[0].UsedContextTokens);
+
+        Assert.Equal(long.MaxValue, usageEvents[1].Usage.Input);
+        Assert.Equal(500, usageEvents[1].Usage.CacheWrite);
+        Assert.Equal(long.MaxValue, usageEvents[1].UsedContextTokens);
+        Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+    }
+
     private static OpenSessionRequest CreateOpenRequest(ThreadId threadId, OwnerEpoch epoch, string workspace) =>
         new(
             ThreadId: threadId,

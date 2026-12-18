@@ -16,8 +16,8 @@ public static class NoeAntigravityProviderServiceCollectionExtensions
     public const string ServiceKey = "antigravity";
 
     /// <summary>
-    /// Registers <see cref="AntigravityProviderAdapter"/> (keyed <c>"antigravity"</c> and as the default
-    /// <see cref="INoeProviderAdapter"/> when none is registered), its process transport factory and the Connect-RPC MCP
+    /// Registers <see cref="AntigravityProviderAdapter"/> (keyed <c>"antigravity"</c> and as an enumerable
+    /// <see cref="INoeProviderAdapter"/>), its process transport factory and the Connect-RPC MCP
     /// readiness client. Register an <see cref="IAntigravityElicitationHandler"/> to route forms to "Needs you";
     /// without one, elicitations are declined.
     /// </summary>
@@ -48,7 +48,8 @@ public static class NoeAntigravityProviderServiceCollectionExtensions
             sp.GetService<ILogger<AntigravityProviderAdapter>>()));
 
         services.TryAddKeyedSingleton<INoeProviderAdapter>(ServiceKey, (sp, _) => sp.GetRequiredService<AntigravityProviderAdapter>());
-        services.TryAddSingleton<INoeProviderAdapter>(sp => sp.GetRequiredService<AntigravityProviderAdapter>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeProviderAdapter, AntigravityProviderAdapter>(
+            static sp => sp.GetRequiredService<AntigravityProviderAdapter>()));
 
         return services;
     }

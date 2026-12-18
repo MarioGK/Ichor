@@ -303,25 +303,45 @@ public sealed class ProviderRegistryTests
         Assert.Same(pi, provider.GetRequiredKeyedService<INoeProviderAdapter>(NoePiProviderServiceCollectionExtensions.ProviderKey));
     }
 
-    [Fact]
-    public async Task MultiAdapterDi_DirectApiCodexPiAntigravityAndOpenCode_CoexistCleanly()
+    [Theory]
+    [InlineData("antigravity,direct,codex,pi")]
+    [InlineData("direct,antigravity,codex,pi")]
+    [InlineData("direct,codex,pi,antigravity")]
+    [InlineData("codex,pi,direct,antigravity,antigravity")]
+    public async Task MultiAdapterDi_DirectApiCodexPiAntigravityAndOpenCode_CoexistCleanlyRegardlessOfOrder(string order)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IApiKeyProvider>(new StaticApiKeyProvider("sk-di-all"));
 
-        // Register Antigravity before DirectApi/Codex/Pi so its TryAddSingleton<INoeProviderAdapter> also populates GetServices.
-        services.AddNoeAntigravityProvider();
-        services.AddNoeProviders(
-            new DirectApiOptions
+        foreach (var entry in order.Split(','))
+        {
+            switch (entry)
             {
-                InstanceId = new ProviderInstanceId("di-direct-all"),
-                BaseAddress = new Uri("https://api.deepseek.com"),
-                EndpointKey = "deepseek",
-                DefaultModel = KnownModels.DeepSeekFlash.Id,
-            },
-            effectiveDate: new DateOnly(2026, 12, 18));
-        services.AddNoeCodexProvider();
-        services.AddNoePiProvider();
+                case "antigravity":
+                    services.AddNoeAntigravityProvider();
+                    break;
+                case "direct":
+                    services.AddNoeProviders(
+                        new DirectApiOptions
+                        {
+                            InstanceId = new ProviderInstanceId("di-direct-all"),
+                            BaseAddress = new Uri("https://api.deepseek.com"),
+                            EndpointKey = "deepseek",
+                            DefaultModel = KnownModels.DeepSeekFlash.Id,
+                        },
+                        effectiveDate: new DateOnly(2026, 12, 18));
+                    break;
+                case "codex":
+                    services.AddNoeCodexProvider();
+                    break;
+                case "pi":
+                    services.AddNoePiProvider();
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unknown registration entry '{entry}'.");
+            }
+        }
+
         services.AddNoeOpenCodeProvider();
 
         await using var provider = services.BuildServiceProvider();
@@ -340,9 +360,11 @@ public sealed class ProviderRegistryTests
 
         var allAdapters = provider.GetServices<INoeProviderAdapter>().ToList();
         Assert.Equal(4, allAdapters.Count);
+        Assert.Equal(4, allAdapters.Distinct(ReferenceEqualityComparer.Instance).Count());
         Assert.Contains(allAdapters, a => ReferenceEquals(a, direct));
         Assert.Contains(allAdapters, a => ReferenceEquals(a, codex));
         Assert.Contains(allAdapters, a => ReferenceEquals(a, pi));
+        Assert.Single(allAdapters.OfType<AntigravityProviderAdapter>());
         Assert.Contains(allAdapters, a => ReferenceEquals(a, antigravity));
     }
 }

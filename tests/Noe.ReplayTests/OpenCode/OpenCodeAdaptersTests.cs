@@ -810,7 +810,11 @@ public sealed class OpenCodeAdaptersTests
 
             if (path == $"/api/session/{sessionId}/message" && req.Method == HttpMethod.Get)
             {
-                return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", recoveryListResponse));
+                // Include the mocked user prompt message ahead of the fixture's recovered assistant message.
+                using var doc = JsonDocument.Parse(recoveryListResponse);
+                var items = doc.RootElement.GetProperty("data");
+                var combined = $$$"""{"data":[{"id":"msg_v2_u_rec","type":"user","text":"Recover after stall","time":{"created":1790658000000}},{{{items[0].GetRawText()}}}],"cursor":{}}""";
+                return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", combined));
             }
 
             if (path == "/api/event" && req.Method == HttpMethod.Get)
@@ -1772,6 +1776,354 @@ public sealed class OpenCodeAdaptersTests
                 new OpenSessionRequest(ThreadId.New(), new OwnerEpoch(1), ProjectId.New(), "/repo", new ModelProfileRef("opencode-v2", 1), null, null, null, [], [], "s_to"),
                 CancellationToken.None));
         }
+    }
+
+    [Fact]
+    public async Task Recheck_Med1_V1AndV2_SseProtocolException_FailsClosedWithoutRetryOnInitialMidStreamReconnectAndObserve()
+    {
+        const string secret = "proto-secret-42";
+        var oversizedLine = "data: " + new string('x', OpenCodeSseReader.MaxLineChars + 32) + "\n\n";
+
+        // 1. V1: Initial oversized frame fails closed with Protocol (non-retryable) and does NOT dispatch prompt or retry.
+        var v1InitialPrompts = 0;
+        var v1InitialSseCalls = 0;
+        var v1InitialHandler = new DelegateHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/info") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/html", "<html></html>"));
+            if (path == "/global/health") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"healthy":true,"version":"1.18.32"}"""));
+            if (path == "/session/s_v1_proto") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"id":"s_v1_proto"}"""));
+            if (path == "/session/s_v1_proto/prompt_async")
+            {
+                Interlocked.Increment(ref v1InitialPrompts);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            }
+
+            if (path == "/event")
+            {
+                Interlocked.Increment(ref v1InitialSseCalls);
+                return Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", oversizedLine));
+            }
+
+            return Task.FromResult(CreateResponse(HttpStatusCode.NotFound, "text/plain", "not found"));
+        });
+
+        await using (var v1 = Assert.IsType<OpenCodeV1Adapter>(
+            await new OpenCodeProviderFactory(() => v1InitialHandler).CreateForInstanceAsync(new OpenCodeProviderOptions
+            {
+                InstanceId = new ProviderInstanceId("v1-proto-init"),
+                BaseUrl = BaseUrl,
+                ServerPassword = secret,
+                SseReconnectDelay = TimeSpan.Zero,
+                SseMaxReconnectAttempts = 3,
+            })))
+        {
+            var session = await v1.OpenSessionAsync(
+                new OpenSessionRequest(ThreadId.New(), new OwnerEpoch(1), ProjectId.New(), "/repo", new ModelProfileRef("opencode-v1", 1), null, null, null, [], [], "s_v1_proto"),
+                CancellationToken.None);
+
+            var events = new List<ProviderEvent>();
+            await foreach (var evt in v1.RunTurnAsync(
+                               session,
+                               new TurnRequest(RunId.New(), new CommandId("u_init"), "hi", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v1", 1), TurnBudget.Unbounded, true),
+                               CancellationToken.None))
+            {
+                events.Add(evt);
+            }
+
+            Assert.Equal(0, v1InitialPrompts);
+            Assert.Equal(1, v1InitialSseCalls);
+            var failed = Assert.Single(events.OfType<ProviderEvent.TurnFailed>());
+            Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
+            Assert.False(failed.Retryable);
+        }
+
+        // 2. V1: Mid-stream oversized frame and reconnect non-SSE response never retry.
+        var v1MidSseCalls = 0;
+        var v1MidHandler = new DelegateHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/info") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/html", "<html></html>"));
+            if (path == "/global/health") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"healthy":true,"version":"1.18.32"}"""));
+            if (path == "/session/s_v1_mid") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"id":"s_v1_mid"}"""));
+            if (path == "/session/s_v1_mid/prompt_async") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            if (path == "/event")
+            {
+                Interlocked.Increment(ref v1MidSseCalls);
+                var payload = "id: e1\ndata: {\"type\":\"server.connected\",\"properties\":{}}\n\n" + oversizedLine;
+                return Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", payload));
+            }
+
+            return Task.FromResult(CreateResponse(HttpStatusCode.NotFound, "text/plain", "not found"));
+        });
+
+        await using (var v1 = Assert.IsType<OpenCodeV1Adapter>(
+            await new OpenCodeProviderFactory(() => v1MidHandler).CreateForInstanceAsync(new OpenCodeProviderOptions
+            {
+                InstanceId = new ProviderInstanceId("v1-proto-mid"),
+                BaseUrl = BaseUrl,
+                SseReconnectDelay = TimeSpan.Zero,
+                SseMaxReconnectAttempts = 3,
+            })))
+        {
+            var session = await v1.OpenSessionAsync(
+                new OpenSessionRequest(ThreadId.New(), new OwnerEpoch(1), ProjectId.New(), "/repo", new ModelProfileRef("opencode-v1", 1), null, null, null, [], [], "s_v1_mid"),
+                CancellationToken.None);
+
+            var events = new List<ProviderEvent>();
+            await foreach (var evt in v1.RunTurnAsync(
+                               session,
+                               new TurnRequest(RunId.New(), new CommandId("u_mid"), "hi", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v1", 1), TurnBudget.Unbounded, true),
+                               CancellationToken.None))
+            {
+                events.Add(evt);
+            }
+
+            Assert.Equal(1, v1MidSseCalls);
+            var failed = Assert.Single(events.OfType<ProviderEvent.TurnFailed>());
+            Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
+            Assert.False(failed.Retryable);
+        }
+
+        // 3. V2: Initial oversized line, mid-stream oversized line, reconnect non-SSE HTML, and ObserveSessionEventsAsync
+        // all map to Protocol, Retryable: false without retrying.
+        var mode = 0; // 0=initial oversized, 1=mid-stream oversized, 2=reconnect non-SSE, 3=observe oversized
+        var v2SseCalls = 0;
+        var v2Prompts = 0;
+        var v2Handler = new DelegateHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/info") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"version":"2.3.1","pid":42}"""));
+            if (path == "/api/session/s_v2_proto") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"data":{"id":"s_v2_proto"}}"""));
+            if (path == "/api/session/s_v2_proto/prompt")
+            {
+                Interlocked.Increment(ref v2Prompts);
+                return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"data":{"id":"u_v2"}}"""));
+            }
+
+            if (path == "/api/event")
+            {
+                var call = Interlocked.Increment(ref v2SseCalls);
+                return mode switch
+                {
+                    0 => Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", oversizedLine)),
+                    1 => Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", "id: 1\ndata: {\"type\":\"server.connected\",\"data\":{}}\n\n" + oversizedLine)),
+                    2 when call == 1 => Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", "id: 1\ndata: {\"type\":\"server.connected\",\"data\":{}}\n\n")),
+                    2 => Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/html", "<html>not sse</html>")),
+                    _ => Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", oversizedLine)),
+                };
+            }
+
+            return Task.FromResult(CreateResponse(HttpStatusCode.NotFound, "text/plain", "not found"));
+        });
+
+        await using (var v2 = Assert.IsType<OpenCodeV2Adapter>(
+            await new OpenCodeProviderFactory(() => v2Handler).CreateForInstanceAsync(new OpenCodeProviderOptions
+            {
+                InstanceId = new ProviderInstanceId("v2-proto"),
+                BaseUrl = BaseUrl,
+                SseReconnectDelay = TimeSpan.Zero,
+                SseMaxReconnectAttempts = 3,
+            })))
+        {
+            var session = await v2.OpenSessionAsync(
+                new OpenSessionRequest(ThreadId.New(), new OwnerEpoch(1), ProjectId.New(), "/repo", new ModelProfileRef("opencode-v2", 1), null, null, null, [], [], "s_v2_proto"),
+                CancellationToken.None);
+
+            // Initial read
+            mode = 0;
+            v2SseCalls = 0;
+            v2Prompts = 0;
+            var initEvents = new List<ProviderEvent>();
+            await foreach (var evt in v2.RunTurnAsync(session, new TurnRequest(RunId.New(), CommandId.New(), "hi", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v2", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+            {
+                initEvents.Add(evt);
+            }
+
+            Assert.Equal(0, v2Prompts);
+            Assert.Equal(1, v2SseCalls);
+            var initFailed = Assert.Single(initEvents.OfType<ProviderEvent.TurnFailed>());
+            Assert.Equal(ProviderFailureKind.Protocol, initFailed.Failure);
+            Assert.False(initFailed.Retryable);
+
+            // Mid-stream read
+            mode = 1;
+            v2SseCalls = 0;
+            var midEvents = new List<ProviderEvent>();
+            await foreach (var evt in v2.RunTurnAsync(session, new TurnRequest(RunId.New(), CommandId.New(), "hi", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v2", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+            {
+                midEvents.Add(evt);
+            }
+
+            Assert.Equal(1, v2SseCalls);
+            var midFailed = Assert.Single(midEvents.OfType<ProviderEvent.TurnFailed>());
+            Assert.Equal(ProviderFailureKind.Protocol, midFailed.Failure);
+            Assert.False(midFailed.Retryable);
+
+            // Reconnect returns non-SSE HTML -> stops immediately after first reconnect attempt (call #2), does NOT retry 3 times!
+            mode = 2;
+            v2SseCalls = 0;
+            var recEvents = new List<ProviderEvent>();
+            await foreach (var evt in v2.RunTurnAsync(session, new TurnRequest(RunId.New(), CommandId.New(), "hi", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v2", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+            {
+                recEvents.Add(evt);
+            }
+
+            Assert.Equal(2, v2SseCalls);
+            var recFailed = Assert.Single(recEvents.OfType<ProviderEvent.TurnFailed>());
+            Assert.Equal(ProviderFailureKind.Protocol, recFailed.Failure);
+            Assert.False(recFailed.Retryable);
+
+            // ObserveSessionEventsAsync -> Protocol, Retryable: false
+            mode = 3;
+            var obsEvents = new List<ProviderEvent>();
+            await foreach (var evt in v2.ObserveSessionEventsAsync(session, RunId.New(), CancellationToken.None))
+            {
+                obsEvents.Add(evt);
+            }
+
+            var obsFailed = Assert.Single(obsEvents.OfType<ProviderEvent.TurnFailed>());
+            Assert.Equal(ProviderFailureKind.Protocol, obsFailed.Failure);
+            Assert.False(obsFailed.Retryable);
+        }
+    }
+
+    [Fact]
+    public async Task Recheck_Med2_V2ReconcileRecoveredMessages_NeverReplaysPriorTurnsWhenPromptIdMissingOrNull()
+    {
+        var promptReturnsId = true;
+        var sseAttempt = 0;
+        var handler = new DelegateHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/info") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"version":"2.3.1","pid":55}"""));
+            if (path == "/api/session/s_v2_m2") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"data":{"id":"s_v2_m2"}}"""));
+            if (path == "/api/session/s_v2_m2/prompt")
+            {
+                return Task.FromResult(promptReturnsId
+                    ? CreateResponse(HttpStatusCode.OK, "application/json", """{"data":{"id":"msg_u_pending"}}""")
+                    : new HttpResponseMessage(HttpStatusCode.NoContent));
+            }
+
+            if (path == "/api/session/s_v2_m2/message")
+            {
+                // Contains prior turn messages; msg_u_pending is NOT yet visible.
+                // When promptReturnsId is false, msg_a_current was partially streamed on SSE before drop.
+                var json = promptReturnsId
+                    ? """{"data":[{"id":"msg_u_old","type":"user","text":"old"},{"id":"msg_a_old","type":"assistant","text":"PRIOR TURN SECRET"}]}"""
+                    : """{"data":[{"id":"msg_u_old","type":"user","text":"old"},{"id":"msg_a_old","type":"assistant","text":"PRIOR TURN SECRET"},{"id":"msg_a_cur","type":"assistant","text":"Part1-Part2"}]}""";
+                return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", json));
+            }
+
+            if (path == "/api/event")
+            {
+                var n = Interlocked.Increment(ref sseAttempt);
+                if (n == 1)
+                {
+                    var initial = promptReturnsId
+                        ? "id: 1\ndata: {\"type\":\"server.connected\",\"data\":{}}\n\n"
+                        : "id: 1\ndata: {\"type\":\"server.connected\",\"data\":{}}\n\n" +
+                          "id: 2\ndata: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"s_v2_m2\",\"messageID\":\"msg_a_cur\",\"text\":\"Part1-\"}}\n\n";
+                    return Task.FromResult(CreateResponse(HttpStatusCode.OK, "text/event-stream", initial));
+                }
+
+                return Task.FromResult(CreateResponse(
+                    HttpStatusCode.OK,
+                    "text/event-stream",
+                    "id: 3\ndata: {\"type\":\"server.connected\",\"data\":{}}\n\n" +
+                    "id: 4\ndata: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"s_v2_m2\"}}\n\n"));
+            }
+
+            return Task.FromResult(CreateResponse(HttpStatusCode.NotFound, "text/plain", "not found"));
+        });
+
+        await using var v2 = Assert.IsType<OpenCodeV2Adapter>(
+            await new OpenCodeProviderFactory(() => handler).CreateForInstanceAsync(new OpenCodeProviderOptions
+            {
+                InstanceId = new ProviderInstanceId("v2-med2"),
+                BaseUrl = BaseUrl,
+                SseReconnectDelay = TimeSpan.Zero,
+                SseMaxReconnectAttempts = 1,
+            }));
+
+        var session = await v2.OpenSessionAsync(
+            new OpenSessionRequest(ThreadId.New(), new OwnerEpoch(1), ProjectId.New(), "/repo", new ModelProfileRef("opencode-v2", 1), null, null, null, [], [], "s_v2_m2"),
+            CancellationToken.None);
+
+        // Case 1: promptUserMessageId non-empty but not yet in message.list -> must emit NO prior assistant text.
+        promptReturnsId = true;
+        sseAttempt = 0;
+        var case1Events = new List<ProviderEvent>();
+        await foreach (var evt in v2.RunTurnAsync(session, new TurnRequest(RunId.New(), CommandId.New(), "turn 2", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v2", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+        {
+            case1Events.Add(evt);
+        }
+
+        Assert.Empty(case1Events.OfType<ProviderEvent.TextDelta>());
+        Assert.Single(case1Events.OfType<ProviderEvent.TurnCompleted>());
+
+        // Case 2: promptUserMessageId omitted (204 No Content) -> must NOT replay PRIOR TURN SECRET,
+        // while still resuming remaining suffix of msg_a_cur already seen on SSE.
+        promptReturnsId = false;
+        sseAttempt = 0;
+        var case2Events = new List<ProviderEvent>();
+        await foreach (var evt in v2.RunTurnAsync(session, new TurnRequest(RunId.New(), CommandId.New(), "turn 3", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v2", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+        {
+            case2Events.Add(evt);
+        }
+
+        var deltas = case2Events.OfType<ProviderEvent.TextDelta>().Select(d => d.Text).ToArray();
+        Assert.Equal(["Part1-", "Part2"], deltas);
+        Assert.Single(case2Events.OfType<ProviderEvent.TurnCompleted>());
+    }
+
+    [Fact]
+    public async Task Recheck_Low3_V2ExhaustedSseReconnect_DoesNotClearActiveNativeCompaction()
+    {
+        const string sessionId = "s_v2_low3";
+        var handler = new DelegateHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/info") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"version":"2.3.1","pid":66}"""));
+            if (path == $"/api/session/{sessionId}") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", $$$"""{"data":{"id":"{{{sessionId}}}"}}"""));
+            if (path == $"/api/session/{sessionId}/prompt") return Task.FromResult(CreateResponse(HttpStatusCode.OK, "application/json", """{"data":{"id":"msg_u1"}}"""));
+            if (path == "/api/event")
+            {
+                return Task.FromResult(CreateResponse(
+                    HttpStatusCode.OK,
+                    "text/event-stream",
+                    "id: 1\ndata: {\"type\":\"server.connected\",\"data\":{}}\n\n" +
+                    $"id: 2\ndata: {{\"type\":\"session.compaction.started\",\"data\":{{\"sessionID\":\"{sessionId}\",\"reason\":\"auto\"}}}}\n\n"));
+            }
+
+            return Task.FromResult(CreateResponse(HttpStatusCode.NotFound, "text/plain", "not found"));
+        });
+
+        await using var v2 = Assert.IsType<OpenCodeV2Adapter>(
+            await new OpenCodeProviderFactory(() => handler).CreateForInstanceAsync(new OpenCodeProviderOptions
+            {
+                InstanceId = new ProviderInstanceId("v2-low3"),
+                BaseUrl = BaseUrl,
+                SseReconnectDelay = TimeSpan.Zero,
+                SseMaxReconnectAttempts = 0, // Immediately exhaust reconnects on SSE EOF.
+            }));
+
+        var session = await v2.OpenSessionAsync(
+            new OpenSessionRequest(ThreadId.New(), new OwnerEpoch(4), ProjectId.New(), "/repo", new ModelProfileRef("opencode-v2", 1), null, null, null, [], [], sessionId),
+            CancellationToken.None);
+
+        var events = new List<ProviderEvent>();
+        await foreach (var evt in v2.RunTurnAsync(session, new TurnRequest(RunId.New(), CommandId.New(), "go", [], DeliveryMode.Steer, new ModelProfileRef("opencode-v2", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+        {
+            events.Add(evt);
+        }
+
+        Assert.Single(events.OfType<ProviderEvent.CompactionTriggered>());
+        var failed = Assert.Single(events.OfType<ProviderEvent.TurnFailed>());
+        Assert.Equal(ProviderFailureKind.Transport, failed.Failure);
+        Assert.True(failed.Retryable);
+        // Active native compaction must remain tracked until compaction.ended/failed or lease TTL.
+        Assert.True(v2.CompactionCoordinator.IsNativeCompactionActive(sessionId));
     }
 
     private sealed class ManualTimeProvider(DateTimeOffset start) : TimeProvider

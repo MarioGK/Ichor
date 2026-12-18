@@ -1179,6 +1179,122 @@ public sealed class PiAdapterTests
             hostEnvironment: new Dictionary<string, string>()));
     }
 
+    [Fact]
+    public async Task Recheck_Med3_PreparedCompaction_VerifiesHandleSessionFileAndGuardsAdoptDiscardStateTransitions()
+    {
+        var liveTransport = new ManualPiRpcTransport("live-m3-");
+        var helperTransport = new ManualPiRpcTransport("helper-m3-");
+        var promptReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        liveTransport.OnOutbound = (type, id) =>
+        {
+            if (type == "get_state")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-src-m3","sessionFile":"/tmp/src-m3.jsonl","messageCount":2,"isStreaming":false,"isCompacting":false}}""");
+            }
+            else if (type == "prompt")
+            {
+                // Hold prompt response so we can race DiscardAsync and a second AdoptAsync while Adopting.
+                promptReceived.TrySetResult(id);
+            }
+            else if (type == "compact")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":true}""");
+                liveTransport.EnqueueInbound("""{"type":"compaction_end","aborted":false,"result":{"firstKeptEntryId":"e2","summary":"adopted","tokensBefore":1000,"estimatedTokensAfter":250}}""");
+            }
+        };
+
+        helperTransport.OnOutbound = (type, id) =>
+        {
+            if (type == "get_entries")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_entries","success":true,"data":{"leafId":"e2","entries":[{"id":"e1","type":"message"},{"id":"e2","type":"message"}]}}""");
+            }
+            else if (type == "compact")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":true}""");
+                helperTransport.EnqueueInbound("""{"type":"compaction_end","aborted":false,"result":{"firstKeptEntryId":"e2","summary":"prepared","tokensBefore":1000,"estimatedTokensAfter":250}}""");
+            }
+            else if (type == "get_state")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-copy-m3","sessionFile":"/tmp/copy-m3.jsonl","messageCount":2,"isStreaming":false,"isCompacting":false}}""");
+            }
+        };
+
+        await using var adapter = new PiProviderAdapter(
+            new PiProviderOptions
+            {
+                InstanceId = DefaultInstanceId,
+                RequestIdPrefix = "live-m3-",
+                HelperRequestIdPrefix = "helper-m3-",
+                RpcResponseTimeout = TimeSpan.FromSeconds(5),
+            },
+            new QueueTransportFactory(liveTransport, helperTransport),
+            new FakeVersionRunner("pi 1.4.0\n"));
+
+        Assert.Equal(ProbeStatus.Ready, (await adapter.ProbeAsync(CancellationToken.None)).Status);
+        var session = await adapter.OpenSessionAsync(
+            CreateOpenRequest(new ThreadId("t-med3"), new OwnerEpoch(5), "/workspace"),
+            CancellationToken.None);
+        var prepared = Assert.IsType<PiPreparedCompactionSupport>(adapter.PreparedCompaction);
+
+        var prepResult = await prepared.PrepareAsync(
+            session,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, new CommandId("c-m3"), 500, null),
+            CancellationToken.None);
+        Assert.True(prepResult.IsSuccess, prepResult.Error?.Message);
+        var handle = prepResult.Value;
+
+        var intent = new CompactionAdoptionIntent(
+            session.NativeSessionId,
+            handle.CopySessionId,
+            handle.SourceDigest,
+            handle.CopyDigest,
+            session.ThreadId,
+            session.OwnerEpoch,
+            CompactionAdoptionState.Adopting,
+            DateTimeOffset.UtcNow,
+            null);
+
+        // 1. Mismatched handle field (e.g., altered CutIndex) -> Failed without touching live transport.
+        var tamperedHandle = handle with { CutIndex = handle.CutIndex + 1 };
+        var tamperedOutcome = await prepared.AdoptAsync(session, tamperedHandle, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, tamperedOutcome.Kind);
+
+        // 2. Changed liveSession.SessionFile -> Skipped without touching live transport.
+        adapter.UpdateSessionMetadata(session, "/tmp/other-session-file.jsonl");
+        var wrongFileOutcome = await prepared.AdoptAsync(session, handle, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Skipped, wrongFileOutcome.Kind);
+        Assert.Contains("session file", wrongFileOutcome.Reason!, StringComparison.OrdinalIgnoreCase);
+
+        // Restore original session file so adoption can proceed.
+        adapter.UpdateSessionMetadata(session, "/tmp/src-m3.jsonl");
+
+        // 3. Start AdoptAsync and pause while in Adopting state; concurrent DiscardAsync and AdoptAsync are refused.
+        var adoptTask = prepared.AdoptAsync(session, handle, intent, CancellationToken.None);
+        var promptReqId = await promptReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(
+            PreparedCompactionValidity.NotReady,
+            await prepared.CheckValidityAsync(handle, currentCursor: 2, currentEpoch: session.OwnerEpoch, CancellationToken.None));
+
+        var concurrentAdopt = await prepared.AdoptAsync(session, handle, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Skipped, concurrentAdopt.Kind);
+
+        // Concurrent DiscardAsync while Adopting must be a no-op and must not abort or corrupt AdoptAsync.
+        await prepared.DiscardAsync(handle, CancellationToken.None);
+
+        // Unblock prompt response -> AdoptAsync completes as Compacted (Consumed).
+        liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{promptReqId}}}","command":"prompt","success":true,"data":{"disposition":"handled"}}""");
+        var adopted = await adoptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(CompactionOutcomeKind.Compacted, adopted.Kind);
+
+        // Post-Consumed DiscardAsync and AdoptAsync are cleanly ignored / skipped.
+        await prepared.DiscardAsync(handle, CancellationToken.None);
+        var reAdopt = await prepared.AdoptAsync(session, handle, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Skipped, reAdopt.Kind);
+    }
+
     private static OpenSessionRequest CreateOpenRequest(
         ThreadId threadId,
         OwnerEpoch ownerEpoch,
