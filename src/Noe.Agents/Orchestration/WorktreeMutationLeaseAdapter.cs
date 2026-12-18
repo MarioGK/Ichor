@@ -17,18 +17,22 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
 
     private readonly WorktreeMutationLeaseManager _manager;
     private readonly TimeProvider _time;
+    private readonly IMutationLeaseStore? _leaseStore;
     private readonly ConcurrentDictionary<string, string> _worktreePaths = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<LeaseId, LeaseRecord> _leaseRecords = new();
     private readonly Lock _epochGate = new();
     private readonly Dictionary<ThreadId, long> _threadEpochCounters = new();
+    private long _evictedEpochFloor;
 
     public WorktreeMutationLeaseAdapter(
         WorktreeMutationLeaseManager manager,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IMutationLeaseStore? leaseStore = null)
     {
         ArgumentNullException.ThrowIfNull(manager);
         _manager = manager;
         _time = timeProvider ?? TimeProvider.System;
+        _leaseStore = leaseStore;
     }
 
     public WorktreeMutationLeaseManager Manager => _manager;
@@ -175,6 +179,14 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
                     activeThreadEpoch = lease.OwnerEpoch;
             }
 
+            if (_leaseStore is not null && !HasCachedEpochCounter(threadId))
+            {
+                var state = await _leaseStore.GetAsync(path, ct).ConfigureAwait(false);
+                var storedEpoch = state.HighestEpochs.GetValueOrDefault(threadId);
+                if (storedEpoch > activeThreadEpoch)
+                    activeThreadEpoch = storedEpoch;
+            }
+
             epoch = NextOwnerEpoch(threadId, activeThreadEpoch);
         }
 
@@ -200,17 +212,6 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
             }
 
             var leaseId = new LeaseId(acquired.LeaseId);
-            // An exclusive write grant supersedes any prior local record on the same path or older epoch for this thread.
-            foreach (var (existingId, existingRecord) in _leaseRecords)
-            {
-                if (existingId != leaseId &&
-                    (string.Equals(existingRecord.CanonicalPath, path, StringComparison.Ordinal) ||
-                     (existingRecord.ThreadId == threadId && existingRecord.OwnerEpoch < acquired.OwnerEpoch)))
-                {
-                    _leaseRecords.TryRemove(existingId, out _);
-                }
-            }
-
             var record = new LeaseRecord(
                 leaseId,
                 request.WorktreeId,
@@ -221,8 +222,39 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
                 acquired.ExpiresAt,
                 forceTakeover,
                 request.HumanUserId,
-                request.ThreadId);
-            _leaseRecords[leaseId] = record;
+                threadId);
+
+            // An exclusive write grant supersedes prior local records on the same path with a lower fence token.
+            // Never overwrite a newer fence record on the same path, and never remove leases on other paths.
+            lock (_epochGate)
+            {
+                var supersededByNewer = false;
+                foreach (var (existingId, existingRecord) in _leaseRecords)
+                {
+                    if (existingId != leaseId &&
+                        string.Equals(existingRecord.CanonicalPath, path, StringComparison.Ordinal) &&
+                        existingRecord.FenceToken >= acquired.FenceToken)
+                    {
+                        supersededByNewer = true;
+                        break;
+                    }
+                }
+
+                if (!supersededByNewer)
+                {
+                    foreach (var (existingId, existingRecord) in _leaseRecords)
+                    {
+                        if (existingId != leaseId &&
+                            string.Equals(existingRecord.CanonicalPath, path, StringComparison.Ordinal) &&
+                            existingRecord.FenceToken < acquired.FenceToken)
+                        {
+                            _leaseRecords.TryRemove(existingId, out _);
+                        }
+                    }
+
+                    _leaseRecords[leaseId] = record;
+                }
+            }
 
             return NoeResult<MutationLease>.Success(record.ToContract(request.WorktreeId, acquired));
         }
@@ -232,12 +264,20 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
         }
     }
 
+    private bool HasCachedEpochCounter(ThreadId threadId)
+    {
+        lock (_epochGate)
+        {
+            return _threadEpochCounters.ContainsKey(threadId);
+        }
+    }
+
     private long NextOwnerEpoch(ThreadId threadId, long activeThreadEpoch)
     {
         lock (_epochGate)
         {
             _threadEpochCounters.TryGetValue(threadId, out var current);
-            var next = checked(Math.Max(current, activeThreadEpoch) + 1);
+            var next = checked(Math.Max(Math.Max(_evictedEpochFloor, current), activeThreadEpoch) + 1);
             _threadEpochCounters[threadId] = next;
             PruneEpochCountersLocked(threadId);
             return next;
@@ -276,17 +316,19 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
         var activeThreads = new HashSet<ThreadId>();
         foreach (var record in _leaseRecords.Values)
         {
-            if (record.ThreadId is { } tid)
-                activeThreads.Add(tid);
+            activeThreads.Add(record.ThreadId);
         }
 
-        foreach (var key in _threadEpochCounters.Keys.ToArray())
+        foreach (var (key, evictedEpoch) in _threadEpochCounters.ToArray())
         {
             if (_threadEpochCounters.Count <= MaxRetainedEpochCounters)
                 break;
 
             if (key != protectedThreadId && !activeThreads.Contains(key))
+            {
+                _evictedEpochFloor = Math.Max(_evictedEpochFloor, evictedEpoch);
                 _threadEpochCounters.Remove(key);
+            }
         }
     }
 
@@ -325,7 +367,7 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
         DateTimeOffset ExpiresAtUtc,
         bool IsTakeover,
         UserId? HumanUserId,
-        ThreadId? ThreadId)
+        ThreadId ThreadId)
     {
         public MutationLease ToContract(string worktreeId, WorktreeMutationLease lease) =>
             new(
@@ -337,6 +379,6 @@ public sealed class WorktreeMutationLeaseAdapter : IWorktreeMutationLeaseService
                 expiresAtUtc: lease.ExpiresAt,
                 isTakeover: IsTakeover,
                 humanUserId: HumanUserId,
-                threadId: ThreadId ?? lease.ThreadId);
+                threadId: ThreadId);
     }
 }

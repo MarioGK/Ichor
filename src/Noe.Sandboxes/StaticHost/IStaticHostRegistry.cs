@@ -74,6 +74,7 @@ public sealed class InMemoryStaticHostRegistry : IStaticHostRegistry
             throw new ArgumentException(validation.Error.Message, nameof(definition));
 
         string trimmedHostId = definition.HostId.Trim();
+        StaticHostDefinition stored = definition with { HostId = trimmedHostId };
         SandboxExternalId externalId = definition.ResolveExternalId();
 
         lock (_gate)
@@ -86,8 +87,8 @@ public sealed class InMemoryStaticHostRegistry : IStaticHostRegistry
                     nameof(definition));
             }
 
-            _byExternalId[externalId.Value] = definition;
-            _byHostId[trimmedHostId] = definition;
+            _byExternalId[externalId.Value] = stored;
+            _byHostId[trimmedHostId] = stored;
         }
     }
 }

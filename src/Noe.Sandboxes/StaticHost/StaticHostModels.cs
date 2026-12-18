@@ -196,11 +196,12 @@ public sealed class StaticHostProviderOptions
             if (!validation.IsSuccess)
                 return NoeResult<StaticHostProviderOptions>.Failure(validation.Error);
 
-            if (!seenHostIds.Add(host.HostId))
+            string trimmedHostId = host.HostId.Trim();
+            if (!seenHostIds.Add(trimmedHostId))
             {
                 return NoeResult<StaticHostProviderOptions>.Failure(
                     NoeErrorCode.ValidationFailed,
-                    $"Duplicate static host HostId '{host.HostId}'.");
+                    $"Duplicate static host HostId '{trimmedHostId}'.");
             }
 
             SandboxExternalId externalId = host.ResolveExternalId();
