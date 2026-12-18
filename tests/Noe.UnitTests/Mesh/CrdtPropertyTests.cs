@@ -2,8 +2,10 @@ using System.Text.Json;
 using FsCheck;
 using FsCheck.Xunit;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
+using Noe.Data;
 using Noe.Mesh.Crdt;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
@@ -290,6 +292,57 @@ public sealed class CrdtPropertyTests
         finally
         {
             File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteHlcStore_PersistsAndReloadsAgainstNoeDbInitializerSchema()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"noe-hlc-init-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        string dbPath = Path.Combine(dir, "noe.db");
+        try
+        {
+            var init = await new NoeDbInitializer().InitializeAsync(dbPath, dir);
+            Assert.True(File.Exists(dbPath));
+
+            var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 21, 0, 0, TimeSpan.Zero));
+            var writer = new TestWriter(dbPath);
+            var store = new SqliteHlcStore(writer, time);
+
+            var clock1 = new PersistentHlcClock(A, store);
+            var t1 = await clock1.TickAsync(10_000);
+            Assert.Equal(10_000, t1.PhysicalMs);
+            Assert.Equal(0u, t1.Logical);
+            Assert.Equal($"{A.PeerId}:{A.Incarnation}", t1.NodeId);
+
+            time.Advance(TimeSpan.FromSeconds(5));
+            var restored = A with { Incarnation = B.Incarnation };
+            var reloadedStore = new SqliteHlcStore(new TestWriter(dbPath), time);
+            var t2 = await new PersistentHlcClock(restored, reloadedStore).TickAsync(500);
+            Assert.True(t2.CompareTo(t1) > 0);
+            Assert.Equal(10_000, t2.PhysicalMs);
+            Assert.Equal(1u, t2.Logical);
+            Assert.Equal($"{restored.PeerId}:{restored.Incarnation}", t2.NodeId);
+
+            // Verify raw row uses the migrated snake_case schema columns.
+            using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT peer_id, incarnation, physical_ms, logical, updated_at_ms FROM hlc_state WHERE peer_id = $peer";
+            cmd.Parameters.AddWithValue("$peer", A.PeerId.Value);
+            using var reader = cmd.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(A.PeerId.Value, reader.GetString(0));
+            Assert.Equal(restored.Incarnation.Value, reader.GetString(1));
+            Assert.Equal(10_000L, reader.GetInt64(2));
+            Assert.Equal(1L, reader.GetInt64(3));
+            Assert.Equal(time.GetUtcNow().ToUnixTimeMilliseconds(), reader.GetInt64(4));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
         }
     }
 

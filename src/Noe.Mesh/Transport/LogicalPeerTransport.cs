@@ -26,11 +26,13 @@ public sealed class LogicalPeerTransport : IPeerTransport
         public long ContiguousReceivedSeq;
     }
 
+    private static readonly PeerStream[] StreamOrder = [PeerStream.Oplog, PeerStream.Journals, PeerStream.Rpc];
+
     private readonly IPeerWireDialer _dialer;
     private readonly IPeerStateChecker _stateChecker;
     private readonly PeerTransportOptions _options;
     private readonly TimeProvider _timeProvider;
-    private readonly PeerDedupeWindow _dedupe;
+    private PeerDedupeWindow _dedupe;
 
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly Lock _stateGate = new();
@@ -41,7 +43,7 @@ public sealed class LogicalPeerTransport : IPeerTransport
         [PeerStream.Rpc] = new()
     };
 
-    private readonly Channel<PeerEnvelope> _inboundEnvelopes;
+    private readonly Dictionary<PeerStream, Channel<PeerEnvelope>> _streamInboundEnvelopes;
     private readonly Channel<PeerWireFrame> _inboundWireFrames;
     private readonly ConcurrentDictionary<RequestId, string> _traceParentsByDedupeKey = new();
     private readonly Queue<RequestId> _traceKeyFifo = new();
@@ -90,14 +92,26 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
         _dedupe = new PeerDedupeWindow(_options.DedupeWindowSize);
 
-        var channelOptions = new BoundedChannelOptions(_options.InboundQueueCapacity)
+        var streamChannelOptions = new BoundedChannelOptions(_options.InboundQueueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = false,
             SingleWriter = false
         };
-        _inboundEnvelopes = Channel.CreateBounded<PeerEnvelope>(channelOptions);
-        _inboundWireFrames = Channel.CreateBounded<PeerWireFrame>(channelOptions);
+        _streamInboundEnvelopes = new()
+        {
+            [PeerStream.Oplog] = Channel.CreateBounded<PeerEnvelope>(streamChannelOptions),
+            [PeerStream.Journals] = Channel.CreateBounded<PeerEnvelope>(streamChannelOptions),
+            [PeerStream.Rpc] = Channel.CreateBounded<PeerEnvelope>(streamChannelOptions)
+        };
+
+        var diagnosticChannelOptions = new BoundedChannelOptions(_options.InboundQueueCapacity)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = false,
+            SingleWriter = false
+        };
+        _inboundWireFrames = Channel.CreateBounded<PeerWireFrame>(diagnosticChannelOptions);
     }
 
     public PeerIncarnation Local { get; }
@@ -217,8 +231,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
         CancellationTokenSource? oldReceiveCts = null;
         CancellationTokenSource? oldReconnectCts = null;
         CancellationTokenSource newReceiveCts;
+        List<TaskCompletionSource>? waitersToRelease = null;
         long activeGen;
-        bool wasReplaced;
 
         await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -249,13 +263,11 @@ public sealed class LogicalPeerTransport : IPeerTransport
                     Interlocked.Increment(ref _closedDuplicates);
                     activeGen = _connectionGeneration;
                     newReceiveCts = null!;
-                    wasReplaced = false;
                 }
                 else
                 {
                     displaced = _activeChannel;
-                    wasReplaced = displaced is not null;
-                    if (wasReplaced)
+                    if (displaced is not null)
                         Interlocked.Increment(ref _closedDuplicates);
 
                     oldReceiveCts = _receiveCts;
@@ -266,13 +278,19 @@ public sealed class LogicalPeerTransport : IPeerTransport
                         _connectionGeneration = channel.ConnectionGeneration;
                     activeGen = _connectionGeneration;
 
-                    _remote = channel.Remote;
+                    SwitchRemoteIncarnationLocked(channel.Remote, out waitersToRelease);
                     _activeChannel = channel;
                     _activeInitiator = candidateInitiator;
 
                     newReceiveCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
                     _receiveCts = newReceiveCts;
                 }
+            }
+
+            if (waitersToRelease is not null)
+            {
+                foreach (var waiter in waitersToRelease)
+                    waiter.TrySetResult();
             }
 
             if (!accepted)
@@ -293,26 +311,57 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 oldReceiveCts.Dispose();
             }
 
-            if (displaced is not null)
-                await SafeCloseAsync(displaced, "superseded_by_new_connection", ct).ConfigureAwait(false);
+            // Use the accepted channel's own lifecycle token (linked only to transport disposal),
+            // never the reconnect-loop CTS that we just cancelled above.
+            var initCt = newReceiveCts.Token;
 
-            // Send Hello announcing the active generation and start receiving.
-            var (tp, _) = PeerTraceContext.CaptureCurrent();
-            var hello = PeerWireFrame.CreateHello(Local, activeGen, traceParent: tp);
+            if (displaced is not null)
+                await SafeCloseAsync(displaced, "superseded_by_new_connection", initCt).ConfigureAwait(false);
+
             try
             {
-                await channel.SendFrameAsync(hello, ct).ConfigureAwait(false);
+                // Send Hello announcing the active generation and start receiving.
+                var (tp, _) = PeerTraceContext.CaptureCurrent();
+                var hello = PeerWireFrame.CreateHello(Local, activeGen, traceParent: tp);
+                try
+                {
+                    await channel.SendFrameAsync(hello, initCt).ConfigureAwait(false);
+                }
+                catch (Exception) when (channel.IsClosed)
+                {
+                    // Channel closed concurrently by remote tie-break; receive loop will observe closure cleanly.
+                }
+
+                _receiveTask = Task.Run(() => RunReceiveLoopAsync(channel, initCt), CancellationToken.None);
+
+                // Retransmit all in-flight unacked frames in order under the new generation.
+                await RetransmitPendingAsync(channel, activeGen, initCt).ConfigureAwait(false);
+                return true;
             }
-            catch (Exception) when (channel.IsClosed)
+            catch
             {
-                // Channel closed concurrently by remote tie-break; receive loop will observe closure cleanly.
+                bool shouldCleanup;
+                lock (_stateGate)
+                {
+                    shouldCleanup = ReferenceEquals(_activeChannel, channel);
+                    if (shouldCleanup)
+                    {
+                        _activeChannel = null;
+                        _activeInitiator = null;
+                    }
+
+                    if (ReferenceEquals(_receiveCts, newReceiveCts))
+                        _receiveCts = null;
+                }
+
+                await newReceiveCts.CancelAsync().ConfigureAwait(false);
+                newReceiveCts.Dispose();
+
+                if (shouldCleanup)
+                    await SafeCloseAsync(channel, "init_failed", CancellationToken.None).ConfigureAwait(false);
+
+                throw;
             }
-
-            _receiveTask = Task.Run(() => RunReceiveLoopAsync(channel, newReceiveCts.Token), CancellationToken.None);
-
-            // Retransmit all in-flight unacked frames in order under the new generation.
-            await RetransmitPendingAsync(channel, activeGen, ct).ConfigureAwait(false);
-            return true;
         }
         finally
         {
@@ -487,7 +536,69 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
     public async IAsyncEnumerable<PeerEnvelope> ReceiveAsync([EnumeratorCancellation] CancellationToken ct)
     {
-        await foreach (var envelope in _inboundEnvelopes.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        var readers = new ChannelReader<PeerEnvelope>[StreamOrder.Length];
+        for (int i = 0; i < StreamOrder.Length; i++)
+            readers[i] = _streamInboundEnvelopes[StreamOrder[i]].Reader;
+
+        int start = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            bool yielded = false;
+            for (int i = 0; i < readers.Length; i++)
+            {
+                int idx = (start + i) % readers.Length;
+                if (readers[idx].TryRead(out var item))
+                {
+                    start = (idx + 1) % readers.Length;
+                    yield return item;
+                    yielded = true;
+                    break;
+                }
+            }
+
+            if (yielded)
+                continue;
+
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var waits = new List<Task<bool>>(readers.Length);
+            foreach (var reader in readers)
+            {
+                if (!reader.Completion.IsCompleted)
+                    waits.Add(reader.WaitToReadAsync(waitCts.Token).AsTask());
+            }
+
+            if (waits.Count == 0)
+                yield break;
+
+            var completed = await Task.WhenAny(waits).ConfigureAwait(false);
+            await waitCts.CancelAsync().ConfigureAwait(false);
+            foreach (var task in waits)
+            {
+                if (task != completed)
+                    _ = task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
+
+            if (!ct.IsCancellationRequested && completed.IsCompletedSuccessfully)
+                continue;
+
+            ct.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <summary>
+    /// Reads inbound envelopes for a single <see cref="PeerStream"/> without competing with or discarding
+    /// envelopes queued on other streams.
+    /// </summary>
+    public async IAsyncEnumerable<PeerEnvelope> ReceiveStreamAsync(
+        PeerStream stream,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        if (!_streamInboundEnvelopes.TryGetValue(stream, out var channel))
+            throw new ArgumentOutOfRangeException(nameof(stream), stream, "Unsupported peer stream.");
+
+        await foreach (var envelope in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             yield return envelope;
     }
 
@@ -598,7 +709,8 @@ public sealed class LogicalPeerTransport : IPeerTransport
         foreach (var waiter in waiters)
             waiter.TrySetCanceled(_disposeCts.Token);
 
-        _inboundEnvelopes.Writer.TryComplete();
+        foreach (var ch in _streamInboundEnvelopes.Values)
+            ch.Writer.TryComplete();
         _inboundWireFrames.Writer.TryComplete();
 
         if (channel is not null)
@@ -664,17 +776,35 @@ public sealed class LogicalPeerTransport : IPeerTransport
                     continue;
                 }
 
-                // Honor piggybacked cumulative acks on any non-stale frame.
+                // Honor piggybacked cumulative acks only from the active remote incarnation.
+                PeerIncarnationId activeRemoteIncarnation;
+                lock (_stateGate)
+                    activeRemoteIncarnation = _remote.Incarnation;
+
+                if (frame.Kind is PeerWireFrameKind.Ack or PeerWireFrameKind.Data &&
+                    frame.Sender.Incarnation != activeRemoteIncarnation)
+                {
+                    Interlocked.Increment(ref _droppedStaleGenerationFrames);
+                    continue;
+                }
+
                 if (frame.Ack > 0 && frame.Kind is PeerWireFrameKind.Ack or PeerWireFrameKind.Data)
                     ProcessAck(frame.Stream, frame.Ack);
 
                 switch (frame.Kind)
                 {
                     case PeerWireFrameKind.Hello:
+                        List<TaskCompletionSource>? waitersToRelease = null;
                         lock (_stateGate)
                         {
-                            if (frame.ConnectionGeneration >= _connectionGeneration)
-                                _remote = frame.Sender;
+                            if (ReferenceEquals(_activeChannel, channel) && frame.ConnectionGeneration >= _connectionGeneration)
+                                SwitchRemoteIncarnationLocked(frame.Sender, out waitersToRelease);
+                        }
+
+                        if (waitersToRelease is not null)
+                        {
+                            foreach (var waiter in waitersToRelease)
+                                waiter.TrySetResult();
                         }
                         break;
 
@@ -748,16 +878,59 @@ public sealed class LogicalPeerTransport : IPeerTransport
 
     private async Task HandleInboundDataAsync(IPeerWireChannel channel, PeerWireFrame frame, CancellationToken ct)
     {
-        bool isNew = _dedupe.TryRecord(
+        PeerIncarnationId remoteIncarnation;
+        PeerDedupeWindow dedupe;
+        lock (_stateGate)
+        {
+            remoteIncarnation = _remote.Incarnation;
+            dedupe = _dedupe;
+        }
+
+        if (frame.Sender.Incarnation != remoteIncarnation)
+        {
+            Interlocked.Increment(ref _droppedStaleGenerationFrames);
+            return;
+        }
+
+        bool alreadySeen = dedupe.Contains(
             frame.Sender,
             frame.ConnectionGeneration,
             frame.Stream,
             frame.Seq,
             frame.DedupeKey);
 
+        bool isNew;
+        if (!alreadySeen)
+        {
+            // Accept into the per-stream delivery channel BEFORE committing dedupe or advancing ACKs.
+            // If delivery enqueueing fails or is cancelled on connection replacement, neither dedupe nor ACK moves.
+            var envelope = frame.ToEnvelope();
+            await _streamInboundEnvelopes[frame.Stream].Writer.WriteAsync(envelope, ct).ConfigureAwait(false);
+
+            lock (_stateGate)
+            {
+                if (_remote.Incarnation != remoteIncarnation)
+                    return;
+
+                isNew = dedupe.TryRecord(
+                    frame.Sender,
+                    frame.ConnectionGeneration,
+                    frame.Stream,
+                    frame.Seq,
+                    frame.DedupeKey);
+            }
+        }
+        else
+        {
+            isNew = false;
+        }
+
         long ackSeq;
         lock (_stateGate)
         {
+            if (_remote.Incarnation != remoteIncarnation)
+                return;
+
             var state = _streams[frame.Stream];
             // Advance stream sequence tracking even for deduplicated frames (e.g., a retry carrying a
             // previously seen DedupeKey on a new Seq) so the sender's Ack advances and never stalls.
@@ -803,9 +976,44 @@ public sealed class LogicalPeerTransport : IPeerTransport
         }
 
         Interlocked.Increment(ref _receivedFrames);
-        var envelope = frame.ToEnvelope();
-        await _inboundEnvelopes.Writer.WriteAsync(envelope, ct).ConfigureAwait(false);
-        await _inboundWireFrames.Writer.WriteAsync(frame, ct).ConfigureAwait(false);
+        // Non-blocking diagnostic fan-out: an undrained wire-frame consumer must never stall receive/ACK loops.
+        _inboundWireFrames.Writer.TryWrite(frame);
+    }
+
+    private bool SwitchRemoteIncarnationLocked(
+        PeerIncarnation newRemote,
+        out List<TaskCompletionSource>? waitersToRelease)
+    {
+        waitersToRelease = null;
+        if (newRemote.Incarnation == _remote.Incarnation)
+        {
+            _remote = newRemote;
+            return false;
+        }
+
+        _remote = newRemote;
+        _dedupe = new PeerDedupeWindow(_options.DedupeWindowSize);
+        _traceParentsByDedupeKey.Clear();
+        _traceKeyFifo.Clear();
+        Volatile.Write(ref _lastReceivedTraceParent, null);
+
+        foreach (var state in _streams.Values)
+        {
+            state.Pending.Clear();
+            state.OutOfOrderReceived.Clear();
+            state.NextSendSeq = 1;
+            state.LastAckedSeq = 0;
+            state.ContiguousReceivedSeq = 0;
+
+            if (state.SpaceWaiters.Count > 0)
+            {
+                waitersToRelease ??= [];
+                waitersToRelease.AddRange(state.SpaceWaiters);
+                state.SpaceWaiters.Clear();
+            }
+        }
+
+        return true;
     }
 
     private void RecordTraceParent(RequestId dedupeKey, string traceParent)
