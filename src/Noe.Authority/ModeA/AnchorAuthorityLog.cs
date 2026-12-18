@@ -6,12 +6,15 @@ using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
+using Noe.Ledger;
 using Noe.Primitives;
 
 namespace Noe.Authority.ModeA;
 
 /// <summary>Resolve remote roles from trusted membership. Unknown peers are ineligible.
-/// Both callbacks borrow the caller's FULL write unit and must not re-enter the writer.</summary>
+/// Both callbacks borrow the caller's FULL write unit and must not re-enter the writer.
+/// Local submissions run CoCommit first, then all projection hooks in registration order.
+/// Replication runs the hooks without CoCommit. Hooks must tolerate already-applied work.</summary>
 public sealed record ModeAOptions(
     PeerId LocalPeerId, NodeRole LocalRole, PeerId InitialAnchor, Func<PeerId, NodeRole?> ResolvePeerRole,
     Func<IWriteUnit, CommittedCommand, ValueTask>? CoCommit = null,
@@ -22,8 +25,12 @@ public sealed record ModeAOptions(
 
 public sealed partial class AnchorAuthorityLog(
     ISqliteWriteExecutor writer, ICommitNotifier notifier, SqliteReadConnectionPool readers,
-    TimeProvider timeProvider, ModeAOptions options, IAuthorityEntryProjectionHook? projection = null) : IAuthorityLog, IHostedService
+    TimeProvider timeProvider, ModeAOptions options, IAuthorityEntryProjectionHook? projection = null,
+    IEnumerable<IAuthorityEntryProjectionHook>? projections = null, Func<SqliteExecutionLedger?>? recoveryLedger = null)
+    : IAuthorityLog, IHostedService, IAuthorityDispatchGuard
 {
+    private readonly IAuthorityEntryProjectionHook[] _projections =
+        projections?.ToArray() ?? (projection is null ? [] : [projection]);
     private const string Transfer = "authority.transfer";
     private const string Recover = "authority.recover";
     private static readonly TopicSet LogTopics = TopicSet.From(ModeAStore.LogTopic);
@@ -35,7 +42,9 @@ public sealed partial class AnchorAuthorityLog(
     public AuthorityTerm CurrentTerm => _state?.Term ?? default;
     public PeerId HolderPeerId => _state?.Holder ?? default;
     public AuthorityTerm HighestObservedEpoch => new(Math.Max(_state?.Highest.Value ?? 0, Volatile.Read(ref _observed)));
-    public string? QuarantineReason => _state?.QuarantineReason;
+    public string? QuarantineReason => _state is { } state ? QuarantineOf(state) : null;
+    private static string? QuarantineOf(ModeAState state) => state.QuarantineReason ??
+        (AuthorityQuarantine.ReadMarker(state.Directory) ? "Authority fenced by a local marker." : null);
     public bool IsQuarantined => QuarantineReason is not null;
     public bool ProjectionsReady => _state?.ProjectionsReady == true;
     public bool IsAuthority => _state is { } state && CanWrite(state);
@@ -45,16 +54,16 @@ public sealed partial class AnchorAuthorityLog(
     private bool Eligible(PeerId peer) => peer != default &&
         options.RoleOf(peer) is NodeRole.Anchor or NodeRole.Desktop or NodeRole.Worker;
 
-    private bool CanWrite(ModeAState state) => state.ProjectionsReady && state.QuarantineReason is null && state.Holder == Local &&
+    private bool CanWrite(ModeAState state) => state.ProjectionsReady && QuarantineOf(state) is null && state.Holder == Local &&
         Eligible(Local) && state.Term == state.Highest && state.Term.Value >= Volatile.Read(ref _observed);
 
     /// <summary>Check inside the same writer transaction that transitions an effect to dispatched.</summary>
-    public bool CanDispatch(IWriteUnit unit, AuthorityTerm effectTerm)
+    public bool CanDispatch(IWriteUnit unit, AuthorityTerm term)
     {
         if (_state is null)
             return false;
         var state = ModeAStore.ReadState(unit, Local);
-        return state.Term == effectTerm && CanWrite(state);
+        return state.Term == term && CanWrite(state);
     }
 
     Task IHostedService.StartAsync(CancellationToken cancellationToken) => InitializeAsync(cancellationToken).AsTask();
@@ -112,10 +121,12 @@ public sealed partial class AnchorAuthorityLog(
                     token.ThrowIfCancellationRequested();
                     if (entry.Index != applied + 1)
                         throw new InvalidDataException("Gap in authority projection history.");
-                    if (projection is not null)
-                        await projection.ApplyAsync(unit, entry, token);
-                    else if (entry.Command.Kind == "xfer.commit")
+                    if (entry.Command.Kind == "xfer.commit" && _projections.Length == 0)
                         throw new InvalidOperationException("Ownership replay requires an authority projection hook.");
+                    foreach (var hook in _projections)
+                        await hook.ApplyAsync(unit, entry, token);
+                    if (entry.Command.Kind == Recover)
+                        await ProjectRecoveryAsync(unit, entry);
                     applied = entry.Index;
                 }
                 ModeAStore.SetAppliedIndex(unit, applied);
@@ -166,7 +177,7 @@ public sealed partial class AnchorAuthorityLog(
         return await writer.ExecuteAsync(async (unit, token) =>
         {
             var state = ModeAStore.ReadState(unit, Local);
-            if (state.QuarantineReason is not null)
+            if (QuarantineOf(state) is not null)
                 return Reject(NoeErrorCode.AuthorityUnavailable, "The restored peer is quarantined.");
 
             var existing = ModeAStore.Find(unit, id);
@@ -191,13 +202,16 @@ public sealed partial class AnchorAuthorityLog(
                 return new CommandResult(id, CommandStatus.PendingAuthority);
             }
 
+            if (command.Kind == "xfer.commit" && options.CoCommit is null && _projections.Length == 0)
+                return Reject(NoeErrorCode.AuthorityUnavailable, "Ownership commit requires a transactional projection.");
+
             var entry = new CommittedCommand(checked(state.LastIndex + 1), state.Term, Local,
                 command with { Payload = command.Payload.Clone() }, Now);
             ModeAStore.Append(unit, entry);
             if (options.CoCommit is not null)
                 await options.CoCommit(unit, entry);
-            else if (projection is not null)
-                await projection.ApplyAsync(unit, entry, token);
+            foreach (var hook in _projections)
+                await hook.ApplyAsync(unit, entry, token);
             ModeAStore.SetAppliedIndex(unit, entry.Index);
             return new CommandResult(id, CommandStatus.Committed, entry);
         }, ct);

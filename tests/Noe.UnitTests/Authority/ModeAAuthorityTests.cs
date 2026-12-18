@@ -14,7 +14,7 @@ using Noe.Primitives;
 
 namespace Noe.UnitTests.Authority;
 
-public sealed class ModeAAuthorityTests : IDisposable
+public sealed partial class ModeAAuthorityTests : IDisposable
 {
     private static readonly PeerId Anchor = new("anchor");
     private static readonly PeerId Laptop = new("laptop");

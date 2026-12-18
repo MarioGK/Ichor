@@ -6,6 +6,7 @@ using DotNext.IO;
 using DotNext.Net.Cluster.Consensus.Raft.StateMachine;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
+using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -20,6 +21,7 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
     : SimpleStateMachine(snapshots)
 {
     private static readonly TopicKey Topic = new("authority:log");
+    private static long _fallbackSequence;
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _projectionGate = new(1, 1);
     private List<CommittedCommand> _history = [];
@@ -122,7 +124,7 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
         await ProjectCommittedAsync(token);
         lock (_gate)
             Signal();
-        notifier?.Publish([Topic], commit.Index);
+        PublishCommit();
         return snapshot;
     }
 
@@ -177,6 +179,16 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
         }
     }
 
+    private void PublishCommit()
+    {
+        if (notifier is null)
+            return;
+        // A waiter may already have observed a larger sequence from a different writer.
+        long sequence = notifier is ICommitSequenceSource source
+            ? source.NextSequence() : Interlocked.Increment(ref _fallbackSequence);
+        notifier.Publish([Topic], sequence);
+    }
+
     private void Signal()
     {
         var previous = _changed;
@@ -217,6 +229,24 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
     {
         lock (_gate)
             _installing = true;
+        bool hasEntries;
+        try
+        {
+            hasEntries = await InstallSnapshotAsync(snapshotFile, token);
+        }
+        finally
+        {
+            lock (_gate)
+                _installing = false;
+        }
+        lock (_gate)
+            Signal();
+        if (hasEntries)
+            PublishCommit();
+    }
+
+    private async ValueTask<bool> InstallSnapshotAsync(FileInfo snapshotFile, CancellationToken token)
+    {
         await using var stream = snapshotFile.OpenRead();
         // Earlier WALs persisted only the array of commands.
         bool legacy = stream.ReadByte() == '[';
@@ -256,13 +286,7 @@ internal sealed class NoeRaftStateMachine(DirectoryInfo snapshots, int snapshotI
             _projectionGate.Release();
         }
         await ProjectCommittedAsync(token);
-        lock (_gate)
-        {
-            _installing = false;
-            Signal();
-        }
-        if (latest > 0)
-            notifier?.Publish([Topic], latest);
+        return latest > 0;
     }
 
     internal async IAsyncEnumerable<CommittedCommand> FollowAsync(long afterIndex,

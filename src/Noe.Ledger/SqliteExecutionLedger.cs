@@ -18,7 +18,9 @@ public sealed partial class SqliteExecutionLedger(
     IEnumerable<IEffectReconciler> reconcilers,
     TimeProvider timeProvider,
     Func<AuthorityTerm> currentTerm,
-    Func<IWriteUnit, AuthorityTerm, bool>? canDispatch = null) : IExecutionLedger
+    Func<IWriteUnit, AuthorityTerm, bool>? canDispatch = null,
+    IAsyncAuthorityDispatchGuard? dispatchGuard = null)
+    : IExecutionLedger, ITransactionalEffectPlanner, IDispatchRetryAuthorizer, IRunScopedCallLedger
 {
     internal EffectReconcilerRegistry Reconcilers { get; } = new(reconcilers);
 
@@ -99,25 +101,37 @@ public sealed partial class SqliteExecutionLedger(
     }
 
     public ValueTask<EffectRecord> MarkDispatchedAsync(EffectId id, AuthorityTerm term, CancellationToken ct = default) =>
-        ExecuteAsync(unit =>
+        DispatchAsync(id, term, EffectState.Planned, ct);
+
+    public ValueTask<EffectRecord> AuthorizeDispatchRetryAsync(EffectId effectId, AuthorityTerm term, CancellationToken ct = default) =>
+        DispatchAsync(effectId, term, EffectState.OutcomeUnknown, ct);
+
+    private async ValueTask<EffectRecord> DispatchAsync(EffectId id, AuthorityTerm term, EffectState requiredState, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (dispatchGuard is not null && !await dispatchGuard.EnsureCanDispatchAsync(term, ct))
+            throw new StaleAuthorityTermException(id, term);
+
+        return await ExecuteAsync(unit =>
         {
             var effect = GetEffect(unit, id);
             // Earlier writes in the same batch can change the holder before its cached term is published.
             if (term < effect.PlannedTerm || term < effect.DispatchedTerm ||
                 !(canDispatch?.Invoke(unit, term) ?? (term == currentTerm())))
                 throw new StaleAuthorityTermException(id, term);
-            if (effect.EffectState != EffectState.Planned)
+            if (effect.EffectState != requiredState)
                 throw InvalidTransition(effect, "dispatch");
 
             long now = NowMs;
             using var command = unit.Command($"""
                 UPDATE effects SET effect_state = 'dispatched', dispatched_term = $term, attempts = attempts + 1,
-                    updated_at_ms = $now WHERE effect_id = $id RETURNING {EffectColumns}
+                    failure_reason = NULL, updated_at_ms = $now WHERE effect_id = $id RETURNING {EffectColumns}
                 """, ("$term", term.Value), ("$now", now), ("$id", id.Value));
             var dispatched = ReadOne(command);
             StartAttempt(unit, dispatched, term, now);
             return dispatched;
         }, ct);
+    }
 
     /// <summary>Receipts must contain only non-secret evidence, never credentials or one-use handles.</summary>
     public ValueTask<EffectRecord> ConfirmAsync(EffectId id, ExternalReceipt receipt, CancellationToken ct = default) =>

@@ -61,6 +61,24 @@ public sealed partial class AnchorAuthorityLog
         return result;
     }
 
+    // Run in the same transaction as the projection cursor, including on restart.
+    // A former holder can still have active effects even though this command was issued remotely.
+    private async ValueTask ProjectRecoveryAsync(IWriteUnit unit, CommittedCommand entry)
+    {
+        if (options.OnForcedRecovery is not null)
+            await options.OnForcedRecovery(unit, entry);
+        else if (recoveryLedger?.Invoke() is { } ledger)
+        {
+            if (ModeAStore.HasEffects(unit))
+                ledger.MarkAllNonTerminalUnknown(unit, "Replicated forced authority recovery.");
+        }
+        else
+            throw new InvalidOperationException("Recovery replay requires a ledger or recovery callback.");
+
+        if (ModeAStore.HasEffects(unit))
+            ModeAStore.VerifyRecovery(unit);
+    }
+
     private NoeResult<long> ApplyBatch(IWriteUnit unit, ModeAState state, CommittedCommand[] batch)
     {
         long index = state.LastIndex;

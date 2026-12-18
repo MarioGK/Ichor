@@ -14,11 +14,15 @@ public sealed partial class SqliteExecutionLedger
     public int MarkAllNonTerminalUnknown(IWriteUnit unit, string reason)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        // Mode A may replay recovery during startup before the ledger hosted service runs.
+        LedgerSchemaInitializer.Initialize(unit);
         long now = NowMs;
+        // Restore may have already quarantined the effect before opening the ledger.
+        // Close only outstanding attempts, preserving any earlier reconciliation evidence.
         using var audit = unit.Command("""
             UPDATE effect_attempts SET outcome = 'outcome_unknown', error_message = $reason, completed_at_ms = $now
-            WHERE (effect_id, attempt_number) IN (
-                SELECT effect_id, attempts FROM effects WHERE effect_state = 'dispatched'
+            WHERE outcome = 'dispatched' AND completed_at_ms IS NULL AND (effect_id, attempt_number) IN (
+                SELECT effect_id, attempts FROM effects WHERE effect_state IN ('dispatched','outcome_unknown')
             )
             """, ("$now", now), ("$reason", reason));
         audit.ExecuteNonQuery();
@@ -51,7 +55,7 @@ public sealed partial class SqliteExecutionLedger
         return await ExecuteAsync(unit =>
         {
             var effect = GetEffect(unit, id);
-            if (effect.EffectState != EffectState.OutcomeUnknown)
+            if (effect.EffectState != EffectState.OutcomeUnknown || effect.Attempts != snapshot.Attempts)
                 throw InvalidTransition(effect, "reconcile");
             switch (result.Outcome)
             {

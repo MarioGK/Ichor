@@ -37,6 +37,9 @@ public sealed partial class AnchorAuthorityLog
             if (!stepUpVerified || !request.ConfirmAnchorDown || request.Target != Local || !Eligible(Local))
                 return NoeResult<CommittedCommand>.Failure(NoeErrorCode.PolicyDenied,
                     "Recovery requires owner step-up, anchor-down confirmation and an eligible local target.");
+            if (state.RestoreQuarantined)
+                return NoeResult<CommittedCommand>.Failure(NoeErrorCode.AuthorityUnavailable,
+                    "Explicitly clear restore quarantine before recovery.");
             if (CanWrite(state) || request.ExpectedTerm != state.Highest || request.PreviousAnchor != state.Holder ||
                 state.Highest.Value < Volatile.Read(ref _observed))
                 return NoeResult<CommittedCommand>.Failure(NoeErrorCode.StaleTerm,
@@ -79,14 +82,36 @@ public sealed partial class AnchorAuthorityLog
         }, ct);
     }
 
-    /// <summary>Leave restore quarantine only after syncing with the authenticated remote holder.</summary>
+    /// <summary>The caller verifies owner step-up and restore reconciliation. Independent
+    /// authority quarantine still requires rejoin or recovery.</summary>
+    public async ValueTask<bool> ClearRestoreQuarantineAsync(string reason, bool stepUpVerified, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (!stepUpVerified)
+            return false;
+
+        // Commit the SQLite fence first, even for a manifest discovered after startup.
+        // Unlink the file before releasing that fence in a second FULL transaction.
+        // A failed unlink, rollback or crash leaves at least one fence and permits retry.
+        if (!await ChangeAsync((_, state) => ValueTask.FromResult(state.RestoreQuarantined), ct))
+            return false;
+        return await ChangeAsync((unit, state) =>
+        {
+            if (!state.RestoreQuarantined)
+                return ValueTask.FromResult(false);
+            ModeAStore.ClearRestoreQuarantine(unit, state, reason);
+            return ValueTask.FromResult(true);
+        }, ct);
+    }
+
+    /// <summary>Leave ordinary authority quarantine after syncing with the authenticated remote holder.</summary>
     public ValueTask<bool> RejoinAsync(PeerId holder, AuthorityTerm term, long remoteLastIndex,
         CancellationToken ct = default) =>
         ChangeAsync((unit, state) =>
         {
-            if (!state.ProjectionsReady || holder == Local || holder != state.Holder || !Eligible(holder) || term != state.Term ||
-                term != state.Highest || term.Value < Volatile.Read(ref _observed) ||
-                remoteLastIndex != state.LastIndex)
+            if (state.RestoreQuarantined || !state.ProjectionsReady || holder == Local || holder != state.Holder ||
+                !Eligible(holder) || term != state.Term || term != state.Highest ||
+                term.Value < Volatile.Read(ref _observed) || remoteLastIndex != state.LastIndex)
                 return ValueTask.FromResult(false);
             ModeAStore.Quarantine(unit, null);
             return ValueTask.FromResult(true);
