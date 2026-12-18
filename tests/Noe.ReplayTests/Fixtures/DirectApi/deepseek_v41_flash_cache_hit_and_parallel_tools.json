@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 1,
+  "kind": "http_exchange",
+  "harness": "direct-api",
+  "protocol": "openai.chat-completions-sse",
+  "version": "2026-12",
+  "scenario": "deepseek_v41_flash_cache_hit_and_parallel_tools",
+  "parityIds": ["T01"],
+  "metadata": {
+    "description": "DeepSeek-V4.1-Flash-1214 cold-prefix turn emitting parallel tool calls followed by a warm-prefix continuation recording prompt_cache_hit_tokens and prompt_tokens_details.cached_tokens.",
+    "providerProfile": "deepseek-v4.1-flash-1214",
+    "wireApi": "chat_completions",
+    "capturedAt": "2026-12-18"
+  },
+  "exchanges": [
+    {
+      "label": "turn_1_cold_prefix_parallel_tool_calls",
+      "request": {
+        "method": "POST",
+        "path": "/v1/chat/completions",
+        "headers": {
+          "content-type": "application/json",
+          "accept": "text/event-stream",
+          "authorization": "Bearer sk-replay-redacted"
+        },
+        "body": {
+          "model": "deepseek-v4.1-flash-1214",
+          "user": "noe-project-01j9-prefix-a",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "parallel_tool_calls": true,
+          "reasoning_effort": "medium",
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are Noe Coding Specialist. Keep prefix byte-identical for prompt caching."
+            },
+            {
+              "role": "user",
+              "content": "Inspect src/Noe.Providers/AssemblyMarker.cs and search for IProviderAdapter in parallel."
+            }
+          ],
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "read_file",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "path": { "type": "string" }
+                  },
+                  "required": ["path"]
+                }
+              }
+            },
+            {
+              "type": "function",
+              "function": {
+                "name": "grep_search",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "pattern": { "type": "string" }
+                  },
+                  "required": ["pattern"]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "headers": {
+          "x-request-id": "req_ds_cold_0001",
+          "x-ds-cache-status": "MISS"
+        },
+        "sseFrames": [
+          {
+            "data": {
+              "id": "chatcmpl-ds-0001",
+              "object": "chat.completion.chunk",
+              "created": 1797611600,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "role": "assistant",
+                    "reasoning_content": "Both inspections are independent; issue read_file and grep_search in parallel."
+                  },
+                  "finish_reason": null
+                }
+              ]
+            }
+          },
+          {
+            "data": {
+              "id": "chatcmpl-ds-0001",
+              "object": "chat.completion.chunk",
+              "created": 1797611600,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "tool_calls": [
+                      {
+                        "index": 0,
+                        "id": "call_ds_read_01",
+                        "type": "function",
+                        "function": {
+                          "name": "read_file",
+                          "arguments": "{\"path\":\"src/Noe.Providers/AssemblyMarker.cs\"}"
+                        }
+                      },
+                      {
+                        "index": 1,
+                        "id": "call_ds_grep_02",
+                        "type": "function",
+                        "function": {
+                          "name": "grep_search",
+                          "arguments": "{\"pattern\":\"IProviderAdapter\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": null
+                }
+              ]
+            }
+          },
+          {
+            "data": {
+              "id": "chatcmpl-ds-0001",
+              "object": "chat.completion.chunk",
+              "created": 1797611601,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {},
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 18432,
+                "completion_tokens": 64,
+                "total_tokens": 18496,
+                "prompt_cache_hit_tokens": 0,
+                "prompt_cache_miss_tokens": 18432,
+                "prompt_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 22
+                }
+              }
+            }
+          },
+          {
+            "data": "[DONE]"
+          }
+        ]
+      }
+    },
+    {
+      "label": "turn_2_warm_prefix_cache_hit",
+      "request": {
+        "method": "POST",
+        "path": "/v1/chat/completions",
+        "headers": {
+          "content-type": "application/json",
+          "accept": "text/event-stream",
+          "authorization": "Bearer sk-replay-redacted"
+        },
+        "body": {
+          "model": "deepseek-v4.1-flash-1214",
+          "user": "noe-project-01j9-prefix-a",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "parallel_tool_calls": true,
+          "reasoning_effort": "medium",
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are Noe Coding Specialist. Keep prefix byte-identical for prompt caching."
+            },
+            {
+              "role": "user",
+              "content": "Inspect src/Noe.Providers/AssemblyMarker.cs and search for IProviderAdapter in parallel."
+            },
+            {
+              "role": "assistant",
+              "content": null,
+              "reasoning_content": "Both inspections are independent; issue read_file and grep_search in parallel.",
+              "tool_calls": [
+                {
+                  "id": "call_ds_read_01",
+                  "type": "function",
+                  "function": {
+                    "name": "read_file",
+                    "arguments": "{\"path\":\"src/Noe.Providers/AssemblyMarker.cs\"}"
+                  }
+                },
+                {
+                  "id": "call_ds_grep_02",
+                  "type": "function",
+                  "function": {
+                    "name": "grep_search",
+                    "arguments": "{\"pattern\":\"IProviderAdapter\"}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "call_ds_read_01",
+              "content": "namespace Noe.Providers; public static class AssemblyMarker {}"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "call_ds_grep_02",
+              "content": "0 matches"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "headers": {
+          "x-request-id": "req_ds_warm_0002",
+          "x-ds-cache-status": "HIT"
+        },
+        "sseFrames": [
+          {
+            "data": {
+              "id": "chatcmpl-ds-0002",
+              "object": "chat.completion.chunk",
+              "created": 1797611602,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "role": "assistant",
+                    "content": "AssemblyMarker is present and no IProviderAdapter definitions exist yet."
+                  },
+                  "finish_reason": null
+                }
+              ]
+            }
+          },
+          {
+            "data": {
+              "id": "chatcmpl-ds-0002",
+              "object": "chat.completion.chunk",
+              "created": 1797611602,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {},
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 19044,
+                "completion_tokens": 18,
+                "total_tokens": 19062,
+                "prompt_cache_hit_tokens": 18432,
+                "prompt_cache_miss_tokens": 612,
+                "prompt_tokens_details": {
+                  "cached_tokens": 18432
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 0
+                }
+              }
+            }
+          },
+          {
+            "data": "[DONE]"
+          }
+        ]
+      }
+    }
+  ]
+}

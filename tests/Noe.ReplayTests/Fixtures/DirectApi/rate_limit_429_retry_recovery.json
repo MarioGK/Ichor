@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "kind": "http_exchange",
+  "harness": "direct-api",
+  "protocol": "openai.chat-completions-sse",
+  "version": "2026-12",
+  "scenario": "rate_limit_429_retry_recovery",
+  "parityIds": ["T01"],
+  "metadata": {
+    "description": "HTTP 429 rate-limit response with Retry-After and quota headers followed by AIMD backoff and successful retry on DeepSeek V4.1 Flash.",
+    "providerProfile": "deepseek-v4.1-flash-1214",
+    "capturedAt": "2026-12-18"
+  },
+  "exchanges": [
+    {
+      "label": "attempt_1_rate_limited_429",
+      "request": {
+        "method": "POST",
+        "path": "/v1/chat/completions",
+        "headers": {
+          "content-type": "application/json",
+          "accept": "text/event-stream",
+          "authorization": "Bearer sk-replay-redacted",
+          "x-noe-attempt": "1"
+        },
+        "body": {
+          "model": "deepseek-v4.1-flash-1214",
+          "stream": true,
+          "messages": [
+            {
+              "role": "user",
+              "content": "Reply OK after rate-limit recovery."
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 429,
+        "contentType": "application/json",
+        "headers": {
+          "retry-after": "2",
+          "x-ratelimit-limit-requests": "150",
+          "x-ratelimit-remaining-requests": "0",
+          "x-ratelimit-reset-requests": "2s",
+          "x-request-id": "req_429_0001"
+        },
+        "body": {
+          "error": {
+            "message": "Rate limit reached for deepseek-v4.1-flash-1214 on account quota slice. Please retry after 2 seconds.",
+            "type": "rate_limit_error",
+            "param": null,
+            "code": "rate_limit_exceeded"
+          }
+        }
+      }
+    },
+    {
+      "label": "attempt_2_recovered_200",
+      "request": {
+        "method": "POST",
+        "path": "/v1/chat/completions",
+        "headers": {
+          "content-type": "application/json",
+          "accept": "text/event-stream",
+          "authorization": "Bearer sk-replay-redacted",
+          "x-noe-attempt": "2"
+        },
+        "body": {
+          "model": "deepseek-v4.1-flash-1214",
+          "stream": true,
+          "messages": [
+            {
+              "role": "user",
+              "content": "Reply OK after rate-limit recovery."
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "headers": {
+          "x-ratelimit-limit-requests": "150",
+          "x-ratelimit-remaining-requests": "144",
+          "x-request-id": "req_429_0002"
+        },
+        "sseFrames": [
+          {
+            "data": {
+              "id": "chatcmpl-retry-0002",
+              "object": "chat.completion.chunk",
+              "created": 1797611610,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "role": "assistant",
+                    "content": "OK"
+                  },
+                  "finish_reason": null
+                }
+              ]
+            }
+          },
+          {
+            "data": {
+              "id": "chatcmpl-retry-0002",
+              "object": "chat.completion.chunk",
+              "created": 1797611610,
+              "model": "deepseek-v4.1-flash-1214",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {},
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 512,
+                "completion_tokens": 2,
+                "total_tokens": 514,
+                "prompt_cache_hit_tokens": 256,
+                "prompt_cache_miss_tokens": 256,
+                "prompt_tokens_details": {
+                  "cached_tokens": 256
+                }
+              }
+            }
+          },
+          {
+            "data": "[DONE]"
+          }
+        ]
+      }
+    }
+  ]
+}
