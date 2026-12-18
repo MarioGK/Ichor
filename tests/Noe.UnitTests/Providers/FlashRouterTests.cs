@@ -191,11 +191,33 @@ public sealed class FlashRouterProfileTests
         Assert.Equal("muse-ember-1.1", KnownModels.MuseEmber.BareId);
         Assert.Equal("meta", KnownModels.MuseEmber.Prefix);
         Assert.Equal(ModelFamily.FireworksEmber, KnownModels.FireworksEmber1.Family);
+        Assert.Equal(ModelFamily.FireworksEmber, new ModelRef("openrouter/fireworks/ember-1").Family);
+        Assert.Equal(ModelFamily.FireworksEmber, new ModelRef("accounts/Fireworks/models/ember-1").Family);
         Assert.False(KnownModels.FireworksEmber1.IsEmber);
         Assert.Equal(ModelFamily.DeepSeekFlash, KnownModels.DeepSeekFlashFast.Family);
         Assert.Equal(ModelFamily.DeepSeekPro, KnownModels.DeepSeekPro.Family);
         Assert.Null(KnownModels.ClaudeOpus.Prefix);
         Assert.True(default(ModelRef).IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("standard")]
+    [InlineData("STANDARD")]
+    [InlineData("Standard")]
+    public void Legacy_standard_profile_name_is_rejected_with_error(string profileName)
+    {
+        ModelProfile legacy = new()
+        {
+            Name = profileName,
+            Tier = ProfileTier.Frontier,
+            Models = [KnownModels.ClaudeOpus],
+        };
+
+        var result = FlashRouterFixtures.Validate([legacy]);
+
+        Assert.False(result.IsValid);
+        var issue = Assert.Single(result.Errors);
+        Assert.Equal("PRV009", issue.Code);
     }
 }
 
@@ -454,8 +476,12 @@ public sealed class FlashRouterEmberGuardTests
     }
 
     [Fact]
-    public void Non_positive_max_tokens_is_rejected() =>
+    public void Non_positive_max_tokens_is_rejected()
+    {
         Assert.Throws<ArgumentOutOfRangeException>(() => _guard.Apply(KnownModels.MuseEmber, TaskKind.Coding, 0, null));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EmberOutputGuard(new EmberGuardOptions { SubagentMaxTokens = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EmberOutputGuard(new EmberGuardOptions { CodingMaxTokens = -1 }));
+    }
 }
 
 public sealed class FlashRouterEscalationPolicyTests
@@ -673,6 +699,11 @@ public sealed class FlashRouterPrimerTests
         Assert.Throws<ArgumentException>(() => primer.Record(new PrefixKey("deepseek", ""), Primed(1, 0)));
         Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { MinSiblings = 1 }));
         Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { WindowSize = 2, MinSamplesBeforeDisable = 3 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { CacheHitPriceRatio = double.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { CacheHitPriceRatio = double.PositiveInfinity }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { CacheHitPriceRatio = -0.1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { OutputPriceRatio = double.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AdaptivePrefixPrimer(options: new PrimerOptions { OutputPriceRatio = -1.0 }));
     }
 }
 

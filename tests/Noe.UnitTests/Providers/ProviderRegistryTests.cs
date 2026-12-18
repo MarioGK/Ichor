@@ -178,5 +178,71 @@ public sealed class ProviderRegistryTests
         Assert.NotNull(provider.GetRequiredService<VersionedPricingCatalog>());
         var adapter = provider.GetRequiredService<DirectApiProviderAdapter>();
         Assert.Equal("di-direct", adapter.InstanceId.Value);
+        Assert.Same(adapter, provider.GetRequiredKeyedService<INoeProviderAdapter>("direct-api"));
+        Assert.Contains(provider.GetServices<INoeProviderAdapter>(), a => ReferenceEquals(a, adapter));
+    }
+
+    [Fact]
+    public async Task RecordProbe_AndProbeAllAsync_RejectSilentParityFlip()
+    {
+        var registry = new ProviderCapabilityRegistry(new FakeTimeProvider());
+        var flippingAdapter = CreateAdapter("oc-v1", HarnessParity.OpenCodeV1, "1.4.2", ProviderCapabilities.Streaming);
+        Assert.True(registry.Register(flippingAdapter).IsSuccess);
+
+        var flippedProbe = new ProbeResult(
+            new ProviderInstanceId("oc-v1"),
+            ProbeStatus.Ready,
+            new ProviderGeneration(HarnessParity.OpenCodeV2, "2.0.0"),
+            ProviderCapabilities.Streaming,
+            DateTimeOffset.UtcNow,
+            []);
+        var directRecord = registry.RecordProbe(flippedProbe);
+        Assert.False(directRecord.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, directRecord.Error!.Code);
+        Assert.Equal(HarnessParity.OpenCodeV1, registry.List().Single().Generation.Parity);
+
+        // ProbeAllAsync must also fail closed when an adapter returns a flipped parity
+        flippingAdapter.ProbeAsync(Arg.Any<CancellationToken>()).Returns(flippedProbe);
+        var probes = await registry.ProbeAllAsync(CancellationToken.None);
+        var recordedProbe = Assert.Single(probes);
+        Assert.Equal(ProbeStatus.NotThisProvider, recordedProbe.Status);
+        Assert.False(recordedProbe.IsUsable);
+        Assert.Equal(HarnessParity.OpenCodeV1, registry.List().Single().Generation.Parity);
+        Assert.Equal(ProviderCapabilities.None, registry.List().Single().Capabilities);
+    }
+
+    [Fact]
+    public void ValidateStartupReferences_SplitsUnknownProfileAndUnknownProviderBindingChecks()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 0, 0, 0, TimeSpan.Zero));
+        var asOf = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var modelProfiles = ModelProfileRegistry.CreateBuiltIn(
+            EndpointWireCatalog.CreateDefault(),
+            VersionedPricingCatalog.CreateDefault(),
+            asOf);
+
+        var registry = new ProviderCapabilityRegistry(clock);
+        Assert.True(registry.Register(CreateAdapter("deepseek-direct", HarnessParity.DirectApi, "2026-12", ProviderCapabilities.Streaming)).IsSuccess);
+
+        // Unknown profile bound to a REGISTERED instance must still fail with UnknownProfile
+        var unknownProfileRegisteredInstance = new Dictionary<string, ProviderInstanceId>
+        {
+            ["ghost-profile"] = new("deepseek-direct"),
+        };
+        var report1 = registry.ValidateStartupReferences(modelProfiles, new Dictionary<string, string>(), unknownProfileRegisteredInstance, strictInstances: true);
+        Assert.False(report1.IsValid);
+        var issue1 = Assert.Single(report1.Issues);
+        Assert.Equal(ReferenceIssueKind.UnknownProfile, issue1.Kind);
+        Assert.Equal("ghost-profile", issue1.Reference);
+
+        // Unknown profile bound to an UNREGISTERED instance reports BOTH UnknownProfile and UnknownProvider
+        var bothBad = new Dictionary<string, ProviderInstanceId>
+        {
+            ["ghost-profile"] = new("ghost-provider"),
+        };
+        var report2 = registry.ValidateStartupReferences(modelProfiles, new Dictionary<string, string>(), bothBad, strictInstances: true);
+        Assert.False(report2.IsValid);
+        Assert.Contains(report2.Issues, i => i.Kind == ReferenceIssueKind.UnknownProfile && i.Reference == "ghost-profile");
+        Assert.Contains(report2.Issues, i => i.Kind == ReferenceIssueKind.UnknownProvider && i.Reference == "ghost-profile");
     }
 }

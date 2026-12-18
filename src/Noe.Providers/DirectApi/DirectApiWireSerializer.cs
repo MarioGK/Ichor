@@ -411,25 +411,23 @@ public sealed class DirectApiWireSerializer
         {
             if (msg.Role == DirectApiRole.Tool)
             {
-                msgArray.Add(new JsonObject
-                {
-                    ["role"] = "user",
-                    ["content"] = new JsonArray
-                    {
+                AppendAnthropicRoleBlocks(
+                    msgArray,
+                    "user",
+                    [
                         new JsonObject
                         {
                             ["type"] = "tool_result",
                             ["tool_use_id"] = msg.ToolCallId ?? string.Empty,
                             ["content"] = msg.Content ?? string.Empty,
                         },
-                    },
-                });
+                    ]);
                 continue;
             }
 
             if (msg.Role == DirectApiRole.Assistant && msg.ToolCalls is { Count: > 0 })
             {
-                var contentBlocks = new JsonArray();
+                var contentBlocks = new List<JsonObject>(msg.ToolCalls.Count + 1);
                 if (!string.IsNullOrEmpty(msg.Content))
                 {
                     contentBlocks.Add(new JsonObject { ["type"] = "text", ["text"] = msg.Content });
@@ -444,15 +442,12 @@ public sealed class DirectApiWireSerializer
                         ["input"] = ParseJsonNodeOrEmptyObject(call.ArgumentsJson),
                     });
                 }
-                msgArray.Add(new JsonObject { ["role"] = "assistant", ["content"] = contentBlocks });
+                AppendAnthropicRoleBlocks(msgArray, "assistant", contentBlocks);
                 continue;
             }
 
-            msgArray.Add(new JsonObject
-            {
-                ["role"] = msg.Role == DirectApiRole.Assistant ? "assistant" : "user",
-                ["content"] = msg.Content ?? string.Empty,
-            });
+            var role = msg.Role == DirectApiRole.Assistant ? "assistant" : "user";
+            AppendAnthropicRoleText(msgArray, role, msg.Content ?? string.Empty);
         }
 
         root["messages"] = msgArray;
@@ -477,6 +472,72 @@ public sealed class DirectApiWireSerializer
         }
 
         return root;
+    }
+
+    private static void AppendAnthropicRoleBlocks(JsonArray msgArray, string role, IReadOnlyList<JsonObject> blocks)
+    {
+        if (msgArray.Count > 0
+            && msgArray[^1] is JsonObject prev
+            && string.Equals(prev["role"]?.GetValue<string>(), role, StringComparison.Ordinal))
+        {
+            var prevBlocks = EnsureAnthropicContentArray(prev);
+            foreach (var block in blocks)
+            {
+                prevBlocks.Add(block);
+            }
+            return;
+        }
+
+        var array = new JsonArray();
+        foreach (var block in blocks)
+        {
+            array.Add(block);
+        }
+
+        msgArray.Add(new JsonObject
+        {
+            ["role"] = role,
+            ["content"] = array,
+        });
+    }
+
+    private static void AppendAnthropicRoleText(JsonArray msgArray, string role, string text)
+    {
+        if (msgArray.Count > 0
+            && msgArray[^1] is JsonObject prev
+            && string.Equals(prev["role"]?.GetValue<string>(), role, StringComparison.Ordinal))
+        {
+            var prevBlocks = EnsureAnthropicContentArray(prev);
+            if (!string.IsNullOrEmpty(text) || prevBlocks.Count == 0)
+            {
+                prevBlocks.Add(new JsonObject { ["type"] = "text", ["text"] = text });
+            }
+            return;
+        }
+
+        msgArray.Add(new JsonObject
+        {
+            ["role"] = role,
+            ["content"] = text,
+        });
+    }
+
+    private static JsonArray EnsureAnthropicContentArray(JsonObject message)
+    {
+        if (message["content"] is JsonArray existing)
+        {
+            return existing;
+        }
+
+        var array = new JsonArray();
+        var prevText = message["content"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(prevText))
+        {
+            array.Add(new JsonObject { ["type"] = "text", ["text"] = prevText });
+        }
+
+        message["content"] = array;
+        return array;
     }
 
     private static string ToWireEffort(ReasoningEffort effort) => effort switch

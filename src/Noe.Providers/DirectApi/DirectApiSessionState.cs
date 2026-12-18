@@ -53,6 +53,7 @@ public sealed class DirectApiSessionState
     private readonly Lock _gate = new();
     private readonly List<DirectApiMessage> _messages = [];
     private readonly List<DirectApiToolDefinition> _tools = [];
+    private ProviderSession _session;
     private long _cursor;
     private long _lastInputTokens;
     private string? _lastResponseId;
@@ -63,10 +64,34 @@ public sealed class DirectApiSessionState
 
     public DirectApiSessionState(ProviderSession session)
     {
-        Session = session ?? throw new ArgumentNullException(nameof(session));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
     }
 
-    public ProviderSession Session { get; }
+    public ProviderSession Session
+    {
+        get { lock (_gate) return _session; }
+    }
+
+    internal bool TryUpgradeOwnerSession(ProviderSession candidate, out ProviderSession currentSession)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        lock (_gate)
+        {
+            currentSession = _session;
+            if (_session.ThreadId != candidate.ThreadId || candidate.OwnerEpoch < _session.OwnerEpoch)
+            {
+                return false;
+            }
+
+            if (candidate.OwnerEpoch > _session.OwnerEpoch)
+            {
+                _session = candidate;
+                currentSession = candidate;
+            }
+
+            return true;
+        }
+    }
 
     public long Cursor
     {

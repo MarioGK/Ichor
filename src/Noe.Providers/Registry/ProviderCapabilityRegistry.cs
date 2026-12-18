@@ -94,6 +94,14 @@ public sealed class ProviderCapabilityRegistry : IProviderCapabilityRegistry
                     $"Provider instance '{probeResult.InstanceId}' is not registered.");
             }
 
+            if (probeResult.Generation is { } probedGen
+                && probedGen.Parity != existing.Registration.Generation.Parity)
+            {
+                return NoeResult<ProviderRegistration>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    $"Probe for '{probeResult.InstanceId}' attempted to change parity from '{existing.Registration.Generation.Parity}' to '{probedGen.Parity}'.");
+            }
+
             var updatedGeneration = probeResult.Generation ?? existing.Registration.Generation;
             var updatedRegistration = existing.Registration with
             {
@@ -127,8 +135,23 @@ public sealed class ProviderCapabilityRegistry : IProviderCapabilityRegistry
         foreach (var adapter in adapters)
         {
             var probe = await adapter.ProbeAsync(ct).ConfigureAwait(false);
-            RecordProbe(probe);
-            results.Add(probe);
+            var recorded = RecordProbe(probe);
+            if (!recorded.IsSuccess)
+            {
+                var rejected = new ProbeResult(
+                    adapter.InstanceId,
+                    ProbeStatus.NotThisProvider,
+                    Generation: null,
+                    ProviderCapabilities.None,
+                    probe.ProbedAt,
+                    [.. probe.Diagnostics, recorded.Error?.Message ?? "Probe result rejected by registry."]);
+                RecordProbe(rejected);
+                results.Add(rejected);
+            }
+            else
+            {
+                results.Add(probe);
+            }
         }
 
         return results;
@@ -320,28 +343,27 @@ public sealed class ProviderCapabilityRegistry : IProviderCapabilityRegistry
             }
         }
 
-        if (strictInstances && profileInstanceBindings is not null)
+        if (profileInstanceBindings is not null)
         {
-            foreach (var profile in modelProfiles.Profiles)
-            {
-                if (profileInstanceBindings.TryGetValue(profile.Name, out var instanceId)
-                    && !registrations.ContainsKey(instanceId))
-                {
-                    issues.Add(new ReferenceValidationIssue(
-                        profile.Name,
-                        ReferenceIssueKind.UnknownProvider,
-                        $"Model profile '{profile.Name}' references unregistered provider instance '{instanceId}'."));
-                }
-            }
-
             foreach (var (profileName, instanceId) in profileInstanceBindings)
             {
-                if (!modelProfiles.TryGet(profileName, out _) && !registrations.ContainsKey(instanceId))
+                var knownProfile = !string.IsNullOrWhiteSpace(profileName) && modelProfiles.TryGet(profileName, out _);
+                if (!knownProfile)
+                {
+                    issues.Add(new ReferenceValidationIssue(
+                        profileName,
+                        ReferenceIssueKind.UnknownProfile,
+                        $"Binding references unknown model profile '{profileName}'."));
+                }
+
+                if (strictInstances && !registrations.ContainsKey(instanceId))
                 {
                     issues.Add(new ReferenceValidationIssue(
                         profileName,
                         ReferenceIssueKind.UnknownProvider,
-                        $"Binding for '{profileName}' references unregistered provider instance '{instanceId}'."));
+                        knownProfile
+                            ? $"Model profile '{profileName}' references unregistered provider instance '{instanceId}'."
+                            : $"Binding for '{profileName}' references unregistered provider instance '{instanceId}'."));
                 }
             }
         }

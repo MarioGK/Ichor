@@ -110,8 +110,9 @@ public sealed class DirectApiAdapterTests
         var usage1 = events1.OfType<ProviderEvent.UsageUpdated>().Single().Usage;
         Assert.Equal(0, usage1.CacheRead);
         Assert.Equal(18432, usage1.Input);
-        Assert.Equal(64, usage1.Output);
+        Assert.Equal(64 - 22, usage1.Output);
         Assert.Equal(22, usage1.Reasoning);
+        Assert.Equal(18432 + 64, usage1.Total);
         Assert.True(usage1.CostUsd > 0m);
 
         // Append tool results for turn 2
@@ -201,8 +202,9 @@ public sealed class DirectApiAdapterTests
         var usage = events.OfType<ProviderEvent.UsageUpdated>().Single().Usage;
         Assert.Equal(8192, usage.CacheRead);
         Assert.Equal(12480 - 8192, usage.Input);
-        Assert.Equal(120, usage.Output);
+        Assert.Equal(120 - 44, usage.Output);
         Assert.Equal(44, usage.Reasoning);
+        Assert.Equal(12480 + 120, usage.Total);
         Assert.True(usage.CostUsd > 0m);
 
         Assert.NotNull(adapter.LastRateLimitInfo);
@@ -546,8 +548,528 @@ public sealed class DirectApiAdapterTests
         Assert.Equal(4000, usage.CacheRead);
         Assert.Equal(500, usage.CacheWrite);
         Assert.Equal(12, usage.Output);
+        Assert.Equal(100 + 4000 + 500, adapter.GetSessionState(session.NativeSessionId)!.LastInputTokens);
         Assert.Contains(events.OfType<ProviderEvent.ReasoningDelta>(), r => r.Text == "checking cache");
         Assert.Contains(events.OfType<ProviderEvent.TextDelta>(), t => t.Text == "cached ok");
+    }
+
+    [Fact]
+    public async Task PreparedCompaction_AdoptAsync_RejectsStaleEpochAndMismatchedIdentity()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
+        using var checkpointDoc = JsonDocument.Parse("""{"checkpointId":"ckpt_sec_01","summary":"sum","estimatedTokensAfter":500}""");
+        var backend = new FakeCompactionBackend(checkpointDoc.RootElement);
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => throw new InvalidOperationException("No HTTP expected.")));
+
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("openai-direct"),
+                BaseAddress = new Uri("https://api.openai.com"),
+                EndpointKey = "openai",
+                DefaultModel = KnownModels.GptAstra.Id,
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient,
+            compactionBackend: backend,
+            timeProvider: clock);
+
+        var threadId = new ThreadId("thread-fence-1");
+        var epoch1 = new OwnerEpoch(1);
+        var sessionEpoch1 = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(threadId, epoch1, new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("frontier-plan", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var prepare = await adapter.PreparedCompaction!.PrepareAsync(
+            sessionEpoch1,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, null, null, null),
+            CancellationToken.None);
+        Assert.True(prepare.IsSuccess);
+        var handle = prepare.Value;
+
+        var intentEpoch1 = new CompactionAdoptionIntent(
+            sessionEpoch1.NativeSessionId, handle.CopySessionId, handle.SourceDigest, handle.CopyDigest,
+            threadId, epoch1, CompactionAdoptionState.Adopting, clock.GetUtcNow(), null);
+
+        // Upgrade live session to epoch 2 via resume
+        var epoch2 = new OwnerEpoch(2);
+        var sessionEpoch2 = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(threadId, epoch2, new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("frontier-plan", 1), null, null, null, [], [], sessionEpoch1.ResumeToken),
+            CancellationToken.None);
+        Assert.Equal(sessionEpoch1.NativeSessionId, sessionEpoch2.NativeSessionId);
+        Assert.Equal(epoch2, adapter.GetSessionState(sessionEpoch1.NativeSessionId)!.Session.OwnerEpoch);
+
+        // Caller passing stale sessionEpoch1 + matching stale handle/intent must fail closed!
+        var staleCallerOutcome = await adapter.PreparedCompaction.AdoptAsync(sessionEpoch1, handle, intentEpoch1, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, staleCallerOutcome.Kind);
+
+        // Caller passing current sessionEpoch2 with stale epoch-1 handle must also fail closed!
+        var intentEpoch2 = intentEpoch1 with { OwnerEpoch = epoch2 };
+        var staleHandleOutcome = await adapter.PreparedCompaction.AdoptAsync(sessionEpoch2, handle, intentEpoch2, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, staleHandleOutcome.Kind);
+
+        // Prepare fresh handle at epoch 2, then test mismatched instanceId / sourceSessionId / providerThreadId
+        var prepare2 = await adapter.PreparedCompaction.PrepareAsync(
+            sessionEpoch2,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, null, null, null),
+            CancellationToken.None);
+        Assert.True(prepare2.IsSuccess);
+        var handle2 = prepare2.Value;
+        var validIntent2 = new CompactionAdoptionIntent(
+            sessionEpoch2.NativeSessionId, handle2.CopySessionId, handle2.SourceDigest, handle2.CopyDigest,
+            threadId, epoch2, CompactionAdoptionState.Adopting, clock.GetUtcNow(), null);
+
+        Assert.Equal(CompactionOutcomeKind.Failed,
+            (await adapter.PreparedCompaction.AdoptAsync(sessionEpoch2, handle2 with { InstanceId = new ProviderInstanceId("other-inst") }, validIntent2, CancellationToken.None)).Kind);
+        Assert.Equal(CompactionOutcomeKind.Failed,
+            (await adapter.PreparedCompaction.AdoptAsync(sessionEpoch2, handle2 with { ThreadId = new ThreadId("other-thread") }, validIntent2, CancellationToken.None)).Kind);
+        Assert.Equal(CompactionOutcomeKind.Failed,
+            (await adapter.PreparedCompaction.AdoptAsync(sessionEpoch2, handle2 with { SourceSessionId = ProviderThreadId.New() }, validIntent2, CancellationToken.None)).Kind);
+        Assert.Equal(CompactionOutcomeKind.Failed,
+            (await adapter.PreparedCompaction.AdoptAsync(sessionEpoch2, handle2, validIntent2 with { ProviderThreadId = ProviderThreadId.New() }, CancellationToken.None)).Kind);
+
+        // Valid adoption succeeds
+        var ok = await adapter.PreparedCompaction.AdoptAsync(sessionEpoch2, handle2, validIntent2, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Compacted, ok.Kind);
+    }
+
+    [Fact]
+    public async Task OpenSession_EpochUpgrade_AndFencingInSteerCompactFork()
+    {
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => throw new InvalidOperationException("No HTTP expected.")));
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("fence-direct"),
+                BaseAddress = new Uri("https://api.deepseek.com"),
+                EndpointKey = "deepseek",
+                DefaultModel = KnownModels.DeepSeekFlash.Id,
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient);
+
+        var threadId = new ThreadId("thread-med3");
+        var epoch1 = new OwnerEpoch(1);
+        var session1 = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(threadId, epoch1, new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+        adapter.GetSessionState(session1.NativeSessionId)!.AddMessage(new DirectApiMessage(DirectApiRole.System, "keep-history"));
+
+        // Resume with strictly newer epoch replaces stored session record while preserving history
+        var epoch2 = new OwnerEpoch(2);
+        var session2 = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(threadId, epoch2, new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], session1.ResumeToken),
+            CancellationToken.None);
+        Assert.Equal(epoch2, session2.OwnerEpoch);
+        Assert.Equal(epoch2, adapter.GetSessionState(session1.NativeSessionId)!.Session.OwnerEpoch);
+        Assert.Single(adapter.GetSessionState(session1.NativeSessionId)!.SnapshotMessages());
+
+        // Resuming with stale epoch or different thread is rejected
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.OpenSessionAsync(
+            new OpenSessionRequest(threadId, epoch1, new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], session1.ResumeToken),
+            CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("other-thread"), new OwnerEpoch(3), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], session1.ResumeToken),
+            CancellationToken.None));
+
+        // Stale epoch is fenced out of SteerAsync, CompactAsync, and ForkAsync
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.SteerAsync(
+            session1, new SteerRequest(new CommandId("steer-1"), "hi", DeliveryMode.Steer, []), CancellationToken.None));
+        var staleCompact = await adapter.CompactAsync(
+            session1, new CompactionRequest(CompactionMode.Manual, CompactionTrigger.Manual, null, null, null), CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, staleCompact.Kind);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.ForkAsync(
+            session1, new ForkRequest(null, new ThreadId("forked-thread"), null, null, false), CancellationToken.None));
+
+        // Current epoch succeeds
+        await adapter.SteerAsync(session2, new SteerRequest(new CommandId("steer-2"), "ok", DeliveryMode.Steer, []), CancellationToken.None);
+        var okFork = await adapter.ForkAsync(session2, new ForkRequest(null, new ThreadId("forked-thread"), null, null, false), CancellationToken.None);
+        Assert.Equal(new ThreadId("forked-thread"), okFork.TargetThreadId);
+    }
+
+    [Theory]
+    [InlineData("deepseek", "deepseek-flash")]
+    [InlineData("google-vertex", "meta/muse-ember-1.1")]
+    [InlineData("anthropic", "claude-opus-5-5")]
+    public async Task SseParser_MalformedJson_EmitsNonRetryableProtocolFailure(string endpointKey, string modelId)
+    {
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) =>
+            Task.FromResult(SseResponse(FormatSse((null, "{not valid json"))))));
+
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("malformed-direct"),
+                BaseAddress = new Uri("https://api.example"),
+                EndpointKey = endpointKey,
+                DefaultModel = modelId,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient);
+
+        var session = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-json"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-json"), new CommandId("cmd-json"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+        var failed = Assert.IsType<ProviderEvent.TurnFailed>(events.Single());
+        Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
+        Assert.False(failed.Retryable);
+        // Pre-response failure must not pollute session message history
+        Assert.Empty(adapter.GetSessionState(session.NativeSessionId)!.SnapshotMessages());
+    }
+
+    [Fact]
+    public async Task SseParser_PrematureEof_EmitsRetryableTransportFailure_AndNeverFakesToolCompletion()
+    {
+        // Chat Completions: truncated tool arguments without finish_reason or [DONE]
+        var truncatedChatSse = FormatSse(
+            (null, """{"id":"chat_trunc","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"src/"}}]},"finish_reason":null}]}"""));
+        using var chatHttp = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(truncatedChatSse))));
+        using var chatAdapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("chat-eof"),
+                BaseAddress = new Uri("https://api.deepseek.com"),
+                EndpointKey = "deepseek",
+                DefaultModel = KnownModels.DeepSeekFlash.Id,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            chatHttp);
+
+        var chatSession = await chatAdapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-eof-chat"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+        var chatEvents = await CollectEventsAsync(chatAdapter, chatSession, new TurnRequest(
+            new RunId("run-eof-chat"), new CommandId("cmd-eof-chat"), "read",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+        Assert.DoesNotContain(chatEvents, e => e is ProviderEvent.ToolCallCompleted);
+        Assert.DoesNotContain(chatEvents, e => e is ProviderEvent.TurnCompleted);
+        var chatFail = Assert.IsType<ProviderEvent.TurnFailed>(chatEvents[^1]);
+        Assert.Equal(ProviderFailureKind.Transport, chatFail.Failure);
+        Assert.True(chatFail.Retryable);
+
+        // Responses: text delta then EOF without response.completed
+        var truncatedResponsesSse = FormatSse(
+            ("response.output_text.delta", """{"type":"response.output_text.delta","item_id":"msg_1","delta":"halfway"}"""));
+        using var respHttp = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(truncatedResponsesSse))));
+        using var respAdapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("resp-eof"),
+                BaseAddress = new Uri("https://vertex.example"),
+                EndpointKey = "google-vertex",
+                DefaultModel = KnownModels.MuseEmber.Id,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            respHttp);
+
+        var respSession = await respAdapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-eof-resp"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-default", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+        var respEvents = await CollectEventsAsync(respAdapter, respSession, new TurnRequest(
+            new RunId("run-eof-resp"), new CommandId("cmd-eof-resp"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-default", 1), TurnBudget.Unbounded, true));
+
+        Assert.DoesNotContain(respEvents, e => e is ProviderEvent.TurnCompleted);
+        var respFail = Assert.IsType<ProviderEvent.TurnFailed>(respEvents[^1]);
+        Assert.Equal(ProviderFailureKind.Transport, respFail.Failure);
+        Assert.True(respFail.Retryable);
+
+        // Anthropic: delta then EOF without message_stop
+        var truncatedAntSse = FormatSse(
+            ("message_start", """{"type":"message_start","message":{"id":"msg_eof","usage":{"input_tokens":10,"output_tokens":0}}}"""),
+            ("content_block_delta", """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}"""));
+        using var antHttp = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(truncatedAntSse))));
+        using var antAdapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("ant-eof"),
+                BaseAddress = new Uri("https://api.anthropic.com"),
+                EndpointKey = "anthropic",
+                DefaultModel = KnownModels.ClaudeOpus.Id,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            antHttp);
+
+        var antSession = await antAdapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-eof-ant"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("frontier-opus-astra", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+        var antEvents = await CollectEventsAsync(antAdapter, antSession, new TurnRequest(
+            new RunId("run-eof-ant"), new CommandId("cmd-eof-ant"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("frontier-opus-astra", 1), TurnBudget.Unbounded, true));
+
+        Assert.DoesNotContain(antEvents, e => e is ProviderEvent.TurnCompleted);
+        var antFail = Assert.IsType<ProviderEvent.TurnFailed>(antEvents[^1]);
+        Assert.Equal(ProviderFailureKind.Transport, antFail.Failure);
+        Assert.True(antFail.Retryable);
+    }
+
+    [Fact]
+    public async Task SseParser_OversizedLine_EmitsProtocolFailureWithoutOom()
+    {
+        var oversizedLine = "data: " + new string('a', 4096); // no newline, exceeds configured 1024-char cap
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(oversizedLine))));
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("oversized-direct"),
+                BaseAddress = new Uri("https://api.deepseek.com"),
+                EndpointKey = "deepseek",
+                DefaultModel = KnownModels.DeepSeekFlash.Id,
+                MaxSseLineChars = 1024,
+                MaxSseFrameChars = 2048,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient);
+
+        var session = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-big"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-big"), new CommandId("cmd-big"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+        var failed = Assert.IsType<ProviderEvent.TurnFailed>(events.Single());
+        Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
+        Assert.False(failed.Retryable);
+        Assert.Contains("maximum size", failed.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Security_Http200SseError_RedactsRawAndUrlEncodedApiKey()
+    {
+        const string keyWithSpecials = "sk-live+secret/key=42";
+        var urlEncodedKey = Uri.EscapeDataString(keyWithSpecials);
+        var sseError = FormatSse(
+            (null, "{\"error\":{\"message\":\"Upstream rejected key " + keyWithSpecials + " and encoded " + urlEncodedKey + "\",\"type\":\"authentication_error\"}}"));
+
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(sseError))));
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("sse-redact"),
+                BaseAddress = new Uri("https://api.deepseek.com"),
+                EndpointKey = "deepseek",
+                DefaultModel = KnownModels.DeepSeekFlash.Id,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(keyWithSpecials),
+            httpClient);
+
+        var session = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-redact"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-redact"), new CommandId("cmd-redact"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+        var failed = Assert.IsType<ProviderEvent.TurnFailed>(events.Single());
+        Assert.DoesNotContain(keyWithSpecials, failed.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(urlEncodedKey, failed.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<redacted>", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnthropicMessages_MergesConsecutiveSameRoleEntries_AndDefersPromptOnPreResponseFailure()
+    {
+        JsonObject? capturedBody = null;
+        var attempt = 0;
+        using var httpClient = new HttpClient(new FakeHttpHandler(async (req, _) =>
+        {
+            attempt++;
+            if (attempt == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("""{"error":{"type":"invalid_request_error","message":"boom"}}""", Encoding.UTF8, "application/json"),
+                };
+            }
+
+            capturedBody = JsonNode.Parse(await req.Content!.ReadAsStringAsync())!.AsObject();
+            var sse = FormatSse(
+                ("message_start", """{"type":"message_start","message":{"id":"msg_merge","usage":{"input_tokens":50,"output_tokens":0}}}"""),
+                ("content_block_delta", """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"merged ok"}}"""),
+                ("message_delta", """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}"""),
+                ("message_stop", """{"type":"message_stop"}"""));
+            return SseResponse(sse);
+        }));
+
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("anthropic-merge"),
+                BaseAddress = new Uri("https://api.anthropic.com"),
+                EndpointKey = "anthropic",
+                DefaultModel = KnownModels.ClaudeOpus.Id,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient);
+
+        var session = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-merge"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("frontier-opus-astra", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var state = adapter.GetSessionState(session.NativeSessionId)!;
+        state.AddMessage(new DirectApiMessage(DirectApiRole.User, "initial prompt"));
+        state.AddMessage(new DirectApiMessage(DirectApiRole.Assistant, "part 1"));
+        state.AddMessage(new DirectApiMessage(
+            DirectApiRole.Assistant,
+            null,
+            ToolCalls: [new DirectApiToolCall("tool_1", "read_file", "{}"), new DirectApiToolCall("tool_2", "grep", "{}")]));
+        state.AddMessage(new DirectApiMessage(DirectApiRole.Tool, "result 1", ToolCallId: "tool_1"));
+        state.AddMessage(new DirectApiMessage(DirectApiRole.Tool, "result 2", ToolCallId: "tool_2"));
+
+        // First call fails with HTTP 400 -> user prompt must NOT be committed into session state!
+        var failedEvents = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-m1"), new CommandId("cmd-m1"), "should not stick",
+            [], DeliveryMode.Steer, new ModelProfileRef("frontier-opus-astra", 1), TurnBudget.Unbounded, true));
+        Assert.IsType<ProviderEvent.TurnFailed>(failedEvents.Single());
+        Assert.Equal(5, state.SnapshotMessages().Count);
+
+        // Second call succeeds and merges consecutive assistant & user/tool_result blocks
+        var okEvents = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-m2"), new CommandId("cmd-m2"), "summarize both tools",
+            [], DeliveryMode.Steer, new ModelProfileRef("frontier-opus-astra", 1), TurnBudget.Unbounded, true));
+        Assert.IsType<ProviderEvent.TurnCompleted>(okEvents[^1]);
+
+        var msgs = capturedBody!["messages"]!.AsArray();
+        Assert.Equal(3, msgs.Count);
+        Assert.Equal("user", msgs[0]!["role"]!.GetValue<string>());
+        Assert.Equal("assistant", msgs[1]!["role"]!.GetValue<string>());
+        var assistantBlocks = msgs[1]!["content"]!.AsArray();
+        Assert.Equal(3, assistantBlocks.Count); // text + tool_use 1 + tool_use 2
+        Assert.Equal("user", msgs[2]!["role"]!.GetValue<string>());
+        var userBlocks = msgs[2]!["content"]!.AsArray();
+        Assert.Equal(3, userBlocks.Count); // tool_result 1 + tool_result 2 + text
+        Assert.Equal("tool_result", userBlocks[0]!["type"]!.GetValue<string>());
+        Assert.Equal("tool_result", userBlocks[1]!["type"]!.GetValue<string>());
+        Assert.Equal("text", userBlocks[2]!["type"]!.GetValue<string>());
+        Assert.Equal("summarize both tools", userBlocks[2]!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task RateLimit_RetryAfterInfinityAndLargeBackoff_DoNotOverflow()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
+        using var respInf = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        respInf.Headers.TryAddWithoutValidation("retry-after", "Infinity");
+        var infInfo = DirectApiSseParser.ParseRateLimitHeaders(respInf.Headers, clock);
+        Assert.Null(infInfo.RetryAfter);
+
+        using var respHuge = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        respHuge.Headers.TryAddWithoutValidation("retry-after", "1e308");
+        var hugeInfo = DirectApiSseParser.ParseRateLimitHeaders(respHuge.Headers, clock);
+        Assert.Equal(TimeSpan.FromDays(1), hugeInfo.RetryAfter);
+
+        // Verify huge retry count caps backoff cleanly without OverflowException
+        var attempts = 0;
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) =>
+        {
+            attempts++;
+            if (attempts <= 65)
+            {
+                var r = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                r.Headers.TryAddWithoutValidation("retry-after", "Infinity");
+                return Task.FromResult(r);
+            }
+
+            return Task.FromResult(SseResponse(FormatSse(
+                (null, """{"id":"ok","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}"""),
+                (null, "[DONE]"))));
+        }));
+
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("backoff-cap"),
+                BaseAddress = new Uri("https://api.deepseek.com"),
+                EndpointKey = "deepseek",
+                DefaultModel = KnownModels.DeepSeekFlash.Id,
+                MaxRetries = 70,
+                BaseRetryDelay = TimeSpan.FromSeconds(1),
+                MaxRetryDelay = TimeSpan.FromSeconds(30),
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient,
+            timeProvider: clock);
+
+        var session = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-backoff"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-backoff"), new CommandId("cmd-backoff"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+        Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+        Assert.All(clock.ObservedDelays, d => Assert.True(d <= TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task SseParser_NegativeTokensClamped_EmptyEventFallsBack_AndIncompleteMapsToMaxTokens()
+    {
+        // Responses SSE with empty `event:` line, negative tokens, and status=incomplete / max_output_tokens
+        var sse = "event:\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"m1\",\"delta\":\"cut\"}\n\n"
+            + "event:\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_inc\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":-50,\"output_tokens\":-10,\"input_tokens_details\":{\"cached_tokens\":-5},\"output_tokens_details\":{\"reasoning_tokens\":-3}}}}\n\n";
+
+        using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(sse))));
+        using var adapter = new DirectApiProviderAdapter(
+            new DirectApiOptions
+            {
+                InstanceId = new ProviderInstanceId("clamp-direct"),
+                BaseAddress = new Uri("https://vertex.example"),
+                EndpointKey = "google-vertex",
+                DefaultModel = KnownModels.MuseEmber.Id,
+                EffectiveDate = new DateOnly(2026, 12, 18),
+            },
+            new StaticApiKeyProvider(SecretApiKey),
+            httpClient);
+
+        var session = await adapter.OpenSessionAsync(
+            new OpenSessionRequest(new ThreadId("thread-clamp"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                new ModelProfileRef("flash-default", 1), null, null, null, [], [], null),
+            CancellationToken.None);
+
+        var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+            new RunId("run-clamp"), new CommandId("cmd-clamp"), "hi",
+            [], DeliveryMode.Steer, new ModelProfileRef("flash-default", 1), TurnBudget.Unbounded, true));
+
+        Assert.Equal("cut", string.Concat(events.OfType<ProviderEvent.TextDelta>().Select(t => t.Text)));
+        var usage = events.OfType<ProviderEvent.UsageUpdated>().Single().Usage;
+        Assert.Equal(0, usage.Input);
+        Assert.Equal(0, usage.Output);
+        Assert.Equal(0, usage.CacheRead);
+        Assert.Equal(0, usage.Reasoning);
+        var done = Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+        Assert.Equal(TurnStopReason.MaxTokens, done.StopReason);
     }
 
     private static async Task<List<ProviderEvent>> CollectEventsAsync(
