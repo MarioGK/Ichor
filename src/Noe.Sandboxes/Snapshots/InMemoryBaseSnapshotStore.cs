@@ -20,7 +20,29 @@ public sealed class InMemoryBaseSnapshotStore : IBaseSnapshotStore
             BaseSnapshotRecord? match = null;
             foreach (BaseSnapshotRecord record in _records.Values)
             {
-                if (record.State == BaseSnapshotState.Active &&
+                if (record.IsReusableActive &&
+                    record.Outcome.StampDigest == stampDigest)
+                {
+                    if (match is null || record.Outcome.CreatedAtUtc > match.Outcome.CreatedAtUtc)
+                        match = record;
+                }
+            }
+
+            return ValueTask.FromResult(match);
+        }
+    }
+
+    public ValueTask<BaseSnapshotRecord?> FindActiveByStampAsync(string poolName, Sha256Digest stampDigest, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(poolName);
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            BaseSnapshotRecord? match = null;
+            foreach (BaseSnapshotRecord record in _records.Values)
+            {
+                if (record.IsReusableActive &&
+                    string.Equals(record.PoolName, poolName, StringComparison.Ordinal) &&
                     record.Outcome.StampDigest == stampDigest)
                 {
                     if (match is null || record.Outcome.CreatedAtUtc > match.Outcome.CreatedAtUtc)
@@ -88,6 +110,12 @@ public sealed class InMemoryBaseSnapshotStore : IBaseSnapshotStore
     {
         ArgumentNullException.ThrowIfNull(activeRecord);
         ct.ThrowIfCancellationRequested();
+
+        if (!activeRecord.Outcome.CredentialFreeVerified || !activeRecord.HygienePassed)
+        {
+            throw new InvalidOperationException(
+                $"Cannot promote snapshot '{activeRecord.Outcome.SnapshotId.Value}' to Active without passing two-child hygiene verification (CredentialFreeVerified={activeRecord.Outcome.CredentialFreeVerified}, HygienePassed={activeRecord.HygienePassed}).");
+        }
 
         DateTimeOffset utcNow = nowUtc.ToUniversalTime();
         lock (_gate)
@@ -162,6 +190,53 @@ public sealed class InMemoryBaseSnapshotStore : IBaseSnapshotStore
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    public ValueTask<bool> RecordHygieneVerificationAsync(
+        SnapshotId snapshotId,
+        BaseSnapshotState expectedState,
+        SnapshotHygieneReport hygieneReport,
+        DateTimeOffset nowUtc,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(hygieneReport);
+        ct.ThrowIfCancellationRequested();
+        DateTimeOffset utcNow = nowUtc.ToUniversalTime();
+
+        lock (_gate)
+        {
+            if (!_records.TryGetValue(snapshotId, out BaseSnapshotRecord? existing))
+                return ValueTask.FromResult(false);
+
+            if (hygieneReport.Passed)
+            {
+                if (existing.State != expectedState)
+                    return ValueTask.FromResult(false);
+
+                _records[snapshotId] = existing with
+                {
+                    Outcome = existing.Outcome with { CredentialFreeVerified = true },
+                    HygienePassed = true,
+                    UpdatedAtUtc = utcNow,
+                    LastHygieneReport = hygieneReport
+                };
+                return ValueTask.FromResult(true);
+            }
+
+            bool transitionToFailed = existing.State == expectedState &&
+                                      existing.State is BaseSnapshotState.Building or BaseSnapshotState.Active;
+
+            _records[snapshotId] = existing with
+            {
+                Outcome = existing.Outcome with { CredentialFreeVerified = false },
+                State = transitionToFailed ? BaseSnapshotState.FailedHygiene : existing.State,
+                HygienePassed = false,
+                UpdatedAtUtc = utcNow,
+                RetiredAtUtc = transitionToFailed ? (existing.RetiredAtUtc ?? utcNow) : existing.RetiredAtUtc,
+                LastHygieneReport = hygieneReport
+            };
+            return ValueTask.FromResult(transitionToFailed);
+        }
     }
 
     public ValueTask AddDependencyAsync(SnapshotDependency dependency, CancellationToken ct)

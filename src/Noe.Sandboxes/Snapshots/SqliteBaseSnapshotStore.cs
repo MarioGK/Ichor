@@ -41,7 +41,12 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             updated_at_ms              INTEGER NOT NULL,
             retired_at_ms              INTEGER
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_base_snapshots_stamp_digest ON base_snapshots (stamp_digest);
+        DROP INDEX IF EXISTS ux_base_snapshots_stamp_digest;
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_base_snapshots_pool_stamp_digest
+            ON base_snapshots (pool_name, stamp_digest);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_base_snapshots_pool_active
+            ON base_snapshots (pool_name)
+            WHERE state = 'active';
         CREATE INDEX IF NOT EXISTS ix_base_snapshots_pool_state ON base_snapshots (pool_name, state);
 
         CREATE TABLE IF NOT EXISTS snapshot_dependencies (
@@ -106,7 +111,10 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
                        external_snapshot_ref, state, credential_free_verified, hygiene_passed,
                        authority_term, created_at_ms, updated_at_ms, retired_at_ms
                 FROM base_snapshots
-                WHERE stamp_digest = @stamp AND state = 'active'
+                WHERE stamp_digest = @stamp
+                  AND state = 'active'
+                  AND credential_free_verified = 1
+                  AND hygiene_passed = 1
                 ORDER BY created_at_ms DESC
                 LIMIT 1;
                 """;
@@ -117,6 +125,41 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
                 ? ReadRecord(reader)
                 : null;
         }, ct);
+
+    public ValueTask<BaseSnapshotRecord?> FindActiveByStampAsync(string poolName, Sha256Digest stampDigest, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(poolName);
+
+        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        {
+            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
+
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                SELECT snapshot_id, stamp_digest, pool_name, mode, runtime_type, region, architecture,
+                       disk_gb, stored_bytes, template_digest, setup_script_digest, noe_version,
+                       cli_versions_json, template_settings_json, source_sandbox_external_id,
+                       external_snapshot_ref, state, credential_free_verified, hygiene_passed,
+                       authority_term, created_at_ms, updated_at_ms, retired_at_ms
+                FROM base_snapshots
+                WHERE pool_name = @pool
+                  AND stamp_digest = @stamp
+                  AND state = 'active'
+                  AND credential_free_verified = 1
+                  AND hygiene_passed = 1
+                ORDER BY created_at_ms DESC
+                LIMIT 1;
+                """;
+            AddParam(cmd, "@pool", poolName);
+            AddParam(cmd, "@stamp", stampDigest.Value);
+
+            await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+            return await reader.ReadAsync(token).ConfigureAwait(false)
+                ? ReadRecord(reader)
+                : null;
+        }, ct);
+    }
 
     public ValueTask<BaseSnapshotRecord?> GetByIdAsync(SnapshotId snapshotId, CancellationToken ct) =>
         ExecuteInTransactionAsync(async (conn, tx, token) =>
@@ -186,6 +229,12 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     public async ValueTask PromoteActiveAsync(BaseSnapshotRecord activeRecord, DateTimeOffset nowUtc, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(activeRecord);
+        if (!activeRecord.Outcome.CredentialFreeVerified || !activeRecord.HygienePassed)
+        {
+            throw new InvalidOperationException(
+                $"Cannot promote snapshot '{activeRecord.Outcome.SnapshotId.Value}' to Active without passing two-child hygiene verification (CredentialFreeVerified={activeRecord.Outcome.CredentialFreeVerified}, HygienePassed={activeRecord.HygienePassed}).");
+        }
+
         DateTimeOffset utcNow = nowUtc.ToUniversalTime();
 
         await ExecuteInTransactionAsync(async (conn, tx, token) =>
@@ -267,6 +316,85 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
+    }
+
+    public ValueTask<bool> RecordHygieneVerificationAsync(
+        SnapshotId snapshotId,
+        BaseSnapshotState expectedState,
+        SnapshotHygieneReport hygieneReport,
+        DateTimeOffset nowUtc,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(hygieneReport);
+        long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+        string expectedStateWire = FormatState(expectedState);
+
+        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        {
+            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
+
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+
+            if (hygieneReport.Passed)
+            {
+                // R-REVPN M17: Update ONLY hygiene columns keyed on (snapshot_id, expected_state).
+                // Never write or restore `state`, preventing resurrection of concurrently superseded/retired rows.
+                cmd.CommandText = """
+                    UPDATE base_snapshots
+                    SET hygiene_passed = 1,
+                        credential_free_verified = 1,
+                        updated_at_ms = @nowMs
+                    WHERE snapshot_id = @id
+                      AND state = @expectedState;
+                    """;
+                AddParam(cmd, "@nowMs", nowMs);
+                AddParam(cmd, "@id", snapshotId.Value);
+                AddParam(cmd, "@expectedState", expectedStateWire);
+
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+
+            // Failed hygiene: transition building/active -> failed_hygiene ONLY if state still matches expectedState.
+            // If concurrently superseded/deprecated/reaped, preserve current state while clearing verification flags.
+            if (expectedState is BaseSnapshotState.Building or BaseSnapshotState.Active)
+            {
+                cmd.CommandText = """
+                    UPDATE base_snapshots
+                    SET state = 'failed_hygiene',
+                        stamp_digest = CASE
+                            WHEN instr(stamp_digest, '#') = 0 THEN stamp_digest || '#' || snapshot_id
+                            ELSE stamp_digest
+                        END,
+                        retired_at_ms = COALESCE(retired_at_ms, @nowMs),
+                        hygiene_passed = 0,
+                        credential_free_verified = 0,
+                        updated_at_ms = @nowMs
+                    WHERE snapshot_id = @id
+                      AND state = @expectedState;
+                    """;
+                AddParam(cmd, "@nowMs", nowMs);
+                AddParam(cmd, "@id", snapshotId.Value);
+                AddParam(cmd, "@expectedState", expectedStateWire);
+
+                if (await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0)
+                    return true;
+            }
+
+            await using var clearCmd = conn.CreateCommand();
+            clearCmd.Transaction = tx;
+            clearCmd.CommandText = """
+                UPDATE base_snapshots
+                SET hygiene_passed = 0,
+                    credential_free_verified = 0,
+                    updated_at_ms = @nowMs
+                WHERE snapshot_id = @id;
+                """;
+            AddParam(clearCmd, "@nowMs", nowMs);
+            AddParam(clearCmd, "@id", snapshotId.Value);
+            await clearCmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            return false;
+        }, ct);
     }
 
     public async ValueTask AddDependencyAsync(SnapshotDependency dependency, CancellationToken ct)
@@ -401,17 +529,19 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
 
         if (record.State == BaseSnapshotState.Active)
         {
-            // Archive only non-active legacy rows that may still occupy the bare stamp_digest slot;
-            // never mutate another active row outside PromoteActiveAsync's atomic supersession.
+            // Archive only non-active legacy rows in the SAME pool that may still occupy the bare stamp_digest slot;
+            // never mutate rows in another pool or another active row outside PromoteActiveAsync's atomic supersession (R-REVPN M16).
             await using var archiveNonActive = conn.CreateCommand();
             archiveNonActive.Transaction = tx;
             archiveNonActive.CommandText = """
                 UPDATE base_snapshots
                 SET stamp_digest = stamp_digest || '#' || snapshot_id
-                WHERE stamp_digest = @stamp
+                WHERE pool_name = @pool
+                  AND stamp_digest = @stamp
                   AND snapshot_id <> @id
                   AND state <> 'active';
                 """;
+            AddParam(archiveNonActive, "@pool", record.PoolName);
             AddParam(archiveNonActive, "@stamp", record.Outcome.StampDigest.Value);
             AddParam(archiveNonActive, "@id", record.Outcome.SnapshotId.Value);
             await archiveNonActive.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -567,19 +697,45 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        bool schemaRan = false;
+
         if (_writeExecutor is not null)
         {
-            return await _writeExecutor.ExecuteAsync(
-                (unit, token) => operation(unit.Connection, unit.Transaction, token),
+            T result = await _writeExecutor.ExecuteAsync(
+                async (unit, token) =>
+                {
+                    if (!Volatile.Read(ref _schemaInitialized))
+                    {
+                        await ExecuteSchemaDdl_NoLockAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
+                        schemaRan = true;
+                    }
+
+                    return await operation(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
+                },
                 ct).ConfigureAwait(false);
+
+            if (schemaRan)
+                Volatile.Write(ref _schemaInitialized, true);
+
+            return result;
         }
 
         await _standaloneGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var tx = await _ownedConnection!.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = _ownedConnection!.BeginTransaction(deferred: false);
+            if (!Volatile.Read(ref _schemaInitialized))
+            {
+                await ExecuteSchemaDdl_NoLockAsync(_ownedConnection, tx, ct).ConfigureAwait(false);
+                schemaRan = true;
+            }
+
             T result = await operation(_ownedConnection, tx, ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
+
+            if (schemaRan)
+                Volatile.Write(ref _schemaInitialized, true);
+
             return result;
         }
         finally
@@ -588,16 +744,15 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         }
     }
 
-    private async ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
-    {
-        if (_schemaInitialized)
-            return;
+    private static ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct) =>
+        ValueTask.CompletedTask;
 
+    private static async ValueTask ExecuteSchemaDdl_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
+    {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = SchemaSql;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        _schemaInitialized = true;
     }
 
     private static void AddParam(DbCommand cmd, string name, object value)
@@ -634,6 +789,7 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             BaseSnapshotState.Quarantined => "quarantined",
             BaseSnapshotState.FailedHygiene => "failed_hygiene",
             BaseSnapshotState.Deprecated => "deprecated",
+            BaseSnapshotState.ReapPending => "reap_pending",
             BaseSnapshotState.Reaped => "reaped",
             _ => "building"
         };
@@ -646,6 +802,7 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             "quarantined" => BaseSnapshotState.Quarantined,
             "failed_hygiene" => BaseSnapshotState.FailedHygiene,
             "deprecated" => BaseSnapshotState.Deprecated,
+            "reap_pending" => BaseSnapshotState.ReapPending,
             "reaped" => BaseSnapshotState.Reaped,
             _ => BaseSnapshotState.Building
         };

@@ -387,6 +387,25 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
                     return false;
             }
 
+            // Transactional capacity & trust-group isolation revalidation (R-REVPN H3):
+            // re-query active non-expired reservations for the chosen sandbox or BYO host inside the
+            // BEGIN IMMEDIATE / ISqliteWriteExecutor transaction so concurrent store instances cannot overbook
+            // or violate trust-group isolation.
+            if (r.SandboxId is { } capacitySandboxId)
+            {
+                IReadOnlyList<SandboxReservation> freshActive = await ReadActiveReservationsForSandbox_NoLockAsync(
+                    conn, tx, capacitySandboxId, nowMs, token).ConfigureAwait(false);
+                if (!SandboxPlacementScorer.CanCommitAgainstActiveReservations(r, record.CommitConstraints, freshActive))
+                    return false;
+            }
+            else if (r.HostPeerId is { } capacityHostPeerId)
+            {
+                IReadOnlyList<SandboxReservation> freshActive = await ReadActiveReservationsForHost_NoLockAsync(
+                    conn, tx, capacityHostPeerId, nowMs, token).ConfigureAwait(false);
+                if (!SandboxPlacementScorer.CanCommitAgainstActiveReservations(r, record.CommitConstraints, freshActive))
+                    return false;
+            }
+
             await using (var insertCmd = conn.CreateCommand())
             {
                 insertCmd.Transaction = tx;
@@ -553,7 +572,10 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
             if (existing is null || !existing.IsActive(utcNow))
                 return false;
 
-            long newExpiresAtMs = (existing.Reservation.ExpiresAtUtc + additionalTtl).ToUnixTimeMilliseconds();
+            long expectedExpiresAtMs = existing.Reservation.ExpiresAtUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+            long newExpiresAtMs = (existing.Reservation.ExpiresAtUtc + additionalTtl).ToUniversalTime().ToUnixTimeMilliseconds();
+            if (newExpiresAtMs <= expectedExpiresAtMs)
+                return false;
 
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
@@ -562,10 +584,49 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
                 SET expires_at_ms = @newExpiresAtMs
                 WHERE reservation_id = @id
                   AND state = 'active'
+                  AND expires_at_ms = @expectedExpiresAtMs
                   AND expires_at_ms > @nowMs;
                 """;
             AddParam(cmd, "@newExpiresAtMs", newExpiresAtMs);
             AddParam(cmd, "@id", reservationId.Value);
+            AddParam(cmd, "@expectedExpiresAtMs", expectedExpiresAtMs);
+            AddParam(cmd, "@nowMs", nowMs);
+
+            return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+        }, ct);
+    }
+
+    public ValueTask<bool> TryExtendExactAsync(
+        LeaseId reservationId,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset newExpiresAtUtc,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
+    {
+        long expectedExpiresAtMs = expectedExpiresAtUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+        long newExpiresAtMs = newExpiresAtUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+        long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+
+        if (newExpiresAtMs <= expectedExpiresAtMs || expectedExpiresAtMs <= nowMs)
+            return ValueTask.FromResult(false);
+
+        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        {
+            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
+
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE placement_reservations
+                SET expires_at_ms = @newExpiresAtMs
+                WHERE reservation_id = @id
+                  AND state = 'active'
+                  AND expires_at_ms = @expectedExpiresAtMs
+                  AND expires_at_ms > @nowMs;
+                """;
+            AddParam(cmd, "@newExpiresAtMs", newExpiresAtMs);
+            AddParam(cmd, "@id", reservationId.Value);
+            AddParam(cmd, "@expectedExpiresAtMs", expectedExpiresAtMs);
             AddParam(cmd, "@nowMs", nowMs);
 
             return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
@@ -593,6 +654,61 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
             await _ownedConnection.DisposeAsync().ConfigureAwait(false);
         _standaloneGate.Dispose();
         _atomicGate.Dispose();
+    }
+
+    private static async ValueTask<IReadOnlyList<SandboxReservation>> ReadActiveReservationsForSandbox_NoLockAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        SandboxId sandboxId,
+        long nowMs,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = SelectColumnsSql + """
+
+            WHERE r.state = 'active'
+              AND r.expires_at_ms > @nowMs
+              AND r.sandbox_id = @sandboxId
+            ORDER BY r.created_at_ms ASC;
+            """;
+        AddParam(cmd, "@nowMs", nowMs);
+        AddParam(cmd, "@sandboxId", sandboxId.Value);
+
+        var results = new List<SandboxReservation>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            results.Add(ReadRecord(reader).Reservation);
+
+        return results;
+    }
+
+    private static async ValueTask<IReadOnlyList<SandboxReservation>> ReadActiveReservationsForHost_NoLockAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        PeerId hostPeerId,
+        long nowMs,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = SelectColumnsSql + """
+
+            WHERE r.state = 'active'
+              AND r.expires_at_ms > @nowMs
+              AND r.sandbox_id IS NULL
+              AND r.host_peer_id = @hostPeerId
+            ORDER BY r.created_at_ms ASC;
+            """;
+        AddParam(cmd, "@nowMs", nowMs);
+        AddParam(cmd, "@hostPeerId", hostPeerId.Value);
+
+        var results = new List<SandboxReservation>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            results.Add(ReadRecord(reader).Reservation);
+
+        return results;
     }
 
     private static async ValueTask<StoredPlacementReservation?> ReadById_NoLockAsync(
@@ -701,19 +817,49 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        bool schemaRan = false;
+
         if (_writeExecutor is not null)
         {
-            return await _writeExecutor.ExecuteAsync(
-                (unit, token) => operation(unit.Connection, unit.Transaction, token),
+            T result = await _writeExecutor.ExecuteAsync(
+                async (unit, token) =>
+                {
+                    if (!Volatile.Read(ref _schemaInitialized))
+                    {
+                        await ExecuteSchemaDdl_NoLockAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
+                        schemaRan = true;
+                    }
+
+                    return await operation(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
+                },
                 ct).ConfigureAwait(false);
+
+            // R-REVPN M13: Mark schema initialized ONLY after the enclosing write transaction commits successfully.
+            if (schemaRan)
+                Volatile.Write(ref _schemaInitialized, true);
+
+            return result;
         }
 
         await _standaloneGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var tx = await _ownedConnection!.BeginTransactionAsync(ct).ConfigureAwait(false);
+            // R-REVPN H3: Use BEGIN IMMEDIATE (deferred: false) so concurrent SqlitePlacementStore instances
+            // serialize write transactions cleanly via busy_timeout without read-to-write upgrade deadlocks.
+            await using var tx = _ownedConnection!.BeginTransaction(deferred: false);
+            if (!Volatile.Read(ref _schemaInitialized))
+            {
+                await ExecuteSchemaDdl_NoLockAsync(_ownedConnection, tx, ct).ConfigureAwait(false);
+                schemaRan = true;
+            }
+
             T result = await operation(_ownedConnection, tx, ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
+
+            // R-REVPN M13: Mark schema initialized ONLY after CommitAsync succeeds.
+            if (schemaRan)
+                Volatile.Write(ref _schemaInitialized, true);
+
             return result;
         }
         finally
@@ -722,16 +868,15 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         }
     }
 
-    private async ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
-    {
-        if (_schemaInitialized)
-            return;
+    private static ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct) =>
+        ValueTask.CompletedTask;
 
+    private static async ValueTask ExecuteSchemaDdl_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
+    {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = SchemaSql;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        _schemaInitialized = true;
     }
 
     private static void AddParam(DbCommand cmd, string name, object? value)

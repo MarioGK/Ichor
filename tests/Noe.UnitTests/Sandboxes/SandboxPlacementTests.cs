@@ -1453,6 +1453,426 @@ public sealed class SandboxPlacementTests
 
         public ValueTask<bool> ExtendAsync(LeaseId reservationId, TimeSpan additionalTtl, DateTimeOffset nowUtc, CancellationToken ct) =>
             inner.ExtendAsync(reservationId, additionalTtl, nowUtc, ct);
+
+        public ValueTask<bool> TryExtendExactAsync(
+            LeaseId reservationId,
+            DateTimeOffset expectedExpiresAtUtc,
+            DateTimeOffset newExpiresAtUtc,
+            DateTimeOffset nowUtc,
+            CancellationToken ct) =>
+            inner.TryExtendExactAsync(reservationId, expectedExpiresAtUtc, newExpiresAtUtc, nowUtc, ct);
+    }
+
+    [Fact]
+    public async Task R_REVPN_H3_TwoSqlitePlacementStores_RacingOnFinalSlotAndTrustGroup_NeverOverbookAndRollbackBudget()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-placement-h3-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(FixedNow);
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            // Part 1: Two separate SqlitePlacementStore instances race on the final slot (4 max, 3 active => 1 remaining)
+            await using var storeA = new SqlitePlacementStore(dbPath);
+            await using var storeB = new SqlitePlacementStore(dbPath);
+            await using var budgetStore = new SqliteBudgetStore(dbPath);
+            var budgetService = new SandboxBudgetService(
+                new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+                budgetStore,
+                time);
+
+            var sandbox = new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-final-slot", shape: new SandboxShape(2, 16, "2x16"), diskGb: 40),
+                CreateMetrics(vcpus: 2, activeTurns: 3, memPct: 20.0, freeDiskGiB: 30.0));
+
+            var inventory = new InMemoryPlacementInventory();
+            inventory.UpsertSandbox(sandbox);
+
+            using var commitBarrier = new Barrier(2);
+            var gatedStoreA = new BarrierBeforeCommitPlacementStore(storeA, () => commitBarrier.SignalAndWait(TimeSpan.FromSeconds(5)));
+            var gatedStoreB = new BarrierBeforeCommitPlacementStore(storeB, () => commitBarrier.SignalAndWait(TimeSpan.FromSeconds(5)));
+
+            var placementA = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, gatedStoreA, budgetService, timeProvider: time);
+            var placementB = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, gatedStoreB, budgetService, timeProvider: time);
+
+            var reqA = CreateRequest(projectId: "proj-h3", threadId: "thr-h3-a", turnSlots: 1, budgetUsd: 3.50m, ttl: TimeSpan.FromMinutes(15));
+            var reqB = CreateRequest(projectId: "proj-h3", threadId: "thr-h3-b", turnSlots: 1, budgetUsd: 3.50m, ttl: TimeSpan.FromMinutes(15));
+
+            Task<NoeResult<PlacementDecision>> taskA = Task.Run(() => placementA.PlaceAndReserveAsync(reqA, "h3-race-a", CancellationToken.None).AsTask());
+            Task<NoeResult<PlacementDecision>> taskB = Task.Run(() => placementB.PlaceAndReserveAsync(reqB, "h3-race-b", CancellationToken.None).AsTask());
+            NoeResult<PlacementDecision>[] results = await Task.WhenAll(taskA, taskB);
+
+            Assert.Single(results, r => r.IsSuccess && r.Value.IsPlaced);
+            NoeResult<PlacementDecision> loser = Assert.Single(results, r => !r.IsSuccess);
+            Assert.Equal(NoeErrorCode.Conflict, loser.Error!.Code);
+
+            IReadOnlyList<StoredPlacementReservation> activeInDb = await storeA.ListActiveForSandboxAsync(
+                new SandboxId("sbx-final-slot"), FixedNow, CancellationToken.None);
+            Assert.Single(activeInDb);
+
+            // Loser's linked budget reservation MUST be rolled back cleanly
+            SandboxBudgetSnapshot budgetSnap = await budgetService.GetSnapshotAsync(CancellationToken.None);
+            Assert.Equal(3.50m, budgetSnap.ActiveReservedUsd);
+
+            // Part 2: Two separate SqlitePlacementStore instances racing with conflicting trust groups (Private vs Public)
+            // on an empty sandbox without Unix UID isolation -> second commit MUST fail with Conflict.
+            var mixedSandbox = new SandboxPlacementCandidate(
+                CreateSandboxInfo("sbx-trust-race", shape: new SandboxShape(2, 16, "2x16"), diskGb: 40, trustGroups: [TrustGroup.Private]),
+                CreateMetrics(vcpus: 2, activeTurns: 0, memPct: 10.0, freeDiskGiB: 30.0),
+                SupportsUnixUidIsolation: false);
+
+            var privateRec = new StoredPlacementReservation(
+                Reservation: new SandboxReservation(
+                    LeaseId.New(),
+                    new SandboxId("sbx-trust-race"),
+                    null,
+                    new ProjectId("proj-priv"),
+                    new ThreadId("thr-priv"),
+                    TrustGroup.Private,
+                    1,
+                    512,
+                    0.5,
+                    1.00m,
+                    new AuthorityTerm(1),
+                    default,
+                    FixedNow,
+                    FixedNow.AddMinutes(10)),
+                IdempotencyKey: "trust-race-priv",
+                RequestFingerprint: "fp-priv",
+                Decision: new PlacementDecision(true, PlacementCandidateKind.AwakeSandboxWithRoom, new SandboxId("sbx-trust-race"), null, "default", false, false, null, "ok"),
+                RuntimeType: SandboxPoolType.Default,
+                PoolName: "default",
+                CommitConstraints: new PlacementCommitConstraints(4, 0, 0, 16 * 1024d, 10d, 80d, 40, 30d, 4d, 85d, GuestSupportsUnixUidIsolation: false));
+
+            var publicRec = privateRec with
+            {
+                Reservation = privateRec.Reservation with
+                {
+                    ReservationId = LeaseId.New(),
+                    ProjectId = new ProjectId("proj-pub"),
+                    ThreadId = new ThreadId("thr-pub"),
+                    TrustGroup = TrustGroup.Public
+                },
+                IdempotencyKey = "trust-race-pub",
+                RequestFingerprint = "fp-pub"
+            };
+
+            Assert.True(await storeA.TryCommitAsync(privateRec, FixedNow, CancellationToken.None));
+            Assert.False(await storeB.TryCommitAsync(publicRec, FixedNow, CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task R_REVPN_H4_TwoSqlitePlacementStores_ConcurrentExtend_NeverOutlivesBudgetExpiry()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"noe-placement-h4-{Guid.NewGuid():N}");
+        string dbPath = Path.Combine(tempDir, "noe.db");
+        string backupDir = Path.Combine(tempDir, "backups");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var time = new FakeTimeProvider(FixedNow);
+            await new NoeDbInitializer(timeProvider: time).InitializeAsync(dbPath, backupDir, CancellationToken.None);
+
+            await using var storeA = new SqlitePlacementStore(dbPath);
+            await using var storeB = new SqlitePlacementStore(dbPath);
+            await using var budgetStore = new SqliteBudgetStore(dbPath);
+            var budgetService = new SandboxBudgetService(
+                new SandboxBudgetPolicy(MonthlyBudgetUsd: 60m),
+                budgetStore,
+                time);
+
+            var inventory = new InMemoryPlacementInventory();
+            inventory.UpsertSandbox(new SandboxPlacementCandidate(CreateSandboxInfo("sbx-ext-race"), CreateMetrics()));
+
+            var initialService = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, storeA, budgetService, timeProvider: time);
+            var placed = await initialService.PlaceAndReserveAsync(
+                CreateRequest(threadId: "thr-h4-race", budgetUsd: 5.00m, ttl: TimeSpan.FromMinutes(10)),
+                CancellationToken.None);
+            Assert.True(placed.IsSuccess);
+            LeaseId placementId = placed.Value.Reservation!.ReservationId;
+            LeaseId budgetId = (await storeA.TryGetByIdAsync(placementId, CancellationToken.None))!.BudgetReservationId!.Value;
+
+            // Synchronize both stores so both read expiry=T+10m before either commits the CAS extension (+5m each).
+            using var extendBarrier = new Barrier(2);
+            int barrierTriggeredA = 0;
+            int barrierTriggeredB = 0;
+            var gatedStoreA = new BarrierBeforeExtendPlacementStore(storeA, () =>
+            {
+                if (Interlocked.Exchange(ref barrierTriggeredA, 1) == 0)
+                    extendBarrier.SignalAndWait(TimeSpan.FromSeconds(5));
+            });
+            var gatedStoreB = new BarrierBeforeExtendPlacementStore(storeB, () =>
+            {
+                if (Interlocked.Exchange(ref barrierTriggeredB, 1) == 0)
+                    extendBarrier.SignalAndWait(TimeSpan.FromSeconds(5));
+            });
+
+            var serviceA = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, gatedStoreA, budgetService, timeProvider: time);
+            var serviceB = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, gatedStoreB, budgetService, timeProvider: time);
+
+            Task<bool> extA = Task.Run(() => serviceA.ExtendReservationAsync(placementId, TimeSpan.FromMinutes(5), CancellationToken.None).AsTask());
+            Task<bool> extB = Task.Run(() => serviceB.ExtendReservationAsync(placementId, TimeSpan.FromMinutes(5), CancellationToken.None).AsTask());
+            bool[] outcomes = await Task.WhenAll(extA, extB);
+
+            Assert.All(outcomes, Assert.True);
+
+            StoredPlacementReservation? finalPlacement = await storeA.TryGetByIdAsync(placementId, CancellationToken.None);
+            Assert.NotNull(finalPlacement);
+            Assert.Equal(FixedNow.AddMinutes(20), finalPlacement!.Reservation.ExpiresAtUtc);
+
+            var activeBudgets = await budgetService.GetActiveReservationsAsync(CancellationToken.None);
+            var finalBudget = Assert.Single(activeBudgets, b => b.ReservationId == budgetId);
+            Assert.True(
+                finalBudget.ExpiresAtUtc >= finalPlacement.Reservation.ExpiresAtUtc,
+                $"Budget expiry ({finalBudget.ExpiresAtUtc:O}) must never be earlier than placement expiry ({finalPlacement.Reservation.ExpiresAtUtc:O}).");
+
+            // Stale expected expiry CAS MUST return false without mutating stored expiry
+            Assert.False(await storeA.TryExtendExactAsync(
+                placementId,
+                expectedExpiresAtUtc: FixedNow.AddMinutes(10),
+                newExpiresAtUtc: FixedNow.AddMinutes(25),
+                nowUtc: FixedNow,
+                CancellationToken.None));
+            Assert.Equal(FixedNow.AddMinutes(20), (await storeA.TryGetByIdAsync(placementId, CancellationToken.None))!.Reservation.ExpiresAtUtc);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task R_REVPN_H5_RequestFingerprint_PreventsDelimiterInjectionAndIncludesTtlAndWorkClass()
+    {
+        var reqPipeLeft = CreateRequest(projectId: "a|b", threadId: "c", ttl: TimeSpan.FromMinutes(10));
+        var reqPipeRight = CreateRequest(projectId: "a", threadId: "b|c", ttl: TimeSpan.FromMinutes(10));
+        var reqDifferentTtl = CreateRequest(projectId: "a|b", threadId: "c", ttl: TimeSpan.FromMinutes(20));
+        var reqNullRepo = reqPipeLeft with { RepositoryId = null };
+        var reqEmptyRepo = reqPipeLeft with { RepositoryId = string.Empty };
+
+        string fpLeft = SandboxPlacementService.ComputeRequestFingerprint(reqPipeLeft);
+        string fpRight = SandboxPlacementService.ComputeRequestFingerprint(reqPipeRight);
+        string fpDifferentTtl = SandboxPlacementService.ComputeRequestFingerprint(reqDifferentTtl);
+        string fpNullRepo = SandboxPlacementService.ComputeRequestFingerprint(reqNullRepo);
+        string fpEmptyRepo = SandboxPlacementService.ComputeRequestFingerprint(reqEmptyRepo);
+        string fpBackground = SandboxPlacementService.ComputeRequestFingerprint(
+            reqPipeLeft,
+            new BudgetReservationOptions(WorkClass: BudgetWorkClass.Background));
+
+        Assert.NotEqual(fpLeft, fpRight);
+        Assert.NotEqual(fpLeft, fpDifferentTtl);
+        Assert.NotEqual(fpNullRepo, fpEmptyRepo);
+        Assert.NotEqual(fpLeft, fpBackground);
+
+        // End-to-end idempotency conflict check via PlaceAndReserveAsync
+        var time = new FakeTimeProvider(FixedNow);
+        var inventory = new InMemoryPlacementInventory();
+        inventory.UpsertSandbox(new SandboxPlacementCandidate(CreateSandboxInfo("sbx-fp"), CreateMetrics()));
+        using var store = new InMemoryPlacementStore();
+        var placement = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, store, timeProvider: time);
+
+        var first = await placement.PlaceAndReserveAsync(reqPipeLeft, "shared-key", CancellationToken.None);
+        Assert.True(first.IsSuccess);
+
+        var pipeCollisionAttempt = await placement.PlaceAndReserveAsync(reqPipeRight, "shared-key", CancellationToken.None);
+        Assert.False(pipeCollisionAttempt.IsSuccess);
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, pipeCollisionAttempt.Error.Code);
+
+        var ttlDriftAttempt = await placement.PlaceAndReserveAsync(reqDifferentTtl, "shared-key", CancellationToken.None);
+        Assert.False(ttlDriftAttempt.IsSuccess);
+        Assert.Equal(NoeErrorCode.IdempotencyConflict, ttlDriftAttempt.Error.Code);
+    }
+
+    [Fact]
+    public async Task R_REVPN_M13_SqlitePlacementStore_RolledBackFirstTransaction_DoesNotPoisonSchemaInitialized()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+
+        var executor = new FailFirstCommitSqliteWriteExecutor(conn);
+        using var store = new SqlitePlacementStore(executor);
+
+        // First call executes DDL inside a transaction that rolls back and throws
+        await Assert.ThrowsAsync<IOException>(() => store.ListActiveAsync(FixedNow, CancellationToken.None).AsTask());
+
+        // Confirm placement_reservation_meta was rolled back and does NOT exist yet
+        await using (var checkCmd = conn.CreateCommand())
+        {
+            checkCmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='placement_reservation_meta';";
+            Assert.Null(await checkCmd.ExecuteScalarAsync());
+        }
+
+        // Second call MUST re-run schema initialization and succeed cleanly!
+        IReadOnlyList<StoredPlacementReservation> active = await store.ListActiveAsync(FixedNow, CancellationToken.None);
+        Assert.Empty(active);
+
+        await using (var checkCmd2 = conn.CreateCommand())
+        {
+            checkCmd2.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='placement_reservation_meta';";
+            Assert.NotNull(await checkCmd2.ExecuteScalarAsync());
+        }
+    }
+
+    [Fact]
+    public async Task R_REVPN_M15_PlacementScorer_RejectsSlotAndRamIntegerOverflowAndNonFiniteDisk()
+    {
+        var time = new FakeTimeProvider(FixedNow);
+        var inventory = new InMemoryPlacementInventory();
+        inventory.UpsertSandbox(new SandboxPlacementCandidate(
+            CreateSandboxInfo("sbx-overflow", shape: SandboxShape.Small4x16, diskGb: 40),
+            CreateMetrics(vcpus: 4, activeTurns: 1, memPct: 10.0, freeDiskGiB: 30.0)));
+
+        using var store = new InMemoryPlacementStore();
+        var placement = new SandboxPlacementService(new SandboxPlacementOptions(), inventory, store, timeProvider: time);
+
+        // Seed 1 active reservation with 1 slot + 512 MB RAM so 1 + int.MaxValue and 512 + long.MaxValue would wrap negative
+        var seed = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-seed", turnSlots: 1, ramMb: 512, diskGrowthGiB: 1.0),
+            CancellationToken.None);
+        Assert.True(seed.IsSuccess);
+        Assert.True(seed.Value.IsPlaced);
+
+        // 1 + int.MaxValue slots MUST be rejected (not placed on existing sandbox or new sandbox)
+        var slotOverflow = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-slot-ovf", turnSlots: int.MaxValue, ramMb: 512, diskGrowthGiB: 1.0),
+            CancellationToken.None);
+        Assert.True(slotOverflow.IsSuccess);
+        Assert.False(slotOverflow.Value.IsPlaced);
+
+        // 512 + long.MaxValue RAM MUST be rejected
+        var ramOverflow = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-ram-ovf", turnSlots: 1, ramMb: long.MaxValue, diskGrowthGiB: 1.0),
+            CancellationToken.None);
+        Assert.True(ramOverflow.IsSuccess);
+        Assert.False(ramOverflow.Value.IsPlaced);
+
+        // Non-finite disk growth MUST fail validation
+        var nanDisk = await placement.PlaceAndReserveAsync(
+            CreateRequest(threadId: "thr-nan-disk", turnSlots: 1, ramMb: 512, diskGrowthGiB: double.NaN),
+            CancellationToken.None);
+        Assert.False(nanDisk.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, nanDisk.Error.Code);
+    }
+
+    private sealed class FailFirstCommitSqliteWriteExecutor(SqliteConnection connection) : ISqliteWriteExecutor
+    {
+        private int _calls;
+
+        public async ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, CancellationToken, ValueTask<T>> operation, CancellationToken ct = default)
+        {
+            int attempt = Interlocked.Increment(ref _calls);
+            await using var tx = connection.BeginTransaction(deferred: false);
+            var unit = new SimpleWriteUnit(connection, tx);
+            T result = await operation(unit, ct);
+            if (attempt == 1)
+            {
+                await tx.RollbackAsync(ct);
+                throw new IOException("Simulated first-transaction commit failure after DDL.");
+            }
+
+            await tx.CommitAsync(ct);
+            return result;
+        }
+    }
+
+    private sealed class BarrierBeforeCommitPlacementStore(IPlacementStore inner, Action onBeforeCommit) : IPlacementStore
+    {
+        public ValueTask<T> ExecuteAtomicAsync<T>(Func<CancellationToken, ValueTask<T>> operation, CancellationToken ct) =>
+            inner.ExecuteAtomicAsync(operation, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ReclaimExpiredAsync(DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ReclaimExpiredAsync(nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> TryGetActiveByIdempotencyKeyAsync(string idempotencyKey, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.TryGetActiveByIdempotencyKeyAsync(idempotencyKey, nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> TryGetByIdAsync(LeaseId reservationId, CancellationToken ct) =>
+            inner.TryGetByIdAsync(reservationId, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveAsync(DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveAsync(nowUtc, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveForSandboxAsync(SandboxId sandboxId, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveForSandboxAsync(sandboxId, nowUtc, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveForHostAsync(PeerId hostPeerId, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveForHostAsync(hostPeerId, nowUtc, ct);
+
+        public ValueTask<bool> TryCommitAsync(StoredPlacementReservation record, DateTimeOffset nowUtc, CancellationToken ct)
+        {
+            onBeforeCommit();
+            return inner.TryCommitAsync(record, nowUtc, ct);
+        }
+
+        public ValueTask<StoredPlacementReservation?> ReleaseAsync(LeaseId reservationId, DateTimeOffset releasedAtUtc, CancellationToken ct) =>
+            inner.ReleaseAsync(reservationId, releasedAtUtc, ct);
+
+        public ValueTask<bool> ExtendAsync(LeaseId reservationId, TimeSpan additionalTtl, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ExtendAsync(reservationId, additionalTtl, nowUtc, ct);
+
+        public ValueTask<bool> TryExtendExactAsync(
+            LeaseId reservationId,
+            DateTimeOffset expectedExpiresAtUtc,
+            DateTimeOffset newExpiresAtUtc,
+            DateTimeOffset nowUtc,
+            CancellationToken ct) =>
+            inner.TryExtendExactAsync(reservationId, expectedExpiresAtUtc, newExpiresAtUtc, nowUtc, ct);
+    }
+
+    private sealed class BarrierBeforeExtendPlacementStore(IPlacementStore inner, Action onBeforeExtend) : IPlacementStore
+    {
+        public ValueTask<T> ExecuteAtomicAsync<T>(Func<CancellationToken, ValueTask<T>> operation, CancellationToken ct) =>
+            inner.ExecuteAtomicAsync(operation, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ReclaimExpiredAsync(DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ReclaimExpiredAsync(nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> TryGetActiveByIdempotencyKeyAsync(string idempotencyKey, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.TryGetActiveByIdempotencyKeyAsync(idempotencyKey, nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> TryGetByIdAsync(LeaseId reservationId, CancellationToken ct) =>
+            inner.TryGetByIdAsync(reservationId, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveAsync(DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveAsync(nowUtc, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveForSandboxAsync(SandboxId sandboxId, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveForSandboxAsync(sandboxId, nowUtc, ct);
+
+        public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveForHostAsync(PeerId hostPeerId, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ListActiveForHostAsync(hostPeerId, nowUtc, ct);
+
+        public ValueTask<bool> TryCommitAsync(StoredPlacementReservation record, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.TryCommitAsync(record, nowUtc, ct);
+
+        public ValueTask<StoredPlacementReservation?> ReleaseAsync(LeaseId reservationId, DateTimeOffset releasedAtUtc, CancellationToken ct) =>
+            inner.ReleaseAsync(reservationId, releasedAtUtc, ct);
+
+        public ValueTask<bool> ExtendAsync(LeaseId reservationId, TimeSpan additionalTtl, DateTimeOffset nowUtc, CancellationToken ct) =>
+            inner.ExtendAsync(reservationId, additionalTtl, nowUtc, ct);
+
+        public ValueTask<bool> TryExtendExactAsync(
+            LeaseId reservationId,
+            DateTimeOffset expectedExpiresAtUtc,
+            DateTimeOffset newExpiresAtUtc,
+            DateTimeOffset nowUtc,
+            CancellationToken ct)
+        {
+            onBeforeExtend();
+            return inner.TryExtendExactAsync(reservationId, expectedExpiresAtUtc, newExpiresAtUtc, nowUtc, ct);
+        }
     }
 
     private sealed class RecordingPlacementCompensationSink : IPlacementCompensationSink

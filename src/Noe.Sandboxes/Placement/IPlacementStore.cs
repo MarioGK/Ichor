@@ -4,6 +4,25 @@ using Noe.Primitives;
 namespace Noe.Sandboxes.Placement;
 
 /// <summary>
+/// Candidate capacity and trust-group constraints captured at placement scoring time and revalidated
+/// inside the committing store transaction against fresh active reservations (R-REVPN H3).
+/// </summary>
+public sealed record PlacementCommitConstraints(
+    int MaxTurnSlots,
+    int ActiveTurnSlots,
+    int HostReportedReservedTurnSlots,
+    double TotalRamMb,
+    double MemoryUtilizationPercent,
+    double MaxMemoryUtilizationPercent,
+    int DiskGb,
+    double FreeDiskGiB,
+    double MinFreeDiskGiB,
+    double MaxDiskUtilizationPercent,
+    bool GuestSupportsUnixUidIsolation,
+    IReadOnlyList<TrustGroup>? AllowedTrustGroups = null,
+    IReadOnlyList<HostedProjectOccupancy>? HostedProjects = null);
+
+/// <summary>
 /// Stored atomic placement reservation record including idempotency metadata, runtime type, and linked budget lease (§10.9, S03).
 /// </summary>
 public sealed record StoredPlacementReservation(
@@ -16,7 +35,8 @@ public sealed record StoredPlacementReservation(
     LeaseId? BudgetReservationId = null,
     bool IsReleased = false,
     DateTimeOffset? ReleasedAtUtc = null,
-    JournalGeneration? ExpectedSandboxGeneration = null)
+    JournalGeneration? ExpectedSandboxGeneration = null,
+    PlacementCommitConstraints? CommitConstraints = null)
 {
     public bool IsActive(DateTimeOffset nowUtc) => !IsReleased && !Reservation.IsExpired(nowUtc);
 }
@@ -86,4 +106,10 @@ public interface IPlacementStore
     ValueTask<bool> TryCommitAsync(StoredPlacementReservation record, DateTimeOffset nowUtc, CancellationToken ct);
     ValueTask<StoredPlacementReservation?> ReleaseAsync(LeaseId reservationId, DateTimeOffset releasedAtUtc, CancellationToken ct);
     ValueTask<bool> ExtendAsync(LeaseId reservationId, TimeSpan additionalTtl, DateTimeOffset nowUtc, CancellationToken ct);
+    ValueTask<bool> TryExtendExactAsync(
+        LeaseId reservationId,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset newExpiresAtUtc,
+        DateTimeOffset nowUtc,
+        CancellationToken ct);
 }

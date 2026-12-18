@@ -10,9 +10,15 @@ public interface IBaseSnapshotStore
 {
     /// <summary>
     /// Returns the verified active <see cref="BaseSnapshotRecord"/> matching <paramref name="stampDigest"/>,
-    /// or <c>null</c> if none exists or if matching records are superseded, deprecated, quarantined, or reaped.
+    /// or <c>null</c> if none exists or if matching records are unverified, superseded, deprecated, quarantined, or reaped.
     /// </summary>
     ValueTask<BaseSnapshotRecord?> FindActiveByStampAsync(Sha256Digest stampDigest, CancellationToken ct);
+
+    /// <summary>
+    /// Returns the verified active <see cref="BaseSnapshotRecord"/> matching <paramref name="poolName"/> and
+    /// <paramref name="stampDigest"/>, or <c>null</c> if none exists (R-REVPN M16, H6).
+    /// </summary>
+    ValueTask<BaseSnapshotRecord?> FindActiveByStampAsync(string poolName, Sha256Digest stampDigest, CancellationToken ct);
 
     /// <summary>
     /// Returns a snapshot record by <see cref="SnapshotId"/> regardless of state, or <c>null</c> if unknown.
@@ -45,6 +51,17 @@ public interface IBaseSnapshotStore
         DateTimeOffset nowUtc,
         DateTimeOffset? retiredAtUtc = null,
         SnapshotHygieneReport? hygieneReport = null,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Conditionally records two-child hygiene verification results keyed on <paramref name="expectedState"/>
+    /// without resurrecting a snapshot that was concurrently superseded, deprecated, quarantined, or reaped (R-REVPN M17).
+    /// </summary>
+    ValueTask<bool> RecordHygieneVerificationAsync(
+        SnapshotId snapshotId,
+        BaseSnapshotState expectedState,
+        SnapshotHygieneReport hygieneReport,
+        DateTimeOffset nowUtc,
         CancellationToken ct = default);
 
     /// <summary>

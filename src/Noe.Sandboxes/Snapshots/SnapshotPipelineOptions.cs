@@ -195,11 +195,30 @@ public interface ISnapshotWarningSink
 }
 
 /// <summary>
+/// Confirmation status returned by <see cref="IConfirmedSnapshotArtifactCleaner"/> when deleting a remote snapshot artifact (T19-M7).
+/// </summary>
+public enum SnapshotArtifactDeletionStatus
+{
+    Deleted,
+    AlreadyAbsent,
+    NotDeleted,
+    Unconfirmed
+}
+
+/// <summary>
 /// Optional cleaner invoked when the orphan reaper or size-cap gate deletes a remote snapshot artifact.
 /// </summary>
 public interface ISnapshotArtifactCleaner
 {
     ValueTask DeleteSnapshotArtifactAsync(SnapshotOutcome snapshot, CancellationToken ct);
+}
+
+/// <summary>
+/// Extended artifact cleaner that explicitly reports whether remote deletion or absence (404) was confirmed (T19-M7).
+/// </summary>
+public interface IConfirmedSnapshotArtifactCleaner : ISnapshotArtifactCleaner
+{
+    ValueTask<SnapshotArtifactDeletionStatus> TryDeleteSnapshotArtifactAsync(SnapshotOutcome snapshot, CancellationToken ct);
 }
 
 /// <summary>

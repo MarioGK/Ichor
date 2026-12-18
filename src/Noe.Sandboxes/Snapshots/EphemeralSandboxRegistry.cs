@@ -610,19 +610,45 @@ public sealed class SqliteEphemeralSandboxRegistry : IEphemeralSandboxRegistry, 
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        bool schemaRan = false;
+
         if (_writeExecutor is not null)
         {
-            return await _writeExecutor.ExecuteAsync(
-                (unit, token) => operation(unit.Connection, unit.Transaction, token),
+            T result = await _writeExecutor.ExecuteAsync(
+                async (unit, token) =>
+                {
+                    if (!Volatile.Read(ref _schemaInitialized))
+                    {
+                        await ExecuteSchemaDdl_NoLockAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
+                        schemaRan = true;
+                    }
+
+                    return await operation(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
+                },
                 ct).ConfigureAwait(false);
+
+            if (schemaRan)
+                Volatile.Write(ref _schemaInitialized, true);
+
+            return result;
         }
 
         await _standaloneGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var tx = await _ownedConnection!.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = _ownedConnection!.BeginTransaction(deferred: false);
+            if (!Volatile.Read(ref _schemaInitialized))
+            {
+                await ExecuteSchemaDdl_NoLockAsync(_ownedConnection, tx, ct).ConfigureAwait(false);
+                schemaRan = true;
+            }
+
             T result = await operation(_ownedConnection, tx, ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
+
+            if (schemaRan)
+                Volatile.Write(ref _schemaInitialized, true);
+
             return result;
         }
         finally
@@ -631,16 +657,15 @@ public sealed class SqliteEphemeralSandboxRegistry : IEphemeralSandboxRegistry, 
         }
     }
 
-    private async ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
-    {
-        if (_schemaInitialized)
-            return;
+    private static ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct) =>
+        ValueTask.CompletedTask;
 
+    private static async ValueTask ExecuteSchemaDdl_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
+    {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = SchemaSql;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        _schemaInitialized = true;
     }
 
     private static string FormatState(EphemeralSandboxState state) =>

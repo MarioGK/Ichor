@@ -70,6 +70,18 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
         return active is { IsReusableActive: true } ? active.Outcome : null;
     }
 
+    /// <summary>
+    /// Finds a verified active golden snapshot matching both <paramref name="poolName"/> and <paramref name="stampDigest"/> (R-REVPN M16, H6).
+    /// </summary>
+    public async ValueTask<SnapshotOutcome?> FindByStampAsync(string poolName, Sha256Digest stampDigest, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(poolName) || string.IsNullOrEmpty(stampDigest.Value))
+            return null;
+
+        BaseSnapshotRecord? active = await _store.FindActiveByStampAsync(poolName, stampDigest, ct).ConfigureAwait(false);
+        return active is { IsReusableActive: true } ? active.Outcome : null;
+    }
+
     /// <inheritdoc />
     public ValueTask<NoeResult<SnapshotOutcome>> BuildGoldenSnapshotAsync(
         SnapshotBuildRequest request,
@@ -104,12 +116,13 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
 
         Sha256Digest stampDigest = request.Stamp.ComputeDigest();
 
-        // 2. Content-addressed reuse: return verified active snapshot without rebuilding
+        // 2. Content-addressed reuse: return verified active snapshot for this pool without rebuilding (R-REVPN H6, M16)
         if (buildOptions?.ForceRebuild != true)
         {
-            BaseSnapshotRecord? existingActive = await _store.FindActiveByStampAsync(stampDigest, ct).ConfigureAwait(false);
-            if (existingActive is { IsReusableActive: true } &&
-                string.Equals(existingActive.PoolName, request.PoolName, StringComparison.Ordinal))
+            BaseSnapshotRecord? existingActive = await _store
+                .FindActiveByStampAsync(request.PoolName, stampDigest, ct)
+                .ConfigureAwait(false);
+            if (existingActive is { IsReusableActive: true })
             {
                 return NoeResult<SnapshotOutcome>.Success(existingActive.Outcome);
             }
@@ -296,46 +309,47 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
             AuthorityTerm: _options.AuthorityTerm);
         await _store.SaveAsync(buildingRecord, ct).ConfigureAwait(false);
 
-        // 6. Two-child hygiene verification gate before promotion (RG2 / Astra H11)
-        SnapshotHygieneReport? hygieneReport = null;
-        bool hygienePassed = false;
-        if (request.VerifyTwoChildHygiene)
+        // 6. Two-child hygiene verification gate before promotion (RG2 / Astra H11 / R-REVPN H6)
+        if (!request.VerifyTwoChildHygiene)
         {
-            hygieneReport = await _hygieneVerifier
-                .VerifyAsync(candidateOutcome, request.PoolName, ct)
-                .ConfigureAwait(false);
-
-            DateTimeOffset verifiedAtUtc = _timeProvider.GetUtcNow();
-            if (!hygieneReport.Passed)
-            {
-                await _store.UpdateStateAsync(
-                    candidateOutcome.SnapshotId,
-                    BaseSnapshotState.FailedHygiene,
-                    verifiedAtUtc,
-                    retiredAtUtc: verifiedAtUtc,
-                    hygieneReport: hygieneReport,
-                    ct: ct).ConfigureAwait(false);
-
-                string failureSummary = hygieneReport.Failures is { Count: > 0 }
-                    ? string.Join("; ", hygieneReport.Failures)
-                    : "Two-child hygiene verification failed.";
-
-                return NoeResult<SnapshotOutcome>.Failure(
-                    NoeErrorCode.PolicyDenied,
-                    $"Candidate golden snapshot '{candidateOutcome.SnapshotId.Value}' failed two-child hygiene verification and was quarantined: {failureSummary}");
-            }
-
-            hygienePassed = true;
+            // R-REVPN H6: When hygiene verification is skipped, NEVER lie and set CredentialFreeVerified = true
+            // and NEVER promote the unverified candidate to Active for production reuse. Retain it in Building
+            // state with CredentialFreeVerified = false so existing verified active snapshots are not superseded.
+            return NoeResult<SnapshotOutcome>.Success(candidateOutcome);
         }
 
-        // 7. Promote verified candidate to Active (superseding previous active snapshot in pool)
+        SnapshotHygieneReport hygieneReport = await _hygieneVerifier
+            .VerifyAsync(candidateOutcome, request.PoolName, ct)
+            .ConfigureAwait(false);
+
+        DateTimeOffset verifiedAtUtc = _timeProvider.GetUtcNow();
+        if (!hygieneReport.Passed)
+        {
+            await _store.UpdateStateAsync(
+                candidateOutcome.SnapshotId,
+                BaseSnapshotState.FailedHygiene,
+                verifiedAtUtc,
+                retiredAtUtc: verifiedAtUtc,
+                hygieneReport: hygieneReport,
+                ct: ct).ConfigureAwait(false);
+
+            string failureSummary = hygieneReport.Failures is { Count: > 0 }
+                ? string.Join("; ", hygieneReport.Failures)
+                : "Two-child hygiene verification failed.";
+
+            return NoeResult<SnapshotOutcome>.Failure(
+                NoeErrorCode.PolicyDenied,
+                $"Candidate golden snapshot '{candidateOutcome.SnapshotId.Value}' failed two-child hygiene verification and was quarantined: {failureSummary}");
+        }
+
+        // 7. Promote verified candidate to Active ONLY after a passing two-child hygiene report is produced
         DateTimeOffset promotedAtUtc = _timeProvider.GetUtcNow();
         SnapshotOutcome promotedOutcome = candidateOutcome with { CredentialFreeVerified = true };
         var promotedRecord = buildingRecord with
         {
             Outcome = promotedOutcome,
             State = BaseSnapshotState.Active,
-            HygienePassed = hygienePassed,
+            HygienePassed = true,
             UpdatedAtUtc = promotedAtUtc,
             RetiredAtUtc = null,
             LastHygieneReport = hygieneReport
@@ -362,25 +376,14 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
             .ConfigureAwait(false);
 
         DateTimeOffset nowUtc = _timeProvider.GetUtcNow();
-        if (!report.Passed)
-        {
-            await _store.UpdateStateAsync(
-                snapshotId,
-                BaseSnapshotState.FailedHygiene,
-                nowUtc,
-                retiredAtUtc: nowUtc,
-                hygieneReport: report,
-                ct: ct).ConfigureAwait(false);
-        }
-        else
-        {
-            await _store.UpdateStateAsync(
-                snapshotId,
-                record.State,
-                nowUtc,
-                hygieneReport: report,
-                ct: ct).ConfigureAwait(false);
-        }
+        // R-REVPN M17: Conditionally record hygiene fields keyed on the observed expected state so a late
+        // async verification never writes back a stale state and resurrects a concurrently superseded snapshot.
+        await _store.RecordHygieneVerificationAsync(
+            snapshotId,
+            expectedState: record.State,
+            hygieneReport: report,
+            nowUtc: nowUtc,
+            ct: ct).ConfigureAwait(false);
 
         return NoeResult<SnapshotHygieneReport>.Success(report);
     }
@@ -535,13 +538,13 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
                     continue;
                 }
 
-                if (record.State is not (BaseSnapshotState.Superseded or BaseSnapshotState.Deprecated))
+                if (record.State is not (BaseSnapshotState.Superseded or BaseSnapshotState.Deprecated or BaseSnapshotState.ReapPending))
                 {
                     skipped.Add(new SkippedSnapshotEntry(
                         snapId,
                         record.PoolName,
                         SnapshotReapSkipReason.NotEligibleState,
-                        $"Snapshot is in state '{record.State}', not Superseded/Deprecated."));
+                        $"Snapshot is in state '{record.State}', not Superseded/Deprecated/ReapPending."));
                     continue;
                 }
 
@@ -586,25 +589,83 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
                     continue;
                 }
 
-                if (_artifactCleaner is not null)
+                // T19-M7: Never mark a snapshot Reaped or claim reclaimed monthly savings unless an
+                // artifact cleaner is registered and confirms external deletion (or 404 absence).
+                if (_artifactCleaner is null)
                 {
-                    try
+                    if (record.State != BaseSnapshotState.ReapPending)
+                    {
+                        await _store.UpdateStateAsync(
+                            snapId,
+                            BaseSnapshotState.ReapPending,
+                            nowUtc,
+                            retiredAtUtc: record.RetiredAtUtc ?? nowUtc,
+                            ct: ct).ConfigureAwait(false);
+                    }
+
+                    skipped.Add(new SkippedSnapshotEntry(
+                        snapId,
+                        record.PoolName,
+                        SnapshotReapSkipReason.CleanerNotConfigured,
+                        "No ISnapshotArtifactCleaner is registered; snapshot kept in ReapPending with $0 claimed savings until external deletion is confirmed."));
+                    continue;
+                }
+
+                try
+                {
+                    if (_artifactCleaner is IConfirmedSnapshotArtifactCleaner confirmedCleaner)
+                    {
+                        SnapshotArtifactDeletionStatus deletionStatus = await confirmedCleaner
+                            .TryDeleteSnapshotArtifactAsync(record.Outcome, ct)
+                            .ConfigureAwait(false);
+
+                        if (deletionStatus is not (SnapshotArtifactDeletionStatus.Deleted or SnapshotArtifactDeletionStatus.AlreadyAbsent))
+                        {
+                            if (record.State != BaseSnapshotState.ReapPending)
+                            {
+                                await _store.UpdateStateAsync(
+                                    snapId,
+                                    BaseSnapshotState.ReapPending,
+                                    nowUtc,
+                                    retiredAtUtc: record.RetiredAtUtc ?? nowUtc,
+                                    ct: ct).ConfigureAwait(false);
+                            }
+
+                            skipped.Add(new SkippedSnapshotEntry(
+                                snapId,
+                                record.PoolName,
+                                SnapshotReapSkipReason.ExternalCleanupUnconfirmed,
+                                $"External artifact deletion returned '{deletionStatus}'; snapshot kept in ReapPending with $0 claimed savings."));
+                            continue;
+                        }
+                    }
+                    else
                     {
                         await _artifactCleaner.DeleteSnapshotArtifactAsync(record.Outcome, ct).ConfigureAwait(false);
                     }
-                    catch (Exception ex)
+                }
+                catch (Exception ex)
+                {
+                    if (record.State != BaseSnapshotState.ReapPending)
                     {
-                        _logger?.LogWarning(
-                            ex,
-                            "External cleanup failed while reaping orphan snapshot {SnapshotId}; leaving record intact.",
-                            snapId.Value);
-                        skipped.Add(new SkippedSnapshotEntry(
+                        await _store.UpdateStateAsync(
                             snapId,
-                            record.PoolName,
-                            SnapshotReapSkipReason.ExternalCleanupFailed,
-                            $"External artifact deletion failed: {ex.Message}"));
-                        continue;
+                            BaseSnapshotState.ReapPending,
+                            nowUtc,
+                            retiredAtUtc: record.RetiredAtUtc ?? nowUtc,
+                            ct: ct).ConfigureAwait(false);
                     }
+
+                    _logger?.LogWarning(
+                        ex,
+                        "External cleanup failed while reaping orphan snapshot {SnapshotId}; leaving record in ReapPending.",
+                        snapId.Value);
+                    skipped.Add(new SkippedSnapshotEntry(
+                        snapId,
+                        record.PoolName,
+                        SnapshotReapSkipReason.ExternalCleanupFailed,
+                        $"External artifact deletion failed: {ex.Message}"));
+                    continue;
                 }
 
                 await _store.UpdateStateAsync(

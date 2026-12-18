@@ -184,6 +184,45 @@ public sealed class InMemoryPlacementStore : IPlacementStore, IDisposable
                 return false;
             }
 
+            if (record.Reservation.SandboxId is { } targetSandboxId)
+            {
+                var activeForSandbox = new List<Noe.Contracts.Sandboxes.SandboxReservation>();
+                foreach (var active in _byId.Values)
+                {
+                    if (active.IsActive(nowUtc) && active.Reservation.SandboxId == targetSandboxId)
+                        activeForSandbox.Add(active.Reservation);
+                }
+
+                if (!SandboxPlacementScorer.CanCommitAgainstActiveReservations(
+                        record.Reservation,
+                        record.CommitConstraints,
+                        activeForSandbox))
+                {
+                    return false;
+                }
+            }
+            else if (record.Reservation.HostPeerId is { } targetHostPeerId)
+            {
+                var activeForHost = new List<Noe.Contracts.Sandboxes.SandboxReservation>();
+                foreach (var active in _byId.Values)
+                {
+                    if (active.IsActive(nowUtc) &&
+                        active.Reservation.SandboxId is null &&
+                        active.Reservation.HostPeerId == targetHostPeerId)
+                    {
+                        activeForHost.Add(active.Reservation);
+                    }
+                }
+
+                if (!SandboxPlacementScorer.CanCommitAgainstActiveReservations(
+                        record.Reservation,
+                        record.CommitConstraints,
+                        activeForHost))
+                {
+                    return false;
+                }
+            }
+
             _byId[record.Reservation.ReservationId] = record;
             _activeByIdempotencyKey[record.IdempotencyKey] = record.Reservation.ReservationId;
         }
@@ -277,6 +316,43 @@ public sealed class InMemoryPlacementStore : IPlacementStore, IDisposable
                 return false;
 
             newExpiresAtUtc = existing.Reservation.ExpiresAtUtc + additionalTtl;
+            var updatedReservation = existing.Reservation with { ExpiresAtUtc = newExpiresAtUtc };
+            var updatedDecision = existing.Decision with { Reservation = updatedReservation };
+            _byId[reservationId] = existing with
+            {
+                Reservation = updatedReservation,
+                Decision = updatedDecision
+            };
+        }
+
+        if (_persistenceHook is not null)
+            await _persistenceHook.OnExtendedAsync(reservationId, newExpiresAtUtc, ct).ConfigureAwait(false);
+
+        return true;
+    }
+
+    public async ValueTask<bool> TryExtendExactAsync(
+        LeaseId reservationId,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset newExpiresAtUtc,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        long expectedMs = expectedExpiresAtUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+        long newMs = newExpiresAtUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+        long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
+        if (newMs <= expectedMs || expectedMs <= nowMs)
+            return false;
+
+        lock (_stateLock)
+        {
+            if (!_byId.TryGetValue(reservationId, out var existing) || !existing.IsActive(nowUtc))
+                return false;
+
+            if (existing.Reservation.ExpiresAtUtc.ToUniversalTime().ToUnixTimeMilliseconds() != expectedMs)
+                return false;
+
             var updatedReservation = existing.Reservation with { ExpiresAtUtc = newExpiresAtUtc };
             var updatedDecision = existing.Decision with { Reservation = updatedReservation };
             _byId[reservationId] = existing with

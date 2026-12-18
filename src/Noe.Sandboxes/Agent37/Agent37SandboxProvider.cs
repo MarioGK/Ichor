@@ -92,6 +92,14 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
         if (!request.AutoSleep)
             throw new ArgumentException("auto_sleep must be true on Agent 37 user-work sandboxes.", nameof(request));
 
+        if (request.IdleTimeoutSeconds < SandboxDefaults.NativeIdleTimeoutSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.IdleTimeoutSeconds,
+                $"idle_timeout_seconds ({request.IdleTimeoutSeconds}) must be at least {SandboxDefaults.NativeIdleTimeoutSeconds} seconds on managed Agent 37 sandboxes.");
+        }
+
         if (request.RuntimeType == SandboxPoolType.Performance && request.DiskGb > SandboxDefaults.VmMaxDiskGb)
         {
             throw new ArgumentException(
@@ -399,19 +407,45 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
             throw new InvalidOperationException(terminalError);
 
         DateTimeOffset startedUtc = _timeProvider.GetUtcNow();
+        DateTimeOffset deadlineUtc = startedUtc + _options.SnapshotReadyTimeout;
         Agent37Template currentTemplate = initialTemplate;
 
         for (int attempt = 1; attempt <= _options.SnapshotReadyMaxPollAttempts; attempt++)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (_timeProvider.GetUtcNow() - startedUtc >= _options.SnapshotReadyTimeout)
+            TimeSpan remainingBeforePoll = deadlineUtc - _timeProvider.GetUtcNow();
+            if (remainingBeforePoll <= TimeSpan.Zero)
             {
                 throw new TimeoutException(
                     $"Timed out after {_options.SnapshotReadyTimeout} waiting for Agent 37 snapshot template '{templateName}' revision {targetRevision} to reach 'ready' with positive size_bytes (last status: '{currentTemplate.Status}').");
             }
 
-            Agent37Template? polled = await _managementClient.GetTemplateAsync(templateName, ct).ConfigureAwait(false);
+            // R-REVPN M18: Bind a deadline-linked CancellationTokenSource through both the HTTP send
+            // and response body read so an in-flight poll cannot hang past SnapshotReadyTimeout.
+            Agent37Template? polled;
+            using (var pollTimeoutCts = new CancellationTokenSource(remainingBeforePoll, _timeProvider))
+            using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, pollTimeoutCts.Token))
+            {
+                try
+                {
+                    polled = await _managementClient.GetTemplateAsync(templateName, linkedCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested &&
+                                                         (pollTimeoutCts.IsCancellationRequested || _timeProvider.GetUtcNow() >= deadlineUtc))
+                {
+                    throw new TimeoutException(
+                        $"Timed out after {_options.SnapshotReadyTimeout} waiting for Agent 37 snapshot template '{templateName}' revision {targetRevision} to reach 'ready' with positive size_bytes (last status: '{currentTemplate.Status}').");
+                }
+            }
+
+            // Recheck deadline before accepting readiness (guards against late response right after deadline expiry).
+            if (_timeProvider.GetUtcNow() >= deadlineUtc)
+            {
+                throw new TimeoutException(
+                    $"Timed out after {_options.SnapshotReadyTimeout} waiting for Agent 37 snapshot template '{templateName}' revision {targetRevision} to reach 'ready' with positive size_bytes (last status: '{currentTemplate.Status}').");
+            }
+
             if (polled is null)
             {
                 throw new InvalidOperationException(
@@ -435,7 +469,7 @@ public sealed class Agent37SandboxProvider : ISandboxProvider
             TimeSpan delay = ComputeSnapshotPollDelay(attempt);
             if (delay > TimeSpan.Zero)
             {
-                TimeSpan remaining = _options.SnapshotReadyTimeout - (_timeProvider.GetUtcNow() - startedUtc);
+                TimeSpan remaining = deadlineUtc - _timeProvider.GetUtcNow();
                 if (remaining <= TimeSpan.Zero)
                 {
                     throw new TimeoutException(
