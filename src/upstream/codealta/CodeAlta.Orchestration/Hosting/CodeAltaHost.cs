@@ -8,6 +8,7 @@ using CodeAlta.Catalog;
 using CodeAlta.Catalog.Secrets;
 using CodeAlta.Catalog.Skills;
 using CodeAlta.Catalog.Storage;
+using CodeAlta.Orchestration.NoeBridge; // NOE: C08b
 using CodeAlta.Orchestration.Runtime;
 using CodeAlta.Orchestration.Runtime.Plugins;
 using CodeAlta.Plugins;
@@ -457,6 +458,9 @@ public sealed class CodeAltaHost : IAsyncDisposable
     /// <summary>Gets the host-owned text-send and abort admission service; completion is not transcript completion.</summary>
     public OwnedSessionCommandService Commands { get; }
 
+    // NOE: Borrowed like Commands. Only hosts opting in have a bridge.
+    public INoeSessionActorBridge? NoeBridge { get; private set; }
+
     /// <summary>Gets the opt-in background memory extraction and hygiene consolidation service.</summary>
     public Runtime.Memory.MemoryBackgroundService MemoryBackground { get; private set; } = null!;
 
@@ -657,6 +661,11 @@ public sealed class CodeAltaHost : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.PluginStartupFeedback);
+        // NOE: A borrowed runtime belongs to its caller. Never stop its workers behind its back.
+        var noe = options.NoeBridge;
+        if (noe?.DisableStatisticsArchiveTimers == true && options.PrestartedPluginRuntime is { } borrowed)
+            NoeOrchestrationBridgeOptions.CheckBorrowedRuntime(borrowed);
+        var coordinateLocally = noe?.DisableLocalSessionCoordination != true;
         if (!Enum.IsDefined(options.PluginAuthoringProfile)) throw new ArgumentOutOfRangeException(nameof(options.PluginAuthoringProfile));
         options.DiscoveryScope?.ValidateHostRoots(options.GlobalRoot, options.CurrentProjectPath);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.OwnedCommandReceiptCapacity);
@@ -801,7 +810,10 @@ public sealed class CodeAltaHost : IAsyncDisposable
                             AuthoringProfile = options.PluginAuthoringProfile,
                             WaitForEnterAfterBuildLiveOutput = options.WaitForEnterAfterPluginLiveOutput,
                             RawArguments = options.RawArguments,
-                            BuiltIns = options.PluginBuiltIns,
+                            // NOE: Prevent Statistics from opening the archive or starting its worker.
+                            BuiltIns = noe?.DisableStatisticsArchiveTimers == true
+                                ? NoeOrchestrationBridgeOptions.WithoutStatistics(options.PluginBuiltIns)
+                                : options.PluginBuiltIns,
                             Services = options.PluginServices,
                         },
                         cancellationToken)
@@ -930,6 +942,7 @@ public sealed class CodeAltaHost : IAsyncDisposable
             agentHub = new AgentHub(modelProviderRegistry, catalogOptions.StateRoot, sessionViewCatalog.JournalStore.ProjectionCache, retentionProtection)
             {
                 JournalFile = sessionJournalFile,
+                NoeCompactionHook = noe?.CompactionHook, // NOE: C08a
                 SecretMasker = secretMasker,
             };
             var agentSessionCatalog = new AgentSessionCatalog(sessionViewCatalog.JournalStore.CreateSessionStore());
@@ -1001,7 +1014,8 @@ public sealed class CodeAltaHost : IAsyncDisposable
                 // NOE: Keep the host requirement even without a backend.
                 DefaultSandbox = options.DefaultSandbox,
                 ScratchpadRoot = instructionTemplateProvider.ScratchpadRoot,
-                Leases = options.SessionLeaseOwner is { } leaseOwner
+                // NOE: No registry or idle lease sweep when ownership is governed by Noe epochs.
+                Leases = coordinateLocally && options.SessionLeaseOwner is { } leaseOwner
                     ? new SessionLeaseRegistry(new SessionLeaseStore(catalogOptions), new SessionLeaseOwner(leaseOwner, Guid.NewGuid().ToString("D")))
                     : null,
             };
@@ -1032,10 +1046,16 @@ public sealed class CodeAltaHost : IAsyncDisposable
                 options.EnableOwnedUserInput,
                 startupScratchpadCleanup,
                 retentionProtection,
-                options.FollowExternalSessions,
+                coordinateLocally && options.FollowExternalSessions, // NOE: No marker watcher or writes.
                 options.UserPresenceVerifier,
                 options.RunsQueuesOfDetachedSessions,
                 options.ShutdownStep);
+            // NOE: Configure before any background service or managed policy callback can start work.
+            if (noe is not null)
+            {
+                host.Commands.Fallback.ResumesDisabled = noe.DisableSessionResumeTimers;
+                host.NoeBridge = new NoeOwnedSessionBridge(host);
+            }
             // The markers written while no instance ran are read at once, beside the start of the frontend.
             host.ExternalSessions?.Start();
             // The policies of the organization kept from the last start apply before the first session attaches.
@@ -1048,8 +1068,12 @@ public sealed class CodeAltaHost : IAsyncDisposable
             runtimeService.VaultCommands = new CodeAlta.Credentials.VaultCommandGuard(credentials);
             // The resumes after a limit that sessions waited for when the host last closed are armed again.
             host.Commands.Fallback.Time = options.TimeProvider ?? TimeProvider.System;
-            host.Commands.Fallback.ResumeStore = new SessionResumeStore(applicationDatabase);
-            _ = host.Commands.Fallback.RestoreResumesAsync();
+            // NOE: Pending rows remain untouched for the one-time import.
+            if (!host.Commands.Fallback.ResumesDisabled)
+            {
+                host.Commands.Fallback.ResumeStore = new SessionResumeStore(applicationDatabase);
+                _ = host.Commands.Fallback.RestoreResumesAsync();
+            }
             host.MemoryBackground = new Runtime.Memory.MemoryBackgroundService(
                 runtimeService,
                 isPrimaryInstance: !readOnlyGlobalState && !catalogOptions.HasSeparateStateRoot,

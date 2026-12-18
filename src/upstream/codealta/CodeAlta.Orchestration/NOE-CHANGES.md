@@ -52,3 +52,37 @@ This file, `NOE-CHANGES.md`, records the packet and its checks.
 The project restored and built in Release with warnings treated as errors. The source scan and resolved libraries contained no dependency on the removed sandbox project or SDK.
 
 A temporary local harness passed 75 checks. It exercised explicit off under a restrictive default, inherited profiles, malformed configuration, mandatory policy, provider and model selection, headless sessions, plugins, jobs, and outside commands under full trust. An unrestricted command ran successfully. Refused commands never created the test marker, and a policy change blocked a previously prepared job before its custom starter ran.
+
+## C08b
+
+The upstream pin remains CodeAlta `089bd4349363410d23dc886624dfab7a3f7d6ff5`. C08f's execution restrictions still apply.
+
+### Host options
+
+Leaving `CodeAltaHostOptions.NoeBridge` null preserves upstream behavior. Setting it to `new NoeOrchestrationBridgeOptions()` exposes the borrowed `CodeAltaHost.NoeBridge` and enables all three protections below. Set an individual switch to false to retain the upstream service.
+
+| Switch | Effect |
+| --- | --- |
+| `DisableStatisticsArchiveTimers` | Excludes the built-in Statistics plugin before activation. Its history worker and retirement writer share the same activation, so this also excludes its cards and commands. A borrowed runtime with Statistics active is rejected. The archive directory and its sibling `.initialized` marker remain untouched for backup and import. |
+| `DisableSessionResumeTimers` | Skips restoration and prevents new quota failures from scheduling timers or saving rows. `ExportPendingResumesAsync` reads all pending records, including overdue ones, through a read-only SQLite connection. This avoids the normal store's schema migration and repair behavior. Noe owns the one-time import into admission and effects. |
+| `DisableLocalSessionCoordination` | Omits the lease registry, idle lease sweep and external session follower even when the host requested leases or marker watching. Noe owns peer and epoch coordination. |
+
+### Command and event contract
+
+Use `INoeSessionActorBridge.SubmitAsync` only after Noe's E02b admission service authorizes and persists the command. The bridge echoes the command ID, session ID and owner epoch. Noe owns durable receipts, payload conflict checks and epoch fencing. The upstream command ID remains an in-memory retry key.
+
+- `Start` takes a new hyphenated GUID session ID, a configured provider key and optionally a catalog project ID and title. `Open` attaches an existing session. `Send` addresses an attached session.
+- Pass the target from `GetStateAsync` to `Steer`, `Interrupt` and `Compact`. The owner rechecks the observed attachment and run on its actor. The normal idle compact route consults the optional C08a `CompactionHook` on capable attachments. `Close` disposes an idle attachment and ends its subscriptions while preserving the journal.
+- Results report `Accepted`, `Busy`, `NotFound` or `Failed`. An owned receipt reports command completion. Interrupt acceptance means cancellation was signalled. Cancelling a wait after admission leaves the owner's work running.
+- Enumerate `SubscribeAsync` before reading state. Each subscriber has a bounded live stream separate from CodeAlta's original reader. Cursor positions span sessions within one runtime. The state cursor is sampled before the actor query. Buffer overflow ends the affected stream with an error so the reader can resynchronize. Durable replay belongs to Noe.
+
+### Integration points and verification
+
+The host options and composition live in `Hosting/CodeAltaHostOptions.cs` and `Hosting/CodeAltaHost.cs`. The upstream runtime edits cover hook lifetime in `Runtime/AgentHub.cs`, timer guards in `Runtime/SessionFallbackCoordinator.Resume.cs` and live publication in `Runtime/SessionRuntimeEventPublisher.cs`. The facade, owner and runtime partials, export and smoke test live under `NoeBridge/`. The project excludes the standalone test from the production assembly.
+
+Run from the repository root with the .NET 11 SDK.
+
+```sh
+./scripts/build-token.sh dotnet build src/upstream/codealta/CodeAlta.Orchestration/CodeAlta.Orchestration.csproj -c Release -m:2 -nodeReuse:false --nologo
+./scripts/build-token.sh dotnet run --file src/upstream/codealta/CodeAlta.Orchestration/NoeBridge/Tests/BridgeSmoke.cs -c Release
+```

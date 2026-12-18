@@ -109,6 +109,8 @@ public sealed partial class AgentHub : IAsyncDisposable
     // locks of their own append at the same offset, and the second record overwrites the first.
     internal AgentSessionJournalFile JournalFile { get; init; } = new();
 
+    internal IAgentCompactionHook? NoeCompactionHook { get; init; } // NOE: C08a
+
     /// <summary>
     /// Gets or initializes what masks the secrets of the machine in the tool results and events of the sessions of the
     /// hub, before they are journaled, published or traced; null masks nothing.
@@ -643,6 +645,10 @@ public sealed partial class AgentHub : IAsyncDisposable
             ProviderId = new ModelProviderId(providerId.Value),
             ParentSessionId = normalizedParentSessionId,
         };
+        // NOE: The normal owned compact route consults this hook inside the Agent session's gate.
+        if (NoeCompactionHook is { } hook && session is IAgentSpeculativeCompactionProvider { SupportsSpeculativeCompaction: true } provider)
+            entry.Coordinator.NoeHookRegistration = provider.AddCompactionHook(hook);
+
         if (session is IAgentProviderInitiatedRuns providerRuns)
         {
             entry.Coordinator.ObserveProviderRuns(providerRuns.OnProviderInitiatedRun(() =>
@@ -1067,6 +1073,7 @@ public sealed partial class AgentHub : IAsyncDisposable
         private readonly List<EntrySubscription> _subscriptions = [];
         private readonly object _subscriptionsGate = new();
         private IDisposable? _providerRuns;
+        internal IDisposable? NoeHookRegistration { get; set; } // NOE: One registration per attachment.
 
         private readonly string _sessionId;
         private readonly string _providerKey;
@@ -1289,6 +1296,7 @@ public sealed partial class AgentHub : IAsyncDisposable
         {
             try
             {
+                NoeHookRegistration?.Dispose(); // NOE: Release on detach and on failed attachment.
                 Interlocked.Exchange(ref _providerRuns, null)?.Dispose();
                 EntrySubscription[] subscriptions;
                 lock (_subscriptionsGate) subscriptions = _subscriptions.ToArray();

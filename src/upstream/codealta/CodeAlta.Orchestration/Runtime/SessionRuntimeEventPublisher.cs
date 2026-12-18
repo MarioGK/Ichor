@@ -13,6 +13,7 @@ internal sealed class SessionRuntimeEventPublisher(int capacity = BoundedRuntime
 
     internal RuntimeDisplayProjection Display { get; } = new();
     internal RuntimeToolOutputProjection ToolOutput { get; } = new();
+    internal NoeBridge.NoeSessionEvents? NoeEvents { get; set; } // NOE: Opt-in live subscribers.
     internal long DroppedCount => _events.DroppedCount;
 
     // Told after each publication, outside the gate: what waits for the sessions to settle looks at them again.
@@ -27,6 +28,7 @@ internal sealed class SessionRuntimeEventPublisher(int capacity = BoundedRuntime
             Display.Commit(runtimeEvent);
             ToolOutput.Commit(runtimeEvent);
             published = _events.TryPublish(runtimeEvent);
+            NoeEvents?.Publish(runtimeEvent); // NOE: Preserve publication order independently of original-reader drops.
         }
 
         Published?.Invoke();
@@ -97,6 +99,7 @@ internal sealed class SessionRuntimeEventPublisher(int capacity = BoundedRuntime
             Display.Complete();
             ToolOutput.Complete();
             _events.Complete();
+            NoeEvents?.Complete(); // NOE: End outstanding subscriptions.
         }
     }
 }
