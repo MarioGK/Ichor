@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using Noe.Data.Backup;
 using Noe.Primitives;
 
 namespace Noe.Data.Journals;
@@ -161,6 +162,7 @@ public sealed class AttachmentCasStore
                 try
                 {
                     File.Move(tempPath, targetPath, overwrite: false);
+                    BackupPathGuard.FlushDirectory(targetDir);
                 }
                 catch (IOException) when (File.Exists(targetPath))
                 {

@@ -148,6 +148,12 @@ internal static class InitCommandBuilder
 
         var dataDir = context.ResolveDataDir(dataDirArg);
         var configPath = context.ResolveConfigPath(configArg, dataDirArg);
+        if (IsSymlinkOrReparsePoint(configPath))
+        {
+            error.WriteLine($"Configuration file '{configPath}' must not be a symbolic link or reparse point.");
+            return NoeCliExitCodes.UsageOrValidation;
+        }
+
         var existed = File.Exists(configPath);
         if (existed && !force)
         {
@@ -208,7 +214,11 @@ internal static class InitCommandBuilder
         EnsureDirectoryOwnerOnly(Path.GetDirectoryName(configPath));
 
         var toml = NoeConfigWriter.Write(config);
-        WriteFileOwnerOnly(configPath, toml);
+        if (!TryWriteFileOwnerOnly(configPath, toml, force, out var writeError))
+        {
+            error.WriteLine(writeError);
+            return NoeCliExitCodes.UsageOrValidation;
+        }
 
         var bootstrapId = "bs-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
         var expiresAt = context.TimeProvider.GetUtcNow().AddMinutes(BootstrapTtlMinutes);
@@ -267,12 +277,88 @@ internal static class InitCommandBuilder
         }
     }
 
-    private static void WriteFileOwnerOnly(string path, string content)
+    private static bool IsSymlinkOrReparsePoint(string path)
     {
-        File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        if (!OperatingSystem.IsWindows())
+        var info = new FileInfo(path);
+        return info.LinkTarget is not null
+            || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0);
+    }
+
+    private static bool TryWriteFileOwnerOnly(string path, string content, bool force, out string? error)
+    {
+        if (IsSymlinkOrReparsePoint(path))
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            error = $"Configuration file '{path}' must not be a symbolic link or reparse point.";
+            return false;
+        }
+
+        var directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            directory = Directory.GetCurrentDirectory();
+        }
+
+        string? tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content);
+            using (var stream = new FileStream(tempPath, options))
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (IsSymlinkOrReparsePoint(path))
+            {
+                error = $"Configuration file '{path}' must not be a symbolic link or reparse point.";
+                return false;
+            }
+
+            if (!force && File.Exists(path))
+            {
+                error = $"Configuration file '{path}' already exists. Pass --force to overwrite it.";
+                return false;
+            }
+
+            File.Move(tempPath, path, overwrite: force);
+            tempPath = null;
+            error = null;
+            return true;
+        }
+        catch (IOException ex) when (!force && (File.Exists(path) || IsSymlinkOrReparsePoint(path)))
+        {
+            error = $"Configuration file '{path}' already exists or is a symbolic link. Pass --force to overwrite regular files. ({ex.Message})";
+            return false;
+        }
+        finally
+        {
+            if (tempPath is not null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
         }
     }
 }

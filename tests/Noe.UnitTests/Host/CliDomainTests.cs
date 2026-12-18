@@ -2,8 +2,10 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Sandboxes;
 using Noe.Host.Cli.Domain;
 using Noe.Primitives;
@@ -1002,6 +1004,192 @@ public sealed class CliDomainTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task SkillVerify_Json_ReturnsFailureExitCodeWhenAllValidIsFalse()
+    {
+        var failingSkillBackend = Substitute.For<ISkillCliBackend>();
+        failingSkillBackend.VerifyAsync(Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(DomainCliResult<SkillVerifyReport>.Ok(
+                new SkillVerifyReport(false, 2, 1, [
+                    new SkillVerifyEntry("sk_1", "good", new string('a', 64), true),
+                    new SkillVerifyEntry("sk_2", "tampered", new string('b', 64), false, "sha256 mismatch"),
+                ]))));
+
+        var fakes = new FakeBackends().ToRecord() with { Skills = failingSkillBackend };
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var runner = new DomainCliRunner(new DomainCliContext(fakes, TextReader.Null, stdout, stderr));
+
+        var exitCode = await runner.RunAsync(["skill", "verify", "--json"]);
+
+        Assert.Equal(DomainCliExitCodes.Failure, exitCode);
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        Assert.False(doc.RootElement.GetProperty("allValid").GetBoolean());
+        Assert.Equal(1, doc.RootElement.GetProperty("failedCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task MountedDomainCommands_RespectCommandRunConfig_WhenContextStreamsAreOmitted()
+    {
+        var fakes = new FakeBackends().ToRecord();
+        var root = new CommandApp("noe", "test");
+        // Intentionally omit input/output/error so DomainCliContext keeps them null.
+        DomainCliCommandGroup.RegisterAll(root, new DomainCliContext(fakes));
+
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        var okExit = await root.RunAsync(
+            ["project", "list"],
+            new CommandRunConfig { Out = outWriter, Error = errWriter });
+
+        Assert.Equal(DomainCliExitCodes.Success, okExit);
+        Assert.Contains("noe", outWriter.ToString(), StringComparison.Ordinal);
+        Assert.Equal(string.Empty, errWriter.ToString());
+
+        using var outWriter2 = new StringWriter();
+        using var errWriter2 = new StringWriter();
+        var errExit = await root.RunAsync(
+            ["ledger", "resolve", "eff_1", "--outcome", "maybe", "--reason", "test"],
+            new CommandRunConfig { Out = outWriter2, Error = errWriter2 });
+
+        Assert.Equal(DomainCliExitCodes.InvalidArguments, errExit);
+        Assert.Contains("ledger.invalid_outcome", errWriter2.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DomainCliContext_ResolvesConsoleStreamsLazily_EvenAcrossWithCancellationToken()
+    {
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        try
+        {
+            var context = new DomainCliContext(new FakeBackends().ToRecord());
+            using var cts = new CancellationTokenSource();
+            var derived = context.WithCancellationToken(cts.Token);
+
+            using var swappedOut = new StringWriter();
+            using var swappedError = new StringWriter();
+            Console.SetOut(swappedOut);
+            Console.SetError(swappedError);
+
+            Assert.Same(Console.Out, context.Out);
+            Assert.Same(Console.Error, context.Error);
+            Assert.Same(Console.Out, derived.Out);
+            Assert.Same(Console.Error, derived.Error);
+            derived.Out.Write("lazy-out");
+            derived.Error.Write("lazy-err");
+            Assert.Equal("lazy-out", swappedOut.ToString());
+            Assert.Equal("lazy-err", swappedError.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
+
+    [Theory]
+    [InlineData("999")]
+    [InlineData("-1")]
+    [InlineData("0")]
+    [InlineData("project:")]
+    [InlineData("project:   ")]
+    [InlineData(":abc")]
+    [InlineData("global:foo")]
+    [InlineData("global:")]
+    [InlineData("unknown")]
+    public async Task DefaultSecretCliBackend_RejectsInvalidScopes(string scope)
+    {
+        var vault = Substitute.For<IVaultService>();
+        var backend = new DefaultSecretCliBackend(vault);
+
+        var listResult = await backend.ListAsync(scope, CancellationToken.None);
+        Assert.False(listResult.IsSuccess);
+        Assert.Equal(DomainCliOutcome.InvalidArguments, listResult.Error!.Outcome);
+        Assert.Equal("secret.invalid_scope", listResult.Error.Code);
+
+        var setResult = await backend.SetAsync("my-key", scope, new byte[] { 1, 2, 3 }, CancellationToken.None);
+        Assert.False(setResult.IsSuccess);
+        Assert.Equal(DomainCliOutcome.InvalidArguments, setResult.Error!.Outcome);
+        Assert.Equal("secret.invalid_scope", setResult.Error.Code);
+    }
+
+    [Theory]
+    [InlineData("global", SecretScope.Global, null)]
+    [InlineData("GLOBAL", SecretScope.Global, null)]
+    [InlineData("project:prj_1", SecretScope.Project, "prj_1")]
+    [InlineData("provider", SecretScope.Provider, null)]
+    [InlineData("provider:openai", SecretScope.Provider, "openai")]
+    [InlineData("mcp", SecretScope.Mcp, null)]
+    [InlineData("webhook:wh_1", SecretScope.Webhook, "wh_1")]
+    public async Task DefaultSecretCliBackend_AcceptsValidScopes(string raw, SecretScope expectedScope, string? expectedId)
+    {
+        var vault = Substitute.For<IVaultService>();
+        vault.ListAsync(Arg.Any<Principal>(), expectedScope, expectedId, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(NoeResult<IReadOnlyList<SecretMetadata>>.Success([])));
+
+        var backend = new DefaultSecretCliBackend(vault);
+        var result = await backend.ListAsync(raw, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+    }
+
+    [Theory]
+    [InlineData("999")]
+    [InlineData("-1")]
+    [InlineData("0")]
+    public async Task DefaultWorkspaceCliBackend_InviteAsync_RejectsNumericRoles(string role)
+    {
+        var identity = Substitute.For<IIdentitySessionService>();
+        var backend = new DefaultWorkspaceCliBackend(identity);
+
+        var result = await backend.InviteAsync(role, 24, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(DomainCliOutcome.InvalidArguments, result.Error!.Outcome);
+        Assert.Equal("workspace.invalid_role", result.Error.Code);
+    }
+
+    [Theory]
+    [InlineData("bad name")]
+    [InlineData("bad\nname")]
+    [InlineData("bad\tname")]
+    [InlineData("   ")]
+    public async Task DefaultMcpCliBackend_AddAsync_ReturnsInvalidInsteadOfThrowing(string badName)
+    {
+        var registry = Substitute.For<IMcpRegistry>();
+        var backend = new DefaultMcpCliBackend(registry);
+
+        var result = await backend.AddAsync(
+            new McpAddRequest(badName, "stdio", "npx server", "global"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(DomainCliOutcome.InvalidArguments, result.Error!.Outcome);
+        Assert.Equal("mcp.invalid_name", result.Error.Code);
+    }
+
+    [Theory]
+    [InlineData("maybe")]
+    [InlineData("unknown")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task DefaultLedgerCliBackend_ResolveAsync_RejectsInvalidOutcomes(string badOutcome)
+    {
+        var ledger = Substitute.For<IExecutionLedger>();
+        var backend = new DefaultLedgerCliBackend(ledger);
+
+        var result = await backend.ResolveAsync(
+            new LedgerResolveRequest("eff_1", badOutcome, "reason"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(DomainCliOutcome.InvalidArguments, result.Error!.Outcome);
+        Assert.Equal("ledger.invalid_outcome", result.Error.Code);
+        await ledger.DidNotReceiveWithAnyArgs().FailAsync(default, default!, default);
+        await ledger.DidNotReceiveWithAnyArgs().ConfirmAsync(default, default!, default);
     }
 
     private static void CollectCommandNames(Command command, HashSet<string> names)

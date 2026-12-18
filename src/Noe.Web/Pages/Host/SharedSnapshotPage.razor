@@ -55,7 +55,7 @@
 
 @code {
     private const long MaxInlineSpriteBytes = 256 * 1024;
-    private static readonly Lazy<string?> CachedInlineSpriteSvg = new(LoadInlineSpriteFromDisk, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static volatile string? s_cachedInlineSpriteSvg;
 
     /// <summary>A stylesheet link, with its CSS inlined when available (the snapshot CSP blocks external sheets).</summary>
     public sealed record Stylesheet(string Href, string? InlineCss);
@@ -74,7 +74,7 @@
 
     private string? ResolveInlineSprite()
     {
-        if (CachedInlineSpriteSvg.Value is { Length: > 0 } cached)
+        if (s_cachedInlineSpriteSvg is { Length: > 0 } cached)
         {
             return cached;
         }
@@ -82,20 +82,66 @@
         var files = Services.GetService(typeof(Microsoft.AspNetCore.Hosting.IWebHostEnvironment)) is Microsoft.AspNetCore.Hosting.IWebHostEnvironment env
             ? env.WebRootFileProvider
             : null;
-        if (files is null)
+        if (files is not null && TryReadSpriteFromProvider(files) is { } providerSvg)
+        {
+            s_cachedInlineSpriteSvg = providerSvg;
+            return providerSvg;
+        }
+
+        if (LoadInlineSpriteFromDisk() is { } diskSvg)
+        {
+            s_cachedInlineSpriteSvg = diskSvg;
+            return diskSvg;
+        }
+
+        return null;
+    }
+
+    private static string? TryReadSpriteFromProvider(Microsoft.Extensions.FileProviders.IFileProvider files)
+    {
+        try
+        {
+            var info = files.GetFileInfo("icons/sprite.svg");
+            if (!info.Exists || info.IsDirectory || info.Length == 0 || info.Length > MaxInlineSpriteBytes)
+            {
+                return null;
+            }
+
+            using var stream = info.CreateReadStream();
+            var raw = ReadBoundedUtf8(stream, MaxInlineSpriteBytes);
+            return raw is null ? null : SanitizeSpriteSvg(raw);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadBoundedUtf8(System.IO.Stream stream, long maxBytes)
+    {
+        using var ms = new System.IO.MemoryStream();
+        var buffer = new byte[8192];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+            {
+                return null;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        if (total == 0)
         {
             return null;
         }
 
-        var info = files.GetFileInfo("icons/sprite.svg");
-        if (!info.Exists || info.IsDirectory || info.Length is <= 0 or > MaxInlineSpriteBytes)
-        {
-            return null;
-        }
-
-        using var stream = info.CreateReadStream();
-        using var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8);
-        return SanitizeSpriteSvg(reader.ReadToEnd());
+        ms.Position = 0;
+        using var reader = new System.IO.StreamReader(ms, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     private static string? LoadInlineSpriteFromDisk()
@@ -131,13 +177,20 @@
 
     private static string? TryReadSpriteFile(string path)
     {
-        var info = new System.IO.FileInfo(path);
-        if (!info.Exists || info.Length is <= 0 or > MaxInlineSpriteBytes)
+        try
+        {
+            var info = new System.IO.FileInfo(path);
+            if (!info.Exists || info.Length is <= 0 or > MaxInlineSpriteBytes)
+            {
+                return null;
+            }
+
+            return SanitizeSpriteSvg(System.IO.File.ReadAllText(info.FullName, System.Text.Encoding.UTF8));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
-
-        return SanitizeSpriteSvg(System.IO.File.ReadAllText(info.FullName, System.Text.Encoding.UTF8));
     }
 
     private static string? SanitizeSpriteSvg(string raw)
@@ -183,7 +236,10 @@
             break;
         }
 
-        if (!raw.AsSpan(pos).StartsWith("<svg", StringComparison.OrdinalIgnoreCase))
+        var remaining = raw.AsSpan(pos);
+        if (!remaining.StartsWith("<svg", StringComparison.OrdinalIgnoreCase)
+            || remaining.Length <= 4
+            || !(remaining[4] == '>' || char.IsWhiteSpace(remaining[4])))
         {
             return null;
         }

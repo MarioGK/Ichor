@@ -32,18 +32,19 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("list", "List secret metadata (names and versions only — never values).");
         cmd.Add("scope=", "Filter by scope (e.g., global, project:<id>, provider, mcp, webhook).", v => scope = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Secrets.ListAsync(scope?.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListSecretMetadataView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListSecretMetadataView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var s in result.Value)
-                context.Out.WriteLine($"{s.Name}\tscope={s.Scope}\tversion={s.Version}\tkey={s.KeyId}\tupdated={s.UpdatedAtUtc:O}");
+                output.WriteLine($"{s.Name}\tscope={s.Scope}\tversion={s.Version}\tkey={s.KeyId}\tupdated={s.UpdatedAtUtc:O}");
 
             return DomainCliExitCodes.Success;
         });
@@ -61,11 +62,11 @@ public static partial class DomainCliCommandGroup
         cmd.Add("scope=", "Secret scope (default: global).", v => scope = v);
         cmd.Add("value-stdin", "Read secret value from stdin (default source; never echoed).", v => { });
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(name))
-                return WriteError(context, "secret.name_required", "Argument <name> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.name_required", "Argument <name> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var effectiveScope = string.IsNullOrWhiteSpace(scope) ? "global" : scope.Trim();
             byte[]? secretBytes = null;
@@ -76,6 +77,7 @@ public static partial class DomainCliCommandGroup
                 {
                     return WriteError(
                         context,
+                        runCtx,
                         "secret.empty_value",
                         "Secret value from stdin cannot be empty.",
                         DomainCliExitCodes.InvalidArguments,
@@ -89,18 +91,18 @@ public static partial class DomainCliCommandGroup
                     ct).ConfigureAwait(false);
 
                 if (!result.IsSuccess)
-                    return WriteFailure(context, result, json);
+                    return WriteFailure(context, runCtx, result, json);
 
                 if (json)
-                    return WriteJson(context, result.Value, DomainCliJsonContext.Default.SecretWriteConfirmation);
+                    return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SecretWriteConfirmation);
 
                 var meta = result.Value;
-                context.Out.WriteLine($"Stored secret '{meta.Name}' (scope={meta.Scope}, version={meta.Version}, key={meta.KeyId}).");
+                context.ResolveOut(runCtx).WriteLine($"Stored secret '{meta.Name}' (scope={meta.Scope}, version={meta.Version}, key={meta.KeyId}).");
                 return DomainCliExitCodes.Success;
             }
             catch (InvalidOperationException ex)
             {
-                return WriteError(context, "secret.input_invalid", ex.Message, DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.input_invalid", ex.Message, DomainCliExitCodes.InvalidArguments, json);
             }
             finally
             {
@@ -121,23 +123,23 @@ public static partial class DomainCliCommandGroup
         cmd.Add("scope=", "Optional scope.", v => scope = v);
         cmd.Add("confirm", "Confirm permanent deletion (required).", v => confirm = v is not null);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(name))
-                return WriteError(context, "secret.name_required", "Argument <name> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.name_required", "Argument <name> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             if (!confirm)
-                return WriteError(context, "secret.confirm_required", "Option --confirm is required to delete a secret.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.confirm_required", "Option --confirm is required to delete a secret.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Secrets.DeleteAsync(name.Trim(), scope?.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SecretDeleteResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SecretDeleteResult);
 
-            context.Out.WriteLine($"Deleted secret '{result.Value.Name}' (scope={result.Value.Scope}).");
+            context.ResolveOut(runCtx).WriteLine($"Deleted secret '{result.Value.Name}' (scope={result.Value.Scope}).");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -151,23 +153,23 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("rotate", "Rotate the vault encryption key generation with overlap window.");
         cmd.Add("overlap-hours=", "Previous generation decrypt-only overlap in hours (default 72).", v => overlapRaw = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (overlapRaw is not null && !int.TryParse(overlapRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out overlapHours))
-                return WriteError(context, "secret.invalid_overlap", $"Invalid --overlap-hours value '{overlapRaw}'.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.invalid_overlap", $"Invalid --overlap-hours value '{overlapRaw}'.", DomainCliExitCodes.InvalidArguments, json);
 
             if (overlapHours <= 0)
-                return WriteError(context, "secret.invalid_overlap", "--overlap-hours must be greater than 0.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.invalid_overlap", "--overlap-hours must be greater than 0.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Secrets.RotateAsync(overlapHours, ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SecretRotateResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SecretRotateResult);
 
-            context.Out.WriteLine(result.Value.Message);
+            context.ResolveOut(runCtx).WriteLine(result.Value.Message);
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -180,18 +182,19 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("grants", "List active scoped secret grants.");
         cmd.Add("sandbox=", "Filter by sandbox id.", v => sandbox = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Secrets.ListGrantsAsync(sandbox?.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListSecretGrantView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListSecretGrantView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var g in result.Value)
-                context.Out.WriteLine($"{g.GrantId}\tsandbox={g.SandboxId}\tsecret={g.SecretName}\tscope={g.Scope}\trevoked={g.Revoked}");
+                output.WriteLine($"{g.GrantId}\tsandbox={g.SandboxId}\tsecret={g.SecretName}\tscope={g.Scope}\trevoked={g.Revoked}");
 
             return DomainCliExitCodes.Success;
         });
@@ -205,20 +208,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("revoke-grant", "Revoke a secret grant or all grants for a peer.");
         cmd.Add("<grantId>", "Grant id (or peer id).", v => grantId = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(grantId))
-                return WriteError(context, "secret.grant_required", "Argument <grantId> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "secret.grant_required", "Argument <grantId> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Secrets.RevokeGrantAsync(grantId.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SecretGrantRevokeResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SecretGrantRevokeResult);
 
-            context.Out.WriteLine(result.Value.Message);
+            context.ResolveOut(runCtx).WriteLine(result.Value.Message);
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -244,18 +247,19 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("list", "List registered MCP servers.");
         cmd.Add("scope=", "Filter by scope (global|project:<id>).", v => scope = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Mcp.ListAsync(scope?.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListMcpServerView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListMcpServerView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var s in result.Value)
-                context.Out.WriteLine($"{s.Name}\ttransport={s.Transport}\tscope={s.Scope}\ttarget={s.Target}");
+                output.WriteLine($"{s.Name}\ttransport={s.Transport}\tscope={s.Scope}\ttarget={s.Target}");
 
             return DomainCliExitCodes.Success;
         });
@@ -275,30 +279,30 @@ public static partial class DomainCliCommandGroup
         cmd.Add("target=", "Command or URL target (required).", v => target = v);
         cmd.Add("scope=", "Scope (default: global).", v => scope = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(name))
-                return WriteError(context, "mcp.name_required", "Option --name is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "mcp.name_required", "Option --name is required.", DomainCliExitCodes.InvalidArguments, json);
             if (string.IsNullOrWhiteSpace(transport))
-                return WriteError(context, "mcp.transport_required", "Option --transport is required (stdio|http|sse).", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "mcp.transport_required", "Option --transport is required (stdio|http|sse).", DomainCliExitCodes.InvalidArguments, json);
             if (string.IsNullOrWhiteSpace(target))
-                return WriteError(context, "mcp.target_required", "Option --target is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "mcp.target_required", "Option --target is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var normalizedTransport = transport.Trim().ToLowerInvariant();
             if (normalizedTransport is not ("stdio" or "http" or "sse"))
-                return WriteError(context, "mcp.invalid_transport", $"Invalid transport '{transport}'. Expected stdio, http, or sse.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "mcp.invalid_transport", $"Invalid transport '{transport}'. Expected stdio, http, or sse.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Mcp.AddAsync(
                 new McpAddRequest(name.Trim(), normalizedTransport, target.Trim(), string.IsNullOrWhiteSpace(scope) ? "global" : scope.Trim()),
                 ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.McpServerView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.McpServerView);
 
-            context.Out.WriteLine($"Registered MCP server '{result.Value.Name}' ({result.Value.Transport}) -> {result.Value.Target}");
+            context.ResolveOut(runCtx).WriteLine($"Registered MCP server '{result.Value.Name}' ({result.Value.Transport}) -> {result.Value.Target}");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -311,20 +315,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("remove", "Remove a registered MCP server.");
         cmd.Add("<name>", "Server name.", v => name = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(name))
-                return WriteError(context, "mcp.name_required", "Argument <name> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "mcp.name_required", "Argument <name> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Mcp.RemoveAsync(name.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.McpRemoveResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.McpRemoveResult);
 
-            context.Out.WriteLine($"Removed MCP server '{result.Value.Name}'.");
+            context.ResolveOut(runCtx).WriteLine($"Removed MCP server '{result.Value.Name}'.");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -335,18 +339,19 @@ public static partial class DomainCliCommandGroup
         var json = false;
         var cmd = Leaf("matrix", "Display the 7-harness MCP compatibility matrix.");
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Mcp.GetMatrixAsync(ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListMcpHarnessCompatibilityView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListMcpHarnessCompatibilityView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var row in result.Value)
-                context.Out.WriteLine($"{row.Harness}\tstdio={row.StdioStatus}\thttp={row.HttpStatus}\tsse={row.SseStatus}\toauth={row.SupportsOAuth}\tinject={row.InjectionMechanism}");
+                output.WriteLine($"{row.Harness}\tstdio={row.StdioStatus}\thttp={row.HttpStatus}\tsse={row.SseStatus}\toauth={row.SupportsOAuth}\tinject={row.InjectionMechanism}");
 
             return DomainCliExitCodes.Success;
         });
@@ -374,18 +379,19 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("list", "List registered skills.");
         cmd.Add("origin=", "Filter by origin (builtin|global|project|repository).", v => origin = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Skills.ListAsync(origin?.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.IReadOnlyListSkillView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.IReadOnlyListSkillView);
 
+            var output = context.ResolveOut(runCtx);
             foreach (var s in result.Value)
-                context.Out.WriteLine($"{s.SkillId}\t{s.Name}\torigin={s.Origin}\tstatus={s.Status}\tsha256={s.Digest}");
+                output.WriteLine($"{s.SkillId}\t{s.Name}\torigin={s.Origin}\tstatus={s.Status}\tsha256={s.Digest}");
 
             return DomainCliExitCodes.Success;
         });
@@ -401,20 +407,20 @@ public static partial class DomainCliCommandGroup
         cmd.Add("<source>", "Skill source path or URI.", v => source = v);
         cmd.Add("approve-shadowing", "Explicitly approve privileged/built-in shadowing (owner gate).", v => approveShadowing = v is not null);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(source))
-                return WriteError(context, "skill.source_required", "Argument <source> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "skill.source_required", "Argument <source> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Skills.InstallAsync(new SkillInstallRequest(source.Trim(), approveShadowing), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SkillView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SkillView);
 
-            context.Out.WriteLine($"Installed skill '{result.Value.Name}' ({result.Value.SkillId}) sha256={result.Value.Digest} status={result.Value.Status}");
+            context.ResolveOut(runCtx).WriteLine($"Installed skill '{result.Value.Name}' ({result.Value.SkillId}) sha256={result.Value.Digest} status={result.Value.Status}");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -429,22 +435,22 @@ public static partial class DomainCliCommandGroup
         cmd.Add("<skillId>", "Skill id.", v => skillId = v);
         cmd.Add("sha256=", "Expected 64-hex SHA-256 digest (required).", v => sha256 = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(skillId))
-                return WriteError(context, "skill.id_required", "Argument <skillId> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "skill.id_required", "Argument <skillId> is required.", DomainCliExitCodes.InvalidArguments, json);
             if (string.IsNullOrWhiteSpace(sha256) || !Sha256HexRegex().IsMatch(sha256.Trim()))
-                return WriteError(context, "skill.invalid_sha256", "Option --sha256 must be a valid 64-character hex digest.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "skill.invalid_sha256", "Option --sha256 must be a valid 64-character hex digest.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Skills.ApproveAsync(new SkillApproveRequest(skillId.Trim(), sha256.Trim().ToLowerInvariant()), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SkillView);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SkillView);
 
-            context.Out.WriteLine($"Approved skill '{result.Value.SkillId}' sha256={result.Value.Digest}");
+            context.ResolveOut(runCtx).WriteLine($"Approved skill '{result.Value.SkillId}' sha256={result.Value.Digest}");
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -457,20 +463,20 @@ public static partial class DomainCliCommandGroup
         var cmd = Leaf("revoke", "Revoke an approved skill.");
         cmd.Add("<skillId>", "Skill id.", v => skillId = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             if (string.IsNullOrWhiteSpace(skillId))
-                return WriteError(context, "skill.id_required", "Argument <skillId> is required.", DomainCliExitCodes.InvalidArguments, json);
+                return WriteError(context, runCtx, "skill.id_required", "Argument <skillId> is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Skills.RevokeAsync(skillId.Trim(), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
+                return WriteFailure(context, runCtx, result, json);
 
             if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SkillRevokeResult);
+                return WriteJson(context, runCtx, result.Value, DomainCliJsonContext.Default.SkillRevokeResult);
 
-            context.Out.WriteLine(result.Value.Message);
+            context.ResolveOut(runCtx).WriteLine(result.Value.Message);
             return DomainCliExitCodes.Success;
         });
         return cmd;
@@ -481,22 +487,26 @@ public static partial class DomainCliCommandGroup
         var json = false;
         var cmd = Leaf("verify", "Verify SHA-256 digests of all installed skills.");
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
-        cmd.Add(async (_, _) =>
+        cmd.Add(async (runCtx, _) =>
         {
             var ct = context.CancellationToken;
             var result = await context.Backends.Skills.VerifyAsync(ct).ConfigureAwait(false);
             if (!result.IsSuccess)
-                return WriteFailure(context, result, json);
-
-            if (json)
-                return WriteJson(context, result.Value, DomainCliJsonContext.Default.SkillVerifyReport);
+                return WriteFailure(context, runCtx, result, json);
 
             var report = result.Value;
-            context.Out.WriteLine($"Verified {report.CheckedCount} skill(s); failed={report.FailedCount}; allValid={report.AllValid}");
+            if (json)
+            {
+                WriteJson(context, runCtx, report, DomainCliJsonContext.Default.SkillVerifyReport);
+                return report.AllValid ? DomainCliExitCodes.Success : DomainCliExitCodes.Failure;
+            }
+
+            var output = context.ResolveOut(runCtx);
+            output.WriteLine($"Verified {report.CheckedCount} skill(s); failed={report.FailedCount}; allValid={report.AllValid}");
             foreach (var entry in report.Entries)
             {
                 var status = entry.Valid ? "OK" : $"FAIL ({entry.Issue})";
-                context.Out.WriteLine($"  {entry.SkillId}\t{entry.Name}\t{status}");
+                output.WriteLine($"  {entry.SkillId}\t{entry.Name}\t{status}");
             }
 
             return report.AllValid ? DomainCliExitCodes.Success : DomainCliExitCodes.Failure;

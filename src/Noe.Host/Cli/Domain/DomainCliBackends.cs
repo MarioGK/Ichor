@@ -1,4 +1,5 @@
 using Noe.Host.Config;
+using XenoAtom.CommandLine;
 
 namespace Noe.Host.Cli.Domain;
 
@@ -113,6 +114,10 @@ public sealed record DomainCliBackends(
 /// <summary>Execution context carrying deterministic streams, config, clock, and injected backends.</summary>
 public sealed class DomainCliContext
 {
+    private readonly TextReader? _in;
+    private readonly TextWriter? _out;
+    private readonly TextWriter? _error;
+
     public DomainCliContext(
         DomainCliBackends backends,
         TextReader? input = null,
@@ -123,22 +128,26 @@ public sealed class DomainCliContext
         CancellationToken cancellationToken = default)
     {
         Backends = backends ?? throw new ArgumentNullException(nameof(backends));
-        In = input ?? Console.In;
-        Out = output ?? Console.Out;
-        Error = error ?? Console.Error;
+        _in = input;
+        _out = output;
+        _error = error;
         Config = config ?? new NoeConfig();
         Clock = clock ?? TimeProvider.System;
         CancellationToken = cancellationToken;
     }
 
     public DomainCliBackends Backends { get; }
-    public TextReader In { get; }
-    public TextWriter Out { get; }
-    public TextWriter Error { get; }
+    public TextReader In => _in ?? Console.In;
+    public TextWriter Out => _out ?? Console.Out;
+    public TextWriter Error => _error ?? Console.Error;
     public NoeConfig Config { get; }
     public TimeProvider Clock { get; }
     public CancellationToken CancellationToken { get; }
 
+    internal TextWriter ResolveOut(CommandRunContext runContext) => _out ?? runContext.Out;
+
+    internal TextWriter ResolveError(CommandRunContext runContext) => _error ?? runContext.Error;
+
     public DomainCliContext WithCancellationToken(CancellationToken cancellationToken) =>
-        new(Backends, In, Out, Error, Config, Clock, cancellationToken);
+        new(Backends, _in, _out, _error, Config, Clock, cancellationToken);
 }
