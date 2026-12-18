@@ -1494,6 +1494,143 @@ public sealed class SqliteQueueEngineTests : IAsyncLifetime
         Assert.True(await ackEngine.AckAsync(ackSuccessor, cts.Token));
     }
 
+    [Fact]
+    public async Task Dequeue_reserves_lease_token_block_in_committed_tx_so_rollback_never_reuses_token()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var queue = new QueueName("h9-token-rollback");
+        var notifier = new TestCommitNotifier();
+        using var innerExecutor = new TestSqliteWriteExecutor(_connection, notifier);
+        var failingExecutor = new FailSpecificWriteExecutor(innerExecutor, failOnCallNumber: 2);
+        await using var scheduler = new DeadlineScheduler(_time);
+        using var engine = new SqliteQueueEngine(failingExecutor, notifier, scheduler, new QueueEngineOptions { LeaseOwner = "worker-a" }, _time, new Random(1));
+
+        // Enqueue 2 items using innerExecutor directly so failingExecutor call counts start at dequeue.
+        using (var seedEngine = new SqliteQueueEngine(innerExecutor, notifier, scheduler, new QueueEngineOptions { LeaseOwner = "seeder" }, _time, new Random(1)))
+        {
+            await seedEngine.EnqueueAsync(queue, new EnqueueRequest { PayloadJson = "{\"i\":1}" }, cts.Token);
+            await seedEngine.EnqueueAsync(queue, new EnqueueRequest { PayloadJson = "{\"i\":2}" }, cts.Token);
+        }
+
+        // Call 1 = separate token block reservation (committed!).
+        // Call 2 = dequeue unit (fails after SQLite work, simulating row materialization error -> rolled back).
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => engine.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(30), cts.Token).AsTask());
+
+        // Verify the high-water mark was durably committed despite dequeue rollback.
+        long persistedHwm;
+        await using (var cmd = _connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT result_ref FROM dedupe_receipts WHERE scope = '__noe_queue_meta__' AND key = 'lease_token_hwm';";
+            object? raw = await cmd.ExecuteScalarAsync(cts.Token);
+            Assert.IsType<string>(raw);
+            persistedHwm = long.Parse((string)raw, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        Assert.True(persistedHwm > 0);
+
+        // Next dequeue on the same engine succeeds with a token strictly inside the committed block.
+        var firstLease = Assert.Single(await engine.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.True(firstLease.LeaseToken <= persistedHwm);
+
+        // Restarted fresh engine at the exact same timestamp must allocate strictly past persistedHwm.
+        var freshNotifier = new TestCommitNotifier();
+        await using var freshScheduler = new DeadlineScheduler(_time);
+        using var restartedEngine = new SqliteQueueEngine(innerExecutor, freshNotifier, freshScheduler, new QueueEngineOptions { LeaseOwner = "worker-b" }, _time, new Random(2));
+
+        var secondLease = Assert.Single(await restartedEngine.DequeueAsync(queue, QueueLane.Default, 1, TimeSpan.FromSeconds(30), cts.Token));
+        Assert.True(secondLease.LeaseToken > persistedHwm);
+        Assert.NotEqual(firstLease.LeaseToken, secondLease.LeaseToken);
+    }
+
+    [Fact]
+    public async Task DeadlineScheduler_rearms_due_deadline_with_bounded_backoff_when_handler_throws()
+    {
+        var errors = new List<Exception>();
+        int attempts = 0;
+        var succeeded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var scheduler = new DeadlineScheduler(_time, ex =>
+        {
+            lock (errors)
+            {
+                errors.Add(ex);
+            }
+        });
+
+        using var reg = scheduler.RegisterCallback((_, _) =>
+        {
+            int attempt = Interlocked.Increment(ref attempts);
+            if (attempt <= 2)
+            {
+                return ValueTask.FromException(new InvalidOperationException($"transient failure {attempt}"));
+            }
+
+            succeeded.TrySetResult();
+            return ValueTask.CompletedTask;
+        });
+
+        long t0 = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        scheduler.Schedule(t0 + 100);
+
+        // Initial fire fails -> rearmed at +250ms.
+        _time.Advance(TimeSpan.FromMilliseconds(100));
+        await WaitUntilAsync(() => scheduler.NextDeadlineMs == t0 + 100 + 250 && Volatile.Read(ref attempts) == 1);
+        Assert.Equal(1, scheduler.PendingCount);
+
+        // First retry fails -> rearmed at +1000ms.
+        _time.Advance(TimeSpan.FromMilliseconds(250));
+        await WaitUntilAsync(() => scheduler.NextDeadlineMs == t0 + 100 + 250 + 1000 && Volatile.Read(ref attempts) == 2);
+        Assert.Equal(1, scheduler.PendingCount);
+
+        // Second retry succeeds -> cleared.
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await succeeded.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await WaitUntilAsync(() => scheduler.PendingCount == 0);
+        Assert.Equal(3, Volatile.Read(ref attempts));
+        lock (errors)
+        {
+            Assert.Equal(2, errors.Count);
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 3000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!predicate())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                Assert.Fail($"Condition was not satisfied within {timeoutMs}ms.");
+            }
+
+            await Task.Delay(5);
+        }
+    }
+
+    private sealed class FailSpecificWriteExecutor(ISqliteWriteExecutor inner, int failOnCallNumber) : ISqliteWriteExecutor
+    {
+        private int _callCount;
+
+        public ValueTask<T> ExecuteAsync<T>(
+            Func<IWriteUnit, CancellationToken, ValueTask<T>> operation,
+            CancellationToken ct = default)
+        {
+            int call = Interlocked.Increment(ref _callCount);
+            if (call == failOnCallNumber)
+            {
+                return inner.ExecuteAsync<T>(
+                    async (unit, token) =>
+                    {
+                        _ = await operation(unit, token).ConfigureAwait(false);
+                        throw new InvalidOperationException("Simulated dequeue materialization failure.");
+                    },
+                    ct);
+            }
+
+            return inner.ExecuteAsync(operation, ct);
+        }
+    }
+
     private async Task<List<string>> ExplainAsync(string sql, Action<SqliteCommand> bindParameters)
     {
         await using var cmd = _connection.CreateCommand();

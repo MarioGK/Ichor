@@ -7,6 +7,21 @@ using Noe.Host.Config;
 
 namespace Noe.Host.Cli.Core;
 
+/// <summary>Result of probing a PID with <c>kill(pid, 0)</c> and optional metadata verification.</summary>
+public enum ProcessProbeStatus
+{
+    Running,
+    NotRunning,
+    PermissionDenied,
+    Mismatch,
+}
+
+/// <summary>Optional extension for <see cref="INoeProcessControl"/> implementations that distinguish <c>EPERM</c> from <c>ESRCH</c>.</summary>
+public interface INoeProcessProbe
+{
+    ProcessProbeStatus ProbeProcess(PidFileMetadata metadata);
+}
+
 /// <summary>
 /// Manages local Noe daemon inspection and graceful shutdown via a PID file strictly contained within <c>dataDir</c>.
 /// Rejects corrupt, non-numeric, non-positive, PID 1, self, missing, or path-escaping PID files.
@@ -334,7 +349,20 @@ public sealed class PidFileDaemonController : INoeDaemonController
                 Error: parseError));
         }
 
-        if (!_processControl.IsMatchingProcess(metadata))
+        var probe = ProbeProcess(_processControl, metadata);
+        if (probe == ProcessProbeStatus.PermissionDenied)
+        {
+            return Task.FromResult(new DaemonStatusSnapshot(
+                DaemonState.Running,
+                IsRunning: true,
+                Pid: metadata.Pid,
+                StartedAtUtc: metadata.StartedAtUtc,
+                Uptime: null,
+                PidFilePath: pidFilePath,
+                Error: $"Permission denied inspecting PID {metadata.Pid.ToString(CultureInfo.InvariantCulture)}; process may be running as another user."));
+        }
+
+        if (probe != ProcessProbeStatus.Running)
         {
             return Task.FromResult(new DaemonStatusSnapshot(
                 DaemonState.StalePidFile,
@@ -402,7 +430,17 @@ public sealed class PidFileDaemonController : INoeDaemonController
                 Message: parseError);
         }
 
-        if (!_processControl.IsMatchingProcess(metadata))
+        var probe = ProbeProcess(_processControl, metadata);
+        if (probe == ProcessProbeStatus.PermissionDenied)
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.Failed,
+                Success: false,
+                Pid: metadata.Pid,
+                Message: $"Permission denied inspecting process {metadata.Pid.ToString(CultureInfo.InvariantCulture)}; it may be running as another user. Refusing to remove PID file.");
+        }
+
+        if (probe != ProcessProbeStatus.Running)
         {
             TryRemoveStalePidFile(pidFilePath);
             return new DaemonStopResult(
@@ -466,6 +504,13 @@ public sealed class PidFileDaemonController : INoeDaemonController
             return false;
         }
     }
+
+    private static ProcessProbeStatus ProbeProcess(INoeProcessControl processControl, PidFileMetadata metadata) =>
+        processControl is INoeProcessProbe probeControl
+            ? probeControl.ProbeProcess(metadata)
+            : processControl.IsMatchingProcess(metadata)
+                ? ProcessProbeStatus.Running
+                : ProcessProbeStatus.NotRunning;
 
     private static void TryRemoveStalePidFile(string pidFilePath)
     {
@@ -578,10 +623,33 @@ public sealed class PidFileDaemonController : INoeDaemonController
 }
 
 /// <summary>Default OS process control implementation with defense-in-depth guards against PID &lt;= 1.</summary>
-public sealed class SystemProcessControl : INoeProcessControl
+public sealed class SystemProcessControl : INoeProcessControl, INoeProcessProbe
 {
     private const int SigTerm = 15;
+    private const int Eperm = 1;
+    private const int Esrch = 3;
     private static readonly TimeSpan StartTimeSkewTolerance = TimeSpan.FromSeconds(5);
+
+    /// <summary>Classifies the result of POSIX <c>kill(pid, 0)</c> distinguishing <c>ESRCH</c> from <c>EPERM</c>.</summary>
+    public static ProcessProbeStatus ClassifyPosixKillResult(int rc, int errno)
+    {
+        if (rc == 0)
+        {
+            return ProcessProbeStatus.Running;
+        }
+
+        if (errno == Esrch)
+        {
+            return ProcessProbeStatus.NotRunning;
+        }
+
+        if (errno == Eperm)
+        {
+            return ProcessProbeStatus.PermissionDenied;
+        }
+
+        return ProcessProbeStatus.PermissionDenied;
+    }
 
     public bool IsProcessRunning(int pid)
     {
@@ -612,18 +680,31 @@ public sealed class SystemProcessControl : INoeProcessControl
         }
     }
 
-    public bool IsMatchingProcess(PidFileMetadata metadata)
+    public ProcessProbeStatus ProbeProcess(PidFileMetadata metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
 
-        if (!IsProcessRunning(metadata.Pid))
+        if (metadata.Pid <= 1)
         {
-            return false;
+            return ProcessProbeStatus.NotRunning;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            int rc = PosixKill(metadata.Pid, 0);
+            if (rc != 0)
+            {
+                return ClassifyPosixKillResult(rc, Marshal.GetLastPInvokeError());
+            }
+        }
+        else if (!IsProcessRunning(metadata.Pid))
+        {
+            return ProcessProbeStatus.NotRunning;
         }
 
         if (string.IsNullOrWhiteSpace(metadata.ProcessName) && metadata.StartedAtUtc is null)
         {
-            return true;
+            return ProcessProbeStatus.Running;
         }
 
         try
@@ -631,7 +712,7 @@ public sealed class SystemProcessControl : INoeProcessControl
             using var process = Process.GetProcessById(metadata.Pid);
             if (process.HasExited)
             {
-                return false;
+                return ProcessProbeStatus.NotRunning;
             }
 
             if (!string.IsNullOrWhiteSpace(metadata.ProcessName))
@@ -653,7 +734,7 @@ public sealed class SystemProcessControl : INoeProcessControl
 
                 if (!nameMatches)
                 {
-                    return false;
+                    return ProcessProbeStatus.Mismatch;
                 }
             }
 
@@ -662,17 +743,20 @@ public sealed class SystemProcessControl : INoeProcessControl
                 DateTimeOffset actualStartUtc = new(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
                 if ((actualStartUtc - expectedStartUtc).Duration() > StartTimeSkewTolerance)
                 {
-                    return false;
+                    return ProcessProbeStatus.Mismatch;
                 }
             }
 
-            return true;
+            return ProcessProbeStatus.Running;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         {
-            return false;
+            return ProcessProbeStatus.Mismatch;
         }
     }
+
+    public bool IsMatchingProcess(PidFileMetadata metadata) =>
+        ProbeProcess(metadata) == ProcessProbeStatus.Running;
 
     private static string NormalizeProcessName(string name)
     {

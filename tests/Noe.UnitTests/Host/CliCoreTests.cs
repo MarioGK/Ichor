@@ -560,6 +560,27 @@ public sealed class CliCoreTests : IDisposable
             Assert.False(parentEscape.Success);
             Assert.Equal(DaemonStopStatus.PathOutsideDataDir, parentEscape.Status);
         }
+
+        // 5. EPERM (owned by another user) must NOT unlink noe.pid and must NOT report NotRunning/Success.
+        Assert.Equal(ProcessProbeStatus.Running, SystemProcessControl.ClassifyPosixKillResult(0, 0));
+        Assert.Equal(ProcessProbeStatus.NotRunning, SystemProcessControl.ClassifyPosixKillResult(-1, 3));
+        Assert.Equal(ProcessProbeStatus.PermissionDenied, SystemProcessControl.ClassifyPosixKillResult(-1, 1));
+
+        await File.WriteAllTextAsync(pidFile, "60001\n");
+        var epermControl = new FakeProcessControl
+        {
+            ProbeOverride = _ => ProcessProbeStatus.PermissionDenied,
+        };
+        var epermController = new PidFileDaemonController(epermControl, _time, allowedDataDir: dataDir);
+        var epermStatus = await epermController.GetStatusAsync(new NoePaths(dataDir), CancellationToken.None);
+        Assert.True(epermStatus.IsRunning);
+        Assert.NotEqual(DaemonState.StalePidFile, epermStatus.State);
+
+        var epermStop = await epermController.StopAsync(new NoePaths(dataDir), TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.False(epermStop.Success);
+        Assert.Equal(DaemonStopStatus.Failed, epermStop.Status);
+        Assert.True(File.Exists(pidFile));
+        Assert.Empty(epermControl.SignaledPids);
     }
 
     [Fact]
@@ -591,6 +612,19 @@ public sealed class CliCoreTests : IDisposable
         Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcPass);
         Assert.DoesNotContain(secretPassword, hPass.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(secretPassword, hPass.Stderr, StringComparison.Ordinal);
+
+        // Unknown option=value or option:value in join context must NEVER echo the value portion.
+        var hJoinTypoEq = CreateHarness();
+        var rcJoinTypoEq = await hJoinTypoEq.RunAsync("join", $"--tokn={secretToken}", "--json");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcJoinTypoEq);
+        Assert.DoesNotContain(secretToken, hJoinTypoEq.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, hJoinTypoEq.Stderr, StringComparison.Ordinal);
+
+        var hJoinTypoColon = CreateHarness();
+        var rcJoinTypoColon = await hJoinTypoColon.RunAsync("join", $"--tokn:{secretToken}", "--json");
+        Assert.Equal(NoeCliExitCodes.UsageOrValidation, rcJoinTypoColon);
+        Assert.DoesNotContain(secretToken, hJoinTypoColon.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, hJoinTypoColon.Stderr, StringComparison.Ordinal);
     }
 
     // -------------------------------------------------------------------------
@@ -886,16 +920,24 @@ public sealed class CliCoreTests : IDisposable
         }
     }
 
-    private sealed class FakeProcessControl : INoeProcessControl
+    private sealed class FakeProcessControl : INoeProcessControl, INoeProcessProbe
     {
         public HashSet<int> RunningPids { get; } = [];
         public List<int> SignaledPids { get; } = [];
         public Func<PidFileMetadata, bool>? MatchingPredicate { get; set; }
+        public Func<PidFileMetadata, ProcessProbeStatus>? ProbeOverride { get; set; }
 
         public bool IsProcessRunning(int pid) => RunningPids.Contains(pid);
 
         public bool IsMatchingProcess(PidFileMetadata metadata) =>
             RunningPids.Contains(metadata.Pid) && (MatchingPredicate is null || MatchingPredicate(metadata));
+
+        public ProcessProbeStatus ProbeProcess(PidFileMetadata metadata) =>
+            ProbeOverride is not null
+                ? ProbeOverride(metadata)
+                : IsMatchingProcess(metadata)
+                    ? ProcessProbeStatus.Running
+                    : ProcessProbeStatus.NotRunning;
 
         public bool TrySendGracefulStop(int pid, out string? error)
         {

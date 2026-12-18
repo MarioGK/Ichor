@@ -918,6 +918,67 @@ public sealed class CliDomainTests
             Assert.True(validRes.IsSuccess);
             Assert.True(validRes.Value.Valid);
             Assert.Empty(validRes.Value.Issues);
+
+            // 4. Missing, empty, whitespace, null, or non-string referenceBaseImages.<name>.digest all fail.
+            var badBaseImagesPath = Path.Combine(tempDir, "bad-base-images.lock.json");
+            await File.WriteAllTextAsync(badBaseImagesPath, $$"""
+                {
+                  "manifestVersion": 1,
+                  "toolchains": {
+                    "node": { "version": "24.24.0", "sha256": "{{validSha}}" }
+                  },
+                  "referenceBaseImages": {
+                    "missing": { "platform": "linux/amd64" },
+                    "empty": { "digest": "" },
+                    "whitespace": { "digest": "   " },
+                    "nullval": { "digest": null },
+                    "numval": { "digest": 123 }
+                  }
+                }
+                """);
+            var badBaseRes = await new DefaultImageCliBackend(lockFilePath: badBaseImagesPath).VerifyLockAsync(CancellationToken.None);
+            Assert.True(badBaseRes.IsSuccess);
+            Assert.False(badBaseRes.Value.Valid);
+            Assert.Contains(badBaseRes.Value.Issues, i => i.Contains("referenceBaseImages.missing", StringComparison.Ordinal));
+            Assert.Contains(badBaseRes.Value.Issues, i => i.Contains("referenceBaseImages.empty", StringComparison.Ordinal));
+            Assert.Contains(badBaseRes.Value.Issues, i => i.Contains("referenceBaseImages.whitespace", StringComparison.Ordinal));
+            Assert.Contains(badBaseRes.Value.Issues, i => i.Contains("referenceBaseImages.nullval", StringComparison.Ordinal));
+            Assert.Contains(badBaseRes.Value.Issues, i => i.Contains("referenceBaseImages.numval", StringComparison.Ordinal));
+
+            // 5. Missing sha256 fails across toolchains, vendorClis, vmExtras, auxiliaryArtifacts, and v1CompatibilityPin.
+            var missingShaPath = Path.Combine(tempDir, "missing-sha.lock.json");
+            await File.WriteAllTextAsync(missingShaPath, $$"""
+                {
+                  "manifestVersion": 1,
+                  "toolchains": {
+                    "ripgrep": { "version": "16.0.0" },
+                    "netbird": {
+                      "version": "0.85.2",
+                      "sha256": "{{validSha}}",
+                      "auxiliaryArtifacts": {
+                        "nblink": { "version": "0.85.2" }
+                      }
+                    }
+                  },
+                  "vendorClis": {
+                    "opencode": {
+                      "version": "2.6.4",
+                      "v1CompatibilityPin": { "version": "1.19.6" }
+                    }
+                  },
+                  "vmExtras": {
+                    "runc": { "version": "1.6.1" }
+                  }
+                }
+                """);
+            var missingShaRes = await new DefaultImageCliBackend(lockFilePath: missingShaPath).VerifyLockAsync(CancellationToken.None);
+            Assert.True(missingShaRes.IsSuccess);
+            Assert.False(missingShaRes.Value.Valid);
+            Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("toolchains.ripgrep", StringComparison.Ordinal));
+            Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("toolchains.netbird.nblink", StringComparison.Ordinal));
+            Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("vendorClis.opencode", StringComparison.Ordinal));
+            Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("vendorClis.opencode.v1CompatibilityPin", StringComparison.Ordinal));
+            Assert.Contains(missingShaRes.Value.Issues, i => i.Contains("vmExtras.runc", StringComparison.Ordinal));
         }
         finally
         {

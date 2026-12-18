@@ -13,6 +13,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
 {
     // ITimer / Timer maximum due time is uint.MaxValue - 1 milliseconds (~49.7 days).
     private const long MaxTimerDelayMs = 0xFFFFFFFE;
+    private static readonly long[] RetryBackoffMs = [250L, 1000L, 5000L];
 
     private readonly record struct DeadlineEntry(long DeadlineMs, TopicKey? Topic);
 
@@ -31,6 +32,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
     private long? _armedDeadlineMs;
     private long _desiredTimerVersion;
     private long _wakeupEpoch;
+    private int _retryAttempt;
     private bool _processing;
     private bool _pendingFire;
     private bool _disposed;
@@ -287,6 +289,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
             while (true)
             {
                 List<TopicKey>? dueTopics = null;
+                bool hadNullTopic = false;
                 bool hadDue;
 
                 lock (_lock)
@@ -299,7 +302,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
 
                     _pendingFire = false;
                     long nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
-                    hadDue = DrainDueLocked(nowMs, ref dueTopics);
+                    hadDue = DrainDueLocked(nowMs, ref dueTopics, ref hadNullTopic);
 
                     if (!hadDue)
                     {
@@ -313,7 +316,28 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                     }
                 }
 
-                await InvokeHandlersAsync(dueTopics, _disposeCts.Token).ConfigureAwait(false);
+                try
+                {
+                    await InvokeHandlersAsync(dueTopics, _disposeCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_disposeCts.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _onError?.Invoke(ex);
+                    RearmAfterFailure(dueTopics, hadNullTopic);
+                    SignalWakeup();
+                    SyncTimer();
+                    return;
+                }
+
+                lock (_lock)
+                {
+                    _retryAttempt = 0;
+                }
+
                 SignalWakeup();
 
                 lock (_lock)
@@ -358,7 +382,43 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         }
     }
 
-    private bool DrainDueLocked(long nowMs, ref List<TopicKey>? dueTopics)
+    private void RearmAfterFailure(List<TopicKey>? dueTopics, bool hadNullTopic)
+    {
+        lock (_lock)
+        {
+            if (!_disposed)
+            {
+                long backoffMs = RetryBackoffMs[Math.Min(_retryAttempt, RetryBackoffMs.Length - 1)];
+                _retryAttempt = Math.Min(_retryAttempt + 1, RetryBackoffMs.Length - 1);
+                long retryDeadlineMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds() + backoffMs;
+
+                if (dueTopics is { Count: > 0 })
+                {
+                    foreach (var topic in dueTopics)
+                    {
+                        var entry = new DeadlineEntry(retryDeadlineMs, topic);
+                        if (_entries.Add(entry))
+                        {
+                            _heap.Enqueue(entry, retryDeadlineMs);
+                        }
+                    }
+                }
+
+                if (hadNullTopic || dueTopics is null || dueTopics.Count == 0)
+                {
+                    var entry = new DeadlineEntry(retryDeadlineMs, null);
+                    if (_entries.Add(entry))
+                    {
+                        _heap.Enqueue(entry, retryDeadlineMs);
+                    }
+                }
+            }
+
+            _processing = false;
+        }
+    }
+
+    private bool DrainDueLocked(long nowMs, ref List<TopicKey>? dueTopics, ref bool hadNullTopic)
     {
         bool hadDue = false;
         HashSet<TopicKey>? seenTopics = null;
@@ -377,6 +437,10 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                     dueTopics ??= [];
                     dueTopics.Add(topic);
                 }
+            }
+            else
+            {
+                hadNullTopic = true;
             }
         }
 
