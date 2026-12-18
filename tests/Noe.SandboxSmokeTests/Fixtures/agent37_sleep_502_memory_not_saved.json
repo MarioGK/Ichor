@@ -1,0 +1,34 @@
+{
+  "fixture_id": "agent37_sleep_502_memory_not_saved",
+  "provider": "agent37",
+  "plane": "management",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "POST /v1/instances/{id}/sleep when memory checkpoint fails returns 502 memory_not_saved, YET leaves the instance sleeping without memory (next wake will cold-boot and report memory_not_restored).",
+  "request": {
+    "method": "POST",
+    "url": "https://api.agent37.com/v1/instances/ab12cd34ef/sleep",
+    "headers": {
+      "Authorization": "Bearer sk_live_test_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 502,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": {
+        "code": "memory_not_saved",
+        "message": "Instance ab12cd34ef is sleeping without saved memory because memory could not be checkpointed; files are preserved and next wake will boot fresh."
+      }
+    }
+  },
+  "contract_assertions": {
+    "error_envelope": "nested_object",
+    "error_code": "memory_not_saved",
+    "resulting_instance_status": "sleeping",
+    "next_wake_boots_fresh": true
+  }
+}

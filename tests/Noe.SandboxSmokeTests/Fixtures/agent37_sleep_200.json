@@ -1,0 +1,30 @@
+{
+  "fixture_id": "agent37_sleep_200",
+  "provider": "agent37",
+  "plane": "management",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "POST /v1/instances/{id}/sleep returns compact { id, status } ack once asleep (idempotent if already sleeping).",
+  "request": {
+    "method": "POST",
+    "url": "https://api.agent37.com/v1/instances/ab12cd34ef/sleep",
+    "headers": {
+      "Authorization": "Bearer sk_live_test_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": "ab12cd34ef",
+      "status": "sleeping"
+    }
+  },
+  "contract_assertions": {
+    "ack_only": true,
+    "status": "sleeping"
+  }
+}

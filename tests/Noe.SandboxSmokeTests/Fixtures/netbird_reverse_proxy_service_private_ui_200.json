@@ -1,0 +1,80 @@
+{
+  "fixture_id": "netbird_reverse_proxy_service_private_ui_200",
+  "provider": "netbird",
+  "plane": "management",
+  "recorded_from": "openapi-verified-2026-12-18",
+  "live_captured": false,
+  "description": "POST /api/reverse-proxies/services creating the private NetBird-Only UI route (private=true, access_groups required, mutually exclusive with operator auth, targeting anchor private listener).",
+  "request": {
+    "method": "POST",
+    "url": "https://api.netbird.io/api/reverse-proxies/services",
+    "headers": {
+      "Authorization": "Token nbp_test_redacted",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "name": "noe-private-ui",
+      "domain": "noe.proxy.noe.example.com",
+      "mode": "http",
+      "enabled": true,
+      "pass_host_header": true,
+      "rewrite_redirects": false,
+      "private": true,
+      "access_groups": [
+        "grp_noe_team_members"
+      ],
+      "targets": [
+        {
+          "target_id": "chacbco6lnnbn6cg5s01",
+          "target_type": "peer",
+          "path": "/",
+          "access_action": "inherit",
+          "protocol": "https",
+          "host": "100.64.0.10",
+          "port": 8443,
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": "cs8i4ug6lnn4g9hqv7mg",
+      "name": "noe-private-ui",
+      "domain": "noe.proxy.noe.example.com",
+      "mode": "http",
+      "listen_port": 443,
+      "port_auto_assigned": false,
+      "proxy_cluster": "proxy.noe.example.com",
+      "enabled": true,
+      "terminated": false,
+      "pass_host_header": true,
+      "rewrite_redirects": false,
+      "private": true,
+      "access_groups": [
+        "grp_noe_team_members"
+      ],
+      "targets": [
+        {
+          "target_id": "chacbco6lnnbn6cg5s01",
+          "target_type": "peer",
+          "path": "/",
+          "access_action": "inherit",
+          "protocol": "https",
+          "host": "100.64.0.10",
+          "port": 8443,
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "contract_assertions": {
+    "private": true,
+    "operator_auth_absent": true,
+    "separate_from_public_hooks": true
+  }
+}

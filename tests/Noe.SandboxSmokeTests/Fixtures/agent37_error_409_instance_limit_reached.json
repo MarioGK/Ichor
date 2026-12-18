@@ -1,0 +1,64 @@
+{
+  "fixture_id": "agent37_error_409_instance_limit_reached",
+  "provider": "agent37",
+  "plane": "management",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "POST /v1/instances (or /start or /resize) when awake RAM would exceed the workspace tier limit (32/40/200/1000/3200 GB) returns 409 instance_limit_reached.",
+  "request": {
+    "method": "POST",
+    "url": "https://api.agent37.com/v1/instances",
+    "headers": {
+      "Authorization": "Bearer sk_live_test_redacted",
+      "Content-Type": "application/json",
+      "Idempotency-Key": "sbx-create-01947c9e-8b2a-7d10-a3f1-000000000003"
+    },
+    "body": {
+      "template": "noe-sandbox-default@1",
+      "type": "default",
+      "region": "us",
+      "resources": {
+        "cpu": 4,
+        "memory": 16,
+        "disk": 40
+      },
+      "name": "noe-sbx-pool-default-01",
+      "metadata": {
+        "noe_intent_id": "01947c9e-8b2a-7d10-a3f1-000000000001",
+        "noe_pool": "default",
+        "noe_trust_group": "private-core",
+        "noe_generation": "1"
+      },
+      "env": {
+        "NOE_ROLE": "sandbox",
+        "NOE_BOOTSTRAP_TOKEN": "noe_boot_test_one_use_01947c9e",
+        "NOE_ANCHOR_MESH_IP": "100.64.0.10",
+        "NB_USE_NETSTACK_MODE": "true",
+        "NB_SOCKS5_LISTENER_ADDRESS": "127.0.0.1",
+        "NB_SOCKS5_LISTENER_PORT": "1080"
+      },
+      "auto_sleep": true,
+      "idle_timeout_seconds": 3600,
+      "auto_wake": false,
+      "auto_delete_seconds": null,
+      "network": "allow-all"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": {
+        "code": "instance_limit_reached",
+        "message": "Workspace memory limit reached: 32 GB of 40 GB running, this instance needs 16 GB. Stop or sleep an instance to free room."
+      }
+    }
+  },
+  "contract_assertions": {
+    "error_envelope": "nested_object",
+    "error_code": "instance_limit_reached",
+    "remedy": "queue_and_sleep_lru_idle_sandbox"
+  }
+}

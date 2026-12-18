@@ -1,0 +1,44 @@
+{
+  "fixture_id": "agent37_logs_200",
+  "provider": "agent37",
+  "plane": "sandbox_guest",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "GET https://sandbox.agent37.app/v1/instances/{id}/logs?tail=200 uses X-Agent37-Key, works in any state (running/sleeping/stopped/failed), and NEVER wakes a sleeping instance.",
+  "request": {
+    "method": "GET",
+    "url": "https://sandbox.agent37.app/v1/instances/ab12cd34ef/logs?tail=200",
+    "headers": {
+      "X-Agent37-Key": "sk_live_test_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "logs": "[noe-guest] starting role=sandbox port=18420\n[noe-guest] netstack socks5 listening on 127.0.0.1:1080\n[noe-guest] readiness stage=ready\n",
+      "truncated": false,
+      "health": {
+        "running": true,
+        "restart_count": 0,
+        "exit_code": null,
+        "oom_suspected": false,
+        "resource_verdict": {
+          "memory": "healthy",
+          "cpu": "healthy",
+          "disk": "healthy",
+          "overall": "healthy"
+        }
+      },
+      "fetched_at": 1797611460
+    }
+  },
+  "contract_assertions": {
+    "wakes_sleeping_instance": false,
+    "max_tail": 2000,
+    "default_tail": 500
+  }
+}

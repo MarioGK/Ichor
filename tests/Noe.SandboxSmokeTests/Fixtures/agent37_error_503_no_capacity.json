@@ -1,0 +1,65 @@
+{
+  "fixture_id": "agent37_error_503_no_capacity",
+  "provider": "agent37",
+  "plane": "management",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "POST /v1/instances when no host in the requested region can fit the shape returns 503 no_capacity (no region fallback, zero debit, safe to retry with backoff).",
+  "request": {
+    "method": "POST",
+    "url": "https://api.agent37.com/v1/instances",
+    "headers": {
+      "Authorization": "Bearer sk_live_test_redacted",
+      "Content-Type": "application/json",
+      "Idempotency-Key": "sbx-create-01947c9e-8b2a-7d10-a3f1-000000000004"
+    },
+    "body": {
+      "template": "noe-sandbox-default@1",
+      "type": "default",
+      "region": "us",
+      "resources": {
+        "cpu": 4,
+        "memory": 16,
+        "disk": 40
+      },
+      "name": "noe-sbx-pool-default-01",
+      "metadata": {
+        "noe_intent_id": "01947c9e-8b2a-7d10-a3f1-000000000001",
+        "noe_pool": "default",
+        "noe_trust_group": "private-core",
+        "noe_generation": "1"
+      },
+      "env": {
+        "NOE_ROLE": "sandbox",
+        "NOE_BOOTSTRAP_TOKEN": "noe_boot_test_one_use_01947c9e",
+        "NOE_ANCHOR_MESH_IP": "100.64.0.10",
+        "NB_USE_NETSTACK_MODE": "true",
+        "NB_SOCKS5_LISTENER_ADDRESS": "127.0.0.1",
+        "NB_SOCKS5_LISTENER_PORT": "1080"
+      },
+      "auto_sleep": true,
+      "idle_timeout_seconds": 3600,
+      "auto_wake": false,
+      "auto_delete_seconds": null,
+      "network": "allow-all"
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": {
+        "code": "no_capacity",
+        "message": "No host in region us currently has capacity for 4 vCPU / 16 GB RAM. Retry shortly or try a smaller shape."
+      }
+    }
+  },
+  "contract_assertions": {
+    "error_envelope": "nested_object",
+    "error_code": "no_capacity",
+    "retryable": true,
+    "idempotency_key_freed": true
+  }
+}

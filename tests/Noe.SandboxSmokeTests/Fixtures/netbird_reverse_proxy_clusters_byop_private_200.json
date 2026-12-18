@@ -1,0 +1,50 @@
+{
+  "fixture_id": "netbird_reverse_proxy_clusters_byop_private_200",
+  "provider": "netbird",
+  "plane": "management",
+  "recorded_from": "openapi-verified-2026-12-18",
+  "live_captured": false,
+  "description": "GET /api/reverse-proxies/clusters when an account BYOP (or self-hosted embedded) proxy cluster is online with private=true. ValidateDeploymentAsync passes Private capability check.",
+  "request": {
+    "method": "GET",
+    "url": "https://api.netbird.io/api/reverse-proxies/clusters",
+    "headers": {
+      "Authorization": "Token nbp_test_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": [
+      {
+        "id": "chlfq4q5r8kc73b0qjpg",
+        "address": "us.proxy.netbird.io",
+        "type": "shared",
+        "online": true,
+        "connected_proxies": 4,
+        "supports_custom_ports": true,
+        "require_subdomain": true,
+        "supports_crowdsec": true,
+        "private": false
+      },
+      {
+        "id": "cbyop9q5r8kc73b0abcd",
+        "address": "proxy.noe.example.com",
+        "type": "account",
+        "online": true,
+        "connected_proxies": 1,
+        "supports_custom_ports": false,
+        "require_subdomain": false,
+        "supports_crowdsec": false,
+        "private": true
+      }
+    ]
+  },
+  "contract_assertions": {
+    "has_private_capable_cluster": true,
+    "private_cluster_address": "proxy.noe.example.com"
+  }
+}

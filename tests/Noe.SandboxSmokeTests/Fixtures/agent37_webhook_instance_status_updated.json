@@ -1,0 +1,114 @@
+{
+  "fixture_id": "agent37_webhook_instance_status_updated",
+  "provider": "agent37",
+  "plane": "webhook",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "Agent 37 Standard Webhooks registration and signed instance.status.updated deliveries (both normal start and wake with memory_not_restored). Signatures are real HMAC-SHA256 over '{webhook-id}.{webhook-timestamp}.{raw_body}' using the base64-decoded test secret.",
+  "test_signing_secret": "whsec_d1nb6Dba8Dr2G0T7jrkPDFKAC3lvg2LhafAQtDpjafk=",
+  "registration": {
+    "request": {
+      "method": "POST",
+      "url": "https://api.agent37.com/v1/webhooks",
+      "headers": {
+        "Authorization": "Bearer sk_live_test_redacted",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "url": "https://hooks.noe.example.com/hooks/agent37"
+      }
+    },
+    "response": {
+      "status": 201,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "id": "k3m9x2p7qa",
+        "url": "https://hooks.noe.example.com/hooks/agent37",
+        "secret": "whsec_d1nb6Dba8Dr2G0T7jrkPDFKAC3lvg2LhafAQtDpjafk=",
+        "last_failure": null,
+        "created": 1797611000
+      }
+    }
+  },
+  "deliveries": [
+    {
+      "name": "starting_to_running",
+      "request": {
+        "method": "POST",
+        "url": "https://hooks.noe.example.com/hooks/agent37",
+        "headers": {
+          "content-type": "application/json",
+          "webhook-id": "msg_01947c9e-8b2a-7d10-a3f1-000000000010",
+          "webhook-timestamp": "1797622200",
+          "webhook-signature": "v1,S78uIUUvwvTRJ8jBK1tLGwtPe/K3XIu1RbVNHB/zATU="
+        },
+        "raw_body": "{\"type\":\"instance.status.updated\",\"timestamp\":\"2026-12-18T19:30:00.123Z\",\"data\":{\"id\":\"ab12cd34ef\",\"status\":\"running\",\"previous_status\":\"starting\",\"status_reason\":null,\"name\":\"noe-sbx-pool-default-01\",\"metadata\":{\"noe_intent_id\":\"01947c9e-8b2a-7d10-a3f1-000000000001\",\"noe_pool\":\"default\"}}}",
+        "body": {
+          "type": "instance.status.updated",
+          "timestamp": "2026-12-18T19:30:00.123Z",
+          "data": {
+            "id": "ab12cd34ef",
+            "status": "running",
+            "previous_status": "starting",
+            "status_reason": null,
+            "name": "noe-sbx-pool-default-01",
+            "metadata": {
+              "noe_intent_id": "01947c9e-8b2a-7d10-a3f1-000000000001",
+              "noe_pool": "default"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "waking_to_running_memory_not_restored",
+      "request": {
+        "method": "POST",
+        "url": "https://hooks.noe.example.com/hooks/agent37",
+        "headers": {
+          "content-type": "application/json",
+          "webhook-id": "msg_01947c9e-8b2a-7d10-a3f1-000000000011",
+          "webhook-timestamp": "1797624912",
+          "webhook-signature": "v1,mVKJfnbFLsEBv5lbaZMRfZ55oraCBa5yXkIh3a5CLqQ="
+        },
+        "raw_body": "{\"type\":\"instance.status.updated\",\"timestamp\":\"2026-12-18T20:15:12.456Z\",\"data\":{\"id\":\"ab12cd34ef\",\"status\":\"running\",\"previous_status\":\"waking\",\"status_reason\":{\"code\":\"memory_not_restored\",\"message\":\"Wake booted fresh from disk; processes running before sleep were not restored.\",\"operation\":\"wake\",\"at\":1797624912},\"name\":\"noe-sbx-pool-default-01\",\"metadata\":{\"noe_intent_id\":\"01947c9e-8b2a-7d10-a3f1-000000000001\",\"noe_pool\":\"default\"}}}",
+        "body": {
+          "type": "instance.status.updated",
+          "timestamp": "2026-12-18T20:15:12.456Z",
+          "data": {
+            "id": "ab12cd34ef",
+            "status": "running",
+            "previous_status": "waking",
+            "status_reason": {
+              "code": "memory_not_restored",
+              "message": "Wake booted fresh from disk; processes running before sleep were not restored.",
+              "operation": "wake",
+              "at": 1797624912
+            },
+            "name": "noe-sbx-pool-default-01",
+            "metadata": {
+              "noe_intent_id": "01947c9e-8b2a-7d10-a3f1-000000000001",
+              "noe_pool": "default"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "contract_assertions": {
+    "standard_webhooks_spec": true,
+    "replay_window_seconds": 300,
+    "retry_schedule_seconds": [
+      0,
+      1,
+      5
+    ],
+    "response_timeout_seconds": 5,
+    "out_of_order_possible": true,
+    "ordering_field": "timestamp",
+    "dedupe_header": "webhook-id",
+    "max_webhooks_per_workspace": 5
+  }
+}

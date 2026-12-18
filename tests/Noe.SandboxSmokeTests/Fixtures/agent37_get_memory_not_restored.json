@@ -1,0 +1,66 @@
+{
+  "fixture_id": "agent37_get_memory_not_restored",
+  "provider": "agent37",
+  "plane": "management",
+  "recorded_from": "spec-verified-2026-12-18",
+  "live_captured": false,
+  "description": "GET /v1/instances/{id} after a wake that booted fresh reports HTTP 200, status=running, and status_reason.code=memory_not_restored with operation=wake. Cleared on the next lifecycle call.",
+  "request": {
+    "method": "GET",
+    "url": "https://api.agent37.com/v1/instances/ab12cd34ef",
+    "headers": {
+      "Authorization": "Bearer sk_live_test_redacted"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": "ab12cd34ef",
+      "status": "running",
+      "status_reason": {
+        "code": "memory_not_restored",
+        "message": "Wake booted fresh from disk; processes running before sleep were not restored.",
+        "operation": "wake",
+        "at": 1797615012
+      },
+      "template": "noe-sandbox-default@1",
+      "template_revision": 1,
+      "image_ref": null,
+      "image_digest": "sha256:9b2e4c7f1a8d6e3b5c0f2a4d8e7b1c3a9f0e2d4c6b8a1f3e5d7c9a0b2e4f6a8c",
+      "type": "default",
+      "region": "us",
+      "mount_path": "/home/node",
+      "resources": {
+        "cpu": 4,
+        "memory": 16,
+        "disk": 40
+      },
+      "url": "https://ab12cd34ef.agent37.app",
+      "domain_urls": [],
+      "public_ports": [],
+      "name": "noe-sbx-pool-default-01",
+      "metadata": {
+        "noe_intent_id": "01947c9e-8b2a-7d10-a3f1-000000000001",
+        "noe_pool": "default",
+        "noe_trust_group": "private-core",
+        "noe_generation": "1"
+      },
+      "auto_sleep": true,
+      "auto_wake": false,
+      "idle_timeout_seconds": 3600,
+      "auto_delete_seconds": null,
+      "network": "allow-all",
+      "past_due": false,
+      "created": 1797611400
+    }
+  },
+  "contract_assertions": {
+    "memory_not_restored": true,
+    "operation": "wake",
+    "requires_four_stage_rebootstrap": true
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "fixture_id": "netbird_setup_keys_create_200",
+  "provider": "netbird",
+  "plane": "management",
+  "recorded_from": "openapi-verified-2026-12-18",
+  "live_captured": false,
+  "description": "POST /api/setup-keys creating a single-use, non-ephemeral sandbox enrollment key. OpenAPI enforces expires_in minimum=86400 (24h); Noe authority actively revokes unused keys via PUT /api/setup-keys/{id} after <=1h.",
+  "request": {
+    "method": "POST",
+    "url": "https://api.netbird.io/api/setup-keys",
+    "headers": {
+      "Authorization": "Token nbp_test_redacted",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "name": "noe-sbx-ab12cd34ef-gen1",
+      "type": "one-off",
+      "expires_in": 86400,
+      "auto_groups": [
+        "grp_noe_sandboxes_private"
+      ],
+      "usage_limit": 1,
+      "ephemeral": false,
+      "allow_extra_dns_labels": false
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": "2531583362",
+      "key": "A616097E-FCF0-48FA-9354-CA4A61142761",
+      "name": "noe-sbx-ab12cd34ef-gen1",
+      "expires": "2026-12-19T19:30:00Z",
+      "type": "one-off",
+      "valid": true,
+      "revoked": false,
+      "used_times": 0,
+      "last_used": "0001-01-01T00:00:00Z",
+      "state": "valid",
+      "auto_groups": [
+        "grp_noe_sandboxes_private"
+      ],
+      "updated_at": "2026-12-18T19:30:00Z",
+      "usage_limit": 1,
+      "ephemeral": false,
+      "allow_extra_dns_labels": false
+    }
+  },
+  "contract_assertions": {
+    "expires_in_openapi_min_seconds": 86400,
+    "expires_in_openapi_max_seconds": 31536000,
+    "ephemeral": false,
+    "usage_limit": 1,
+    "plaintext_key_returned_once": true
+  }
+}
