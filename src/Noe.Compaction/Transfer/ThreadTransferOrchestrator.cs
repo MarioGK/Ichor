@@ -290,9 +290,17 @@ public sealed class ThreadTransferOrchestrator(
 
     private async ValueTask ConfirmAsync(ThreadTransferRecord row, DestinationReceipt receipt, CancellationToken ct)
     {
-        var effect = await ledger.PlanAsync(ThreadTransferReconciler.Intent(row), ct);
-        if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
-            await ledger.ConfirmAsync(effect.EffectId, ThreadTransferReconciler.Evidence(receipt), ct);
+        // A promoted follower can have a replicated commit without a local dispatch.
+        var intent = ThreadTransferReconciler.Intent(row);
+        await foreach (var effect in ledger.ListUnsettledAsync(ct))
+        {
+            if (effect.IntentKey != intent.IntentKey) continue;
+            if (effect.EffectKind != intent.EffectKind || effect.PayloadJson != intent.PayloadJson)
+                throw new EffectIntentConflictException(intent.IntentKey);
+            if (effect.EffectState is EffectState.Dispatched or EffectState.OutcomeUnknown)
+                await ledger.ConfirmAsync(effect.EffectId, ThreadTransferReconciler.Evidence(receipt), ct);
+            return;
+        }
     }
 
     private async ValueTask<Result> SaveAsync(TransferFence fence, TransferSnapshot next, CancellationToken ct)

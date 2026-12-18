@@ -225,10 +225,25 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
 
     private static void InsertCommitted(IWriteUnit unit, CommittedCommand entry, TransferCommitPayload payload)
     {
+        var committedAt = DateTimeOffset.FromUnixTimeMilliseconds(entry.CommittedAtMs);
+        // The unique in-flight index permits one private reservation on a former authority.
+        // A pending submission has an unknown outcome and must still block conflicting replay.
+        using var reservation = Command(unit, """
+            SELECT transfer_id FROM thread_transfers
+            WHERE thread_id=$thread AND transfer_id<>$id AND from_epoch<=$epoch AND authority_term<$term
+                AND state NOT IN ('source_retired','rolled_back','failed')
+            """, ("$thread", payload.ThreadId.Value), ("$id", payload.TransferId.Value),
+            ("$epoch", payload.FromEpoch.Value), ("$term", entry.Term.Value));
+        if (reservation.ExecuteScalar() is string id && Read(unit, new(id)) is { CommitPending: false } stale &&
+            TransferStateMachine.CanAbort(stale.Record.State))
+        {
+            var rollback = stale.Record.Abort(entry.Term, committedAt, $"Superseded by committed transfer {payload.TransferId}.");
+            Save(unit, stale, stale with { Record = rollback.Value }, null);
+        }
+
         // Preparation-only options are absent from xfer.commit and never used after commit.
         var request = new TransferRequest(payload.TransferId, entry.Command.CommandId, payload.ThreadId, payload.FromPeer,
-            payload.FromEpoch, payload.OwnerPeerId, TransferTrigger.UserRequest, false,
-            DateTimeOffset.FromUnixTimeMilliseconds(entry.CommittedAtMs));
+            payload.FromEpoch, payload.OwnerPeerId, TransferTrigger.UserRequest, false, committedAt);
         var record = ThreadTransferRecord.Start(request, entry.Term) with
         {
             State = TransferState.OwnershipCommitted, PackageDigest = payload.PackageDigest

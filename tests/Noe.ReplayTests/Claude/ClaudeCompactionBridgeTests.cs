@@ -540,6 +540,32 @@ public sealed class ClaudeCompactionBridgeTests
         Assert.Equal(["Spliced/True", "swap", "PointerSwapped/True", "Completed/True"], events);
     }
 
+    [Fact]
+    public async Task VisibleCompletedIntentRequiresDirectorySyncBeforeMarkAdopted()
+    {
+        using var r = new Replay();
+        r.Ready();
+        var pointers = new Pointers(r);
+        int attempts = 0;
+        bool fail = true;
+        var sync = new ObservedSync(directory =>
+        {
+            Assert.Equal(r.Root, directory);
+            if (r.Store.Load(r.Copy)?.State != Completed) return;
+            attempts++;
+            if (fail) throw new IOException("Completed rename not durable");
+        });
+        var bridge = new ClaudeCompactionBridge(r.Root, [r.Version], title: Title, sync: sync);
+        Assert.True((await bridge.StageAsync(r.Copy, r.Cursor, Exited)).IsSuccess);
+        Assert.Equal(NeedsYouBlockNativeCompact, bridge.Recover(r.Copy, pointers));
+        Assert.Equal(Completed, r.Store.Load(r.Copy)!.State);
+        Assert.Equal(NeedsYouBlockNativeCompact, bridge.Recover(r.Copy, pointers));
+        fail = false;
+        Assert.Equal(MarkAdopted, bridge.Recover(r.Copy, pointers));
+        Assert.Equal(3, attempts);
+        Assert.Equal(1, pointers.Swaps);
+    }
+
     private sealed class Intercept(IClaudeAdoptionStore store, Action<ClaudeAdoptionIntent> beforeSave) : IClaudeAdoptionStore
     {
         public ClaudeAdoptionIntent? Load(Guid id) => store.Load(id);

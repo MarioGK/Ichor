@@ -39,7 +39,10 @@ public sealed partial class ClaudeCompactionBridge
             if (intent.State == Completed)
             {
                 if (pointer != intent.SplicedPath) return Keep;
-                return _files.MatchesCommittedSplice(intent) ? MarkAdopted : NeedsYouBlockNativeCompact;
+                if (!_files.MatchesCommittedSplice(intent)) return NeedsYouBlockNativeCompact;
+                // Completed may be visible after a rename whose directory sync failed.
+                _files.SyncDirectory();
+                return MarkAdopted;
             }
             if (pointer != intent.SourcePath && pointer != intent.SplicedPath)
                 return NeedsYouBlockNativeCompact;

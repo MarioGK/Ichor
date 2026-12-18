@@ -16,6 +16,22 @@ public sealed class WorktreeManagerTests : IDisposable
 
     public void Dispose() => _temp.Delete(recursive: true);
 
+    [Fact]
+    public void DirectorySyncFlushesExistingDirectoriesAndReportsOpenFailures()
+    {
+        var sync = DirectorySync.Default;
+        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() || OperatingSystem.IsWindows()))
+        {
+            Assert.Throws<PlatformNotSupportedException>(() => sync.SyncDirectory(_temp.FullName));
+            return;
+        }
+
+        sync.SyncDirectory(_temp.FullName);
+        var error = Assert.Throws<IOException>(() => sync.SyncDirectory(Root));
+        Assert.Contains(Root, error.Message);
+        Assert.NotEqual(0, Assert.IsType<System.ComponentModel.Win32Exception>(error.InnerException).NativeErrorCode);
+    }
+
     private async Task<string> GitAsync(string repo, params string[] args)
     {
         var result = await _runner.RunAsync(repo, args);
