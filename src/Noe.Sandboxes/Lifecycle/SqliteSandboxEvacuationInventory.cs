@@ -40,6 +40,10 @@ public sealed class SqliteSandboxEvacuationInventory(SandboxLifecycleStore store
                         (next.CommittedByteEnd == old.CommittedByteEnd && next.LastFrameSha256 != old.LastFrameSha256))))
                         return false;
 
+                    bool expanded = next.GitRefs.Except(old.GitRefs, StringComparer.Ordinal).Any() ||
+                        (next.HasDirtyWorktree && !old.HasDirtyWorktree);
+                    if (expanded && next.GitBundleDigest == old.GitBundleDigest)
+                        threads[old.ThreadId] = next = next with { GitBundleDigest = null };
                     if (supersede)
                         continue;
                     // A changed transfer package could silently replace dirty files. Require an
@@ -53,7 +57,7 @@ public sealed class SqliteSandboxEvacuationInventory(SandboxLifecycleStore store
                         CheckpointGaps = old.CheckpointGaps.Union(next.CheckpointGaps).ToArray(),
                         GitRefs = old.GitRefs.Union(next.GitRefs).ToArray(),
                         HasDirtyWorktree = old.HasDirtyWorktree || next.HasDirtyWorktree,
-                        GitBundleDigest = next.GitBundleDigest ?? old.GitBundleDigest
+                        GitBundleDigest = next.GitBundleDigest ?? (expanded ? null : old.GitBundleDigest)
                     };
                 }
                 if (supersede)

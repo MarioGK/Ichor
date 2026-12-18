@@ -22,137 +22,125 @@ public interface IBootstrapTokenStore
         DateTimeOffset nowUtc,
         PeerId? expectedPeerId = null,
         JournalGeneration? expectedGeneration = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        SandboxExternalId? expectedExternalId = null);
 
     ValueTask<BootstrapTokenRecord?> GetRecordAsync(SandboxId sandboxId, CancellationToken ct = default);
+    ValueTask<IReadOnlyList<BootstrapCleanup>> PendingAsync(Sha256Digest? tokenHash, CancellationToken ct);
+    ValueTask ConfirmAsync(Sha256Digest tokenHash, BootstrapCleanupAction action, CancellationToken ct);
 }
 
-/// <summary>
-/// Thread-safe in-memory <see cref="IBootstrapTokenStore"/> holding only SHA-256 hashes (never raw tokens).
-/// </summary>
+public enum BootstrapCleanupAction { SetupKeyRevocation, EnvCleanup }
+
+public sealed record BootstrapCleanup(Sha256Digest TokenHash, SandboxId SandboxId, string? SetupKeyId,
+    SandboxExternalId? ExternalId)
+{
+    internal static BootstrapCleanup For(BootstrapTokenRecord record) =>
+        new(record.TokenHash, record.SandboxId, string.IsNullOrWhiteSpace(record.MeshSetupKeyId) ? null : record.MeshSetupKeyId,
+            record.ExternalId);
+
+    internal BootstrapCleanup Confirm(BootstrapCleanupAction action) => action switch
+    {
+        BootstrapCleanupAction.SetupKeyRevocation => this with { SetupKeyId = null },
+        BootstrapCleanupAction.EnvCleanup => this with { ExternalId = null },
+        _ => throw new ArgumentOutOfRangeException(nameof(action))
+    };
+}
+
+internal static class BootstrapRedemption
+{
+    public static void Validate(BootstrapTokenRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.SandboxId == default || record.PeerId == default || record.Generation == default ||
+            record.ExternalId is { } external && external == default || record.TokenHash == default || record.IsRedeemed)
+            throw new ArgumentException("An unused token and complete sandbox binding are required.", nameof(record));
+    }
+
+    public static BootstrapRedemptionResult Check(BootstrapTokenRecord? record, SandboxId id, ReadOnlyMemory<byte> hash,
+        DateTimeOffset now, PeerId? peer, JournalGeneration? generation, SandboxExternalId? external)
+    {
+        if (record is null)
+            return new(BootstrapRedemptionStatus.NotFound, FailureReason: "No bootstrap token record.");
+        if (!CryptographicOperations.FixedTimeEquals(hash.Span, Convert.FromHexString(record.TokenHash.Value)))
+            return new(BootstrapRedemptionStatus.InvalidToken, FailureReason: "Token digest mismatch.");
+        if (id == default || id != record.SandboxId || peer is null || peer.Value == default || peer != record.PeerId ||
+            generation is null || generation.Value == default || generation != record.Generation ||
+            external.HasValue && external != record.ExternalId)
+            return new(BootstrapRedemptionStatus.BindingMismatch, FailureReason: "Bootstrap token binding mismatch.");
+        if (record.IsRedeemed)
+            return new(BootstrapRedemptionStatus.AlreadyRedeemed, record, "Token already redeemed.");
+        if (now >= record.ExpiresAtUtc)
+            return new(BootstrapRedemptionStatus.Expired, record, "Token expired.");
+        return new(BootstrapRedemptionStatus.Succeeded, record with { IsRedeemed = true, RedeemedAtUtc = now });
+    }
+}
+
 public sealed class InMemoryBootstrapTokenStore : IBootstrapTokenStore
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, StoredEntry> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<SandboxId, BootstrapTokenRecord> _entries = [];
+    private readonly Dictionary<Sha256Digest, BootstrapCleanup> _pending = [];
 
     public ValueTask StoreAsync(BootstrapTokenRecord record, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(record);
+        BootstrapRedemption.Validate(record);
         ct.ThrowIfCancellationRequested();
-
-        if (string.IsNullOrEmpty(record.SandboxId.Value))
-            throw new ArgumentException("SandboxId is required.", nameof(record));
-
-        if (string.IsNullOrEmpty(record.TokenHash.Value))
-            throw new ArgumentException("TokenHash is required.", nameof(record));
-
-        byte[] hashBytes = Convert.FromHexString(record.TokenHash.Value);
-        if (hashBytes.Length != SHA256.HashSizeInBytes)
-            throw new ArgumentException("TokenHash must be a 32-byte SHA-256 hex digest.", nameof(record));
-
         lock (_gate)
-        {
-            _entries[record.SandboxId.Value] = new StoredEntry(record, hashBytes);
-        }
-
+            _entries[record.SandboxId] = record;
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<BootstrapRedemptionResult> TryRedeemAsync(
-        SandboxId sandboxId,
-        ReadOnlyMemory<byte> presentedTokenSha256,
-        DateTimeOffset nowUtc,
-        PeerId? expectedPeerId = null,
-        JournalGeneration? expectedGeneration = null,
-        CancellationToken ct = default)
+    public ValueTask<BootstrapRedemptionResult> TryRedeemAsync(SandboxId sandboxId,
+        ReadOnlyMemory<byte> presentedTokenSha256, DateTimeOffset nowUtc, PeerId? expectedPeerId = null,
+        JournalGeneration? expectedGeneration = null, CancellationToken ct = default, SandboxExternalId? expectedExternalId = null)
     {
         ct.ThrowIfCancellationRequested();
-
-        if (string.IsNullOrEmpty(sandboxId.Value) || presentedTokenSha256.Length != SHA256.HashSizeInBytes)
-        {
-            return ValueTask.FromResult(new BootstrapRedemptionResult(
-                BootstrapRedemptionStatus.InvalidToken,
-                FailureReason: "Bootstrap token presentation is invalid."));
-        }
-
         lock (_gate)
         {
-            if (!_entries.TryGetValue(sandboxId.Value, out StoredEntry? entry))
+            var result = BootstrapRedemption.Check(_entries.GetValueOrDefault(sandboxId), sandboxId,
+                presentedTokenSha256, nowUtc, expectedPeerId, expectedGeneration, expectedExternalId);
+            if (result.Succeeded && result.Record is { } record)
             {
-                return ValueTask.FromResult(new BootstrapRedemptionResult(
-                    BootstrapRedemptionStatus.NotFound,
-                    FailureReason: $"No bootstrap token record exists for sandbox '{sandboxId.Value}'."));
+                _entries[sandboxId] = record;
+                _pending[record.TokenHash] = BootstrapCleanup.For(record);
             }
-
-            BootstrapTokenRecord record = entry.Record;
-
-            if (record.IsRedeemed)
-            {
-                return ValueTask.FromResult(new BootstrapRedemptionResult(
-                    BootstrapRedemptionStatus.AlreadyRedeemed,
-                    Record: record,
-                    FailureReason: $"Bootstrap token for sandbox '{sandboxId.Value}' has already been redeemed."));
-            }
-
-            if (nowUtc >= record.ExpiresAtUtc)
-            {
-                return ValueTask.FromResult(new BootstrapRedemptionResult(
-                    BootstrapRedemptionStatus.Expired,
-                    Record: record,
-                    FailureReason: $"Bootstrap token for sandbox '{sandboxId.Value}' expired at {record.ExpiresAtUtc:O}."));
-            }
-
-            if (expectedPeerId is { } peer && peer != record.PeerId)
-            {
-                return ValueTask.FromResult(new BootstrapRedemptionResult(
-                    BootstrapRedemptionStatus.BindingMismatch,
-                    Record: record,
-                    FailureReason: $"Bootstrap token peer binding mismatch for sandbox '{sandboxId.Value}'."));
-            }
-
-            if (expectedGeneration is { } gen && gen != record.Generation)
-            {
-                return ValueTask.FromResult(new BootstrapRedemptionResult(
-                    BootstrapRedemptionStatus.BindingMismatch,
-                    Record: record,
-                    FailureReason: $"Bootstrap token generation binding mismatch for sandbox '{sandboxId.Value}'."));
-            }
-
-            bool matched = CryptographicOperations.FixedTimeEquals(presentedTokenSha256.Span, entry.HashBytes);
-            if (!matched)
-            {
-                return ValueTask.FromResult(new BootstrapRedemptionResult(
-                    BootstrapRedemptionStatus.InvalidToken,
-                    FailureReason: $"Bootstrap token digest mismatch for sandbox '{sandboxId.Value}'."));
-            }
-
-            // Atomically invalidate before releasing the lock so concurrent or repeat redemptions always fail.
-            BootstrapTokenRecord redeemed = record with
-            {
-                IsRedeemed = true,
-                RedeemedAtUtc = nowUtc
-            };
-            _entries[sandboxId.Value] = entry with { Record = redeemed };
-
-            return ValueTask.FromResult(new BootstrapRedemptionResult(
-                BootstrapRedemptionStatus.Succeeded,
-                Record: redeemed));
+            return ValueTask.FromResult(result);
         }
     }
 
     public ValueTask<BootstrapTokenRecord?> GetRecordAsync(SandboxId sandboxId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrEmpty(sandboxId.Value))
-            return ValueTask.FromResult<BootstrapTokenRecord?>(null);
-
         lock (_gate)
-        {
-            return ValueTask.FromResult(_entries.TryGetValue(sandboxId.Value, out StoredEntry? entry) ? entry.Record : null);
-        }
+            return ValueTask.FromResult(_entries.GetValueOrDefault(sandboxId));
     }
 
-    private sealed record StoredEntry(BootstrapTokenRecord Record, byte[] HashBytes);
+    public ValueTask<IReadOnlyList<BootstrapCleanup>> PendingAsync(Sha256Digest? tokenHash, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+            return ValueTask.FromResult<IReadOnlyList<BootstrapCleanup>>(_pending.Values
+                .Where(x => (tokenHash == null || x.TokenHash == tokenHash) && (x.ExternalId != null || x.SetupKeyId != null))
+                .ToArray());
+    }
+
+    public ValueTask ConfirmAsync(Sha256Digest tokenHash, BootstrapCleanupAction action, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (_pending.TryGetValue(tokenHash, out var pending))
+            {
+                var remaining = pending.Confirm(action);
+                if (remaining.ExternalId is null && remaining.SetupKeyId is null)
+                    _pending.Remove(tokenHash);
+                else
+                    _pending[tokenHash] = remaining;
+            }
+        }
+        return ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>
@@ -256,197 +244,90 @@ public interface ISandboxStateTracker
     ValueTask<IReadOnlyList<TrackedSandboxState>> ListAllAsync(CancellationToken ct = default);
 }
 
-/// <summary>
-/// Thread-safe in-memory <see cref="ISandboxStateTracker"/>.
-/// </summary>
-public sealed class InMemorySandboxStateTracker : ISandboxStateTracker
+/// <summary>Each update runs under the store lock or in one SQLite write transaction.</summary>
+public abstract class SandboxStateTracker : ISandboxStateTracker
+{
+    public abstract ValueTask<TrackedSandboxState?> GetAsync(SandboxExternalId externalId, CancellationToken ct = default);
+    public abstract ValueTask<IReadOnlyList<TrackedSandboxState>> ListAllAsync(CancellationToken ct = default);
+    protected abstract ValueTask<bool> UpdateAsync(SandboxExternalId id,
+        Func<TrackedSandboxState?, TrackedSandboxState?> update, CancellationToken ct);
+
+    public async ValueTask UpsertAsync(TrackedSandboxState state, CancellationToken ct = default) =>
+        await UpdateAsync(state.ExternalId, old => old?.LastStatusTimestampUtc is { } last &&
+            (state.LastStatusTimestampUtc is null || state.LastStatusTimestampUtc < last) ? null : state, ct);
+
+    public ValueTask<bool> TryApplyWebhookStatusAsync(SandboxExternalId externalId, SandboxState newState,
+        DateTimeOffset eventTimestampUtc, bool memoryNotRestored, string? statusReasonCode, string? statusReasonMessage,
+        DateTimeOffset observedAtUtc, CancellationToken ct = default) =>
+        UpdateAsync(externalId, old =>
+        {
+            if (old?.LastStatusTimestampUtc >= eventTimestampUtc)
+                return null;
+            var previous = old ?? new TrackedSandboxState(externalId, newState, observedAtUtc);
+            return previous with
+            {
+                State = newState,
+                LastStatusTimestampUtc = eventTimestampUtc,
+                UpdatedAtUtc = observedAtUtc,
+                MemoryNotRestored = memoryNotRestored,
+                InMemoryProcessesLost = memoryNotRestored || (previous.InMemoryProcessesLost && newState != SandboxState.Sleeping),
+                RequiresColdWakeResync = memoryNotRestored || (previous.RequiresColdWakeResync && newState == SandboxState.Running),
+                LastStatusReasonCode = statusReasonCode,
+                LastStatusReasonMessage = statusReasonMessage,
+                LastReadinessStage = newState is SandboxState.Sleeping or SandboxState.Stopped or SandboxState.Deleted || memoryNotRestored
+                    ? GuestReadinessStage.Unknown : previous.LastReadinessStage
+            };
+        }, ct);
+
+    public async ValueTask MarkColdWakeAsync(SandboxExternalId externalId, string? statusReasonCode,
+        string? statusReasonMessage, DateTimeOffset observedAtUtc, CancellationToken ct = default) =>
+        await UpdateAsync(externalId, old => (old ?? new TrackedSandboxState(externalId, SandboxState.Running, observedAtUtc)) with
+        {
+            State = SandboxState.Running, UpdatedAtUtc = observedAtUtc, MemoryNotRestored = true,
+            InMemoryProcessesLost = true, RequiresColdWakeResync = true, LastReadinessStage = GuestReadinessStage.Unknown,
+            LastStatusReasonCode = statusReasonCode ?? "memory_not_restored", LastStatusReasonMessage = statusReasonMessage
+        }, ct);
+
+    public async ValueTask ClearColdWakeResyncPendingAsync(SandboxExternalId externalId, DateTimeOffset observedAtUtc,
+        CancellationToken ct = default) => await UpdateAsync(externalId, old => old is null ? null :
+            old with { RequiresColdWakeResync = false, UpdatedAtUtc = observedAtUtc }, ct);
+
+    public async ValueTask MarkReadinessStageAsync(SandboxExternalId externalId, GuestReadinessStage stage,
+        DateTimeOffset observedAtUtc, CancellationToken ct = default) =>
+        await UpdateAsync(externalId, old => (old ?? new TrackedSandboxState(externalId, SandboxState.Running, observedAtUtc)) with
+            { LastReadinessStage = stage, UpdatedAtUtc = observedAtUtc }, ct);
+}
+
+public sealed class InMemorySandboxStateTracker : SandboxStateTracker
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, TrackedSandboxState> _states = new(StringComparer.Ordinal);
+    private readonly Dictionary<SandboxExternalId, TrackedSandboxState> _states = [];
 
-    public ValueTask<TrackedSandboxState?> GetAsync(SandboxExternalId externalId, CancellationToken ct = default)
+    public override ValueTask<TrackedSandboxState?> GetAsync(SandboxExternalId externalId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrEmpty(externalId.Value))
-            return ValueTask.FromResult<TrackedSandboxState?>(null);
-
         lock (_gate)
-        {
-            return ValueTask.FromResult(_states.TryGetValue(externalId.Value, out TrackedSandboxState? state) ? state : null);
-        }
+            return ValueTask.FromResult(_states.GetValueOrDefault(externalId));
     }
 
-    public ValueTask UpsertAsync(TrackedSandboxState state, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(state);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_gate)
-        {
-            _states[state.ExternalId.Value] = state;
-        }
-
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask<bool> TryApplyWebhookStatusAsync(
-        SandboxExternalId externalId,
-        SandboxState newState,
-        DateTimeOffset eventTimestampUtc,
-        bool memoryNotRestored,
-        string? statusReasonCode,
-        string? statusReasonMessage,
-        DateTimeOffset observedAtUtc,
-        CancellationToken ct = default)
+    protected override ValueTask<bool> UpdateAsync(SandboxExternalId id,
+        Func<TrackedSandboxState?, TrackedSandboxState?> update, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-
         lock (_gate)
         {
-            if (_states.TryGetValue(externalId.Value, out TrackedSandboxState? existing))
-            {
-                if (existing.LastStatusTimestampUtc is { } lastTs && eventTimestampUtc <= lastTs)
-                    return ValueTask.FromResult(false);
-
-                bool lostMemory = memoryNotRestored || (existing.InMemoryProcessesLost && newState != SandboxState.Sleeping);
-                bool requiresResync = memoryNotRestored || (existing.RequiresColdWakeResync && newState == SandboxState.Running);
-
-                _states[externalId.Value] = existing with
-                {
-                    State = newState,
-                    LastStatusTimestampUtc = eventTimestampUtc,
-                    UpdatedAtUtc = observedAtUtc,
-                    MemoryNotRestored = memoryNotRestored,
-                    InMemoryProcessesLost = lostMemory,
-                    RequiresColdWakeResync = requiresResync,
-                    LastStatusReasonCode = statusReasonCode,
-                    LastStatusReasonMessage = statusReasonMessage,
-                    LastReadinessStage = newState is SandboxState.Sleeping or SandboxState.Stopped or SandboxState.Deleted || memoryNotRestored
-                        ? GuestReadinessStage.Unknown
-                        : existing.LastReadinessStage
-                };
-                return ValueTask.FromResult(true);
-            }
-
-            _states[externalId.Value] = new TrackedSandboxState(
-                ExternalId: externalId,
-                State: newState,
-                UpdatedAtUtc: observedAtUtc,
-                LastStatusTimestampUtc: eventTimestampUtc,
-                MemoryNotRestored: memoryNotRestored,
-                InMemoryProcessesLost: memoryNotRestored,
-                RequiresColdWakeResync: memoryNotRestored,
-                LastReadinessStage: GuestReadinessStage.Unknown,
-                LastStatusReasonCode: statusReasonCode,
-                LastStatusReasonMessage: statusReasonMessage);
-
+            if (update(_states.GetValueOrDefault(id)) is not { } state)
+                return ValueTask.FromResult(false);
+            _states[id] = state;
             return ValueTask.FromResult(true);
         }
     }
 
-    public ValueTask MarkColdWakeAsync(
-        SandboxExternalId externalId,
-        string? statusReasonCode,
-        string? statusReasonMessage,
-        DateTimeOffset observedAtUtc,
-        CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_gate)
-        {
-            if (_states.TryGetValue(externalId.Value, out TrackedSandboxState? existing))
-            {
-                _states[externalId.Value] = existing with
-                {
-                    State = SandboxState.Running,
-                    UpdatedAtUtc = observedAtUtc,
-                    MemoryNotRestored = true,
-                    InMemoryProcessesLost = true,
-                    RequiresColdWakeResync = true,
-                    LastReadinessStage = GuestReadinessStage.Unknown,
-                    LastStatusReasonCode = statusReasonCode ?? "memory_not_restored",
-                    LastStatusReasonMessage = statusReasonMessage
-                };
-            }
-            else
-            {
-                _states[externalId.Value] = new TrackedSandboxState(
-                    ExternalId: externalId,
-                    State: SandboxState.Running,
-                    UpdatedAtUtc: observedAtUtc,
-                    MemoryNotRestored: true,
-                    InMemoryProcessesLost: true,
-                    RequiresColdWakeResync: true,
-                    LastReadinessStage: GuestReadinessStage.Unknown,
-                    LastStatusReasonCode: statusReasonCode ?? "memory_not_restored",
-                    LastStatusReasonMessage: statusReasonMessage);
-            }
-        }
-
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask ClearColdWakeResyncPendingAsync(
-        SandboxExternalId externalId,
-        DateTimeOffset observedAtUtc,
-        CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_gate)
-        {
-            if (_states.TryGetValue(externalId.Value, out TrackedSandboxState? existing))
-            {
-                _states[externalId.Value] = existing with
-                {
-                    RequiresColdWakeResync = false,
-                    UpdatedAtUtc = observedAtUtc
-                };
-            }
-        }
-
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask MarkReadinessStageAsync(
-        SandboxExternalId externalId,
-        GuestReadinessStage stage,
-        DateTimeOffset observedAtUtc,
-        CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_gate)
-        {
-            if (_states.TryGetValue(externalId.Value, out TrackedSandboxState? existing))
-            {
-                _states[externalId.Value] = existing with
-                {
-                    LastReadinessStage = stage,
-                    UpdatedAtUtc = observedAtUtc
-                };
-            }
-            else
-            {
-                _states[externalId.Value] = new TrackedSandboxState(
-                    ExternalId: externalId,
-                    State: SandboxState.Running,
-                    UpdatedAtUtc: observedAtUtc,
-                    LastReadinessStage: stage);
-            }
-        }
-
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask<IReadOnlyList<TrackedSandboxState>> ListAllAsync(CancellationToken ct = default)
+    public override ValueTask<IReadOnlyList<TrackedSandboxState>> ListAllAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
-        {
             return ValueTask.FromResult<IReadOnlyList<TrackedSandboxState>>([.. _states.Values]);
-        }
     }
 }
 
@@ -462,6 +343,8 @@ public interface IAgent37InboxReceiptStore
     ValueTask<bool> TryRecordAsync(InboxReceiptEntity receipt, CancellationToken ct = default);
 
     ValueTask<InboxReceiptEntity?> GetByWebhookIdAsync(string webhookId, CancellationToken ct = default);
+    ValueTask<bool> IsProjectedAsync(string webhookId, CancellationToken ct);
+    ValueTask MarkProjectedAsync(string webhookId, CancellationToken ct);
 }
 
 /// <summary>
@@ -471,6 +354,23 @@ public sealed class InMemoryAgent37InboxReceiptStore : IAgent37InboxReceiptStore
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, InboxReceiptEntity> _receipts = new(StringComparer.Ordinal);
+
+    private readonly HashSet<string> _projected = new(StringComparer.Ordinal);
+
+    public ValueTask<bool> IsProjectedAsync(string webhookId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+            return ValueTask.FromResult(_projected.Contains(webhookId));
+    }
+
+    public ValueTask MarkProjectedAsync(string webhookId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+            _projected.Add(webhookId);
+        return ValueTask.CompletedTask;
+    }
 
     public ValueTask<bool> TryRecordAsync(InboxReceiptEntity receipt, CancellationToken ct = default)
     {

@@ -30,6 +30,7 @@ public sealed class SqliteRestoreDrillGate(SandboxEvacuationOptions options) : I
         return latest is { Outcome: "passed", IntegrityOk: true, NewIncarnationMinted: true } &&
             !string.IsNullOrWhiteSpace(latest.BackupManifestId) &&
             latest.ExecutedAtMs <= now.ToUnixTimeMilliseconds() &&
-            latest.ExecutedAtMs > now.ToUnixTimeMilliseconds() - options.RestoreDrillMaxAge.TotalMilliseconds;
+            latest.ExecutedAtMs > now.ToUnixTimeMilliseconds() -
+                Math.Min(options.RestoreDrillMaxAge.TotalMilliseconds, TimeSpan.FromDays(7).TotalMilliseconds);
     }
 }

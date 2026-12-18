@@ -366,7 +366,7 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task UnverifiedT21DeadlineOnlyEvaluatesAnOtherwiseEligibleSandbox()
+    public async Task UnverifiedT21RearmsDeadlineForAnOtherwiseEligibleSandbox()
     {
         _gate.IsVerified(Arg.Any<IWriteUnit>(), Id, Generation, Arg.Any<DateTimeOffset>()).Returns(false);
         var proof = await ReplicateAsync(await PublishAsync());
@@ -384,8 +384,9 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
         {
             _clock.SetUtcNow(due.Value);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            while ((await Store.GetStatusAsync(Id, timeout.Token)).DeadlineUtc.HasValue)
+            while ((await Store.GetStatusAsync(Id, timeout.Token)).DeadlineUtc == due)
                 await Task.Delay(10, timeout.Token);
+            Assert.True((await Store.GetStatusAsync(Id)).DeadlineUtc > due);
         }
         finally { await worker.StopAsync(default); }
         Assert.Equal(SandboxState.Sleeping, (await Store.GetStatusAsync(Id)).State);
@@ -450,6 +451,7 @@ public sealed class EvacuatedSandboxRestoreDrillTests : IAsyncLifetime
         Assert.True((await Evacuation.RecordAckAsync(withoutGit)).IsSuccess);
         await AssertRefusedAsync("Git/transfer package acknowledgement required");
 
+        proof = proof with { Ack = proof.Ack with { AcknowledgedAtUtc = proof.Ack.AcknowledgedAtUtc.AddMilliseconds(1) } };
         Assert.True((await Evacuation.RecordAckAsync(proof)).IsSuccess);
         var complete = (await Evacuation.BuildManifestAsync(Id, default)).Value;
         Assert.True(proof.Ack.IsCompleteFor(complete));
