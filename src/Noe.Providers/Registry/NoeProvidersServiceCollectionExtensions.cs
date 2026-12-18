@@ -60,6 +60,8 @@ public static class NoeProvidersServiceCollectionExtensions
             });
             services.TryAddKeyedSingleton<INoeProviderAdapter>("direct-api", (sp, _) =>
                 sp.GetRequiredService<DirectApiProviderAdapter>());
+            services.AddSingleton<INoeProviderAdapter>(sp =>
+                sp.GetRequiredKeyedService<INoeProviderAdapter>("direct-api"));
         }
 
         return services;

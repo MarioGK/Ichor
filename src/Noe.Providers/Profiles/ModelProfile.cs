@@ -91,9 +91,9 @@ internal static class ModelFamilies
 {
     public static ModelFamily Classify(ModelRef model)
     {
-        var id = model.Id.ToLowerInvariant();
         var bare = model.BareId.ToLowerInvariant();
-        if (id.StartsWith("fireworks/", StringComparison.Ordinal) && bare.Contains("ember", StringComparison.Ordinal))
+        if (model.Id.Contains("fireworks/", StringComparison.OrdinalIgnoreCase)
+            && bare.Contains("ember", StringComparison.Ordinal))
         {
             return ModelFamily.FireworksEmber;
         }

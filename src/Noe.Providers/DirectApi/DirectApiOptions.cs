@@ -45,6 +45,12 @@ public sealed record DirectApiOptions
 
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>Maximum allowed characters for a single SSE line before failing closed with a protocol error.</summary>
+    public int MaxSseLineChars { get; init; } = DirectApiSseParser.DefaultMaxSseLineChars;
+
+    /// <summary>Maximum allowed characters for a single SSE frame payload before failing closed with a protocol error.</summary>
+    public int MaxSseFrameChars { get; init; } = DirectApiSseParser.DefaultMaxSseFrameChars;
+
     /// <summary>Maps a <see cref="Noe.Contracts.Providers.ModelProfileRef.ProfileId"/> to a canonical <see cref="ModelRef"/>.</summary>
     public IReadOnlyDictionary<string, string>? ProfileModelMap { get; init; }
 

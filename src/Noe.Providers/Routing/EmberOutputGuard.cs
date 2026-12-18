@@ -36,9 +36,23 @@ public sealed record OutputLimits(int? MaxTokens, ReasoningEffort? Effort, bool 
 /// Caps <c>max_tokens</c> and reasoning effort on Muse Ember to curb its verbosity. Requested values above
 /// the cap are clamped; missing values default to the cap. Other models pass through untouched.
 /// </summary>
-public sealed class EmberOutputGuard(EmberGuardOptions? options = null)
+public sealed class EmberOutputGuard
 {
-    public EmberGuardOptions Options { get; } = options ?? new EmberGuardOptions();
+    public EmberOutputGuard(EmberGuardOptions? options = null)
+    {
+        Options = options ?? new EmberGuardOptions();
+        if (Options.SubagentMaxTokens <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "SubagentMaxTokens must be positive.");
+        }
+
+        if (Options.CodingMaxTokens <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "CodingMaxTokens must be positive.");
+        }
+    }
+
+    public EmberGuardOptions Options { get; }
 
     public OutputLimits Apply(ModelRef model, TaskKind kind, int? requestedMaxTokens, ReasoningEffort? requestedEffort)
     {

@@ -52,11 +52,13 @@ public sealed class ProfileValidationException(ProfileValidationResult result)
 /// <item><c>PRV006</c> flash-tier model has no price entry (warning).</item>
 /// <item><c>PRV007</c> tier/name mismatch (<c>flash-*</c> must be <see cref="ProfileTier.Flash"/>).</item>
 /// <item><c>PRV008</c> peak override declared on a profile whose primary has no peak window (info).</item>
+/// <item><c>PRV009</c> reserved legacy profile name <c>"standard"</c> is forbidden (Astra L06).</item>
 /// </list>
 /// </summary>
 public static class ProfileValidator
 {
     public const string FlashPrefix = "flash-";
+    public const string ReservedLegacyProfileName = "standard";
 
     public static ProfileValidationResult Validate(
         IReadOnlyCollection<ModelProfile> profiles,
@@ -79,9 +81,18 @@ public static class ProfileValidator
             {
                 issues.Add(new(ValidationSeverity.Error, "PRV001", subject, "Profile name is empty."));
             }
-            else if (!names.Add(profile.Name))
+            else
             {
-                issues.Add(new(ValidationSeverity.Error, "PRV002", subject, "Duplicate profile name."));
+                if (string.Equals(profile.Name.Trim(), ReservedLegacyProfileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    issues.Add(new(ValidationSeverity.Error, "PRV009", subject,
+                        "Profile name 'standard' is a removed legacy name (Astra L06) and must not be defined."));
+                }
+
+                if (!names.Add(profile.Name))
+                {
+                    issues.Add(new(ValidationSeverity.Error, "PRV002", subject, "Duplicate profile name."));
+                }
             }
 
             var isFlashName = profile.Name?.StartsWith(FlashPrefix, StringComparison.OrdinalIgnoreCase) == true;

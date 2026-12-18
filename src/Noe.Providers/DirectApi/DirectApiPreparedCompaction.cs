@@ -148,7 +148,34 @@ public sealed class DirectApiPreparedCompaction : IPreparedCompactionSupport
                 Reason: $"Direct API session '{session.NativeSessionId}' was not found."));
         }
 
-        var validity = handle.CheckValidity(state.Cursor, session.OwnerEpoch);
+        var currentSession = state.Session;
+        if (currentSession.ThreadId != session.ThreadId || currentSession.OwnerEpoch != session.OwnerEpoch)
+        {
+            return Task.FromResult(new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                TokensBefore: state.LastInputTokens,
+                TokensAfter: state.LastInputTokens,
+                ContextBoundaryOrdinal: null,
+                RetiredProviderThreadId: null,
+                Reason: $"Session '{session.NativeSessionId}' owner epoch or thread mismatch."));
+        }
+
+        if (handle.InstanceId != currentSession.InstanceId
+            || handle.ThreadId != currentSession.ThreadId
+            || handle.OwnerEpoch != currentSession.OwnerEpoch
+            || handle.SourceSessionId != currentSession.NativeSessionId
+            || intent.ProviderThreadId != currentSession.NativeSessionId)
+        {
+            return Task.FromResult(new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                TokensBefore: state.LastInputTokens,
+                TokensAfter: state.LastInputTokens,
+                ContextBoundaryOrdinal: null,
+                RetiredProviderThreadId: null,
+                Reason: "Prepared compaction handle or adoption intent does not match live Direct API session identity."));
+        }
+
+        var validity = handle.CheckValidity(state.Cursor, currentSession.OwnerEpoch);
         if (validity != PreparedCompactionValidity.Valid)
         {
             return Task.FromResult(new CompactionOutcome(

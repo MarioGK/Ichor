@@ -44,10 +44,23 @@ public sealed record PrimerOptions
             throw new ArgumentException("Input price must be positive to derive priming ratios.", nameof(price));
         }
 
+        if (price.CachedInputPerMillion < 0 || price.OutputPerMillion < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(price), "Cached input and output prices must be non-negative.");
+        }
+
+        var cacheHitRatio = (double)(price.CachedInputPerMillion / price.InputPerMillion);
+        var outputRatio = (double)(price.OutputPerMillion / price.InputPerMillion);
+        if (!double.IsFinite(cacheHitRatio) || cacheHitRatio < 0
+            || !double.IsFinite(outputRatio) || outputRatio < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(price), "Derived priming price ratios must be finite and non-negative.");
+        }
+
         return (template ?? new PrimerOptions()) with
         {
-            CacheHitPriceRatio = (double)(price.CachedInputPerMillion / price.InputPerMillion),
-            OutputPriceRatio = (double)(price.OutputPerMillion / price.InputPerMillion),
+            CacheHitPriceRatio = cacheHitRatio,
+            OutputPriceRatio = outputRatio,
         };
     }
 }
@@ -109,7 +122,9 @@ public sealed class AdaptivePrefixPrimer
         Options = options ?? new PrimerOptions();
         if (Options.MinSiblings < 2 || Options.WindowSize < 1 || Options.BaselineWindowSize < 1
             || Options.MinSamplesBeforeDisable < 1 || Options.MinSamplesBeforeDisable > Options.WindowSize
-            || Options.CoolDown <= TimeSpan.Zero || Options.WarmUpMaxTokens < 1)
+            || Options.CoolDown <= TimeSpan.Zero || Options.WarmUpMaxTokens < 1
+            || !double.IsFinite(Options.CacheHitPriceRatio) || Options.CacheHitPriceRatio < 0
+            || !double.IsFinite(Options.OutputPriceRatio) || Options.OutputPriceRatio < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Invalid primer options.");
         }

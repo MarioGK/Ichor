@@ -64,7 +64,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
         }
 
         _wireSerializer = new DirectApiWireSerializer(wireCatalog, emberGuard);
-        _sseParser = new DirectApiSseParser(pricing, _timeProvider);
+        _sseParser = new DirectApiSseParser(pricing, _timeProvider, _options.MaxSseLineChars, _options.MaxSseFrameChars);
         _preparedCompaction = compactionBackend is null
             ? null
             : new DirectApiPreparedCompaction(compactionBackend, id => _sessions.GetValueOrDefault(id));
@@ -151,8 +151,16 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
             ResumeToken: nativeId.Value,
             OpenedAt: _timeProvider.GetUtcNow());
 
-        _sessions.GetOrAdd(nativeId, _ => new DirectApiSessionState(session));
-        return Task.FromResult(session);
+        var state = _sessions.GetOrAdd(nativeId, _ => new DirectApiSessionState(session));
+        if (!state.TryUpgradeOwnerSession(session, out var current))
+        {
+            throw new InvalidOperationException(
+                current.ThreadId != session.ThreadId
+                    ? $"Direct API session '{nativeId}' belongs to thread '{current.ThreadId}', not '{session.ThreadId}'."
+                    : $"Cannot resume Direct API session '{nativeId}' with stale owner epoch {session.OwnerEpoch} (current: {current.OwnerEpoch}).");
+        }
+
+        return Task.FromResult(current);
     }
 
     public async IAsyncEnumerable<ProviderEvent> RunTurnAsync(
@@ -218,12 +226,15 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                 permit = await _aimdGovernor.AcquireAsync(InstanceId.Value, linkedCts.Token).ConfigureAwait(false);
             }
 
-            state.AddMessage(new DirectApiMessage(DirectApiRole.User, turn.Prompt));
+            var userMessage = new DirectApiMessage(DirectApiRole.User, turn.Prompt);
 
             var requestedMaxTokens = turn.Budget.MaxOutputTokens is { } budgetMax
                 ? (int)Math.Clamp(budgetMax, 1, int.MaxValue)
                 : _options.DefaultMaxOutputTokens;
-            var messagesSnapshot = state.SnapshotMessages();
+            var existingMessages = state.SnapshotMessages();
+            var messagesSnapshot = new List<DirectApiMessage>(existingMessages.Count + 1);
+            messagesSnapshot.AddRange(existingMessages);
+            messagesSnapshot.Add(userMessage);
             var toolsSnapshot = state.SnapshotTools();
 
             HttpResponseMessage? response = null;
@@ -386,6 +397,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                     contextWindowTokens: null,
                     linkedCts.Token).GetAsyncEnumerator(linkedCts.Token);
                 var streamInterrupted = false;
+                var userPromptCommitted = false;
                 try
                 {
                     while (true)
@@ -407,6 +419,20 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                         }
 
                         var rawEvent = enumerator.Current;
+                        if (rawEvent is ProviderEvent.TurnFailed failedEvent)
+                        {
+                            var redacted = RedactKey(failedEvent.Message, apiKey);
+                            if (!ReferenceEquals(redacted, failedEvent.Message))
+                            {
+                                rawEvent = failedEvent with { Message = redacted };
+                            }
+                        }
+                        else if (!userPromptCommitted)
+                        {
+                            userPromptCommitted = true;
+                            state.AddMessage(userMessage);
+                        }
+
                         seq = Math.Max(seq + 1, streamSeq + rawEvent.Sequence);
                         yield return rawEvent with { Sequence = seq };
                     }
@@ -424,6 +450,12 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
 
                 if (transcript.ToolCalls.Count > 0 || transcript.AssistantText.Length > 0 || transcript.ReasoningText.Length > 0)
                 {
+                    if (!userPromptCommitted)
+                    {
+                        userPromptCommitted = true;
+                        state.AddMessage(userMessage);
+                    }
+
                     state.AddMessage(new DirectApiMessage(
                         DirectApiRole.Assistant,
                         transcript.AssistantText.Length > 0 ? transcript.AssistantText.ToString() : null,
@@ -433,7 +465,9 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
 
                 if (transcript.Usage != ContractsTokenUsage.Zero || transcript.ResponseId is not null)
                 {
-                    state.RecordUsage(transcript.Usage.Input + transcript.Usage.CacheRead, transcript.ResponseId);
+                    state.RecordUsage(
+                        transcript.Usage.Input + transcript.Usage.CacheRead + transcript.Usage.CacheWrite,
+                        transcript.ResponseId);
                 }
             }
         }
@@ -458,6 +492,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
             throw new InvalidOperationException($"Direct API session '{session.NativeSessionId}' does not exist.");
         }
 
+        EnsureSessionOwner(state, session);
         state.AddMessage(new DirectApiMessage(DirectApiRole.User, steer.Message));
         return Task.CompletedTask;
     }
@@ -469,7 +504,11 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
 
         if (_sessions.TryGetValue(session.NativeSessionId, out var state))
         {
-            state.InterruptActiveTurn();
+            var current = state.Session;
+            if (current.ThreadId == session.ThreadId && current.OwnerEpoch == session.OwnerEpoch)
+            {
+                state.InterruptActiveTurn();
+            }
         }
 
         return Task.CompletedTask;
@@ -490,6 +529,18 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                 ContextBoundaryOrdinal: null,
                 RetiredProviderThreadId: null,
                 Reason: $"Direct API session '{session.NativeSessionId}' was not found."));
+        }
+
+        var current = state.Session;
+        if (current.ThreadId != session.ThreadId || current.OwnerEpoch != session.OwnerEpoch)
+        {
+            return Task.FromResult(new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                TokensBefore: state.LastInputTokens,
+                TokensAfter: state.LastInputTokens,
+                ContextBoundaryOrdinal: null,
+                RetiredProviderThreadId: null,
+                Reason: $"Direct API session '{session.NativeSessionId}' owner epoch or thread mismatch."));
         }
 
         if (_compactionBackend is null)
@@ -516,6 +567,8 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
         {
             throw new InvalidOperationException($"Direct API session '{session.NativeSessionId}' does not exist.");
         }
+
+        EnsureSessionOwner(source, session);
 
         var forkedId = ProviderThreadId.New();
         var forkedSession = new ProviderSession(
@@ -576,14 +629,38 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
 
     private TimeSpan ComputeBackoffDelay(int attempt, TimeSpan? retryAfter)
     {
+        var maxDelay = _options.MaxRetryDelay > TimeSpan.Zero ? _options.MaxRetryDelay : TimeSpan.Zero;
         if (retryAfter is { } ra && ra > TimeSpan.Zero)
         {
-            return ra > _options.MaxRetryDelay ? _options.MaxRetryDelay : ra;
+            return ra > maxDelay ? maxDelay : ra;
         }
 
-        var factor = Math.Pow(2, Math.Max(0, attempt - 1));
-        var computed = TimeSpan.FromMilliseconds(_options.BaseRetryDelay.TotalMilliseconds * factor);
-        return computed > _options.MaxRetryDelay ? _options.MaxRetryDelay : computed;
+        var baseMs = _options.BaseRetryDelay.TotalMilliseconds;
+        var maxMs = maxDelay.TotalMilliseconds;
+        if (!double.IsFinite(baseMs) || baseMs <= 0 || maxMs <= 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var exponent = Math.Clamp(attempt - 1, 0, 62);
+        var factor = Math.Pow(2, exponent);
+        var delayMs = baseMs * factor;
+        if (!double.IsFinite(delayMs) || delayMs >= maxMs)
+        {
+            return maxDelay;
+        }
+
+        return TimeSpan.FromMilliseconds(delayMs);
+    }
+
+    private static void EnsureSessionOwner(DirectApiSessionState state, ProviderSession session)
+    {
+        var current = state.Session;
+        if (current.ThreadId != session.ThreadId || current.OwnerEpoch != session.OwnerEpoch)
+        {
+            throw new InvalidOperationException(
+                $"Direct API session '{session.NativeSessionId}' owner epoch or thread mismatch.");
+        }
     }
 
     private ProviderEvent.TurnFailed MakeFailure(
@@ -637,10 +714,28 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
         return total == 0 ? null : System.Text.Encoding.UTF8.GetString(buffer, 0, total);
     }
 
-    private static string RedactKey(string message, string apiKey) =>
-        !string.IsNullOrEmpty(apiKey) && message.Contains(apiKey, StringComparison.Ordinal)
-            ? message.Replace(apiKey, "<redacted>", StringComparison.Ordinal)
-            : message;
+    private static string RedactKey(string message, string apiKey)
+    {
+        if (string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(message))
+        {
+            return message;
+        }
+
+        var result = message;
+        if (result.Contains(apiKey, StringComparison.Ordinal))
+        {
+            result = result.Replace(apiKey, "<redacted>", StringComparison.Ordinal);
+        }
+
+        var encoded = Uri.EscapeDataString(apiKey);
+        if (!string.Equals(encoded, apiKey, StringComparison.Ordinal)
+            && result.Contains(encoded, StringComparison.OrdinalIgnoreCase))
+        {
+            result = result.Replace(encoded, "<redacted>", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return result;
+    }
 
     private static ProviderCapabilities BuildCapabilities(bool hasCompactionBackend)
     {
