@@ -184,6 +184,12 @@ public sealed class SqlitePrStackStore : IPrStackStore, IDisposable
             if (updated.WorkItemId != existing.WorkItemId)
                 throw new InvalidOperationException("PrStack update cannot alter WorkItemId.");
 
+            if (ReferenceEquals(updated, existing))
+            {
+                await tx.RollbackAsync(ct).ConfigureAwait(false);
+                return existing;
+            }
+
             await UpsertCoreAsync(conn, tx, updated, ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return updated;

@@ -440,9 +440,11 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                 };
 
                 lastResult = await _runner.RunAsync(context, runToken).ConfigureAwait(false);
-                runToken.ThrowIfCancellationRequested();
                 if (lastResult is null)
+                {
+                    runToken.ThrowIfCancellationRequested();
                     break;
+                }
 
                 totalCost += lastResult.CostUsd;
                 totalIn += lastResult.InputTokens;
@@ -457,6 +459,8 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                     lastResult.CacheMissTokens,
                     lastResult.CostUsd);
 
+                // A cancelled attempt can still return billable usage.
+                runToken.ThrowIfCancellationRequested();
                 if (batch.CheckAndTripBudget())
                 {
                     batch.Cancel($"maxTotalCostUsd exceeded ({batch.TotalCostUsd:0.######} > {batch.MaxTotalCostUsd:0.######}).");

@@ -17,8 +17,17 @@ public sealed class StackedPrService : IStackedPrService
     private readonly IPrStackStore _store;
     private readonly IMergeExecutor? _mergeExecutor;
     private readonly TimeProvider _timeProvider;
-    private readonly ConcurrentDictionary<(WorkItemId WorkItemId, int PrNumber), MergeStatus> _mergeStatuses = new();
+    private readonly ConcurrentDictionary<(WorkItemId WorkItemId, int PrNumber), NodeStatus> _mergeStatuses = new();
     private readonly ConcurrentDictionary<WorkItemId, StackRestackPlan> _lastRestackPlans = new();
+
+    private sealed record NodeStatus(MergeStatus Status, ProjectId? Project = null, string? Repository = null, PrStackNode? Node = null)
+    {
+        public bool AppliesTo(PrStackDescriptor stack, PrStackNode node) =>
+            Node is null || (Project == stack.ProjectId && Repository == stack.RepositoryId && Node == node);
+    }
+
+    private void CacheStatus(PrStackDescriptor stack, PrStackNode node, MergeStatus status) =>
+        _mergeStatuses[(stack.WorkItemId, node.PrNumber)] = new(status, stack.ProjectId, stack.RepositoryId, node);
 
     public StackedPrService(
         IPrStackStore store,
@@ -75,10 +84,7 @@ public sealed class StackedPrService : IStackedPrService
 
         foreach (var node in normalized.Nodes)
         {
-            if (node.IsMerged)
-                _mergeStatuses[(normalized.WorkItemId, node.PrNumber)] = MergeStatus.Merged;
-            else
-                _mergeStatuses.TryRemove((normalized.WorkItemId, node.PrNumber), out _);
+            _mergeStatuses.TryRemove((normalized.WorkItemId, node.PrNumber), out _);
         }
 
         return NoeResult<PrStackDescriptor>.Success(normalized);
@@ -107,26 +113,37 @@ public sealed class StackedPrService : IStackedPrService
     /// children, retargets the immediate child to trunk, and invalidates stale verification rounds on all descendants.
     /// Rejects any attempt to merge node <c>k</c> while parent <c>k-1</c> is still unmerged.
     /// </summary>
-    public async Task<NoeResult<StackMergeAdvanceResult>> AdvanceAfterMergeWithPlanAsync(
+    public Task<NoeResult<StackMergeAdvanceResult>> AdvanceAfterMergeWithPlanAsync(
         WorkItemId workItemId,
         int mergedPrNumber,
         GitRevision mergeCommitSha,
         RestackStrategy strategy = RestackStrategy.UpdateBranchWithExpectedHeadSha,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        AdvanceCoreAsync(workItemId, mergedPrNumber, mergeCommitSha, strategy, expected: null, ct);
+
+    private async Task<NoeResult<StackMergeAdvanceResult>> AdvanceCoreAsync(
+        WorkItemId workItemId, int mergedPrNumber, GitRevision mergeCommitSha, RestackStrategy strategy,
+        PrStackDescriptor? expected, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(workItemId.Value))
             return NoeResult<StackMergeAdvanceResult>.Failure(NoeErrorCode.ValidationFailed, "WorkItemId is required.");
         if (mergedPrNumber <= 0)
             return NoeResult<StackMergeAdvanceResult>.Failure(NoeErrorCode.ValidationFailed, "Merged PR number must be positive.");
-        if (string.IsNullOrEmpty(mergeCommitSha.Value))
-            return NoeResult<StackMergeAdvanceResult>.Failure(NoeErrorCode.ValidationFailed, "MergeCommitSha is required.");
+        if (!MergeConfirmation.IsCommit(mergeCommitSha))
+            return NoeResult<StackMergeAdvanceResult>.Failure(NoeErrorCode.ValidationFailed, "A nonzero merge commit SHA is required.");
 
         NoeError? error = null;
         StackRestackPlan? computedPlan = null;
 
         var updated = await _store.UpdateAsync(workItemId, existing =>
         {
+            if (expected is not null && !SameRevision(expected, existing, mergedPrNumber))
+            {
+                error = new NoeError(NoeErrorCode.Conflict, $"Stack changed during merge of PR #{mergedPrNumber}.");
+                return existing;
+            }
+
             var ordered = existing.Nodes.OrderBy(n => n.Position).ToArray();
             var targetIndex = Array.FindIndex(ordered, n => n.PrNumber == mergedPrNumber);
             if (targetIndex < 0)
@@ -212,14 +229,9 @@ public sealed class StackedPrService : IStackedPrService
         if (error is not null)
             return NoeResult<StackMergeAdvanceResult>.Failure(error);
 
-        _mergeStatuses[(workItemId, mergedPrNumber)] = MergeStatus.Merged;
-        foreach (var step in computedPlan!.Steps)
-        {
-            _mergeStatuses[(workItemId, step.PrNumber)] = MergeStatus.BaseMoved;
-        }
+        CacheRestackStatuses(updated, computedPlan!);
 
-        _lastRestackPlans[workItemId] = computedPlan;
-        return NoeResult<StackMergeAdvanceResult>.Success(new StackMergeAdvanceResult(updated, computedPlan));
+        return NoeResult<StackMergeAdvanceResult>.Success(new StackMergeAdvanceResult(updated, computedPlan!));
     }
 
     /// <summary>
@@ -319,14 +331,17 @@ public sealed class StackedPrService : IStackedPrService
         if (error is not null)
             return NoeResult<StackMergeAdvanceResult>.Failure(error);
 
-        _mergeStatuses[(workItemId, updatedPrNumber)] = MergeStatus.BlockedByChecks;
-        foreach (var step in computedPlan!.Steps)
-        {
-            _mergeStatuses[(workItemId, step.PrNumber)] = MergeStatus.BaseMoved;
-        }
+        CacheStatus(updated, updated.Nodes.Single(n => n.PrNumber == updatedPrNumber), MergeStatus.BlockedByChecks);
+        CacheRestackStatuses(updated, computedPlan!);
 
-        _lastRestackPlans[workItemId] = computedPlan;
-        return NoeResult<StackMergeAdvanceResult>.Success(new StackMergeAdvanceResult(updated, computedPlan));
+        return NoeResult<StackMergeAdvanceResult>.Success(new StackMergeAdvanceResult(updated, computedPlan!));
+    }
+
+    private void CacheRestackStatuses(PrStackDescriptor stack, StackRestackPlan plan)
+    {
+        foreach (var step in plan.Steps)
+            CacheStatus(stack, stack.Nodes[step.Position - 1], MergeStatus.BaseMoved);
+        _lastRestackPlans[stack.WorkItemId] = plan;
     }
 
     /// <summary>
@@ -386,12 +401,16 @@ public sealed class StackedPrService : IStackedPrService
         if (updatedNode.VerificationState == VerificationState.Verified)
             _mergeStatuses.TryRemove((workItemId, prNumber), out _);
         else if (ComputeDefaultMergeStatus(updated, updatedNode) is { } defaultStatus)
-            _mergeStatuses[(workItemId, prNumber)] = defaultStatus;
+            CacheStatus(updated, updatedNode, defaultStatus);
         return NoeResult<PrStackDescriptor>.Success(updated);
     }
 
-    public void RecordNodeMergeStatus(WorkItemId workItemId, int prNumber, MergeStatus status) =>
-        _mergeStatuses[(workItemId, prNumber)] = status;
+    public void RecordNodeMergeStatus(WorkItemId workItemId, int prNumber, MergeStatus status)
+    {
+        if (status == MergeStatus.Merged)
+            throw new ArgumentException("Use AdvanceAfterMergeAsync with the confirmed commit SHA.", nameof(status));
+        _mergeStatuses[(workItemId, prNumber)] = new(status);
+    }
 
     public MergeStatus? GetNodeMergeStatus(PrStackDescriptor stack, int prNumber)
     {
@@ -402,8 +421,8 @@ public sealed class StackedPrService : IStackedPrService
         if (node.IsMerged)
             return MergeStatus.Merged;
 
-        return _mergeStatuses.TryGetValue((stack.WorkItemId, prNumber), out var recorded)
-            ? recorded
+        return _mergeStatuses.TryGetValue((stack.WorkItemId, prNumber), out var recorded) && recorded.AppliesTo(stack, node)
+            ? recorded.Status
             : ComputeDefaultMergeStatus(stack, node);
     }
 
@@ -618,16 +637,17 @@ public sealed class StackedPrService : IStackedPrService
             return NoeResult<StackNodeMergeExecutionResult>.Failure(mergeResult.Error);
 
         var outcome = mergeResult.Value;
-        _mergeStatuses[(workItemId, prNumber)] = outcome.Status;
+        if (!MergeConfirmation.Matches(outcome, prNumber, node.HeadSha, roundKey))
+            return NoeResult<StackNodeMergeExecutionResult>.Failure(NoeErrorCode.Conflict, $"Merge outcome does not match PR #{prNumber}.");
 
         if (outcome.Status == MergeStatus.Merged)
         {
-            var commitSha = outcome.MergeCommitSha ?? node.HeadSha;
-            var advanced = await AdvanceAfterMergeWithPlanAsync(
+            var advanced = await AdvanceCoreAsync(
                 workItemId,
                 prNumber,
-                commitSha,
+                outcome.MergeCommitSha.GetValueOrDefault(),
                 context.RestackStrategy,
+                stack,
                 ct).ConfigureAwait(false);
 
             if (!advanced.IsSuccess)
@@ -637,9 +657,24 @@ public sealed class StackedPrService : IStackedPrService
                 new StackNodeMergeExecutionResult(outcome, advanced.Value.Stack, advanced.Value.RestackPlan));
         }
 
+        var current = await _store.UpdateAsync(workItemId, existing =>
+        {
+            if (SameRevision(stack, existing, prNumber))
+                CacheStatus(existing, node, outcome.Status);
+            return existing;
+        }, ct).ConfigureAwait(false);
+        if (current is null || !SameRevision(stack, current, prNumber))
+            return NoeResult<StackNodeMergeExecutionResult>.Failure(NoeErrorCode.Conflict, $"Stack changed during merge of PR #{prNumber}.");
         return NoeResult<StackNodeMergeExecutionResult>.Success(
-            new StackNodeMergeExecutionResult(outcome, stack, RestackPlan: null));
+            new StackNodeMergeExecutionResult(outcome, current, RestackPlan: null));
     }
+
+    // Compare the node itself as well as the persisted timestamp. Multiple revisions
+    // can share one SQLite millisecond, including round-only changes on the same head.
+    private static bool SameRevision(PrStackDescriptor expected, PrStackDescriptor current, int prNumber) =>
+        expected.ProjectId == current.ProjectId && expected.RepositoryId == current.RepositoryId &&
+        expected.RootBaseBranch == current.RootBaseBranch && expected.UpdatedAtUtc == current.UpdatedAtUtc &&
+        expected.Nodes.Single(n => n.PrNumber == prNumber) == current.Nodes.FirstOrDefault(n => n.PrNumber == prNumber);
 
     public string GeneratePrBodyFooter(PrStackDescriptor stack, int currentPrNumber, string? stackIdOverride = null)
     {
@@ -664,8 +699,8 @@ public sealed class StackedPrService : IStackedPrService
         var map = new Dictionary<int, MergeStatus>(stack.Nodes.Count);
         foreach (var node in stack.Nodes)
         {
-            if (_mergeStatuses.TryGetValue((stack.WorkItemId, node.PrNumber), out var status))
-                map[node.PrNumber] = status;
+            if (_mergeStatuses.TryGetValue((stack.WorkItemId, node.PrNumber), out var status) && status.AppliesTo(stack, node))
+                map[node.PrNumber] = status.Status;
         }
 
         return map;
@@ -832,6 +867,8 @@ public sealed class StackedPrService : IStackedPrService
 
             if (node.IsMerged)
             {
+                if (!MergeConfirmation.IsCommit(node.MergeCommitSha))
+                    return NoeResult<PrStackDescriptor>.Failure(NoeErrorCode.ValidationFailed, $"Merged PR #{node.PrNumber} requires a nonzero merge commit SHA.");
                 if (seenUnmerged)
                 {
                     return NoeResult<PrStackDescriptor>.Failure(

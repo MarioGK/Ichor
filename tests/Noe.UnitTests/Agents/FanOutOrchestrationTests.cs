@@ -580,6 +580,31 @@ public sealed class FanOutOrchestrationTests
             FanOutIsolation.Fresh, null, ["**"], ["**"], false, 1)], time.GetUtcNow());
 
     [Fact]
+    public async Task FanOutDispatcher_CancellationDiscardsCompletionButCountsReturnedUsage()
+    {
+        var time = new FakeTimeProvider(OffPeakUtc);
+        using var stop = new CancellationTokenSource();
+        var runner = new DelegateBranchRunner((_, _) =>
+        {
+            stop.Cancel();
+            return Task.FromResult(new BranchRunResult("late", OutputPort: "pr_ready",
+                InputTokens: 120, OutputTokens: 35, CacheHitTokens: 80, CacheMissTokens: 40, CostUsd: 0.031m));
+        });
+        var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), FlashRouter.CreateDefault(time),
+            new WorktreeMutationLeaseManager(timeProvider: time), runner, timeProvider: time);
+
+        var cancelled = (await dispatcher.DispatchDetailedAsync(SingleWriter(time), ct: stop.Token)).Value;
+        Assert.False(cancelled.Status.Succeeded);
+        Assert.Equal(1, cancelled.Cancelled);
+        Assert.Equal(0, cancelled.Done);
+        Assert.Equal(120, cancelled.InputTokens);
+        Assert.Equal(35, cancelled.OutputTokens);
+        Assert.Equal(80, cancelled.CacheHitTokens);
+        Assert.Equal(40, cancelled.CacheMissTokens);
+        Assert.Equal(0.031m, cancelled.CostUsd);
+    }
+
+    [Fact]
     public async Task FanOutDispatcher_RenewsWriterAcrossTtl_AndCancelsOnRevocation()
     {
         var time = new FakeTimeProvider(OffPeakUtc);

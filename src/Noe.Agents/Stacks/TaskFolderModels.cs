@@ -135,6 +135,17 @@ public sealed record TaskFolderMergeRequest(
     string DefaultBaseBranch = "main");
 
 /// <summary>
+/// Optional read-only queue lookup for merge executors. Only an explicit observation
+/// that the PR left the queue without landing can authorize a partial-failure plan.
+/// </summary>
+public interface IQueuedMergeReconciler
+{
+    Task<QueuedMergeObservation> ReconcileQueuedMergeAsync(MergeRequest original, CancellationToken ct);
+}
+
+public sealed record QueuedMergeObservation(MergeOutcome Outcome, bool RemovedWithoutMerge = false);
+
+/// <summary>
 /// Result of executing a multi-repo task folder merge pass, including explicit non-atomic partial-failure
 /// escalation (<see cref="TaskFolderMergeStatus.PartialFailureNeedsYou"/>) and revert-PR actions (§20.9).
 /// </summary>
