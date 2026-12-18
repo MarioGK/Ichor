@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Noe.Abstractions.Agents;
 using Noe.Contracts.Agents;
+using Noe.Git.Guards;
 using Noe.Git.Runner;
 using Noe.Git.Worktrees;
 using Noe.Primitives;
@@ -193,23 +194,29 @@ public sealed class TaskFolderService : ITaskFolderService
 
         // Persistence committed. Replace the rollback grants with the requested folder
         // leases without surrendering any path between the two owners.
-        WorktreeLeaseGroup? transferred = null;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            transferred = await _leaseManager.CompleteProvisioningAsync(
-                writes, folderLeaseIds, request.LeaseMode, timeout.Token).ConfigureAwait(false);
-            var confirmed = await _store.UpdateRecordAsync(request.WorkItemId, current =>
-                current.Provisioned is null && current.Folder.CombinedLeaseId == saved.Value.CombinedLeaseId &&
-                current.Folder.FolderPath == saved.Value.FolderPath &&
-                current.Folder.Repositories.SequenceEqual(saved.Value.Repositories)
-                    ? current with { Provisioned = true }
-                    : current, timeout.Token).ConfigureAwait(false);
-            if (confirmed?.Provisioned != true || confirmed.Folder.CombinedLeaseId != saved.Value.CombinedLeaseId)
-                return NoeResult<TaskFolderDescriptor>.Failure(NoeErrorCode.Conflict,
-                    $"Task folder '{taskId}' changed during lease handoff. Reconcile worktree ownership.");
-            _activeLeases[request.WorkItemId] = transferred;
-            transferred = null;
+            async Task ConfirmOwnershipAsync(Action validateGrants)
+            {
+                var validated = false;
+                var confirmed = await _store.UpdateRecordAsync(request.WorkItemId, current =>
+                {
+                    if (current.Provisioned is not null || current.Folder.CombinedLeaseId != saved.Value.CombinedLeaseId ||
+                        current.Folder.FolderPath != saved.Value.FolderPath ||
+                        !current.Folder.Repositories.SequenceEqual(saved.Value.Repositories))
+                        return current;
+                    validateGrants();
+                    validated = true;
+                    return current with { Provisioned = true };
+                }, timeout.Token).ConfigureAwait(false);
+                if (!validated || confirmed?.Provisioned != true || confirmed.Folder.CombinedLeaseId != saved.Value.CombinedLeaseId)
+                    throw new WorktreeLeaseException(WorktreeLeaseFailure.Conflict,
+                        $"Task folder '{taskId}' changed during lease handoff. Reconcile worktree ownership.");
+            }
+
+            _activeLeases[request.WorkItemId] = await _leaseManager.CompleteProvisioningAsync(
+                writes, folderLeaseIds, request.LeaseMode, ConfirmOwnershipAsync, timeout.Token).ConfigureAwait(false);
             return saved;
         }
         catch (Exception ex) when (ex is WorktreeLeaseException or OperationCanceledException)
@@ -220,8 +227,6 @@ public sealed class TaskFolderService : ITaskFolderService
         finally
         {
             await writes.DisposeAsync().ConfigureAwait(false);
-            if (transferred is not null)
-                await transferred.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -376,27 +381,76 @@ public sealed class TaskFolderService : ITaskFolderService
             return NoeResult<bool>.Failure(NoeErrorCode.Conflict,
                 "Cleanup incomplete. Task folder ownership is unconfirmed. Reconcile worktree ownership before release.");
 
-        // Git refuses removal while leased. The durable cleanup target survives lease release,
-        // failed cleanup, and a process restart. Never clean up a descriptor-only registration.
-        if (_activeLeases.TryRemove(workItemId, out var leases))
-            await leases.DisposeAsync().ConfigureAwait(false);
+        var cleanup = cleanupWorktrees && existing.Provisioned.Value;
+        if (cleanup && (_gitFolders is null || _gitFolders.GetTaskPath(workItemId.Value) != existing.Folder.FolderPath))
+            return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "The configured Git root does not match the provisioned task folder.");
 
-        if (cleanupWorktrees && existing.Provisioned.Value)
+        // Keep the path bound until Git finishes. A delayed release must never
+        // dispose the replacement's grants or delete its descriptor.
+        var releaseId = Guid.NewGuid();
+        var claimed = await _store.UpdateRecordAsync(workItemId, current =>
+            current.ReleaseId is null && current.Version == existing.Version && current.Provisioned == existing.Provisioned &&
+            current.Folder.CombinedLeaseId == existing.Folder.CombinedLeaseId && !current.HasUnconfirmedMerges
+                ? current with { ReleaseId = releaseId } : current, ct).ConfigureAwait(false);
+        if (claimed?.ReleaseId != releaseId)
+            return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "Task folder changed or is already being released.");
+
+        var deleted = false;
+        var ownership = claimed.Provisioned;
+        _activeLeases.TryRemove(workItemId, out var leases);
+        try
         {
-            if (_gitFolders is null || _gitFolders.GetTaskPath(workItemId.Value) != existing.Folder.FolderPath)
-                return NoeResult<bool>.Failure(NoeErrorCode.Conflict, "The configured Git root does not match the provisioned task folder.");
-            try
+            await using var active = leases;
+            if (cleanup)
             {
-                await _gitFolders.CleanupAsync(workItemId.Value, forceCleanup, ct).ConfigureAwait(false);
+                if (active is null)
+                    await _gitFolders!.CleanupAsync(workItemId.Value, forceCleanup, ct).ConfigureAwait(false);
+                else
+                    await RemoveLeasedWorktreesAsync(claimed.Folder, active, forceCleanup, ct).ConfigureAwait(false);
+                ownership = false;
             }
-            catch (Exception ex) when (ex is WorktreeDirtyException or IOException or InvalidOperationException)
-            {
-                return NoeResult<bool>.Failure(NoeErrorCode.Conflict, $"Failed to clean up task folder worktrees: {ex.Message}");
-            }
+            deleted = await _store.TryFinishReleaseAsync(workItemId, releaseId, ct).ConfigureAwait(false);
+            return deleted ? NoeResult<bool>.Success(true) :
+                NoeResult<bool>.Failure(NoeErrorCode.Conflict, "Task folder release claim changed.");
         }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            // A lost grant must not turn into a path-only retry after restart.
+            if (ex is WorktreeLeaseException && leases is not null)
+                ownership = null;
+            return NoeResult<bool>.Failure(NoeErrorCode.Conflict, $"Failed to clean up task folder worktrees: {ex.Message}");
+        }
+        finally
+        {
+            if (!deleted)
+                await _store.UpdateRecordAsync(workItemId, live => live.ReleaseId == releaseId
+                    ? live with { ReleaseId = null, Provisioned = ownership } : live, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
-        var deleted = await _store.DeleteAsync(workItemId, ct).ConfigureAwait(false);
-        return NoeResult<bool>.Success(deleted);
+    private async Task RemoveLeasedWorktreesAsync(TaskFolderDescriptor folder, WorktreeLeaseGroup active,
+        bool force, CancellationToken ct)
+    {
+        await using var upgraded = active.Leases[0].Mode == LeaseMode.Read
+            ? await _leaseManager!.UpgradeForRemovalAsync(active, ct).ConfigureAwait(false) : null;
+        var writes = upgraded ?? active;
+        var manager = new GitWorktreeManager(new GitProcessRunner(), leases: _leaseManager);
+        var targets = new List<(string Repository, WorktreeMutationLease Grant)>();
+        foreach (var repo in folder.Repositories)
+        {
+            var path = _gitFolders!.GetRepoPath(folder.WorkItemId.Value, repo.RelativePath);
+            SymlinkGuard.EnsureNoEscapingSymlinks(_gitFolders.Root, path);
+            var grant = writes.For(path);
+            await _leaseManager!.RequireValidLeaseAsync(grant, path, cancellationToken: ct).ConfigureAwait(false);
+            if (!force && await manager.GetDirtyStateAsync(path, ct).ConfigureAwait(false) is { IsDirty: true } dirty)
+                throw new WorktreeDirtyException(path, dirty);
+            targets.Add((await manager.GetRepositoryRootAsync(path, ct).ConfigureAwait(false), grant));
+        }
+        if (Directory.EnumerateFileSystemEntries(folder.FolderPath).Except(targets.Select(t => t.Grant.WorktreePath)).Any())
+            throw new IOException("The task folder contains entries outside the claimed worktrees.");
+        foreach (var (repository, grant) in targets)
+            await manager.RemoveAsync(repository, grant.WorktreePath, force, grant, ct).ConfigureAwait(false);
+        Directory.Delete(folder.FolderPath, recursive: false);
     }
 
     /// <summary>
@@ -449,12 +503,17 @@ public sealed class TaskFolderService : ITaskFolderService
             var now = _timeProvider.GetUtcNow();
             if (reservation.Claim?.ExpiresAtUtc > now)
                 return prepared;
-            if (prepared.ReconciliationRequired)
-                return reservation.Claim is null ? prepared : prepared with { OrderedBatch = reservation with { Claim = null } };
+            if (prepared.ReconciliationRequired ||
+                (reservation.Claim is { PendingSubmissionRecorded: false } && reservation.PendingSubmission is null))
+                return reservation.Claim is null ? prepared : prepared with
+                {
+                    ReconciliationRequired = true,
+                    OrderedBatch = reservation with { Claim = null }
+                };
 
             // A takeover can replay the same PR, but a negative response cannot disprove
             // the previous worker's submission. Persist that uncertainty before replay.
-            var claim = new OrderedMergeClaim(claimId, now.AddMinutes(5));
+            var claim = new OrderedMergeClaim(claimId, now.AddMinutes(5)) { PendingSubmissionRecorded = true };
             return prepared with
             {
                 ReconciliationRequired = reservation.PendingSubmission is not null,
@@ -720,15 +779,31 @@ public sealed class TaskFolderService : ITaskFolderService
                     return Finish(TaskFolderMergeStatus.ReconciliationRequired, "Ordered merge reservation changed before submission.");
                 current = marked;
             }
+            var observedVersion = current.Version;
             var (result, removed) = await ExecuteOrReconcileAsync(mergeExecutor, mergeRequest, queued, ct).ConfigureAwait(false);
             var outcome = result.IsSuccess ? result.Value : null;
-            if (outcome is not null && (!Enum.IsDefined(outcome.Status) ||
-                !MergeConfirmation.Matches(outcome, repo.PrNumber, repo.HeadSha, repo.ActiveRoundKey) ||
+            if (outcome is not null && (!MergeConfirmation.Matches(outcome, repo.PrNumber, repo.HeadSha, repo.ActiveRoundKey) ||
                 (outcome.Status == MergeStatus.Merged && !IsMergeSucceeded(outcome)) ||
                 (removed && outcome.Status is MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue)))
             {
                 return Finish(TaskFolderMergeStatus.ReconciliationRequired,
                     $"Missing merge commit or mismatched PR identity for {repo.RepositoryId}#{repo.PrNumber}.");
+            }
+
+            // A lost response (including NeedsYou) cannot prove that the PR did not land.
+            // Claim release preserves the dispatch marker. Observers keep the queue receipt.
+            var uncertain = outcome is null
+                ? result.Error?.Code is not (NoeErrorCode.Conflict or NoeErrorCode.PolicyDenied)
+                : outcome.Status is not (MergeStatus.Merged or MergeStatus.EnqueuedInMergeQueue or
+                    MergeStatus.BaseMoved or MergeStatus.BlockedByProtectedPath or MergeStatus.BlockedByChecks or
+                    MergeStatus.BlockedByPolicy or MergeStatus.Conflict);
+            if (uncertain)
+            {
+                if (!submitting && !current.ReconciliationRequired)
+                    await _store.UpdateRecordAsync(folder.WorkItemId, live => live.Version == observedVersion
+                        ? live with { ReconciliationRequired = true } : live, CancellationToken.None).ConfigureAwait(false);
+                return Finish(TaskFolderMergeStatus.ReconciliationRequired,
+                    $"Reconcile the merge outcome for {repo.RepositoryId}#{repo.PrNumber}.");
             }
 
             // A blocked replay does not undo an existing queue receipt.
@@ -739,7 +814,7 @@ public sealed class TaskFolderService : ITaskFolderService
                 // Once the external side effect is confirmed, finish this write even if the caller cancels.
                 // Only the live submitting claim can settle its marker.
                 var (updated, applied) = await RecordOutcomeAsync(folder.WorkItemId, repo, progress, outcome,
-                    requiredClaim: ordered && !invalidBatch ? claimId : null, submitting).ConfigureAwait(false);
+                    requiredClaim: ordered && !invalidBatch ? claimId : null, observedVersion, submitting).ConfigureAwait(false);
                 current = updated ?? current;
                 folder = current.Folder;
                 if (!applied)
@@ -876,13 +951,15 @@ public sealed class TaskFolderService : ITaskFolderService
 
     private async Task<(StoredTaskFolder? Record, bool Applied)> RecordOutcomeAsync(
         WorkItemId workItemId, TaskFolderRepoEntry expected, TaskRepoMergeProgress progress, MergeOutcome outcome,
-        Guid? requiredClaim, bool submitting)
+        Guid? requiredClaim, Guid observedVersion, bool submitting)
     {
         var applied = false;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var updated = await _store.UpdateRecordAsync(workItemId, current =>
         {
-            if (requiredClaim is { } id && current.OrderedBatch?.HeldBy(id, _timeProvider.GetUtcNow()) != true)
+            if (requiredClaim is { } id
+                ? current.OrderedBatch?.HeldBy(id, _timeProvider.GetUtcNow()) != true
+                : current.Version != observedVersion)
                 return current;
             if (submitting && (requiredClaim is null ||
                 current.OrderedBatch?.PendingSubmission != new OrderedSubmission(requiredClaim.Value, expected.ProjectId)))

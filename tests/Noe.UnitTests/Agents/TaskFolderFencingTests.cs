@@ -13,6 +13,32 @@ public sealed partial class StackedPrsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task TaskFolder_ReentrantMutationCannotOverwriteReconciliation(bool separateSession)
+    {
+        var store = new InMemoryTaskFolderStore();
+        var other = separateSession ? store.OpenSession() : store;
+        var id = (await CreateVerifiedPairAsync(new TaskFolderService(store), StackMergePolicy.AllOrNone)).WorkItemId;
+        var before = await store.GetRecordAsync(id, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateRecordAsync(id, current =>
+        {
+            _ = other.UpdateRecordAsync(id, r => r with { ReconciliationRequired = true }, default);
+            return current with { Provisioned = null };
+        }, default));
+        Assert.Same(before, await store.GetRecordAsync(id, default));
+
+        // Even a different nested operation cannot be overwritten by the outer snapshot.
+        var flagged = (await store.UpdateRecordAsync(id, r => r with { ReconciliationRequired = true }, default))!;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateRecordAsync(id, current =>
+        {
+            _ = other.TryClearReconciliationRequiredAsync(id, flagged.Version, default);
+            return current;
+        }, default));
+        Assert.False((await store.GetRecordAsync(id, default))!.ReconciliationRequired);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task TaskFolder_OnlyExplicitReconciliationOfCurrentVersionCanClearFlag(bool sqlite)
     {
         using var first = sqlite ? new SqliteTaskFolderStore(ConnectionString) : null;
@@ -239,8 +265,10 @@ public sealed partial class StackedPrsTests
         Assert.Equal(TaskFolderMergeStatus.PartialFailureNeedsYou, (await restarted.ExecuteMergeAsync(request, retry)).Value.Status);
     }
 
-    [Fact]
-    public async Task TaskFolder_ExpiredQueueRemovalCannotClearAnIdenticalNewerEnrollment()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskFolder_StaleQueueRemovalCannotClearAnIdenticalNewerEnrollment(bool claimless)
     {
         using var first = new SqliteTaskFolderStore(ConnectionString);
         using var second = new SqliteTaskFolderStore(ConnectionString);
@@ -254,12 +282,20 @@ public sealed partial class StackedPrsTests
         var project = pending.UpdatedFolder.Repositories[1].ProjectId;
         var receipt = (await first.GetRecordAsync(request.WorkItemId, default))!.Progress[project].Outcome!;
         submit.ConfigurePr(2, _ => NoeResult<MergeOutcome>.Success(receipt));
+        if (claimless)
+            await first.UpdateRecordAsync(request.WorkItemId, r => r with { ReconciliationRequired = true }, default);
 
         var stale = Substitute.For<IMergeExecutor, IQueuedMergeReconciler>();
         ((IQueuedMergeReconciler)stale).ReconcileQueuedMergeAsync(Arg.Any<MergeRequest>(), Arg.Any<CancellationToken>())
             .Returns(async _ =>
             {
-                _time.Advance(TimeSpan.FromMinutes(6));
+                if (claimless)
+                {
+                    var reviewed = (await second.GetRecordAsync(request.WorkItemId, default))!;
+                    Assert.True(await second.TryClearReconciliationRequiredAsync(request.WorkItemId, reviewed.Version, default));
+                }
+                else
+                    _time.Advance(TimeSpan.FromMinutes(6));
                 var newer = new TaskFolderService(second, timeProvider: _time);
                 Assert.Equal(TaskFolderMergeStatus.PendingMergeQueue, (await newer.ExecuteMergeAsync(request, submit)).Value.Status);
                 return new QueuedMergeObservation(receipt with { Status = MergeStatus.Conflict }, RemovedWithoutMerge: true);
@@ -268,7 +304,132 @@ public sealed partial class StackedPrsTests
         var result = (await service.ExecuteMergeAsync(request, stale)).Value;
         Assert.Equal(TaskFolderMergeStatus.ReconciliationRequired, result.Status);
         Assert.Empty(result.RevertActions);
-        Assert.Equal(receipt, (await first.GetRecordAsync(request.WorkItemId, default))!.Progress[project].Outcome);
+        var live = (await first.GetRecordAsync(request.WorkItemId, default))!;
+        Assert.Equal(receipt, live.Progress[project].Outcome);
+        Assert.False(live.ReconciliationRequired);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskFolder_OnlyClaimantCanDeleteDuringRelease(bool sqlite)
+    {
+        using var durable = sqlite ? new SqliteTaskFolderStore(ConnectionString) : null;
+        ITaskFolderStore store = durable is null ? new InMemoryTaskFolderStore() : durable;
+        var service = new TaskFolderService(store);
+        var id = (await CreateVerifiedPairAsync(service, StackMergePolicy.AllOrNone)).WorkItemId;
+        var delayed = Substitute.For<ITaskFolderStore>();
+        delayed.GetRecordAsync(id, Arg.Any<CancellationToken>()).Returns(_ => store.GetRecordAsync(id, default));
+        delayed.UpdateRecordAsync(id, Arg.Any<Func<StoredTaskFolder, StoredTaskFolder>>(), Arg.Any<CancellationToken>())
+            .Returns(call => store.UpdateRecordAsync(id, call.Arg<Func<StoredTaskFolder, StoredTaskFolder>>(), default));
+        delayed.TryFinishReleaseAsync(id, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            Assert.False(await store.DeleteAsync(id, default));
+            Assert.False(await store.TryFinishReleaseAsync(id, Guid.NewGuid(), default));
+            Assert.False((await service.ReleaseFolderAsync(id, cleanupWorktrees: false)).IsSuccess);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(id,
+                folder => folder with { CombinedLeaseId = LeaseId.New() }, default));
+            return await store.TryFinishReleaseAsync(id, call.Arg<Guid>(), default);
+        });
+        Assert.True((await new TaskFolderService(delayed).ReleaseFolderAsync(id, cleanupWorktrees: false)).Value);
+        Assert.Null(await store.GetRecordAsync(id, default));
+    }
+
+    [Theory]
+    [InlineData(false, LeaseMode.Write)]
+    [InlineData(true, LeaseMode.Read)]
+    public async Task TaskFolder_StaleReleaseCannotRemoveReprovisionedFolder(bool sqlite, LeaseMode mode)
+    {
+        var repo = await InitRepoAsync("release");
+        var leases = new WorktreeMutationLeaseManager();
+        var folders = new MultiRepoTaskFolders(new GitWorktreeManager(_runner, leases: leases), Path.Combine(_temp.FullName, "root"));
+        using var durable = sqlite ? new SqliteTaskFolderStore(ConnectionString) : null;
+        ITaskFolderStore store = durable is null ? new InMemoryTaskFolderStore() : durable;
+        var service = new TaskFolderService(store, folders, leases);
+        var id = WorkItemId.New();
+        var request = new TaskFolderProvisionRequest(id, WorkspaceId.New(), SandboxId.New(), ThreadId.New(), OwnerEpoch.New(),
+            [new TaskFolderRepoProvisionSpec(ProjectId.New(), "org/api", "api", repo, "HEAD", 1)], LeaseMode: mode);
+        var original = (await service.ProvisionFolderAsync(request)).Value;
+        var delayed = Substitute.For<ITaskFolderStore>();
+        delayed.GetRecordAsync(id, Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            var stale = await store.GetRecordAsync(id, default);
+            Assert.True((await service.ReleaseFolderAsync(id, default(CancellationToken))).Value);
+            var replacement = (await service.ProvisionFolderAsync(request)).Value;
+            Assert.NotEqual(original.CombinedLeaseId, replacement.CombinedLeaseId);
+            await service.GetActiveLeaseGroup(id)!.DisposeAsync();
+            return stale;
+        });
+        delayed.UpdateRecordAsync(id, Arg.Any<Func<StoredTaskFolder, StoredTaskFolder>>(), Arg.Any<CancellationToken>())
+            .Returns(call => store.UpdateRecordAsync(id, call.Arg<Func<StoredTaskFolder, StoredTaskFolder>>(), default));
+
+        var result = await new TaskFolderService(delayed, folders, leases).ReleaseFolderAsync(id, true, true);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(NoeErrorCode.Conflict, result.Error.Code);
+        Assert.True(File.Exists(Path.Combine(original.Repositories[0].WorktreeId, "README.md")));
+        Assert.NotEqual(original.CombinedLeaseId, (await store.GetAsync(id, default))!.CombinedLeaseId);
+    }
+
+    [Theory]
+    [InlineData(LeaseMode.Read)]
+    [InlineData(LeaseMode.Write)]
+    public async Task TaskFolder_ReleaseRejectsSupersededGrantEvenAfterTakeoverLeaves(LeaseMode mode)
+    {
+        var repo = await InitRepoAsync("grant");
+        var leases = new WorktreeMutationLeaseManager();
+        var folders = new MultiRepoTaskFolders(new GitWorktreeManager(_runner, leases: leases), Path.Combine(_temp.FullName, "root"));
+        using var store = new SqliteTaskFolderStore(ConnectionString);
+        var service = new TaskFolderService(store, folders, leases);
+        var id = WorkItemId.New();
+        var folder = (await service.ProvisionFolderAsync(new TaskFolderProvisionRequest(
+            id, WorkspaceId.New(), SandboxId.New(), ThreadId.New(), OwnerEpoch.New(),
+            [new TaskFolderRepoProvisionSpec(ProjectId.New(), "org/api", "api", repo, "HEAD", 1)], LeaseMode: mode))).Value;
+        var path = folder.Repositories[0].WorktreeId;
+        var takeover = await leases.AcquireAsync(new WorktreeLeaseRequest(path, ThreadId.New(), 1, "replace") { TakeOver = true });
+        Assert.True(await leases.ReleaseAsync(takeover));
+
+        Assert.False((await service.ReleaseFolderAsync(id, true, true)).IsSuccess);
+        Assert.Null((await store.GetRecordAsync(id, default))!.Provisioned);
+        Assert.False((await new TaskFolderService(store, folders, leases).ReleaseFolderAsync(id, true, true)).IsSuccess);
+        Assert.True(File.Exists(Path.Combine(path, "README.md")));
+    }
+
+    [Fact]
+    public async Task TaskFolder_ProvisioningHoldsAllGrantsAndChecksExpiryInsideOwnershipUpdate()
+    {
+        var repo = await InitRepoAsync("handoff");
+        var shared = new InMemoryMutationLeaseStore();
+        var leases = new WorktreeMutationLeaseManager(shared, _time);
+        var other = new WorktreeMutationLeaseManager(shared, _time);
+        var folders = new MultiRepoTaskFolders(new GitWorktreeManager(_runner, leases: leases), Path.Combine(_temp.FullName, "root"));
+        var store = Substitute.For<ITaskFolderStore>();
+        var durable = new InMemoryTaskFolderStore();
+        var service = new TaskFolderService(store, folders, leases);
+        var id = WorkItemId.New();
+        var paths = new[] { folders.GetRepoPath(id.Value, "a"), folders.GetRepoPath(id.Value, "b") };
+        store.TryCreateProvisioningAsync(Arg.Any<TaskFolderDescriptor>(), Arg.Any<CancellationToken>())
+            .Returns(call => durable.TryCreateProvisioningAsync(call.Arg<TaskFolderDescriptor>(), default));
+        store.UpdateRecordAsync(id, Arg.Any<Func<StoredTaskFolder, StoredTaskFolder>>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                foreach (var path in paths)
+                    Assert.Null(await other.TryAcquireAsync(new WorktreeLeaseRequest(path, ThreadId.New(), 1, "replace") { TakeOver = true }));
+                _time.Advance(TimeSpan.FromMinutes(6));
+                return await durable.UpdateRecordAsync(id, call.Arg<Func<StoredTaskFolder, StoredTaskFolder>>(), default);
+            });
+
+        var result = await service.ProvisionFolderAsync(new TaskFolderProvisionRequest(
+            id, WorkspaceId.New(), SandboxId.New(), ThreadId.New(), OwnerEpoch.New(),
+            [new(ProjectId.New(), "org/a", "a", repo, "HEAD", 1), new(ProjectId.New(), "org/b", "b", repo, "HEAD", 2)]));
+        Assert.False(result.IsSuccess);
+        Assert.Null((await durable.GetRecordAsync(id, default))!.Provisioned);
+        Assert.Null(service.GetActiveLeaseGroup(id));
+        foreach (var path in paths)
+        {
+            var state = await shared.GetAsync(path);
+            Assert.Empty(state.Leases);
+            Assert.Null(state.MutationLeaseId);
+        }
     }
 
     [Theory]
