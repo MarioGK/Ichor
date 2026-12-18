@@ -40,22 +40,38 @@ public static class CommandReceiptSchemaSql
 /// </summary>
 public class SqliteCommandReceiptStore : IHostedService
 {
-    private readonly ISqliteWriteExecutor _writer;
+    private readonly Lazy<ISqliteWriteExecutor> _writer;
     private readonly string _database;
     private bool _entityLayout;
     private string Timestamp => _entityLayout ? "recorded_at_ms" : "created_at_ms";
 
     public SqliteCommandReceiptStore(ISqliteWriteExecutor writer) : this(writer, "main") { }
 
+    internal SqliteCommandReceiptStore(Func<ISqliteWriteExecutor> writerResolver) : this(writerResolver, "main") { }
+
     private protected SqliteCommandReceiptStore(ISqliteWriteExecutor writer, string database)
+        : this(WrapWriter(writer), database)
     {
-        _writer = writer;
+    }
+
+    private SqliteCommandReceiptStore(Func<ISqliteWriteExecutor> writerResolver, string database)
+    {
+        ArgumentNullException.ThrowIfNull(writerResolver);
+        _writer = new Lazy<ISqliteWriteExecutor>(
+            () => writerResolver() ?? throw new InvalidOperationException("ISqliteWriteExecutor resolver returned null."),
+            LazyThreadSafetyMode.ExecutionAndPublication);
         _database = database;
+    }
+
+    private static Func<ISqliteWriteExecutor> WrapWriter(ISqliteWriteExecutor writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return () => writer;
     }
 
     public async ValueTask InitializeAsync(CancellationToken ct = default)
     {
-        await _writer.ExecuteAsync((unit, _) =>
+        await _writer.Value.ExecuteAsync((unit, _) =>
         {
             using var setup = Command(unit, QueueSchemaSql.SchemaSql);
             setup.ExecuteNonQuery();
@@ -144,7 +160,7 @@ public class SqliteCommandReceiptStore : IHostedService
     }
 
     public ValueTask<CommandReceipt?> GetReceiptAsync(CommandId id, CancellationToken ct = default) =>
-        _writer.ExecuteAsync((unit, _) => ValueTask.FromResult(Find(unit, id)), ct);
+        _writer.Value.ExecuteAsync((unit, _) => ValueTask.FromResult(Find(unit, id)), ct);
 
     /// <summary>First completion wins, including when a worker loses its lease after submitting.</summary>
     public ValueTask<NoeResult<CommandReceipt>> UpdateResultAsync(CommandId id, string resultJson, CancellationToken ct = default)
@@ -153,7 +169,7 @@ public class SqliteCommandReceiptStore : IHostedService
         if (!IsValidResultJson(resultJson))
             return ValueTask.FromResult(NoeResult<CommandReceipt>.Failure(NoeErrorCode.ValidationFailed, "Invalid result JSON."));
 
-        return _writer.ExecuteAsync((unit, _) => ValueTask.FromResult(UpdateResult(unit, id, resultJson)), ct);
+        return _writer.Value.ExecuteAsync((unit, _) => ValueTask.FromResult(UpdateResult(unit, id, resultJson)), ct);
     }
 
     internal static bool IsValidResultJson(string resultJson)

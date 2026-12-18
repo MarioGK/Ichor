@@ -9,23 +9,77 @@ using Noe.Primitives.Serialization;
 
 namespace Noe.Execution.Admission;
 
-public sealed class DurableCommandAdmissionService(
-    ISqliteWriteExecutor writer,
-    SqliteCommandReceiptStore receipts,
-    INoeQueue queue,
-    IThreadOwnershipProvider ownership,
-    PeerId localPeerId,
-    Func<AuthorityTerm> currentTerm,
-    TimeProvider clock,
-    IExecutionReadinessGuard? readinessGuard = null) : ICommandAdmissionService
+public sealed class DurableCommandAdmissionService : ICommandAdmissionService
 {
     internal static readonly QueueName Effects = new("effects");
 
+    private readonly Lazy<ISqliteWriteExecutor> _writer;
+    private readonly SqliteCommandReceiptStore _receipts;
+    private readonly Lazy<INoeQueue> _queue;
+    private readonly IThreadOwnershipProvider _ownership;
+    private readonly PeerId _localPeerId;
+    private readonly Func<AuthorityTerm> _currentTerm;
+    private readonly TimeProvider _clock;
+    private readonly IExecutionReadinessGuard? _readinessGuard;
+
+    public DurableCommandAdmissionService(
+        ISqliteWriteExecutor writer,
+        SqliteCommandReceiptStore receipts,
+        INoeQueue queue,
+        IThreadOwnershipProvider ownership,
+        PeerId localPeerId,
+        Func<AuthorityTerm> currentTerm,
+        TimeProvider clock,
+        IExecutionReadinessGuard? readinessGuard = null)
+        : this(
+            WrapRequired(writer, nameof(writer)),
+            receipts,
+            WrapRequired(queue, nameof(queue)),
+            ownership,
+            localPeerId,
+            currentTerm,
+            clock,
+            readinessGuard)
+    {
+    }
+
+    internal DurableCommandAdmissionService(
+        Func<ISqliteWriteExecutor> writerResolver,
+        SqliteCommandReceiptStore receipts,
+        Func<INoeQueue> queueResolver,
+        IThreadOwnershipProvider ownership,
+        PeerId localPeerId,
+        Func<AuthorityTerm> currentTerm,
+        TimeProvider clock,
+        IExecutionReadinessGuard? readinessGuard = null)
+    {
+        ArgumentNullException.ThrowIfNull(writerResolver);
+        ArgumentNullException.ThrowIfNull(queueResolver);
+        _writer = new Lazy<ISqliteWriteExecutor>(
+            () => writerResolver() ?? throw new InvalidOperationException("ISqliteWriteExecutor resolver returned null."),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        _receipts = receipts ?? throw new ArgumentNullException(nameof(receipts));
+        _queue = new Lazy<INoeQueue>(
+            () => queueResolver() ?? throw new InvalidOperationException("INoeQueue resolver returned null."),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
+        _localPeerId = localPeerId;
+        _currentTerm = currentTerm ?? throw new ArgumentNullException(nameof(currentTerm));
+        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _readinessGuard = readinessGuard;
+    }
+
+    private static Func<T> WrapRequired<T>(T value, string paramName) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(value, paramName);
+        return () => value;
+    }
+
     public ValueTask<CommandReceipt?> GetReceiptAsync(CommandId commandId, CancellationToken ct = default) =>
-        receipts.GetReceiptAsync(commandId, ct);
+        _receipts.GetReceiptAsync(commandId, ct);
 
     public ValueTask<NoeResult<CommandReceipt>> CompleteAsync(CommandId commandId, string resultJson, CancellationToken ct = default) =>
-        receipts.UpdateResultAsync(commandId, resultJson, ct);
+        _receipts.UpdateResultAsync(commandId, resultJson, ct);
 
     public ValueTask<AdmissionDecision> AdmitAsync(ThreadCommand command, CancellationToken ct = default)
     {
@@ -33,16 +87,16 @@ public sealed class DurableCommandAdmissionService(
         ct.ThrowIfCancellationRequested();
         // Don't trust a digest supplied alongside a mutable wire payload. Do canonicalization off the writer.
         bool validDigest = ThreadCommand.ComputePayloadDigest(command.PayloadJson) == command.PayloadDigest;
-        return writer.ExecuteAsync((unit, _) => ValueTask.FromResult(Admit(unit, command, validDigest)), ct);
+        return _writer.Value.ExecuteAsync((unit, _) => ValueTask.FromResult(Admit(unit, command, validDigest)), ct);
     }
 
     internal ValueTask<AdmissionDecision> AdmitResumeAsync(ThreadCommand command, DateTimeOffset resumeAt, CancellationToken ct) =>
-        writer.ExecuteAsync((unit, _) => ValueTask.FromResult(Admit(unit, command, true, resumeAt)), ct);
+        _writer.Value.ExecuteAsync((unit, _) => ValueTask.FromResult(Admit(unit, command, true, resumeAt)), ct);
 
     private AdmissionDecision Admit(IWriteUnit unit, ThreadCommand command, bool validDigest, DateTimeOffset? resumeAt = null)
     {
-        var prior = receipts.Find(unit, command.CommandId);
-        var (owner, epoch, frozen) = ownership.GetOwnership(unit, command.ThreadId);
+        var prior = _receipts.Find(unit, command.CommandId);
+        var (owner, epoch, frozen) = _ownership.GetOwnership(unit, command.ThreadId);
         AdmissionDecision Reject(AdmissionOutcome outcome, string reason) =>
             new(outcome, command.CommandId, epoch, null, null, reason);
 
@@ -58,11 +112,11 @@ public sealed class DurableCommandAdmissionService(
             return Reject(outcome, "DigestMismatch");
 
         var term = ResolveCurrentTerm(unit);
-        var readiness = readinessGuard?.CheckReadiness(unit, command.ThreadId, term) ?? ExecutionReadinessResult.Ready;
+        var readiness = _readinessGuard?.CheckReadiness(unit, command.ThreadId, term) ?? ExecutionReadinessResult.Ready;
         if (!readiness.IsReady && readiness.Status is ExecutionReadinessStatus.Quarantined or ExecutionReadinessStatus.ProjectionsIncomplete)
             return Reject(AdmissionOutcome.RejectedPolicy, readiness.Reason ?? readiness.Status.ToString());
 
-        if (owner == default || owner != localPeerId)
+        if (owner == default || owner != _localPeerId)
             return Reject(AdmissionOutcome.RejectedNotOwner, "NotOwner");
         if (frozen)
             return Reject(AdmissionOutcome.RejectedPolicy, "ThreadFrozen");
@@ -71,10 +125,10 @@ public sealed class DurableCommandAdmissionService(
         if (!readiness.IsReady)
             return Reject(AdmissionOutcome.RejectedPolicy, readiness.Reason ?? readiness.Status.ToString());
 
-        var now = DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().ToUnixTimeMilliseconds());
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(_clock.GetUtcNow().ToUnixTimeMilliseconds());
         var receipt = new CommandReceipt(command.CommandId, command.ThreadId, owner, epoch, command.PayloadDigest,
             AdmissionOutcome.Admitted, null, term, now);
-        if (!receipts.TryRecord(unit, receipt, command.Kind, out long sequence))
+        if (!_receipts.TryRecord(unit, receipt, command.Kind, out long sequence))
             throw new InvalidOperationException("Receipt changed within a single writer operation.");
 
         var lane = LaneFor(command);
@@ -85,7 +139,7 @@ public sealed class DurableCommandAdmissionService(
         string orderingKey = futureResume
             ? $"thread:{command.ThreadId.Value}:resume:{command.CommandId.Value}"
             : FourLaneOutbox.OrderingKeyFor(command.ThreadId, lane);
-        queue.Enqueue(unit, Effects, new EnqueueRequest
+        _queue.Value.Enqueue(unit, Effects, new EnqueueRequest
         {
             PayloadJson = JsonSerializer.Serialize(admitted, NoeJsonConventions.Options),
             Lane = lane,
@@ -117,7 +171,7 @@ public sealed class DurableCommandAdmissionService(
 
     // Called after waiting for a turn permit. No actor call or retry delay ever holds the writer.
     internal ValueTask<DispatchCheck> CheckDispatchAsync(QueueLease lease, AdmittedCommand admitted, CancellationToken ct) =>
-        writer.ExecuteAsync((unit, _) => ValueTask.FromResult(CheckDispatch(unit, lease, admitted)), ct);
+        _writer.Value.ExecuteAsync((unit, _) => ValueTask.FromResult(CheckDispatch(unit, lease, admitted)), ct);
 
     // Revalidates lease hold/expiry and (owner, epoch, term) inside the same write unit as committing result_json.
     internal ValueTask<(DispatchCheck Check, CommandReceipt? Receipt)> CompleteDispatchedAsync(
@@ -126,7 +180,7 @@ public sealed class DurableCommandAdmissionService(
         ArgumentNullException.ThrowIfNull(resultJson);
         if (!SqliteCommandReceiptStore.IsValidResultJson(resultJson))
             return ValueTask.FromResult<(DispatchCheck, CommandReceipt?)>((DispatchCheck.InvalidCommand, null));
-        return writer.ExecuteAsync((unit, _) => ValueTask.FromResult(CompleteDispatched(unit, lease, admitted, resultJson)), ct);
+        return _writer.Value.ExecuteAsync((unit, _) => ValueTask.FromResult(CompleteDispatched(unit, lease, admitted, resultJson)), ct);
     }
 
     private (DispatchCheck Check, CommandReceipt? Receipt) CompleteDispatched(
@@ -134,9 +188,9 @@ public sealed class DurableCommandAdmissionService(
     {
         var check = CheckDispatch(unit, lease, admitted);
         if (check != DispatchCheck.Ready)
-            return (check, check == DispatchCheck.Completed ? receipts.Find(unit, admitted.Command.CommandId) : null);
+            return (check, check == DispatchCheck.Completed ? _receipts.Find(unit, admitted.Command.CommandId) : null);
 
-        var updated = receipts.UpdateResult(unit, admitted.Command.CommandId, resultJson);
+        var updated = _receipts.UpdateResult(unit, admitted.Command.CommandId, resultJson);
         return updated.IsSuccess ? (DispatchCheck.Ready, updated.Value) : (DispatchCheck.InvalidCommand, null);
     }
 
@@ -145,12 +199,12 @@ public sealed class DurableCommandAdmissionService(
         using var active = SqliteCommandReceiptStore.Command(unit, """
             SELECT 1 FROM queue_items WHERE id = $id AND status = 'leased' AND lease_token = $token
                 AND lease_expires_ms > $now AND payload_digest = $digest
-            """, ("$id", lease.Id), ("$token", lease.LeaseToken), ("$now", clock.GetUtcNow().ToUnixTimeMilliseconds()),
+            """, ("$id", lease.Id), ("$token", lease.LeaseToken), ("$now", _clock.GetUtcNow().ToUnixTimeMilliseconds()),
             ("$digest", Convert.FromHexString(lease.PayloadDigest.Value)));
         if (active.ExecuteScalar() is null) return DispatchCheck.LeaseLost;
 
         var command = admitted.Command;
-        var receipt = receipts.Find(unit, command.CommandId);
+        var receipt = _receipts.Find(unit, command.CommandId);
         if (receipt is null || receipt.Admission != AdmissionOutcome.Admitted ||
             receipt.ThreadId != command.ThreadId || receipt.PayloadDigest != command.PayloadDigest ||
             receipt.OwnerEpoch != admitted.OwnerEpoch || command.ExpectedOwnerEpoch != admitted.OwnerEpoch ||
@@ -159,9 +213,9 @@ public sealed class DurableCommandAdmissionService(
         if (receipt.ResultJson is not null) return DispatchCheck.Completed;
 
         var liveTerm = ResolveCurrentTerm(unit);
-        if (readinessGuard is not null)
+        if (_readinessGuard is not null)
         {
-            var readiness = readinessGuard.CheckReadiness(unit, command.ThreadId, admitted.AuthorityTerm);
+            var readiness = _readinessGuard.CheckReadiness(unit, command.ThreadId, admitted.AuthorityTerm);
             if (!readiness.IsReady)
             {
                 return readiness.Status switch
@@ -174,8 +228,8 @@ public sealed class DurableCommandAdmissionService(
             }
         }
 
-        var (owner, epoch, frozen) = ownership.GetOwnership(unit, command.ThreadId);
-        if (owner != localPeerId || owner != receipt.OwnerPeerId) return DispatchCheck.NotOwner;
+        var (owner, epoch, frozen) = _ownership.GetOwnership(unit, command.ThreadId);
+        if (owner != _localPeerId || owner != receipt.OwnerPeerId) return DispatchCheck.NotOwner;
         if (epoch != admitted.OwnerEpoch) return DispatchCheck.StaleEpoch;
         if (frozen) return DispatchCheck.ThreadFrozen;
         if (liveTerm != admitted.AuthorityTerm) return DispatchCheck.StaleTerm;
@@ -183,9 +237,9 @@ public sealed class DurableCommandAdmissionService(
     }
 
     private AuthorityTerm ResolveCurrentTerm(IWriteUnit unit) =>
-        readinessGuard is not null && readinessGuard.TryGetCurrentTerm(unit, out var term)
+        _readinessGuard is not null && _readinessGuard.TryGetCurrentTerm(unit, out var term)
             ? term
-            : currentTerm();
+            : _currentTerm();
 }
 
 internal enum DispatchCheck

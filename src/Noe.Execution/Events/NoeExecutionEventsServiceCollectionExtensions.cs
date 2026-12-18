@@ -6,6 +6,7 @@ using Noe.Abstractions.Providers;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Ui;
 using Noe.Execution.Admission;
+using Noe.Execution.Concurrency;
 
 namespace Noe.Execution.Events;
 
@@ -20,7 +21,7 @@ public static class NoeExecutionEventsServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(sp => new SqliteExecutionEventStateStore(
-            sp.GetRequiredService<ISqliteWriteExecutor>(),
+            () => sp.GetRequiredService<ISqliteWriteExecutor>(),
             sp.GetService<TimeProvider>()));
         services.TryAddSingleton<IRunAttemptStore>(sp => sp.GetRequiredService<SqliteExecutionEventStateStore>());
         services.TryAddSingleton<IRunFactStore>(sp => sp.GetRequiredService<SqliteExecutionEventStateStore>());
@@ -53,10 +54,20 @@ public static class NoeExecutionEventsServiceCollectionExtensions
         services.TryAddSingleton(options.Outbox);
         services.TryAddSingleton(sp => ProcessIncarnation.Boot(sp.GetService<TimeProvider>()));
         services.TryAddSingleton<IOwnerEpochTracker, OwnerEpochTracker>();
-        services.TryAddSingleton(sp => new OptionalSqliteExecutionStateStore(
-            sp.GetService<ISqliteWriteExecutor>() is { } writer
-                ? new SqliteExecutionEventStateStore(writer, sp.GetService<TimeProvider>())
-                : null));
+        services.TryAddSingleton(sp => new ForegroundReservedSemaphore(
+            sp.GetRequiredService<FourLaneOutboxOptions>().Turns.HardCap,
+            sp.GetRequiredService<FourLaneOutboxOptions>().Turns.ReservedForeground,
+            sp.GetService<TimeProvider>()));
+        services.TryAddSingleton(sp =>
+        {
+            bool hasWriter = sp.GetService<IServiceProviderIsService>()?.IsService(typeof(ISqliteWriteExecutor)) == true;
+            return new OptionalSqliteExecutionStateStore(
+                hasWriter
+                    ? new SqliteExecutionEventStateStore(
+                        () => sp.GetRequiredService<ISqliteWriteExecutor>(),
+                        sp.GetService<TimeProvider>())
+                    : null);
+        });
         services.TryAddSingleton<IRunAttemptStore>(sp =>
             sp.GetRequiredService<OptionalSqliteExecutionStateStore>().Store ?? (IRunAttemptStore)new InMemoryRunAttemptStore());
         services.TryAddSingleton<IRunFactStore>(sp =>
@@ -72,7 +83,7 @@ public static class NoeExecutionEventsServiceCollectionExtensions
 
         services.TryAddSingleton(sp => new OutboxEffectHandlerRegistry(sp.GetServices<IOutboxEffectHandler>()));
         services.TryAddSingleton(sp => new FourLaneOutbox(
-            sp.GetRequiredService<INoeQueue>(),
+            () => sp.GetRequiredService<INoeQueue>(),
             sp.GetRequiredService<OutboxEffectHandlerRegistry>(),
             sp.GetRequiredService<ProcessIncarnation>(),
             sp.GetRequiredService<IOwnerEpochTracker>(),
@@ -81,8 +92,9 @@ public static class NoeExecutionEventsServiceCollectionExtensions
             sp.GetService<IRunAttemptStore>(),
             sp.GetService<TimeProvider>(),
             sp.GetService<ILogger<FourLaneOutbox>>(),
-            sp.GetService<AdmittedCommandDispatcher>(),
-            sp.GetService<ISqliteWriteExecutor>()));
+            () => sp.GetService<AdmittedCommandDispatcher>(),
+            () => sp.GetService<ISqliteWriteExecutor>(),
+            sp.GetService<ForegroundReservedSemaphore>()));
         services.TryAddSingleton<IOutboxEffectEnqueuer>(sp => sp.GetRequiredService<FourLaneOutbox>());
 
         services.TryAddSingleton(sp =>

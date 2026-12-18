@@ -138,25 +138,28 @@ public sealed class SqliteExecutionReadinessGuard(
         if (authorityLog is QuorumAuthorityLog { ProjectionsReady: false })
             return false;
 
+        if (authorityLog is AnchorAuthorityLog { ProjectionsReady: false })
+            return false;
+
         bool hasLocalState = HasTable(unit, "authority_local_state");
         bool hasLog = HasTable(unit, "authority_log");
         if (hasLocalState && hasLog)
         {
             long maxLogIndex = ReadMaxAuthorityLogIndex(unit);
-            if (maxLogIndex > 0)
+            if (TryReadLocalStateValue(unit, "applied_projection_index", out var appliedText))
             {
-                if (!TryReadLocalStateValue(unit, "applied_projection_index", out var appliedText)
-                    || !long.TryParse(appliedText, NumberStyles.Integer, CultureInfo.InvariantCulture, out long applied)
-                    || applied < maxLogIndex)
+                if (!long.TryParse(appliedText, NumberStyles.Integer, CultureInfo.InvariantCulture, out long applied)
+                    || applied < 0
+                    || applied != maxLogIndex)
                 {
                     return false;
                 }
             }
-            return true;
+            else if (maxLogIndex > 0)
+            {
+                return false;
+            }
         }
-
-        if (authorityLog is AnchorAuthorityLog { ProjectionsReady: false })
-            return false;
 
         return true;
     }
@@ -177,9 +180,16 @@ public sealed class SqliteExecutionReadinessGuard(
         if (HasColumn(unit, "authority_local_state", "key") && HasColumn(unit, "authority_local_state", "value"))
         {
             using var kvQuery = SqliteCommandReceiptStore.Command(unit,
-                "SELECT value FROM authority_local_state WHERE key = 'quarantined'");
-            if (kvQuery.ExecuteScalar() is string flag && !IsQuarantineClear(flag))
-                return true;
+                "SELECT value FROM authority_local_state WHERE key IN ('quarantined', 'restore_quarantined')");
+            using var reader = kvQuery.ExecuteReader();
+            while (reader.Read())
+            {
+                if (reader.IsDBNull(0))
+                    continue;
+                string flag = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? string.Empty;
+                if (!IsQuarantineClear(flag))
+                    return true;
+            }
         }
 
         return false;

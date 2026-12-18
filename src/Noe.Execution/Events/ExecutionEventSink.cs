@@ -487,6 +487,15 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         ProviderEvent? providerEvent,
         CancellationToken ct)
     {
+        if (_planner is not null
+            && !pending.Completed.HasFlag(ProcessingStages.EffectsPrepared)
+            && (session is null || providerEvent is null))
+        {
+            return new NoeError(
+                NoeErrorCode.Conflict,
+                $"Pending event sequence {pending.Sequence} for run {run.RunId} requires redelivery before effects can be planned.");
+        }
+
         if (!pending.Completed.HasFlag(ProcessingStages.AttemptFinished))
         {
             if (pending.Terminal is { } term)
