@@ -204,7 +204,7 @@ public static partial class CodexVersionProbe
 {
     public const string MinimumSupportedVersion = "0.162.0";
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9.])v?(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?<pre>-[0-9A-Za-z.-]+)?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:codex(?:-cli)?\s+)?v?(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?<pre>-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SemVerRegex();
 
     [GeneratedRegex(@"/(?<ver>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)", RegexOptions.CultureInvariant)]
@@ -217,13 +217,19 @@ public static partial class CodexVersionProbe
             return CodexVersionInfo.Unknown(rawOutput ?? string.Empty);
         }
 
-        var match = SemVerRegex().Match(rawOutput);
-        if (!match.Success)
+        var trimmed = rawOutput.Trim();
+        if (trimmed.Contains('<') || trimmed.IndexOfAny(['\r', '\n']) >= 0)
         {
-            return CodexVersionInfo.Unknown(rawOutput.Trim());
+            return CodexVersionInfo.Unknown(trimmed);
         }
 
-        return ClassifyMatch(rawOutput.Trim(), match);
+        var match = SemVerRegex().Match(trimmed);
+        if (!match.Success)
+        {
+            return CodexVersionInfo.Unknown(trimmed);
+        }
+
+        return ClassifyMatch(trimmed, match);
     }
 
     public static CodexVersionInfo ParseUserAgentVersion(string? userAgent)
@@ -233,13 +239,19 @@ public static partial class CodexVersionProbe
             return CodexVersionInfo.Unknown();
         }
 
-        var match = UserAgentVersionRegex().Match(userAgent);
+        var trimmed = userAgent.Trim();
+        if (trimmed.Contains('<') || trimmed.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            return CodexVersionInfo.Unknown(trimmed);
+        }
+
+        var match = UserAgentVersionRegex().Match(trimmed);
         if (match.Success)
         {
             return ParseVersion(match.Groups["ver"].Value);
         }
 
-        return ParseVersion(userAgent);
+        return ParseVersion(trimmed);
     }
 
     public static ProviderCapabilities BuildCapabilities(
@@ -247,6 +259,11 @@ public static partial class CodexVersionProbe
         bool enableAsyncCompaction)
     {
         ArgumentNullException.ThrowIfNull(versionInfo);
+
+        if (versionInfo.ParsedVersion is not { } parsed)
+        {
+            return ProviderCapabilities.None;
+        }
 
         var capabilities =
             ProviderCapabilities.Streaming
@@ -258,7 +275,7 @@ public static partial class CodexVersionProbe
             | ProviderCapabilities.CacheTelemetry
             | ProviderCapabilities.Elicitation;
 
-        if (versionInfo.ParsedVersion is { } parsed && parsed >= CodexCompactionConfigBuilder.MinimumBooleanAsyncCompactionVersion)
+        if (parsed >= CodexCompactionConfigBuilder.MinimumBooleanAsyncCompactionVersion)
         {
             capabilities |= ProviderCapabilities.Fork;
             if (enableAsyncCompaction && versionInfo.SupportsAsyncCompaction)
@@ -331,12 +348,11 @@ public static partial class CodexVersionProbe
         var versionInfo = ParseVersion(commandResult.StandardOutput);
         if (versionInfo.ParsedVersion is null)
         {
-            // Fail closed: report Degraded/UnsupportedVersion with NativeAsyncCompaction disabled.
+            // Fail closed: report UnsupportedVersion with no capabilities when version cannot be parsed.
             var unknownGen = ProviderGeneration.Codex("0.0.0-unknown");
-            var safeCapabilities = BuildCapabilities(versionInfo, enableAsyncCompaction: false);
-            diagnostics.Add("Codex CLI --version output could not be parsed; failing closed with async compaction disabled.");
+            diagnostics.Add("Codex CLI --version output could not be parsed; failing closed with no capabilities.");
             return (
-                new ProbeResult(options.InstanceId, ProbeStatus.UnsupportedVersion, unknownGen, safeCapabilities, probedAt, diagnostics),
+                new ProbeResult(options.InstanceId, ProbeStatus.UnsupportedVersion, unknownGen, ProviderCapabilities.None, probedAt, diagnostics),
                 versionInfo);
         }
 

@@ -9,6 +9,11 @@ namespace Noe.Provider.Pi;
 /// <summary>DI registration helpers for the Noe Pi direct RPC provider adapter (E08).</summary>
 public static class NoePiProviderServiceCollectionExtensions
 {
+    public const string ProviderKey = "pi";
+
+    private static readonly System.Reflection.MethodInfo ResolvePiAdapterMethod =
+        ((Func<IServiceProvider, INoeProviderAdapter>)ResolvePiAdapter).Method;
+
     public static IServiceCollection AddNoePiProvider(
         this IServiceCollection services,
         Action<PiProviderOptions>? configure = null)
@@ -32,9 +37,19 @@ public static class NoePiProviderServiceCollectionExtensions
             sp.GetRequiredService<IPiCliVersionRunner>(),
             sp.GetService<TimeProvider>()));
 
-        services.TryAddKeyedSingleton<INoeProviderAdapter>("pi", (sp, _) => sp.GetRequiredService<PiProviderAdapter>());
-        services.TryAddSingleton<INoeProviderAdapter>(sp => sp.GetRequiredService<PiProviderAdapter>());
+        services.TryAddKeyedSingleton<INoeProviderAdapter>(ProviderKey, (sp, _) => sp.GetRequiredService<PiProviderAdapter>());
+
+        if (!services.Any(d =>
+                !d.IsKeyedService
+                && d.ServiceType == typeof(INoeProviderAdapter)
+                && d.ImplementationFactory?.Method == ResolvePiAdapterMethod))
+        {
+            services.AddSingleton<INoeProviderAdapter>(ResolvePiAdapter);
+        }
 
         return services;
     }
+
+    private static INoeProviderAdapter ResolvePiAdapter(IServiceProvider sp) =>
+        sp.GetRequiredKeyedService<INoeProviderAdapter>(ProviderKey);
 }

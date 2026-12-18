@@ -51,7 +51,7 @@ public sealed class CodexRpcFrame
     public JsonElement? Params { get; }
     public string RawJson { get; }
 
-    public bool IsError => Error is not null;
+    public bool IsError => Error is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined };
 
     public string GetErrorMessage()
     {
@@ -262,7 +262,10 @@ public static class CodexJsonRpcProtocol
             }
 
             JsonElement? result = root.TryGetProperty("result", out var resultProp) ? resultProp.Clone() : null;
-            JsonElement? rpcError = root.TryGetProperty("error", out var errorProp) ? errorProp.Clone() : null;
+            JsonElement? rpcError = root.TryGetProperty("error", out var errorProp)
+                && errorProp.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined
+                ? errorProp.Clone()
+                : null;
             JsonElement? @params = root.TryGetProperty("params", out var paramsProp) ? paramsProp.Clone() : null;
 
             CodexRpcFrameKind kind;

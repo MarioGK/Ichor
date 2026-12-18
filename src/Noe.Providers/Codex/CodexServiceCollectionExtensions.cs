@@ -51,8 +51,20 @@ public static class CodexServiceCollectionExtensions
             ProviderKey,
             (sp, _) => sp.GetRequiredService<CodexProviderAdapter>());
 
-        services.TryAddSingleton<INoeProviderAdapter>(sp => sp.GetRequiredService<CodexProviderAdapter>());
+        if (!services.Any(d =>
+                !d.IsKeyedService
+                && d.ServiceType == typeof(INoeProviderAdapter)
+                && d.ImplementationFactory?.Method == ResolveCodexAdapterMethod))
+        {
+            services.AddSingleton<INoeProviderAdapter>(ResolveCodexAdapter);
+        }
 
         return services;
     }
+
+    private static readonly System.Reflection.MethodInfo ResolveCodexAdapterMethod =
+        ((Func<IServiceProvider, INoeProviderAdapter>)ResolveCodexAdapter).Method;
+
+    private static INoeProviderAdapter ResolveCodexAdapter(IServiceProvider sp) =>
+        sp.GetRequiredKeyedService<INoeProviderAdapter>(ProviderKey);
 }

@@ -63,7 +63,13 @@ public readonly partial record struct OpenCodeSemanticVersion(
             return false;
         }
 
-        var match = EmbeddedSemverRegex().Match(output);
+        var trimmed = output.Trim();
+        if (trimmed.Contains('<') || trimmed.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            return false;
+        }
+
+        var match = EmbeddedSemverRegex().Match(trimmed);
         if (!match.Success)
         {
             return false;
@@ -170,7 +176,7 @@ public readonly partial record struct OpenCodeSemanticVersion(
     private static partial Regex StrictSemverRegex();
 
     [GeneratedRegex(
-        @"(?:^|[\s/])[vV]?(?<core>(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?)(?=$|[\s,;)\]])",
-        RegexOptions.CultureInvariant)]
+        @"^(?:opencode\s+)?[vV]?(?<core>(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?)$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EmbeddedSemverRegex();
 }

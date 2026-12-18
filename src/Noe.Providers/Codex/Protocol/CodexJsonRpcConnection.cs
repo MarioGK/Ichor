@@ -13,6 +13,8 @@ namespace Noe.Providers.Codex.Protocol;
 /// </summary>
 public sealed class CodexJsonRpcConnection : IAsyncDisposable
 {
+    private const int MaxTrackedCompletedResponseIds = 4096;
+
     private readonly ICodexAppServerTransport _transport;
     private readonly TimeSpan _responseTimeout;
     private readonly TimeProvider _timeProvider;
@@ -20,7 +22,9 @@ public sealed class CodexJsonRpcConnection : IAsyncDisposable
     private readonly Action<CodexRpcFrame>? _onNotification;
     private readonly Action<CodexRpcDiagnostic>? _onDiagnostic;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<CodexRpcFrame>> _pendingRequests = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _completedResponseIds = new(StringComparer.Ordinal);
+    private readonly Lock _completedIdsLock = new();
+    private readonly HashSet<string> _completedResponseIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _completedResponseOrder = new();
     private readonly Lock _subscribersLock = new();
     private readonly List<Channel<CodexRpcEvent>> _subscribers = [];
     private readonly CancellationTokenSource _readerCts = new();
@@ -241,12 +245,12 @@ public sealed class CodexJsonRpcConnection : IAsyncDisposable
 
         if (_pendingRequests.TryRemove(idKey, out var tcs))
         {
-            _completedResponseIds[idKey] = 0;
+            RecordCompletedResponseId(idKey);
             tcs.TrySetResult(frame);
             return;
         }
 
-        var kind = _completedResponseIds.ContainsKey(idKey)
+        var kind = IsCompletedResponseId(idKey)
             ? CodexRpcDiagnosticKind.DuplicateResponseId
             : CodexRpcDiagnosticKind.UnexpectedResponseId;
 
@@ -255,6 +259,32 @@ public sealed class CodexJsonRpcConnection : IAsyncDisposable
             : $"Unexpected JSON-RPC response received for unknown id '{idKey}'.";
 
         EmitDiagnostic(new CodexRpcDiagnostic(kind, message, Truncate(frame.RawJson)));
+    }
+
+    private void RecordCompletedResponseId(string idKey)
+    {
+        lock (_completedIdsLock)
+        {
+            if (!_completedResponseIds.Add(idKey))
+            {
+                return;
+            }
+
+            _completedResponseOrder.Enqueue(idKey);
+            while (_completedResponseOrder.Count > MaxTrackedCompletedResponseIds)
+            {
+                var oldest = _completedResponseOrder.Dequeue();
+                _completedResponseIds.Remove(oldest);
+            }
+        }
+    }
+
+    private bool IsCompletedResponseId(string idKey)
+    {
+        lock (_completedIdsLock)
+        {
+            return _completedResponseIds.Contains(idKey);
+        }
     }
 
     private async Task HandleServerRequestAsync(CodexRpcFrame request, CancellationToken ct)

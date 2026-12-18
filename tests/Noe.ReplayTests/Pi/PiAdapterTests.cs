@@ -812,6 +812,373 @@ public sealed class PiAdapterTests
         Assert.Equal("noe-di-", options.RequestIdPrefix);
     }
 
+    [Fact]
+    public async Task ServiceCollectionExtensions_MultiProviderContainer_ResolvesBothCodexAndPi()
+    {
+        var services = new ServiceCollection();
+        Noe.Providers.Codex.CodexServiceCollectionExtensions.AddNoeCodexProvider(
+            services,
+            opt => opt.InstanceId = new ProviderInstanceId("codex-multi"));
+        services.AddNoePiProvider(opt => opt.InstanceId = new ProviderInstanceId("pi-multi"));
+        // Calling twice must remain idempotent.
+        Noe.Providers.Codex.CodexServiceCollectionExtensions.AddNoeCodexProvider(services);
+        services.AddNoePiProvider();
+
+        await using var sp = services.BuildServiceProvider();
+        var adapters = sp.GetServices<INoeProviderAdapter>().ToList();
+        Assert.Equal(2, adapters.Count);
+        Assert.Contains(adapters, a => a.InstanceId.Value == "codex-multi");
+        Assert.Contains(adapters, a => a.InstanceId.Value == "pi-multi");
+        Assert.Same(
+            sp.GetRequiredKeyedService<INoeProviderAdapter>("codex"),
+            adapters.Single(a => a.InstanceId.Value == "codex-multi"));
+        Assert.Same(
+            sp.GetRequiredKeyedService<INoeProviderAdapter>("pi"),
+            adapters.Single(a => a.InstanceId.Value == "pi-multi"));
+    }
+
+    [Theory]
+    [InlineData("<!doctype html><html><body>1.4.0</body></html>")]
+    [InlineData("<span>pi 1.4.0</span>")]
+    [InlineData("node 22.1.0")]
+    [InlineData("pi 1.4.0\nextra")]
+    public async Task VersionProbe_RejectsHtmlAndNonPiVersionStrings(string versionOutput)
+    {
+        await using var adapter = new PiProviderAdapter(
+            new PiProviderOptions { InstanceId = DefaultInstanceId },
+            new QueueTransportFactory(),
+            new FakeVersionRunner(versionOutput));
+
+        var probe = await adapter.ProbeAsync(CancellationToken.None);
+        Assert.Equal(ProbeStatus.NotThisProvider, probe.Status);
+        Assert.Equal(ProviderCapabilities.None, probe.Capabilities);
+    }
+
+    [Fact]
+    public async Task PreparedCompaction_AdoptAsync_ValidatesIdentityAndCursorAndDiscardsOnPostHandledFailure()
+    {
+        var liveTransport = new ManualPiRpcTransport("live-");
+        var helperTransport = new ManualPiRpcTransport("helper-");
+
+        liveTransport.OnOutbound = (type, id) =>
+        {
+            if (type == "get_state")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-src-1","sessionFile":"/tmp/src.jsonl","messageCount":1,"isStreaming":false,"isCompacting":false}}""");
+            }
+            else if (type == "prompt")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"prompt","success":true,"data":{"disposition":"handled"}}""");
+            }
+            else if (type == "compact")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":false,"error":"compact boom"}""");
+            }
+        };
+
+        helperTransport.OnOutbound = (type, id) =>
+        {
+            if (type == "get_entries")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_entries","success":true,"data":{"leafId":"e2","entries":[{"id":"e1","type":"message"},{"id":"e2","type":"message"}]}}""");
+            }
+            else if (type == "compact")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":true}""");
+                helperTransport.EnqueueInbound("""{"type":"compaction_end","aborted":false,"result":{"firstKeptEntryId":"e2","summary":"sum","tokensBefore":1000,"estimatedTokensAfter":200}}""");
+            }
+            else if (type == "get_state")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-copy-1","sessionFile":"/tmp/copy.jsonl","messageCount":2,"isStreaming":false,"isCompacting":false}}""");
+            }
+        };
+
+        await using var adapter = new PiProviderAdapter(
+            new PiProviderOptions
+            {
+                InstanceId = DefaultInstanceId,
+                RequestIdPrefix = "live-",
+                HelperRequestIdPrefix = "helper-",
+                RpcResponseTimeout = TimeSpan.FromSeconds(5),
+            },
+            new QueueTransportFactory(liveTransport, helperTransport),
+            new FakeVersionRunner("pi 1.4.0\n"));
+
+        var probe = await adapter.ProbeAsync(CancellationToken.None);
+        Assert.Equal(ProbeStatus.Ready, probe.Status);
+
+        var threadId = new ThreadId("t-adopt-sec");
+        var epoch = new OwnerEpoch(3);
+        var session = await adapter.OpenSessionAsync(CreateOpenRequest(threadId, epoch, "/workspace"), CancellationToken.None);
+        var preparedSupport = Assert.IsType<PiPreparedCompactionSupport>(adapter.PreparedCompaction);
+
+        var prep = await preparedSupport.PrepareAsync(
+            session,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, new CommandId("c-prep"), 500, null),
+            CancellationToken.None);
+        Assert.True(prep.IsSuccess, prep.Error?.Message);
+        var handle = prep.Value;
+
+        var intent = new CompactionAdoptionIntent(
+            session.NativeSessionId,
+            handle.CopySessionId,
+            handle.SourceDigest,
+            handle.CopyDigest,
+            session.ThreadId,
+            session.OwnerEpoch,
+            CompactionAdoptionState.Adopting,
+            DateTimeOffset.UtcNow,
+            null);
+
+        // Wrong instance id -> Failed.
+        var wrongInstance = await preparedSupport.AdoptAsync(session, handle with { InstanceId = new ProviderInstanceId("other") }, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, wrongInstance.Kind);
+
+        // Wrong source session id -> Failed.
+        var wrongSource = await preparedSupport.AdoptAsync(session, handle with { SourceSessionId = new ProviderThreadId("other-src") }, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, wrongSource.Kind);
+
+        // Wrong intent provider thread id -> Failed.
+        var wrongIntent = await preparedSupport.AdoptAsync(session, handle, intent with { ProviderThreadId = new ProviderThreadId("other-src") }, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, wrongIntent.Kind);
+
+        // Cursor regressed (handle SourceCursor ahead of live cursor) -> Skipped!
+        var regressed = await preparedSupport.AdoptAsync(session, handle with { SourceCursor = handle.SourceCursor + 1 }, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Skipped, regressed.Kind);
+
+        // Advance cursor to match via a new handle where SourceCursor=1, then fail compact after handled ack -> discarded.
+        var liveTransport2 = new ManualPiRpcTransport("live2-");
+        liveTransport2.OnOutbound = (type, id) =>
+        {
+            if (type == "get_state")
+            {
+                liveTransport2.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-src-2","sessionFile":"/tmp/src2.jsonl","messageCount":1,"isStreaming":false,"isCompacting":false}}""");
+            }
+            else if (type == "prompt")
+            {
+                liveTransport2.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"prompt","success":true,"data":{"disposition":"handled"}}""");
+            }
+            else if (type == "compact")
+            {
+                liveTransport2.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":false,"error":"compact boom"}""");
+            }
+        };
+
+        var helperTransport2 = new ManualPiRpcTransport("helper2-");
+        helperTransport2.OnOutbound = (type, id) =>
+        {
+            if (type == "get_entries")
+            {
+                helperTransport2.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_entries","success":true,"data":{"leafId":"e1","entries":[{"id":"e1","type":"message"}]}}""");
+            }
+            else if (type == "compact")
+            {
+                helperTransport2.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":true}""");
+                helperTransport2.EnqueueInbound("""{"type":"compaction_end","aborted":false,"result":{"firstKeptEntryId":"e1","summary":"sum2","tokensBefore":1000,"estimatedTokensAfter":200}}""");
+            }
+            else if (type == "get_state")
+            {
+                helperTransport2.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-copy-2","sessionFile":"/tmp/copy2.jsonl","messageCount":1,"isStreaming":false,"isCompacting":false}}""");
+            }
+        };
+
+        await using var adapter2 = new PiProviderAdapter(
+            new PiProviderOptions
+            {
+                InstanceId = DefaultInstanceId,
+                RequestIdPrefix = "live2-",
+                HelperRequestIdPrefix = "helper2-",
+                RpcResponseTimeout = TimeSpan.FromSeconds(5),
+            },
+            new QueueTransportFactory(liveTransport2, helperTransport2),
+            new FakeVersionRunner("pi 1.4.0\n"));
+
+        var probe2 = await adapter2.ProbeAsync(CancellationToken.None);
+        Assert.Equal(ProbeStatus.Ready, probe2.Status);
+
+        var session2 = await adapter2.OpenSessionAsync(CreateOpenRequest(threadId, epoch, "/workspace"), CancellationToken.None);
+        var prepared2 = Assert.IsType<PiPreparedCompactionSupport>(adapter2.PreparedCompaction);
+        var prep2 = await prepared2.PrepareAsync(
+            session2,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, new CommandId("c-prep-2"), 500, null),
+            CancellationToken.None);
+        Assert.True(prep2.IsSuccess, prep2.Error?.Message);
+        var handle2 = prep2.Value;
+        var intent2 = new CompactionAdoptionIntent(
+            session2.NativeSessionId,
+            handle2.CopySessionId,
+            handle2.SourceDigest,
+            handle2.CopyDigest,
+            session2.ThreadId,
+            session2.OwnerEpoch,
+            CompactionAdoptionState.Adopting,
+            DateTimeOffset.UtcNow,
+            null);
+
+        var failedOutcome = await prepared2.AdoptAsync(session2, handle2, intent2, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, failedOutcome.Kind);
+
+        var validityAfterFail = await prepared2.CheckValidityAsync(handle2, 1, epoch, CancellationToken.None);
+        Assert.Equal(PreparedCompactionValidity.NotReady, validityAfterFail);
+    }
+
+    [Fact]
+    public async Task PreparedCompaction_AdoptAsync_TimesOutWaitingForCompactionEndAndDiscards()
+    {
+        var liveTransport = new ManualPiRpcTransport("live-to-");
+        liveTransport.OnOutbound = (type, id) =>
+        {
+            if (type == "get_state")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-src-to","sessionFile":"/tmp/src-to.jsonl","messageCount":1,"isStreaming":false,"isCompacting":false}}""");
+            }
+            else if (type == "prompt")
+            {
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"prompt","success":true,"data":{"disposition":"handled"}}""");
+            }
+            else if (type == "compact")
+            {
+                // Intentionally never emit compaction_end.
+                liveTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":true}""");
+            }
+        };
+
+        var helperTransport = new ManualPiRpcTransport("helper-to-");
+        helperTransport.OnOutbound = (type, id) =>
+        {
+            if (type == "get_entries")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_entries","success":true,"data":{"leafId":"e1","entries":[{"id":"e1","type":"message"}]}}""");
+            }
+            else if (type == "compact")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"compact","success":true}""");
+                helperTransport.EnqueueInbound("""{"type":"compaction_end","aborted":false,"result":{"firstKeptEntryId":"e1","summary":"sum-to","tokensBefore":1000,"estimatedTokensAfter":200}}""");
+            }
+            else if (type == "get_state")
+            {
+                helperTransport.EnqueueInbound($$$"""{"type":"response","id":"{{{id}}}","command":"get_state","success":true,"data":{"sessionId":"pi-copy-to","sessionFile":"/tmp/copy-to.jsonl","messageCount":1,"isStreaming":false,"isCompacting":false}}""");
+            }
+        };
+
+        await using var adapter = new PiProviderAdapter(
+            new PiProviderOptions
+            {
+                InstanceId = DefaultInstanceId,
+                RequestIdPrefix = "live-to-",
+                HelperRequestIdPrefix = "helper-to-",
+                RpcResponseTimeout = TimeSpan.FromMilliseconds(150),
+            },
+            new QueueTransportFactory(liveTransport, helperTransport),
+            new FakeVersionRunner("pi 1.4.0\n"));
+
+        var probeTo = await adapter.ProbeAsync(CancellationToken.None);
+        Assert.Equal(ProbeStatus.Ready, probeTo.Status);
+
+        var session = await adapter.OpenSessionAsync(CreateOpenRequest(new ThreadId("t-to"), new OwnerEpoch(1), "/workspace"), CancellationToken.None);
+        var prepared = Assert.IsType<PiPreparedCompactionSupport>(adapter.PreparedCompaction);
+        var prep = await prepared.PrepareAsync(
+            session,
+            new CompactionRequest(CompactionMode.SpeculativeBackground, CompactionTrigger.Threshold, new CommandId("c-prep-to"), 500, null),
+            CancellationToken.None);
+        Assert.True(prep.IsSuccess, prep.Error?.Message);
+        var handle = prep.Value;
+        var intent = new CompactionAdoptionIntent(
+            session.NativeSessionId,
+            handle.CopySessionId,
+            handle.SourceDigest,
+            handle.CopyDigest,
+            session.ThreadId,
+            session.OwnerEpoch,
+            CompactionAdoptionState.Adopting,
+            DateTimeOffset.UtcNow,
+            null);
+
+        var outcome = await prepared.AdoptAsync(session, handle, intent, CancellationToken.None);
+        Assert.Equal(CompactionOutcomeKind.Failed, outcome.Kind);
+        Assert.Contains("Timed out", outcome.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(PreparedCompactionValidity.NotReady, await prepared.CheckValidityAsync(handle, 1, new OwnerEpoch(1), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PiRpcConnection_RoutesDuplicateAndUnexpectedResponsesToDiagnosticNotSubscribers()
+    {
+        var transport = new ManualPiRpcTransport("pi-");
+        var diagnostics = new List<string>();
+        await using var connection = new PiRpcConnection(
+            transport,
+            TimeSpan.FromSeconds(5),
+            TimeProvider.System,
+            onDiagnostic: (msg, _) => diagnostics.Add(msg));
+
+        using var sub = connection.SubscribeEvents();
+        var reqId = connection.NextRequestId();
+        var req = connection.SendCommandAsync(reqId, PiRpcJson.SerializeGetState(reqId), CancellationToken.None);
+
+        transport.EnqueueInbound($$$"""{"type":"response","id":"{{{reqId}}}","command":"get_state","success":true,"data":{}}""");
+        await req;
+
+        transport.EnqueueInbound($$$"""{"type":"response","id":"{{{reqId}}}","command":"get_state","success":true,"data":{}}""");
+        transport.EnqueueInbound("""{"type":"response","id":"pi-unknown","command":"get_state","success":true,"data":{}}""");
+        transport.EnqueueInbound("""{"type":"agent_end"}""");
+
+        var nextEvent = await sub.Reader.ReadAsync(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("agent_end", nextEvent.Type);
+        Assert.Equal(2, diagnostics.Count);
+        Assert.Contains(diagnostics, d => d.Contains("Duplicate", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(diagnostics, d => d.Contains("Unexpected", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ProcessPiCliVersionRunner_CancelsAndTerminatesHangingProcess()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tempScript = Path.Combine(Path.GetTempPath(), $"noe-pi-hang-{Guid.NewGuid():N}.sh");
+        await File.WriteAllTextAsync(tempScript, "#!/bin/sh\nexec sleep 30\n");
+        File.SetUnixFileMode(tempScript, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            var runner = new ProcessPiCliVersionRunner();
+            var env = new Dictionary<string, string>
+            {
+                ["PATH"] = Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin",
+            };
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                runner.GetVersionAsync(tempScript, Path.GetTempPath(), env, cts.Token));
+
+            sw.Stop();
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Cancellation took too long: {sw.Elapsed}");
+        }
+        finally
+        {
+            try { File.Delete(tempScript); } catch { }
+        }
+    }
+
+    [Fact]
+    public void PiEnvironmentBuilder_RejectsInvalidExplicitOverrideKeysAndValues()
+    {
+        Assert.Throws<ArgumentException>(() => PiEnvironmentBuilder.BuildIsolatedEnvironment(
+            DefaultInstanceId,
+            explicitOverrides: new Dictionary<string, string> { ["BAD=KEY"] = "val" },
+            hostEnvironment: new Dictionary<string, string>()));
+        Assert.Throws<ArgumentException>(() => PiEnvironmentBuilder.BuildIsolatedEnvironment(
+            DefaultInstanceId,
+            explicitOverrides: new Dictionary<string, string> { ["BAD\nKEY"] = "val" },
+            hostEnvironment: new Dictionary<string, string>()));
+        Assert.Throws<ArgumentException>(() => PiEnvironmentBuilder.BuildIsolatedEnvironment(
+            DefaultInstanceId,
+            explicitOverrides: new Dictionary<string, string> { ["GOOD_KEY"] = "bad\0val" },
+            hostEnvironment: new Dictionary<string, string>()));
+    }
+
     private static OpenSessionRequest CreateOpenRequest(
         ThreadId threadId,
         OwnerEpoch ownerEpoch,

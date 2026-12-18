@@ -13,6 +13,7 @@ namespace Noe.Providers.Codex.Transport;
 /// </summary>
 public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
 {
+    public const int MaxJsonLineChars = 4 * 1024 * 1024;
     private const int MaxCapturedStderrChars = 32 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -21,10 +22,13 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Lock _stderrLock = new();
+    private readonly Lock _lifecycleLock = new();
     private readonly StringBuilder _stderr = new();
     private readonly TaskCompletionSource<int> _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _stderrDrainTask;
     private int _closed;
+    private Task? _closeTask;
+    private Task? _disposeTask;
 
     private ProcessCodexAppServerTransport(
         Process process,
@@ -148,12 +152,26 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
 
     public async IAsyncEnumerable<string> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct)
     {
+        var buffer = new char[8192];
+        var pos = 0;
+        var length = 0;
+        var skipNextLf = false;
+        var eof = false;
+
         while (!ct.IsCancellationRequested)
         {
             string? line;
             try
             {
-                line = await _process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
+                (line, pos, length, skipNextLf, eof) = await ReadBoundedLineAsync(
+                    _process.StandardOutput,
+                    MaxJsonLineChars,
+                    buffer,
+                    pos,
+                    length,
+                    skipNextLf,
+                    eof,
+                    ct).ConfigureAwait(false);
             }
             catch (IOException)
             {
@@ -178,12 +196,111 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
         }
     }
 
-    public async Task CloseAsync(CancellationToken ct = default)
+    internal static async ValueTask<(string? Line, int Pos, int Length, bool SkipNextLf, bool Eof)> ReadBoundedLineAsync(
+        TextReader reader,
+        int maxLineChars,
+        char[] buffer,
+        int pos,
+        int length,
+        bool skipNextLf,
+        bool eof,
+        CancellationToken ct)
     {
-        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        StringBuilder? sb = null;
+        while (true)
         {
-            return;
+            if (pos >= length)
+            {
+                if (eof)
+                {
+                    return (sb is { Length: > 0 } ? sb.ToString() : null, pos, length, skipNextLf, eof);
+                }
+
+                pos = 0;
+                length = await reader.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+                if (length == 0)
+                {
+                    eof = true;
+                    return (sb is { Length: > 0 } ? sb.ToString() : null, pos, length, skipNextLf, eof);
+                }
+            }
+
+            if (skipNextLf)
+            {
+                skipNextLf = false;
+                if (buffer[pos] == '\n')
+                {
+                    pos++;
+                    continue;
+                }
+            }
+
+            var span = buffer.AsSpan(pos, length - pos);
+            var newlineIdx = span.IndexOfAny('\r', '\n');
+            if (newlineIdx >= 0)
+            {
+                var segment = span[..newlineIdx];
+                var ch = span[newlineIdx];
+                pos += newlineIdx + 1;
+                if (ch == '\r')
+                {
+                    if (pos < length)
+                    {
+                        if (buffer[pos] == '\n')
+                        {
+                            pos++;
+                        }
+                    }
+                    else
+                    {
+                        skipNextLf = true;
+                    }
+                }
+
+                if (sb is null)
+                {
+                    if (segment.Length > maxLineChars)
+                    {
+                        throw new InvalidDataException($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
+                    }
+
+                    return (segment.ToString(), pos, length, skipNextLf, eof);
+                }
+
+                if ((long)sb.Length + segment.Length > maxLineChars)
+                {
+                    throw new InvalidDataException($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
+                }
+
+                sb.Append(segment);
+                return (sb.ToString(), pos, length, skipNextLf, eof);
+            }
+
+            sb ??= new StringBuilder(Math.Min(span.Length, maxLineChars));
+            if ((long)sb.Length + span.Length > maxLineChars)
+            {
+                throw new InvalidDataException($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
+            }
+
+            sb.Append(span);
+            pos = length;
         }
+    }
+
+    public Task CloseAsync(CancellationToken ct = default)
+    {
+        Task closeTask;
+        lock (_lifecycleLock)
+        {
+            closeTask = _closeTask ??= CloseCoreAsync(ct);
+        }
+
+        return closeTask;
+    }
+
+    private async Task CloseCoreAsync(CancellationToken ct)
+    {
+        Interlocked.Exchange(ref _closed, 1);
 
         try
         {
@@ -241,7 +358,18 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
+    {
+        Task disposeTask;
+        lock (_lifecycleLock)
+        {
+            disposeTask = _disposeTask ??= DisposeCoreAsync();
+        }
+
+        return new ValueTask(disposeTask);
+    }
+
+    private async Task DisposeCoreAsync()
     {
         await CloseAsync(CancellationToken.None).ConfigureAwait(false);
         _process.Exited -= OnProcessExited;
@@ -251,10 +379,18 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
 
     private async Task DrainStderrAsync()
     {
+        var buffer = new char[4096];
         try
         {
-            while (await _process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (true)
             {
+                var read = await _process.StandardError.ReadAsync(buffer.AsMemory(), CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
                 lock (_stderrLock)
                 {
                     var remaining = MaxCapturedStderrChars - _stderr.Length;
@@ -263,20 +399,8 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
                         continue;
                     }
 
-                    if (_stderr.Length > 0 && remaining > 1)
-                    {
-                        _stderr.Append('\n');
-                        remaining--;
-                    }
-
-                    if (line.Length <= remaining)
-                    {
-                        _stderr.Append(line);
-                    }
-                    else
-                    {
-                        _stderr.Append(line.AsSpan(0, remaining));
-                    }
+                    var toCopy = Math.Min(read, remaining);
+                    _stderr.Append(buffer.AsSpan(0, toCopy));
                 }
             }
         }
@@ -312,18 +436,15 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
                 return;
             }
 
-            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-            {
-                var sig = isKill ? 9 : 15;
-                if (PosixKill(process.Id, sig) == 0)
-                {
-                    return;
-                }
-            }
-
             if (isKill)
             {
                 process.Kill(entireProcessTree: true);
+                return;
+            }
+
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            {
+                _ = PosixKill(process.Id, 15);
             }
         }
         catch (InvalidOperationException)
@@ -354,6 +475,7 @@ public sealed class ProcessCodexAppServerTransportFactory(TimeProvider? timeProv
 /// <summary>Default OS-process runner for <c>codex --version</c>.</summary>
 public sealed class ProcessCodexCliVersionRunner : ICodexCliVersionRunner
 {
+    private const int MaxProbeOutputChars = 64 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     public async Task<CodexVersionCommandResult> GetVersionAsync(
@@ -384,21 +506,23 @@ public sealed class ProcessCodexCliVersionRunner : ICodexCliVersionRunner
 
             process.StandardInput.Close();
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            var stdoutTask = ReadToEndBoundedAsync(process.StandardOutput, MaxProbeOutputChars, ct);
+            var stderrTask = ReadToEndBoundedAsync(process.StandardError, MaxProbeOutputChars, ct);
 
+            string stdout;
+            string stderr;
             try
             {
                 await process.WaitForExitAsync(ct).ConfigureAwait(false);
+                stdout = await stdoutTask.ConfigureAwait(false);
+                stderr = await stderrTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 TryKill(process);
+                await WaitForExitAndObserveAsync(process, stdoutTask, stderrTask).ConfigureAwait(false);
                 throw;
             }
-
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
 
             return new CodexVersionCommandResult(process.ExitCode == 0, process.ExitCode, stdout, stderr);
         }
@@ -409,6 +533,53 @@ public sealed class ProcessCodexCliVersionRunner : ICodexCliVersionRunner
         catch (FileNotFoundException ex)
         {
             return new CodexVersionCommandResult(false, -1, string.Empty, ex.Message);
+        }
+    }
+
+    internal static async Task<string> ReadToEndBoundedAsync(StreamReader reader, int maxChars, CancellationToken ct)
+    {
+        var buffer = new char[4096];
+        var sb = new StringBuilder();
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            var remaining = maxChars - sb.Length;
+            if (remaining > 0)
+            {
+                sb.Append(buffer.AsSpan(0, Math.Min(read, remaining)));
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static async Task WaitForExitAndObserveAsync(Process process, Task stdoutTask, Task stderrTask)
+    {
+        try
+        {
+            await process.WaitForExitAsync(CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort bounded wait after kill.
+        }
+
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask)
+                .WaitAsync(TimeSpan.FromMilliseconds(500), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // Observe cancellation/IO errors without masking OperationCanceledException.
         }
     }
 

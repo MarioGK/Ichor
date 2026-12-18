@@ -114,12 +114,25 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
         }
 
         PiCompactionEndEvent? compactionEnd = null;
-        await foreach (var frame in eventSub.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        using (var waitTimeoutCts = new CancellationTokenSource(_adapter.Options.RpcResponseTimeout, _adapter.TimeProvider))
+        using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, waitTimeoutCts.Token))
         {
-            if (string.Equals(frame.Type, "compaction_end", StringComparison.Ordinal))
+            try
             {
-                compactionEnd = PiRpcJson.ParseCompactionEnd(frame.Root);
-                break;
+                await foreach (var frame in eventSub.Reader.ReadAllAsync(linkedCts.Token).ConfigureAwait(false))
+                {
+                    if (string.Equals(frame.Type, "compaction_end", StringComparison.Ordinal))
+                    {
+                        compactionEnd = PiRpcJson.ParseCompactionEnd(frame.Root);
+                        break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && waitTimeoutCts.IsCancellationRequested)
+            {
+                return NoeResult<PreparedCompactionHandle>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    $"Timed out after {_adapter.Options.RpcResponseTimeout.TotalSeconds:F1}s waiting for Pi helper compaction_end.");
             }
         }
 
@@ -182,6 +195,10 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 NoeErrorCode.StaleEpoch,
                 "Session owner epoch changed during background compaction preparation.");
         }
+
+        // Synchronize live cursor monotonically with the inspected forked snapshot count
+        // when the live session was opened without querying initial state or before non-message entries were counted.
+        liveSession.SyncCursorAtLeast(sessionEntries.Entries.Count);
 
         var copySessionId = !string.IsNullOrWhiteSpace(helperState.SessionId)
             ? new ProviderThreadId(helperState.SessionId)
@@ -295,6 +312,9 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
         if (intent.ThreadId != session.ThreadId
             || intent.OwnerEpoch != session.OwnerEpoch
+            || handle.InstanceId != _adapter.InstanceId
+            || handle.SourceSessionId != session.NativeSessionId
+            || intent.ProviderThreadId != session.NativeSessionId
             || handle.ThreadId != session.ThreadId
             || handle.OwnerEpoch != session.OwnerEpoch
             || intent.CopyId != handle.CopySessionId
@@ -307,7 +327,7 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 TokensAfter: 0,
                 ContextBoundaryOrdinal: null,
                 RetiredProviderThreadId: null,
-                Reason: "Adoption intent or handle metadata failed epoch/digest verification.");
+                Reason: "Adoption intent or handle metadata failed instance/session/epoch/digest verification.");
         }
 
         if (!_adapter.TryGetFencedLiveSession(session, out var liveSession, out var fencingError))
@@ -319,6 +339,30 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 ContextBoundaryOrdinal: null,
                 RetiredProviderThreadId: null,
                 Reason: fencingError!.Message);
+        }
+
+        if (liveSession.Session.ThreadId != session.ThreadId
+            || liveSession.Session.OwnerEpoch != session.OwnerEpoch)
+        {
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Failed,
+                TokensBefore: 0,
+                TokensAfter: 0,
+                ContextBoundaryOrdinal: null,
+                RetiredProviderThreadId: null,
+                Reason: "Live session thread or owner epoch did not match adoption session.");
+        }
+
+        var validity = handle.CheckValidity(liveSession.CurrentCursor, liveSession.Session.OwnerEpoch);
+        if (validity != PreparedCompactionValidity.Valid)
+        {
+            return new CompactionOutcome(
+                CompactionOutcomeKind.Skipped,
+                TokensBefore: 0,
+                TokensAfter: 0,
+                ContextBoundaryOrdinal: null,
+                RetiredProviderThreadId: null,
+                Reason: $"Prepared compaction handle is no longer valid ({validity}).");
         }
 
         if (!_records.TryGetValue(handle.CopySessionId, out var record)
@@ -346,6 +390,7 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 Reason: "Concurrent live compaction already in progress or superseded this prepared snapshot.");
         }
 
+        var extensionHandled = false;
         try
         {
             // Deliver base64 PreparedCompaction to the live Pi extension and verify disposition=handled.
@@ -371,6 +416,21 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                     Reason: $"Pi live extension did not acknowledge /t3-prepared-compaction with disposition=handled: {deliverResp.Error ?? "unhandled"}");
             }
 
+            extensionHandled = true;
+
+            // Re-verify OwnerEpoch immediately before issuing compact.
+            if (liveSession.Session.OwnerEpoch != session.OwnerEpoch)
+            {
+                _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                return new CompactionOutcome(
+                    CompactionOutcomeKind.Skipped,
+                    TokensBefore: record.Payload.TokensBefore,
+                    TokensAfter: record.Payload.TokensBefore,
+                    ContextBoundaryOrdinal: null,
+                    RetiredProviderThreadId: null,
+                    Reason: "Session owner epoch changed before live compact could be issued.");
+            }
+
             // Subscribe before sending compact so compaction_start and compaction_end are never missed.
             using var eventSub = liveSession.Connection.SubscribeEvents();
             var compactReqId = liveSession.Connection.NextRequestId();
@@ -380,6 +440,7 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
             if (compactResp.Success != true)
             {
+                _records[handle.CopySessionId] = record with { IsDiscarded = true };
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Failed,
                     TokensBefore: record.Payload.TokensBefore,
@@ -390,17 +451,36 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
             }
 
             PiCompactionEndEvent? endEvent = null;
-            await foreach (var frame in eventSub.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            using (var waitTimeoutCts = new CancellationTokenSource(_adapter.Options.RpcResponseTimeout, _adapter.TimeProvider))
+            using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, waitTimeoutCts.Token))
             {
-                if (string.Equals(frame.Type, "compaction_end", StringComparison.Ordinal))
+                try
                 {
-                    endEvent = PiRpcJson.ParseCompactionEnd(frame.Root);
-                    break;
+                    await foreach (var frame in eventSub.Reader.ReadAllAsync(linkedCts.Token).ConfigureAwait(false))
+                    {
+                        if (string.Equals(frame.Type, "compaction_end", StringComparison.Ordinal))
+                        {
+                            endEvent = PiRpcJson.ParseCompactionEnd(frame.Root);
+                            break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && waitTimeoutCts.IsCancellationRequested)
+                {
+                    _records[handle.CopySessionId] = record with { IsDiscarded = true };
+                    return new CompactionOutcome(
+                        CompactionOutcomeKind.Failed,
+                        TokensBefore: record.Payload.TokensBefore,
+                        TokensAfter: record.Payload.TokensBefore,
+                        ContextBoundaryOrdinal: null,
+                        RetiredProviderThreadId: null,
+                        Reason: $"Timed out after {_adapter.Options.RpcResponseTimeout.TotalSeconds:F1}s waiting for Pi compaction_end during adoption.");
                 }
             }
 
             if (endEvent is null)
             {
+                _records[handle.CopySessionId] = record with { IsDiscarded = true };
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Failed,
                     TokensBefore: record.Payload.TokensBefore,
@@ -412,6 +492,7 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
 
             if (endEvent.Aborted)
             {
+                _records[handle.CopySessionId] = record with { IsDiscarded = true };
                 return new CompactionOutcome(
                     CompactionOutcomeKind.Skipped,
                     TokensBefore: endEvent.TokensBefore,
@@ -431,6 +512,15 @@ public sealed class PiPreparedCompactionSupport : IPreparedCompactionSupport
                 ContextBoundaryOrdinal: handle.CutIndex,
                 RetiredProviderThreadId: null,
                 Reason: endEvent.Summary ?? record.Payload.Summary);
+        }
+        catch
+        {
+            if (extensionHandled)
+            {
+                _records[handle.CopySessionId] = record with { IsDiscarded = true };
+            }
+
+            throw;
         }
         finally
         {

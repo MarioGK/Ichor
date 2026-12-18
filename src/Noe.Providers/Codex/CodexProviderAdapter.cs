@@ -495,7 +495,7 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                 session.ThreadId,
                 session.OwnerEpoch,
                 CompactionItemId: null,
-                Status: "completed",
+                Status: "accepted",
                 ObservedAt: _timeProvider.GetUtcNow()));
 
             return new CompactionOutcome(
@@ -1031,7 +1031,8 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             usage = ParseUsageObject(obj);
         }
 
-        var usedContext = usage.Total > 0 ? usage.Total : (long?)null;
+        var inputSide = checked(usage.Input + usage.CacheRead + usage.CacheWrite);
+        var usedContext = inputSide > 0 ? inputSide : (long?)null;
         return (usage, usedContext, contextWindow);
     }
 
@@ -1045,8 +1046,8 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
         var cost = GetOptionalDecimal(el, "costUsd") ?? GetOptionalDecimal(el, "cost_usd") ?? 0m;
 
         return new TokenUsage(
-            Input: input,
-            Output: output,
+            Input: Math.Max(0, input - cached),
+            Output: Math.Max(0, output - reasoning),
             CacheRead: cached,
             CacheWrite: cacheWrite,
             Reasoning: reasoning,
