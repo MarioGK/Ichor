@@ -346,6 +346,66 @@ public sealed class CrdtPropertyTests
         }
     }
 
+    [Fact]
+    public async Task RegitcM2_SqliteHlcStore_MigratesLegacySchemaAndPreservesCounters()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"noe-hlc-legacy-{Guid.NewGuid():N}.db");
+        try
+        {
+            // Seed exact legacy schema from the previous commit (peerId, physicalMs, logical, nodeId).
+            using (var conn = new SqliteConnection($"Data Source={file};Pooling=False"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    CREATE TABLE hlc_state (
+                        peerId TEXT PRIMARY KEY,
+                        physicalMs INTEGER NOT NULL CHECK (physicalMs >= 0),
+                        logical INTEGER NOT NULL CHECK (logical BETWEEN 0 AND 4294967295),
+                        nodeId TEXT NOT NULL
+                    ) STRICT;
+                    INSERT INTO hlc_state(peerId, physicalMs, logical, nodeId)
+                    VALUES ($peer, 25000, 17, $node);
+                    """;
+                cmd.Parameters.AddWithValue("$peer", A.PeerId.Value);
+                cmd.Parameters.AddWithValue("$node", $"{A.PeerId.Value}:{A.Incarnation.Value}");
+                cmd.ExecuteNonQuery();
+            }
+
+            var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 22, 0, 0, TimeSpan.Zero));
+            var store = new SqliteHlcStore(new TestWriter(file), time);
+            await store.InitializeAsync();
+
+            // Verify legacy row migrated intact with incarnation and counters preserved.
+            using (var conn = new SqliteConnection($"Data Source={file};Pooling=False"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT peer_id, incarnation, physical_ms, logical, updated_at_ms FROM hlc_state WHERE peer_id = $peer";
+                cmd.Parameters.AddWithValue("$peer", A.PeerId.Value);
+                using var reader = cmd.ExecuteReader();
+                Assert.True(reader.Read());
+                Assert.Equal(A.PeerId.Value, reader.GetString(0));
+                Assert.Equal(A.Incarnation.Value, reader.GetString(1));
+                Assert.Equal(25_000L, reader.GetInt64(2));
+                Assert.Equal(17L, reader.GetInt64(3));
+                Assert.Equal(time.GetUtcNow().ToUnixTimeMilliseconds(), reader.GetInt64(4));
+            }
+
+            // Advancing continues strictly from the preserved counter.
+            var clock = new PersistentHlcClock(A, store);
+            var next = await clock.TickAsync(1_000);
+            Assert.Equal(25_000L, next.PhysicalMs);
+            Assert.Equal(18u, next.Logical);
+            Assert.Equal($"{A.PeerId.Value}:{A.Incarnation.Value}", next.NodeId);
+        }
+        finally
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+    }
+
     private sealed class TestWriter(string file) : ISqliteWriteExecutor
     {
         public bool FailCommit { get; set; }

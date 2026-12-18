@@ -43,6 +43,8 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
     private readonly IAuthoritativeThreadOwnershipResolver? _ownershipResolver;
 
     private readonly ConcurrentDictionary<ThreadId, JournalGeneration> _expectedGenerations = new();
+    private readonly ConcurrentDictionary<(ThreadId ThreadId, JournalGeneration Generation), CommittedHistoricalBoundary> _historicalBoundaries = new();
+    private readonly ConcurrentDictionary<ThreadId, SemaphoreSlim> _threadGates = new();
     private readonly ConcurrentDictionary<RequestId, TaskCompletionSource<DecodedReplicationMessage>> _pendingRpcs = new();
 
     public JournalAttachmentReplicator(
@@ -82,6 +84,32 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         _expectedGenerations[threadId] = generation;
     }
 
+    /// <summary>
+    /// Pins a committed transfer boundary authorizing bounded historical recovery for
+    /// <paramref name="threadId"/>/<paramref name="generation"/>. Frames at offsets <c>&lt;= ByteEnd</c>
+    /// may carry epochs up to <see cref="CommittedHistoricalBoundary.MaxHistoricalEpoch"/> provided the
+    /// terminal frame matches <see cref="CommittedHistoricalBoundary.ExpectedDigest"/>; frames past
+    /// <see cref="CommittedHistoricalBoundary.ByteEnd"/> are strictly fenced to the live owner epoch.
+    /// </summary>
+    public void RegisterHistoricalBoundary(
+        ThreadId threadId,
+        JournalGeneration generation,
+        CommittedHistoricalBoundary boundary)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(threadId.Value);
+        ArgumentNullException.ThrowIfNull(boundary);
+        if (generation.Value <= 0)
+            throw new ArgumentOutOfRangeException(nameof(generation), generation.Value, "Journal generation must be positive.");
+        if (boundary.ByteEnd < 0)
+            throw new ArgumentOutOfRangeException(nameof(boundary), boundary.ByteEnd, "Historical boundary ByteEnd must be non-negative.");
+        if (boundary.MaxHistoricalEpoch.Value <= 0)
+            throw new ArgumentOutOfRangeException(nameof(boundary), boundary.MaxHistoricalEpoch.Value, "MaxHistoricalEpoch must be positive.");
+        if (string.IsNullOrEmpty(boundary.ExpectedDigest.Value) || !Sha256Digest.TryParse(boundary.ExpectedDigest.Value, out _))
+            throw new ArgumentException("Historical boundary requires a valid 64-character lowercase SHA-256 digest.", nameof(boundary));
+
+        _historicalBoundaries[(threadId, generation)] = boundary;
+    }
+
     public ValueTask<JournalReference?> GetCommittedReferenceAsync(
         ThreadId threadId,
         JournalGeneration generation,
@@ -93,22 +121,74 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         if (string.IsNullOrEmpty(digest.Value) || !Sha256Digest.TryParse(digest.Value, out _))
             return false;
 
-        return _casStore.Exists(digest);
+        string path = _casStore.GetObjectPath(digest);
+        if (!File.Exists(path))
+            return false;
+
+        try
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var stream = new FileStream(
+                path,
+                new FileStreamOptions
+                {
+                    Mode = FileMode.Open,
+                    Access = FileAccess.Read,
+                    Share = FileShare.Read,
+                    Options = FileOptions.SequentialScan
+                });
+
+            var buffer = new byte[81_920];
+            while (true)
+            {
+                int read = stream.Read(buffer, 0, buffer.Length);
+                if (read == 0)
+                    break;
+                hash.AppendData(buffer.AsSpan(0, read));
+            }
+
+            var actual = new Sha256Digest(Convert.ToHexStringLower(hash.GetHashAndReset()));
+            return actual == digest;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private async ValueTask<bool> HasValidAttachmentAsync(Sha256Digest digest, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(digest.Value) || !Sha256Digest.TryParse(digest.Value, out _))
+            return false;
+
+        var integrity = await _casStore.VerifyIntegrityAsync(digest, ct).ConfigureAwait(false);
+        return integrity.Exists && integrity.IsValid;
     }
 
     /// <inheritdoc />
     public ValueTask<NoeResult<JournalAck>> PutChunkAsync(JournalChunkFrame frame, CancellationToken ct) =>
-        PutChunkAsync(frame, isHistoricalRecovery: false, ct);
+        PutChunkCoreAsync(frame, isHistoricalRecovery: false, boundary: null, ct);
 
     /// <summary>
     /// Verifies and appends an incoming journal chunk, fencing against the local authoritative
     /// ownership resolver when configured. Pass <paramref name="isHistoricalRecovery"/> = <see langword="true"/>
     /// only for bounded historical catch-up where frames carry epochs older than the current owner epoch.
     /// </summary>
-    public async ValueTask<NoeResult<JournalAck>> PutChunkAsync(
+    public ValueTask<NoeResult<JournalAck>> PutChunkAsync(
         JournalChunkFrame frame,
         bool isHistoricalRecovery,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        PutChunkCoreAsync(frame, isHistoricalRecovery, boundary: null, ct);
+
+    private async ValueTask<NoeResult<JournalAck>> PutChunkCoreAsync(
+        JournalChunkFrame frame,
+        bool isHistoricalRecovery,
+        CommittedHistoricalBoundary? boundary,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(frame.Ownership);
@@ -128,110 +208,254 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 $"Journal generation mismatch for thread '{threadId.Value}': expected generation {expectedGen.Value}, received {frame.Generation.Value}.");
         }
 
-        OwnerEpoch? expectedEpoch = null;
-        OwnerEpoch maxAllowedEpoch = frame.Ownership.OwnerEpoch;
-
-        if (_ownershipResolver is not null)
-        {
-            var authoritative = await _ownershipResolver.GetAuthoritativeOwnershipAsync(threadId, ct).ConfigureAwait(false);
-            if (authoritative is not null)
-            {
-                if (frame.Ownership.OwnerEpoch > authoritative.OwnerEpoch)
-                {
-                    return NoeResult<JournalAck>.Failure(
-                        NoeErrorCode.StaleEpoch,
-                        $"Incoming owner epoch {frame.Ownership.OwnerEpoch.Value} exceeds local authoritative epoch {authoritative.OwnerEpoch.Value} for thread '{threadId.Value}'.");
-                }
-
-                if (!isHistoricalRecovery)
-                {
-                    if (frame.Ownership.OwnerEpoch < authoritative.OwnerEpoch)
-                    {
-                        return NoeResult<JournalAck>.Failure(
-                            NoeErrorCode.StaleEpoch,
-                            $"Stale owner epoch for thread '{threadId.Value}': authoritative epoch is {authoritative.OwnerEpoch.Value}, received {frame.Ownership.OwnerEpoch.Value}.");
-                    }
-
-                    if (frame.Ownership.OwnerPeerId != authoritative.OwnerPeerId)
-                    {
-                        return NoeResult<JournalAck>.Failure(
-                            NoeErrorCode.StaleEpoch,
-                            $"Owner peer mismatch for thread '{threadId.Value}' at epoch {authoritative.OwnerEpoch.Value}: authoritative owner is '{authoritative.OwnerPeerId.Value}', received '{frame.Ownership.OwnerPeerId.Value}'.");
-                    }
-
-                    expectedEpoch = authoritative.OwnerEpoch;
-                }
-
-                maxAllowedEpoch = authoritative.OwnerEpoch;
-            }
-        }
-
-        // Handle idempotent retransmission of an already-committed prefix after reconnect.
+        var threadGate = GetThreadGate(threadId);
+        await threadGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var existingRef = await _referenceStore.GetReferenceAsync(threadId, frame.Generation, ct).ConfigureAwait(false);
-            if (existingRef is not null && frame.Offset < existingRef.ByteEnd)
+            // Enforce any registered historical boundary even for direct callers.
+            CommittedHistoricalBoundary? effectiveBoundary = boundary;
+            if (effectiveBoundary is null &&
+                _historicalBoundaries.TryGetValue((threadId, frame.Generation), out var registered))
             {
-                if (frame.Offset + frame.Bytes.Length > existingRef.ByteEnd)
-                {
-                    return NoeResult<JournalAck>.Failure(
-                        NoeErrorCode.Conflict,
-                        $"Chunk at offset {frame.Offset} ({frame.Bytes.Length} bytes) overlaps committed byteEnd {existingRef.ByteEnd}.");
-                }
-
-                var committedSlice = await _journalStore.ReadChunkAsync(
-                    threadId,
-                    frame.Generation,
-                    frame.Offset,
-                    frame.Bytes.Length,
-                    upToByteEnd: existingRef.ByteEnd,
-                    alignToFrameBoundary: false,
-                    ct).ConfigureAwait(false);
-
-                if (committedSlice.ChunkDigest != frame.FrameDigest)
+                long chunkEnd = checked(frame.Offset + frame.Bytes.Length);
+                if (frame.Offset < registered.ByteEnd && chunkEnd > registered.ByteEnd)
                 {
                     return NoeResult<JournalAck>.Failure(
                         NoeErrorCode.ValidationFailed,
-                        $"Retransmitted chunk digest mismatch at offset {frame.Offset} for '{threadId.Value}/{frame.Generation.Value}'.");
+                        $"Chunk [{frame.Offset}, {chunkEnd}) straddles committed historical boundary {registered.ByteEnd} for '{threadId.Value}/{frame.Generation.Value}'.");
                 }
 
-                return NoeResult<JournalAck>.Success(
-                    new JournalAck(frame.Ownership, frame.Generation, existingRef.ByteEnd, existingRef.Sha256, _localPeerId));
+                if (chunkEnd <= registered.ByteEnd)
+                    effectiveBoundary = registered;
             }
 
-            var appendResult = await _journalStore.AppendVerifiedFramesAsync(
-                threadId,
-                frame.Generation,
-                frame.Offset,
-                frame.Bytes,
-                expectedChunkDigest: frame.FrameDigest,
-                expectedEpoch: expectedEpoch,
-                maxAllowedEpoch: maxAllowedEpoch,
-                ct: ct).ConfigureAwait(false);
+            if (effectiveBoundary is not null)
+            {
+                long chunkEnd = checked(frame.Offset + frame.Bytes.Length);
+                if (chunkEnd > effectiveBoundary.ByteEnd)
+                {
+                    return NoeResult<JournalAck>.Failure(
+                        NoeErrorCode.ValidationFailed,
+                        $"Historical chunk ending at {chunkEnd} exceeds committed boundary {effectiveBoundary.ByteEnd} for '{threadId.Value}/{frame.Generation.Value}'.");
+                }
+            }
 
-            return NoeResult<JournalAck>.Success(
-                new JournalAck(
+            var ownershipCheck = await ValidateOwnershipForPutAsync(
+                frame.Ownership,
+                isHistoricalRecovery,
+                effectiveBoundary,
+                ct).ConfigureAwait(false);
+            if (!ownershipCheck.IsSuccess)
+                return NoeResult<JournalAck>.Failure(ownershipCheck.Error);
+
+            var (expectedEpoch, maxAllowedEpoch, ackOwnership) = ownershipCheck.Value;
+
+            if (effectiveBoundary is not null &&
+                checked(frame.Offset + frame.Bytes.Length) == effectiveBoundary.ByteEnd)
+            {
+                if (!TryComputeTerminalLineDigest(frame.Bytes.Span, out var terminalDigest) ||
+                    terminalDigest != effectiveBoundary.ExpectedDigest)
+                {
+                    return NoeResult<JournalAck>.Failure(
+                        NoeErrorCode.ValidationFailed,
+                        $"Historical boundary terminal digest mismatch at byteEnd {effectiveBoundary.ByteEnd} for '{threadId.Value}/{frame.Generation.Value}'.");
+                }
+            }
+
+            // Handle idempotent retransmission of an already-committed prefix after reconnect.
+            try
+            {
+                var existingRef = await _referenceStore.GetReferenceAsync(threadId, frame.Generation, ct).ConfigureAwait(false);
+                if (existingRef is not null && frame.Offset < existingRef.ByteEnd)
+                {
+                    if (frame.Offset + frame.Bytes.Length > existingRef.ByteEnd)
+                    {
+                        return NoeResult<JournalAck>.Failure(
+                            NoeErrorCode.Conflict,
+                            $"Chunk at offset {frame.Offset} ({frame.Bytes.Length} bytes) overlaps committed byteEnd {existingRef.ByteEnd}.");
+                    }
+
+                    var committedSlice = await _journalStore.ReadChunkAsync(
+                        threadId,
+                        frame.Generation,
+                        frame.Offset,
+                        frame.Bytes.Length,
+                        upToByteEnd: existingRef.ByteEnd,
+                        alignToFrameBoundary: false,
+                        ct).ConfigureAwait(false);
+
+                    if (committedSlice.ChunkDigest != frame.FrameDigest)
+                    {
+                        return NoeResult<JournalAck>.Failure(
+                            NoeErrorCode.ValidationFailed,
+                            $"Retransmitted chunk digest mismatch at offset {frame.Offset} for '{threadId.Value}/{frame.Generation.Value}'.");
+                    }
+
+                    // Re-check ownership before acknowledging.
+                    var preAckCheck = await ValidateOwnershipForPutAsync(
+                        frame.Ownership,
+                        isHistoricalRecovery,
+                        effectiveBoundary,
+                        ct).ConfigureAwait(false);
+                    if (!preAckCheck.IsSuccess)
+                        return NoeResult<JournalAck>.Failure(preAckCheck.Error);
+
+                    return NoeResult<JournalAck>.Success(
+                        new JournalAck(preAckCheck.Value.AckOwnership, frame.Generation, existingRef.ByteEnd, existingRef.Sha256, _localPeerId));
+                }
+
+                // Re-verify ownership immediately before appending in case it changed while reading existingRef.
+                var preAppendCheck = await ValidateOwnershipForPutAsync(
                     frame.Ownership,
+                    isHistoricalRecovery,
+                    effectiveBoundary,
+                    ct).ConfigureAwait(false);
+                if (!preAppendCheck.IsSuccess)
+                    return NoeResult<JournalAck>.Failure(preAppendCheck.Error);
+
+                var appendResult = await _journalStore.AppendVerifiedFramesAsync(
+                    threadId,
                     frame.Generation,
-                    appendResult.Reference.ByteEnd,
-                    appendResult.Reference.Sha256,
-                    _localPeerId));
+                    frame.Offset,
+                    frame.Bytes,
+                    expectedChunkDigest: frame.FrameDigest,
+                    expectedEpoch: preAppendCheck.Value.ExpectedEpoch,
+                    maxAllowedEpoch: preAppendCheck.Value.MaxAllowedEpoch,
+                    ct: ct).ConfigureAwait(false);
+
+                // Re-verify ownership before emitting the final acknowledgement.
+                var postAppendCheck = await ValidateOwnershipForPutAsync(
+                    frame.Ownership,
+                    isHistoricalRecovery,
+                    effectiveBoundary,
+                    ct).ConfigureAwait(false);
+                if (!postAppendCheck.IsSuccess)
+                    return NoeResult<JournalAck>.Failure(postAppendCheck.Error);
+
+                return NoeResult<JournalAck>.Success(
+                    new JournalAck(
+                        postAppendCheck.Value.AckOwnership,
+                        frame.Generation,
+                        appendResult.Reference.ByteEnd,
+                        appendResult.Reference.Sha256,
+                        _localPeerId));
+            }
+            catch (JournalVerificationException ex)
+            {
+                var code = ex.Reason == JournalQuarantineReason.EpochMismatch
+                    ? NoeErrorCode.StaleEpoch
+                    : NoeErrorCode.ValidationFailed;
+                return NoeResult<JournalAck>.Failure(code, ex.Message);
+            }
+            catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException)
+            {
+                return NoeResult<JournalAck>.Failure(NoeErrorCode.ValidationFailed, ex.Message);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return NoeResult<JournalAck>.Failure(NoeErrorCode.Conflict, ex.Message);
+            }
         }
-        catch (JournalVerificationException ex)
+        finally
         {
-            var code = ex.Reason == JournalQuarantineReason.EpochMismatch
-                ? NoeErrorCode.StaleEpoch
-                : NoeErrorCode.ValidationFailed;
-            return NoeResult<JournalAck>.Failure(code, ex.Message);
+            threadGate.Release();
         }
-        catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException)
+    }
+
+    private SemaphoreSlim GetThreadGate(ThreadId threadId) =>
+        _threadGates.GetOrAdd(threadId, static _ => new SemaphoreSlim(1, 1));
+
+    private async ValueTask<NoeResult<(OwnerEpoch? ExpectedEpoch, OwnerEpoch MaxAllowedEpoch, ThreadOwnership AckOwnership)>> ValidateOwnershipForPutAsync(
+        ThreadOwnership claimed,
+        bool isHistoricalRecovery,
+        CommittedHistoricalBoundary? boundary,
+        CancellationToken ct)
+    {
+        if (_ownershipResolver is null)
         {
-            return NoeResult<JournalAck>.Failure(NoeErrorCode.ValidationFailed, ex.Message);
+            if (_options.RequireAuthoritativeOwnership)
+            {
+                return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Failure(
+                    NoeErrorCode.AuthorityUnavailable,
+                    $"Authoritative ownership resolver is not configured for thread '{claimed.ThreadId.Value}'.");
+            }
+
+            OwnerEpoch maxEpoch = boundary is not null ? boundary.MaxHistoricalEpoch : claimed.OwnerEpoch;
+            OwnerEpoch? expEpoch = isHistoricalRecovery ? null : claimed.OwnerEpoch;
+            return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Success((expEpoch, maxEpoch, claimed));
         }
-        catch (InvalidOperationException ex)
+
+        var authoritative = await _ownershipResolver.GetAuthoritativeOwnershipAsync(claimed.ThreadId, ct).ConfigureAwait(false);
+        if (authoritative is null)
         {
-            return NoeResult<JournalAck>.Failure(NoeErrorCode.Conflict, ex.Message);
+            if (_options.RequireAuthoritativeOwnership)
+            {
+                return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Failure(
+                    NoeErrorCode.AuthorityUnavailable,
+                    $"Authoritative ownership is unknown for thread '{claimed.ThreadId.Value}'.");
+            }
+
+            OwnerEpoch maxEpoch = boundary is not null ? boundary.MaxHistoricalEpoch : claimed.OwnerEpoch;
+            OwnerEpoch? expEpoch = isHistoricalRecovery ? null : claimed.OwnerEpoch;
+            return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Success((expEpoch, maxEpoch, claimed));
         }
+
+        if (claimed.OwnerEpoch > authoritative.OwnerEpoch)
+        {
+            return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Failure(
+                NoeErrorCode.StaleEpoch,
+                $"Incoming owner epoch {claimed.OwnerEpoch.Value} exceeds local authoritative epoch {authoritative.OwnerEpoch.Value} for thread '{claimed.ThreadId.Value}'.");
+        }
+
+        if (!isHistoricalRecovery || boundary is not null && claimed.OwnerEpoch == authoritative.OwnerEpoch)
+        {
+            if (claimed.OwnerEpoch < authoritative.OwnerEpoch)
+            {
+                return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Failure(
+                    NoeErrorCode.StaleEpoch,
+                    $"Stale owner epoch for thread '{claimed.ThreadId.Value}': authoritative epoch is {authoritative.OwnerEpoch.Value}, received {claimed.OwnerEpoch.Value}.");
+            }
+
+            if (claimed.OwnerPeerId != authoritative.OwnerPeerId)
+            {
+                return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Failure(
+                    NoeErrorCode.StaleEpoch,
+                    $"Owner peer mismatch for thread '{claimed.ThreadId.Value}' at epoch {authoritative.OwnerEpoch.Value}: authoritative owner is '{authoritative.OwnerPeerId.Value}', received '{claimed.OwnerPeerId.Value}'.");
+            }
+        }
+
+        if (boundary is not null)
+        {
+            if (boundary.MaxHistoricalEpoch > authoritative.OwnerEpoch)
+            {
+                return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Failure(
+                    NoeErrorCode.StaleEpoch,
+                    $"Historical boundary epoch {boundary.MaxHistoricalEpoch.Value} exceeds local authoritative epoch {authoritative.OwnerEpoch.Value} for thread '{claimed.ThreadId.Value}'.");
+            }
+
+            return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Success((null, boundary.MaxHistoricalEpoch, authoritative));
+        }
+
+        if (isHistoricalRecovery)
+            return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Success((null, authoritative.OwnerEpoch, claimed));
+
+        return NoeResult<(OwnerEpoch?, OwnerEpoch, ThreadOwnership)>.Success((authoritative.OwnerEpoch, authoritative.OwnerEpoch, authoritative));
+    }
+
+    private static bool TryComputeTerminalLineDigest(ReadOnlySpan<byte> chunkBytes, out Sha256Digest digest)
+    {
+        digest = default;
+        if (chunkBytes.IsEmpty || chunkBytes[^1] != (byte)'\n')
+            return false;
+
+        var withoutTrailingNewline = chunkBytes[..^1];
+        int prevNewline = withoutTrailingNewline.LastIndexOf((byte)'\n');
+        var lastLine = prevNewline >= 0 ? withoutTrailingNewline[(prevNewline + 1)..] : withoutTrailingNewline;
+        if (lastLine.IsEmpty)
+            return false;
+
+        digest = Sha256Digest.Compute(lastLine);
+        return true;
     }
 
     /// <inheritdoc />
@@ -266,9 +490,62 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
 
         try
         {
+            var integrity = await _casStore.VerifyIntegrityAsync(manifest.Sha256, ct).ConfigureAwait(false);
+            if (integrity.Exists && !integrity.IsValid)
+            {
+                // Existing CAS blob is truncated or corrupt: stream fresh copy to a temp file in the
+                // same directory, verify SHA-256 and exact length, fsync, and atomically replace it.
+                var targetPath = _casStore.GetObjectPath(manifest.Sha256);
+                var targetDir = Path.GetDirectoryName(targetPath)!;
+                Directory.CreateDirectory(targetDir);
+                var tempPath = Path.Combine(targetDir, $".{manifest.Sha256.Value}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    await using (var verifyingStream = new DigestVerifyingReadStream(content, manifest.Sha256, manifest.ByteLength))
+                    await using (var tempStream = new FileStream(
+                        tempPath,
+                        new FileStreamOptions
+                        {
+                            Mode = FileMode.CreateNew,
+                            Access = FileAccess.Write,
+                            Share = FileShare.None,
+                            Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                        }))
+                    {
+                        await verifyingStream.CopyToAsync(tempStream, ct).ConfigureAwait(false);
+                        tempStream.Flush(flushToDisk: true);
+                    }
+
+                    File.Move(tempPath, targetPath, overwrite: true);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (File.Exists(tempPath))
+                            File.Delete(tempPath);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+
+                return NoeResult<AttachmentManifest>.Success(manifest);
+            }
+
+            if (integrity.Exists && integrity.IsValid)
+            {
+                await using var verifyingStream = new DigestVerifyingReadStream(content, manifest.Sha256, manifest.ByteLength);
+                await verifyingStream.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
+                return NoeResult<AttachmentManifest>.Success(manifest);
+            }
+
             // Wrap incoming content so StageAsync aborts and deletes .tmp/ BEFORE publishing if SHA-256 or length mismatches.
-            await using var verifyingStream = new DigestVerifyingReadStream(content, manifest.Sha256, manifest.ByteLength);
-            var staged = await _casStore.StageAsync(verifyingStream, _options.MaxAttachmentBytes, ct).ConfigureAwait(false);
+            await using var stageStream = new DigestVerifyingReadStream(content, manifest.Sha256, manifest.ByteLength);
+            var staged = await _casStore.StageAsync(stageStream, _options.MaxAttachmentBytes, ct).ConfigureAwait(false);
 
             if (staged.Digest != manifest.Sha256 || staged.ByteLength != manifest.ByteLength)
             {
@@ -334,13 +611,33 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         AuthorityTerm authorityTerm = default,
         long? upToByteEnd = null,
         CancellationToken ct = default,
-        Sha256Digest? expectedTerminalDigest = null)
+        Sha256Digest? expectedTerminalDigest = null,
+        CommittedHistoricalBoundary? historicalBoundary = null)
     {
         ArgumentNullException.ThrowIfNull(ownership);
         ArgumentNullException.ThrowIfNull(transport);
 
         var localRef = await _referenceStore.GetReferenceAsync(ownership.ThreadId, generation, ct).ConfigureAwait(false);
-        long targetBound = upToByteEnd ?? localRef?.ByteEnd ?? 0;
+        long committedByteEnd = localRef?.ByteEnd ?? 0;
+
+        if (upToByteEnd.HasValue)
+        {
+            if (upToByteEnd.Value < 0)
+            {
+                return NoeResult<JournalReplicationResult>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    $"Requested replication bound {upToByteEnd.Value} must be non-negative for '{ownership.ThreadId.Value}/{generation.Value}'.");
+            }
+
+            if (upToByteEnd.Value > committedByteEnd)
+            {
+                return NoeResult<JournalReplicationResult>.Failure(
+                    NoeErrorCode.Conflict,
+                    $"Requested replication bound {upToByteEnd.Value} exceeds committed reference byteEnd {committedByteEnd} for '{ownership.ThreadId.Value}/{generation.Value}'.");
+            }
+        }
+
+        long targetBound = upToByteEnd ?? committedByteEnd;
         var resolvedExpectedDigest = await ResolveExpectedTerminalDigestAsync(
             ownership.ThreadId,
             generation,
@@ -445,14 +742,27 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
 
         while (cursor < targetBound)
         {
-            var chunk = await _journalStore.ReadChunkAsync(
-                ownership.ThreadId,
-                generation,
-                cursor,
-                _options.MaxChunkBytes,
-                upToByteEnd: targetBound,
-                alignToFrameBoundary: true,
-                ct).ConfigureAwait(false);
+            bool inHistoricalPrefix = historicalBoundary is not null && cursor < historicalBoundary.ByteEnd;
+            long readBound = inHistoricalPrefix
+                ? Math.Min(targetBound, historicalBoundary!.ByteEnd)
+                : targetBound;
+
+            JournalChunkReadResult chunk;
+            try
+            {
+                chunk = await ReadAlignedChunkWithOversizedFrameFallbackAsync(
+                    ownership.ThreadId,
+                    generation,
+                    cursor,
+                    readBound,
+                    ct).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return NoeResult<JournalReplicationResult>.Failure(
+                    NoeErrorCode.ValidationFailed,
+                    ex.Message);
+            }
 
             if (chunk.Bytes.IsEmpty)
                 break;
@@ -463,7 +773,8 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 Generation: generation,
                 Offset: chunk.Offset,
                 ByteLength: chunk.Bytes.Length,
-                Digest: chunk.ChunkDigest);
+                Digest: chunk.ChunkDigest,
+                HistoricalBoundary: inHistoricalPrefix ? historicalBoundary : null);
 
             var putResponse = await SendRpcAsync(
                 transport,
@@ -587,11 +898,11 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 new AttachmentReplicationResult(manifest.Sha256, manifest.ByteLength, SkippedAlreadyPresent: true));
         }
 
-        if (!_casStore.Exists(manifest.Sha256))
+        if (!await HasValidAttachmentAsync(manifest.Sha256, ct).ConfigureAwait(false))
         {
             return NoeResult<AttachmentReplicationResult>.Failure(
                 NoeErrorCode.NotFound,
-                $"Local attachment '{manifest.Sha256.Value}' is missing from CAS.");
+                $"Local attachment '{manifest.Sha256.Value}' is missing or corrupt in CAS.");
         }
 
         byte[] bytes;
@@ -657,6 +968,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         var allRequiredAttachments = new List<(ThreadOwnership? Ownership, JournalGeneration Gen, Sha256Digest Digest)>();
 
         int requiredThreadCount = 0;
+        bool performedAnchorRpc = false;
 
         foreach (var entry in manifest.Threads)
         {
@@ -684,6 +996,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 }
                 else
                 {
+                    performedAnchorRpc = true;
                     var repResult = await ReplicateThreadAsync(
                         ownership,
                         entry.JournalGeneration,
@@ -730,9 +1043,39 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
             }
             else
             {
-                var emptyAck = new JournalAck(ownership, entry.JournalGeneration, 0, expectedDigest, transport.Remote.PeerId);
-                threadAcks.Add(emptyAck);
-                ackedThreadIds.Add(entry.ThreadId);
+                performedAnchorRpc = true;
+                var tipResp = await SendRpcAsync(
+                    transport,
+                    authorityTerm,
+                    ReplicationMessageKind.QueryTipRequest,
+                    new ReplicationHeader(RequestId.New(), Ownership: ownership, Generation: entry.JournalGeneration),
+                    ReadOnlyMemory<byte>.Empty,
+                    ct).ConfigureAwait(false);
+
+                if (!tipResp.IsSuccess)
+                {
+                    if (tipResp.Error.Code == NoeErrorCode.AuthorityUnavailable)
+                        anchorReachable = false;
+                    threadErrors[entry.ThreadId] = tipResp.Error;
+                }
+                else if (tipResp.Value.Header.Error is { } tipError)
+                {
+                    if (tipError.Code == NoeErrorCode.AuthorityUnavailable)
+                        anchorReachable = false;
+                    threadErrors[entry.ThreadId] = tipError;
+                }
+                else if (tipResp.Value.Header.HasTip && tipResp.Value.Header.TipByteEnd != 0)
+                {
+                    threadErrors[entry.ThreadId] = new NoeError(
+                        NoeErrorCode.Conflict,
+                        $"Remote tip reported non-empty byteEnd {tipResp.Value.Header.TipByteEnd} for empty manifest entry '{entry.ThreadId.Value}/{entry.JournalGeneration.Value}'.");
+                }
+                else
+                {
+                    var emptyAck = new JournalAck(ownership, entry.JournalGeneration, 0, expectedDigest, transport.Remote.PeerId);
+                    threadAcks.Add(emptyAck);
+                    ackedThreadIds.Add(entry.ThreadId);
+                }
             }
 
             foreach (var digest in entry.AttachmentDigests)
@@ -750,6 +1093,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
 
         if (allRequiredAttachments.Count > 0)
         {
+            performedAnchorRpc = true;
             var requestedDigests = allRequiredAttachments.Select(a => a.Digest).ToArray();
             var missingCheck = await GetMissingAttachmentsAsync(requestedDigests, transport, authorityTerm, ct).ConfigureAwait(false);
             if (!missingCheck.IsSuccess)
@@ -768,7 +1112,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                         continue;
                     }
 
-                    if (!_casStore.Exists(digest))
+                    if (!await HasValidAttachmentAsync(digest, ct).ConfigureAwait(false))
                     {
                         missingAttachments.Add(digest);
                         continue;
@@ -801,6 +1145,20 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                         replicatedAttachments.Add(digest);
                 }
             }
+        }
+
+        if (!performedAnchorRpc)
+        {
+            var pingResp = await SendRpcAsync(
+                transport,
+                authorityTerm,
+                ReplicationMessageKind.CheckAttachmentsRequest,
+                new ReplicationHeader(RequestId.New(), Digests: []),
+                ReadOnlyMemory<byte>.Empty,
+                ct).ConfigureAwait(false);
+
+            if (!pingResp.IsSuccess || pingResp.Value.Header.Error is not null)
+                anchorReachable = false;
         }
 
         bool allTransfersCertain =
@@ -1040,6 +1398,90 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
         return new Sha256Digest(Convert.ToHexStringLower(hash.GetHashAndReset()));
     }
 
+    private async ValueTask<JournalChunkReadResult> ReadAlignedChunkWithOversizedFrameFallbackAsync(
+        ThreadId threadId,
+        JournalGeneration generation,
+        long cursor,
+        long targetBound,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await _journalStore.ReadChunkAsync(
+                threadId,
+                generation,
+                cursor,
+                _options.MaxChunkBytes,
+                upToByteEnd: targetBound,
+                alignToFrameBoundary: true,
+                ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (_options.MaxChunkBytes < JournalStorageOptions.DefaultMaxFrameLineBytes)
+        {
+            // Soft chunk target exceeded by a single valid frame; allow a single aligned frame up to
+            // the 16 MiB journal cap, and reject anything larger.
+            var path = _journalStore.GetJournalPath(threadId, generation);
+            if (!File.Exists(path))
+                throw;
+
+            await using var stream = new FileStream(
+                path,
+                new FileStreamOptions
+                {
+                    Mode = FileMode.Open,
+                    Access = FileAccess.Read,
+                    Share = FileShare.ReadWrite,
+                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                });
+
+            if (stream.Length < targetBound)
+                throw new InvalidOperationException($"Journal file length ({stream.Length}B) is smaller than committed bound ({targetBound}B).");
+
+            long maxFrameBytes = Math.Min(targetBound - cursor, JournalStorageOptions.DefaultMaxFrameLineBytes);
+            stream.Seek(cursor, SeekOrigin.Begin);
+
+            using var frameMs = new MemoryStream();
+            var buffer = new byte[Math.Min(64 * 1024, (int)Math.Max(1, maxFrameBytes))];
+            long scanned = 0;
+            int foundBytes = -1;
+
+            while (scanned < maxFrameBytes)
+            {
+                int toRead = (int)Math.Min(buffer.Length, maxFrameBytes - scanned);
+                int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+
+                int nlIdx = buffer.AsSpan(0, read).IndexOf((byte)'\n');
+                if (nlIdx >= 0)
+                {
+                    frameMs.Write(buffer, 0, nlIdx + 1);
+                    foundBytes = (int)scanned + nlIdx + 1;
+                    break;
+                }
+
+                frameMs.Write(buffer, 0, read);
+                scanned += read;
+            }
+
+            if (foundBytes <= 0)
+            {
+                throw new InvalidOperationException(
+                    $"Journal frame starting at offset {cursor} exceeds maximum frame size ({JournalStorageOptions.DefaultMaxFrameLineBytes} bytes).");
+            }
+
+            var frameBytes = frameMs.ToArray();
+            long nextOffset = cursor + frameBytes.Length;
+            return new JournalChunkReadResult(
+                cursor,
+                nextOffset,
+                targetBound,
+                IsEndOfCommittedRange: nextOffset == targetBound,
+                frameBytes,
+                Sha256Digest.Compute(frameBytes));
+        }
+    }
+
     private async ValueTask<(ReplicationMessageKind Kind, ReplicationHeader Header)> HandleRequestAsync(
         DecodedReplicationMessage message,
         CancellationToken ct)
@@ -1067,17 +1509,39 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                                 $"Journal generation mismatch for '{ownership.ThreadId.Value}': expected {pinned.Value}, got {gen.Value}.")));
                 }
 
-                var reference = await _referenceStore.GetReferenceAsync(ownership.ThreadId, gen, ct).ConfigureAwait(false);
-                return (
-                    ReplicationMessageKind.QueryTipResponse,
-                    new ReplicationHeader(
-                        corr,
-                        Ownership: ownership,
-                        Generation: gen,
-                        HasTip: reference is not null,
-                        TipSeq: reference?.Seq ?? 0,
-                        TipByteEnd: reference?.ByteEnd ?? 0,
-                        TipSha256: reference?.Sha256));
+                var threadGate = GetThreadGate(ownership.ThreadId);
+                await threadGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    var ownershipCheck = await ValidateOwnershipForPutAsync(
+                        ownership,
+                        isHistoricalRecovery: false,
+                        boundary: null,
+                        ct).ConfigureAwait(false);
+                    if (!ownershipCheck.IsSuccess)
+                    {
+                        return (
+                            ReplicationMessageKind.QueryTipResponse,
+                            new ReplicationHeader(corr, Error: ownershipCheck.Error));
+                    }
+
+                    var validatedOwnership = ownershipCheck.Value.AckOwnership;
+                    var reference = await _referenceStore.GetReferenceAsync(ownership.ThreadId, gen, ct).ConfigureAwait(false);
+                    return (
+                        ReplicationMessageKind.QueryTipResponse,
+                        new ReplicationHeader(
+                            corr,
+                            Ownership: validatedOwnership,
+                            Generation: gen,
+                            HasTip: reference is not null,
+                            TipSeq: reference?.Seq ?? 0,
+                            TipByteEnd: reference?.ByteEnd ?? 0,
+                            TipSha256: reference?.Sha256));
+                }
+                finally
+                {
+                    threadGate.Release();
+                }
             }
 
             case ReplicationMessageKind.PutChunkRequest:
@@ -1091,8 +1555,54 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                         new ReplicationHeader(corr, Error: new NoeError(NoeErrorCode.ValidationFailed, "Malformed PutChunkRequest header.")));
                 }
 
+                bool useHistoricalRecovery = false;
+                CommittedHistoricalBoundary? boundaryToUse = null;
+
+                if (_historicalBoundaries.TryGetValue((ownership.ThreadId, gen), out var registeredBoundary))
+                {
+                    if (message.Header.HistoricalBoundary is { } requestedBoundary &&
+                        requestedBoundary != registeredBoundary)
+                    {
+                        return (
+                            ReplicationMessageKind.PutChunkResponse,
+                            new ReplicationHeader(
+                                corr,
+                                Error: new NoeError(
+                                    NoeErrorCode.ValidationFailed,
+                                    $"Requested historical boundary does not match registered transfer boundary for '{ownership.ThreadId.Value}/{gen.Value}'.")));
+                    }
+
+                    long chunkEnd = checked(message.Header.Offset + message.Payload.Length);
+                    if (message.Header.Offset < registeredBoundary.ByteEnd && chunkEnd > registeredBoundary.ByteEnd)
+                    {
+                        return (
+                            ReplicationMessageKind.PutChunkResponse,
+                            new ReplicationHeader(
+                                corr,
+                                Error: new NoeError(
+                                    NoeErrorCode.ValidationFailed,
+                                    $"Chunk [{message.Header.Offset}, {chunkEnd}) straddles committed historical boundary {registeredBoundary.ByteEnd} for '{ownership.ThreadId.Value}/{gen.Value}'.")));
+                    }
+
+                    if (chunkEnd <= registeredBoundary.ByteEnd)
+                    {
+                        useHistoricalRecovery = true;
+                        boundaryToUse = registeredBoundary;
+                    }
+                }
+                else if (message.Header.HistoricalBoundary is not null)
+                {
+                    return (
+                        ReplicationMessageKind.PutChunkResponse,
+                        new ReplicationHeader(
+                            corr,
+                            Error: new NoeError(
+                                NoeErrorCode.ValidationFailed,
+                                $"No committed historical boundary is registered on this replica for '{ownership.ThreadId.Value}/{gen.Value}'.")));
+                }
+
                 var frame = new JournalChunkFrame(ownership, gen, message.Header.Offset, message.Payload, digest);
-                var result = await PutChunkAsync(frame, ct).ConfigureAwait(false);
+                var result = await PutChunkCoreAsync(frame, useHistoricalRecovery, boundaryToUse, ct).ConfigureAwait(false);
                 return result.IsSuccess
                     ? (ReplicationMessageKind.PutChunkResponse, new ReplicationHeader(corr, Ack: result.Value))
                     : (ReplicationMessageKind.PutChunkResponse, new ReplicationHeader(corr, Error: result.Error));
@@ -1104,7 +1614,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 var missing = new List<Sha256Digest>();
                 foreach (var digest in requested)
                 {
-                    if (!HasAttachment(digest))
+                    if (!await HasValidAttachmentAsync(digest, ct).ConfigureAwait(false))
                         missing.Add(digest);
                 }
 

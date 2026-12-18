@@ -49,6 +49,7 @@ public sealed class SqliteHlcStore : IHlcStore
     private readonly ISqliteWriteExecutor _writer;
     private readonly TimeProvider _timeProvider;
     private readonly string? _defaultIncarnation;
+    private int _schemaReady;
 
     public SqliteHlcStore(ISqliteWriteExecutor writer)
         : this(writer, timeProvider: null, defaultIncarnation: null)
@@ -69,19 +70,25 @@ public sealed class SqliteHlcStore : IHlcStore
     {
         await _writer.ExecuteAsync((unit, _) =>
         {
-            using var command = unit.Connection.CreateCommand();
-            command.Transaction = unit.Transaction;
-            command.CommandText = Schema;
-            return ValueTask.FromResult(command.ExecuteNonQuery());
-        }, ct);
+            EnsureCurrentSchema((SqliteConnection)unit.Connection, (SqliteTransaction)unit.Transaction);
+            return ValueTask.FromResult(0);
+        }, ct).ConfigureAwait(false);
+        Volatile.Write(ref _schemaReady, 1);
     }
 
-    public ValueTask<HlcTimestamp> AdvanceAsync(
-        PeerId peer, Func<HlcTimestamp?, HlcTimestamp> advance, CancellationToken ct = default) =>
-        _writer.ExecuteAsync((unit, _) =>
+    public async ValueTask<HlcTimestamp> AdvanceAsync(
+        PeerId peer, Func<HlcTimestamp?, HlcTimestamp> advance, CancellationToken ct = default)
+    {
+        var result = await _writer.ExecuteAsync((unit, _) =>
         {
-            using var selectCommand = (SqliteCommand)unit.Connection.CreateCommand();
-            selectCommand.Transaction = (SqliteTransaction)unit.Transaction;
+            var connection = (SqliteConnection)unit.Connection;
+            var transaction = (SqliteTransaction)unit.Transaction;
+
+            if (Volatile.Read(ref _schemaReady) == 0)
+                EnsureCurrentSchema(connection, transaction);
+
+            using var selectCommand = connection.CreateCommand();
+            selectCommand.Transaction = transaction;
             selectCommand.CommandText = "SELECT physical_ms, logical, incarnation FROM hlc_state WHERE peer_id = $peer";
             selectCommand.Parameters.AddWithValue("$peer", peer.Value);
             HlcTimestamp? previous = null;
@@ -99,8 +106,8 @@ public sealed class SqliteHlcStore : IHlcStore
             var nextIncarnation = ExtractIncarnation(peer, next.NodeId, _defaultIncarnation);
             var updatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
-            using var upsertCommand = (SqliteCommand)unit.Connection.CreateCommand();
-            upsertCommand.Transaction = (SqliteTransaction)unit.Transaction;
+            using var upsertCommand = connection.CreateCommand();
+            upsertCommand.Transaction = transaction;
             upsertCommand.CommandText = """
                 INSERT INTO hlc_state(peer_id, incarnation, physical_ms, logical, updated_at_ms)
                 VALUES ($peer, $incarnation, $ms, $logical, $updatedAtMs)
@@ -119,7 +126,100 @@ public sealed class SqliteHlcStore : IHlcStore
             if (upsertCommand.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException("The HLC high-water mark must increase.");
             return ValueTask.FromResult(next);
-        }, ct);
+        }, ct).ConfigureAwait(false);
+
+        Volatile.Write(ref _schemaReady, 1);
+        return result;
+    }
+
+    private void EnsureCurrentSchema(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var columns = new HashSet<string>(StringComparer.Ordinal);
+        using (var pragma = connection.CreateCommand())
+        {
+            pragma.Transaction = transaction;
+            pragma.CommandText = "PRAGMA table_info(hlc_state)";
+            using var reader = pragma.ExecuteReader();
+            while (reader.Read())
+                columns.Add(reader.GetString(1));
+        }
+
+        if (columns.Count == 0)
+        {
+            using var create = connection.CreateCommand();
+            create.Transaction = transaction;
+            create.CommandText = Schema;
+            create.ExecuteNonQuery();
+            return;
+        }
+
+        if (columns.Contains("peer_id") &&
+            columns.Contains("incarnation") &&
+            columns.Contains("physical_ms") &&
+            columns.Contains("logical") &&
+            columns.Contains("updated_at_ms"))
+        {
+            return;
+        }
+
+        if (!(columns.Contains("peerId") &&
+              columns.Contains("physicalMs") &&
+              columns.Contains("logical") &&
+              columns.Contains("nodeId")))
+        {
+            throw new InvalidOperationException(
+                $"Unsupported hlc_state schema with columns: {string.Join(", ", columns.Order(StringComparer.Ordinal))}.");
+        }
+
+        var legacyRows = new List<(string PeerId, long PhysicalMs, long Logical, string NodeId)>();
+        using (var readLegacy = connection.CreateCommand())
+        {
+            readLegacy.Transaction = transaction;
+            readLegacy.CommandText = "SELECT peerId, physicalMs, logical, nodeId FROM hlc_state";
+            using var reader = readLegacy.ExecuteReader();
+            while (reader.Read())
+                legacyRows.Add((reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetString(3)));
+        }
+
+        using (var alter = connection.CreateCommand())
+        {
+            alter.Transaction = transaction;
+            alter.CommandText = "ALTER TABLE hlc_state RENAME TO hlc_state_legacy";
+            alter.ExecuteNonQuery();
+        }
+
+        using (var create = connection.CreateCommand())
+        {
+            create.Transaction = transaction;
+            create.CommandText = Schema;
+            create.ExecuteNonQuery();
+        }
+
+        var updatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        foreach (var row in legacyRows)
+        {
+            var incarnation = ExtractIncarnation(new PeerId(row.PeerId), row.NodeId, _defaultIncarnation);
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO hlc_state(peer_id, incarnation, physical_ms, logical, updated_at_ms)
+                VALUES ($peer, $incarnation, $ms, $logical, $updatedAtMs)
+                """;
+            insert.Parameters.AddWithValue("$peer", row.PeerId);
+            insert.Parameters.AddWithValue("$incarnation", incarnation);
+            insert.Parameters.AddWithValue("$ms", row.PhysicalMs);
+            insert.Parameters.AddWithValue("$logical", row.Logical);
+            insert.Parameters.AddWithValue("$updatedAtMs", updatedAtMs);
+            insert.ExecuteNonQuery();
+        }
+
+        using (var drop = connection.CreateCommand())
+        {
+            drop.Transaction = transaction;
+            drop.CommandText = "DROP TABLE hlc_state_legacy";
+            drop.ExecuteNonQuery();
+        }
+    }
 
     private static string ExtractIncarnation(PeerId peer, string nodeId, string? fallback)
     {

@@ -442,8 +442,9 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.True(await txA.AttachChannelAsync(server));
 
         var repOpts = new JournalReplicationOptions { MaxChunkBytes = 400 };
+        var dstResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = ownership });
         var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs, repOpts);
-        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, repOpts);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, repOpts, ownershipResolver: dstResolver);
         dstRep.RegisterExpectedGeneration(threadId, gen);
 
         using var pumpCts = new CancellationTokenSource();
@@ -515,7 +516,8 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         await srcStore.AppendAsync(threadId, gen1, epoch, """{"msg":"valid"}""");
         var chunk = await srcStore.ReadChunkAsync(threadId, gen1, 0, maxBytes: 4096);
 
-        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+        var dstResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = ownership });
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: dstResolver);
         dstRep.RegisterExpectedGeneration(threadId, gen1);
 
         // 1. Tampered payload with original digest -> rejected fail-closed.
@@ -675,8 +677,13 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.True(await txA.AttachChannelAsync(server));
 
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 20, 0, 0, TimeSpan.Zero));
+        var dstResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership>
+        {
+            [thread1] = new(thread1, sandbox.PeerId, epoch),
+            [thread2] = new(thread2, sandbox.PeerId, epoch)
+        });
         var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs, timeProvider: time);
-        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, timeProvider: time);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, timeProvider: time, ownershipResolver: dstResolver);
 
         using var pumpCts = new CancellationTokenSource();
         var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
@@ -764,8 +771,9 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.True(await txS.AttachChannelAsync(client));
         Assert.True(await txA.AttachChannelAsync(server));
 
+        var dstResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = ownership });
         var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs);
-        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: dstResolver);
 
         using var pumpCts = new CancellationTokenSource();
         var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
@@ -1140,8 +1148,9 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.True(await txS.AttachChannelAsync(client));
         Assert.True(await txA.AttachChannelAsync(server));
 
+        var dstResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = ownership });
         var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs);
-        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: dstResolver);
 
         using var pumpCts = new CancellationTokenSource();
         var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
@@ -1202,6 +1211,558 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         Assert.Contains("timed out", result.Error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task RegitcH5_MissingOrUnknownOwnership_FailsClosed_AndTipRpcValidatesOwnership()
+    {
+        var sender = Peer("sender-h5", "0000000000000001");
+        var owner = Peer("owner-h5", "0000000000000002");
+        var anchor = Peer("anchor-h5", "0000000000000003");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-h5");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-h5");
+
+        var threadId = new ThreadId("thread-h5");
+        var gen = new JournalGeneration(1);
+        var epoch = new OwnerEpoch(2);
+        var claimed = new ThreadOwnership(threadId, sender.PeerId, epoch);
+        var authoritative = new ThreadOwnership(threadId, owner.PeerId, epoch);
+
+        await srcStore.AppendAsync(threadId, gen, epoch, """{"msg":"h5"}""");
+        var chunk = await srcStore.ReadChunkAsync(threadId, gen, 0, maxBytes: 4096);
+        var frame = new JournalChunkFrame(claimed, gen, 0, chunk.Bytes, chunk.ChunkDigest);
+
+        // 1. Missing resolver fails closed by default.
+        var noResolverRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+        var missingRes = await noResolverRep.PutChunkAsync(frame, CancellationToken.None);
+        Assert.False(missingRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.AuthorityUnavailable, missingRes.Error.Code);
+
+        // 2. Resolver returning null/unknown fails closed by default.
+        var unknownResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership>());
+        var unknownRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: unknownResolver);
+        var unknownRes = await unknownRep.PutChunkAsync(frame, CancellationToken.None);
+        Assert.False(unknownRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.AuthorityUnavailable, unknownRes.Error.Code);
+
+        // 3. Tip RPC validates ownership against authoritative resolver instead of echoing claimed ownership.
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(sender);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(sender, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, sender, dialerA, options: opts);
+        var (client, server) = network.CreateChannelPair(sender, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        var srcRep = new JournalAttachmentReplicator(sender.PeerId, srcStore, srcCas, srcRefs);
+        var authResolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = authoritative });
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: authResolver);
+
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+        try
+        {
+            var spoofedTipRep = await srcRep.ReplicateThreadAsync(claimed, gen, txS);
+            Assert.False(spoofedTipRep.IsSuccess);
+            Assert.Equal(NoeErrorCode.StaleEpoch, spoofedTipRep.Error.Code);
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+
+        // 4. Ownership changing mid-append causes post-append check to reject ack with StaleEpoch.
+        var (flipStore, flipCas, flipRefs) = CreateNodeStorage("dst-h5-flip");
+        var flipResolver = new FlippingOwnershipResolver(
+            authoritative,
+            new ThreadOwnership(threadId, sender.PeerId, new OwnerEpoch(3)),
+            flipAfterCall: 2);
+        var flipRep = new JournalAttachmentReplicator(anchor.PeerId, flipStore, flipCas, flipRefs, ownershipResolver: flipResolver);
+        var flipFrame = new JournalChunkFrame(authoritative, gen, 0, chunk.Bytes, chunk.ChunkDigest);
+        var flipRes = await flipRep.PutChunkAsync(flipFrame, CancellationToken.None);
+        Assert.False(flipRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, flipRes.Error.Code);
+
+        // 5. Explicit legacy/test mode allows null resolver when opted in.
+        var (legStore, legCas, legRefs) = CreateNodeStorage("dst-h5-legacy");
+        var legacyRep = new JournalAttachmentReplicator(
+            anchor.PeerId,
+            legStore,
+            legCas,
+            legRefs,
+            new JournalReplicationOptions { RequireAuthoritativeOwnership = false });
+        Assert.True((await legacyRep.PutChunkAsync(frame, CancellationToken.None)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task RegitcH6_MixedEpochCatchUp_WithCommittedHistoricalBoundary_AcceptsPrefixAndFencesSuffix()
+    {
+        var owner2 = Peer("owner2-h6", "0000000000000002");
+        var anchor = Peer("anchor-h6", "0000000000000003");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-h6");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-h6");
+
+        var threadId = new ThreadId("thread-h6");
+        var gen = new JournalGeneration(1);
+        var epoch1 = new OwnerEpoch(1);
+        var epoch2 = new OwnerEpoch(2);
+        var currentOwnership = new ThreadOwnership(threadId, owner2.PeerId, epoch2);
+
+        // Write epoch-1 prefix (up to transfer boundary), then epoch-2 suffix.
+        var p1 = await srcStore.AppendAsync(threadId, gen, epoch1, """{"phase":"pre-transfer-1"}""");
+        var p2 = await srcStore.AppendAsync(threadId, gen, epoch1, """{"phase":"pre-transfer-2"}""");
+        var boundary = new CommittedHistoricalBoundary(p2.Reference.ByteEnd, p2.Reference.Sha256, epoch1);
+        await srcStore.AppendAsync(threadId, gen, epoch2, """{"phase":"post-transfer-1"}""");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(owner2);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(owner2, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, owner2, dialerA, options: opts);
+        var (client, server) = network.CreateChannelPair(owner2, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        var resolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = currentOwnership });
+        var srcRep = new JournalAttachmentReplicator(owner2.PeerId, srcStore, srcCas, srcRefs);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, ownershipResolver: resolver);
+        dstRep.RegisterExpectedGeneration(threadId, gen);
+        dstRep.RegisterHistoricalBoundary(threadId, gen, boundary);
+
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+        try
+        {
+            // Without historical boundary, live RPC rejects epoch-1 prefix.
+            var rejectedLive = await srcRep.ReplicateThreadAsync(currentOwnership, gen, txS);
+            Assert.False(rejectedLive.IsSuccess);
+            Assert.Equal(NoeErrorCode.ValidationFailed, rejectedLive.Error.Code);
+
+            // With matching committed historical boundary, epoch-1 prefix AND epoch-2 suffix both replicate!
+            var okRes = await srcRep.ReplicateThreadAsync(currentOwnership, gen, txS, historicalBoundary: boundary);
+            Assert.True(okRes.IsSuccess);
+            Assert.Equal(await srcRefs.GetReferenceAsync(threadId, gen), await dstRefs.GetReferenceAsync(threadId, gen));
+            Assert.True(okRes.Value.ChunksSent >= 2);
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+
+        // Verify suffix past boundary still strictly rejects epoch-1 frames on a replica caught up to boundary.
+        var (suffixDstStore, suffixDstCas, suffixDstRefs) = CreateNodeStorage("suffix-dst-h6");
+        var suffixDstRep = new JournalAttachmentReplicator(anchor.PeerId, suffixDstStore, suffixDstCas, suffixDstRefs, ownershipResolver: resolver);
+        suffixDstRep.RegisterExpectedGeneration(threadId, gen);
+        suffixDstRep.RegisterHistoricalBoundary(threadId, gen, boundary);
+        var validPrefixChunk = await srcStore.ReadChunkAsync(threadId, gen, 0, maxBytes: (int)boundary.ByteEnd, upToByteEnd: boundary.ByteEnd);
+        Assert.True((await suffixDstRep.PutChunkAsync(
+            new JournalChunkFrame(currentOwnership, gen, 0, validPrefixChunk.Bytes, validPrefixChunk.ChunkDigest),
+            isHistoricalRecovery: true,
+            CancellationToken.None)).IsSuccess);
+
+        var (badSrcStore, _, _) = CreateNodeStorage("bad-src-h6");
+        await badSrcStore.AppendAsync(threadId, gen, epoch1, """{"phase":"pre-transfer-1"}""");
+        await badSrcStore.AppendAsync(threadId, gen, epoch1, """{"phase":"pre-transfer-2"}""");
+        var badSuffix = await badSrcStore.AppendAsync(threadId, gen, epoch1, """{"phase":"forged-epoch1-suffix"}""");
+        var badSuffixChunk = await badSrcStore.ReadChunkAsync(threadId, gen, boundary.ByteEnd, maxBytes: 4096);
+        var badSuffixFrame = new JournalChunkFrame(currentOwnership, gen, boundary.ByteEnd, badSuffixChunk.Bytes, badSuffixChunk.ChunkDigest);
+        var badSuffixRes = await suffixDstRep.PutChunkAsync(badSuffixFrame, CancellationToken.None);
+        Assert.False(badSuffixRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.StaleEpoch, badSuffixRes.Error.Code);
+
+        // Verify wrong terminal digest at boundary is rejected BEFORE appending.
+        var (wrongDstStore, wrongDstCas, wrongDstRefs) = CreateNodeStorage("wrong-dst-h6");
+        var wrongBoundary = boundary with { ExpectedDigest = p1.Reference.Sha256 };
+        var wrongDstRep = new JournalAttachmentReplicator(anchor.PeerId, wrongDstStore, wrongDstCas, wrongDstRefs, ownershipResolver: resolver);
+        wrongDstRep.RegisterHistoricalBoundary(threadId, gen, wrongBoundary);
+        var prefixChunk = await srcStore.ReadChunkAsync(threadId, gen, 0, maxBytes: (int)boundary.ByteEnd, upToByteEnd: boundary.ByteEnd);
+        var wrongPrefixRes = await wrongDstRep.PutChunkAsync(
+            new JournalChunkFrame(currentOwnership, gen, 0, prefixChunk.Bytes, prefixChunk.ChunkDigest),
+            isHistoricalRecovery: true,
+            CancellationToken.None);
+        Assert.False(wrongPrefixRes.IsSuccess);
+        Assert.Equal(NoeErrorCode.ValidationFailed, wrongPrefixRes.Error.Code);
+        Assert.Null(await wrongDstRefs.GetReferenceAsync(threadId, gen));
+        Assert.True(badSuffix.Reference.ByteEnd > boundary.ByteEnd);
+    }
+
+    [Fact]
+    public async Task RegitcH7_ExplicitBoundBeyondCommittedRef_IsRejectedBeforeReadingOrResolvingDigest()
+    {
+        var sandbox = Peer("sandbox-h7", "0000000000000001");
+        var anchor = Peer("anchor-h7", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-h7");
+        var (otherStore, _, _) = CreateNodeStorage("other-h7");
+
+        var threadId = new ThreadId("thread-h7");
+        var gen = new JournalGeneration(1);
+        var epoch = new OwnerEpoch(1);
+        var ownership = new ThreadOwnership(threadId, sandbox.PeerId, epoch);
+
+        var committed = await srcStore.AppendAsync(threadId, gen, epoch, """{"state":"committed"}""");
+
+        // Append a valid complete frame to a separate journal and splice it onto disk WITHOUT committing its ref,
+        // simulating a crash between file flush and reference commit.
+        await otherStore.AppendAsync(threadId, gen, epoch, """{"state":"committed"}""");
+        var orphanAppend = await otherStore.AppendAsync(threadId, gen, epoch, """{"state":"uncommitted-orphan"}""");
+        var orphanChunk = await otherStore.ReadChunkAsync(
+            threadId,
+            gen,
+            committed.Reference.ByteEnd,
+            maxBytes: 4096,
+            upToByteEnd: orphanAppend.Reference.ByteEnd);
+        var journalPath = srcStore.GetJournalPath(threadId, gen);
+        await using (var fs = new FileStream(journalPath, FileMode.Append, FileAccess.Write, FileShare.None))
+        {
+            await fs.WriteAsync(orphanChunk.Bytes);
+            fs.Flush(flushToDisk: true);
+        }
+
+        var transport = new BlockedSendTransport(
+            sandbox,
+            anchor,
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs);
+
+        var res = await srcRep.ReplicateThreadAsync(
+            ownership,
+            gen,
+            transport,
+            upToByteEnd: orphanAppend.Reference.ByteEnd,
+            ct: CancellationToken.None);
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(NoeErrorCode.Conflict, res.Error.Code);
+        Assert.Contains("exceeds committed reference", res.Error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RegitcH8_CorruptExistingCasBlob_IsDetectedAndAtomicallyReplaced()
+    {
+        var sandbox = Peer("sandbox-h8", "0000000000000001");
+        var anchor = Peer("anchor-h8", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-h8");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-h8");
+
+        var payload = Encoding.UTF8.GetBytes("authoritative-clean-attachment-payload-bytes");
+        StagedAttachment staged;
+        using (var ms = new MemoryStream(payload))
+            staged = await srcCas.StageAsync(ms);
+        using (var ms = new MemoryStream(payload))
+            await dstCas.StageAsync(ms);
+
+        // Truncate/corrupt the destination CAS file in place.
+        var dstPath = dstCas.GetObjectPath(staged.Digest);
+        await File.WriteAllBytesAsync(dstPath, Encoding.UTF8.GetBytes("truncated!"));
+
+        var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs);
+
+        // HasAttachment must detect corruption and return false.
+        Assert.False(dstRep.HasAttachment(staged.Digest));
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(sandbox);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(sandbox, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, sandbox, dialerA, options: opts);
+        var (client, server) = network.CreateChannelPair(sandbox, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+        try
+        {
+            var ownership = new ThreadOwnership(new ThreadId("thread-h8"), sandbox.PeerId, new OwnerEpoch(1));
+            var manifest = new AttachmentManifest(ownership, new JournalGeneration(1), staged.ByteLength, staged.Digest);
+
+            var repRes = await srcRep.ReplicateAttachmentAsync(manifest, txS);
+            Assert.True(repRes.IsSuccess);
+            Assert.False(repRes.Value.SkippedAlreadyPresent);
+
+            Assert.True(dstRep.HasAttachment(staged.Digest));
+            var integrity = await dstCas.VerifyIntegrityAsync(staged.Digest);
+            Assert.True(integrity.IsValid);
+            Assert.Equal(payload, await File.ReadAllBytesAsync(dstPath));
+            Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(dstPath)!, "*.tmp"));
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+    }
+
+    [Fact]
+    public async Task RegitcH9_CancelledSendOnOneFrameWindow_DoesNotStallChannel_AndUnregistersWaiters()
+    {
+        var peerA = Peer("peer-h9-a", "0000000000000001");
+        var peerB = Peer("peer-h9-b", "0000000000000002");
+
+        var network = new InMemoryPeerWireNetwork();
+        var innerDialerA = network.RegisterNode(peerA);
+        var dialerB = network.RegisterNode(peerB);
+
+        using var cancelFirst = new CancellationTokenSource();
+        var opts = new PeerTransportOptions
+        {
+            AutoReconnect = false,
+            MaxPendingFramesPerStream = 1
+        };
+
+        await using var txA = new LogicalPeerTransport(peerA, peerB, innerDialerA, options: opts);
+        await using var txB = new LogicalPeerTransport(peerB, peerA, dialerB, options: opts);
+
+        var (rawClient, server) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 1);
+        var cancellingClient = new CancellationCheckingChannel(rawClient, frame =>
+        {
+            // Cancel caller's token right before the admitted frame reaches the wire.
+            if (frame.Kind == PeerWireFrameKind.Data && frame.Seq == 1)
+                cancelFirst.Cancel();
+        });
+
+        Assert.True(await txA.AttachChannelAsync(cancellingClient));
+        Assert.True(await txB.AttachChannelAsync(server));
+
+        // Send seq 1 while cancelling its caller token mid-send: the admitted frame MUST still
+        // transmit using the channel lifetime token so the 1-frame window does NOT stall.
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Rpc, "msg-1"), cancelFirst.Token);
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Rpc) == 1 && txA.PendingFrameCount(PeerStream.Rpc) == 0);
+        Assert.True(txA.HasActiveConnection);
+
+        // Seq 2 must flow cleanly on the same open channel.
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Rpc, "msg-2"), CancellationToken.None);
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Rpc) == 2 && txA.PendingFrameCount(PeerStream.Rpc) == 0);
+
+        // Verify cancelled window-space waiter is removed cleanly when window is full.
+        network.Faults.DropPredicate = (_, _, f) => f.Kind == PeerWireFrameKind.Ack;
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Rpc, "fill-window"), CancellationToken.None);
+        Assert.Equal(1, txA.PendingFrameCount(PeerStream.Rpc));
+
+        using var waiterCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Rpc, "cancelled-waiter"), waiterCts.Token).AsTask());
+
+        network.Faults.DropPredicate = null;
+        await txA.InvalidateTransportAsync("clear", reconnect: false);
+        var (client2, server2) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 2);
+        Assert.True(await txA.AttachChannelAsync(client2));
+        Assert.True(await txB.AttachChannelAsync(server2));
+        await WaitUntilAsync(() => txA.PendingFrameCount(PeerStream.Rpc) == 0);
+        Assert.Equal(3, txA.LastAckedSeq(PeerStream.Rpc));
+    }
+
+    [Fact]
+    public async Task RegitcH10_CloseAsync_CancelsStalledHelloHandshake_WithoutDeadlocking()
+    {
+        var peerA = Peer("peer-h10-a", "0000000000000001");
+        var peerB = Peer("peer-h10-b", "0000000000000002");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerA = network.RegisterNode(peerA);
+        var opts = new PeerTransportOptions
+        {
+            AutoReconnect = false,
+            HandshakeTimeout = TimeSpan.FromSeconds(30)
+        };
+        await using var txA = new LogicalPeerTransport(peerA, peerB, dialerA, options: opts);
+
+        var (rawClient, rawServer) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 1);
+        var helloEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var helloCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalledClient = new StalledHelloChannel(rawClient, helloEntered, helloCancelled);
+
+        var attachTask = txA.AttachChannelAsync(stalledClient).AsTask();
+        await helloEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        // CloseAsync must cancel the stalled Hello and complete immediately without deadlocking on _lifecycleGate.
+        await txA.CloseAsync("shutdown").AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        await helloCancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(await attachTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.False(txA.HasActiveConnection);
+
+        await rawServer.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RegitcH11_ReconnectDisplacedReceiveLoop_NeverDeliversDuplicates()
+    {
+        var peerA = Peer("peer-h11-a", "0000000000000001");
+        var peerB = Peer("peer-h11-b", "0000000000000002");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerA = network.RegisterNode(peerA);
+        var dialerB = network.RegisterNode(peerB);
+        var opts = new PeerTransportOptions
+        {
+            AutoReconnect = false,
+            InboundQueueCapacity = 1
+        };
+
+        await using var txA = new LogicalPeerTransport(peerA, peerB, dialerA, options: opts);
+        await using var txB = new LogicalPeerTransport(peerB, peerA, dialerB, options: opts);
+
+        var (c1, s1) = network.CreateChannelPair(peerA, peerB, connectionGeneration: 1);
+        Assert.True(await txA.AttachChannelAsync(c1));
+        Assert.True(await txB.AttachChannelAsync(s1));
+
+        var stableKey = RequestId.New();
+        // Fill receiver's 1-slot queue with frame 1.
+        await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Oplog, "one", stableKey), CancellationToken.None);
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Oplog) == 1);
+
+        // Repeatedly replace channels while retransmitting and reading concurrently; each message must arrive once.
+        for (int gen = 2; gen <= 6; gen++)
+        {
+            var (cn, sn) = network.CreateChannelPair(peerA, peerB, connectionGeneration: gen);
+            await Task.WhenAll(
+                txB.AttachChannelAsync(sn).AsTask(),
+                txA.AttachChannelAsync(cn).AsTask());
+        }
+
+        // Send a second distinct frame on gen 6.
+        var key2 = RequestId.New();
+        await txA.SendAsync(MakeEnvelope(peerA, 6, PeerStream.Oplog, "two", key2), CancellationToken.None);
+
+        var received = new List<RequestId>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var reader = txB.ReceiveStreamAsync(PeerStream.Oplog, cts.Token).GetAsyncEnumerator();
+        Assert.True(await reader.MoveNextAsync());
+        received.Add(reader.Current.DedupeKey);
+        Assert.True(await reader.MoveNextAsync());
+        received.Add(reader.Current.DedupeKey);
+
+        Assert.Equal([stableKey, key2], received);
+        await WaitUntilAsync(() => txA.LastAckedSeq(PeerStream.Oplog) == 2);
+        Assert.Equal(2, txB.Snapshot.ReceivedFrames);
+    }
+
+    [Fact]
+    public async Task RegitcM3_SingleOversizedValidFrameAbove256KiB_ReplicatesCleanly()
+    {
+        var sandbox = Peer("sandbox-m3", "0000000000000001");
+        var anchor = Peer("anchor-m3", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-m3");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-m3");
+
+        var threadId = new ThreadId("thread-m3");
+        var gen = new JournalGeneration(1);
+        var epoch = new OwnerEpoch(1);
+        var ownership = new ThreadOwnership(threadId, sandbox.PeerId, epoch);
+
+        var largeText = new string('L', 300 * 1024);
+        await srcStore.AppendAsync(threadId, gen, epoch, $$"""{"blob":"{{largeText}}"}""");
+
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(sandbox);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(sandbox, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, sandbox, dialerA, options: opts);
+        var (client, server) = network.CreateChannelPair(sandbox, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        var repOpts = new JournalReplicationOptions { MaxChunkBytes = JournalReplicationOptions.DefaultMaxChunkBytes };
+        var resolver = new StubOwnershipResolver(new Dictionary<ThreadId, ThreadOwnership> { [threadId] = ownership });
+        var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs, repOpts);
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, repOpts, ownershipResolver: resolver);
+
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+        try
+        {
+            var res = await srcRep.ReplicateThreadAsync(ownership, gen, txS);
+            Assert.True(res.IsSuccess);
+            Assert.Equal(1, res.Value.ChunksSent);
+            Assert.Equal(await srcRefs.GetReferenceAsync(threadId, gen), await dstRefs.GetReferenceAsync(threadId, gen));
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+    }
+
+    [Fact]
+    public async Task RegitcM4_EmptyEvacuation_ChecksRemoteAnchorReachability()
+    {
+        var sandbox = Peer("sandbox-m4", "0000000000000001");
+        var anchor = Peer("anchor-m4", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-m4");
+        var (dstStore, dstCas, dstRefs) = CreateNodeStorage("dst-m4");
+
+        var emptyThreadManifest = new EvacuationManifest(
+            SandboxId: new SandboxId("sbx-m4"),
+            ExternalId: new SandboxExternalId("sbxm4"),
+            SandboxGeneration: new JournalGeneration(1),
+            OwnerEpoch: new OwnerEpoch(1),
+            Threads: [],
+            ScratchDirectories: [],
+            RetainedArtifactDigests: [],
+            UserApprovedExclusions: [],
+            ManifestDigest: Sha256Digest.Compute("evac-empty-m4"),
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var repOpts = new JournalReplicationOptions { RequestTimeout = TimeSpan.FromMilliseconds(100) };
+        var srcRep = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs, repOpts);
+
+        // 1. Unreachable anchor -> AnchorReachable MUST be false.
+        var unreachableTx = new BlockedSendTransport(
+            sandbox,
+            anchor,
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var unreachableRes = await srcRep.FlushAllForEvacuationAsync(sandbox.PeerId, emptyThreadManifest, unreachableTx, new AuthorityTerm(1));
+        Assert.False(unreachableRes.EvacuationAck.AnchorReachable);
+        Assert.False(unreachableRes.EvacuationAck.AllTransfersCertain);
+        Assert.False(unreachableRes.IsComplete);
+
+        // 2. Reachable anchor -> AnchorReachable is true after lightweight RPC.
+        var network = new InMemoryPeerWireNetwork();
+        var dialerS = network.RegisterNode(sandbox);
+        var dialerA = network.RegisterNode(anchor);
+        var opts = new PeerTransportOptions { AutoReconnect = false };
+        await using var txS = new LogicalPeerTransport(sandbox, anchor, dialerS, options: opts);
+        await using var txA = new LogicalPeerTransport(anchor, sandbox, dialerA, options: opts);
+        var (client, server) = network.CreateChannelPair(sandbox, anchor, connectionGeneration: 1);
+        Assert.True(await txS.AttachChannelAsync(client));
+        Assert.True(await txA.AttachChannelAsync(server));
+
+        var dstRep = new JournalAttachmentReplicator(anchor.PeerId, dstStore, dstCas, dstRefs, repOpts);
+        using var pumpCts = new CancellationTokenSource();
+        var pumpS = Task.Run(() => srcRep.RunPumpAsync(txS, pumpCts.Token));
+        var pumpA = Task.Run(() => dstRep.RunPumpAsync(txA, pumpCts.Token));
+        try
+        {
+            var reachableRes = await srcRep.FlushAllForEvacuationAsync(sandbox.PeerId, emptyThreadManifest, txS, new AuthorityTerm(1));
+            Assert.True(reachableRes.EvacuationAck.AnchorReachable);
+            Assert.True(reachableRes.EvacuationAck.AllTransfersCertain);
+            Assert.True(reachableRes.IsComplete);
+        }
+        finally
+        {
+            await pumpCts.CancelAsync();
+            await Task.WhenAll(IgnoreCancel(pumpS), IgnoreCancel(pumpA));
+        }
+    }
+
     private sealed class BlockedSendTransport(
         PeerIncarnation local,
         PeerIncarnation remote,
@@ -1235,6 +1796,55 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class FlippingOwnershipResolver(
+        ThreadOwnership initial,
+        ThreadOwnership afterFlip,
+        int flipAfterCall) : IAuthoritativeThreadOwnershipResolver
+    {
+        private int _calls;
+
+        public ValueTask<ThreadOwnership?> GetAuthoritativeOwnershipAsync(ThreadId threadId, CancellationToken ct = default)
+        {
+            int n = Interlocked.Increment(ref _calls);
+            return ValueTask.FromResult<ThreadOwnership?>(n <= flipAfterCall ? initial : afterFlip);
+        }
+    }
+
+    private sealed class StalledHelloChannel(
+        IPeerWireChannel inner,
+        TaskCompletionSource helloEntered,
+        TaskCompletionSource helloCancelled) : IPeerWireChannel
+    {
+        public PeerIncarnation Local => inner.Local;
+        public PeerIncarnation Remote => inner.Remote;
+        public long ConnectionGeneration => inner.ConnectionGeneration;
+        public bool IsInitiator => inner.IsInitiator;
+        public bool IsClosed => inner.IsClosed;
+
+        public async ValueTask SendFrameAsync(PeerWireFrame frame, CancellationToken ct)
+        {
+            if (frame.Kind == PeerWireFrameKind.Hello)
+            {
+                helloEntered.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    helloCancelled.TrySetResult();
+                    throw;
+                }
+            }
+
+            await inner.SendFrameAsync(frame, ct);
+        }
+
+        public IAsyncEnumerable<PeerWireFrame> ReadFramesAsync(CancellationToken ct) => inner.ReadFramesAsync(ct);
+        public ValueTask CloseAsync(string? reason = null, CancellationToken ct = default) => inner.CloseAsync(reason, ct);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
     private sealed class StubOwnershipResolver(IReadOnlyDictionary<ThreadId, ThreadOwnership> records)
