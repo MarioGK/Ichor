@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Noe.Contracts.Mesh;
 using Noe.Contracts.Providers;
 using Noe.Data.Journals;
@@ -18,11 +19,16 @@ public sealed record TransferSnapshot(TransferRequest Request, ThreadTransferRec
 {
     internal const string CommandKind = "xfer.commit";
 
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool CleanupCompleted { get; init; }
+
     internal AuthoritativeCommand OwnershipCommand()
     {
+        if (Record.PackageDigest is not { } digest)
+            throw new InvalidDataException("Ownership commit requires a durable package digest.");
         var owner = new ThreadOwnership(Record.ThreadId, Record.ToPeer, Record.DestinationEpoch);
         var payload = JsonSerializer.SerializeToElement(new TransferCommitPayload(owner.ThreadId, owner.OwnerPeerId,
-            owner.OwnerEpoch, Record.TransferId, Record.PackageDigest!.Value, Record.FromPeer, Record.FromEpoch),
+            owner.OwnerEpoch, Record.TransferId, digest, Record.FromPeer, Record.FromEpoch),
             NoeJsonConventions.Options);
         return new(Request.CommandId, CommandKind, Sha256Digest.Compute(payload.GetRawText()), payload, owner);
     }

@@ -284,10 +284,15 @@ public sealed class ThreadTransferOrchestrator(
         var row = current.Record;
         await fence.RequireCurrentAsync(ct);
         var replay = current.CommitPending;
-        var effect = await ledger.PlanAsync(ThreadTransferReconciler.Intent(row), ct);
+        var intent = ThreadTransferReconciler.Intent(row);
+        var effect = await ledger.PlanAsync(intent, ct);
         if (effect.EffectState == EffectState.Failed) return Conflict("Transfer effect already failed.");
         if (effect.EffectState == EffectState.Planned)
             effect = await ledger.MarkDispatchedAsync(effect.EffectId, term, ct);
+        // Reconciliation can confirm the destination before we submit ownership.
+        // Reject conflicting evidence while the prepared transfer can still abort.
+        if (effect.EffectState == EffectState.Confirmed)
+            RequireEvidence(intent, ThreadTransferReconciler.Evidence(receipt), effect);
         var settlement = SettlementFor(effect);
         if (!authority.IsAuthority || authority.CurrentTerm != term) return Stale();
         if (!current.CommitPending)
@@ -332,7 +337,8 @@ public sealed class ThreadTransferOrchestrator(
             var saved = await GetAsync(row.TransferId, CancellationToken.None);
             if (saved != committed.Record) return Changed();
         }
-        await ConfirmAsync(committed, receipt, effect, CancellationToken.None);
+        if (effect.EffectState != EffectState.Confirmed)
+            await ConfirmAsync(committed, receipt, effect, CancellationToken.None);
         return Result.Success(committed.Record);
     }
 
@@ -366,11 +372,6 @@ public sealed class ThreadTransferOrchestrator(
             if (observed.IntentKey != intent.IntentKey || observed.EffectKind != intent.EffectKind ||
                 observed.PayloadJson != intent.PayloadJson)
                 throw new EffectIntentConflictException(intent.IntentKey);
-            if (observed.EffectState == EffectState.Confirmed)
-            {
-                RequireEvidence(observed);
-                return;
-            }
             if (observed.EffectState is not (EffectState.Dispatched or EffectState.OutcomeUnknown))
                 throw new EffectIntentConflictException(intent.IntentKey);
             var settlement = SettlementFor(observed);
@@ -379,7 +380,7 @@ public sealed class ThreadTransferOrchestrator(
                 var settled = settlement != null
                     ? await settlement.ConfirmAsync(observed.EffectId, evidence, observed.Attempts, ct)
                     : await ledger.ConfirmAsync(observed.EffectId, evidence, ct);
-                RequireEvidence(settled);
+                RequireEvidence(intent, evidence, settled, observed);
                 return;
             }
             catch (InvalidOperationException ex) when (ex is not (EffectIntentConflictException or StaleAuthorityTermException))
@@ -394,16 +395,17 @@ public sealed class ThreadTransferOrchestrator(
             await sqlite.ValidateFollowerEvidenceAsync(intent, evidence, observed, ct);
             return;
         }
-        RequireEvidence(await ledger.PlanAsync(intent, ct));
+        RequireEvidence(intent, evidence, await ledger.PlanAsync(intent, ct), observed);
+    }
 
-        void RequireEvidence(EffectRecord settled)
-        {
-            if ((observed != null && (settled.EffectId != observed.EffectId || settled.Attempts != observed.Attempts)) ||
-                settled.IntentKey != intent.IntentKey ||
-                settled.EffectKind != intent.EffectKind || settled.PayloadJson != intent.PayloadJson ||
-                settled.EffectState != EffectState.Confirmed || settled.ReceiptJson != evidence.ReceiptJson)
-                throw new EffectIntentConflictException(intent.IntentKey);
-        }
+    private static void RequireEvidence(EffectIntent intent, ExternalReceipt evidence, EffectRecord settled,
+        EffectRecord? observed = null)
+    {
+        if ((observed != null && (settled.EffectId != observed.EffectId || settled.Attempts != observed.Attempts)) ||
+            settled.IntentKey != intent.IntentKey ||
+            settled.EffectKind != intent.EffectKind || settled.PayloadJson != intent.PayloadJson ||
+            settled.EffectState != EffectState.Confirmed || settled.ReceiptJson != evidence.ReceiptJson)
+            throw new EffectIntentConflictException(intent.IntentKey);
     }
 
     private async ValueTask<Result> SaveAsync(TransferFence fence, TransferSnapshot next, CancellationToken ct)

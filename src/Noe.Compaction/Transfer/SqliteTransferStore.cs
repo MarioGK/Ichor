@@ -54,7 +54,22 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
         var result = await writer.ExecuteAsync((unit, token) =>
         {
             token.ThrowIfCancellationRequested();
-            if (!_initialized) Execute(unit, Schema);
+            if (!_initialized)
+            {
+                Execute(unit, Schema);
+                // Earlier replay skipped Requested because there was no frozen journal
+                // tip. Normal aborts already performed cleanup before saving rollback.
+                Execute(unit, """
+                    INSERT OR IGNORE INTO transfer_cleanup_obligations(transfer_id,prior_state)
+                    SELECT transfer_id,'source_frozen'
+                    FROM thread_transfers JOIN thread_transfer_snapshots USING(transfer_id)
+                    WHERE state='rolled_back' AND package_digest IS NULL
+                        AND reason GLOB 'Superseded by committed transfer ?*.'
+                        AND json_extract(snapshot_json,'$.frozen') IS NULL
+                        AND json_extract(snapshot_json,'$.abortReason') IS NOT reason
+                        AND json_extract(snapshot_json,'$.cleanupCompleted') IS NOT 1
+                    """);
+            }
             return ValueTask.FromResult(run(unit));
         }, ct);
         _initialized = true;
@@ -136,7 +151,11 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     internal async ValueTask CompleteCleanupAsync(TransferFence fence, CancellationToken ct) =>
         await ExecuteAsync(unit =>
         {
-            ValidateCleanup(unit, fence, Read(unit, fence.TransferId));
+            var terminal = Read(unit, fence.TransferId);
+            ValidateCleanup(unit, fence, terminal);
+            // A deleted obligation alone is indistinguishable from a legacy omission.
+            if (fence.Record.State == TransferState.Requested)
+                WriteSnapshot(unit, terminal! with { CleanupCompleted = true });
             return Execute(unit, "DELETE FROM transfer_cleanup_obligations WHERE transfer_id=$id",
                 ("$id", fence.TransferId.Value));
         }, ct);
@@ -307,6 +326,10 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             return;
         }
         var previous = Read(unit, payload.TransferId);
+        if (previous != null && (previous.Request.CommandId != command.CommandId ||
+            previous.Record.ThreadId != payload.ThreadId || previous.Record.FromPeer != payload.FromPeer ||
+            previous.Record.FromEpoch != payload.FromEpoch || previous.Record.ToPeer != payload.OwnerPeerId))
+            throw new InvalidDataException("Committed ownership conflicts with the reserved transfer.");
         if (current.Index == entry.Index)
         {
             if (current.Owner != command.Ownership || current.Term != entry.Term || current.TransferId != payload.TransferId)
@@ -315,16 +338,28 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             if (previous == null && !requirePreparation)
                 InsertCommitted(unit, entry, payload);
             else if (previous == null || !TransferStateMachine.IsCommitted(previous.Record.State) ||
-                previous.Request.CommandId != command.CommandId || previous.Record.ThreadId != payload.ThreadId ||
-                previous.Record.FromPeer != payload.FromPeer || previous.Record.FromEpoch != payload.FromEpoch ||
-                previous.Record.ToPeer != payload.OwnerPeerId || previous.Record.PackageDigest != payload.PackageDigest)
+                previous.Record.PackageDigest != payload.PackageDigest)
                 throw new InvalidDataException("Conflicting transfer at the applied log index.");
             return;
         }
         if (current.Term > entry.Term || current.Owner.OwnerPeerId != payload.FromPeer || current.Owner.OwnerEpoch != payload.FromEpoch)
             throw new InvalidDataException("Owner changed during transfer.");
 
-        if (previous != null)
+        if (!requirePreparation && previous is { CommitPending: false, Package: null, Record.PackageDigest: null,
+            Record.State: TransferState.Requested or TransferState.SourceFrozen } && previous.Record.AuthorityTerm < entry.Term)
+        {
+            // The successor retried the same request before this peer saved a digest.
+            // The freeze belongs to the winner. Recover it by activation and retirement,
+            // never by unfreezing the source or discarding the committed destination.
+            RecordCleanup(unit, previous.Record);
+            var committed = previous.Record with
+            {
+                State = TransferState.OwnershipCommitted, PackageDigest = payload.PackageDigest,
+                AuthorityTerm = entry.Term, UpdatedAt = DateTimeOffset.FromUnixTimeMilliseconds(entry.CommittedAtMs)
+            };
+            Update(unit, new(previous.Request, committed, Version: previous.Version));
+        }
+        else if (previous != null)
             Save(unit, previous, previous.Committed(entry), entry);
         else if (requirePreparation)
             throw new InvalidDataException("Unknown local transfer.");
@@ -366,12 +401,7 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             TransferStateMachine.CanAbort(stale.Record.State))
         {
             var rollback = stale.Record.Abort(entry.Term, committedAt, $"Superseded by committed transfer {payload.TransferId}.");
-            // Admission can freeze before SourceFrozen is saved. Use the same
-            // unfreeze-only obligation for both stages, including on old schemas
-            // whose CHECK constraint only permits participant stages.
-            var scope = stale.Record.State == TransferState.Requested ? TransferState.SourceFrozen : stale.Record.State;
-            Execute(unit, "INSERT OR IGNORE INTO transfer_cleanup_obligations(transfer_id,prior_state) VALUES ($id,$state)",
-                ("$id", id), ("$state", Snake(scope)));
+            RecordCleanup(unit, stale.Record);
             Save(unit, stale, stale with { Record = rollback.Value }, null);
         }
 
@@ -384,6 +414,15 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
         };
         if (!TryInsert(unit, request, record))
             throw new InvalidDataException("Conflicting transfer during ownership replay.");
+    }
+
+    private static void RecordCleanup(IWriteUnit unit, ThreadTransferRecord row)
+    {
+        // Admission can freeze before SourceFrozen is saved. Both stages need
+        // source cleanup, including on schemas permitting only participant stages.
+        var scope = row.State == TransferState.Requested ? TransferState.SourceFrozen : row.State;
+        Execute(unit, "INSERT OR IGNORE INTO transfer_cleanup_obligations(transfer_id,prior_state) VALUES ($id,$state)",
+            ("$id", row.TransferId.Value), ("$state", Snake(scope)));
     }
 
     private sealed record AppliedOwner(ThreadOwnership Owner, AuthorityTerm Term, long Index, TransferId? TransferId);
@@ -419,6 +458,8 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             """, ("$state", Snake(row.State)), ("$digest", row.PackageDigest?.Value), ("$term", row.AuthorityTerm.Value),
             ("$now", row.UpdatedAt.ToUnixTimeMilliseconds()), ("$reason", row.Reason), ("$id", row.TransferId.Value));
         WriteSnapshot(unit, next with { Version = next.Version + 1 });
+        if (row.State == TransferState.SourceRetired)
+            Execute(unit, "DELETE FROM transfer_cleanup_obligations WHERE transfer_id=$id", ("$id", row.TransferId.Value));
     }
 
     private static void WriteSnapshot(IWriteUnit unit, TransferSnapshot snapshot) =>
