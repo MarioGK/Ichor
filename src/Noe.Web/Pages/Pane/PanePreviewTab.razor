@@ -1,0 +1,121 @@
+<div class="noe-pane-preview" style="display:flex;flex-direction:column;gap:var(--noe-space-3);" @attributes="AdditionalAttributes">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+        <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+            <NoeIcon Name="eye" Size="NoeSize.Sm" />
+            <strong style="font-size:var(--noe-text-sm);">QA Preview &amp; Proof</strong>
+        </div>
+        <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@($"{TotalCount.ToString(CultureInfo.InvariantCulture)} artifacts")" />
+    </div>
+
+    @if (ResolvedPreviews.Count == 0 && ResolvedScreenshots.Count == 0)
+    {
+        <NoeEmptyState Title="No preview artifacts yet"
+                       Body="Sandboxed preview URLs and QA screenshots will appear here once captured."
+                       Icon="eye" />
+    }
+    else
+    {
+        @foreach (var preview in ResolvedPreviews)
+        {
+            var safeLink = NoeDisplayHelpers.SanitizeUrl(preview.Url);
+            var embedUrl = SidePaneFormatting.SanitizeAllowlistedPreviewUrl(preview.Url, AllowlistedHosts);
+            var statusVariant = string.Equals(preview.Status, "Healthy", StringComparison.OrdinalIgnoreCase)
+                ? NoeBadgeVariant.Verified
+                : NoeBadgeVariant.Waiting;
+
+            <NoeCard Id="@($"preview-{SidePaneFormatting.SafeDomId(preview.PreviewId, "prv")}")"
+                     Title="@preview.Label"
+                     Subtitle="@preview.Url"
+                     Footer="@(embedUrl is not null && safeLink is not null ? RenderOpenFooter(safeLink) : null)">
+                <HeaderActions>
+                    <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+                        <NoeBadge Variant="NoeBadgeVariant.Mono" Text="@NoeDisplayHelpers.ShortSha(preview.CommitShortSha)" />
+                        <NoeBadge Variant="@statusVariant" Text="@preview.Status" />
+                    </div>
+                </HeaderActions>
+                <ChildContent>
+                    @if (embedUrl is not null)
+                    {
+                        <div style="border:1px solid var(--noe-border-strong);border-radius:var(--noe-radius-sm);overflow:hidden;background:var(--noe-bg);">
+                            <iframe src="@embedUrl"
+                                    title="@preview.Label"
+                                    sandbox="allow-scripts allow-same-origin"
+                                    referrerpolicy="no-referrer"
+                                    loading="lazy"
+                                    style="display:block;width:100%;height:320px;border:0;background:#000000;"></iframe>
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-3);border:1px dashed var(--noe-border-strong);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                            <span class="noe-muted" style="font-size:var(--noe-text-xs);">Inline iframe disabled — host is not on the preview allowlist.</span>
+                            @if (safeLink is not null)
+                            {
+                                <a class="noe-btn noe-btn--secondary noe-btn--sm"
+                                   href="@safeLink"
+                                   target="_blank"
+                                   rel="noopener noreferrer">
+                                    <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+                                    <span>Open</span>
+                                </a>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </NoeCard>
+        }
+
+        @if (SafeScreenshots.Count > 0)
+        {
+            <section class="noe-section" aria-label="QA screenshot gallery">
+                <h3 class="noe-section__title" style="font-size:var(--noe-text-xs);text-transform:uppercase;letter-spacing:var(--noe-tracking-wide);color:var(--noe-text-muted);margin-bottom:var(--noe-space-2);">Screenshots</h3>
+                <div class="noe-grid noe-grid--cols-2">
+                    @foreach (var shot in SafeScreenshots)
+                    {
+                        <figure class="noe-card noe-card--flush" style="overflow:hidden;">
+                            <img src="@shot.SafeUrl"
+                                 alt="@(string.IsNullOrWhiteSpace(shot.Item.Alt) ? shot.Item.Caption : shot.Item.Alt)"
+                                 loading="lazy"
+                                 style="display:block;width:100%;height:auto;background:var(--noe-bg);" />
+                            <figcaption style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-3);font-size:var(--noe-text-xs);border-top:1px solid var(--noe-border);">
+                                <span class="noe-truncate">@shot.Item.Caption</span>
+                                @if (!string.IsNullOrWhiteSpace(shot.Item.Viewport))
+                                {
+                                    <span class="noe-faint noe-mono">@shot.Item.Viewport</span>
+                                }
+                            </figcaption>
+                        </figure>
+                    }
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string ProjectSlug { get; set; } = "noe";
+    [Parameter] public IReadOnlyList<SeededPreviewEnvironment>? Previews { get; set; }
+    [Parameter] public IReadOnlyList<PanePreviewScreenshot>? Screenshots { get; set; }
+    [Parameter] public IReadOnlyCollection<string>? AllowlistedHosts { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private IReadOnlyList<SeededPreviewEnvironment> ResolvedPreviews => Previews ?? [];
+    private IReadOnlyList<PanePreviewScreenshot> ResolvedScreenshots => Screenshots ?? [];
+
+    private IReadOnlyList<(PanePreviewScreenshot Item, string SafeUrl)> SafeScreenshots =>
+        ResolvedScreenshots
+            .Select(static s => (Item: s, SafeUrl: SidePaneFormatting.SanitizeImageUrl(s.ImageUrl)))
+            .Where(static x => x.SafeUrl is not null)
+            .Select(static x => (x.Item, x.SafeUrl!))
+            .ToArray();
+
+    private int TotalCount => ResolvedPreviews.Count + SafeScreenshots.Count;
+
+    private static RenderFragment RenderOpenFooter(string safeLink) => @<a class="noe-btn noe-btn--ghost noe-btn--sm"
+                                                                            href="@safeLink"
+                                                                            target="_blank"
+                                                                            rel="noopener noreferrer">
+        <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+        <span>Open in new tab</span>
+    </a>;
+}

@@ -1,0 +1,181 @@
+<div class="noe-pane-thread" style="display:flex;flex-direction:column;gap:var(--noe-space-3);" @attributes="AdditionalAttributes">
+    <NoeCard Id="@($"pane-thread-{SafeThreadDomId}")"
+             Title="@ResolvedTitle"
+             Elevated="true">
+        <HeaderActions>
+            <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+                <NoeStatusDot Status="@ResolvedStatus" Size="NoeSize.Sm" />
+                <span class="noe-muted" style="font-size:var(--noe-text-xs);">@NoeDisplayHelpers.StatusLabel(ResolvedStatus)</span>
+            </div>
+        </HeaderActions>
+        <ChildContent>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);">
+                @if (Context?.Specialist is { } role)
+                {
+                    <NoeSpecialistBadge Role="@role" />
+                }
+                else
+                {
+                    <NoeSpecialistBadge Role="NoeSpecialistRole.Coding" Label="Project Bot" />
+                }
+                <NoeBadge Variant="NoeBadgeVariant.Mono" Text="@ResolvedModel" Title="Model profile" />
+                <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@($"epoch {ResolvedEpoch.ToString(CultureInfo.InvariantCulture)}")" Title="Authoritative ownership epoch" />
+                @if (!string.IsNullOrWhiteSpace(Context?.SandboxName))
+                {
+                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="server" Text="@Context.SandboxName" Title="Execution sandbox" />
+                }
+                @if (IsTakenOver)
+                {
+                    <NoeBadge Variant="NoeBadgeVariant.Waiting" Icon="lock" Text="@TakenOverBadgeText" />
+                }
+                <NoeCostChip AmountUsd="@(Context?.CostUsd ?? 0m)"
+                             Tokens="@(Context?.Tokens > 0 ? Context.Tokens : null)"
+                             CacheHitPercent="@Context?.CacheHitPercent" />
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);padding-top:var(--noe-space-1);">
+                @if (IsTakenOver)
+                {
+                    <button type="button"
+                            class="noe-btn noe-btn--secondary noe-btn--sm"
+                            disabled="@(IsViewer ? true : null)"
+                            aria-label="Hand back thread ownership to Project Bot"
+                            data-on:click="@(IsViewer ? null : HandBackAction)">
+                        <NoeIcon Name="unlock" Size="NoeSize.Xs" />
+                        <span>Hand back</span>
+                    </button>
+                }
+                else
+                {
+                    <button type="button"
+                            class="noe-btn noe-btn--primary noe-btn--sm"
+                            disabled="@(IsViewer ? true : null)"
+                            aria-label="Take over thread ownership"
+                            data-on:click="@(IsViewer ? null : TakeOverAction)">
+                        <NoeIcon Name="lock" Size="NoeSize.Xs" />
+                        <span>Take over</span>
+                    </button>
+                }
+
+                <button type="button"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
+                        disabled="@(IsViewer ? true : null)"
+                        aria-label="Compact thread context now"
+                        data-on:click="@(IsViewer ? null : CompactAction)">
+                    <NoeIcon Name="sparkles" Size="NoeSize.Xs" />
+                    <span>Compact now</span>
+                </button>
+
+                @if (HasMoreHistory)
+                {
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            aria-label="Load earlier transcript messages"
+                            data-on:click="@LoadEarlierAction">
+                        <NoeIcon Name="arrow-up" Size="NoeSize.Xs" />
+                        <span>Load earlier</span>
+                    </button>
+                }
+            </div>
+        </ChildContent>
+    </NoeCard>
+
+    @if (ResolvedMessages.Count > 0)
+    {
+        <div role="feed" aria-label="Thread transcript" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+            @foreach (var msg in ResolvedMessages)
+            {
+                <NoeMessageRow Model="@msg" />
+            }
+        </div>
+    }
+    else
+    {
+        <NoeEmptyState Title="No transcript entries yet"
+                       Body="Thread messages and specialist log updates will appear here."
+                       Icon="bot" />
+    }
+
+    @if (Context?.Messages is { Count: > 0 } && ResolvedLogs.Count > 0)
+    {
+        <details class="noe-card" style="padding:var(--noe-space-2) var(--noe-space-3);">
+            <summary style="cursor:pointer;font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text-muted);">
+                Execution log (@ResolvedLogs.Count.ToString(CultureInfo.InvariantCulture))
+            </summary>
+            <div style="display:flex;flex-direction:column;gap:var(--noe-space-2);margin-top:var(--noe-space-2);">
+                @foreach (var entry in ResolvedLogs)
+                {
+                    <div style="display:flex;align-items:baseline;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
+                        <span class="noe-faint noe-mono">#@entry.Seq.ToString(CultureInfo.InvariantCulture)</span>
+                        <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@entry.Kind" />
+                        <span class="noe-muted" style="flex:1 1 auto;">@entry.Summary</span>
+                        <time class="noe-faint noe-mono">@SidePaneFormatting.FormatTimestamp(entry.OccurredAt)</time>
+                    </div>
+                }
+            </div>
+        </details>
+    }
+</div>
+
+@code {
+    [Parameter] public string ProjectSlug { get; set; } = "noe";
+    [Parameter, EditorRequired] public ThreadId ThreadId { get; set; } = SeededIds.ThreadNoeBot;
+    [Parameter] public PaneThreadContext? Context { get; set; }
+    [Parameter] public IReadOnlyList<SeededThreadLogEntry>? Logs { get; set; }
+    [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
+    private string ResolvedTitle => !string.IsNullOrWhiteSpace(Context?.Title) ? Context.Title : $"Thread {ThreadId.Value}";
+    private NoeBotStatus ResolvedStatus => Context?.Status ?? NoeBotStatus.Idle;
+    private string ResolvedModel => !string.IsNullOrWhiteSpace(Context?.ModelProfile) ? Context.ModelProfile : "DeepSeek-V4.1-Flash-1214";
+    private long ResolvedEpoch => Context?.OwnerEpoch.Value ?? 1;
+    private bool IsTakenOver => Context?.IsTakenOver ?? false;
+    private string TakenOverBadgeText => !string.IsNullOrWhiteSpace(Context?.TakenOverBy) ? $"Taken over · {Context.TakenOverBy}" : "Taken over";
+    private bool HasMoreHistory => Context?.HasMoreHistory ?? false;
+    private IReadOnlyList<SeededThreadLogEntry> ResolvedLogs => Context?.Logs ?? Logs ?? [];
+    private string SafeThreadDomId => SidePaneFormatting.SafeDomId(ThreadId.Value, "thread");
+    private string EscThreadId => SidePaneFormatting.EscapeSegment(ThreadId.Value);
+
+    private IReadOnlyList<NoeMessageModel> ResolvedMessages
+    {
+        get
+        {
+            if (Context?.Messages is { Count: > 0 } messages)
+            {
+                return messages;
+            }
+
+            if (ResolvedLogs.Count == 0)
+            {
+                return [];
+            }
+
+            return ResolvedLogs.Select(entry => new NoeMessageModel(
+                Id: $"log-{entry.Seq.ToString(CultureInfo.InvariantCulture)}",
+                BlockId: $"blk-{SafeThreadDomId}-{entry.Seq.ToString(CultureInfo.InvariantCulture)}",
+                Kind: NoeMessageKind.System,
+                AuthorLabel: entry.Kind,
+                TimestampLabel: SidePaneFormatting.FormatTimestamp(entry.OccurredAt),
+                Timestamp: entry.OccurredAt,
+                Markdown: $"`{entry.Kind}` — {entry.Summary}",
+                ShowActions: false)).ToArray();
+        }
+    }
+
+    private string TakeOverAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{EscThreadId}/takeover");
+    private string HandBackAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{EscThreadId}/handback");
+    private string CompactAction => NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/threads/{EscThreadId}/compact");
+
+    private string LoadEarlierAction
+    {
+        get
+        {
+            var before = Context?.EarliestSeq ?? (ResolvedLogs.Count > 0 ? ResolvedLogs[0].Seq : 0);
+            var url = before > 0
+                ? $"/frag/threads/{EscThreadId}/history?before={before.ToString(CultureInfo.InvariantCulture)}"
+                : $"/frag/threads/{EscThreadId}/history";
+            return NoeDisplayHelpers.BuildDatastarAction("get", url);
+        }
+    }
+}

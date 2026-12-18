@@ -1,0 +1,116 @@
+<div class="noe-pane-diffs" style="display:flex;flex-direction:column;gap:var(--noe-space-3);" @attributes="AdditionalAttributes">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
+            <span class="noe-badge noe-badge--mono">@($"{Totals.FileCount.ToString(CultureInfo.InvariantCulture)} {(Totals.FileCount == 1 ? "file" : "files")}")</span>
+            <span class="noe-mono" style="color:var(--noe-diff-add-fg);">+@Totals.Additions.ToString(CultureInfo.InvariantCulture)</span>
+            <span class="noe-mono" style="color:var(--noe-diff-del-fg);">-@Totals.Deletions.ToString(CultureInfo.InvariantCulture)</span>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);" role="group" aria-label="Review findings summary">
+            <NoeBadge Variant="NoeBadgeVariant.Waiting" Text="@($"Open {Totals.OpenFindings.ToString(CultureInfo.InvariantCulture)}")" />
+            <NoeBadge Variant="NoeBadgeVariant.Verified" Text="@($"Resolved {Totals.ResolvedFindings.ToString(CultureInfo.InvariantCulture)}")" />
+            <NoeBadge Variant="NoeBadgeVariant.Idle" Text="@($"Irrelevant {Totals.IrrelevantFindings.ToString(CultureInfo.InvariantCulture)}")" />
+        </div>
+    </div>
+
+    <details class="noe-card" style="padding:var(--noe-space-2) var(--noe-space-3);">
+        <summary style="cursor:pointer;display:flex;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">
+            <NoeIcon Name="undo-2" Size="NoeSize.Xs" />
+            <span>Rollback checkpoint</span>
+            @if (ResolvedCheckpoints.Count > 0)
+            {
+                <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@ResolvedCheckpoints.Count.ToString(CultureInfo.InvariantCulture)" />
+            }
+        </summary>
+        @if (ResolvedCheckpoints.Count == 0)
+        {
+            <p class="noe-muted" style="font-size:var(--noe-text-xs);margin-top:var(--noe-space-2);">No checkpoints recorded for this thread yet.</p>
+        }
+        else
+        {
+            <ul style="list-style:none;padding:0;margin-top:var(--noe-space-2);display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                @foreach (var cp in ResolvedCheckpoints)
+                {
+                    var rollbackAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/checkpoints/{SidePaneFormatting.EscapeSegment(cp.CheckpointId)}/rollback");
+                    <li style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-1-5) var(--noe-space-2);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+                                <span style="font-size:var(--noe-text-xs);font-weight:500;" class="noe-truncate">@cp.Label</span>
+                                <span class="noe-badge noe-badge--mono">@NoeDisplayHelpers.ShortSha(cp.ShortSha)</span>
+                                @if (cp.HasGaps)
+                                {
+                                    <NoeBadge Variant="NoeBadgeVariant.Waiting" Icon="alert-triangle" Text="Gap" Title="@cp.GapSummary" />
+                                }
+                            </div>
+                            <time class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">@SidePaneFormatting.FormatTimestamp(cp.CreatedAt)</time>
+                        </div>
+                        <button type="button"
+                                class="noe-btn noe-btn--danger noe-btn--sm"
+                                disabled="@(IsViewer ? true : null)"
+                                aria-label="@($"Rollback to checkpoint {cp.Label}")"
+                                data-on:click="@(IsViewer ? null : rollbackAction)">
+                            <NoeIcon Name="undo-2" Size="NoeSize.Xs" />
+                            <span>Rollback</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    </details>
+
+    @if (HasDiffContent || !string.IsNullOrWhiteSpace(DiffSrc))
+    {
+        <noe-diff id="diff-@SafeThreadDomId"
+                  class="noe-diff"
+                  data-ignore-morph
+                  mode="@Mode"
+                  src="@SafeDiffSrc"
+                  findings-src="@SafeFindingsSrc">
+            @if (HasDiffContent)
+            {
+                <script type="text/plain">@((MarkupString)EscapedUnifiedDiff)</script>
+            }
+            @if (AllFindings.Count > 0)
+            {
+                <script type="application/json" data-findings>@((MarkupString)SerializedFindingsJson)</script>
+            }
+        </noe-diff>
+    }
+    else
+    {
+        <NoeEmptyState Title="No diffs available"
+                       Body="Changed files and inline review findings will appear here once work begins."
+                       Icon="file-code" />
+    }
+</div>
+
+@code {
+    [Parameter] public string ProjectSlug { get; set; } = "noe";
+    [Parameter] public ThreadId ThreadId { get; set; } = SeededIds.ThreadNoeBot;
+    [Parameter] public IReadOnlyList<SeededDiffFile>? DiffFiles { get; set; }
+    [Parameter] public string? UnifiedDiff { get; set; }
+    [Parameter] public IReadOnlyList<SeededReviewFinding>? Findings { get; set; }
+    [Parameter] public IReadOnlyList<PaneCheckpointItem>? Checkpoints { get; set; }
+    [Parameter] public string Mode { get; set; } = "unified";
+    [Parameter] public string? DiffSrc { get; set; }
+    [Parameter] public string? FindingsSrc { get; set; }
+    [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
+    private string SafeThreadDomId => SidePaneFormatting.SafeDomId(ThreadId.Value, "diff");
+    private string? SafeDiffSrc => NoeDisplayHelpers.SanitizeActionPath(DiffSrc);
+    private string? SafeFindingsSrc => NoeDisplayHelpers.SanitizeActionPath(FindingsSrc);
+    private IReadOnlyList<PaneCheckpointItem> ResolvedCheckpoints => Checkpoints ?? [];
+
+    private string EffectiveUnifiedDiff =>
+        !string.IsNullOrEmpty(UnifiedDiff)
+            ? UnifiedDiff
+            : SidePaneFormatting.BuildUnifiedDiff(DiffFiles);
+
+    private bool HasDiffContent => !string.IsNullOrWhiteSpace(EffectiveUnifiedDiff);
+    private string EscapedUnifiedDiff => SidePaneFormatting.EscapeInlineScriptText(EffectiveUnifiedDiff);
+    private IReadOnlyList<SeededReviewFinding> AllFindings => SidePaneFormatting.CollectFindings(DiffFiles, Findings);
+    private string SerializedFindingsJson => SidePaneFormatting.SerializeFindingsJson(AllFindings);
+    private PaneDiffTotals Totals => SidePaneFormatting.ComputeDiffTotals(DiffFiles, Findings);
+}

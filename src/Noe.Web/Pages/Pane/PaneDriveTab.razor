@@ -1,0 +1,191 @@
+<div class="noe-pane-drive" style="display:flex;flex-direction:column;gap:var(--noe-space-3);" @attributes="AdditionalAttributes">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+        <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+            <NoeIcon Name="folder" Size="NoeSize.Sm" />
+            <strong style="font-size:var(--noe-text-sm);">Project Bot Drive</strong>
+            <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="R-CAS" Title="Replicated versioned documents with compare-and-swap" />
+        </div>
+        <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Private notes" Title="Private per-user notes stay separated from shared team Drive docs" />
+    </div>
+
+    @if (HasAnyConflictCopy)
+    {
+        <div class="noe-snapshot-banner" role="alert" style="border-color:color-mix(in oklab, var(--noe-status-waiting) 44%, transparent);background:color-mix(in oklab, var(--noe-status-waiting) 10%, var(--noe-surface-1));">
+            <div class="noe-snapshot-banner__text">
+                <NoeIcon Name="alert-triangle" Size="NoeSize.Sm" />
+                <span>Conflict copy detected — a concurrent CAS edit preserved both versions for review.</span>
+            </div>
+            <NoeBadge Variant="NoeBadgeVariant.Waiting" Text="Conflict copy" />
+        </div>
+    }
+
+    @if (OpenProposals.Count > 0)
+    {
+        <section class="noe-card" aria-label="Pending Drive learning proposals" style="border-color:color-mix(in oklab, var(--noe-needs-you) 38%, transparent);">
+            <header class="noe-card__header">
+                <div>
+                    <h3 class="noe-card__title" style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+                        <NoeIcon Name="sparkles" Size="NoeSize.Sm" />
+                        <span>Learning proposals</span>
+                    </h3>
+                    <p class="noe-card__subtitle">
+                        @(CanApproveProposals ? "Owner review required before updating Drive memory." : "Waiting for workspace owner approval.")
+                    </p>
+                </div>
+                <NoeBadge Variant="NoeBadgeVariant.NeedsYou" Text="@OpenProposals.Count.ToString(CultureInfo.InvariantCulture)" />
+            </header>
+            <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                @foreach (var item in OpenProposals)
+                {
+                    var prop = item.Proposal;
+                    var approveAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/drive/{EscSlug}/proposals/{SidePaneFormatting.EscapeSegment(prop.ProposalId)}/approve");
+                    var rejectAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/drive/{EscSlug}/proposals/{SidePaneFormatting.EscapeSegment(prop.ProposalId)}/reject");
+                    <div style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);padding:var(--noe-space-2);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);"
+                         data-proposal-id="@prop.ProposalId">
+                        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--noe-space-1-5);">
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+                                <span class="noe-mono" style="font-size:var(--noe-text-xs);font-weight:600;">@prop.Path</span>
+                                <NoeBadge Variant="NoeBadgeVariant.Mono" Text="@($"base v{prop.BaseVersion.ToString(CultureInfo.InvariantCulture)}")" />
+                            </div>
+                            <span class="noe-faint" style="font-size:var(--noe-text-2xs);">by @item.ProposedByLabel</span>
+                        </div>
+                        <pre class="noe-mono" style="padding:var(--noe-space-2);border-radius:var(--noe-radius-xs);background:var(--noe-bg);border:1px solid var(--noe-border);font-size:var(--noe-text-2xs);overflow-x:auto;white-space:pre-wrap;">@prop.Patch</pre>
+                        @if (CanApproveProposals)
+                        {
+                            <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                                <button type="button"
+                                        class="noe-btn noe-btn--primary noe-btn--sm"
+                                        aria-label="@($"Approve learning proposal for {prop.Path}")"
+                                        data-on:click="@approveAction">
+                                    <NoeIcon Name="check" Size="NoeSize.Xs" />
+                                    <span>Approve</span>
+                                </button>
+                                <button type="button"
+                                        class="noe-btn noe-btn--danger noe-btn--sm"
+                                        aria-label="@($"Reject learning proposal for {prop.Path}")"
+                                        data-on:click="@rejectAction">
+                                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                                    <span>Reject</span>
+                                </button>
+                            </div>
+                        }
+                        else
+                        {
+                            <span class="noe-badge noe-badge--outline">Owner approval required</span>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    @if (ResolvedDocs.Count == 0)
+    {
+        <NoeEmptyState Title="Drive is empty"
+                       Body="BOT.md, TEAM.md, NOTES.md, DIGEST.md, and nested AGENTS.md documents will appear here."
+                       Icon="folder" />
+    }
+    else
+    {
+        <nav aria-label="Drive files" style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+            @foreach (var doc in ResolvedDocs)
+            {
+                var docAnchor = $"drive-doc-{SidePaneFormatting.SafeDomId(doc.Path, "doc")}";
+                var isPrivate = IsPrivateDoc(doc.Path);
+                <a href="#@docAnchor" class="noe-badge noe-badge--outline" style="height:24px;">
+                    <NoeIcon Name="@(isPrivate ? "lock" : "file-code")" Size="NoeSize.Xs" />
+                    <span class="noe-mono">@doc.Path</span>
+                    <span class="noe-faint noe-mono">v@(doc.Version.ToString(CultureInfo.InvariantCulture))</span>
+                </a>
+            }
+        </nav>
+
+        <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+            @foreach (var doc in ResolvedDocs)
+            {
+                var domId = SidePaneFormatting.SafeDomId(doc.Path, "doc");
+                var isPrivate = IsPrivateDoc(doc.Path);
+                var shortDigest = SidePaneFormatting.ShortDigest(doc.Digest.Value, 12);
+                var savePath = $"/cmd/drive/{EscSlug}/save";
+                var saveAction = NoeDisplayHelpers.BuildDatastarAction("post", savePath, "{contentType: 'form'}");
+                var verStr = doc.Version.ToString(CultureInfo.InvariantCulture);
+                <NoeCard Id="@($"drive-doc-{domId}")"
+                         Title="@doc.Title"
+                         Subtitle="@doc.Path">
+                    <HeaderActions>
+                        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);">
+                            @if (isPrivate)
+                            {
+                                <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Private notes" />
+                            }
+                            @if (doc.HasConflictCopy)
+                            {
+                                <NoeBadge Variant="NoeBadgeVariant.Waiting" Icon="alert-triangle" Text="Conflict copy" />
+                            }
+                            <NoeBadge Variant="NoeBadgeVariant.Accent" Mono="true" Text="@($"v{verStr}")" Title="CAS document version" />
+                            <NoeBadge Variant="NoeBadgeVariant.Mono" Text="@shortDigest" Title="@($"SHA-256 {doc.Digest.Value}")" />
+                        </div>
+                    </HeaderActions>
+                    <ChildContent>
+                        <NoeMarkdownBlock BlockId="@($"drive-md-{EscSlug}-{domId}")" Markdown="@doc.PreviewMarkdown" />
+
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);margin-top:var(--noe-space-2);font-size:var(--noe-text-2xs);color:var(--noe-text-faint);">
+                            <span>Edited by <strong class="noe-muted">@doc.LastEditor</strong></span>
+                            <time class="noe-mono">@SidePaneFormatting.FormatTimestamp(doc.UpdatedAt)</time>
+                        </div>
+
+                        @if (!IsViewer)
+                        {
+                            <details style="margin-top:var(--noe-space-2);padding-top:var(--noe-space-2);border-top:1px solid var(--noe-border);">
+                                <summary style="cursor:pointer;font-size:var(--noe-text-xs);font-weight:500;color:var(--noe-text);">Edit @doc.Path</summary>
+                                <form method="post"
+                                      action="@savePath"
+                                      data-on:submit__prevent="@saveAction"
+                                      style="display:flex;flex-direction:column;gap:var(--noe-space-2);margin-top:var(--noe-space-2);">
+                                    <input type="hidden" name="path" value="@doc.Path" />
+                                    <input type="hidden" name="expectedVersion" value="@verStr" />
+                                    <div class="noe-field">
+                                        <label class="noe-label" for="drive-edit-@domId">Markdown content (CAS v@(verStr))</label>
+                                        <textarea id="drive-edit-@domId"
+                                                  name="content"
+                                                  class="noe-textarea noe-mono"
+                                                  rows="5">@doc.PreviewMarkdown</textarea>
+                                    </div>
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+                                        <span class="noe-help noe-mono">expectedVersion=@verStr · sha256:@shortDigest</span>
+                                        <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">
+                                            <NoeIcon Name="check" Size="NoeSize.Xs" />
+                                            <span>Save v@(verStr)</span>
+                                        </button>
+                                    </div>
+                                </form>
+                            </details>
+                        }
+                    </ChildContent>
+                </NoeCard>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string ProjectSlug { get; set; } = "noe";
+    [Parameter] public IReadOnlyList<SeededDriveDocument>? Documents { get; set; }
+    [Parameter] public IReadOnlySet<string>? PrivateDocumentPaths { get; set; }
+    [Parameter] public IReadOnlyList<PaneDriveProposalView>? LearningProposals { get; set; }
+    [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
+    private bool CanApproveProposals => IsOwner || ViewerRole == WorkspaceRole.Owner;
+    private string EscSlug => SidePaneFormatting.EscapeSegment(ProjectSlug);
+    private IReadOnlyList<SeededDriveDocument> ResolvedDocs => Documents ?? [];
+    private bool HasAnyConflictCopy => ResolvedDocs.Any(static d => d.HasConflictCopy);
+
+    private IReadOnlyList<PaneDriveProposalView> OpenProposals =>
+        LearningProposals?.Where(static p => p.Proposal.State == LearningProposalState.Open).ToArray() ?? [];
+
+    private bool IsPrivateDoc(string path) =>
+        PrivateDocumentPaths is not null && PrivateDocumentPaths.Contains(path);
+}

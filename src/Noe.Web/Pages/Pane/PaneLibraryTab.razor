@@ -1,0 +1,83 @@
+<div class="noe-pane-library" style="display:flex;flex-direction:column;gap:var(--noe-space-3);" @attributes="AdditionalAttributes">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+        <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+            <NoeIcon Name="layers" Size="NoeSize.Sm" />
+            <strong style="font-size:var(--noe-text-sm);">Library &amp; Reports</strong>
+        </div>
+        <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@($"{Items.Count.ToString(CultureInfo.InvariantCulture)} saved")" />
+    </div>
+
+    @if (Items.Count == 0)
+    {
+        <NoeEmptyState Title="No library pages yet"
+                       Body="Saved runbooks, reports, and generated artifacts from the Project Bot will appear here."
+                       Icon="layers" />
+    }
+    else
+    {
+        <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
+            @foreach (var item in Items)
+            {
+                var escPageId = SidePaneFormatting.EscapeSegment(item.PageId);
+                var domId = SidePaneFormatting.SafeDomId(item.PageId, "page");
+                var pinAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/library/{EscSlug}/{escPageId}/pin");
+                var shareAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/library/{EscSlug}/{escPageId}/share");
+                <NoeCard Id="@($"lib-{domId}")"
+                         Title="@item.Title"
+                         Subtitle="@($"{item.AuthorLabel} · {SidePaneFormatting.FormatTimestamp(item.UpdatedAt)}")">
+                    <HeaderActions>
+                        <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
+                            @if (item.IsPinned)
+                            {
+                                <NoeBadge Variant="NoeBadgeVariant.Accent" Text="Pinned" />
+                            }
+                            @if (!string.IsNullOrWhiteSpace(item.Kind))
+                            {
+                                <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@item.Kind" />
+                            }
+                        </div>
+                    </HeaderActions>
+                    <ChildContent>
+                        <NoeMarkdownBlock BlockId="@($"lib-md-{domId}")" Markdown="@item.Summary" />
+                    </ChildContent>
+                    <Footer>
+                        <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
+                            <button type="button"
+                                    class="noe-btn noe-btn--ghost noe-btn--sm"
+                                    disabled="@(IsViewer ? true : null)"
+                                    aria-label="@($"{(item.IsPinned ? "Unpin" : "Pin")} {item.Title}")"
+                                    data-on:click="@(IsViewer ? null : pinAction)">
+                                <NoeIcon Name="layers" Size="NoeSize.Xs" />
+                                <span>@(item.IsPinned ? "Unpin" : "Pin")</span>
+                            </button>
+                            <button type="button"
+                                    class="noe-btn noe-btn--secondary noe-btn--sm"
+                                    disabled="@(IsViewer ? true : null)"
+                                    aria-label="@($"Share read-only snapshot of {item.Title}")"
+                                    data-on:click="@(IsViewer ? null : shareAction)">
+                                <NoeIcon Name="share-2" Size="NoeSize.Xs" />
+                                <span>Share snapshot</span>
+                            </button>
+                        </div>
+                    </Footer>
+                </NoeCard>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string ProjectSlug { get; set; } = "noe";
+    [Parameter] public IReadOnlyList<PaneLibraryItem>? Pages { get; set; }
+    [Parameter] public IReadOnlyList<SeededLibraryPage>? SeededPages { get; set; }
+    [Parameter] public WorkspaceRole ViewerRole { get; set; } = WorkspaceRole.Collaborator;
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
+    private string EscSlug => SidePaneFormatting.EscapeSegment(ProjectSlug);
+
+    private IReadOnlyList<PaneLibraryItem> Items => Pages ??
+        (SeededPages is { Count: > 0 } seeded
+            ? seeded.Select(static p => new PaneLibraryItem(p.PageId, p.Title, p.AuthorLabel, p.UpdatedAt, p.Summary)).ToArray()
+            : []);
+}
