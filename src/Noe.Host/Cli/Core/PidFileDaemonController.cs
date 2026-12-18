@@ -1,0 +1,587 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using Noe.Host.Config;
+
+namespace Noe.Host.Cli.Core;
+
+/// <summary>
+/// Manages local Noe daemon inspection and graceful shutdown via a PID file strictly contained within <c>dataDir</c>.
+/// Rejects corrupt, non-numeric, non-positive, PID 1, self, missing, or path-escaping PID files.
+/// </summary>
+public sealed class PidFileDaemonController : INoeDaemonController
+{
+    public const string PidFileName = "noe.pid";
+    private const int MaxPidFileBytes = 4096;
+
+    private readonly INoeProcessControl _processControl;
+    private readonly TimeProvider _timeProvider;
+    private readonly string? _allowedDataDir;
+
+    public PidFileDaemonController(
+        INoeProcessControl? processControl = null,
+        TimeProvider? timeProvider = null,
+        string? allowedDataDir = null)
+    {
+        _processControl = processControl ?? new SystemProcessControl();
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _allowedDataDir = string.IsNullOrWhiteSpace(allowedDataDir) ? null : NormalizeDirectoryPath(allowedDataDir);
+    }
+
+    public static string GetPidFilePath(NoePaths paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        return Path.Combine(paths.Root, PidFileName);
+    }
+
+    /// <summary>Verifies <paramref name="pidFilePath"/> is an absolute path strictly inside <paramref name="dataDir"/> and does not escape via symlinks.</summary>
+    public static bool IsPathWithinDataDir(string pidFilePath, string dataDir, [NotNullWhen(false)] out string? error)
+    {
+        if (string.IsNullOrWhiteSpace(pidFilePath))
+        {
+            error = "PID file path is empty.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(dataDir))
+        {
+            error = "Data directory path is empty.";
+            return false;
+        }
+
+        if (!Path.IsPathFullyQualified(pidFilePath))
+        {
+            error = $"PID file path '{pidFilePath}' must be an absolute path.";
+            return false;
+        }
+
+        if (!Path.IsPathFullyQualified(dataDir))
+        {
+            error = $"Data directory '{dataDir}' must be an absolute path.";
+            return false;
+        }
+
+        var normalizedDataDir = NormalizeDirectoryPath(dataDir);
+        var normalizedPidFile = Path.GetFullPath(pidFilePath);
+        if (!IsChildPath(normalizedPidFile, normalizedDataDir))
+        {
+            error = $"PID file '{pidFilePath}' is outside data directory '{normalizedDataDir}'.";
+            return false;
+        }
+
+        // Resolve symlink target if the file exists so a symlink inside dataDir cannot point outside it.
+        if (File.Exists(normalizedPidFile))
+        {
+            try
+            {
+                var info = new FileInfo(normalizedPidFile);
+                if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                {
+                    var resolvedTarget = Path.GetFullPath(target.FullName);
+                    if (!IsChildPath(resolvedTarget, normalizedDataDir))
+                    {
+                        error = $"PID file symlink '{pidFilePath}' escapes data directory '{normalizedDataDir}'.";
+                        return false;
+                    }
+                }
+            }
+            catch (IOException ex)
+            {
+                error = $"Cannot inspect PID file '{pidFilePath}': {ex.Message}";
+                return false;
+            }
+        }
+
+        error = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Parses a PID file containing either a single integer PID or <c>key=value</c> metadata lines
+    /// (<c>pid</c>, optional <c>nonce</c>, <c>started_at</c>, <c>process_name</c>).
+    /// Rejects empty, corrupt, non-numeric, non-positive, and PID 1 entries.
+    /// </summary>
+    public static bool TryParsePidFile(string content, [NotNullWhen(true)] out PidFileMetadata? metadata, [NotNullWhen(false)] out string? error)
+    {
+        metadata = null;
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            error = "PID file is empty.";
+            return false;
+        }
+
+        int? pid = null;
+        string? nonce = null;
+        DateTimeOffset? startedAt = null;
+        string? processName = null;
+
+        var lines = content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length == 0)
+        {
+            error = "PID file is empty.";
+            return false;
+        }
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var eq = line.IndexOf('=');
+            if (eq < 0)
+            {
+                if (i == 0 && pid is null)
+                {
+                    if (!TryParseSafePid(line, out var parsedPid, out error))
+                    {
+                        return false;
+                    }
+
+                    pid = parsedPid;
+                    continue;
+                }
+
+                error = $"PID file contains corrupt line '{line}'.";
+                return false;
+            }
+
+            var key = line[..eq].Trim();
+            var value = line[(eq + 1)..].Trim();
+            switch (key)
+            {
+                case "pid":
+                    if (pid is not null)
+                    {
+                        error = "PID file contains duplicate 'pid' entries.";
+                        return false;
+                    }
+
+                    if (!TryParseSafePid(value, out var kvPid, out error))
+                    {
+                        return false;
+                    }
+
+                    pid = kvPid;
+                    break;
+                case "nonce":
+                    if (string.IsNullOrEmpty(value))
+                    {
+                        error = "PID file 'nonce' must not be empty.";
+                        return false;
+                    }
+
+                    nonce = value;
+                    break;
+                case "started_at":
+                case "started_at_utc":
+                    if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsedTime))
+                    {
+                        error = $"PID file has invalid timestamp '{value}'.";
+                        return false;
+                    }
+
+                    startedAt = parsedTime;
+                    break;
+                case "process_name":
+                    processName = value;
+                    break;
+                default:
+                    error = $"PID file contains unknown metadata key '{key}'.";
+                    return false;
+            }
+        }
+
+        if (pid is not { } validPid)
+        {
+            error = "PID file does not contain a PID.";
+            return false;
+        }
+
+        metadata = new PidFileMetadata(validPid, nonce, startedAt, processName);
+        error = null;
+        return true;
+    }
+
+    public static bool TryParseSafePid(string text, out int pid, [NotNullWhen(false)] out string? error)
+    {
+        pid = 0;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            error = "PID value is empty.";
+            return false;
+        }
+
+        if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed))
+        {
+            error = $"PID '{text}' is not a valid integer.";
+            return false;
+        }
+
+        if (parsed <= 0)
+        {
+            error = $"PID {parsed.ToString(CultureInfo.InvariantCulture)} is non-positive and refused for safety.";
+            return false;
+        }
+
+        if (parsed == 1)
+        {
+            error = "PID 1 (init/system process) is refused for safety.";
+            return false;
+        }
+
+        if (parsed == Environment.ProcessId)
+        {
+            error = $"PID {parsed.ToString(CultureInfo.InvariantCulture)} matches the current CLI process and is refused.";
+            return false;
+        }
+
+        pid = parsed;
+        error = null;
+        return true;
+    }
+
+    public Task<DaemonStopResult> StopAsync(NoePaths paths, TimeSpan timeout, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        return StopWithinDataDirAsync(GetPidFilePath(paths), paths.Root, timeout, ct);
+    }
+
+    public Task<DaemonStopResult> StopAsync(string pidFilePath, TimeSpan timeout, CancellationToken ct)
+    {
+        var dataDir = _allowedDataDir ?? (Path.IsPathFullyQualified(pidFilePath) ? Path.GetDirectoryName(Path.GetFullPath(pidFilePath)) : null);
+        if (string.IsNullOrWhiteSpace(dataDir))
+        {
+            return Task.FromResult(new DaemonStopResult(
+                DaemonStopStatus.PathOutsideDataDir,
+                Success: false,
+                Pid: null,
+                Message: $"PID file path '{pidFilePath}' must be an absolute path within the data directory."));
+        }
+
+        return StopWithinDataDirAsync(pidFilePath, dataDir, timeout, ct);
+    }
+
+    public Task<DaemonStatusSnapshot> GetStatusAsync(NoePaths paths, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ct.ThrowIfCancellationRequested();
+
+        var pidFilePath = GetPidFilePath(paths);
+        if (!IsPathWithinDataDir(pidFilePath, paths.Root, out var pathError))
+        {
+            return Task.FromResult(new DaemonStatusSnapshot(
+                DaemonState.InvalidPidFile,
+                IsRunning: false,
+                Pid: null,
+                StartedAtUtc: null,
+                Uptime: null,
+                PidFilePath: pidFilePath,
+                Error: pathError));
+        }
+
+        if (!File.Exists(pidFilePath))
+        {
+            return Task.FromResult(new DaemonStatusSnapshot(
+                DaemonState.Stopped,
+                IsRunning: false,
+                Pid: null,
+                StartedAtUtc: null,
+                Uptime: null,
+                PidFilePath: pidFilePath));
+        }
+
+        if (!TryReadPidFile(pidFilePath, out var metadata, out var parseError))
+        {
+            return Task.FromResult(new DaemonStatusSnapshot(
+                DaemonState.InvalidPidFile,
+                IsRunning: false,
+                Pid: null,
+                StartedAtUtc: null,
+                Uptime: null,
+                PidFilePath: pidFilePath,
+                Error: parseError));
+        }
+
+        if (!_processControl.IsProcessRunning(metadata.Pid))
+        {
+            return Task.FromResult(new DaemonStatusSnapshot(
+                DaemonState.StalePidFile,
+                IsRunning: false,
+                Pid: metadata.Pid,
+                StartedAtUtc: metadata.StartedAtUtc,
+                Uptime: null,
+                PidFilePath: pidFilePath,
+                Error: $"PID {metadata.Pid.ToString(CultureInfo.InvariantCulture)} is not running (stale PID file)."));
+        }
+
+        TimeSpan? uptime = null;
+        if (metadata.StartedAtUtc is { } started)
+        {
+            var elapsed = _timeProvider.GetUtcNow() - started;
+            uptime = elapsed >= TimeSpan.Zero ? elapsed : TimeSpan.Zero;
+        }
+
+        return Task.FromResult(new DaemonStatusSnapshot(
+            DaemonState.Running,
+            IsRunning: true,
+            Pid: metadata.Pid,
+            StartedAtUtc: metadata.StartedAtUtc,
+            Uptime: uptime,
+            PidFilePath: pidFilePath));
+    }
+
+    private async Task<DaemonStopResult> StopWithinDataDirAsync(string pidFilePath, string dataDir, TimeSpan timeout, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (timeout <= TimeSpan.Zero)
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.Failed,
+                Success: false,
+                Pid: null,
+                Message: "Shutdown timeout must be greater than zero.");
+        }
+
+        if (!IsPathWithinDataDir(pidFilePath, dataDir, out var pathError))
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.PathOutsideDataDir,
+                Success: false,
+                Pid: null,
+                Message: pathError);
+        }
+
+        if (!File.Exists(pidFilePath))
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.MissingPidFile,
+                Success: false,
+                Pid: null,
+                Message: $"PID file '{pidFilePath}' does not exist; no running Noe daemon was found.");
+        }
+
+        if (!TryReadPidFile(pidFilePath, out var metadata, out var parseError))
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.InvalidPidFile,
+                Success: false,
+                Pid: null,
+                Message: parseError);
+        }
+
+        if (!_processControl.IsProcessRunning(metadata.Pid))
+        {
+            TryRemoveStalePidFile(pidFilePath);
+            return new DaemonStopResult(
+                DaemonStopStatus.NotRunning,
+                Success: true,
+                Pid: metadata.Pid,
+                Message: $"Process {metadata.Pid.ToString(CultureInfo.InvariantCulture)} is not running; cleaned stale PID file.");
+        }
+
+        if (!_processControl.TrySendGracefulStop(metadata.Pid, out var stopError))
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.Failed,
+                Success: false,
+                Pid: metadata.Pid,
+                Message: stopError ?? $"Failed to signal process {metadata.Pid.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        var exited = await _processControl.WaitForExitAsync(metadata.Pid, timeout, ct);
+        if (!exited)
+        {
+            return new DaemonStopResult(
+                DaemonStopStatus.TimedOut,
+                Success: false,
+                Pid: metadata.Pid,
+                Message: $"Process {metadata.Pid.ToString(CultureInfo.InvariantCulture)} did not exit within {timeout.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s.");
+        }
+
+        TryRemoveStalePidFile(pidFilePath);
+        return new DaemonStopResult(
+            DaemonStopStatus.Stopped,
+            Success: true,
+            Pid: metadata.Pid,
+            Message: $"Stopped Noe daemon (PID {metadata.Pid.ToString(CultureInfo.InvariantCulture)}).");
+    }
+
+    private static bool TryReadPidFile(string pidFilePath, [NotNullWhen(true)] out PidFileMetadata? metadata, [NotNullWhen(false)] out string? error)
+    {
+        metadata = null;
+        try
+        {
+            var info = new FileInfo(pidFilePath);
+            if (info.Length > MaxPidFileBytes)
+            {
+                error = $"PID file '{pidFilePath}' exceeds maximum allowed size ({MaxPidFileBytes} bytes).";
+                return false;
+            }
+
+            var content = File.ReadAllText(pidFilePath, Encoding.UTF8);
+            return TryParsePidFile(content, out metadata, out error);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"Cannot read PID file '{pidFilePath}': {ex.Message}";
+            return false;
+        }
+    }
+
+    private static void TryRemoveStalePidFile(string pidFilePath)
+    {
+        try
+        {
+            File.Delete(pidFilePath);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static string NormalizeDirectoryPath(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static bool IsChildPath(string fullPath, string normalizedDirectory)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(normalizedDirectory, comparison))
+        {
+            return false;
+        }
+
+        return fullPath.Length > normalizedDirectory.Length
+            && (fullPath[normalizedDirectory.Length] == Path.DirectorySeparatorChar
+                || fullPath[normalizedDirectory.Length] == Path.AltDirectorySeparatorChar);
+    }
+}
+
+/// <summary>Default OS process control implementation with defense-in-depth guards against PID &lt;= 1.</summary>
+public sealed class SystemProcessControl : INoeProcessControl
+{
+    private const int SigTerm = 15;
+    private const int Esrch = 3;
+
+    public bool IsProcessRunning(int pid)
+    {
+        if (pid <= 1)
+        {
+            return false;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var rc = PosixKill(pid, 0);
+            if (rc == 0)
+            {
+                return true;
+            }
+
+            var errno = Marshal.GetLastPInvokeError();
+            return errno != Esrch;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    public bool TrySendGracefulStop(int pid, out string? error)
+    {
+        if (pid <= 1 || pid == Environment.ProcessId)
+        {
+            error = $"Refused to signal unsafe PID {pid.ToString(CultureInfo.InvariantCulture)}.";
+            return false;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var rc = PosixKill(pid, SigTerm);
+            if (rc == 0)
+            {
+                error = null;
+                return true;
+            }
+
+            var errno = Marshal.GetLastPInvokeError();
+            error = $"Failed to send SIGTERM to PID {pid.ToString(CultureInfo.InvariantCulture)} (errno={errno.ToString(CultureInfo.InvariantCulture)}).";
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (!process.CloseMainWindow())
+            {
+                process.Kill(entireProcessTree: false);
+            }
+
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            error = $"Failed to stop PID {pid.ToString(CultureInfo.InvariantCulture)}: {ex.Message}";
+            return false;
+        }
+    }
+
+    public async Task<bool> WaitForExitAsync(int pid, TimeSpan timeout, CancellationToken ct)
+    {
+        if (pid <= 1)
+        {
+            return false;
+        }
+
+        Process? process;
+        try
+        {
+            process = Process.GetProcessById(pid);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+
+        using (process)
+        {
+            if (process.HasExited)
+            {
+                return true;
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token);
+                return true;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return process.HasExited;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int PosixKill(int pid, int sig);
+}
