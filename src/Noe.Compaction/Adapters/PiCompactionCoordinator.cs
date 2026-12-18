@@ -28,10 +28,29 @@ public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, I
     /// inside its own bound.
     /// </summary>
     internal const int MaxSequentialRpcSteps = 4;
+    private static readonly TimeSpan MaxTimerTimeout = TimeSpan.FromMilliseconds(int.MaxValue - 1);
 
     private readonly ConcurrentDictionary<PreparedCompactionHandle, CompactionContext> _ready = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly TimeSpan _timeout = (options?.RpcResponseTimeout ?? TimeSpan.FromSeconds(30)) * MaxSequentialRpcSteps;
+    private readonly TimeSpan _timeout = ComputeTimeout(options?.RpcResponseTimeout);
+
+    private static TimeSpan ComputeTimeout(TimeSpan? configured)
+    {
+        var step = configured ?? TimeSpan.FromSeconds(30);
+        if (step == Timeout.InfiniteTimeSpan)
+            return Timeout.InfiniteTimeSpan;
+        if (step < TimeSpan.Zero)
+            step = TimeSpan.FromSeconds(30);
+        var maxStepTicks = MaxTimerTimeout.Ticks / MaxSequentialRpcSteps;
+        return step.Ticks >= maxStepTicks
+            ? MaxTimerTimeout
+            : TimeSpan.FromTicks(step.Ticks * MaxSequentialRpcSteps);
+    }
+
+    private CancellationTokenSource CreateDeadline() =>
+        _timeout == Timeout.InfiniteTimeSpan
+            ? new CancellationTokenSource()
+            : new CancellationTokenSource(_timeout, _clock);
 
     /// <summary>Register this view of the Pi adapter with K01's provider registry.</summary>
     public INoeProviderAdapter AsProvider() =>
@@ -62,7 +81,7 @@ public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, I
         if (source?.Session != session)
             return NoeResult<PreparedCompactionHandle>.Failure(NoeErrorCode.StaleEpoch, "StaleEpoch");
 
-        using var deadline = new CancellationTokenSource(_timeout, _clock);
+        using var deadline = CreateDeadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
@@ -119,7 +138,7 @@ public sealed class PiCompactionCoordinator(PiProviderAdapter? adapter = null, I
         }
 
         if (!_ready.TryRemove(handle, out _)) return CompactionProvider.Reject("Pi copy already claimed.");
-        using var deadline = new CancellationTokenSource(_timeout, _clock);
+        using var deadline = CreateDeadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var receipt = new PiCompactionReceipt();
         try

@@ -153,12 +153,16 @@ public sealed partial class AntigravityAdapterTests
     {
         const string token = "agy-ses-takeover";
         int prompts = 0;
+        long firstPromptId = 0;
         var transport = new ManualAcpTransport(frame => Method(frame) switch
         {
             "initialize" => [InitializeResult(Id(frame), "1.5.29")],
             "session/load" => [Update(token, """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"replayed history"}}"""), Ok(Id(frame))],
-            // The first prompt never answers (it is the superseded turn); later ones end normally.
-            "session/prompt" => Interlocked.Increment(ref prompts) == 1 ? [] : [Ok(Id(frame), """{"stopReason":"end_turn"}""")],
+            // The first prompt is cancelled on takeover; later ones end normally.
+            "session/prompt" => Interlocked.Increment(ref prompts) == 1
+                ? RecordPrompt(Id(frame), ref firstPromptId)
+                : [Ok(Id(frame), """{"stopReason":"end_turn"}""")],
+            "session/cancel" => [Ok(Volatile.Read(ref firstPromptId), """{"stopReason":"cancelled"}""")],
             _ => [],
         });
         await using var adapter = CreateAdapter(new QueueTransportFactory(transport));
@@ -185,12 +189,362 @@ public sealed partial class AntigravityAdapterTests
         Assert.Contains("OwnerEpochMismatch", fenced.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(oldEvents, e => e is ProviderEvent.TextDelta);
 
-        // The old handle is fenced; the new owner runs turns immediately.
+        // The old handle is fenced; the new owner runs turns once the superseded turn drains.
         var stale = await CollectAsync(adapter.RunTurnAsync(old, Turn(new RunId("run-stale"), "again"), NoCancel));
         Assert.Equal(ProviderFailureKind.Protocol, Assert.IsType<ProviderEvent.TurnFailed>(Assert.Single(stale)).Failure);
         var fresh = await CollectAsync(adapter.RunTurnAsync(taken, Turn(new RunId("run-new"), "continue"), NoCancel));
         Assert.Equal(TurnStopReason.EndTurn, Assert.IsType<ProviderEvent.TurnCompleted>(Assert.Single(fresh)).StopReason);
         AssertFenced(fresh, thread, new OwnerEpoch(2), new RunId("run-new"));
+
+        static IEnumerable<string> RecordPrompt(long id, ref long target)
+        {
+            Volatile.Write(ref target, id);
+            return [];
+        }
+    });
+
+    [Fact]
+    public Task Resume_TakeOver_DropsLateUpdatesFromSupersededTurn_AndWaitsForDrainBeforeNewTurn() => Bounded(async () =>
+    {
+        const string token = "agy-ses-drain";
+        int prompts = 0;
+        long firstPromptId = 0;
+        var transport = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/load" => [Ok(Id(frame))],
+            "session/prompt" => Interlocked.Increment(ref prompts) == 1
+                ? RecordPrompt(Id(frame), ref firstPromptId)
+                : [
+                    Update(token, """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fresh owner text"}}"""),
+                    Ok(Id(frame), """{"stopReason":"end_turn"}"""),
+                ],
+            _ => [],
+        });
+        await using var adapter = CreateAdapter(new QueueTransportFactory(transport));
+        await adapter.ProbeAsync(NoCancel);
+        var thread = new ThreadId("thread-drain");
+        var old = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(1), token), NoCancel);
+
+        var oldTurn = CollectAsync(adapter.RunTurnAsync(old, Turn(new RunId("run-old"), "old prompt"), NoCancel));
+        await WaitForAsync(() => Count(transport, "session/prompt") == 1);
+
+        var taken = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(2), token), NoCancel);
+        await oldTurn;
+
+        // Start the new owner's turn while the old prompt has not yet answered session/cancel.
+        var newTurn = CollectAsync(adapter.RunTurnAsync(taken, Turn(new RunId("run-new"), "new prompt"), NoCancel));
+        await Task.Delay(75);
+        Assert.Equal(1, Count(transport, "session/prompt")); // New prompt waits for the superseded turn to drain.
+
+        // Late updates from the cancelled old turn must be dropped, never routed into the new owner's turn.
+        transport.Inject(Update(token, """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late stale text"}}"""));
+        transport.Inject(Ok(Volatile.Read(ref firstPromptId), """{"stopReason":"cancelled"}"""));
+
+        var fresh = await newTurn;
+        AssertFenced(fresh, thread, new OwnerEpoch(2), new RunId("run-new"));
+        Assert.Collection(
+            fresh,
+            e => Assert.Equal("fresh owner text", Assert.IsType<ProviderEvent.TextDelta>(e).Text),
+            e => Assert.Equal(TurnStopReason.EndTurn, Assert.IsType<ProviderEvent.TurnCompleted>(e).StopReason));
+
+        static IEnumerable<string> RecordPrompt(long id, ref long target)
+        {
+            Volatile.Write(ref target, id);
+            return [];
+        }
+    });
+
+    [Fact]
+    public Task Resume_TakeOver_WhenOldPromptDoesNotDrainInTime_RefusesWithRetryableConflict() => Bounded(async () =>
+    {
+        const string token = "agy-ses-drain-timeout";
+        int prompts = 0;
+        long firstPromptId = 0;
+        var transport = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/load" => [Ok(Id(frame))],
+            "session/prompt" => Interlocked.Increment(ref prompts) == 1
+                ? RecordPrompt(Id(frame), ref firstPromptId)
+                : [Ok(Id(frame), """{"stopReason":"end_turn"}""")],
+            _ => [],
+        });
+        await using var adapter = CreateAdapter(new QueueTransportFactory(transport), o => o.CancelDrainTimeout = TimeSpan.FromMilliseconds(150));
+        await adapter.ProbeAsync(NoCancel);
+        var thread = new ThreadId("thread-drain-timeout");
+        var old = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(1), token), NoCancel);
+
+        var oldTurn = CollectAsync(adapter.RunTurnAsync(old, Turn(new RunId("run-old"), "old prompt"), NoCancel));
+        await WaitForAsync(() => Count(transport, "session/prompt") == 1);
+
+        var taken = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(2), token), NoCancel);
+        await oldTurn;
+
+        var refused = await CollectAsync(adapter.RunTurnAsync(taken, Turn(new RunId("run-blocked"), "too soon"), NoCancel));
+        var failed = Assert.IsType<ProviderEvent.TurnFailed>(Assert.Single(refused));
+        Assert.True(failed.Retryable);
+        Assert.Contains("Conflict", failed.Message, StringComparison.Ordinal);
+        Assert.Equal(1, Count(transport, "session/prompt"));
+
+        // Once the old prompt's cancelled response arrives, the new owner can proceed.
+        transport.Inject(Ok(Volatile.Read(ref firstPromptId), """{"stopReason":"cancelled"}"""));
+        var retried = await CollectAsync(adapter.RunTurnAsync(taken, Turn(new RunId("run-retry"), "now ok"), NoCancel));
+        Assert.Equal(TurnStopReason.EndTurn, Assert.IsType<ProviderEvent.TurnCompleted>(Assert.Single(retried)).StopReason);
+
+        static IEnumerable<string> RecordPrompt(long id, ref long target)
+        {
+            Volatile.Write(ref target, id);
+            return [];
+        }
+    });
+
+    [Fact]
+    public async Task ProcessTransport_Close_KillsOrphanedDescendantsEvenAfterProcessAlreadyExited()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        // Spawn a background child, print its PID, stay alive briefly so the live snapshot sees it, then crash on its own.
+        await using var shell = StartShell("sleep 300 & echo $!; sleep 0.3; exit 1", TimeSpan.FromSeconds(2));
+        var child = int.Parse(await FirstLineAsync(shell.Transport), System.Globalization.CultureInfo.InvariantCulture);
+        shell.Track(child);
+        Assert.True(IsAlive(child));
+
+        // Wait until the parent shell has exited on its own before CloseAsync is ever called.
+        await WaitForAsync(() => shell.Transport.IsClosed);
+        Assert.True(IsAlive(child), "expected child to remain orphaned after parent crashed");
+
+        await shell.Transport.CloseAsync().WaitAsync(ScenarioBound);
+
+        Assert.True(await WaitUntilDeadAsync(child), "orphaned descendant survived CloseAsync after parent self-exit");
+    }
+
+    [Fact]
+    public async Task ProcessTransport_Close_WhileStdinWriteIsBlocked_StillKillsProcessAndDescendants()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        // Ignore SIGTERM and never read stdin so a large write (> 64 KiB pipe buffer) blocks in StandardInput.WriteAsync.
+        await using var shell = StartShell("trap '' TERM; sleep 300 & echo $$ $!; wait", TimeSpan.FromMilliseconds(200));
+        var pids = (await FirstLineAsync(shell.Transport)).Split(' ').Select(p => int.Parse(p, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        foreach (var pid in pids)
+            shell.Track(pid);
+
+        var bigLine = new string('a', 512 * 1024);
+        var blockedWrite = Task.Run(async () => await shell.Transport.SendLineAsync(bigLine, NoCancel));
+        await Task.Delay(150);
+
+        await shell.Transport.CloseAsync().WaitAsync(ScenarioBound);
+
+        foreach (var pid in pids)
+            Assert.True(await WaitUntilDeadAsync(pid), $"process {pid} survived CloseAsync while stdin write was blocked");
+
+        // The blocked write must unwind rather than hanging.
+        await Assert.ThrowsAnyAsync<Exception>(() => blockedWrite.WaitAsync(ScenarioBound));
+    }
+
+    [Fact]
+    public async Task Connection_WhenTransportCloseThrowsUnexpectedException_StillFailsPendingRequests()
+    {
+        var transport = new FaultingCloseTransport();
+        var handler = new RecordingClosedHandler();
+        await using var connection = new AntigravityAcpConnection(transport, TimeSpan.FromSeconds(10), TimeProvider.System, handler);
+        connection.Start();
+
+        var pending = connection.RequestAsync("session/prompt", new JsonObject(), NoCancel, bounded: false);
+        await WaitForAsync(() => transport.SentCount == 1);
+
+        // Trigger a protocol fault on the read loop: CloseTransportAsync throws AggregateException, yet Complete(fault) must still fire.
+        transport.Inject("{not valid json");
+
+        var response = await pending.WaitAsync(ScenarioBound);
+        Assert.IsType<AntigravityProtocolException>(response.ConnectionFault);
+        Assert.True(connection.IsClosed);
+        Assert.IsType<AntigravityProtocolException>(await handler.ClosedFault.WaitAsync(ScenarioBound));
+    }
+
+    [Fact]
+    public Task Resume_ThrowingElicitationCancellationCallback_DoesNotLeakTokenOrSkipCancel() => Bounded(async () =>
+    {
+        const string token = "agy-ses-l4";
+        int prompts = 0;
+        long firstPromptId = 0;
+        var transport1 = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/load" => [Ok(Id(frame))],
+            "session/prompt" => Interlocked.Increment(ref prompts) == 1
+                ? RecordPrompt(Id(frame), ref firstPromptId)
+                : [Ok(Id(frame), """{"stopReason":"end_turn"}""")],
+            "session/cancel" => [Ok(Volatile.Read(ref firstPromptId), """{"stopReason":"cancelled"}""")],
+            _ => [],
+        });
+        var transport2 = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/load" => [Ok(Id(frame))],
+            _ => [],
+        });
+        var elicitation = new ThrowingCancelCallbackElicitationHandler();
+        await using var adapter = CreateAdapter(new QueueTransportFactory(transport1, transport2), elicitationHandler: elicitation);
+        await adapter.ProbeAsync(NoCancel);
+        var thread = new ThreadId("thread-l4");
+        var old = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(1), token), NoCancel);
+
+        var oldTurn = CollectAsync(adapter.RunTurnAsync(old, Turn(new RunId("run-l4"), "work"), NoCancel));
+        await WaitForAsync(() => Count(transport1, "session/prompt") == 1);
+
+        // Register a throwing callback on the session's ElicitationToken.
+        transport1.Inject(ElicitationFrame("el-1", token));
+        await elicitation.Started.WaitAsync(ScenarioBound);
+
+        // Takeover cancels elicitations, survives the throwing callback, and still sends session/cancel.
+        var taken = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(2), token), NoCancel);
+        await oldTurn;
+        Assert.Equal(new OwnerEpoch(2), taken.OwnerEpoch);
+        Assert.Equal(1, Count(transport1, "session/cancel"));
+
+        // Now trigger another elicitation with a throwing callback, drop transport1, and re-open on transport2: token must not leak.
+        elicitation.Reset();
+        transport1.Inject(ElicitationFrame("el-2", token));
+        await elicitation.Started.WaitAsync(ScenarioBound);
+        await transport1.CloseAsync();
+        await elicitation.Cancelled.WaitAsync(ScenarioBound);
+
+        var reloaded = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(3), token), NoCancel);
+        Assert.Equal(new OwnerEpoch(3), reloaded.OwnerEpoch);
+        Assert.Equal(1, Count(transport2, "session/load"));
+
+        static string ElicitationFrame(string id, string sessionId) =>
+            new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["method"] = "elicitation/create",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = sessionId,
+                    ["mode"] = "form",
+                    ["message"] = "hi",
+                    ["requestedSchema"] = new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject { ["q"] = new JsonObject { ["type"] = "string" } },
+                    },
+                },
+            }.ToJsonString();
+
+        static IEnumerable<string> RecordPrompt(long id, ref long target)
+        {
+            Volatile.Write(ref target, id);
+            return [];
+        }
+    });
+
+    [Fact]
+    public Task OpenSession_WhenReadinessFailsAfterEpochTakeover_DoesNotRemoveNewOwnersSession() => Bounded(async () =>
+    {
+        const string sid = "agy-ses-l5";
+        var transport = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/new" => [Ok(Id(frame), $$"""{"sessionId":"{{sid}}"}""")],
+            "session/prompt" => [Ok(Id(frame), """{"stopReason":"end_turn"}""")],
+            _ => [],
+        })
+        {
+            StderrDiagnostics = "I1218 16:00:00.000000 12345 server.go:412] Language server listening on random port at 43210 for HTTP",
+        };
+        var options = new AntigravityProviderOptions
+        {
+            InstanceId = InstanceId,
+            StateRoot = StateRoot,
+            RpcResponseTimeout = TimeSpan.FromSeconds(10),
+            AwaitMcpReadinessOnOpen = true,
+            ProfileMcpServerNames = ["noe"],
+        };
+        var readiness = new GatedReadinessClient();
+        await using var adapter = new AntigravityProviderAdapter(options, new QueueTransportFactory(transport), readiness, null, TimeProvider.System, null, AmbientHost);
+        await adapter.ProbeAsync(NoCancel);
+        var thread = new ThreadId("thread-l5");
+
+        var firstOpen = adapter.OpenSessionAsync(OpenRequest(thread, new OwnerEpoch(1)), NoCancel);
+        await readiness.Entered.WaitAsync(ScenarioBound);
+
+        // Epoch 2 takes ownership while epoch 1 is still awaiting MCP readiness.
+        var epoch2 = await adapter.OpenSessionAsync(Resume(thread, new OwnerEpoch(2), sid), NoCancel);
+        Assert.Equal(new OwnerEpoch(2), epoch2.OwnerEpoch);
+
+        // Epoch 1's readiness fails: its cleanup must NOT remove epoch 2's session.
+        readiness.Fail(new InvalidOperationException("readiness failed for epoch 1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => firstOpen);
+
+        var events = await CollectAsync(adapter.RunTurnAsync(epoch2, Turn(new RunId("run-l5"), "still alive"), NoCancel));
+        Assert.Equal(TurnStopReason.EndTurn, Assert.IsType<ProviderEvent.TurnCompleted>(Assert.Single(events)).StopReason);
+    });
+
+    [Fact]
+    public Task FenceOwnerEpoch_ClosesActiveTurnFence_RefusingFurtherSteers() => Bounded(async () =>
+    {
+        const string sid = "agy-ses-l9";
+        var transport = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/new" => [Ok(Id(frame), $$"""{"sessionId":"{{sid}}"}""")],
+            _ => [],
+        });
+        await using var adapter = CreateAdapter(new QueueTransportFactory(transport));
+        await adapter.ProbeAsync(NoCancel);
+        var thread = new ThreadId("thread-l9");
+        var old = await adapter.OpenSessionAsync(OpenRequest(thread, new OwnerEpoch(1)), NoCancel);
+
+        var oldTurn = CollectAsync(adapter.RunTurnAsync(old, Turn(new RunId("run-l9"), "work"), NoCancel));
+        await WaitForAsync(() => Count(transport, "session/prompt") == 1);
+
+        var advanced = adapter.FenceOwnerEpoch(old, new OwnerEpoch(2));
+
+        var staleSteer = await Assert.ThrowsAsync<AntigravityAdapterException>(() => adapter.SteerAsync(
+            old, new SteerRequest(new CommandId("cmd-old"), "stale steer", DeliveryMode.Steer, []), NoCancel));
+        Assert.Equal(NoeErrorCode.StaleEpoch, staleSteer.Error.Code);
+
+        var mismatchSteer = await Assert.ThrowsAsync<AntigravityAdapterException>(() => adapter.SteerAsync(
+            advanced, new SteerRequest(new CommandId("cmd-new"), "cross-epoch steer", DeliveryMode.Steer, []), NoCancel));
+        Assert.Equal(NoeErrorCode.StaleEpoch, mismatchSteer.Error.Code);
+
+        Assert.Equal(1, Count(transport, "session/prompt")); // Neither steer reached the wire.
+
+        await transport.CloseAsync();
+        await oldTurn;
+    });
+
+    [Fact]
+    public Task TurnTranslator_NonObjectContentInToolCallUpdateOrChunk_DoesNotThrow() => Bounded(async () =>
+    {
+        const string sid = "agy-ses-l10";
+        var transport = new ManualAcpTransport(frame => Method(frame) switch
+        {
+            "initialize" => [InitializeResult(Id(frame), "1.5.29")],
+            "session/new" => [Ok(Id(frame), $$"""{"sessionId":"{{sid}}"}""")],
+            "session/prompt" =>
+            [
+                Update(sid, """{"sessionUpdate":"agent_message_chunk","content":"plain-string-not-object"}"""),
+                Update(sid, """{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Run grep"}"""),
+                Update(sid, """{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"content":"string-inner"},{"content":null},{"content":[1,2]},{"content":{"type":"text","text":"summary-ok"}}]}"""),
+                Ok(Id(frame), """{"stopReason":"end_turn"}"""),
+            ],
+            _ => [],
+        });
+        await using var adapter = CreateAdapter(new QueueTransportFactory(transport));
+        await adapter.ProbeAsync(NoCancel);
+        var session = await adapter.OpenSessionAsync(OpenRequest(new ThreadId("thread-l10"), new OwnerEpoch(1)), NoCancel);
+
+        var events = await CollectAsync(adapter.RunTurnAsync(session, Turn(new RunId("run-l10"), "check"), NoCancel));
+
+        var completed = Assert.Single(events.OfType<ProviderEvent.ToolCallCompleted>());
+        Assert.Equal("summary-ok", completed.ResultSummary);
+        Assert.Equal(TurnStopReason.EndTurn, Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]).StopReason);
     });
 
     [Fact]
@@ -743,5 +1097,109 @@ public sealed partial class AntigravityAdapterTests
         public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class FaultingCloseTransport : IAntigravityAcpTransport
+    {
+        private readonly System.Threading.Channels.Channel<string> _inbound = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        private int _sent;
+
+        public bool IsClosed { get; private set; }
+
+        public string StderrDiagnostics => string.Empty;
+
+        public int SentCount => Volatile.Read(ref _sent);
+
+        public void Inject(string line) => _inbound.Writer.TryWrite(line);
+
+        public ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _sent);
+            return ValueTask.CompletedTask;
+        }
+
+        public async IAsyncEnumerable<string> ReadLinesAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await foreach (var line in _inbound.Reader.ReadAllAsync(ct))
+                yield return line;
+        }
+
+        public Task CloseAsync(CancellationToken ct = default)
+        {
+            IsClosed = true;
+            _inbound.Writer.TryComplete();
+            throw new AggregateException(new InvalidOperationException("Process.Kill(entireProcessTree: true) failed"));
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            IsClosed = true;
+            _inbound.Writer.TryComplete();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingClosedHandler : IAcpClientHandler
+    {
+        private readonly TaskCompletionSource<Exception?> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Exception?> ClosedFault => _closed.Task;
+
+        public void OnNotification(string method, JsonElement parameters)
+        {
+        }
+
+        public Task<JsonNode?> OnRequestAsync(string method, JsonElement parameters, CancellationToken ct) => Task.FromResult<JsonNode?>(null);
+
+        public void OnClosed(Exception? fault) => _closed.TrySetResult(fault);
+    }
+
+    private sealed class ThrowingCancelCallbackElicitationHandler : Noe.Provider.Antigravity.Elicitation.IAntigravityElicitationHandler
+    {
+        private TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource _cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public Task Cancelled => _cancelled.Task;
+
+        public void Reset()
+        {
+            _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public async Task<Noe.Provider.Antigravity.Elicitation.AntigravityElicitationResponse> HandleAsync(
+            Noe.Provider.Antigravity.Elicitation.AntigravityElicitationRequest request, CancellationToken ct)
+        {
+            var cancelled = _cancelled;
+            using var reg = ct.Register(() =>
+            {
+                cancelled.TrySetResult();
+                throw new InvalidOperationException("elicitation cancel callback boom");
+            });
+            _started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return Noe.Provider.Antigravity.Elicitation.AntigravityElicitationResponse.Cancel();
+        }
+    }
+
+    private sealed class GatedReadinessClient : IMcpReadinessClient
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<AntigravityMcpReadinessResult> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Entered => _entered.Task;
+
+        public void Fail(Exception error) => _gate.TrySetException(error);
+
+        public Task<AntigravityMcpReadinessSnapshot> ProbeOnceAsync(Uri baseUri, IReadOnlyList<string> serverNames, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<AntigravityMcpReadinessResult> WaitUntilSettledAsync(Uri baseUri, IReadOnlyList<string> serverNames, CancellationToken ct)
+        {
+            _entered.TrySetResult();
+            return _gate.Task;
+        }
     }
 }
