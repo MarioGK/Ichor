@@ -46,7 +46,9 @@ public enum Agent37ErrorCode
     HostMeshNotReady,
     WakeTimeout,
     WakeFailed,
-    UpstreamTimeout
+    UpstreamTimeout,
+    ProtocolError,
+    UncertainOutcome
 }
 
 /// <summary>
@@ -107,6 +109,28 @@ public static class Agent37ErrorMapper
 {
     public static bool IsRedirectStatus(HttpStatusCode statusCode) =>
         (int)statusCode is >= 300 and <= 399;
+
+    public static Agent37ApiException CreateProtocolException(
+        HttpStatusCode statusCode,
+        Agent37ErrorCode code,
+        string rawCode,
+        string message,
+        Agent37ErrorPlane plane = Agent37ErrorPlane.Management,
+        string? detail = null)
+    {
+        var error = new Agent37Error(
+            StatusCode: statusCode,
+            Code: code,
+            RawCode: rawCode,
+            Message: message,
+            Plane: plane,
+            IsFlatEnvelope: false,
+            IsRetryable: false,
+            RequiresNeedsYou: false,
+            InstanceLeftSleepingWithoutMemory: false,
+            Detail: detail);
+        return new Agent37ApiException(error);
+    }
 
     public static async Task<Agent37ApiException> CreateExceptionAsync(
         HttpResponseMessage response,

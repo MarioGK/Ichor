@@ -1208,6 +1208,237 @@ public sealed class Agent37ClientTests
         Assert.Null(guestClient.BaseAddress);
     }
 
+    [Fact]
+    public async Task T19_B2_DeleteAsync_FailsClosedWhenVerifierIsMissingOrNotInDeletingState()
+    {
+        var handler = new FakeHttpMessageHandler(_ =>
+            throw new InvalidOperationException("HTTP DELETE must never be called when verifier is missing or rejects."));
+        var options = CreateOptions();
+        var id = new SandboxExternalId(TestInstanceId);
+        var nonemptyReceipt = new DeletionReceiptId("rcpt-arbitrary-nonempty-001");
+
+        // 1. Direct Agent37SandboxProvider with omitted/null verifier MUST default to RejectAllDeletionReceiptVerifier and fail closed
+        var directProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options);
+
+        await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+            directProvider.DeleteAsync(id, nonemptyReceipt, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        // 2. DI AddNoeAgent37 without any registered IDeletionReceiptVerifier MUST fail closed
+        var services = new ServiceCollection();
+        services.AddNoeAgent37(opts =>
+        {
+            opts.ApiKeyProvider = () => TestApiKey;
+            opts.GuestTokenProvider = _ => TestGuestToken;
+        });
+        await using (ServiceProvider sp = services.BuildServiceProvider())
+        {
+            ISandboxProvider diProvider = sp.GetRequiredService<ISandboxProvider>();
+            await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+                diProvider.DeleteAsync(id, nonemptyReceipt, CancellationToken.None));
+        }
+
+        // 3. Generation-bound verifier returning wrong state (Running instead of Deleting) or mismatched ExternalId MUST fail closed
+        var badStateVerifier = new StubGenerationBoundVerifier(
+            DeletionReceiptVerification.Verified(
+                new SandboxId("sbx-1"),
+                id,
+                new JournalGeneration(2),
+                SandboxState.Running));
+        var badStateProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options,
+            badStateVerifier);
+
+        await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+            badStateProvider.DeleteAsync(id, nonemptyReceipt, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        var mismatchedIdVerifier = new StubGenerationBoundVerifier(
+            DeletionReceiptVerification.Verified(
+                new SandboxId("sbx-1"),
+                new SandboxExternalId("zz99yy88xx"),
+                new JournalGeneration(2),
+                SandboxState.Deleting));
+        var mismatchedProvider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options,
+            mismatchedIdVerifier);
+
+        await Assert.ThrowsAsync<Agent37DeletionRefusedException>(() =>
+            mismatchedProvider.DeleteAsync(id, nonemptyReceipt, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task T19_H11_DeleteAndSleepAcks_FailClosedOnDeletedFalseMissingFlagNonSleepingStatusOrMismatchedId()
+    {
+        var options = CreateOptions();
+        var id = new SandboxExternalId(TestInstanceId);
+
+        // 1. DELETE with deleted: false -> UncertainOutcome
+        var deleteFalseHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent($$"""{"id":"{{TestInstanceId}}","deleted":false}""", Encoding.UTF8, "application/json")
+        });
+        var mgmtFalse = new Agent37ManagementClient(new HttpClient(deleteFalseHandler), options);
+        var deleteFalseEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmtFalse.DeleteInstanceAsync(id, CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.UncertainOutcome, deleteFalseEx.Code);
+        Assert.Equal("delete_not_confirmed", deleteFalseEx.RawCode);
+
+        // 2. DELETE missing 'deleted' flag -> ProtocolError
+        var deleteMissingFlagHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent($$"""{"id":"{{TestInstanceId}}"}""", Encoding.UTF8, "application/json")
+        });
+        var mgmtMissing = new Agent37ManagementClient(new HttpClient(deleteMissingFlagHandler), options);
+        var deleteMissingEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmtMissing.DeleteInstanceAsync(id, CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.ProtocolError, deleteMissingEx.Code);
+        Assert.Equal("missing_deleted_flag", deleteMissingEx.RawCode);
+
+        // 3. DELETE returning mismatched instance ID -> ProtocolError
+        var deleteMismatchHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"id":"other99999","deleted":true}""", Encoding.UTF8, "application/json")
+        });
+        var mgmtDeleteMismatch = new Agent37ManagementClient(new HttpClient(deleteMismatchHandler), options);
+        var deleteMismatchEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmtDeleteMismatch.DeleteInstanceAsync(id, CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.ProtocolError, deleteMismatchEx.Code);
+        Assert.Equal("instance_id_mismatch", deleteMismatchEx.RawCode);
+
+        // 4. SLEEP returning mismatched instance ID -> ProtocolError
+        var sleepMismatchHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"id":"other99999","status":"sleeping"}""", Encoding.UTF8, "application/json")
+        });
+        var mgmtSleepMismatch = new Agent37ManagementClient(new HttpClient(sleepMismatchHandler), options);
+        var sleepMismatchEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmtSleepMismatch.SleepInstanceAsync(id, CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.ProtocolError, sleepMismatchEx.Code);
+        Assert.Equal("instance_id_mismatch", sleepMismatchEx.RawCode);
+
+        // 5. SLEEP returning non-sleeping status ("running") -> UncertainOutcome
+        var sleepRunningHandler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent($$"""{"id":"{{TestInstanceId}}","status":"running"}""", Encoding.UTF8, "application/json")
+        });
+        var mgmtSleepRunning = new Agent37ManagementClient(new HttpClient(sleepRunningHandler), options);
+        var sleepRunningEx = await Assert.ThrowsAsync<Agent37ApiException>(() =>
+            mgmtSleepRunning.SleepInstanceAsync(id, CancellationToken.None));
+        Assert.Equal(Agent37ErrorCode.UncertainOutcome, sleepRunningEx.Code);
+        Assert.Equal("sleep_not_confirmed", sleepRunningEx.RawCode);
+    }
+
+    [Fact]
+    public async Task T19_M12_CreateAsync_TransmitsAllowlistedBuilderEnvWithoutBootstrapToken_AndRejectsForbiddenSecrets()
+    {
+        using var fixture = LoadFixture("agent37_create_201.json");
+        var handler = new FakeHttpMessageHandler(_ =>
+            BuildResponseFromFixtureElement(fixture.RootElement.GetProperty("response")));
+
+        var options = CreateOptions();
+        var provider = new Agent37SandboxProvider(
+            new Agent37ManagementClient(new HttpClient(handler), options),
+            new Agent37GuestClient(new HttpClient(handler), options),
+            options,
+            timeProvider: new FakeTimeProvider(FixedNow));
+
+        // 1. Builder request with BootstrapEnrollmentToken == null MUST still transmit NOE_BUILDER_MODE=1, NOE_ROLE=builder, and allowlisted env in wire 'env'
+        var builderReq = CreateDefaultRequest(bootstrapToken: null) with
+        {
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["NOE_BUILDER_MODE"] = "1",
+                ["NOE_ROLE"] = "builder",
+                ["noe_mesh_enrollment"] = "disabled",
+                ["env.DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+                ["env.DEBIAN_FRONTEND"] = "noninteractive"
+            }
+        };
+
+        await provider.CreateAsync(builderReq, TestIdempotencyKey, CancellationToken.None);
+
+        CapturedRequest captured = Assert.Single(handler.Requests);
+        using var body = JsonDocument.Parse(captured.Body!);
+        JsonElement envEl = body.RootElement.GetProperty("env");
+        Assert.Equal("1", envEl.GetProperty("NOE_BUILDER_MODE").GetString());
+        Assert.Equal("builder", envEl.GetProperty("NOE_ROLE").GetString());
+        Assert.Equal("1", envEl.GetProperty("DOTNET_CLI_TELEMETRY_OPTOUT").GetString());
+        Assert.Equal("noninteractive", envEl.GetProperty("DEBIAN_FRONTEND").GetString());
+        Assert.False(envEl.TryGetProperty("NOE_BOOTSTRAP_TOKEN", out _));
+
+        // 2. Forbidden secrets or Agent 37 reserved env vars MUST be rejected with zero HTTP calls
+        var forbiddenSecretReq = CreateDefaultRequest(bootstrapToken: null) with
+        {
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["NOE_BUILDER_MODE"] = "1",
+                ["env.OPENAI_API_KEY"] = "sk-forbidden-secret"
+            }
+        };
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            provider.CreateAsync(forbiddenSecretReq, TestIdempotencyKey, CancellationToken.None));
+
+        var reservedVarReq = CreateDefaultRequest(bootstrapToken: null) with
+        {
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["NOE_BUILDER_MODE"] = "1",
+                ["env.AGENT37_INSTANCE_ID"] = "spoofed"
+            }
+        };
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            provider.CreateAsync(reservedVarReq, TestIdempotencyKey, CancellationToken.None));
+
+        // 3. Combining builder mode with a non-null bootstrap token MUST fail closed
+        var tokenInBuilderReq = CreateDefaultRequest(bootstrapToken: "noe_boot_forbidden_in_builder") with
+        {
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["NOE_BUILDER_MODE"] = "1",
+                ["NOE_ROLE"] = "builder"
+            }
+        };
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            provider.CreateAsync(tokenInBuilderReq, TestIdempotencyKey, CancellationToken.None));
+
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("/health")]
+    [InlineData("/health/")]
+    [InlineData("/health//")]
+    [InlineData("/health?foo")]
+    [InlineData("/health?x=1")]
+    [InlineData("/health/?x=1")]
+    [InlineData("/health#bar")]
+    [InlineData("/health/#y")]
+    [InlineData("/HEALTH?foo=1#bar")]
+    [InlineData("/%68ealth?foo=1")]
+    public void T19_L1_ValidateGuestPath_RejectsHealthWithQueryFragmentSlashesOrEncoding(string reservedPath)
+    {
+        Assert.Throws<ArgumentException>(() => Agent37IdValidator.ValidateGuestPath(reservedPath));
+    }
+
+    [Theory]
+    [InlineData("/_noe/livez")]
+    [InlineData("/_noe/readyz?verbose=1")]
+    [InlineData("/_noe/health")]
+    [InlineData("/healthz")]
+    public void T19_L1_ValidateGuestPath_PermitsNonReservedPathsWithQuery(string allowedPath)
+    {
+        Assert.Equal(allowedPath, Agent37IdValidator.ValidateGuestPath(allowedPath));
+    }
+
     private sealed record CapturedRequest(
         HttpMethod Method,
         Uri? Uri,
@@ -1258,5 +1489,14 @@ public sealed class Agent37ClientTests
 
         public Task<bool> IsVerifiedAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
             Task.FromResult(_approved.Contains((id.Value, receiptId.Value)));
+    }
+
+    private sealed class StubGenerationBoundVerifier(DeletionReceiptVerification response) : IGenerationBoundDeletionReceiptVerifier
+    {
+        public Task<bool> IsVerifiedAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
+            Task.FromResult(response.IsVerified && response.ExternalId == id && response.State == SandboxState.Deleting);
+
+        public Task<DeletionReceiptVerification> VerifyAuthorizationAsync(SandboxExternalId id, DeletionReceiptId receiptId, CancellationToken ct) =>
+            Task.FromResult(response);
     }
 }

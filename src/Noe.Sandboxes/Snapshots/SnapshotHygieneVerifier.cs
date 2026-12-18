@@ -189,7 +189,8 @@ public sealed class SnapshotHygieneVerifier
     private readonly ISandboxProvider _provider;
     private readonly IHygieneProbeRunner _probeRunner;
     private readonly SnapshotHygieneOptions _options;
-    private readonly IBuilderDeletionReceiptIssuer? _receiptIssuer;
+    private readonly IEphemeralSandboxRegistry _ephemeralRegistry;
+    private readonly IBuilderDeletionReceiptIssuer _receiptIssuer;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SnapshotHygieneVerifier>? _logger;
 
@@ -199,13 +200,15 @@ public sealed class SnapshotHygieneVerifier
         SnapshotHygieneOptions? options = null,
         IBuilderDeletionReceiptIssuer? receiptIssuer = null,
         TimeProvider? timeProvider = null,
-        ILogger<SnapshotHygieneVerifier>? logger = null)
+        ILogger<SnapshotHygieneVerifier>? logger = null,
+        IEphemeralSandboxRegistry? ephemeralRegistry = null)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _probeRunner = probeRunner ?? throw new ArgumentNullException(nameof(probeRunner));
         _options = options ?? new SnapshotHygieneOptions();
-        _receiptIssuer = receiptIssuer;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _ephemeralRegistry = ephemeralRegistry ?? new InMemoryEphemeralSandboxRegistry();
+        _receiptIssuer = receiptIssuer ?? new EphemeralDeletionReceiptVerifier(_ephemeralRegistry, _timeProvider);
         _logger = logger;
     }
 
@@ -544,6 +547,19 @@ public sealed class SnapshotHygieneVerifier
             .CreateAsync(createRequest, idempotencyKey, ct)
             .ConfigureAwait(false);
 
+        JournalGeneration childGeneration = created.Sandbox.Generation.Value > 0
+            ? created.Sandbox.Generation
+            : new JournalGeneration(1);
+        await _ephemeralRegistry.RegisterAsync(
+            new EphemeralSandboxRecord(
+                LocalId: created.Sandbox.SandboxId,
+                ExternalId: created.Sandbox.ExternalId,
+                Generation: childGeneration,
+                Purpose: EphemeralSandboxPurposes.HygieneProbe,
+                ZeroHostedWork: true,
+                CreatedAtUtc: _timeProvider.GetUtcNow()),
+            CancellationToken.None).ConfigureAwait(false);
+
         spawnedChildren.Add((created.Sandbox.SandboxId, created.Sandbox.ExternalId));
         return created.Sandbox;
     }
@@ -552,17 +568,39 @@ public sealed class SnapshotHygieneVerifier
     {
         try
         {
-            DeletionReceiptId receipt = _receiptIssuer is not null
-                ? await _receiptIssuer.IssueEphemeralReceiptAsync(sandboxId, externalId, "hygiene-probe", CancellationToken.None).ConfigureAwait(false)
-                : new DeletionReceiptId($"hygiene-probe-{sandboxId.Value}");
+            DeletionReceiptId receipt = await _receiptIssuer
+                .IssueEphemeralReceiptAsync(
+                    sandboxId,
+                    externalId,
+                    EphemeralSandboxPurposes.HygieneProbe,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
 
             await _provider.DeleteAsync(externalId, receipt, CancellationToken.None).ConfigureAwait(false);
+            await _ephemeralRegistry
+                .MarkDeletedAsync(externalId, _timeProvider.GetUtcNow(), CancellationToken.None)
+                .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
+            try
+            {
+                await _ephemeralRegistry
+                    .RecordDeleteFailureAsync(externalId, ex.Message, _timeProvider.GetUtcNow(), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception recordEx)
+            {
+                _logger?.LogError(
+                    recordEx,
+                    "Failed to record pending retry for failed hygiene child cleanup {ExternalId} ({SandboxId}).",
+                    externalId.Value,
+                    sandboxId.Value);
+            }
+
             _logger?.LogWarning(
                 ex,
-                "Failed to tear down ephemeral hygiene child sandbox {ExternalId} ({SandboxId}).",
+                "Failed to tear down ephemeral hygiene child sandbox {ExternalId} ({SandboxId}); recorded in ephemeral registry for retry.",
                 externalId.Value,
                 sandboxId.Value);
         }

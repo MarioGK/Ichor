@@ -85,16 +85,44 @@ public static class Agent37ServiceCollectionExtensions
             return new Agent37WebhookVerifier(timeProvider, opts.WebhookReplayWindow);
         });
 
-        services.AddSingleton(sp => new Agent37SandboxProvider(
-            sp.GetRequiredService<Agent37ManagementClient>(),
-            sp.GetRequiredService<Agent37GuestClient>(),
-            sp.GetRequiredService<Agent37ClientOptions>(),
-            sp.GetService<IDeletionReceiptVerifier>(),
-            sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp =>
+        {
+            IDeletionReceiptVerifier verifier = ResolveDeletionReceiptVerifier(sp);
+            return new Agent37SandboxProvider(
+                sp.GetRequiredService<Agent37ManagementClient>(),
+                sp.GetRequiredService<Agent37GuestClient>(),
+                sp.GetRequiredService<Agent37ClientOptions>(),
+                verifier,
+                sp.GetRequiredService<TimeProvider>());
+        });
 
         services.AddSingleton<ISandboxProvider>(sp => sp.GetRequiredService<Agent37SandboxProvider>());
 
         return services;
+    }
+
+    private static IDeletionReceiptVerifier ResolveDeletionReceiptVerifier(IServiceProvider sp)
+    {
+        var verifiers = new List<IDeletionReceiptVerifier>();
+
+        foreach (IDeletionReceiptVerifier primary in sp.GetServices<IDeletionReceiptVerifier>())
+        {
+            if (primary is not null && primary is not RejectAllDeletionReceiptVerifier && !verifiers.Contains(primary))
+                verifiers.Add(primary);
+        }
+
+        foreach (ISupplementalDeletionReceiptVerifier supplemental in sp.GetServices<ISupplementalDeletionReceiptVerifier>())
+        {
+            if (supplemental is not null && !verifiers.Contains(supplemental))
+                verifiers.Add(supplemental);
+        }
+
+        return verifiers.Count switch
+        {
+            0 => RejectAllDeletionReceiptVerifier.Instance,
+            1 => verifiers[0],
+            _ => new CompositeDeletionReceiptVerifier(verifiers)
+        };
     }
 
     public static SocketsHttpHandler CreateNoRedirectSocketsHandler() =>

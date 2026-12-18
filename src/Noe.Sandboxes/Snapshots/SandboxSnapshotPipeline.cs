@@ -20,7 +20,8 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
     private readonly TimeProvider _timeProvider;
     private readonly ISnapshotWarningSink? _warningSink;
     private readonly ISnapshotArtifactCleaner? _artifactCleaner;
-    private readonly IBuilderDeletionReceiptIssuer? _receiptIssuer;
+    private readonly IEphemeralSandboxRegistry _ephemeralRegistry;
+    private readonly IBuilderDeletionReceiptIssuer _receiptIssuer;
     private readonly ILogger<SandboxSnapshotPipeline>? _logger;
 
     public SandboxSnapshotPipeline(
@@ -32,7 +33,8 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
         ISnapshotWarningSink? warningSink = null,
         ISnapshotArtifactCleaner? artifactCleaner = null,
         IBuilderDeletionReceiptIssuer? receiptIssuer = null,
-        ILogger<SandboxSnapshotPipeline>? logger = null)
+        ILogger<SandboxSnapshotPipeline>? logger = null,
+        IEphemeralSandboxRegistry? ephemeralRegistry = null)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _options = options ?? new SnapshotPipelineOptions();
@@ -44,7 +46,8 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
         _timeProvider = timeProvider ?? TimeProvider.System;
         _warningSink = warningSink;
         _artifactCleaner = artifactCleaner;
-        _receiptIssuer = receiptIssuer;
+        _ephemeralRegistry = ephemeralRegistry ?? new InMemoryEphemeralSandboxRegistry();
+        _receiptIssuer = receiptIssuer ?? new EphemeralDeletionReceiptVerifier(_ephemeralRegistry, _timeProvider);
         _logger = logger;
 
         _hygieneVerifier = hygieneVerifier ?? new SnapshotHygieneVerifier(
@@ -52,7 +55,9 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
             new DefaultProviderHygieneProbeRunner(_provider),
             _options.Hygiene,
             _receiptIssuer,
-            _timeProvider);
+            _timeProvider,
+            logger: null,
+            ephemeralRegistry: _ephemeralRegistry);
     }
 
     /// <inheritdoc />
@@ -154,6 +159,19 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
                 .CreateAsync(builderCreateRequest, idempotencyKey, ct)
                 .ConfigureAwait(false);
             builderExternalId = created.Sandbox.ExternalId;
+
+            JournalGeneration builderGeneration = created.Sandbox.Generation.Value > 0
+                ? created.Sandbox.Generation
+                : new JournalGeneration(1);
+            await _ephemeralRegistry.RegisterAsync(
+                new EphemeralSandboxRecord(
+                    LocalId: created.Sandbox.SandboxId,
+                    ExternalId: created.Sandbox.ExternalId,
+                    Generation: builderGeneration,
+                    Purpose: EphemeralSandboxPurposes.GoldenSnapshotBuilder,
+                    ZeroHostedWork: true,
+                    CreatedAtUtc: _timeProvider.GetUtcNow()),
+                CancellationToken.None).ConfigureAwait(false);
 
             if (buildOptions?.WarmupAction is not null)
                 await buildOptions.WarmupAction(created.Sandbox, ct).ConfigureAwait(false);
@@ -626,23 +644,91 @@ public sealed class SandboxSnapshotPipeline : ISandboxSnapshotPipeline
             EstimatedMonthlySavingsUsd: totalMonthlySavingsUsd);
     }
 
+    /// <summary>
+    /// Lists ephemeral builder and hygiene sandboxes whose teardown failed and are awaiting retry cleanup (T19-H10).
+    /// </summary>
+    public ValueTask<IReadOnlyList<EphemeralSandboxRecord>> ListPendingEphemeralCleanupsAsync(CancellationToken ct = default) =>
+        _ephemeralRegistry.ListPendingCleanupAsync(ct);
+
+    /// <summary>
+    /// Retries deletion for all ephemeral builder and hygiene sandboxes recorded as pending cleanup in
+    /// <see cref="IEphemeralSandboxRegistry"/>, returning the count successfully deleted (T19-H10).
+    /// </summary>
+    public async ValueTask<int> RetryPendingEphemeralCleanupsAsync(CancellationToken ct = default)
+    {
+        IReadOnlyList<EphemeralSandboxRecord> pending = await _ephemeralRegistry
+            .ListPendingCleanupAsync(ct)
+            .ConfigureAwait(false);
+
+        int deletedCount = 0;
+        foreach (EphemeralSandboxRecord record in pending)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                DeletionReceiptId receipt = await _receiptIssuer
+                    .IssueEphemeralReceiptAsync(record.LocalId, record.ExternalId, record.Purpose, ct)
+                    .ConfigureAwait(false);
+                await _provider.DeleteAsync(record.ExternalId, receipt, ct).ConfigureAwait(false);
+                await _ephemeralRegistry
+                    .MarkDeletedAsync(record.ExternalId, _timeProvider.GetUtcNow(), CancellationToken.None)
+                    .ConfigureAwait(false);
+                deletedCount++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                await _ephemeralRegistry
+                    .RecordDeleteFailureAsync(record.ExternalId, ex.Message, _timeProvider.GetUtcNow(), CancellationToken.None)
+                    .ConfigureAwait(false);
+                _logger?.LogWarning(
+                    ex,
+                    "Retry cleanup failed for ephemeral sandbox {ExternalId} ({SandboxId}, purpose={Purpose}); retained for future retry.",
+                    record.ExternalId.Value,
+                    record.LocalId.Value,
+                    record.Purpose);
+            }
+        }
+
+        return deletedCount;
+    }
+
     private async Task CleanupBuilderBestEffortAsync(SandboxId builderSandboxId, SandboxExternalId builderExternalId)
     {
         try
         {
-            DeletionReceiptId receipt = _receiptIssuer is not null
-                ? await _receiptIssuer
-                    .IssueEphemeralReceiptAsync(builderSandboxId, builderExternalId, "golden-snapshot-builder", CancellationToken.None)
-                    .ConfigureAwait(false)
-                : new DeletionReceiptId($"builder-ephemeral-{builderSandboxId.Value}");
+            DeletionReceiptId receipt = await _receiptIssuer
+                .IssueEphemeralReceiptAsync(
+                    builderSandboxId,
+                    builderExternalId,
+                    EphemeralSandboxPurposes.GoldenSnapshotBuilder,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
 
             await _provider.DeleteAsync(builderExternalId, receipt, CancellationToken.None).ConfigureAwait(false);
+            await _ephemeralRegistry
+                .MarkDeletedAsync(builderExternalId, _timeProvider.GetUtcNow(), CancellationToken.None)
+                .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
+            try
+            {
+                await _ephemeralRegistry
+                    .RecordDeleteFailureAsync(builderExternalId, ex.Message, _timeProvider.GetUtcNow(), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception recordEx)
+            {
+                _logger?.LogError(
+                    recordEx,
+                    "Failed to record pending retry for failed builder cleanup {ExternalId} ({SandboxId}).",
+                    builderExternalId.Value,
+                    builderSandboxId.Value);
+            }
+
             _logger?.LogWarning(
                 ex,
-                "Failed to clean up ephemeral builder sandbox {ExternalId} ({SandboxId}).",
+                "Failed to clean up ephemeral builder sandbox {ExternalId} ({SandboxId}); recorded in ephemeral registry for retry.",
                 builderExternalId.Value,
                 builderSandboxId.Value);
         }

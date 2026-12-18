@@ -376,6 +376,17 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
 
             SandboxReservation r = record.Reservation;
 
+            // Transactional lifecycle guard (T19-H6): recheck sandbox state, generation, and active evacuation holds
+            // inside the same SQLite write transaction before committing the reservation.
+            if (r.SandboxId is { } targetSandboxId)
+            {
+                var lifecycleCheck = await SqlitePlacementLifecycleGuard
+                    .VerifySandboxEligible_NoLockAsync(conn, tx, targetSandboxId, record.ExpectedSandboxGeneration, nowMs, token)
+                    .ConfigureAwait(false);
+                if (!lifecycleCheck.IsEligible)
+                    return false;
+            }
+
             await using (var insertCmd = conn.CreateCommand())
             {
                 insertCmd.Transaction = tx;

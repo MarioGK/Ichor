@@ -1,5 +1,6 @@
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
+using Noe.Sandboxes.Agent37;
 
 namespace Noe.Sandboxes.Snapshots;
 
@@ -92,7 +93,8 @@ public static class BuilderCredentialGuard
         "_PASSWORD",
         "_CREDENTIAL",
         "_CREDENTIALS",
-        "_PAT"
+        "_PAT",
+        "_TOKEN"
     ];
 
     private static readonly string[] ForbiddenEnvPrefixes =
@@ -188,8 +190,9 @@ public static class BuilderCredentialGuard
             if (string.IsNullOrWhiteSpace(rawKey))
                 continue;
 
+            bool isEnvPrefixed = HasSettingEnvPrefix(rawKey);
             string key = NormalizeSettingKey(rawKey);
-            NoeResult<bool> entryResult = ValidateSingleEntry(rawKey, key, value, source: "SnapshotBuildRequest.Stamp.TemplateSettings");
+            NoeResult<bool> entryResult = ValidateSingleEntry(rawKey, key, value, source: "SnapshotBuildRequest.Stamp.TemplateSettings", requireValidEnvVarName: isEnvPrefixed);
             if (!entryResult.IsSuccess)
                 return entryResult;
         }
@@ -198,7 +201,7 @@ public static class BuilderCredentialGuard
     }
 
     /// <summary>
-    /// Validates an explicit builder environment map for forbidden credential or mesh keys.
+    /// Validates an explicit builder environment map for forbidden credential, mesh, or Agent 37 reserved keys.
     /// </summary>
     public static NoeResult<bool> ValidateBuilderEnvironment(IReadOnlyDictionary<string, string>? environment)
     {
@@ -211,12 +214,166 @@ public static class BuilderCredentialGuard
                 return NoeResult<bool>.Failure(NoeErrorCode.ValidationFailed, "Builder environment variable name cannot be empty.");
 
             string key = NormalizeSettingKey(rawKey);
-            NoeResult<bool> entryResult = ValidateSingleEntry(rawKey, key, value, source: "builder environment");
+            NoeResult<bool> entryResult = ValidateSingleEntry(rawKey, key, value, source: "builder environment", requireValidEnvVarName: true);
             if (!entryResult.IsSuccess)
                 return entryResult;
         }
 
         return NoeResult<bool>.Success(true);
+    }
+
+    /// <summary>
+    /// Builds the validated, allowlisted builder environment dictionary to transmit in Agent 37's
+    /// <c>env</c> field (always including <c>NOE_BUILDER_MODE=1</c> and <c>NOE_ROLE=builder</c>, T19-M12).
+    /// Fails closed on any forbidden credential, mesh, or reserved env var.
+    /// </summary>
+    public static NoeResult<IReadOnlyDictionary<string, string>> BuildValidatedBuilderEnvironment(
+        SnapshotBuildRequest request,
+        IReadOnlyDictionary<string, string>? defaultBuilderEnvironment,
+        IReadOnlyDictionary<string, string>? perBuildEnvironment)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        NoeResult<bool> defaultValidation = ValidateBuilderEnvironment(defaultBuilderEnvironment);
+        if (!defaultValidation.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(defaultValidation.Error);
+
+        NoeResult<bool> perBuildValidation = ValidateBuilderEnvironment(perBuildEnvironment);
+        if (!perBuildValidation.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(perBuildValidation.Error);
+
+        NoeResult<bool> settingsValidation = ValidateTemplateSettings(request.Stamp.TemplateSettings);
+        if (!settingsValidation.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(settingsValidation.Error);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        if (request.Stamp.TemplateSettings is not null)
+        {
+            foreach ((string rawKey, string value) in request.Stamp.TemplateSettings)
+            {
+                if (!HasSettingEnvPrefix(rawKey))
+                    continue;
+
+                env[NormalizeSettingKey(rawKey)] = value;
+            }
+        }
+
+        if (defaultBuilderEnvironment is not null)
+        {
+            foreach ((string key, string value) in defaultBuilderEnvironment)
+                env[NormalizeSettingKey(key)] = value;
+        }
+
+        if (perBuildEnvironment is not null)
+        {
+            foreach ((string key, string value) in perBuildEnvironment)
+                env[NormalizeSettingKey(key)] = value;
+        }
+
+        env[BuilderModeEnvKey] = BuilderModeEnabledValue;
+        env[RoleEnvKey] = SnapshotPipelineOptions.DefaultBuilderRole;
+
+        NoeResult<bool> finalValidation = ValidateBuilderEnvironment(env);
+        if (!finalValidation.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(finalValidation.Error);
+
+        return NoeResult<IReadOnlyDictionary<string, string>>.Success(env);
+    }
+
+    /// <summary>
+    /// Extracts and strictly validates allowlisted builder environment variables from a create request's
+    /// metadata and/or explicit builder environment override for transmission in Agent 37 <c>env</c> (T19-M12).
+    /// Returns <c>null</c> when the request is not a builder request and supplies no builder env pass-through.
+    /// </summary>
+    public static NoeResult<IReadOnlyDictionary<string, string>?> ExtractValidatedBuilderEnvironment(
+        IReadOnlyDictionary<string, string>? metadata,
+        IReadOnlyDictionary<string, string>? explicitBuilderEnvironment = null)
+    {
+        NoeResult<bool> explicitValidation = ValidateBuilderEnvironment(explicitBuilderEnvironment);
+        if (!explicitValidation.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>?>.Failure(explicitValidation.Error);
+
+        var extracted = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool isBuilderRequest = explicitBuilderEnvironment is { Count: > 0 };
+
+        if (metadata is not null)
+        {
+            foreach ((string rawKey, string value) in metadata)
+            {
+                if (string.IsNullOrWhiteSpace(rawKey))
+                    continue;
+
+                if (HasSettingEnvPrefix(rawKey))
+                {
+                    isBuilderRequest = true;
+                    string key = NormalizeSettingKey(rawKey);
+                    NoeResult<bool> entry = ValidateSingleEntry(rawKey, key, value, source: "create request metadata", requireValidEnvVarName: true);
+                    if (!entry.IsSuccess)
+                        return NoeResult<IReadOnlyDictionary<string, string>?>.Failure(entry.Error);
+
+                    extracted[key] = value;
+                    continue;
+                }
+
+                if (string.Equals(rawKey, BuilderModeEnvKey, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawKey, "noe_builder_mode", StringComparison.OrdinalIgnoreCase))
+                {
+                    isBuilderRequest = true;
+                    NoeResult<bool> modeCheck = ValidateSingleEntry(rawKey, BuilderModeEnvKey, value, source: "create request metadata", requireValidEnvVarName: true);
+                    if (!modeCheck.IsSuccess)
+                        return NoeResult<IReadOnlyDictionary<string, string>?>.Failure(modeCheck.Error);
+
+                    extracted[BuilderModeEnvKey] = BuilderModeEnabledValue;
+                    continue;
+                }
+
+                if (string.Equals(rawKey, RoleEnvKey, StringComparison.OrdinalIgnoreCase) ||
+                    (string.Equals(rawKey, "noe_role", StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(value?.Trim(), SnapshotPipelineOptions.DefaultBuilderRole, StringComparison.OrdinalIgnoreCase)))
+                {
+                    isBuilderRequest = true;
+                    NoeResult<bool> roleCheck = ValidateSingleEntry(rawKey, RoleEnvKey, value, source: "create request metadata", requireValidEnvVarName: true);
+                    if (!roleCheck.IsSuccess)
+                        return NoeResult<IReadOnlyDictionary<string, string>?>.Failure(roleCheck.Error);
+
+                    extracted[RoleEnvKey] = SnapshotPipelineOptions.DefaultBuilderRole;
+                }
+            }
+
+            if (isBuilderRequest)
+            {
+                // In builder mode, also reject any mesh enrollment toggle or forbidden credential hidden in metadata.
+                foreach ((string rawKey, string value) in metadata)
+                {
+                    if (string.IsNullOrWhiteSpace(rawKey))
+                        continue;
+
+                    string key = NormalizeSettingKey(rawKey);
+                    NoeResult<bool> metaCheck = ValidateSingleEntry(rawKey, key, value, source: "builder metadata", requireValidEnvVarName: false);
+                    if (!metaCheck.IsSuccess)
+                        return NoeResult<IReadOnlyDictionary<string, string>?>.Failure(metaCheck.Error);
+                }
+            }
+        }
+
+        if (!isBuilderRequest)
+            return NoeResult<IReadOnlyDictionary<string, string>?>.Success(null);
+
+        if (explicitBuilderEnvironment is not null)
+        {
+            foreach ((string key, string value) in explicitBuilderEnvironment)
+                extracted[NormalizeSettingKey(key)] = value;
+        }
+
+        extracted[BuilderModeEnvKey] = BuilderModeEnabledValue;
+        extracted[RoleEnvKey] = SnapshotPipelineOptions.DefaultBuilderRole;
+
+        NoeResult<bool> finalCheck = ValidateBuilderEnvironment(extracted);
+        if (!finalCheck.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>?>.Failure(finalCheck.Error);
+
+        return NoeResult<IReadOnlyDictionary<string, string>?>.Success(extracted);
     }
 
     /// <summary>
@@ -230,17 +387,12 @@ public static class BuilderCredentialGuard
         IReadOnlyDictionary<string, string>? perBuildEnvironment,
         string? baseTemplateRef)
     {
-        NoeResult<bool> defaultValidation = ValidateBuilderEnvironment(defaultBuilderEnvironment);
-        if (!defaultValidation.IsSuccess)
-            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(defaultValidation.Error);
-
-        NoeResult<bool> perBuildValidation = ValidateBuilderEnvironment(perBuildEnvironment);
-        if (!perBuildValidation.IsSuccess)
-            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(perBuildValidation.Error);
-
-        NoeResult<bool> settingsValidation = ValidateTemplateSettings(request.Stamp.TemplateSettings);
-        if (!settingsValidation.IsSuccess)
-            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(settingsValidation.Error);
+        NoeResult<IReadOnlyDictionary<string, string>> validatedEnvResult = BuildValidatedBuilderEnvironment(
+            request,
+            defaultBuilderEnvironment,
+            perBuildEnvironment);
+        if (!validatedEnvResult.IsSuccess)
+            return NoeResult<IReadOnlyDictionary<string, string>>.Failure(validatedEnvResult.Error);
 
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -257,31 +409,39 @@ public static class BuilderCredentialGuard
         if (!string.IsNullOrWhiteSpace(baseTemplateRef))
             metadata["noe_template"] = baseTemplateRef.Trim();
 
-        if (defaultBuilderEnvironment is not null)
-        {
-            foreach ((string key, string value) in defaultBuilderEnvironment)
-                metadata[$"env.{NormalizeSettingKey(key)}"] = value;
-        }
-
-        if (perBuildEnvironment is not null)
-        {
-            foreach ((string key, string value) in perBuildEnvironment)
-                metadata[$"env.{NormalizeSettingKey(key)}"] = value;
-        }
-
-        metadata[$"env.{BuilderModeEnvKey}"] = BuilderModeEnabledValue;
-        metadata[$"env.{RoleEnvKey}"] = SnapshotPipelineOptions.DefaultBuilderRole;
+        foreach ((string key, string value) in validatedEnvResult.Value)
+            metadata[$"env.{key}"] = value;
 
         return NoeResult<IReadOnlyDictionary<string, string>>.Success(metadata);
     }
 
-    private static NoeResult<bool> ValidateSingleEntry(string rawKey, string normalizedKey, string? value, string source)
+    private static NoeResult<bool> ValidateSingleEntry(
+        string rawKey,
+        string normalizedKey,
+        string? value,
+        string source,
+        bool requireValidEnvVarName = false)
     {
         if (IsForbiddenEnvVar(normalizedKey))
         {
             return NoeResult<bool>.Failure(
                 NoeErrorCode.PolicyDenied,
                 $"Credential-free builder refused forbidden variable '{rawKey}' in {source} (Astra H11).");
+        }
+
+        if (requireValidEnvVarName)
+        {
+            try
+            {
+                Agent37IdValidator.ValidateEnvVarName(normalizedKey, nameof(rawKey));
+            }
+            catch (ArgumentException ex)
+            {
+                bool isReserved = ex.Message.Contains("reserved", StringComparison.OrdinalIgnoreCase);
+                return NoeResult<bool>.Failure(
+                    isReserved ? NoeErrorCode.PolicyDenied : NoeErrorCode.ValidationFailed,
+                    $"Credential-free builder refused invalid or reserved env variable '{rawKey}' in {source}: {ex.Message}");
+            }
         }
 
         if (string.Equals(normalizedKey, BuilderModeEnvKey, StringComparison.OrdinalIgnoreCase) &&
@@ -312,6 +472,18 @@ public static class BuilderCredentialGuard
         }
 
         return NoeResult<bool>.Success(true);
+    }
+
+    private static bool HasSettingEnvPrefix(string key)
+    {
+        string trimmed = key.Trim();
+        foreach (string prefix in SettingEnvPrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsTruthyMeshValue(string? value)
