@@ -170,6 +170,10 @@ public sealed class DirectApiWireSerializer
                 {
                     fn["description"] = tool.Description;
                 }
+                if (wireProfile.StrictToolSchemas)
+                {
+                    fn["strict"] = true;
+                }
 
                 toolArray.Add(new JsonObject
                 {
@@ -360,6 +364,7 @@ public sealed class DirectApiWireSerializer
                     ["type"] = "function",
                     ["name"] = tool.Name,
                     ["parameters"] = ParseJsonNodeOrEmptyObject(tool.ParametersJson),
+                    ["strict"] = wireProfile.StrictToolSchemas,
                 };
                 if (!string.IsNullOrWhiteSpace(tool.Description))
                 {

@@ -1072,6 +1072,276 @@ public sealed class DirectApiAdapterTests
         Assert.Equal(TurnStopReason.MaxTokens, done.StopReason);
     }
 
+    [Fact]
+    public async Task WireSerializer_StrictToolSchemas_EmitsStrictOnChatCompletionsAndResponses()
+    {
+        var serializer = new DirectApiWireSerializer();
+        var tools = new[]
+        {
+            new DirectApiToolDefinition(
+                "read_file",
+                "Reads a file.",
+                """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}"""),
+        };
+        var messages = new[] { new DirectApiMessage(DirectApiRole.User, "hi") };
+        var asOf = new DateOnly(2026, 12, 18);
+
+        // Chat Completions with StrictToolSchemas == true -> function.strict == true
+        var chatStrictProfile = serializer.ResolveWireProfile(KnownModels.DeepSeekFlash, "deepseek", asOf);
+        Assert.True(chatStrictProfile.StrictToolSchemas);
+        using var chatStrictReq = serializer.BuildRequest(
+            new DirectApiOptions { BaseAddress = new Uri("https://api.deepseek.com"), EndpointKey = "deepseek" },
+            chatStrictProfile, messages, tools, SecretApiKey, ReasoningEffort.Medium, 1024, attemptNumber: 1);
+        var chatStrictJson = JsonNode.Parse(await chatStrictReq.Content!.ReadAsStringAsync())!.AsObject();
+        var chatStrictFn = chatStrictJson["tools"]![0]!["function"]!.AsObject();
+        Assert.True(chatStrictFn["strict"]!.GetValue<bool>());
+
+        // Chat Completions with StrictToolSchemas == false -> omits function.strict
+        var chatNonStrictProfile = chatStrictProfile with { StrictToolSchemas = false };
+        using var chatNonStrictReq = serializer.BuildRequest(
+            new DirectApiOptions { BaseAddress = new Uri("https://api.deepseek.com"), EndpointKey = "deepseek" },
+            chatNonStrictProfile, messages, tools, SecretApiKey, ReasoningEffort.Medium, 1024, attemptNumber: 1);
+        var chatNonStrictJson = JsonNode.Parse(await chatNonStrictReq.Content!.ReadAsStringAsync())!.AsObject();
+        var chatNonStrictFn = chatNonStrictJson["tools"]![0]!["function"]!.AsObject();
+        Assert.Null(chatNonStrictFn["strict"]);
+
+        // StatelessResponses with StrictToolSchemas == true -> tool.strict == true
+        var respStrictProfile = serializer.ResolveWireProfile(KnownModels.MuseEmber, "google-vertex", asOf);
+        Assert.True(respStrictProfile.StrictToolSchemas);
+        using var respStrictReq = serializer.BuildRequest(
+            new DirectApiOptions { BaseAddress = new Uri("https://vertex.example"), EndpointKey = "google-vertex" },
+            respStrictProfile, messages, tools, SecretApiKey, ReasoningEffort.Medium, 1024, attemptNumber: 1);
+        var respStrictJson = JsonNode.Parse(await respStrictReq.Content!.ReadAsStringAsync())!.AsObject();
+        Assert.True(respStrictJson["tools"]![0]!["strict"]!.GetValue<bool>());
+
+        // Responses with StrictToolSchemas == true and == false -> explicit true / false matching OpenAI Responses contract
+        var openaiStrictProfile = serializer.ResolveWireProfile(KnownModels.GptAstra, "openai", asOf);
+        Assert.True(openaiStrictProfile.StrictToolSchemas);
+        using var openaiStrictReq = serializer.BuildRequest(
+            new DirectApiOptions { BaseAddress = new Uri("https://api.openai.com"), EndpointKey = "openai" },
+            openaiStrictProfile, messages, tools, SecretApiKey, ReasoningEffort.Medium, 1024, attemptNumber: 1);
+        var openaiStrictJson = JsonNode.Parse(await openaiStrictReq.Content!.ReadAsStringAsync())!.AsObject();
+        Assert.True(openaiStrictJson["tools"]![0]!["strict"]!.GetValue<bool>());
+
+        var openaiNonStrictProfile = openaiStrictProfile with { StrictToolSchemas = false };
+        using var openaiNonStrictReq = serializer.BuildRequest(
+            new DirectApiOptions { BaseAddress = new Uri("https://api.openai.com"), EndpointKey = "openai" },
+            openaiNonStrictProfile, messages, tools, SecretApiKey, ReasoningEffort.Medium, 1024, attemptNumber: 1);
+        var openaiNonStrictJson = JsonNode.Parse(await openaiNonStrictReq.Content!.ReadAsStringAsync())!.AsObject();
+        Assert.False(openaiNonStrictJson["tools"]![0]!["strict"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Aimd_Http200SseStream_SignalsSuccessOnlyAfterTurnCompleted_AndSignalsPressureOnInStreamErrorsAndPrematureEof()
+    {
+        var start = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+        // 1. Success is NOT recorded when HTTP 200 headers arrive or mid-stream; ONLY once after TurnCompleted.
+        {
+            var clock = new ManualTimeProvider(start);
+            var governor = new AimdConcurrencyGovernor(timeProvider: clock);
+            var instanceId = new ProviderInstanceId("aimd-stream-success");
+            governor.EnterProbing(instanceId.Value);
+            Assert.Equal(AimdPressurePhase.Probing, governor.GetState(instanceId.Value).Phase);
+            Assert.Equal(1, governor.GetState(instanceId.Value).Limit);
+
+            var sse = FormatSse(
+                (null, """{"id":"ok_1","choices":[{"index":0,"delta":{"content":"chunk"},"finish_reason":null}]}"""),
+                (null, """{"id":"ok_1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"""),
+                (null, "[DONE]"));
+            using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(sse))));
+            using var adapter = new DirectApiProviderAdapter(
+                new DirectApiOptions
+                {
+                    InstanceId = instanceId,
+                    BaseAddress = new Uri("https://api.deepseek.com"),
+                    EndpointKey = "deepseek",
+                    DefaultModel = KnownModels.DeepSeekFlash.Id,
+                    EffectiveDate = new DateOnly(2026, 12, 18),
+                },
+                new StaticApiKeyProvider(SecretApiKey),
+                httpClient,
+                aimdGovernor: governor,
+                timeProvider: clock);
+
+            var session = await adapter.OpenSessionAsync(
+                new OpenSessionRequest(new ThreadId("thread-aimd-ok"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                    new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+                CancellationToken.None);
+
+            var sawDelta = false;
+            var sawCompleted = false;
+            await foreach (var ev in adapter.RunTurnAsync(session, new TurnRequest(
+                new RunId("run-aimd-ok"), new CommandId("cmd-aimd-ok"), "hi",
+                [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true), CancellationToken.None))
+            {
+                if (ev is ProviderEvent.TextDelta)
+                {
+                    sawDelta = true;
+                    // Must still be Probing mid-stream (HTTP 200 headers must not have recorded Success).
+                    var midState = governor.GetState(instanceId.Value);
+                    Assert.Equal(AimdPressurePhase.Probing, midState.Phase);
+                    Assert.Equal(1, midState.Limit);
+                }
+                else if (ev is ProviderEvent.TurnCompleted)
+                {
+                    sawCompleted = true;
+                }
+            }
+
+            Assert.True(sawDelta);
+            Assert.True(sawCompleted);
+            // Recorded exactly once after stream completion -> Probing (1) transitions to Recovering (2).
+            var afterState = governor.GetState(instanceId.Value);
+            Assert.Equal(AimdPressurePhase.Recovering, afterState.Phase);
+            Assert.Equal(2, afterState.Limit);
+        }
+
+        // 2. HTTP 200 SSE stream with in-stream rate_limit / overloaded / timeout error or premature EOF:
+        //    must NEVER record Success and must record pressure instead.
+        var failureCases = new (string Name, string Sse, ProviderFailureKind ExpectedKind)[]
+        {
+            (
+                "in-stream-rate-limit",
+                FormatSse(
+                    (null, """{"id":"rl_1","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}"""),
+                    (null, """{"error":{"type":"rate_limit_error","code":"rate_limit","message":"Rate limit exceeded mid-stream"}}""")),
+                ProviderFailureKind.RateLimited),
+            (
+                "in-stream-overloaded",
+                FormatSse(
+                    (null, """{"error":{"type":"overloaded_error","code":"overloaded","message":"Upstream overloaded"}}""")),
+                ProviderFailureKind.Overloaded),
+            (
+                "in-stream-timeout",
+                FormatSse(
+                    (null, """{"error":{"type":"timeout_error","code":"timeout","message":"Upstream request timed out"}}""")),
+                ProviderFailureKind.Unknown),
+            (
+                "premature-eof",
+                FormatSse(
+                    (null, """{"id":"eof_1","choices":[{"index":0,"delta":{"content":"halfway"},"finish_reason":null}]}""")),
+                ProviderFailureKind.Transport),
+        };
+
+        foreach (var (name, sse, expectedKind) in failureCases)
+        {
+            // Verify both from Probing (no false recovery to Recovering, BlockedUntil advances) and from Healthy (drops to Probing).
+            foreach (var startProbing in new[] { true, false })
+            {
+                var clock = new ManualTimeProvider(start);
+                var governor = new AimdConcurrencyGovernor(timeProvider: clock);
+                var instanceId = new ProviderInstanceId($"aimd-{name}-{(startProbing ? "probing" : "healthy")}");
+                if (startProbing)
+                {
+                    governor.EnterProbing(instanceId.Value);
+                }
+
+                using var httpClient = new HttpClient(new FakeHttpHandler((_, _) => Task.FromResult(SseResponse(sse))));
+                using var adapter = new DirectApiProviderAdapter(
+                    new DirectApiOptions
+                    {
+                        InstanceId = instanceId,
+                        BaseAddress = new Uri("https://api.deepseek.com"),
+                        EndpointKey = "deepseek",
+                        DefaultModel = KnownModels.DeepSeekFlash.Id,
+                        EffectiveDate = new DateOnly(2026, 12, 18),
+                    },
+                    new StaticApiKeyProvider(SecretApiKey),
+                    httpClient,
+                    aimdGovernor: governor,
+                    timeProvider: clock);
+
+                var session = await adapter.OpenSessionAsync(
+                    new OpenSessionRequest(new ThreadId($"thread-{instanceId.Value}"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                        new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+                    CancellationToken.None);
+
+                var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+                    new RunId($"run-{instanceId.Value}"), new CommandId($"cmd-{instanceId.Value}"), "hi",
+                    [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+                Assert.DoesNotContain(events, e => e is ProviderEvent.TurnCompleted);
+                var failed = Assert.IsType<ProviderEvent.TurnFailed>(events[^1]);
+                Assert.Equal(expectedKind, failed.Failure);
+
+                var state = governor.GetState(instanceId.Value);
+                Assert.Equal(AimdPressurePhase.Probing, state.Phase);
+                Assert.Equal(1, state.Limit);
+                Assert.NotNull(state.BlockedUntil);
+                Assert.True(state.BlockedUntil > start, $"Expected pressure backoff deadline > {start} for case '{name}' (startProbing={startProbing}).");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Aimd_HttpRequestAndTimeoutRetries_RecordPressureBeforeRecovery()
+    {
+        var start = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+        foreach (var exceptionKind in new[] { "HttpRequestException", "TimeoutException" })
+        {
+            var clock = new ManualTimeProvider(start);
+            var governor = new AimdConcurrencyGovernor(timeProvider: clock);
+            var instanceId = new ProviderInstanceId($"aimd-retry-{exceptionKind}");
+            var attempts = 0;
+            AimdInstanceState? stateBeforeRetry = null;
+
+            using var httpClient = new HttpClient(new FakeHttpHandler((_, _) =>
+            {
+                attempts++;
+                if (attempts == 1)
+                {
+                    throw exceptionKind == "HttpRequestException"
+                        ? new HttpRequestException("connection reset by peer")
+                        : new TimeoutException("upstream connect timed out");
+                }
+
+                stateBeforeRetry = governor.GetState(instanceId.Value);
+                return Task.FromResult(SseResponse(FormatSse(
+                    (null, """{"id":"rec_1","choices":[{"index":0,"delta":{"content":"recovered"},"finish_reason":"stop"}]}"""),
+                    (null, "[DONE]"))));
+            }));
+
+            using var adapter = new DirectApiProviderAdapter(
+                new DirectApiOptions
+                {
+                    InstanceId = instanceId,
+                    BaseAddress = new Uri("https://api.deepseek.com"),
+                    EndpointKey = "deepseek",
+                    DefaultModel = KnownModels.DeepSeekFlash.Id,
+                    MaxRetries = 2,
+                    EffectiveDate = new DateOnly(2026, 12, 18),
+                },
+                new StaticApiKeyProvider(SecretApiKey),
+                httpClient,
+                aimdGovernor: governor,
+                timeProvider: clock);
+
+            var session = await adapter.OpenSessionAsync(
+                new OpenSessionRequest(new ThreadId($"thread-{exceptionKind}"), new OwnerEpoch(1), new ProjectId("proj-1"), "/repo",
+                    new ModelProfileRef("flash-code", 1), null, null, null, [], [], null),
+                CancellationToken.None);
+
+            var events = await CollectEventsAsync(adapter, session, new TurnRequest(
+                new RunId($"run-{exceptionKind}"), new CommandId($"cmd-{exceptionKind}"), "hi",
+                [], DeliveryMode.Steer, new ModelProfileRef("flash-code", 1), TurnBudget.Unbounded, true));
+
+            Assert.Equal(2, attempts);
+            Assert.NotNull(stateBeforeRetry);
+            Assert.Equal(AimdPressurePhase.Probing, stateBeforeRetry!.Phase);
+            Assert.Equal(1, stateBeforeRetry.Limit);
+            Assert.NotNull(stateBeforeRetry.BlockedUntil);
+
+            Assert.Equal("recovered", string.Concat(events.OfType<ProviderEvent.TextDelta>().Select(t => t.Text)));
+            Assert.IsType<ProviderEvent.TurnCompleted>(events[^1]);
+
+            var finalState = governor.GetState(instanceId.Value);
+            Assert.Equal(AimdPressurePhase.Recovering, finalState.Phase);
+            Assert.Equal(2, finalState.Limit);
+        }
+    }
+
     private static async Task<List<ProviderEvent>> CollectEventsAsync(
         DirectApiProviderAdapter adapter,
         ProviderSession session,

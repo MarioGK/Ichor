@@ -238,6 +238,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
             var toolsSnapshot = state.SnapshotTools();
 
             HttpResponseMessage? response = null;
+            DirectApiRateLimitInfo? responseRateInfo = null;
             ProviderEvent.TurnFailed? terminalFailure = null;
             var maxAttempts = Math.Max(1, _options.MaxRetries + 1);
             var launchedAt = _timeProvider.GetUtcNow();
@@ -273,13 +274,16 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                         NextSeq());
                     break;
                 }
-                catch (Exception ex) when (ex is HttpRequestException or TimeoutException)
+                catch (Exception ex) when (IsSendTransportOrTimeoutException(ex, linkedCts.Token))
                 {
+                    var failureReason = $"Direct API transport failure: {FormatTransportExceptionName(ex)}.";
+                    _aimdGovernor?.RecordSignal(InstanceId.Value, AimdSignal.ServerOverloaded(reason: failureReason));
+
                     if (attempt >= maxAttempts)
                     {
                         terminalFailure = MakeFailure(
                             ProviderFailureKind.Transport,
-                            $"Direct API transport failure: {ex.GetType().Name}.",
+                            failureReason,
                             retryable: true,
                             session,
                             turn.RunId,
@@ -287,7 +291,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                         break;
                     }
 
-                    var transportDelay = ComputeBackoffDelay(attempt, retryAfter: null);
+                    var transportDelay = ComputeRetryDelayWithAimd(attempt, retryAfter: null);
                     if (!await TryDelayAsync(transportDelay, linkedCts.Token).ConfigureAwait(false))
                     {
                         if (state.WasActiveTurnInterrupted() && !ct.IsCancellationRequested)
@@ -320,6 +324,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                 if (candidate.IsSuccessStatusCode)
                 {
                     response = candidate;
+                    responseRateInfo = rateInfo;
                     break;
                 }
 
@@ -337,7 +342,7 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
 
                     if (attempt < maxAttempts)
                     {
-                        var delay = ComputeBackoffDelay(attempt, rateInfo.RetryAfter);
+                        var delay = ComputeRetryDelayWithAimd(attempt, rateInfo.RetryAfter);
                         if (!await TryDelayAsync(delay, linkedCts.Token).ConfigureAwait(false))
                         {
                             if (state.WasActiveTurnInterrupted() && !ct.IsCancellationRequested)
@@ -380,14 +385,44 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
 
             using (response)
             {
-                _aimdGovernor?.RecordSignal(InstanceId.Value, AimdSignal.Success(launchedAt));
-
                 var transcript = new DirectApiTurnTranscript();
-                await using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
+                Stream? stream = null;
+                var streamInterrupted = false;
+                Exception? streamTransportError = null;
+                try
+                {
+                    stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (state.WasActiveTurnInterrupted() && !ct.IsCancellationRequested)
+                {
+                    streamInterrupted = true;
+                }
+                catch (Exception ex) when (IsStreamTransportOrTimeoutException(ex, linkedCts.Token))
+                {
+                    streamTransportError = ex;
+                }
+
+                if (streamInterrupted)
+                {
+                    yield return MakeFailure(ProviderFailureKind.Cancelled, "Turn interrupted.", retryable: false, session, turn.RunId, NextSeq());
+                    yield break;
+                }
+
+                if (streamTransportError is not null)
+                {
+                    var streamFailureReason = $"Direct API stream failure: {FormatTransportExceptionName(streamTransportError)}.";
+                    _aimdGovernor?.RecordSignal(
+                        InstanceId.Value,
+                        AimdSignal.ServerOverloaded(responseRateInfo?.RetryAfter, responseRateInfo?.ResetAt, streamFailureReason));
+                    yield return MakeFailure(ProviderFailureKind.Transport, streamFailureReason, retryable: true, session, turn.RunId, NextSeq());
+                    yield break;
+                }
+
+                await using var ownedStream = stream!;
 
                 var streamSeq = seq;
                 var enumerator = _sseParser.ParseStreamAsync(
-                    stream,
+                    ownedStream,
                     wireProfile,
                     InstanceId,
                     session.ThreadId,
@@ -396,8 +431,10 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                     transcript,
                     contextWindowTokens: null,
                     linkedCts.Token).GetAsyncEnumerator(linkedCts.Token);
-                var streamInterrupted = false;
                 var userPromptCommitted = false;
+                var sawTurnCompleted = false;
+                var sawTurnFailed = false;
+                var aimdSignalRecorded = false;
                 try
                 {
                     while (true)
@@ -412,6 +449,11 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                             streamInterrupted = true;
                             break;
                         }
+                        catch (Exception ex) when (IsStreamTransportOrTimeoutException(ex, linkedCts.Token))
+                        {
+                            streamTransportError = ex;
+                            break;
+                        }
 
                         if (!hasNext)
                         {
@@ -421,16 +463,33 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                         var rawEvent = enumerator.Current;
                         if (rawEvent is ProviderEvent.TurnFailed failedEvent)
                         {
+                            sawTurnFailed = true;
                             var redacted = RedactKey(failedEvent.Message, apiKey);
                             if (!ReferenceEquals(redacted, failedEvent.Message))
                             {
-                                rawEvent = failedEvent with { Message = redacted };
+                                failedEvent = failedEvent with { Message = redacted };
+                                rawEvent = failedEvent;
+                            }
+
+                            if (!aimdSignalRecorded
+                                && TryMapTurnFailedToAimdSignal(failedEvent, responseRateInfo) is { } failureSignal)
+                            {
+                                aimdSignalRecorded = true;
+                                _aimdGovernor?.RecordSignal(InstanceId.Value, failureSignal);
                             }
                         }
-                        else if (!userPromptCommitted)
+                        else
                         {
-                            userPromptCommitted = true;
-                            state.AddMessage(userMessage);
+                            if (rawEvent is ProviderEvent.TurnCompleted)
+                            {
+                                sawTurnCompleted = true;
+                            }
+
+                            if (!userPromptCommitted)
+                            {
+                                userPromptCommitted = true;
+                                state.AddMessage(userMessage);
+                            }
                         }
 
                         seq = Math.Max(seq + 1, streamSeq + rawEvent.Sequence);
@@ -446,6 +505,27 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
                 {
                     yield return MakeFailure(ProviderFailureKind.Cancelled, "Turn interrupted.", retryable: false, session, turn.RunId, NextSeq());
                     yield break;
+                }
+
+                if (streamTransportError is not null)
+                {
+                    var streamFailureReason = $"Direct API stream failure: {FormatTransportExceptionName(streamTransportError)}.";
+                    if (!aimdSignalRecorded)
+                    {
+                        aimdSignalRecorded = true;
+                        _aimdGovernor?.RecordSignal(
+                            InstanceId.Value,
+                            AimdSignal.ServerOverloaded(responseRateInfo?.RetryAfter, responseRateInfo?.ResetAt, streamFailureReason));
+                    }
+
+                    yield return MakeFailure(ProviderFailureKind.Transport, streamFailureReason, retryable: true, session, turn.RunId, NextSeq());
+                    yield break;
+                }
+
+                if (sawTurnCompleted && !sawTurnFailed && !aimdSignalRecorded)
+                {
+                    aimdSignalRecorded = true;
+                    _aimdGovernor?.RecordSignal(InstanceId.Value, AimdSignal.Success(launchedAt));
                 }
 
                 if (transcript.ToolCalls.Count > 0 || transcript.AssistantText.Length > 0 || transcript.ReasoningText.Length > 0)
@@ -625,6 +705,96 @@ public sealed class DirectApiProviderAdapter : INoeProviderAdapter, IDisposable
         }
 
         return new ModelRef(profileRef.ProfileId);
+    }
+
+    private TimeSpan ComputeRetryDelayWithAimd(int attempt, TimeSpan? retryAfter)
+    {
+        var delay = ComputeBackoffDelay(attempt, retryAfter);
+        if (_aimdGovernor is null)
+        {
+            return delay;
+        }
+
+        var blockedUntil = _aimdGovernor.GetState(InstanceId.Value).BlockedUntil;
+        if (blockedUntil is null)
+        {
+            return delay;
+        }
+
+        var aimdRemaining = blockedUntil.Value - _timeProvider.GetUtcNow();
+        if (aimdRemaining <= delay)
+        {
+            return delay;
+        }
+
+        var maxDelay = _options.MaxRetryDelay > TimeSpan.Zero ? _options.MaxRetryDelay : TimeSpan.Zero;
+        return aimdRemaining > maxDelay ? maxDelay : aimdRemaining;
+    }
+
+    private static bool IsSendTransportOrTimeoutException(Exception ex, CancellationToken linkedToken) =>
+        ex is HttpRequestException or TimeoutException
+        || (ex is TaskCanceledException && !linkedToken.IsCancellationRequested);
+
+    private static bool IsStreamTransportOrTimeoutException(Exception ex, CancellationToken linkedToken) =>
+        ex is HttpRequestException or TimeoutException or IOException
+        || (ex is TaskCanceledException && !linkedToken.IsCancellationRequested);
+
+    private static string FormatTransportExceptionName(Exception ex) =>
+        ex is TaskCanceledException ? nameof(TimeoutException) : ex.GetType().Name;
+
+    private static AimdSignal? TryMapTurnFailedToAimdSignal(
+        ProviderEvent.TurnFailed failedEvent,
+        DirectApiRateLimitInfo? rateInfo)
+    {
+        var retryAfter = rateInfo?.RetryAfter;
+        var resetAt = rateInfo?.ResetAt;
+
+        switch (failedEvent.Failure)
+        {
+            case ProviderFailureKind.RateLimited:
+                return AimdSignal.RateLimited(retryAfter, resetAt, failedEvent.Message);
+
+            case ProviderFailureKind.Overloaded:
+                return AimdSignal.Overloaded(retryAfter, resetAt, failedEvent.Message);
+
+            case ProviderFailureKind.Transport:
+            case ProviderFailureKind.StreamStalled:
+                return AimdSignal.ServerOverloaded(retryAfter, resetAt, failedEvent.Message);
+
+            case ProviderFailureKind.Authentication:
+            case ProviderFailureKind.ContextOverflow:
+            case ProviderFailureKind.Protocol:
+            case ProviderFailureKind.Cancelled:
+                return null;
+
+            default:
+                break;
+        }
+
+        if (AimdSignal.TryFromProviderError(errorCode: null, failedEvent.Message, retryAfter, resetAt) is { } parsed)
+        {
+            return parsed;
+        }
+
+        if (!string.IsNullOrWhiteSpace(failedEvent.Message))
+        {
+            if (failedEvent.Message.Contains("usage limit", StringComparison.OrdinalIgnoreCase)
+                || failedEvent.Message.Contains("usage_limit", StringComparison.OrdinalIgnoreCase))
+            {
+                return AimdSignal.UsageLimit(resetAt, retryAfter, failedEvent.Message);
+            }
+
+            if (failedEvent.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+                || failedEvent.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+                || failedEvent.Message.Contains("transient", StringComparison.OrdinalIgnoreCase)
+                || failedEvent.Message.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)
+                || failedEvent.Message.Contains("service unavailable", StringComparison.OrdinalIgnoreCase))
+            {
+                return AimdSignal.ServerOverloaded(retryAfter, resetAt, failedEvent.Message);
+            }
+        }
+
+        return null;
     }
 
     private TimeSpan ComputeBackoffDelay(int attempt, TimeSpan? retryAfter)
