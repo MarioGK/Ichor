@@ -62,6 +62,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     private readonly IOutboxRetirementLog _retirements;
     private readonly IRunAttemptStore? _attempts;
     private readonly AdmittedCommandDispatcher? _commandDispatcher;
+    private readonly ISqliteWriteExecutor? _writer;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly FrozenDictionary<QueueLane, LaneState> _lanes;
@@ -78,7 +79,8 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         IRunAttemptStore? attempts = null,
         TimeProvider? timeProvider = null,
         ILogger<FourLaneOutbox>? logger = null,
-        AdmittedCommandDispatcher? commandDispatcher = null)
+        AdmittedCommandDispatcher? commandDispatcher = null,
+        ISqliteWriteExecutor? writer = null)
     {
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
@@ -89,6 +91,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         _retirements = retirements ?? new InMemoryOutboxRetirementLog();
         _attempts = attempts;
         _commandDispatcher = commandDispatcher;
+        _writer = writer;
         _time = timeProvider ?? TimeProvider.System;
         _logger = (ILogger?)logger ?? NullLogger.Instance;
         _lanes = Lanes.ToFrozenDictionary(static lane => lane, lane => new LaneState(lane, Options.GetLimits(lane), _time));
@@ -156,6 +159,9 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     /// </summary>
     public async ValueTask<OutboxRetirementReport> RetireStaleIncarnationsAsync(CancellationToken ct)
     {
+        if (_writer is not null)
+            return await RetireStaleIncarnationsSqliteAsync(ct).ConfigureAwait(false);
+
         int retired = 0, released = 0, deadLettered = 0;
         foreach (var lane in Lanes)
         {
@@ -199,6 +205,144 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         }
 
         return new OutboxRetirementReport(retired, 0, released, deadLettered, 0);
+    }
+
+    private async ValueTask<OutboxRetirementReport> RetireStaleIncarnationsSqliteAsync(CancellationToken ct)
+    {
+        var writer = _writer!;
+        int retired = 0, released = 0, deadLettered = 0;
+        var pendingRetirements = new List<(OutboxEnvelope Envelope, OutboxRetirementReason Reason, long ItemId)>();
+
+        foreach (var lane in Lanes)
+        {
+            string laneName = OutboxEnvelope.LaneName(lane);
+            var (laneRetired, laneReleased, laneDeadLettered, laneRetirements) = await writer.ExecuteAsync(
+                (unit, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    long nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
+                    int r = 0, rel = 0, dead = 0;
+                    var ret = new List<(OutboxEnvelope, OutboxRetirementReason, long)>();
+
+                    using var select = unit.Connection.CreateCommand();
+                    select.Transaction = unit.Transaction;
+                    select.CommandText = """
+                        SELECT id, idempotency_key, correlation_id, ordering_key, payload_json
+                        FROM queue_items
+                        WHERE queue_name = $queue AND lane = $lane AND status = 'ready'
+                        ORDER BY priority DESC, seq ASC
+                        LIMIT $limit
+                        """;
+                    AddParameter(select, "$queue", QueueNameValue);
+                    AddParameter(select, "$lane", laneName);
+                    AddParameter(select, "$limit", Options.MaxSweepItemsPerLane);
+
+                    var rows = new List<(long Id, string? IdempotencyKey, string? CorrelationId, string? OrderingKey, string PayloadJson)>();
+                    using (var reader = select.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            rows.Add((
+                                reader.GetInt64(0),
+                                reader.IsDBNull(1) ? null : reader.GetString(1),
+                                reader.IsDBNull(2) ? null : reader.GetString(2),
+                                reader.IsDBNull(3) ? null : reader.GetString(3),
+                                reader.GetString(4)));
+                        }
+                    }
+
+                    bool notifyLane = false;
+                    foreach (var row in rows)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (row.IdempotencyKey is not null && row.CorrelationId == $"command:{row.IdempotencyKey}")
+                        {
+                            rel++;
+                            continue;
+                        }
+
+                        if (!OutboxEnvelope.TryParse(row.PayloadJson, out var envelope))
+                        {
+                            if (DeadLetterReadyRow(unit, row.Id, $"{MalformedEnvelopeCode}: {MalformedEnvelopeCode}", nowMs))
+                            {
+                                dead++;
+                                notifyLane |= row.OrderingKey is not null;
+                            }
+                            continue;
+                        }
+
+                        if (FenceOf(envelope) is { } reason)
+                        {
+                            string error = reason == OutboxRetirementReason.StaleIncarnation
+                                ? $"{RetiredStaleIncarnationCode}: retired: produced by an earlier process incarnation"
+                                : $"{RetiredStaleEpochCode}: retired: owner epoch superseded";
+                            if (DeadLetterReadyRow(unit, row.Id, error, nowMs))
+                            {
+                                Untrack(envelope, row.IdempotencyKey);
+                                ret.Add((envelope, reason, row.Id));
+                                r++;
+                                notifyLane |= row.OrderingKey is not null;
+                            }
+                            continue;
+                        }
+
+                        rel++;
+                    }
+
+                    if (notifyLane)
+                        unit.RegisterPostCommitTopic(new TopicKey($"queue:{QueueNameValue}:{laneName}"));
+
+                    return ValueTask.FromResult((r, rel, dead, ret));
+                }, ct).ConfigureAwait(false);
+
+            retired += laneRetired;
+            released += laneReleased;
+            deadLettered += laneDeadLettered;
+            pendingRetirements.AddRange(laneRetirements);
+
+            var laneState = GetLaneOrNull(lane);
+            for (int i = 0; i < laneDeadLettered; i++)
+                laneState?.Count(OutboxDispatchOutcome.DeadLettered);
+            for (int i = 0; i < laneReleased; i++)
+                laneState?.Count(OutboxDispatchOutcome.Released);
+        }
+
+        foreach (var (envelope, reason, itemId) in pendingRetirements)
+        {
+            await RecordRetirementAsync(envelope, reason, wasInFlight: false, queueItemId: itemId).ConfigureAwait(false);
+            GetLaneOrNull(envelope.Lane)?.Count(OutboxDispatchOutcome.Retired);
+        }
+
+        if (retired + deadLettered > 0)
+        {
+            _logger.LogInformation("Outbox startup sweep retired {Retired} stale effects and dead-lettered {DeadLettered} malformed items (incarnation {Incarnation}).",
+                retired, deadLettered, Incarnation.Id);
+        }
+
+        return new OutboxRetirementReport(retired, 0, released, deadLettered, 0);
+    }
+
+    private static bool DeadLetterReadyRow(IWriteUnit unit, long id, string error, long nowMs)
+    {
+        using var update = unit.Connection.CreateCommand();
+        update.Transaction = unit.Transaction;
+        update.CommandText = """
+            UPDATE queue_items
+            SET status = 'dead', last_error = $error, updated_at_ms = $now
+            WHERE id = $id AND status = 'ready'
+            """;
+        AddParameter(update, "$error", error);
+        AddParameter(update, "$now", nowMs);
+        AddParameter(update, "$id", id);
+        return update.ExecuteNonQuery() == 1;
+    }
+
+    private static void AddParameter(System.Data.Common.DbCommand command, string name, object? value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
     }
 
     /// <summary>
@@ -408,8 +552,11 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
     private async ValueTask<bool> ReleaseAsync(QueueLease lease)
     {
-        if (AdmittedCommandDispatcher.CanDispatch(lease) && lease.Attempt >= lease.MaxAttempts)
+        if (lease.Attempt >= lease.MaxAttempts)
+        {
+            _logger.LogDebug("Leaving fresh lease {LeaseId} on final attempt to expire instead of dead-lettering during startup sweep.", lease.Id);
             return false;
+        }
 
         var outcome = await _queue.NackAsync(lease,
                 new QueueFailure("released by the startup retirement sweep", SweepReleaseCode, RetryAfter: TimeSpan.Zero), CancellationToken.None)
@@ -497,7 +644,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         code ??= OutboxFailureClassifier.Code(failure);
         var nack = await _queue.NackAsync(lease, new QueueFailure(reason ?? code, code, Permanent: true), CancellationToken.None)
             .ConfigureAwait(false);
-        if (envelope is not null)
+        if (envelope is not null && nack == NackOutcome.DeadLettered)
             Untrack(envelope, lease.IdempotencyKey);
         var outcome = nack == NackOutcome.LeaseLost ? OutboxDispatchOutcome.LeaseLost : OutboxDispatchOutcome.DeadLettered;
         return GetLaneOrNull(lease.Lane)?.Count(outcome) ?? outcome;
@@ -508,7 +655,12 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         var failure = reason == OutboxRetirementReason.StaleIncarnation
             ? new QueueFailure("retired: produced by an earlier process incarnation", RetiredStaleIncarnationCode, Permanent: true)
             : new QueueFailure("retired: owner epoch superseded", RetiredStaleEpochCode, Permanent: true);
-        await _queue.NackAsync(lease, failure, CancellationToken.None).ConfigureAwait(false);
+        var nack = await _queue.NackAsync(lease, failure, CancellationToken.None).ConfigureAwait(false);
+        if (nack != NackOutcome.DeadLettered)
+        {
+            var nonRetiredOutcome = nack == NackOutcome.Requeued ? OutboxDispatchOutcome.Requeued : OutboxDispatchOutcome.LeaseLost;
+            return GetLaneOrNull(lease.Lane)?.Count(nonRetiredOutcome) ?? nonRetiredOutcome;
+        }
         Untrack(envelope, lease.IdempotencyKey);
         await RecordRetirementAsync(envelope, reason, wasInFlight, lease.Id).ConfigureAwait(false);
         return GetLaneOrNull(lease.Lane)?.Count(OutboxDispatchOutcome.Retired) ?? OutboxDispatchOutcome.Retired;
@@ -547,8 +699,12 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
         try
         {
-            var latest = await _attempts.GetLatestAsync(runId, CancellationToken.None).ConfigureAwait(false);
-            if (latest is null || latest.IsTerminal || latest.Attempt.ThreadId != envelope.ThreadId || latest.Attempt.OwnerEpoch > envelope.OwnerEpoch)
+            var attemptId = TryExtractAttemptId(envelope.PayloadJson);
+            var target = attemptId is { } boundAttemptId
+                ? await _attempts.GetAsync(boundAttemptId, CancellationToken.None).ConfigureAwait(false)
+                : await _attempts.GetLatestAsync(runId, CancellationToken.None).ConfigureAwait(false);
+            if (target is null || target.IsTerminal || target.Attempt.RunId != runId ||
+                target.Attempt.ThreadId != envelope.ThreadId || target.Attempt.OwnerEpoch > envelope.OwnerEpoch)
                 return;
 
             // A turn retired on restart becomes Interrupted (eligible for one gated continue); one fenced by a newer owner
@@ -556,15 +712,35 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             var (status, endReason) = reason == OutboxRetirementReason.StaleIncarnation
                 ? (RunStatus.Interrupted, RunAttemptEndReason.RetiredOnRestart)
                 : (RunStatus.Cancelled, RunAttemptEndReason.StaleEpoch);
-            await _attempts.UpsertAsync(latest with
+            await _attempts.UpsertAsync(target with
             {
-                Attempt = latest.Attempt with { Status = status, EndedAt = now, EndReason = endReason },
+                Attempt = target.Attempt with { Status = status, EndedAt = now, EndReason = endReason },
             }, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _logger.LogWarning(ex, "Could not mark run {RunId} after retiring effect {EffectId}.", runId.Value, envelope.EffectId.Value);
         }
+    }
+
+    private static RunAttemptId? TryExtractAttemptId(string payloadJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payloadJson);
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("attemptId", out var property) &&
+                property.ValueKind == JsonValueKind.String &&
+                RunAttemptId.TryParse(property.GetString(), out var attemptId))
+            {
+                return attemptId;
+            }
+        }
+        catch (JsonException)
+        {
+            // Payload is not a JSON object with attemptId; fall back to latest attempt for the run.
+        }
+        return null;
     }
 
     private NoeResult<PreparedEffect> Prepare(OutboxEffectRequest request)

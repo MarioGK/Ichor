@@ -1172,6 +1172,71 @@ public sealed class PeerTransportAndReplicationTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task RdurM9_BlockedSendAsync_TimesOutViaLinkedRpcTimeout()
+    {
+        var sandbox = Peer("sandbox-m9", "0000000000000001");
+        var anchor = Peer("anchor-m9", "0000000000000002");
+
+        var (srcStore, srcCas, srcRefs) = CreateNodeStorage("src-m9");
+        var threadId = new ThreadId("thread-m9");
+        var gen = new JournalGeneration(1);
+        var epoch = new OwnerEpoch(1);
+        var ownership = new ThreadOwnership(threadId, sandbox.PeerId, epoch);
+        await srcStore.AppendAsync(threadId, gen, epoch, """{"msg":"blocked-send"}""");
+
+        var sendEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new BlockedSendTransport(sandbox, anchor, sendEntered, sendCancelled);
+        var options = new JournalReplicationOptions { RequestTimeout = TimeSpan.FromMilliseconds(100) };
+        var replicator = new JournalAttachmentReplicator(sandbox.PeerId, srcStore, srcCas, srcRefs, options: options);
+
+        var result = await replicator.ReplicateThreadAsync(ownership, gen, transport, ct: CancellationToken.None)
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(sendEntered.Task.IsCompleted);
+        Assert.True(sendCancelled.Task.IsCompleted);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(NoeErrorCode.AuthorityUnavailable, result.Error!.Code);
+        Assert.Contains("timed out", result.Error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class BlockedSendTransport(
+        PeerIncarnation local,
+        PeerIncarnation remote,
+        TaskCompletionSource sendEntered,
+        TaskCompletionSource sendCancelled) : IPeerTransport
+    {
+        public PeerIncarnation Local => local;
+        public PeerIncarnation Remote => remote;
+        public long ConnectionGeneration => 1;
+        public long LastAckedSeq(PeerStream stream) => 0;
+
+        public async ValueTask SendAsync(PeerEnvelope envelope, CancellationToken ct)
+        {
+            sendEntered.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                sendCancelled.TrySetResult();
+                throw;
+            }
+        }
+
+        public async IAsyncEnumerable<PeerEnvelope> ReceiveAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            yield break;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private sealed class StubOwnershipResolver(IReadOnlyDictionary<ThreadId, ThreadOwnership> records)
         : IAuthoritativeThreadOwnershipResolver
     {

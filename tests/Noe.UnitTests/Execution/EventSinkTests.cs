@@ -1055,6 +1055,80 @@ public sealed class EventSinkTests
         await task2.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Fact]
+    public async Task RdurM5_FallbackStartupSweep_DoesNotDeadLetterFreshMaxAttemptsOneEffect()
+    {
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var o = new OutboxHarness(queue: queue, time: time);
+        var request = o.Request(QueueLane.Turns, ThreadId.New(), new OwnerEpoch(1)) with { MaxAttempts = 1 };
+        Assert.True((await o.Outbox.EnqueueAsync(request, CancellationToken.None)).IsSuccess);
+
+        var report = await o.Outbox.RetireStaleIncarnationsAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.DeadLettered);
+        Assert.Equal(0, report.Retired);
+        Assert.NotEqual(QueueStatus.Dead, Assert.Single(queue.Snapshot()).Status);
+        Assert.Equal(0, o.TotalDispatched);
+    }
+
+    [Fact]
+    public async Task RdurM6_LeaseLostOnRetirement_DoesNotRecordRetirementOrInterruptAttempt()
+    {
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var attempts = new InMemoryRunAttemptStore();
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+        var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("native"), null, T0);
+        var activeAttempt = NewAttempt(runId, session, attemptNumber: 1, RunStatus.Running);
+        await attempts.UpsertAsync(new RunAttemptRecord(activeAttempt), CancellationToken.None);
+
+        var crashed = new OutboxHarness(queue: queue, time: time);
+        await crashed.Outbox.EnqueueAsync(crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId), CancellationToken.None);
+        var staleLease = Assert.Single(await queue.DequeueAsync(FourLaneOutbox.QueueName, QueueLane.Turns, 1, TimeSpan.FromSeconds(30), CancellationToken.None));
+
+        // Another worker already stole/expired the lease, so NackAsync will return LeaseLost.
+        var stolenLease = staleLease with { LeaseToken = staleLease.LeaseToken + 999 };
+        var restarted = new OutboxHarness(queue: queue, time: time, attempts: attempts);
+
+        var outcome = await restarted.Outbox.ProcessLeaseAsync(stolenLease, CancellationToken.None);
+
+        Assert.Equal(OutboxDispatchOutcome.LeaseLost, outcome);
+        Assert.Empty(restarted.Outbox.Retirements.Snapshot());
+        var stored = await attempts.GetAsync(activeAttempt.AttemptId, CancellationToken.None);
+        Assert.Equal(RunStatus.Running, stored!.Attempt.Status);
+    }
+
+    [Fact]
+    public async Task RdurM6_RetirementWithBoundAttemptId_DoesNotInterruptNewerAttempt()
+    {
+        var time = new FakeTimeProvider(T0);
+        var queue = new FakeQueue(time);
+        var attempts = new InMemoryRunAttemptStore();
+        var threadId = ThreadId.New();
+        var runId = RunId.New();
+        var session = new ProviderSession(Instance, Generation, threadId, new OwnerEpoch(1), new ProviderThreadId("native"), null, T0);
+        var oldAttempt = NewAttempt(runId, session, attemptNumber: 1, RunStatus.Running);
+        var newAttempt = NewAttempt(runId, session, attemptNumber: 2, RunStatus.Running);
+        await attempts.UpsertAsync(new RunAttemptRecord(oldAttempt), CancellationToken.None);
+        await attempts.UpsertAsync(new RunAttemptRecord(newAttempt), CancellationToken.None);
+
+        var crashed = new OutboxHarness(queue: queue, time: time);
+        var request = crashed.Request(QueueLane.Turns, threadId, new OwnerEpoch(1), runId) with
+        {
+            PayloadJson = $"{{\"attemptId\":\"{oldAttempt.AttemptId.Value}\"}}",
+        };
+        await crashed.Outbox.EnqueueAsync(request, CancellationToken.None);
+
+        var restarted = new OutboxHarness(queue: queue, time: time, attempts: attempts);
+        var report = await restarted.Outbox.RetireStaleIncarnationsAsync(CancellationToken.None);
+
+        Assert.Equal(1, report.Retired);
+        Assert.Equal(RunStatus.Interrupted, (await attempts.GetAsync(oldAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+        Assert.Equal(RunStatus.Running, (await attempts.GetAsync(newAttempt.AttemptId, CancellationToken.None))!.Attempt.Status);
+    }
+
     private sealed class SinkHarness
     {
         public SinkHarness(IOutboxEffectPlanner? planner = null, IOutboxEffectEnqueuer? enqueuer = null)

@@ -1160,10 +1160,11 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator
                 DedupeKey: header.CorrelationId,
                 Payload: encoded);
 
-            await transport.SendAsync(envelope, ct).ConfigureAwait(false);
-
             using var timeoutCts = new CancellationTokenSource(_options.RequestTimeout, _timeProvider);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+
+            await transport.SendAsync(envelope, linkedCts.Token).ConfigureAwait(false);
+
             var response = await tcs.Task.WaitAsync(linkedCts.Token).ConfigureAwait(false);
             return NoeResult<DecodedReplicationMessage>.Success(response);
         }

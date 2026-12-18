@@ -112,7 +112,7 @@ public sealed class CommandAdmissionTests : IDisposable
 
         var lease = Assert.Single(await DequeueAsync(db));
         Assert.Equal(command.CommandId.Value, lease.IdempotencyKey);
-        Assert.Equal("thread:session", lease.OrderingKey);
+        Assert.Equal("thread:session:turns", lease.OrderingKey);
         Assert.Equal(_term, lease.AuthorityTerm);
         Assert.Equal(decision.Command, JsonSerializer.Deserialize<AdmittedCommand>(lease.PayloadJson, NoeJsonConventions.Options));
         Assert.Empty(_bridge.Calls);
@@ -243,7 +243,7 @@ public sealed class CommandAdmissionTests : IDisposable
         {
             var lease = Assert.Single(await DequeueAsync(db, QueueLane.Control));
             Assert.Equal(id, lease.IdempotencyKey);
-            Assert.Equal("control:thread:session", lease.OrderingKey);
+            Assert.Equal("thread:session:control", lease.OrderingKey);
             Assert.Equal(CommandDispatchOutcome.Completed,
                 await db.GetRequiredService<AdmittedCommandDispatcher>().DispatchAsync(lease));
         }
@@ -609,6 +609,102 @@ public sealed class CommandAdmissionTests : IDisposable
         });
 
         Assert.Equal(migratedCols, freshCols);
+    }
+
+    [Fact]
+    public async Task RdurM3_LaneQualifiedOrderingKeys_KeepHousekeepingRunnableBehindLeasedTurn()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var turn = Turn("turn-head");
+        var housekeeping = ThreadCommand.Create(new("hk-1"), new("session"), Epoch, ThreadCommandKind.Compact,
+            DeliveryMode.Queue, foreground: false, """{"op":"compact"}""", DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(turn, default)).Outcome);
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(housekeeping, default)).Outcome);
+
+        var turnLease = Assert.Single(await DequeueAsync(db, QueueLane.Turns));
+        Assert.Equal(FourLaneOutbox.OrderingKeyFor(new("session"), QueueLane.Turns), turnLease.OrderingKey);
+
+        // Even while the turn head is leased/blocked on the same thread, housekeeping runs independently.
+        var hkLease = Assert.Single(await DequeueAsync(db, QueueLane.Housekeeping));
+        Assert.Equal(FourLaneOutbox.OrderingKeyFor(new("session"), QueueLane.Housekeeping), hkLease.OrderingKey);
+        Assert.Equal("hk-1", hkLease.IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task RdurM4_FutureScheduledResume_DoesNotBlockImmediateForegroundTurnOnSameThread()
+    {
+        await using var db = await OpenAsync();
+        var service = db.GetRequiredService<ICommandAdmissionService>();
+        var resume = new UpstreamResumeRecord("session", "future-resume", _clock.GetUtcNow().AddHours(2), "api", 1, "ref", "limit");
+        _bridge.Resumes = [resume];
+
+        Assert.Equal(1, await db.GetRequiredService<UpstreamResumeImporter>().ImportAsync());
+        var resumeCmdId = UpstreamResumeImporter.CommandIdFor("session", "future-resume");
+        var storedKey = (string?)await SqlAsync(db,
+            $"SELECT ordering_key FROM queue_items WHERE idempotency_key = '{resumeCmdId.Value}'");
+        Assert.Equal($"thread:session:resume:{resumeCmdId.Value}", storedKey);
+
+        var foregroundTurn = Turn("fg-now", DeliveryMode.Queue, foreground: true, thread: "session");
+        Assert.Equal(AdmissionOutcome.Admitted, (await service.AdmitAsync(foregroundTurn, default)).Outcome);
+
+        // The invisible future resume must not block the foreground turn on the same thread.
+        var lease = Assert.Single(await DequeueAsync(db, QueueLane.Turns));
+        Assert.Equal("fg-now", lease.IdempotencyKey);
+        Assert.Equal(FourLaneOutbox.OrderingKeyFor(new("session"), QueueLane.Turns), lease.OrderingKey);
+
+        // Once the scheduled time arrives, the resume itself becomes runnable too.
+        _clock.Advance(TimeSpan.FromHours(2));
+        var resumeLease = Assert.Single(await DequeueAsync(db, QueueLane.Turns));
+        Assert.Equal(resumeCmdId.Value, resumeLease.IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task RdurM5_SqliteStartupSweep_LeavesFreshMaxAttemptsOneEffectUntouchedAndRunnable()
+    {
+        await using var db = await OpenAsync();
+        var queue = db.GetRequiredService<INoeQueue>();
+        var writer = db.GetRequiredService<ISqliteWriteExecutor>();
+        var incarnation = ProcessIncarnation.Boot(_clock);
+        var handlers = new OutboxEffectHandlerRegistry([new NoOpHandler("turn.once")]);
+        var outbox = new FourLaneOutbox(
+            queue,
+            handlers,
+            incarnation,
+            new OwnerEpochTracker(),
+            timeProvider: _clock,
+            writer: writer);
+
+        var enqueued = await outbox.EnqueueAsync(new OutboxEffectRequest
+        {
+            EffectType = "turn.once",
+            Lane = QueueLane.Turns,
+            ThreadId = new("session"),
+            OwnerEpoch = Epoch,
+            MaxAttempts = 1,
+            PayloadJson = "{}",
+        }, default);
+        Assert.True(enqueued.IsSuccess);
+
+        var report = await outbox.RetireStaleIncarnationsAsync(default);
+        Assert.Equal(0, report.DeadLettered);
+        Assert.Equal(0, report.Retired);
+        Assert.Equal(1, report.Released);
+        Assert.Equal("ready", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
+        Assert.Equal(0L, await SqlAsync(db, "SELECT attempts FROM queue_items WHERE queue_name = 'effects'"));
+
+        var lease = Assert.Single(await DequeueAsync(db, QueueLane.Turns));
+        Assert.Equal(1, lease.Attempt);
+        Assert.Equal(OutboxDispatchOutcome.Acked, await outbox.ProcessLeaseAsync(lease, default));
+        Assert.Equal("done", await SqlAsync(db, "SELECT status FROM queue_items WHERE queue_name = 'effects'"));
+    }
+
+    private sealed class NoOpHandler(string effectType) : IOutboxEffectHandler
+    {
+        public string EffectType => effectType;
+        public ValueTask<OutboxEffectResult> HandleAsync(OutboxEffectContext context, CancellationToken ct) =>
+            ValueTask.FromResult(OutboxEffectResult.Success);
     }
 
     private sealed class ReceiptContext(DbContextOptions<ReceiptContext> options) : DbContext(options)
