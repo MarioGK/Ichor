@@ -1,5 +1,6 @@
 using Noe.Contracts.Providers;
 using Noe.Providers.Claude.Protocol;
+using Noe.Providers.Claude.Transport;
 
 namespace Noe.Providers.Claude;
 
@@ -8,6 +9,8 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
 {
     private readonly Lock _lock = new();
     private ClaudeStreamConnection? _connection;
+    private IClaudeStreamTransport? _lastTakenTransport;
+    private Task _shutdownTask = Task.CompletedTask;
     private string? _lastTranscriptUuid;
     private string? _observedCliVersion;
     private string? _observedModel;
@@ -103,13 +106,25 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
         }
     }
 
-    public ClaudeStreamConnection? TakeConnection()
+    /// <summary>
+    /// Atomically removes the current connection for shutdown and records an in-flight shutdown task so concurrent
+    /// callers (such as compaction adoption) wait for the shutdown to finish before reporting the source writer exited.
+    /// </summary>
+    public (ClaudeStreamConnection? Connection, IClaudeStreamTransport? LastTransport, Task Shutdown, TaskCompletionSource? Completion)
+        TakeConnectionForShutdown()
     {
         lock (_lock)
         {
             var connection = _connection;
-            _connection = null;
-            return connection;
+            if (connection is not null)
+            {
+                _connection = null;
+                _lastTakenTransport = connection.Transport;
+                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _shutdownTask = _shutdownTask.IsCompleted ? completion.Task : Task.WhenAll(_shutdownTask, completion.Task);
+                return (connection, connection.Transport, completion.Task, completion);
+            }
+            return (null, _lastTakenTransport, _shutdownTask, null);
         }
     }
 
@@ -188,11 +203,32 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
         return Interlocked.Increment(ref _compactionEpoch);
     }
 
-    /// <summary>Tears down the current CLI process. The session stays usable: the next turn relaunches it.</summary>
+    /// <summary>Tears down the current CLI process (or awaits an in-flight shutdown). The session stays usable: the next turn relaunches it.</summary>
     public async Task CloseConnectionAsync()
     {
-        if (TakeConnection() is { } connection)
-            await connection.DisposeAsync().ConfigureAwait(false);
+        var (connection, _, shutdown, completion) = TakeConnectionForShutdown();
+        if (connection is not null)
+        {
+            try
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                completion!.TrySetResult();
+            }
+        }
+        else if (!shutdown.IsCompleted)
+        {
+            await shutdown.ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Marks the session closed without waiting for a concurrent in-flight shutdown owned by another caller.</summary>
+    public void MarkClosed()
+    {
+        lock (_lock)
+            Volatile.Write(ref _closed, 1);
     }
 
     /// <summary>Closes the session for good: marks it closed and tears down its CLI process in one atomic step.</summary>
@@ -200,13 +236,35 @@ internal sealed class ClaudeLiveSession : IAsyncDisposable
     {
         // The gate is not disposed: a turn that is still unwinding must be able to release it.
         ClaudeStreamConnection? connection;
+        Task priorShutdown;
+        TaskCompletionSource? completion = null;
         lock (_lock)
         {
             Volatile.Write(ref _closed, 1);
             connection = _connection;
-            _connection = null;
+            priorShutdown = _shutdownTask;
+            if (connection is not null)
+            {
+                _connection = null;
+                _lastTakenTransport = connection.Transport;
+                completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _shutdownTask = _shutdownTask.IsCompleted ? completion.Task : Task.WhenAll(_shutdownTask, completion.Task);
+            }
         }
         if (connection is not null)
-            await connection.DisposeAsync().ConfigureAwait(false);
+        {
+            try
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                completion!.TrySetResult();
+            }
+        }
+        else if (!priorShutdown.IsCompleted)
+        {
+            await priorShutdown.ConfigureAwait(false);
+        }
     }
 }

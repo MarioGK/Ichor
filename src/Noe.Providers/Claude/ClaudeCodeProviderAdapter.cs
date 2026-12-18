@@ -87,6 +87,12 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
     /// <summary>The probed CLI version, or null before a successful probe.</summary>
     public string? CliVersion => Volatile.Read(ref _state).CliVersion;
 
+    /// <summary>
+    /// The resolved isolated <c>CLAUDE_CONFIG_DIR</c> used by this adapter instance. Created and verified on first
+    /// access; an explicit <see cref="ClaudeCodeProviderOptions.ConfigDirectory"/> is returned as its normalized path.
+    /// </summary>
+    public string EffectiveConfigDirectory => _configDirectory.Resolve();
+
     /// <summary>Non-null only when the probe proved the verified transcript-bridge path.</summary>
     public IPreparedCompactionSupport? PreparedCompaction =>
         Capabilities.HasFlag(ProviderCapabilities.PreparedCompaction) ? _preparedCompaction : null;
@@ -411,8 +417,18 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         try
         {
             foreach (var key in _sessions.Keys.ToArray())
-                if (_sessions.TryRemove(key, out var live))
+            {
+                if (!_sessions.TryRemove(key, out var live))
+                    continue;
+                try
+                {
                     await live.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // Best effort: continue tearing down remaining sessions before finally deletes the config directory.
+                }
+            }
         }
         finally
         {
@@ -462,6 +478,7 @@ public sealed class ClaudeCodeProviderAdapter : INoeProviderAdapter, IAsyncDispo
         var args = new List<string>
         {
             "--print", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose",
+            "--setting-sources", "user",
         };
         if (_options.IncludePartialMessages)
             args.Add("--include-partial-messages");

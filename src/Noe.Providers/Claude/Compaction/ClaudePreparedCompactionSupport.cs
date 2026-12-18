@@ -121,15 +121,47 @@ internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter 
                         return true; // The helper process was closed and its exit confirmed during prepare.
                     if (id != fork.SourceSessionId)
                         return false;
-                    if (live.TakeConnection() is not { } connection)
-                        return true;
-                    sourceTransport = connection.Transport;
-                    await using (connection.ConfigureAwait(false))
+                    var (connection, lastTransport, shutdown, completion) = live.TakeConnectionForShutdown();
+                    if (connection is null)
                     {
-                        // The bridge's token bounds the whole shutdown: once it fires, the grace period is cut short and
-                        // the process tree is killed, so no source writer outlives the bridge's exit deadline.
-                        await connection.CloseAsync(token).ConfigureAwait(false);
-                        return await connection.Transport.WaitForExitAsync(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                        sourceTransport = lastTransport;
+                        if (!shutdown.IsCompleted)
+                        {
+                            try
+                            {
+                                await shutdown.WaitAsync(token).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested)
+                            {
+                                return false;
+                            }
+                        }
+                        if (lastTransport is null)
+                            return true;
+                        try
+                        {
+                            return await lastTransport.WaitForExitAsync(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            return false;
+                        }
+                    }
+
+                    sourceTransport = connection.Transport;
+                    try
+                    {
+                        await using (connection.ConfigureAwait(false))
+                        {
+                            // The bridge's token bounds the whole shutdown: once it fires, the grace period is cut short and
+                            // the process tree is killed, so no source writer outlives the bridge's exit deadline.
+                            await connection.CloseAsync(token).ConfigureAwait(false);
+                            return await connection.Transport.WaitForExitAsync(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        completion!.TrySetResult();
                     }
                 }, ct).ConfigureAwait(false);
             }
@@ -147,12 +179,18 @@ internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter 
                 if (sourceTransport is { ExitCode: null })
                     return await RetireUncertainAsync(live,
                         $"transcript-bridge: {staged.FailureReason}; the source CLI's exit was not confirmed, so the session " +
-                        "was retired instead of falling back to native /compact.").ConfigureAwait(false);
+                        "was retired instead of falling back to native /compact.",
+                        waitForShutdown: false).ConfigureAwait(false);
                 return await Fallback(live, $"bridge: {staged.FailureReason}", ct).ConfigureAwait(false);
             }
 
             // Staged: from here on the source must never be resumed until the commit (or the bridge's recovery) decides.
             var stagedSplice = staged.Value!;
+            if (!adapter.IsCurrent(live))
+                return await RetireUncertainAsync(live,
+                    $"transcript-bridge: stale session; '{session.NativeSessionId}' is no longer current before commit of " +
+                    $"staged intent {stagedSplice.IntentId:D}; neither resume {session.NativeSessionId} nor assume a rollback: " +
+                    $"run the bridge's recovery for intent {stagedSplice.IntentId:D} first.").ConfigureAwait(false);
             string? commitFailure;
             try
             {
@@ -204,11 +242,14 @@ internal sealed class ClaudePreparedCompactionSupport(ClaudeCodeProviderAdapter 
         adapter.RunNativeCompactCoreAsync(live, CompactionOutcomeKind.FellBackToNative, $"native /compact fallback ({reason})", ct);
 
     /// <summary>Fails closed: the session takes no more turns and no CLI is relaunched on its transcript.</summary>
-    private async Task<CompactionOutcome> RetireUncertainAsync(ClaudeLiveSession live, string reason)
+    private async Task<CompactionOutcome> RetireUncertainAsync(ClaudeLiveSession live, string reason, bool waitForShutdown = true)
     {
         adapter.RetireSession(live);
         live.Cache.Invalidate();
-        await live.DisposeAsync().ConfigureAwait(false);
+        if (waitForShutdown || live.Connection is not null)
+            await live.DisposeAsync().ConfigureAwait(false);
+        else
+            live.MarkClosed();
         return Failed(reason);
     }
 
