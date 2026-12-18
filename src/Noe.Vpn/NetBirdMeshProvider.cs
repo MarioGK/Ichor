@@ -1,9 +1,10 @@
-using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Queues;
 using Noe.Contracts.Mesh;
 using Noe.Primitives;
 
@@ -23,7 +24,9 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
     private readonly INetBirdCliRunner _cliRunner;
     private readonly NetBirdOptions _options;
     private readonly ILogger<NetBirdMeshProvider> _logger;
-    private readonly ConcurrentDictionary<string, IssuedKeyMetadata> _issuedKeys = new(StringComparer.Ordinal);
+    private readonly INetBirdIdentityBindingStore _bindings;
+    private readonly INetBirdSetupKeyStore _issuedKeys;
+    private readonly INoeQueue? _queue;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly Lock _disposeGate = new();
     private int _lifecycleUsers;
@@ -34,12 +37,18 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         NetBirdApiClient apiClient,
         INetBirdCliRunner cliRunner,
         NetBirdOptions options,
-        ILogger<NetBirdMeshProvider>? logger = null)
+        ILogger<NetBirdMeshProvider>? logger = null,
+        INetBirdIdentityBindingStore? identityBindingStore = null,
+        INetBirdSetupKeyStore? setupKeyStore = null,
+        INoeQueue? queue = null)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
         _cliRunner = cliRunner ?? throw new ArgumentNullException(nameof(cliRunner));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? NullLogger<NetBirdMeshProvider>.Instance;
+        _bindings = identityBindingStore ?? new NetBirdIdentityBindingStore(options.DataDirectory);
+        _issuedKeys = setupKeyStore ?? new NetBirdSetupKeyStore(options.DataDirectory);
+        _queue = queue;
     }
 
     public string Name => "netbird";
@@ -67,11 +76,13 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         | MeshCapabilities.PeerDelete
         | MeshCapabilities.BoundedSetupKeys;
 
-    public async Task<MeshStatus> GetStatusAsync(CancellationToken ct)
+    public Task<MeshStatus> GetStatusAsync(CancellationToken ct) => ReadStatusAsync(forJoin: false, ct);
+
+    private async Task<MeshStatus> ReadStatusAsync(bool forJoin, CancellationToken ct)
     {
-        var result = await _cliRunner.RunAsync(["status", "--json"], ct: ct);
-        if (!result.Succeeded || string.IsNullOrWhiteSpace(result.Stdout))
-            return new MeshStatus(_options.DeploymentMode, Connected: false, LocalPeer: null);
+        var result = await _cliRunner.RunAsync(["status", "--json", "--config", _options.Client.ResolvedConfigFilePath], ct: ct);
+        if (!result.Succeeded || result.StdoutTruncated || string.IsNullOrWhiteSpace(result.Stdout))
+            return UnknownStatus();
 
         NetBirdCliStatus? status;
         try
@@ -80,15 +91,26 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         }
         catch (JsonException)
         {
-            return new MeshStatus(_options.DeploymentMode, Connected: false, LocalPeer: null);
+            return UnknownStatus();
         }
 
         if (status is null)
-            return new MeshStatus(_options.DeploymentMode, Connected: false, LocalPeer: null);
+            return UnknownStatus();
 
         bool connected = status.Management?.Connected == true && status.Signal?.Connected != false;
         MeshPeerIdentity? localPeer = TryMapCliIdentity(status);
+        // Neither a recycled IP nor a hostname can prove a NetBird peer ID.
+        if (forJoin && status.Management?.Connected == true)
+        {
+            if (localPeer is null || string.IsNullOrWhiteSpace(status.PeerId) || !connected)
+                return UnknownStatus();
+            NetBirdArgGuard.ValidateExternalId(status.PeerId, nameof(status.PeerId));
+        }
         return new MeshStatus(_options.DeploymentMode, connected && localPeer is not null, localPeer);
+
+        MeshStatus UnknownStatus() => forJoin
+            ? throw new InvalidOperationException("Cannot establish the current NetBird peer identity.")
+            : new MeshStatus(_options.DeploymentMode, Connected: false, LocalPeer: null);
     }
 
     public async Task<CapabilityReport> ValidateDeploymentAsync(CancellationToken ct)
@@ -181,7 +203,7 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var autoGroups = _options.AutoGroups.ToArray();
+        var autoGroups = _options.AutoGroups.ToImmutableArray();
         var issuedAt = _options.TimeProvider.GetUtcNow();
         // NetBird OpenAPI enforces expires_in minimum of 86400s (24h).
         // Noe enforces its <= 1h enrollment window by actively revoking via PUT /api/setup-keys/{id}.
@@ -202,10 +224,31 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         var enrollment = new MeshEnrollment(request, setupKeyRef, issuedAt);
         var revokeDeadline = issuedAt + request.ExpiresIn;
 
-        _issuedKeys[created.Id] = new IssuedKeyMetadata(autoGroups, revokeDeadline);
-
-        if (_options.SetupKeySecretSink is not null)
-            await _options.SetupKeySecretSink(setupKeyRef, created.Key, ct);
+        var metadata = new NetBirdSetupKeyMetadata(created.Id, autoGroups, revokeDeadline, Revoked: false);
+        try
+        {
+            _issuedKeys.Save(metadata);
+            if (_queue is not null)
+                await NetBirdSetupKeyRevocationWorker.ScheduleAsync(_queue, metadata, ct);
+            if (_options.SetupKeySecretSink is not null)
+                await _options.SetupKeySecretSink(setupKeyRef, created.Key, ct);
+        }
+        catch
+        {
+            // Do not leave an issued key active for the 24h API minimum if provisioning fails.
+            try
+            {
+                // The store itself may have failed. Use the known metadata without reading it back.
+                var cleanup = await RevokeTrackedKeyAsync(created.Id, autoGroups, metadata, CancellationToken.None);
+                if (!cleanup.Revoked)
+                    _logger.LogError("NetBird did not confirm revocation of setup key {KeyId}.", created.Id);
+            }
+            catch (Exception)
+            {
+                _logger.LogError("Could not revoke NetBird setup key {KeyId} after provisioning failed.", created.Id);
+            }
+            throw;
+        }
 
         return new NetBirdIssuedEnrollment(enrollment, created.Id, created.Key, revokeDeadline, autoGroups);
     }
@@ -228,11 +271,21 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         CancellationToken ct = default)
     {
         NetBirdArgGuard.ValidateExternalId(keyId, nameof(keyId));
-        var groups = autoGroups
-            ?? (_issuedKeys.TryGetValue(keyId, out var meta) ? meta.AutoGroups : _options.AutoGroups);
+        var metadata = _issuedKeys.Get(keyId);
+        if (metadata is { Revoked: true })
+            return new NetBirdSetupKeyRevocationResult(keyId, true, "revoked");
+        var groups = autoGroups ?? (metadata is null ? _options.AutoGroups : metadata.OriginalGroups);
+        return await RevokeTrackedKeyAsync(keyId, groups, metadata, ct);
+    }
 
+    private async Task<NetBirdSetupKeyRevocationResult> RevokeTrackedKeyAsync(
+        string keyId, IReadOnlyList<string> groups, NetBirdSetupKeyMetadata? metadata, CancellationToken ct)
+    {
         var revoked = await _apiClient.RevokeSetupKeyAsync(keyId, groups, ct);
-        _issuedKeys.TryRemove(keyId, out _);
+        if (revoked.Id != keyId)
+            throw new InvalidDataException("NetBird returned a different setup key than requested.");
+        if (revoked.Revoked && metadata is not null)
+            _issuedKeys.Save(metadata with { Revoked = true });
         return new NetBirdSetupKeyRevocationResult(revoked.Id, revoked.Revoked, revoked.State);
     }
 
@@ -251,26 +304,28 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
                     $"Single identity invariant violated: NetBird peer '{active}' is already active; refusing to start '{options.PeerId}'.");
             }
 
-            var current = await GetStatusAsync(ct);
+            var current = await ReadStatusAsync(forJoin: true, ct);
             if (current.Connected && current.LocalPeer is not null)
             {
+                if (_bindings.Get(options.PeerId) != current.LocalPeer.ExternalPeerId)
+                    throw new InvalidOperationException("Connected NetBird identity has no matching Noe peer binding.");
                 _activeJoinedPeerId = options.PeerId;
                 return new MeshJoinResult(current.LocalPeer, AlreadyJoined: true);
             }
 
-            var env = NetBirdSocketsProxyHelper.BuildNetstackEnvironment(_options.Client);
-            var args = NetBirdSocketsProxyHelper.BuildUpArguments(_options.Client, hostname: options.PeerId.Value);
-            var result = await _cliRunner.RunAsync(args, env, ct: ct);
+            var result = await RunUpAsync(options, ct);
             if (!result.Succeeded)
             {
-                throw new InvalidOperationException(
-                    $"netbird up failed with exit code {result.ExitCode}: {result.Stderr.Trim()}");
+                // A failing CLI may echo enrollment material to stderr.
+                string detail = options.Enrollment is null ? $": {result.Stderr.Trim()}" : string.Empty;
+                throw new InvalidOperationException($"netbird up failed with exit code {result.ExitCode}{detail}");
             }
 
-            var after = await GetStatusAsync(ct);
+            var after = await ReadStatusAsync(forJoin: true, ct);
             if (!after.Connected || after.LocalPeer is null)
                 throw new InvalidOperationException("netbird up succeeded but status did not report an active peer identity.");
 
+            _bindings.Bind(options.PeerId, after.LocalPeer.ExternalPeerId);
             _activeJoinedPeerId = options.PeerId;
             return new MeshJoinResult(after.LocalPeer, AlreadyJoined: false);
         }
@@ -280,12 +335,31 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
         }
     }
 
+    private async Task<NetBirdCliResult> RunUpAsync(MeshUpOptions options, CancellationToken ct)
+    {
+        var env = NetBirdSocketsProxyHelper.BuildNetstackEnvironment(_options.Client);
+        Task<NetBirdCliResult> Run(string? keyFile) => _cliRunner.RunAsync(
+            NetBirdSocketsProxyHelper.BuildUpArguments(_options.Client, keyFile, options.PeerId.Value), env, ct: ct);
+
+        if (options.Enrollment is not { } enrollment)
+            return await Run(null);
+
+        var resolve = _options.SetupKeySecretResolver
+            ?? throw new InvalidOperationException("NetBird enrollment requires a setup key secret resolver.");
+        if (enrollment.ExpiresAt <= _options.TimeProvider.GetUtcNow())
+            throw new InvalidOperationException("NetBird enrollment has expired.");
+        string? key = await resolve(enrollment.SetupKeyRef, ct);
+        if (string.IsNullOrWhiteSpace(key) || enrollment.ExpiresAt <= _options.TimeProvider.GetUtcNow())
+            throw new InvalidOperationException("No valid NetBird setup key is available for this enrollment.");
+        return await NetBirdSetupKeyFile.RunAsync(key, Run, ct);
+    }
+
     public async Task DownAsync(CancellationToken ct)
     {
         await EnterLifecycleAsync(ct);
         try
         {
-            var result = await _cliRunner.RunAsync(["down"], ct: ct);
+            var result = await _cliRunner.RunAsync(["down", "--config", _options.Client.ResolvedConfigFilePath], ct: ct);
             if (!result.Succeeded)
             {
                 throw new InvalidOperationException(
@@ -347,14 +421,14 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
     public async Task<IReadOnlyList<MeshPeer>> ListPeersAsync(CancellationToken ct)
     {
         var peers = await _apiClient.ListPeersAsync(ct: ct);
-        var mapped = new List<MeshPeer>(peers.Count);
-        foreach (var peer in peers)
-        {
-            if (TryMapPeer(peer, out var meshPeer))
-                mapped.Add(meshPeer);
-        }
+        return peers.Select(MapPeer).ToArray();
+    }
 
-        return mapped;
+    /// <summary>Only a 404 for this exact external ID confirms absence. A list is never proof of deletion.</summary>
+    public async Task<MeshPeer?> GetPeerByExternalIdAsync(string externalPeerId, CancellationToken ct)
+    {
+        var peer = await _apiClient.GetPeerByExternalIdAsync(externalPeerId, ct);
+        return peer is null ? null : MapPeer(peer);
     }
 
     public async Task<MeshPeerIdentity?> ResolvePeerByAddressAsync(IPAddress meshAddress, CancellationToken ct)
@@ -403,17 +477,6 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
             ?? throw new InvalidOperationException("TargetPeerId must be configured in NetBirdOptions.");
         NetBirdArgGuard.ValidateExternalId(targetPeerId, nameof(_options.TargetPeerId));
 
-        string normalizedHost = NetBirdRouteValidator.NormalizeHost(route.Host);
-        var existingServices = await _apiClient.ListReverseProxyServicesAsync(ct);
-        var existing = existingServices.FirstOrDefault(s =>
-            string.Equals(NetBirdRouteValidator.NormalizeHost(s.Domain), normalizedHost, StringComparison.Ordinal));
-        if (existing is not null)
-        {
-            bool activeAndMatching = NetBirdRouteValidator.MatchesExistingService(route, existing, targetPort);
-            if (activeAndMatching)
-                return new RouteResult(route, Changed: false);
-        }
-
         bool isPrivate = route.Kind == RouteKind.PrivateUi;
         if (isPrivate && _options.PrivateAccessGroups.Count == 0)
         {
@@ -443,25 +506,30 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
                     Enabled: true)
             ]);
 
+        string normalizedHost = NetBirdRouteValidator.NormalizeHost(createRequest.Domain);
+        var existingServices = await _apiClient.ListReverseProxyServicesAsync(ct);
+        var existing = existingServices.SingleOrDefault(s =>
+            string.Equals(NetBirdRouteValidator.NormalizeHost(s.Domain), normalizedHost, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            if (!NetBirdRouteValidator.MatchesExistingService(createRequest, existing))
+                throw new InvalidOperationException(
+                    $"Hostname '{route.Host}' is already bound to a conflicting NetBird service '{existing.Name}'.");
+            return new RouteResult(route, Changed: false);
+        }
+
         await _apiClient.CreateReverseProxyServiceAsync(createRequest, ct);
         return new RouteResult(route, Changed: true);
     }
 
-    private bool TryMapPeer(NetBirdPeer peer, out MeshPeer meshPeer)
+    private MeshPeer MapPeer(NetBirdPeer peer)
     {
-        if (!IPAddress.TryParse(peer.Ip, out var ip))
-        {
-            meshPeer = null!;
-            return false;
-        }
-
-        var identity = MapPeerIdentity(peer, ip);
+        var identity = MapPeerIdentity(peer, IPAddress.Parse(peer.Ip));
         bool isSandbox = peer.Name.StartsWith("noe-sbx-", StringComparison.OrdinalIgnoreCase)
             || (peer.Groups?.Any(g => g.Name.Contains("sandbox", StringComparison.OrdinalIgnoreCase)) ?? false);
         var role = isSandbox ? NodeRole.Sandbox : _options.DefaultPeerRole;
         var trust = isSandbox ? PeerTrustLevel.Sandbox : _options.DefaultPeerTrust;
-        meshPeer = new MeshPeer(identity, role, trust, peer.Connected);
-        return true;
+        return new MeshPeer(identity, role, trust, peer.Connected);
     }
 
     private static MeshPeerIdentity MapPeerIdentity(NetBirdPeer peer, IPAddress address)
@@ -502,6 +570,4 @@ public sealed class NetBirdMeshProvider : IMeshProvider, IDisposable
             ip.ToString(),
             fingerprint);
     }
-
-    private sealed record IssuedKeyMetadata(IReadOnlyList<string> AutoGroups, DateTimeOffset RevokeDeadline);
 }

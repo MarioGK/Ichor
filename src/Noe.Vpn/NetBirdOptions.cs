@@ -44,10 +44,16 @@ public sealed class NetBirdOptions
 
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Optional root for persistent identity bindings and setup key metadata. Defaults to memory.</summary>
+    public string? DataDirectory { get; set; }
+
     /// <summary>
     /// Optional secret sink invoked once when NetBird returns a newly created setup key's plaintext value.
     /// </summary>
     public Func<SecretId, string, CancellationToken, ValueTask>? SetupKeySecretSink { get; set; }
+
+    /// <summary>Resolve an enrollment's opaque secret reference for a fresh CLI join.</summary>
+    public Func<SecretId, CancellationToken, ValueTask<string?>>? SetupKeySecretResolver { get; set; }
 
     public NetBirdClientOptions Client { get; set; } = new();
 

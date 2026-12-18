@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Noe.Primitives;
@@ -146,12 +147,66 @@ public sealed class NetBirdApiClient
             query.Add($"ip={Uri.EscapeDataString(ip)}");
 
         string path = query.Count == 0 ? "api/peers" : $"api/peers?{string.Join('&', query)}";
-        var result = await SendAndReadAsync(
-            HttpMethod.Get,
-            path,
-            NetBirdJsonContext.Default.ListNetBirdPeer,
-            ct);
-        return result ?? [];
+        using var request = await CreateRequestAsync(HttpMethod.Get, path, ct);
+        using var response = await SendCoreAsync(request, ct);
+        var peers = await ReadPeersResponseAsync(response, NetBirdJsonContext.Default.ListNetBirdPeer, ct);
+        foreach (var peer in peers)
+            ValidatePeer(peer);
+        return peers;
+    }
+
+    internal async Task<NetBirdPeer?> GetPeerByExternalIdAsync(string externalPeerId, CancellationToken ct)
+    {
+        NetBirdArgGuard.ValidateExternalId(externalPeerId, nameof(externalPeerId));
+        using var request = await CreateRequestAsync(
+            HttpMethod.Get, $"api/peers/{Uri.EscapeDataString(externalPeerId)}", ct);
+        using var response = await SendCoreAsync(request, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+
+        var peer = await ReadPeersResponseAsync(response, NetBirdJsonContext.Default.NetBirdPeer, ct);
+        ValidatePeer(peer);
+        if (!string.Equals(peer.Id, externalPeerId, StringComparison.Ordinal))
+            throw new InvalidDataException("NetBird returned a different peer than requested.");
+        return peer;
+    }
+
+    private static async Task<T> ReadPeersResponseAsync<T>(
+        HttpResponseMessage response, JsonTypeInfo<T> type, CancellationToken ct) where T : class
+    {
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, ct);
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentRange is not null)
+            throw new InvalidDataException("NetBird returned an incomplete peer response.");
+        try
+        {
+            return await response.Content.ReadFromJsonAsync(type, ct)
+                ?? throw new InvalidDataException("NetBird returned a null peer response.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("NetBird returned a malformed peer response.", ex);
+        }
+    }
+
+    private static void ValidatePeer(NetBirdPeer? peer)
+    {
+        if (peer is null || string.IsNullOrWhiteSpace(peer.Name)
+            || !IPAddress.TryParse(peer.Ip, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork
+            || ip.ToString() != peer.Ip
+            || (!string.IsNullOrEmpty(peer.Ipv6)
+                && (!IPAddress.TryParse(peer.Ipv6, out var ipv6) || ipv6.AddressFamily != AddressFamily.InterNetworkV6))
+            || peer.Groups?.Any(g => g is null || string.IsNullOrWhiteSpace(g.Name)) == true)
+            throw new InvalidDataException("NetBird returned an unmappable peer.");
+
+        try
+        {
+            NetBirdArgGuard.ValidateExternalId(peer.Id, nameof(peer.Id));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidDataException("NetBird returned an invalid peer ID.", ex);
+        }
     }
 
     public async Task DeletePeerAsync(string externalPeerId, CancellationToken ct)

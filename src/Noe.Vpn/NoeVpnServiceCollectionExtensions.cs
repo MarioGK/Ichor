@@ -20,6 +20,11 @@ public static class NoeVpnServiceCollectionExtensions
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<NetBirdOptions>>().Value);
         services.TryAddSingleton(sp => sp.GetRequiredService<NetBirdOptions>().Client);
         services.TryAddSingleton<INetBirdCliRunner, ProcessNetBirdCliRunner>();
+        services.TryAddSingleton<INetBirdIdentityBindingStore>(sp =>
+            new NetBirdIdentityBindingStore(sp.GetRequiredService<NetBirdOptions>().DataDirectory));
+        services.TryAddSingleton<INetBirdSetupKeyStore>(sp =>
+            new NetBirdSetupKeyStore(sp.GetRequiredService<NetBirdOptions>().DataDirectory));
+        services.AddHostedService<NetBirdSetupKeyRevocationWorker>();
 
         services.AddHttpClient<NetBirdApiClient>((sp, client) =>
             {

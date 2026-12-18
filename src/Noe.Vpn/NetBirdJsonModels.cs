@@ -154,6 +154,9 @@ internal sealed record NetBirdCliComponentStatus(
 [JsonSerializable(typeof(NetBirdCreateSetupKeyRequest))]
 [JsonSerializable(typeof(NetBirdRevokeSetupKeyRequest))]
 [JsonSerializable(typeof(NetBirdSetupKey))]
+[JsonSerializable(typeof(NetBirdSetupKeyMetadata))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(List<NetBirdPeer>))]
+[JsonSerializable(typeof(NetBirdPeer))]
 [JsonSerializable(typeof(NetBirdCliStatus))]
 internal sealed partial class NetBirdJsonContext : JsonSerializerContext;

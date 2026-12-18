@@ -104,40 +104,19 @@ public static class NetBirdRouteValidator
     }
 
     internal static bool MatchesExistingService(
-        RouteSpec route,
-        NetBirdProxyService existing,
-        int expectedTargetPort)
-    {
-        bool expectPrivate = route.Kind == RouteKind.PrivateUi;
-        if (existing.Private != expectPrivate)
-        {
-            throw new InvalidOperationException(
-                expectPrivate
-                    ? $"Hostname '{route.Host}' is already bound to a public (private=false) NetBird service '{existing.Name}'."
-                    : $"Hostname '{route.Host}' is already bound to a private (private=true) NetBird service '{existing.Name}'.");
-        }
-
-        var targets = existing.Targets ?? [];
-        if (targets.Count == 0)
-            return false;
-
-        foreach (var target in targets)
-        {
-            if (!string.Equals(target.Path, route.PathPrefix, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"Hostname '{route.Host}' already has a conflicting path '{target.Path}' on service '{existing.Name}' (expected '{route.PathPrefix}').");
-            }
-
-            if (target.Port != expectedTargetPort)
-            {
-                throw new InvalidOperationException(
-                    $"Hostname '{route.Host}' already routes to port {target.Port} on service '{existing.Name}' (expected {expectedTargetPort}).");
-            }
-        }
-
-        return existing.Enabled;
-    }
+        NetBirdCreateProxyServiceRequest desired,
+        NetBirdProxyService existing) =>
+        NormalizeHost(existing.Domain) == NormalizeHost(desired.Domain)
+        && existing.Name == desired.Name
+        && existing.Mode == desired.Mode
+        && existing.Enabled == desired.Enabled
+        && !existing.Terminated
+        && existing.PassHostHeader == desired.PassHostHeader
+        && existing.RewriteRedirects == desired.RewriteRedirects
+        && existing.Private == desired.Private
+        && (existing.AccessGroups ?? []).ToHashSet(StringComparer.Ordinal).SetEquals(desired.AccessGroups ?? [])
+        // Record equality covers every target field, including peer, path, access action and enabled state.
+        && existing.Targets is not null && existing.Targets.SequenceEqual(desired.Targets);
 
     internal static NetBirdReverseProxyDomain? FindBestMatchingDomain(
         string normalizedHost,
