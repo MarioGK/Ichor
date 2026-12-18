@@ -33,6 +33,22 @@ public sealed class WorktreeManagerTests : IDisposable
     }
 
     [Fact]
+    public void DirectorySyncRequiresTheVolumeRootForAnUnboundedNewChild()
+    {
+        var root = Path.GetPathRoot(_temp.FullName)!;
+        var child = Path.Combine(root, "new-workspace");
+        // Model a drive root outside the profile without needing elevated permissions.
+        var sync = new RecordingSync(denied: root);
+        var error = Assert.Throws<IOException>(() => sync.SyncAncestors(child));
+        Assert.Equal(5, Assert.IsType<System.ComponentModel.Win32Exception>(error.InnerException).NativeErrorCode);
+        Assert.Equal([child, root], sync.Synced);
+
+        var bounded = new RecordingSync(child, root);
+        bounded.SyncAncestors(child);
+        Assert.Equal([child], bounded.Synced);
+    }
+
+    [Fact]
     public void DirectorySyncStopsAtDurableBoundaryAndPropagatesFailuresInsideIt()
     {
         var target = Directory.CreateDirectory(Path.Combine(Root, "staging")).FullName;
@@ -53,14 +69,19 @@ public sealed class WorktreeManagerTests : IDisposable
         Assert.Equal([target], atBoundary.Synced);
     }
 
-    private sealed class RecordingSync(string boundary, string denied) : DirectorySync(boundary)
+    private sealed class RecordingSync : DirectorySync
     {
+        private readonly string _denied;
+
+        public RecordingSync(string denied) => _denied = denied;
+        public RecordingSync(string boundary, string denied) : base(boundary) => _denied = denied;
+
         public List<string> Synced { get; } = [];
 
         public override void SyncDirectory(string directory)
         {
             Synced.Add(directory);
-            if (directory == denied) throw new IOException("Access denied.", new System.ComponentModel.Win32Exception(5));
+            if (directory == _denied) throw new IOException("Access denied.", new System.ComponentModel.Win32Exception(5));
         }
     }
 

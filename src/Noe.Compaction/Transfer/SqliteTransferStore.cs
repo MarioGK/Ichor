@@ -4,6 +4,7 @@ using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Queues;
 using Noe.Authority.ModeA;
 using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Providers;
 using Noe.Ledger;
 using Noe.Primitives;
@@ -101,7 +102,8 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
         if (query.ExecuteScalar() is not string state) return null;
         var prior = state switch
         {
-            "source_frozen" => TransferState.SourceFrozen,
+            // The cleanup scope includes a freeze that never returned its journal tip.
+            "source_frozen" => terminal.Frozen == null ? TransferState.Requested : TransferState.SourceFrozen,
             "package_durable" => TransferState.PackageDurable,
             "destination_prepared" => TransferState.DestinationPrepared,
             _ => throw new InvalidDataException("Unknown superseded transfer stage.")
@@ -150,9 +152,15 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     public ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term, CancellationToken ct) =>
         ReserveAsync(request, term, null, ct);
 
-    internal ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term,
-        IAuthorityLog? authority, CancellationToken ct) =>
-        ExecuteAsync(unit =>
+    internal async ValueTask<NoeResult<ThreadTransferRecord>> ReserveAsync(TransferRequest request, AuthorityTerm term,
+        IAuthorityLog? authority, CancellationToken ct)
+    {
+        // A local leadership ticket alone cannot prove quorum. Never hold the
+        // writer while obtaining a read index from the other voters.
+        var majority = dispatchGuard as IAsyncAuthorityDispatchGuard ?? authority as IAsyncAuthorityDispatchGuard;
+        if (majority != null && !await majority.EnsureCanDispatchAsync(term, ct))
+            return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.StaleTerm, "Cannot verify transfer authority.");
+        return await ExecuteAsync(unit =>
         {
             // Earlier writes in this batch may already have changed the holder
             // even though the log has not yet published its new in-memory state.
@@ -171,6 +179,7 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
                 return NoeResult<ThreadTransferRecord>.Failure(NoeErrorCode.Conflict, "Transfer already reserved.");
             return NoeResult<ThreadTransferRecord>.Success(record);
         }, ct);
+    }
 
     private static bool TryInsert(IWriteUnit unit, TransferRequest request, ThreadTransferRecord record)
     {
@@ -190,6 +199,30 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     }
 
     public ValueTask<TransferSnapshot?> ReadAsync(TransferId id, CancellationToken ct) => ExecuteAsync(unit => Read(unit, id), ct);
+
+    // The shared ledger exposes lookup by effect ID only. A replicated transfer
+    // has just the intent key and must never create an effect to inspect it.
+    internal async ValueTask ValidateFollowerEvidenceAsync(EffectIntent intent, ExternalReceipt evidence,
+        EffectRecord? expected, CancellationToken ct) =>
+        await ExecuteAsync(unit =>
+        {
+            using var query = Command(unit, """
+                SELECT effect_id, attempts, effect_kind, payload_json, payload_digest, effect_state, receipt_json
+                FROM effects WHERE intent_key=$key
+                """, ("$key", intent.IntentKey.Value));
+            using var reader = query.ExecuteReader();
+            if (!reader.Read())
+            {
+                if (expected != null) throw new EffectIntentConflictException(intent.IntentKey);
+                return false;
+            }
+            if ((expected != null && (reader.GetString(0) != expected.EffectId.Value || reader.GetInt32(1) != expected.Attempts)) ||
+                reader.GetString(2) != intent.EffectKind || reader.GetString(3) != intent.PayloadJson ||
+                (!reader.IsDBNull(4) && reader.GetString(4) != Sha256Digest.Compute(intent.PayloadJson).Value) ||
+                reader.GetString(5) != "confirmed" || reader.IsDBNull(6) || reader.GetString(6) != evidence.ReceiptJson)
+                throw new EffectIntentConflictException(intent.IntentKey);
+            return true;
+        }, ct);
 
     // Only a co-located, atomic Mode A projection can prove a crash occurred BEFORE
     // submission. Clearing the dispatch reservation fences any late CoCommit callback.
@@ -234,6 +267,18 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
     {
         if (entry.Command.Kind == TransferSnapshot.CommandKind) Apply(unit, entry, requirePreparation: true);
         return ValueTask.CompletedTask;
+    }
+
+    internal static bool IsAppliedModeAEntry(IWriteUnit unit, CommittedCommand entry)
+    {
+        // Catch-up may start behind an existing ownership projection.
+        if (entry.Command.Ownership is { } owner && CurrentOwner(unit, owner.ThreadId)?.Index >= entry.Index)
+            return true;
+        // New local submissions advance this cursor only AFTER the hook succeeds.
+        using var query = Command(unit, """
+            SELECT CAST(value AS INTEGER) FROM authority_local_state WHERE key='applied_projection_index'
+            """);
+        return query.ExecuteScalar() is long applied && entry.Index <= applied;
     }
 
     /// <summary>Replay a verified log entry inside the caller's transaction. Followers need only
@@ -321,11 +366,12 @@ public sealed class SqliteTransferStore(ISqliteWriteExecutor writer, ModeAOption
             TransferStateMachine.CanAbort(stale.Record.State))
         {
             var rollback = stale.Record.Abort(entry.Term, committedAt, $"Superseded by committed transfer {payload.TransferId}.");
-            // Release the unique in-flight slot, but retain the participant stage
-            // alongside the immutable package and request in the terminal snapshot.
-            if (stale.Record.State != TransferState.Requested)
-                Execute(unit, "INSERT INTO transfer_cleanup_obligations(transfer_id,prior_state) VALUES ($id,$state)",
-                    ("$id", id), ("$state", Snake(stale.Record.State)));
+            // Admission can freeze before SourceFrozen is saved. Use the same
+            // unfreeze-only obligation for both stages, including on old schemas
+            // whose CHECK constraint only permits participant stages.
+            var scope = stale.Record.State == TransferState.Requested ? TransferState.SourceFrozen : stale.Record.State;
+            Execute(unit, "INSERT OR IGNORE INTO transfer_cleanup_obligations(transfer_id,prior_state) VALUES ($id,$state)",
+                ("$id", id), ("$state", Snake(scope)));
             Save(unit, stale, stale with { Record = rollback.Value }, null);
         }
 
