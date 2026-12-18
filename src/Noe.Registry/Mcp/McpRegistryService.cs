@@ -390,8 +390,13 @@ public sealed partial class McpRegistryService : IMcpRegistry
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (nextAuthorityPeerId == default)
+            {
+                return false;
+            }
+
             var grant = await _store.GetGrantAsync(grantId, ct).ConfigureAwait(false);
-            if (grant is null)
+            if (grant is null || grant.RefreshAuthorityPeerId != currentAuthorityPeerId)
             {
                 return false;
             }
@@ -399,24 +404,27 @@ public sealed partial class McpRegistryService : IMcpRegistry
             var coordinatorGrantId = new OAuthGrantId(grant.GrantId.Value);
             _oauthCoordinator.RegisterAuthority(coordinatorGrantId, grant.RefreshAuthorityPeerId);
 
-            bool transferred = await _oauthCoordinator
-                .TransferAuthorityAsync(coordinatorGrantId, currentAuthorityPeerId, nextAuthorityPeerId, ct)
+            // Persist before transferring in-memory coordinator authority so a concurrent
+            // RefreshGrantAsync cannot run under nextAuthorityPeerId if persistence fails.
+            await _store.UpsertGrantAsync(grant with { RefreshAuthorityPeerId = nextAuthorityPeerId }, ct)
                 .ConfigureAwait(false);
 
-            if (transferred)
+            bool transferred;
+            try
             {
-                try
-                {
-                    await _store.UpsertGrantAsync(grant with { RefreshAuthorityPeerId = nextAuthorityPeerId }, ct)
-                        .ConfigureAwait(false);
-                }
-                catch
-                {
-                    await _oauthCoordinator
-                        .TransferAuthorityAsync(coordinatorGrantId, nextAuthorityPeerId, currentAuthorityPeerId, CancellationToken.None)
-                        .ConfigureAwait(false);
-                    throw;
-                }
+                transferred = await _oauthCoordinator
+                    .TransferAuthorityAsync(coordinatorGrantId, currentAuthorityPeerId, nextAuthorityPeerId, ct)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                await TryRevertGrantAsync(grant).ConfigureAwait(false);
+                throw;
+            }
+
+            if (!transferred)
+            {
+                await TryRevertGrantAsync(grant).ConfigureAwait(false);
             }
 
             return transferred;
@@ -424,6 +432,18 @@ public sealed partial class McpRegistryService : IMcpRegistry
         finally
         {
             _mutationGate.Release();
+        }
+    }
+
+    private async ValueTask TryRevertGrantAsync(McpOAuthGrant previousGrant)
+    {
+        try
+        {
+            await _store.UpsertGrantAsync(previousGrant, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort revert; never mask the original transfer exception or CAS failure.
         }
     }
 

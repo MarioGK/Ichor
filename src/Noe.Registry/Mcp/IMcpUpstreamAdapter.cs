@@ -39,7 +39,7 @@ public sealed record UpstreamMcpServerEntry(
 
         if (!string.IsNullOrEmpty(Command))
         {
-            sb.Append(", Command = ").Append(Command);
+            sb.Append(", Command = ").Append(McpRedactionHelper.RedactValue("command", Command));
         }
 
         if (Args.Count > 0)
@@ -222,6 +222,7 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
 
         var redacted = new string[arguments.Count];
         bool redactNext = false;
+        bool redactHeaderNext = false;
         for (int i = 0; i < arguments.Count; i++)
         {
             var arg = arguments[i];
@@ -232,10 +233,36 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
                 continue;
             }
 
+            if (redactHeaderNext)
+            {
+                redacted[i] = McpRedactionHelper.RedactHeaderArgument(arg);
+                redactHeaderNext = false;
+                continue;
+            }
+
+            if (McpRedactionHelper.IsHeaderFlag(arg))
+            {
+                redacted[i] = arg;
+                redactHeaderNext = true;
+                continue;
+            }
+
             if (McpRedactionHelper.IsSecretFlag(arg))
             {
                 redacted[i] = arg;
                 redactNext = true;
+                continue;
+            }
+
+            if (McpRedactionHelper.TryGetAttachedShortSecretFlag(arg, out var shortFlag, out _))
+            {
+                redacted[i] = $"{shortFlag}{McpRedactionHelper.RedactedMarker}";
+                continue;
+            }
+
+            if (arg.Length > 2 && arg.StartsWith("-H", StringComparison.Ordinal) && arg[2] != '=')
+            {
+                redacted[i] = $"-H{McpRedactionHelper.RedactHeaderArgument(arg[2..])}";
                 continue;
             }
 
@@ -244,9 +271,11 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
             {
                 var flag = arg[..eq];
                 var val = arg[(eq + 1)..];
-                redacted[i] = McpRedactionHelper.IsSecretFlag(flag) || McpSecretValidator.LooksLikeRawCredential(val)
-                    ? $"{flag}={McpRedactionHelper.RedactedMarker}"
-                    : arg;
+                redacted[i] = McpRedactionHelper.IsHeaderFlag(flag)
+                    ? $"{flag}={McpRedactionHelper.RedactHeaderArgument(val)}"
+                    : McpRedactionHelper.IsSecretFlag(flag) || McpSecretValidator.LooksLikeRawCredential(val)
+                        ? $"{flag}={McpRedactionHelper.RedactedMarker}"
+                        : arg;
                 continue;
             }
 
@@ -363,6 +392,11 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
 
             // Pass 4: simplify remaining property schemas to bare { "type": ... } or {}.
             int pass4Bytes = GetUtf8ByteCount(rootObj);
+            if (pass4Bytes <= maxBytes)
+            {
+                return CloneNode(rootObj);
+            }
+
             foreach (var propKey in props.Select(static kvp => kvp.Key).ToArray())
             {
                 if (props[propKey] is JsonObject propObj)

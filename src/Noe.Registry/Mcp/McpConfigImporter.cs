@@ -54,13 +54,14 @@ public sealed class McpConfigImporter
                 "Global MCP import cannot specify a scopeId.");
         }
 
-        var buffer = new byte[Math.Min(_maxConfigBytes + 1, 64 * 1024)];
+        long maxBytesPlusOne = (long)_maxConfigBytes + 1;
+        var buffer = new byte[(int)Math.Min(maxBytesPlusOne, 64 * 1024)];
         using var memory = new MemoryStream();
-        int totalRead = 0;
+        long totalRead = 0;
 
         while (true)
         {
-            int toRead = Math.Min(buffer.Length, (_maxConfigBytes + 1) - totalRead);
+            int toRead = (int)Math.Min(buffer.Length, maxBytesPlusOne - totalRead);
             int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
             if (read == 0)
             {

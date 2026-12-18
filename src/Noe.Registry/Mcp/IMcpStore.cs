@@ -390,9 +390,16 @@ public sealed class JsonFileMcpStore : IMcpStore
         CancellationToken ct)
     {
         var directory = Path.GetDirectoryName(_filePath);
-        if (!string.IsNullOrEmpty(directory))
+        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
         {
-            Directory.CreateDirectory(directory);
+            if (!OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            else
+            {
+                Directory.CreateDirectory(directory);
+            }
         }
 
         var snapshot = new PersistedMcpStoreSnapshot(
@@ -411,7 +418,20 @@ public sealed class JsonFileMcpStore : IMcpStore
         var tempPath = $"{_filePath}.{Guid.NewGuid():N}.tmp";
         try
         {
-            await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192, useAsync: true))
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 8192,
+                Options = FileOptions.Asynchronous
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            await using (var fs = new FileStream(tempPath, options))
             {
                 var bytes = Encoding.UTF8.GetBytes(json);
                 await fs.WriteAsync(bytes, ct).ConfigureAwait(false);
