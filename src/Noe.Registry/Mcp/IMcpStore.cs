@@ -256,6 +256,12 @@ public sealed class JsonFileMcpStore : IMcpStore
                     $"Duplicate MCP server registration for scope ({record.Scope}, {record.ScopeId ?? "<global>"}, '{record.Name}').");
             }
 
+            var nextServers = _servers.Values
+                .Where(s => s.ServerId != record.ServerId)
+                .Append(record)
+                .ToArray();
+            await PersistLockedAsync(nextServers, _grants.Values, ct).ConfigureAwait(false);
+
             if (_servers.TryGetValue(record.ServerId, out var previous))
             {
                 var oldKey = McpScopeKey.Create(previous.Scope, previous.ScopeId, previous.Name);
@@ -267,7 +273,6 @@ public sealed class JsonFileMcpStore : IMcpStore
 
             _servers[record.ServerId] = record;
             _scopeIndex[newKey] = record.ServerId;
-            await PersistLockedAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -281,13 +286,18 @@ public sealed class JsonFileMcpStore : IMcpStore
         try
         {
             await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
-            if (!_servers.Remove(serverId, out var removed))
+            if (!_servers.TryGetValue(serverId, out var removed))
             {
                 return false;
             }
 
+            var nextServers = _servers.Values
+                .Where(s => s.ServerId != serverId)
+                .ToArray();
+            await PersistLockedAsync(nextServers, _grants.Values, ct).ConfigureAwait(false);
+
+            _servers.Remove(serverId);
             _scopeIndex.Remove(McpScopeKey.Create(removed.Scope, removed.ScopeId, removed.Name));
-            await PersistLockedAsync(ct).ConfigureAwait(false);
             return true;
         }
         finally
@@ -333,8 +343,12 @@ public sealed class JsonFileMcpStore : IMcpStore
         try
         {
             await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            var nextGrants = _grants.Values
+                .Where(g => g.GrantId != grant.GrantId)
+                .Append(grant)
+                .ToArray();
+            await PersistLockedAsync(_servers.Values, nextGrants, ct).ConfigureAwait(false);
             _grants[grant.GrantId] = grant;
-            await PersistLockedAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -370,7 +384,10 @@ public sealed class JsonFileMcpStore : IMcpStore
         _loaded = true;
     }
 
-    private async ValueTask PersistLockedAsync(CancellationToken ct)
+    private async ValueTask PersistLockedAsync(
+        IEnumerable<McpServerRecord> servers,
+        IEnumerable<McpOAuthGrant> grants,
+        CancellationToken ct)
     {
         var directory = Path.GetDirectoryName(_filePath);
         if (!string.IsNullOrEmpty(directory))
@@ -380,13 +397,13 @@ public sealed class JsonFileMcpStore : IMcpStore
 
         var snapshot = new PersistedMcpStoreSnapshot(
             FormatVersion: 1,
-            Servers: _servers.Values
+            Servers: servers
                 .OrderBy(static s => s.Scope)
                 .ThenBy(static s => s.ScopeId ?? string.Empty, StringComparer.Ordinal)
                 .ThenBy(static s => s.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(static s => s.ServerId.Value, StringComparer.Ordinal)
                 .ToArray(),
-            Grants: _grants.Values
+            Grants: grants
                 .OrderBy(static g => g.GrantId.Value, StringComparer.Ordinal)
                 .ToArray());
 

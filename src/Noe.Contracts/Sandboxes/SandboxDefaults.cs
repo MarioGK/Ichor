@@ -169,6 +169,12 @@ public sealed record Agent37ProviderOptions(
                 NoeErrorCode.ValidationFailed, $"Guest port {GuestPort} is invalid or reserved by Agent 37.");
         }
 
+        if (!NativeAutoSleep)
+        {
+            return NoeResult<Agent37ProviderOptions>.Failure(
+                NoeErrorCode.ValidationFailed, "native_auto_sleep must remain true.");
+        }
+
         if (NativeAutoWake)
         {
             return NoeResult<Agent37ProviderOptions>.Failure(
@@ -181,10 +187,11 @@ public sealed record Agent37ProviderOptions(
                 NoeErrorCode.ValidationFailed, "auto_delete_seconds must be null; deletion requires evacuation and a verified receipt.");
         }
 
-        if (NativeIdleTimeoutSeconds <= 0)
+        if (NativeIdleTimeoutSeconds < SandboxDefaults.NativeIdleTimeoutSeconds)
         {
             return NoeResult<Agent37ProviderOptions>.Failure(
-                NoeErrorCode.ValidationFailed, "native_idle_timeout_seconds must be positive.");
+                NoeErrorCode.ValidationFailed,
+                $"native_idle_timeout_seconds must be at least {SandboxDefaults.NativeIdleTimeoutSeconds}.");
         }
 
         if (IdleSleepMinutes <= 0)

@@ -277,7 +277,7 @@ public sealed class McpManagerTests : IDisposable
         {
             Name = "diag-check",
             Transport = McpTransportKind.StreamableHttp,
-            Url = $"https://mcp.example.com/api?{querySecret}#frag",
+            Url = "https://mcp.example.com/api?region=us#frag",
             Headers = new Dictionary<string, string>
             {
                 ["Authorization"] = $"Bearer {secretRef}",
@@ -300,10 +300,57 @@ public sealed class McpManagerTests : IDisposable
         Assert.DoesNotContain(secretRef, text, StringComparison.Ordinal);
         Assert.DoesNotContain("mcp/oauth-client-secret", text, StringComparison.Ordinal);
         Assert.DoesNotContain("custom-header-value", text, StringComparison.Ordinal);
-        Assert.DoesNotContain(querySecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("region=us", text, StringComparison.Ordinal);
         Assert.DoesNotContain("?", text, StringComparison.Ordinal);
         Assert.DoesNotContain("#frag", text, StringComparison.Ordinal);
         Assert.Contains("https://mcp.example.com/api", text, StringComparison.Ordinal);
+
+        // Request and UpstreamMcpServerEntry ToString() must also strip userinfo/query and hide raw values.
+        var req = new McpServerRegistrationRequest
+        {
+            Name = "diag-req",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = $"https://user:pass@mcp.example.com/api?{querySecret}#frag",
+            Args = ["--flag", "arg-secret-val"],
+            Headers = new Dictionary<string, string> { ["Authorization"] = $"Bearer {secretRef}", ["X-Custom"] = "hdr-val" },
+            Env = new Dictionary<string, string> { ["API_TOKEN"] = secretRef },
+            OAuth = result.Value.OAuth
+        };
+        var reqText = req.ToString();
+        Assert.DoesNotContain("user:pass", reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain(querySecret, reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain("arg-secret-val", reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain("hdr-val", reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretRef, reqText, StringComparison.Ordinal);
+        Assert.DoesNotContain("mcp/oauth-client-secret", reqText, StringComparison.Ordinal);
+        Assert.Contains("https://mcp.example.com/api", reqText, StringComparison.Ordinal);
+        Assert.Contains("ArgsCount = 2", reqText, StringComparison.Ordinal);
+        Assert.Contains("EnvKeys = [API_TOKEN]", reqText, StringComparison.Ordinal);
+        Assert.Contains("HeaderNames = [Authorization, X-Custom]", reqText, StringComparison.Ordinal);
+
+        var entry = new UpstreamMcpServerEntry(
+            Name: "diag-entry",
+            Transport: McpTransportKind.StreamableHttp,
+            Command: null,
+            Args: ["--flag", "entry-arg-val"],
+            Cwd: null,
+            Env: new Dictionary<string, string> { ["ENTRY_TOKEN"] = "entry-env-val" },
+            Url: $"https://user:pass@mcp.example.com/api?{querySecret}#frag",
+            Headers: new Dictionary<string, string> { ["X-Secret"] = "entry-hdr-val" },
+            OAuth: result.Value.OAuth,
+            HiddenTools: ["tool1"],
+            SourcePath: ".mcp.json");
+        var entryText = entry.ToString();
+        Assert.DoesNotContain("user:pass", entryText, StringComparison.Ordinal);
+        Assert.DoesNotContain(querySecret, entryText, StringComparison.Ordinal);
+        Assert.DoesNotContain("entry-arg-val", entryText, StringComparison.Ordinal);
+        Assert.DoesNotContain("entry-env-val", entryText, StringComparison.Ordinal);
+        Assert.DoesNotContain("entry-hdr-val", entryText, StringComparison.Ordinal);
+        Assert.Contains("https://mcp.example.com/api", entryText, StringComparison.Ordinal);
+        Assert.Contains("ArgsCount = 2", entryText, StringComparison.Ordinal);
+        Assert.Contains("HiddenToolsCount = 1", entryText, StringComparison.Ordinal);
+        Assert.Contains("EnvKeys = [ENTRY_TOKEN]", entryText, StringComparison.Ordinal);
+        Assert.Contains("HeaderNames = [X-Secret]", entryText, StringComparison.Ordinal);
 
         var config = await service.BuildHarnessMcpConfigAsync(
             HarnessParity.ClaudeCode,
@@ -841,9 +888,386 @@ public sealed class McpManagerTests : IDisposable
         Assert.DoesNotContain("resolved-ephemeral-token", rawFile, StringComparison.Ordinal);
     }
 
+    // -------------------------------------------------------------------------
+    // 8. Regression Tests (H1-H2, M4-M7, L12-L14)
+    // -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("Authorization", "Bearer\t${secret:mcp/a} rawtoken", "plaintext_credential_detected")]
+    [InlineData("Authorization", "Basic\t${secret:mcp/a} rawtoken", "plaintext_credential_detected")]
+    [InlineData("Cookie", "sid=real_session; x=${secret:mcp/a}", "secret_reference_required")]
+    [InlineData("X-Api-Key", "${secret:mcp/a}:my_raw_key", "secret_reference_required")]
+    public void Validate_RejectsMixedSecretTemplateAndPlaintextInSensitiveHeaders(string header, string value, string expectedCode)
+    {
+        var req = new McpServerRegistrationRequest
+        {
+            Name = "mixed-hdr",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://mcp.example.com/rpc",
+            Headers = new Dictionary<string, string> { [header] = value }
+        };
+
+        var diags = McpSecretValidator.Validate(req);
+        Assert.Contains(diags, d => d.Code == expectedCode);
+        Assert.True(McpSecretValidator.LooksLikeRawCredential("Bearer\t${secret:mcp/a} rawtoken"));
+        Assert.True(McpSecretValidator.LooksLikeRawCredential("Basic\trawtoken"));
+    }
+
+    [Theory]
+    [InlineData("API_KEY", "prefix-${secret:mcp/a}")]
+    [InlineData("GITHUB_TOKEN", "${secret:mcp/a}:suffix")]
+    public void Validate_RejectsMixedSecretTemplateAndPlaintextInSensitiveEnv(string envKey, string value)
+    {
+        var req = new McpServerRegistrationRequest
+        {
+            Name = "mixed-env",
+            Transport = McpTransportKind.Stdio,
+            Command = "node",
+            Env = new Dictionary<string, string> { [envKey] = value }
+        };
+
+        var diags = McpSecretValidator.Validate(req);
+        Assert.Contains(diags, d => d.Code == "secret_reference_required");
+    }
+
+    [Theory]
+    [InlineData("Authorization", "")]
+    [InlineData("Authorization", "${secret:mcp/a}")]
+    [InlineData("Authorization", "Bearer ${secret:mcp/a}")]
+    [InlineData("Authorization", "Bearer\t${secret:mcp/a}")]
+    [InlineData("Authorization", "Basic\t${secret:mcp/a}")]
+    public void Validate_AllowsExactSensitiveHeaderShapes(string header, string value)
+    {
+        var req = new McpServerRegistrationRequest
+        {
+            Name = "ok-hdr",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://mcp.example.com/rpc",
+            Headers = new Dictionary<string, string> { [header] = value }
+        };
+
+        Assert.Empty(McpSecretValidator.Validate(req));
+    }
+
+    [Theory]
+    [InlineData("https://mcp.example.com/api?api_key=opaque123456")]
+    [InlineData("https://mcp.example.com/api?access%5Ftoken=opaque123456")]
+    [InlineData("https://mcp.example.com/api?ok=1&auth=secretvalue")]
+    public void Validate_RejectsOpaqueSensitiveQueryParameters(string url)
+    {
+        var req = new McpServerRegistrationRequest
+        {
+            Name = "query-secret",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = url
+        };
+
+        var diags = McpSecretValidator.Validate(req);
+        Assert.Contains(diags, d => d.Code == "plaintext_credential_detected" && d.Field == "url");
+    }
+
+    [Fact]
+    public void Validate_RejectsCliSecretFlagValues()
+    {
+        var separate = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "cli-sep",
+            Transport = McpTransportKind.Stdio,
+            Command = "my-mcp",
+            Args = ["--token", "opaque123456"]
+        });
+        Assert.Contains(separate, d => d.Code == "secret_reference_required" && d.Field == "args[1]");
+
+        var equals = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "cli-eq",
+            Transport = McpTransportKind.Stdio,
+            Command = "my-mcp",
+            Args = ["--api-key=opaque123456"]
+        });
+        Assert.Contains(equals, d => d.Code == "secret_reference_required" && d.Field == "args[0]");
+
+        var emptyOk = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "cli-empty",
+            Transport = McpTransportKind.Stdio,
+            Command = "my-mcp",
+            Args = ["--token", ""]
+        });
+        Assert.Empty(emptyOk);
+
+        var tpl = McpSecretValidator.Validate(new McpServerRegistrationRequest
+        {
+            Name = "cli-tpl",
+            Transport = McpTransportKind.Stdio,
+            Command = "my-mcp",
+            Args = ["--token", "${secret:mcp/a}"]
+        });
+        Assert.Contains(tpl, d => d.Code == "vault_secret_in_arguments");
+    }
+
+    [Fact]
+    public async Task JsonFileMcpStore_DoesNotMutateMemoryWhenPersistFails()
+    {
+        var storePath = Path.Combine(_tempRoot, "atomic-store.json");
+        var store = new JsonFileMcpStore(storePath);
+
+        var initial = new McpServerRecord
+        {
+            ServerId = McpServerId.New(),
+            Name = "initial",
+            Scope = McpScope.Global,
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://mcp.example.com/a"
+        };
+        await store.UpsertServerAsync(initial);
+
+        var initialGrant = new McpOAuthGrant(initial.ServerId, GrantId.New(), PeerId.New(), SecretId.New());
+        await store.UpsertGrantAsync(initialGrant);
+
+        // Replace target file with a directory so File.Move(temp, _filePath, overwrite: true) fails.
+        File.Delete(storePath);
+        Directory.CreateDirectory(storePath);
+
+        var second = new McpServerRecord
+        {
+            ServerId = McpServerId.New(),
+            Name = "second",
+            Scope = McpScope.Global,
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://mcp.example.com/b"
+        };
+        await Assert.ThrowsAnyAsync<IOException>(async () => await store.UpsertServerAsync(second));
+        Assert.Null(await store.GetServerAsync(second.ServerId));
+        Assert.Null(await store.GetServerByScopeAndNameAsync(McpScope.Global, null, "second"));
+        Assert.Single(await store.ListServersAsync());
+
+        await Assert.ThrowsAnyAsync<IOException>(async () => await store.DeleteServerAsync(initial.ServerId));
+        Assert.NotNull(await store.GetServerAsync(initial.ServerId));
+        Assert.NotNull(await store.GetServerByScopeAndNameAsync(McpScope.Global, null, "initial"));
+
+        var secondGrant = new McpOAuthGrant(initial.ServerId, GrantId.New(), PeerId.New(), SecretId.New());
+        await Assert.ThrowsAnyAsync<IOException>(async () => await store.UpsertGrantAsync(secondGrant));
+        Assert.Null(await store.GetGrantAsync(secondGrant.GrantId));
+        Assert.Single(await store.ListGrantsAsync());
+    }
+
+    [Fact]
+    public async Task RegistryService_OAuthMutationsStayConsistentWhenStoreFails()
+    {
+        var inner = new InMemoryMcpStore();
+        var failing = new FailingGrantStore(inner);
+        var coordinator = new OAuthRefreshCoordinator();
+        var service = new McpRegistryService(failing, oauthCoordinator: coordinator);
+
+        var server = await service.RegisterServerAsync(new McpServerRegistrationRequest
+        {
+            Name = "oauth-atomic",
+            Transport = McpTransportKind.StreamableHttp,
+            Url = "https://oauth.example.com/mcp"
+        });
+        Assert.True(server.IsSuccess);
+
+        var peerA = PeerId.New();
+        var peerB = PeerId.New();
+        var grant1 = new McpOAuthGrant(server.Value.ServerId, GrantId.New(), peerA, SecretId.New());
+
+        // RegisterGrantAsync failure must not register authority in coordinator.
+        failing.FailUpsertGrant = true;
+        await Assert.ThrowsAsync<IOException>(async () => await service.RegisterGrantAsync(grant1));
+        Assert.False(await coordinator.TransferAuthorityAsync(new OAuthGrantId(grant1.GrantId.Value), peerA, peerB));
+
+        // Succeed once, then fail transfer persistence and verify coordinator reverts to peerA.
+        failing.FailUpsertGrant = false;
+        Assert.True((await service.RegisterGrantAsync(grant1)).IsSuccess);
+
+        failing.FailUpsertGrant = true;
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await service.TransferGrantAuthorityAsync(grant1.GrantId, peerA, peerB));
+
+        Assert.Equal(peerA, (await service.GetGrantAsync(grant1.GrantId))?.RefreshAuthorityPeerId);
+        int called = 0;
+        var refreshResult = await service.RefreshGrantAsync(grant1.GrantId, peerA, _ =>
+        {
+            called++;
+            return Task.CompletedTask;
+        });
+        Assert.IsType<Refreshed>(refreshResult);
+        Assert.Equal(1, called);
+    }
+
+    [Fact]
+    public async Task CodexToml_EscapesControlCharactersAndNewlines()
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+        var server = new McpServerRecord
+        {
+            ServerId = McpServerId.New(),
+            Name = "toml-esc",
+            Scope = McpScope.Global,
+            Transport = McpTransportKind.Stdio,
+            Command = "cmd",
+            Args = ["a\\b\"c\bd\te\nf\fg\rh\u001Bi\u007Fj"]
+        };
+
+        var config = await service.BuildHarnessMcpConfigAsync(
+            HarnessParity.Codex,
+            [server],
+            new MapSecretResolver(new Dictionary<string, string>()));
+
+        Assert.Contains(
+            """args = ["a\\b\"c\bd\te\nf\fg\rh\u001Bi\u007Fj"]""",
+            config.Content,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExpandDictionary_SinglePassNoDoubleExpansion_AndRejectsControlChars()
+    {
+        var service = new McpRegistryService(new InMemoryMcpStore());
+        var server = new McpServerRecord
+        {
+            ServerId = McpServerId.New(),
+            Name = "expand-test",
+            Scope = McpScope.Global,
+            Transport = McpTransportKind.Stdio,
+            Command = "cmd",
+            Env = new Dictionary<string, string>
+            {
+                ["ONCE"] = "${secret:mcp/first}-${secret:mcp/first}",
+                ["BAD_TAB"] = "${secret:mcp/tab}",
+                ["BAD_ESC"] = "${secret:mcp/esc}",
+                ["BAD_DEL"] = "${secret:mcp/del}"
+            }
+        };
+
+        int firstCalls = 0;
+        var resolver = new CountingSecretResolver((reference, _) =>
+        {
+            if (reference == "${secret:mcp/first}")
+            {
+                firstCalls++;
+                return "val-${secret:mcp/second}";
+            }
+
+            return reference switch
+            {
+                "${secret:mcp/second}" => "SHOULD-NOT-EXPAND",
+                "${secret:mcp/tab}" => "abc\tdef",
+                "${secret:mcp/esc}" => "abc\u001Bdef",
+                "${secret:mcp/del}" => "abc\u007Fdef",
+                _ => null
+            };
+        });
+
+        var config = await service.BuildHarnessMcpConfigAsync(HarnessParity.ClaudeCode, [server], resolver);
+        Assert.Equal(1, firstCalls);
+        Assert.Contains("val-${secret:mcp/second}-val-${secret:mcp/second}", config.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("SHOULD-NOT-EXPAND", config.Content, StringComparison.Ordinal);
+        Assert.Equal(3, config.Warnings.Count(w => w.Code == "invalid_resolved_secret"));
+    }
+
+    [Fact]
+    public void ServiceCollectionExtensions_ValidatesOptions_AndResolvesDiOptions()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new ServiceCollection().AddNoeMcpRegistry(o => o.MaxConfigBytes = 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new ServiceCollection().AddNoeMcpRegistry(o => o.MaxProxySchemaBytes = 1));
+
+        var preRegistered = new NoeMcpOptions
+        {
+            StoreFilePath = Path.Combine(_tempRoot, "pre-registered.json"),
+            MaxConfigBytes = 64,
+            MaxProxySchemaBytes = 256
+        };
+        var services = new ServiceCollection();
+        services.AddSingleton(preRegistered);
+        services.AddNoeMcpRegistry(o =>
+        {
+            o.StoreFilePath = null;
+            o.MaxConfigBytes = 1024;
+            o.MaxProxySchemaBytes = 4096;
+        });
+
+        using var sp = services.BuildServiceProvider();
+        Assert.IsType<JsonFileMcpStore>(sp.GetRequiredService<IMcpStore>());
+
+        var importer = sp.GetRequiredService<McpConfigImporter>();
+        var tooBig = importer.Import("{\"mcpServers\":{\"a\":{\"url\":\"https://example.com/" + new string('x', 80) + "\"}}}", McpScope.Global);
+        Assert.Equal(NoeErrorCode.BudgetExceeded, tooBig.Error?.Code);
+
+        var exposure = sp.GetRequiredService<McpToolExposureService>();
+        Assert.Equal(256, exposure.MaxProxySchemaBytes);
+    }
+
+    [Fact]
+    public void CompactSchema_PreservesSurrogatePairs_AndCompactsManyOptionalProperties()
+    {
+        var adapter = StandaloneMcpUpstreamAdapter.Default;
+
+        // 119 BMP chars + 1 surrogate pair (chars 119..120) + trailing text.
+        var desc = new string('a', 119) + "🚀" + new string('b', 400);
+        var surrogateSchema = JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            description = desc
+        });
+
+        var compactedSurrogate = adapter.CompactSchemaToBudget(surrogateSchema, 200);
+        var compactedDesc = compactedSurrogate.GetProperty("description").GetString()!;
+        Assert.EndsWith("...", compactedDesc, StringComparison.Ordinal);
+        var prefix = compactedDesc[..^3];
+        Assert.Equal(119, prefix.Length);
+        Assert.False(char.IsHighSurrogate(prefix[^1]));
+
+        // Many optional properties compacted accurately to <= maxBytes while keeping required field.
+        var props = new JsonObject { ["req"] = new JsonObject { ["type"] = "string" } };
+        for (int i = 0; i < 250; i++)
+        {
+            props[$"opt_{i:D3}"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = new string('d', 40)
+            };
+        }
+
+        var bigObj = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = props,
+            ["required"] = new JsonArray("req")
+        };
+        using var bigDoc = JsonDocument.Parse(bigObj.ToJsonString());
+        var compactedMany = adapter.CompactSchemaToBudget(bigDoc.RootElement, 1024);
+        Assert.True(Encoding.UTF8.GetByteCount(compactedMany.GetRawText()) <= 1024);
+        Assert.True(compactedMany.GetProperty("properties").TryGetProperty("req", out _));
+    }
+
     private sealed class MapSecretResolver(IReadOnlyDictionary<string, string> secrets) : ISecretGrantResolver
     {
         public ValueTask<string?> ResolveSecretAsync(string secretReference, McpServerRecord server, CancellationToken ct = default)
             => ValueTask.FromResult(secrets.GetValueOrDefault(secretReference));
+    }
+
+    private sealed class CountingSecretResolver(Func<string, McpServerRecord, string?> resolve) : ISecretGrantResolver
+    {
+        public ValueTask<string?> ResolveSecretAsync(string secretReference, McpServerRecord server, CancellationToken ct = default)
+            => ValueTask.FromResult(resolve(secretReference, server));
+    }
+
+    private sealed class FailingGrantStore(IMcpStore inner) : IMcpStore
+    {
+        public bool FailUpsertGrant { get; set; }
+
+        public ValueTask<McpServerRecord?> GetServerAsync(McpServerId serverId, CancellationToken ct = default) => inner.GetServerAsync(serverId, ct);
+        public ValueTask<McpServerRecord?> GetServerByScopeAndNameAsync(McpScope scope, string? scopeId, string name, CancellationToken ct = default) => inner.GetServerByScopeAndNameAsync(scope, scopeId, name, ct);
+        public ValueTask<IReadOnlyList<McpServerRecord>> ListServersAsync(CancellationToken ct = default) => inner.ListServersAsync(ct);
+        public ValueTask UpsertServerAsync(McpServerRecord record, CancellationToken ct = default) => inner.UpsertServerAsync(record, ct);
+        public ValueTask<bool> DeleteServerAsync(McpServerId serverId, CancellationToken ct = default) => inner.DeleteServerAsync(serverId, ct);
+        public ValueTask<McpOAuthGrant?> GetGrantAsync(GrantId grantId, CancellationToken ct = default) => inner.GetGrantAsync(grantId, ct);
+        public ValueTask<IReadOnlyList<McpOAuthGrant>> ListGrantsAsync(CancellationToken ct = default) => inner.ListGrantsAsync(ct);
+        public ValueTask UpsertGrantAsync(McpOAuthGrant grant, CancellationToken ct = default)
+            => FailUpsertGrant ? throw new IOException("simulated persist failure") : inner.UpsertGrantAsync(grant, ct);
     }
 }

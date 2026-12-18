@@ -150,10 +150,29 @@ public sealed class PipeDatastarStream : IDatastarFrameStream
 
     private ValueTask Complete(long? eventId, CancellationToken ct)
     {
+        if (!AutoFlush)
+        {
+            if (eventId is { } id)
+                Volatile.Write(ref _lastEventId, id);
+            return ValueTask.CompletedTask;
+        }
+
+        ValueTask flush = FlushAsync(ct);
+        if (flush.IsCompletedSuccessfully)
+        {
+            if (eventId is { } id)
+                Volatile.Write(ref _lastEventId, id);
+            return ValueTask.CompletedTask;
+        }
+
+        return AwaitCompleteAsync(flush, eventId);
+    }
+
+    private async ValueTask AwaitCompleteAsync(ValueTask flush, long? eventId)
+    {
+        await flush.ConfigureAwait(false);
         if (eventId is { } id)
             Volatile.Write(ref _lastEventId, id);
-
-        return AutoFlush ? FlushAsync(ct) : ValueTask.CompletedTask;
     }
 
     private async ValueTask AwaitFlushAsync(ValueTask<FlushResult> flush, CancellationToken ct)

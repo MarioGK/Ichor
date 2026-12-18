@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -144,10 +145,9 @@ public sealed partial class McpRegistryService : IMcpRegistry
                     $"OAuth grant '{grant.GrantId}' is already registered.");
             }
 
+            await _store.UpsertGrantAsync(grant, ct).ConfigureAwait(false);
             var coordinatorGrantId = new OAuthGrantId(grant.GrantId.Value);
             _oauthCoordinator.RegisterAuthority(coordinatorGrantId, grant.RefreshAuthorityPeerId);
-
-            await _store.UpsertGrantAsync(grant, ct).ConfigureAwait(false);
             return NoeResult<McpOAuthGrant>.Success(grant);
         }
         finally
@@ -405,8 +405,18 @@ public sealed partial class McpRegistryService : IMcpRegistry
 
             if (transferred)
             {
-                await _store.UpsertGrantAsync(grant with { RefreshAuthorityPeerId = nextAuthorityPeerId }, ct)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await _store.UpsertGrantAsync(grant with { RefreshAuthorityPeerId = nextAuthorityPeerId }, ct)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    await _oauthCoordinator
+                        .TransferAuthorityAsync(coordinatorGrantId, nextAuthorityPeerId, currentAuthorityPeerId, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    throw;
+                }
             }
 
             return transferred;
@@ -489,6 +499,7 @@ public sealed partial class McpRegistryService : IMcpRegistry
         }
 
         var result = new Dictionary<string, string>(source.Count, StringComparer.Ordinal);
+        var resolvedCache = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in source)
         {
             var matches = SecretRefTokenRegex().Matches(value);
@@ -498,45 +509,67 @@ public sealed partial class McpRegistryService : IMcpRegistry
                 continue;
             }
 
-            var expanded = value;
+            var sb = new StringBuilder(value.Length);
+            int cursor = 0;
             bool failed = false;
             foreach (Match match in matches)
             {
+                sb.Append(value, cursor, match.Index - cursor);
                 var secretKey = match.Groups[1].Value;
-                var resolved = await resolver.ResolveSecretAsync(match.Value, server, ct).ConfigureAwait(false)
-                    ?? await resolver.ResolveSecretAsync(secretKey, server, ct).ConfigureAwait(false);
-                if (resolved is null)
+                if (!resolvedCache.TryGetValue(secretKey, out var resolved))
                 {
-                    warnings.Add(new McpDiagnostic(
-                        "missing_secret_grant",
-                        $"Secret reference for '{sectionName}.{key}' could not be resolved during materialization.",
-                        server.Name,
-                        $"{sectionName}.{key}"));
-                    failed = true;
-                    break;
+                    resolved = await resolver.ResolveSecretAsync(match.Value, server, ct).ConfigureAwait(false)
+                        ?? await resolver.ResolveSecretAsync(secretKey, server, ct).ConfigureAwait(false);
+                    if (resolved is null)
+                    {
+                        warnings.Add(new McpDiagnostic(
+                            "missing_secret_grant",
+                            $"Secret reference for '{sectionName}.{key}' could not be resolved during materialization.",
+                            server.Name,
+                            $"{sectionName}.{key}"));
+                        failed = true;
+                        break;
+                    }
+
+                    if (ContainsControlCharacter(resolved))
+                    {
+                        warnings.Add(new McpDiagnostic(
+                            "invalid_resolved_secret",
+                            $"Resolved secret for '{sectionName}.{key}' contained disallowed control characters.",
+                            server.Name,
+                            $"{sectionName}.{key}"));
+                        failed = true;
+                        break;
+                    }
+
+                    resolvedCache[secretKey] = resolved;
                 }
 
-                if (McpSecretValidator.ContainsControlOrCrlf(resolved))
-                {
-                    warnings.Add(new McpDiagnostic(
-                        "invalid_resolved_secret",
-                        $"Resolved secret for '{sectionName}.{key}' contained disallowed control characters.",
-                        server.Name,
-                        $"{sectionName}.{key}"));
-                    failed = true;
-                    break;
-                }
-
-                expanded = expanded.Replace(match.Value, resolved, StringComparison.Ordinal);
+                sb.Append(resolved);
+                cursor = match.Index + match.Length;
             }
 
             if (!failed)
             {
-                result[key] = expanded;
+                sb.Append(value, cursor, value.Length - cursor);
+                result[key] = sb.ToString();
             }
         }
 
         return result;
+    }
+
+    private static bool ContainsControlCharacter(string value)
+    {
+        foreach (char ch in value)
+        {
+            if (ch < 0x20 || ch == 0x7F)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static McpHarnessConfig BuildJsonServerMapConfig(
@@ -693,7 +726,36 @@ public sealed partial class McpRegistryService : IMcpRegistry
     }
 
     private static string FormatTomlString(string value)
-        => "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    {
+        var sb = new StringBuilder(value.Length + 2);
+        sb.Append('"');
+        foreach (char ch in value)
+        {
+            switch (ch)
+            {
+                case '\\': sb.Append(@"\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\b': sb.Append(@"\b"); break;
+                case '\t': sb.Append(@"\t"); break;
+                case '\n': sb.Append(@"\n"); break;
+                case '\f': sb.Append(@"\f"); break;
+                case '\r': sb.Append(@"\r"); break;
+                default:
+                    if (ch < 0x20 || ch == 0x7F)
+                    {
+                        sb.Append(@"\u").Append(((int)ch).ToString("X4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        sb.Append(ch);
+                    }
+                    break;
+            }
+        }
+
+        sb.Append('"');
+        return sb.ToString();
+    }
 
     private static string FormatTomlKey(string key)
     {

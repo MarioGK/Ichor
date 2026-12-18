@@ -176,6 +176,65 @@ public sealed record McpServerRegistrationRequest
     public bool Enabled { get; init; } = true;
     public IReadOnlyList<string> HiddenTools { get; init; } = [];
     public string? SourcePath { get; init; }
+
+    /// <inheritdoc />
+    public override string ToString()
+    {
+        var sb = new StringBuilder();
+        sb.Append("McpServerRegistrationRequest {");
+        if (ServerId is { } serverId)
+        {
+            sb.Append(" ServerId = ").Append(serverId.Value).Append(',');
+        }
+
+        sb.Append(" Name = ").Append(Name);
+        sb.Append(", Scope = ").Append(Scope);
+        if (ScopeId is not null)
+        {
+            sb.Append(", ScopeId = ").Append(ScopeId);
+        }
+
+        sb.Append(", Transport = ").Append(Transport);
+        sb.Append(", Enabled = ").Append(Enabled);
+
+        if (!string.IsNullOrEmpty(Command))
+        {
+            sb.Append(", Command = ").Append(Command);
+        }
+
+        if (Args.Count > 0)
+        {
+            sb.Append(", ArgsCount = ").Append(Args.Count);
+        }
+
+        if (!string.IsNullOrEmpty(Url))
+        {
+            sb.Append(", Url = ").Append(McpRedactionHelper.StripQueryAndUserInfo(Url));
+        }
+
+        if (Env.Count > 0)
+        {
+            sb.Append(", EnvKeys = [").Append(string.Join(", ", Env.Keys.Order(StringComparer.Ordinal))).Append(']');
+        }
+
+        if (Headers.Count > 0)
+        {
+            sb.Append(", HeaderNames = [").Append(string.Join(", ", Headers.Keys.Order(StringComparer.Ordinal))).Append(']');
+        }
+
+        if (HiddenTools.Count > 0)
+        {
+            sb.Append(", HiddenToolsCount = ").Append(HiddenTools.Count);
+        }
+
+        if (OAuth is not null)
+        {
+            sb.Append(", OAuth = ").Append(OAuth);
+        }
+
+        sb.Append(" }");
+        return sb.ToString();
+    }
 }
 
 /// <summary>

@@ -28,7 +28,54 @@ public sealed record UpstreamMcpServerEntry(
     IReadOnlyDictionary<string, string> Headers,
     McpOAuthConfig? OAuth,
     IReadOnlyList<string> HiddenTools,
-    string? SourcePath);
+    string? SourcePath)
+{
+    /// <inheritdoc />
+    public override string ToString()
+    {
+        var sb = new StringBuilder();
+        sb.Append("UpstreamMcpServerEntry { Name = ").Append(Name);
+        sb.Append(", Transport = ").Append(Transport);
+
+        if (!string.IsNullOrEmpty(Command))
+        {
+            sb.Append(", Command = ").Append(Command);
+        }
+
+        if (Args.Count > 0)
+        {
+            sb.Append(", ArgsCount = ").Append(Args.Count);
+        }
+
+        if (!string.IsNullOrEmpty(Url))
+        {
+            sb.Append(", Url = ").Append(McpRedactionHelper.StripQueryAndUserInfo(Url));
+        }
+
+        if (Env.Count > 0)
+        {
+            sb.Append(", EnvKeys = [").Append(string.Join(", ", Env.Keys.Order(StringComparer.Ordinal))).Append(']');
+        }
+
+        if (Headers.Count > 0)
+        {
+            sb.Append(", HeaderNames = [").Append(string.Join(", ", Headers.Keys.Order(StringComparer.Ordinal))).Append(']');
+        }
+
+        if (HiddenTools.Count > 0)
+        {
+            sb.Append(", HiddenToolsCount = ").Append(HiddenTools.Count);
+        }
+
+        if (OAuth is not null)
+        {
+            sb.Append(", OAuth = ").Append(OAuth);
+        }
+
+        sb.Append(" }");
+        return sb.ToString();
+    }
+}
 
 /// <summary>
 /// Clean public adapter seam matching C08e's <c>CodeAlta.Plugin.Mcp.NoeAdapters</c> contracts without
@@ -265,7 +312,8 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
 
         // Pass 2: remove all descriptions to preserve property names/types.
         StripAnnotations(rootObj, maxDescriptionLength: 0, removeDescriptions: true);
-        if (GetUtf8ByteCount(rootObj) <= maxBytes)
+        int currentBytes = GetUtf8ByteCount(rootObj);
+        if (currentBytes <= maxBytes)
         {
             return CloneNode(rootObj);
         }
@@ -292,30 +340,52 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
                 .ThenByDescending(static k => k, StringComparer.Ordinal)
                 .ToArray();
 
+            int estimatedBytes = currentBytes;
             foreach (var key in optionalKeys)
             {
+                var removed = props[key];
                 props.Remove(key);
-                if (GetUtf8ByteCount(rootObj) <= maxBytes)
+                int keyBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(key));
+                int valueBytes = removed is null ? 4 : GetUtf8ByteCount(removed);
+                estimatedBytes -= keyBytes + 1 + valueBytes + (props.Count > 0 ? 1 : 0);
+
+                if (estimatedBytes <= maxBytes)
                 {
-                    return CloneNode(rootObj);
+                    int actualBytes = GetUtf8ByteCount(rootObj);
+                    if (actualBytes <= maxBytes)
+                    {
+                        return CloneNode(rootObj);
+                    }
+
+                    estimatedBytes = actualBytes;
                 }
             }
 
             // Pass 4: simplify remaining property schemas to bare { "type": ... } or {}.
+            int pass4Bytes = GetUtf8ByteCount(rootObj);
             foreach (var propKey in props.Select(static kvp => kvp.Key).ToArray())
             {
                 if (props[propKey] is JsonObject propObj)
                 {
+                    int oldBytes = GetUtf8ByteCount(propObj);
                     var minimalProp = new JsonObject();
                     if (propObj["type"] is JsonNode typeNode)
                     {
                         minimalProp["type"] = typeNode.DeepClone();
                     }
 
+                    int newBytes = GetUtf8ByteCount(minimalProp);
                     props[propKey] = minimalProp;
-                    if (GetUtf8ByteCount(rootObj) <= maxBytes)
+                    pass4Bytes -= oldBytes - newBytes;
+                    if (pass4Bytes <= maxBytes)
                     {
-                        return CloneNode(rootObj);
+                        int actualBytes = GetUtf8ByteCount(rootObj);
+                        if (actualBytes <= maxBytes)
+                        {
+                            return CloneNode(rootObj);
+                        }
+
+                        pass4Bytes = actualBytes;
                     }
                 }
             }
@@ -564,7 +634,13 @@ public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
         }
         else if (obj["description"] is JsonValue descVal && descVal.TryGetValue<string>(out var desc) && desc.Length > maxDescriptionLength)
         {
-            obj["description"] = desc[..maxDescriptionLength] + "...";
+            int cut = maxDescriptionLength;
+            if (cut > 0 && char.IsHighSurrogate(desc[cut - 1]))
+            {
+                cut--;
+            }
+
+            obj["description"] = desc[..cut] + "...";
         }
 
         // Only descend into schemas. Map keys are user-defined names, and const/enum values are data.
