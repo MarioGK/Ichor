@@ -1,0 +1,29 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Primitives;
+
+namespace Noe.Ledger;
+
+public static class NoeLedgerServiceCollectionExtensions
+{
+    /// <summary>Register after the noe.db writer. The term provider must consult the current committed authority.</summary>
+    public static IServiceCollection AddNoeLedger(this IServiceCollection services, Func<AuthorityTerm>? currentTerm = null)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<Func<AuthorityTerm>>(provider => currentTerm ?? (() =>
+        {
+            var log = provider.GetRequiredService<IAuthorityLog>();
+            if (!log.IsAuthority)
+                throw new InvalidOperationException("This node is not the current authority.");
+            return log.CurrentTerm;
+        }));
+        services.TryAddSingleton<LedgerSchemaInitializer>();
+        services.AddHostedService(provider => provider.GetRequiredService<LedgerSchemaInitializer>());
+        services.TryAddSingleton<SqliteExecutionLedger>();
+        services.TryAddSingleton(provider => provider.GetRequiredService<SqliteExecutionLedger>().Reconcilers);
+        services.TryAddSingleton<IExecutionLedger>(provider => provider.GetRequiredService<SqliteExecutionLedger>());
+        return services;
+    }
+}
