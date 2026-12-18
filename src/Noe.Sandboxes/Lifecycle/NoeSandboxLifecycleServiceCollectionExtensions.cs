@@ -198,24 +198,34 @@ internal sealed class SandboxDeadlineProcessor(
             {
                 log.LogWarning(ex, "Sandbox lifecycle delivery {LeaseId} failed", lease.Id);
                 var outcome = await queue.NackAsync(lease, new QueueFailure(ex.GetType().Name), ct);
-                // Stop consuming while fenced. If authority was lost on the last attempt,
-                // recover the persisted deadline even when the delivery was dead-lettered.
-                try
+                await RecoverDeliveryAsync(lease, outcome, deadline, ct);
+            }
+        }
+    }
+
+    private async Task RecoverDeliveryAsync(QueueLease lease, NackOutcome outcome, SandboxDeadline? deadline, CancellationToken ct)
+    {
+        // A dead letter may have been the last delivery. Recover before waiting for another one.
+        bool needsReconcile = false;
+        while (true)
+        {
+            try
+            {
+                if (await HasAuthorityAsync(ct))
                 {
-                    if (!await HasAuthorityAsync(ct))
-                    {
-                        do { await Task.Delay(TimeSpan.FromMinutes(1), clock, ct); }
-                        while (!await HasAuthorityAsync(ct));
+                    if (needsReconcile)
                         await store.ReconcileDeadlinesAsync(ct);
-                    }
                     else if (outcome == NackOutcome.DeadLettered && deadline is not null)
                         await Rearm(deadline, ct);
-                }
-                catch (InvalidOperationException recoveryError) when (!ct.IsCancellationRequested)
-                {
-                    log.LogWarning(recoveryError, "Lifecycle deadline recovery deferred for {LeaseId}", lease.Id);
+                    return;
                 }
             }
+            catch (InvalidOperationException ex) when (!ct.IsCancellationRequested)
+            {
+                log.LogWarning(ex, "Lifecycle deadline recovery deferred for {LeaseId}", lease.Id);
+            }
+            needsReconcile = true;
+            await Task.Delay(TimeSpan.FromMinutes(1), clock, ct);
         }
     }
 

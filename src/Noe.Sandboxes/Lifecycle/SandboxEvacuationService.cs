@@ -3,6 +3,7 @@ using System.Text.Json;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Sandboxes;
 using Noe.Data.Entities;
 using Noe.Primitives;
@@ -293,7 +294,7 @@ public sealed partial class SandboxEvacuationService(
     // A valid receipt may predate the decision to delete. Only the provider-facing check
     // also requires a committed Deleting fence and a live dispatch for this exact receipt.
     private DeletionReceipt? ValidReceipt(LifecycleDb db, SandboxExternalId id, DeletionReceiptId receiptId,
-        bool dispatch, bool allowPlanned = false)
+        bool dispatch, bool allowPlanned = false, int? expectedAttemptNo = null)
     {
         var row = db.Set<DeletionReceiptEntity>().Find(receiptId.Value);
         if (row is null || db.Entry(row).Property<long?>("superseded_at_ms").CurrentValue.HasValue ||
@@ -307,32 +308,41 @@ public sealed partial class SandboxEvacuationService(
         if (box.Control.AckId != row.VerificationAckId || !box.Authoritative(receipt.AuthorityTerm) || !DrillVerified(box))
             return null;
         if (dispatch && (box.State != SandboxState.Deleting || sandbox.AuthorityTerm != receipt.AuthorityTerm.Value ||
-            !HasActiveIntent(box, receipt, allowPlanned)))
+            !HasActiveIntent(box, receipt, allowPlanned, expectedAttemptNo)))
             return null;
         var current = Current(box);
         return current.IsSuccess && receipt.ValidateFor(current.Value).IsSuccess &&
             Verify(box, current.Value, receipt.AuthorityTerm).IsSuccess ? receipt : null;
     }
 
-    private static bool HasActiveIntent(SandboxTransaction box, DeletionReceipt receipt, bool allowPlanned)
+    private static bool HasActiveIntent(SandboxTransaction box, DeletionReceipt receipt, bool allowPlanned, int? expectedAttemptNo)
     {
         var intent = DeleteIntent(box, receipt);
         var key = $"sbx-delete:{receipt.SandboxId}:{receipt.SandboxGeneration}";
         if (intent.IntentKey.Value != key && intent.IntentKey.Value != $"{key}:{receipt.AuthorityTerm}")
             return false;
-        return box.Db.Database.SqlQuery<int>($"""
+        return HasActiveIntent(box, intent, receipt.AuthorityTerm, allowPlanned, expectedAttemptNo);
+    }
+
+    private static bool HasActiveIntent(SandboxTransaction box, EffectIntent intent, AuthorityTerm plannedTerm,
+        bool allowPlanned, int? expectedAttemptNo) =>
+        box.Db.Database.SqlQuery<int>($"""
             SELECT 1 AS Value FROM effects
-            WHERE intent_key = {intent.IntentKey.Value} AND effect_kind = 'sbx-delete'
+            WHERE intent_key = {intent.IntentKey.Value} AND effect_kind = {intent.EffectKind}
               AND payload_json = {intent.PayloadJson} AND payload_digest = {Sha256Digest.Compute(intent.PayloadJson).Value}
-              AND planned_term = {receipt.AuthorityTerm.Value}
-              AND ((effect_state IN ('dispatched', 'outcome_unknown') AND dispatched_term = {receipt.AuthorityTerm.Value})
+              AND planned_term = {plannedTerm.Value}
+              AND ({expectedAttemptNo} IS NULL OR attempts = {expectedAttemptNo})
+              AND ((effect_state IN ('dispatched', 'outcome_unknown') AND dispatched_term = {box.Term.Value})
                 OR ({allowPlanned} AND effect_state = 'planned' AND dispatched_term IS NULL))
             """).Any();
-    }
 
     public Task<DeletionReceiptVerification> VerifyAuthorizationAsync(SandboxExternalId id,
         DeletionReceiptId receiptId, CancellationToken ct) =>
-        store.Write(db => ValidReceipt(db, id, receiptId, dispatch: true) is { } receipt
+        VerifyAuthorizationAsync(id, receiptId, ct, expectedAttemptNo: null);
+
+    public Task<DeletionReceiptVerification> VerifyAuthorizationAsync(SandboxExternalId id,
+        DeletionReceiptId receiptId, CancellationToken ct, int? expectedAttemptNo) =>
+        store.Write(db => ValidReceipt(db, id, receiptId, dispatch: true, expectedAttemptNo: expectedAttemptNo) is { } receipt
             ? DeletionReceiptVerification.Verified(receipt.SandboxId, id, receipt.SandboxGeneration)
             : DeletionReceiptVerification.Rejected(id, "No current, generation-bound deletion dispatch."), ct).AsTask();
 
