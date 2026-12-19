@@ -307,6 +307,40 @@ public sealed class SseFanoutLoadTests(ITestOutputHelper output)
                 Assert.Contains("\"_turn\"", terminal.Signals, StringComparison.Ordinal);
                 Assert.Contains("\"completed\"", terminal.Signals, StringComparison.Ordinal);
             }
+
+            LoadTestSnapshotWriter.TryWrite("t11b-s1-20viewer-fanout", () => new
+            {
+                WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+                Events = totalBurstEvents,
+                Viewers = viewerCount,
+                Frames = totalFramesDelivered,
+                FramesPerSec = Math.Round(framesPerSec, 0),
+                Cache = new
+                {
+                    CacheRenders = cacheRenders,
+                    CacheHits = cacheHits,
+                    HitRatioPct = Math.Round(cacheHitRatio * 100.0, 2),
+                    RazorRenders = razorRenders,
+                    RazorExpectedEvents = expectedRazorEvents,
+                    UncachedRazorRenders = expectedRazorEvents * viewerCount,
+                },
+                Latency = new
+                {
+                    Samples = latency.Count,
+                    P50Ms = Math.Round(latency.P50, 2),
+                    P95Ms = Math.Round(latency.P95, 2),
+                    P99Ms = Math.Round(latency.P99, 2),
+                    MaxMs = Math.Round(latency.Max, 2),
+                    MeanMs = Math.Round(latency.Mean, 2),
+                },
+                Memory = new
+                {
+                    HeapBeforeMiB = Math.Round(heapBeforeMiB, 2),
+                    PeakHeapMiB = Math.Round(peakHeapMiB, 2),
+                    HeapDeltaMiB = Math.Round(heapDeltaMiB, 2),
+                    WorkingSetMiB = Math.Round(workingSetMiB, 2),
+                },
+            });
         }
         finally
         {
@@ -477,6 +511,17 @@ public sealed class SseFanoutLoadTests(ITestOutputHelper output)
                 Assert.DoesNotContain("tok-thread-", only.Raw, StringComparison.Ordinal);
                 Assert.DoesNotContain("tok-project-", only.Raw, StringComparison.Ordinal);
             }
+
+            LoadTestSnapshotWriter.TryWrite("t11b-s2-focus-suppression", () => new
+            {
+                WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+                FocusedViewers = focusedCount,
+                FocusedDeltaFrames = totalFocusedDeltaFrames,
+                UnfocusedViewers = unfocusedCount,
+                UnfocusedDeltaFrames = totalUnfocusedDeltaFrames,
+                ThreadScopedDeltas = threadScopedDeltas,
+                ProjectScopedDeltas = projectScopedDeltas,
+            });
         }
         finally
         {
@@ -670,6 +715,18 @@ public sealed class SseFanoutLoadTests(ITestOutputHelper output)
                     Assert.Equal(expected.Usd, actual.GetProperty("usd").GetDecimal());
                 }
             }
+
+            LoadTestSnapshotWriter.TryWrite("t11b-s3-coalescing", () => new
+            {
+                WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+                DeltasIn = deltaBurstCount,
+                DeltasOutFrames = emittedDeltaFrames,
+                DeltaCollapseFactor = Math.Round(deltaCompression, 1),
+                BadgesIn = swarmThreadCount * badgeUpdatesPerThread,
+                BadgesOutFrames = emittedBadgeFrames,
+                BadgeCollapseFactor = Math.Round(badgeCompression, 1),
+                DecodedChars = expectedText.Length,
+            });
         }
         finally
         {
@@ -796,6 +853,16 @@ public sealed class SseFanoutLoadTests(ITestOutputHelper output)
             $"stale_floor_resync={staleSw.Elapsed.TotalMilliseconds:F1}ms (last_event_id=5, floor={retentionFloor}, head={headBeforeStaleReconnect})");
 
         Assert.Empty(host.ServerErrors);
+
+        LoadTestSnapshotWriter.TryWrite("t11b-s4-fat-morph-recovery", () => new
+        {
+            LagResyncMs = Math.Round(lagSw.Elapsed.TotalMilliseconds, 1),
+            LagHead = lagSeedCount,
+            StaleFloorResyncMs = Math.Round(staleSw.Elapsed.TotalMilliseconds, 1),
+            StaleLastEventId = 5,
+            StaleRetentionFloor = retentionFloor,
+            StaleHead = headBeforeStaleReconnect,
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -948,6 +1015,18 @@ public sealed class SseFanoutLoadTests(ITestOutputHelper output)
         Assert.Equal(0, host.TopicManager.GetActiveViewerCount(Workspace));
         Assert.Empty(host.ObjectDisposedLogs);
         Assert.Empty(host.ServerErrors);
+
+        LoadTestSnapshotWriter.TryWrite("t11b-s5-disconnect-cleanup", () => new
+        {
+            WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+            Rounds = roundCount,
+            TotalConnections = roundCount * viewersPerRound,
+            MaxCleanupConvergeMs = Math.Round(maxCleanupMs, 1),
+            FinalRegistryActive = host.Registry.ActiveCount,
+            FinalTopicActive = host.TopicManager.ActiveConnectionCount,
+            ServerErrors = host.ServerErrors.Count,
+            ObjectDisposed = host.ObjectDisposedLogs.Count,
+        });
     }
 
     // -------------------------------------------------------------------------

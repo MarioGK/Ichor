@@ -380,6 +380,52 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         Assert.True(ringHitRatio >= 0.9, $"Expected ring buffer hit ratio >= 90%, observed {ringHitRatio:P1}.");
         Assert.True(latencyStats.Count > 0, "Expected live CommitNotifier wakeup latency samples.");
         Assert.True(latencyStats.P99 < 50_000.0, $"Expected p99 wakeup < 50ms (50,000us), observed {latencyStats.P99:F1}us.");
+
+        LoadTestSnapshotWriter.TryWrite("t11a-s1-96streams-3nodes", () => new
+        {
+            WallMs = Math.Round(totalSw.Elapsed.TotalMilliseconds, 1),
+            Events = totalProviderEvents,
+            EventsPerSec = Math.Round(eventsPerSec, 0),
+            EnqueuesFull = totalStreams,
+            EnqueuesPerSec = Math.Round(enqueuesPerSec, 0),
+            EnqueueWallMs = Math.Round(enqueueSw.Elapsed.TotalMilliseconds, 1),
+            StreamRows = subscribedTotalRows,
+            StreamRowsPerSec = Math.Round(streamRowsPerSec, 0),
+            Wakeup = new
+            {
+                Samples = latencyStats.Count,
+                P50Us = Math.Round(latencyStats.P50, 1),
+                P95Us = Math.Round(latencyStats.P95, 1),
+                P99Us = Math.Round(latencyStats.P99, 1),
+                MaxUs = Math.Round(latencyStats.Max, 1),
+            },
+            Sqlite = new
+            {
+                MainBatches = mainMetrics.TotalBatches,
+                MainItems = mainMetrics.TotalItems,
+                StreamBatches = streamMetrics.TotalBatches,
+                StreamItems = streamMetrics.TotalItems,
+                BusyErrors = totalBusyErrors,
+                Retries = totalRetries,
+            },
+            FocusAndRing = new
+            {
+                FocusedDeltas = dbTotalTokenDeltas,
+                SuppressedDeltas = totalDeltasSuppressed,
+                BlockFinals = dbBlockFinalCount,
+                TurnCompleted = dbTurnCompletedCount,
+                JournalWrites = totalJournalWrites,
+                RingHits = ringHits,
+                SqliteReplays = sqliteReplays,
+                RingHitRatioPct = Math.Round(ringHitRatio * 100.0, 1),
+            },
+            Memory = new
+            {
+                HeapBeforeMiB = Math.Round(heapBefore / (1024.0 * 1024.0), 2),
+                PeakHeapMiB = Math.Round(peakHeap / (1024.0 * 1024.0), 2),
+                WorkingSetMiB = Math.Round(peakWorkingSet / (1024.0 * 1024.0), 2),
+            },
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -679,6 +725,22 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         Assert.Equal(totalHousekeepingExpected, finalHousekeeping.Acked);
         Assert.Equal(backgroundCount + 1, doneTurnsInDb);
         Assert.Equal(0L, nonDoneInDb);
+
+        LoadTestSnapshotWriter.TryWrite("t11a-s2-backpressure", () => new
+        {
+            WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+            MaxConcurrentBg = maxConcurrentBg,
+            TurnsHardCap = turnsHardCap,
+            ReservedFg = reservedForeground,
+            BgAtFgStart = activeBgAtFgStart,
+            TotalAtFgStart = activeTotalAtFgStart,
+            FgAdmitMs = Math.Round(fgAdmissionLatencyMs, 2),
+            CtrlDispatchMs = Math.Round(controlDispatchLatencyMs, 2),
+            TurnsAcked = finalTurns.Acked,
+            ControlAcked = finalControl.Acked,
+            HkAcked = finalHousekeeping.Acked,
+            BusyErrors = mainWriter.Metrics.BusyErrors,
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -816,6 +878,19 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         Assert.Equal(uniqueCommands, receiptRows);
         Assert.Equal(uniqueCommands, effectRows);
         Assert.Equal(0L, metrics.BusyErrors);
+
+        LoadTestSnapshotWriter.TryWrite("t11a-s3-admission-burst", () => new
+        {
+            WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+            Requests = totalRequests,
+            RequestsPerSec = Math.Round(reqPerSec, 0),
+            Admitted = admittedCount,
+            Replayed = replayedCount,
+            ReceiptRows = receiptRows,
+            EffectRows = effectRows,
+            Batches = metrics.TotalBatches,
+            BusyErrors = metrics.BusyErrors,
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -912,6 +987,21 @@ public sealed class QueueAndExecutionLoadTests(ITestOutputHelper output)
         Assert.Equal(commitCount, observedWakeups);
         Assert.Equal(0L, metrics.BusyErrors);
         Assert.True(stats.P99 < 50_000.0, $"Expected p99 wakeup < 50ms (50,000us), observed {stats.P99:F1}us.");
+
+        LoadTestSnapshotWriter.TryWrite("t11a-s4-commit-notifier-1000", () => new
+        {
+            WallMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+            Observed = observedWakeups,
+            Expected = commitCount,
+            CommitsPerSec = Math.Round(commitsPerSec, 0),
+            MinUs = Math.Round(stats.Min, 1),
+            P50Us = Math.Round(stats.P50, 1),
+            P95Us = Math.Round(stats.P95, 1),
+            P99Us = Math.Round(stats.P99, 1),
+            MaxUs = Math.Round(stats.Max, 1),
+            MeanUs = Math.Round(stats.Mean, 1),
+            BusyErrors = metrics.BusyErrors,
+        });
     }
 
     // -------------------------------------------------------------------------

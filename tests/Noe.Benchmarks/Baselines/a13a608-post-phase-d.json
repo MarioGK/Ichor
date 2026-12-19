@@ -1,0 +1,944 @@
+{
+  "schemaVersion": "1.0.0",
+  "snapshotKind": "post-phase-d",
+  "commit": "a13a608883a38895e1e97d3469866a651245b7e0ee75156585d03fd490051504",
+  "commitShort": "a13a608",
+  "baselineCommit": "b2172248574b0f83e4a038b7f3e69b5dc157872dfc2397eaf9cc7596cb44db00",
+  "baselineCommitShort": "b217224",
+  "buildConfiguration": "Release",
+  "includedPostPacketCommits": [
+    {
+      "id": "O-FINAL-PRE",
+      "commit": "ef56cdc2bc92909ad3551d745242d84467eda0502e8c33d50c029f1881cbfadb",
+      "commitShort": "ef56cdc",
+      "summary": "Resolved 10 correctness audit findings across O02/O05/O10/O11/O12/O13/O17"
+    },
+    {
+      "id": "FX-EVSEC5",
+      "commit": "86abe72338c53912642322259c27558f841d03e8f6894397253911109c684b4c",
+      "commitShort": "86abe72",
+      "summary": "Metered per-element native work and hardened Noe.Events registrations"
+    },
+    {
+      "id": "O-FINAL-A",
+      "commit": "a757d562a1a40f7157cca7e5de37ac6b6f66b7188dc570fb8d3f258f850aad6f",
+      "commitShort": "a757d56",
+      "summary": "Live UTF-8 tail tolerance (O12), lone-surrogate protocol handling (O10), --no-ahead-behind HEAD OID binding (O13)"
+    }
+  ],
+  "environment": {
+    "os": "Linux NixOS 26.05 (Yarara)",
+    "cpu": "Intel Xeon CPU E5-2660 v4 2.00GHz",
+    "cpuCount": 1,
+    "logicalCores": 46,
+    "physicalCores": 46,
+    "dotnetSdk": "11.0.100",
+    "dotnetRuntime": ".NET 11.0.0 (11.0.26.53018)",
+    "jit": "X64 RyuJIT x86-64-v3",
+    "benchmarkDotNetVersion": "0.15.8",
+    "benchmarkToolchain": "InProcessEmitToolchain (--inProcess required on net11.0 preview)",
+    "hostLoadAvgDuringLoadTests": [1.84, 2.54, 2.48]
+  },
+  "loadTests": {
+    "project": "tests/Noe.LoadTests/Noe.LoadTests.csproj",
+    "runMode": "single-run Release",
+    "passed": 10,
+    "failed": 0,
+    "warnings": 0,
+    "errors": 0,
+    "totalDurationSec": 3.0549,
+    "totalDurationDeltaPct": -1.3,
+    "singleRunNoiseNote": "Single-run wall-clock numbers on sub-100ms and parallel xUnit scenarios include normal scheduler jitter (e.g. T11b S1 +13.3% wall while heap_delta dropped -14.3%, and T11b S3 +2.0% wall).",
+    "t11a": {
+      "s1_96StreamsAcross3Nodes": {
+        "wallMs": 261.5,
+        "wallDeltaPct": -5.0,
+        "events": 1632,
+        "eventsPerSec": 6242,
+        "eventsPerSecDeltaPct": 5.3,
+        "enqueuesFull": 96,
+        "enqueuesPerSec": 4166,
+        "enqueuesPerSecDeltaPct": 88.5,
+        "enqueueWallMs": 23.0,
+        "enqueueWallDeltaPct": -47.0,
+        "streamRows": 564,
+        "streamRowsPerSec": 2157,
+        "streamRowsPerSecDeltaPct": 5.3,
+        "wakeup": {
+          "samples": 51,
+          "p50Us": 69.0,
+          "p50DeltaPct": -0.3,
+          "p95Us": 981.1,
+          "p95DeltaPct": 601.8,
+          "p99Us": 19700.4,
+          "p99DeltaPct": 33.6,
+          "maxUs": 19700.4
+        },
+        "sqlite": {
+          "mainBatches": 23,
+          "mainItems": 204,
+          "streamBatches": 53,
+          "streamItems": 564,
+          "busyErrors": 0,
+          "retries": 0
+        },
+        "focusAndRing": {
+          "focusedDeltas": 192,
+          "suppressedDeltas": 1344,
+          "blockFinals": 192,
+          "turnCompleted": 96,
+          "journalWrites": 192,
+          "ringHits": 3,
+          "sqliteReplays": 0,
+          "ringHitRatioPct": 100.0
+        },
+        "memory": {
+          "heapBeforeMiB": 5.39,
+          "peakHeapMiB": 13.58,
+          "peakHeapDeltaPct": -13.4,
+          "workingSetMiB": 165.20,
+          "workingSetDeltaPct": -0.2
+        }
+      },
+      "s2_backpressure": {
+        "wallMs": 210.8,
+        "wallDeltaPct": -20.0,
+        "maxConcurrentBg": 63,
+        "turnsHardCap": 64,
+        "reservedFg": 1,
+        "bgAtFgStart": 63,
+        "totalAtFgStart": 64,
+        "fgAdmitMs": 7.71,
+        "fgAdmitDeltaPct": -22.0,
+        "ctrlDispatchMs": 5.23,
+        "ctrlDispatchDeltaPct": -68.8,
+        "turnsAcked": 97,
+        "controlAcked": 1,
+        "hkAcked": 14,
+        "busyErrors": 0
+      },
+      "s3_admissionBurst": {
+        "wallMs": 174.4,
+        "wallDeltaPct": -6.6,
+        "requests": 200,
+        "requestsPerSec": 1147,
+        "requestsPerSecDeltaPct": 7.1,
+        "admitted": 100,
+        "replayed": 100,
+        "receiptRows": 100,
+        "effectRows": 100,
+        "batches": 20,
+        "busyErrors": 0
+      },
+      "s4_commitNotifier1000Commits": {
+        "wallMs": 196.2,
+        "wallDeltaPct": -3.9,
+        "observed": 1000,
+        "expected": 1000,
+        "commitsPerSec": 5098,
+        "commitsPerSecDeltaPct": 4.1,
+        "minUs": 10.2,
+        "minDeltaPct": -38.2,
+        "p50Us": 24.9,
+        "p50DeltaPct": -8.1,
+        "p95Us": 36.6,
+        "p95DeltaPct": -8.5,
+        "p99Us": 48.1,
+        "p99DeltaPct": -16.1,
+        "maxUs": 1504.6,
+        "maxDeltaPct": 6.1,
+        "meanUs": 26.7,
+        "meanDeltaPct": -11.9,
+        "busyErrors": 0
+      }
+    },
+    "t11b": {
+      "s1_20ViewerFanout": {
+        "wallMs": 96.0,
+        "wallDeltaPct": 13.3,
+        "events": 200,
+        "viewers": 20,
+        "frames": 4000,
+        "framesPerSec": 41662,
+        "framesPerSecDeltaPct": -11.7,
+        "cache": {
+          "cacheRenders": 200,
+          "cacheHits": 3800,
+          "hitRatioPct": 95.0,
+          "razorRenders": 39,
+          "razorExpectedEvents": 39,
+          "uncachedRazorRenders": 780
+        },
+        "latency": {
+          "samples": 200,
+          "p50Ms": 80.02,
+          "p50DeltaPct": 16.8,
+          "p95Ms": 82.14,
+          "p95DeltaPct": 16.5,
+          "p99Ms": 82.17,
+          "p99DeltaPct": 16.5,
+          "maxMs": 82.18,
+          "meanMs": 74.35,
+          "meanDeltaPct": 22.9
+        },
+        "memory": {
+          "heapBeforeMiB": 8.45,
+          "peakHeapMiB": 15.88,
+          "peakHeapDeltaPct": -6.0,
+          "heapDeltaMiB": 7.43,
+          "heapDeltaChangePct": -14.3,
+          "workingSetMiB": 182.18,
+          "workingSetDeltaPct": 0.2
+        }
+      },
+      "s2_focusSuppression": {
+        "wallMs": 6.1,
+        "wallDeltaPct": -10.3,
+        "focusedViewers": 10,
+        "focusedDeltaFrames": 600,
+        "unfocusedViewers": 10,
+        "unfocusedDeltaFrames": 0,
+        "threadScopedDeltas": 50,
+        "projectScopedDeltas": 10
+      },
+      "s3_coalescing": {
+        "wallMs": 344.3,
+        "wallDeltaPct": 2.0,
+        "deltasIn": 500,
+        "deltasOutFrames": 2,
+        "deltaCollapseFactor": 250.0,
+        "badgesIn": 200,
+        "badgesOutFrames": 1,
+        "badgeCollapseFactor": 200.0,
+        "decodedChars": 2507
+      },
+      "s4_fatMorphRecovery": {
+        "lagResyncMs": 724.2,
+        "lagResyncDeltaPct": -9.1,
+        "lagHead": 40,
+        "staleFloorResyncMs": 30.6,
+        "staleFloorResyncDeltaPct": -6.4,
+        "staleLastEventId": 5,
+        "staleRetentionFloor": 67,
+        "staleHead": 121
+      },
+      "s5_disconnectAndCleanup": {
+        "wallMs": 107.6,
+        "wallDeltaPct": 2.3,
+        "rounds": 3,
+        "totalConnections": 60,
+        "maxCleanupConvergeMs": 10.2,
+        "maxCleanupConvergeDeltaPct": -8.1,
+        "finalRegistryActive": 0,
+        "finalTopicActive": 0,
+        "serverErrors": 0,
+        "objectDisposed": 0
+      }
+    }
+  },
+  "packets": {
+    "O01": {
+      "commitShort": "a7e5a5d0",
+      "measurementClass": "paired_before_after",
+      "area": "SQLite EQP audit (53 queries across 15 table groups, SQLite 3.53.4) & warm-restart NoeDbInitializer fast path",
+      "reportPath": "docs/perf/eqp/noe-db-eqp.md",
+      "notes": "Schema v2 untouched; 6 genuine SCANs documented as deferred findings F1-F6.",
+      "benchmarks": {
+        "NoeDbInitializer_WarmRestart": {
+          "beforeMeanMs": 30.716,
+          "afterMeanMs": 3.728,
+          "speedup": 8.24,
+          "timeDeltaPct": -87.9,
+          "beforeAllocatedBytes": 272380,
+          "afterAllocatedBytes": 12934,
+          "allocReductionFactor": 21.06,
+          "allocDeltaPct": -95.3
+        }
+      }
+    },
+    "O02": {
+      "commitShort": "5981e5d7",
+      "followupCommits": ["ef56cdc"],
+      "measurementClass": "post_only_microbenchmark",
+      "area": "StreamRingBuffer, CommitNotifier, SqliteEventStream",
+      "notes": "Post-only BDN (--inProcess); ef56cdc added post-publish inactive-prefix eviction.",
+      "benchmarks": {
+        "RingBuffer_TryRead_WithPendingTail": {
+          "meanNs": 632.23,
+          "allocatedBytes": 184
+        },
+        "CommitNotifier_SingleTopic_FastPathWait": {
+          "meanNs": 80.90,
+          "allocatedBytes": 0
+        },
+        "CommitNotifier_Prefix_FastPathWait_2048Topics": {
+          "meanNs": 83.55,
+          "allocatedBytes": 0
+        },
+        "CommitNotifier_Prefix_PublishAndWait": {
+          "meanNs": 368.04,
+          "allocatedBytes": 168
+        }
+      }
+    },
+    "O03": {
+      "commitShort": "11219a67",
+      "measurementClass": "post_only_microbenchmark",
+      "area": "DatastarSseFormatter, PipeDatastarStream, DatastarFragmentResult",
+      "notes": "Post-only BDN (--inProcess).",
+      "benchmarks": {
+        "FormatPatchElements_SingleLine": {
+          "meanNs": 182.77,
+          "allocatedBytes": 208
+        },
+        "FormatPatchElements_MultiLine": {
+          "meanNs": 554.29,
+          "allocatedBytes": 416
+        },
+        "FormatPatchSignals": {
+          "meanNs": 88.14,
+          "allocatedBytes": 152
+        },
+        "WritePatchElements_MultiLine": {
+          "meanNs": 281.78,
+          "allocatedBytes": 0
+        },
+        "PipeDatastarStream_PatchElements": {
+          "meanNs": 373.47,
+          "allocatedBytes": 0
+        },
+        "PipeDatastarStream_PatchSignals": {
+          "meanNs": 103.99,
+          "allocatedBytes": 0
+        }
+      }
+    },
+    "O04": {
+      "commitShort": "09323ae5",
+      "measurementClass": "paired_before_after",
+      "area": "NoeFragmentCache, PooledFragmentRenderer, Utf8BufferTextWriter, NoeMarkdownRenderer",
+      "benchmarks": {
+        "FragmentCache_TryGet_Hit_Hot": {
+          "beforeMeanNs": 146.0,
+          "afterMeanNs": 110.4,
+          "speedup": 1.32,
+          "timeDeltaPct": -24.4,
+          "beforeAllocatedBytes": 0,
+          "afterAllocatedBytes": 0
+        },
+        "FragmentCache_TryGet_Miss": {
+          "beforeMeanNs": 151.9,
+          "afterMeanNs": 106.0,
+          "speedup": 1.43,
+          "timeDeltaPct": -30.2,
+          "beforeAllocatedBytes": 0,
+          "afterAllocatedBytes": 0
+        },
+        "FragmentCache_GetOrRender_Hit": {
+          "beforeMeanNs": 232.3,
+          "afterMeanNs": 187.2,
+          "speedup": 1.24,
+          "timeDeltaPct": -19.4,
+          "beforeAllocatedBytes": 72,
+          "afterAllocatedBytes": 0,
+          "allocDeltaPct": -100.0
+        },
+        "FragmentCache_GetOrRender_Miss": {
+          "beforeMeanNs": 23482.9,
+          "afterMeanNs": 14295.5,
+          "speedup": 1.64,
+          "timeDeltaPct": -39.1,
+          "beforeAllocatedBytes": 2928,
+          "afterAllocatedBytes": 2368,
+          "allocDeltaPct": -19.1
+        },
+        "PooledRenderer_RenderToBuffer": {
+          "beforeMeanNs": 26304.3,
+          "afterMeanNs": 11465.7,
+          "speedup": 2.29,
+          "timeDeltaPct": -56.4,
+          "beforeAllocatedBytes": 2488,
+          "afterAllocatedBytes": 2160,
+          "allocDeltaPct": -13.2
+        },
+        "PooledRenderer_RenderToString": {
+          "beforeMeanNs": 20478.8,
+          "afterMeanNs": 12479.4,
+          "speedup": 1.64,
+          "timeDeltaPct": -39.1,
+          "beforeAllocatedBytes": 2792,
+          "afterAllocatedBytes": 2424,
+          "allocDeltaPct": -13.2
+        },
+        "MarkdownRenderer_RenderToHtml": {
+          "beforeMeanNs": 64969.6,
+          "afterMeanNs": 34316.7,
+          "speedup": 1.89,
+          "timeDeltaPct": -47.2,
+          "beforeAllocatedBytes": 29753,
+          "afterAllocatedBytes": 20640,
+          "allocDeltaPct": -30.6
+        }
+      }
+    },
+    "O05": {
+      "commitShort": "72c349fa",
+      "followupCommits": ["ef56cdc"],
+      "measurementClass": "paired_before_after",
+      "area": "SqliteReadConnectionPool, SqlitePragmaConfigurator, SqliteWriterActor",
+      "notes": "ef56cdc (M1) restored all 6 reader PRAGMAs per lease via sqlite3_exec, removed ConditionalWeakTable, and added ConfigureAwait(false) on ChannelWaiter initial wait; both pre-M1 and post-M1 ReadPool_OpenAsync measurements are retained.",
+      "benchmarks": {
+        "ReadPool_OpenAsync_PreM1_72c349fa": {
+          "beforeMeanUs": 24.10,
+          "afterMeanUs": 1.916,
+          "speedup": 12.58,
+          "timeDeltaPct": -92.0,
+          "beforeAllocatedBytes": 2437,
+          "afterAllocatedBytes": 248,
+          "allocDeltaPct": -89.8,
+          "note": "query_only only on cache hit; superseded by ef56cdc M1 fix"
+        },
+        "ReadPool_OpenAsync_PostM1_ef56cdc_Default": {
+          "beforeMeanUs": 24.10,
+          "afterMeanUs": 6.979,
+          "stdDevUs": 0.0995,
+          "speedup": 3.45,
+          "timeDeltaPct": -71.0,
+          "beforeAllocatedBytes": 2437,
+          "afterAllocatedBytes": 376,
+          "allocDeltaPct": -84.6,
+          "note": "Current post-Phase-D behavior (all 6 reader PRAGMAs applied via sqlite3_exec)"
+        },
+        "ReadPool_OpenAsync_PostM1_ef56cdc_ShortRun": {
+          "beforeMeanUs": 24.10,
+          "afterMeanUs": 7.317,
+          "speedup": 3.29,
+          "timeDeltaPct": -69.6,
+          "beforeAllocatedBytes": 2437,
+          "afterAllocatedBytes": 376,
+          "allocDeltaPct": -84.6
+        },
+        "MainWriter_SingleWrite": {
+          "beforeMeanUs": 2464.35,
+          "afterMeanUs": 994.983,
+          "speedup": 2.48,
+          "timeDeltaPct": -59.6,
+          "beforeAllocatedBytes": 4905,
+          "afterAllocatedBytes": 2151,
+          "allocDeltaPct": -56.1
+        },
+        "MainWriter_BatchedWrites_16": {
+          "beforeMeanUs": 211.13,
+          "afterMeanUs": 139.487,
+          "speedup": 1.51,
+          "timeDeltaPct": -33.9,
+          "beforeAllocatedBytes": 2959,
+          "afterAllocatedBytes": 951,
+          "allocDeltaPct": -67.9,
+          "gen0Per1kOps": 0
+        }
+      }
+    },
+    "O06": {
+      "commitShort": "8cf0aefc",
+      "measurementClass": "paired_before_after",
+      "area": "SqliteQueueEngine",
+      "benchmarks": {
+        "Enqueue_Small_Unordered": {
+          "beforeMeanUs": 121.90,
+          "afterMeanUs": 60.25,
+          "speedup": 2.02,
+          "timeDeltaPct": -50.6,
+          "allocDeltaPct": -41.7
+        },
+        "Enqueue_Large_Unordered": {
+          "beforeMeanUs": 165.70,
+          "afterMeanUs": 83.52,
+          "speedup": 1.98,
+          "timeDeltaPct": -49.6,
+          "allocDeltaPct": -43.8
+        },
+        "RoundTrip_Unordered": {
+          "beforeMeanUs": 885.80,
+          "afterMeanUs": 486.25,
+          "speedup": 1.82,
+          "timeDeltaPct": -45.1,
+          "allocDeltaPct": -51.2
+        },
+        "RoundTrip_OrderingKeyed": {
+          "beforeMeanUs": 936.92,
+          "afterMeanUs": 677.91,
+          "speedup": 1.38,
+          "timeDeltaPct": -27.6,
+          "allocDeltaPct": -49.3
+        },
+        "Batch8": {
+          "beforeMeanUs": 2070.66,
+          "afterMeanUs": 1349.25,
+          "speedup": 1.53,
+          "timeDeltaPct": -34.8,
+          "allocDeltaPct": -44.7
+        },
+        "DequeueNack_OrderingKeyed": {
+          "beforeMeanUs": 902.02,
+          "afterMeanUs": 436.48,
+          "speedup": 2.07,
+          "timeDeltaPct": -51.6,
+          "allocDeltaPct": -56.7
+        },
+        "Extend_Lease": {
+          "beforeMeanUs": 54.46,
+          "afterMeanUs": 29.69,
+          "speedup": 1.83,
+          "timeDeltaPct": -45.5,
+          "allocDeltaPct": -29.7
+        }
+      }
+    },
+    "O07": {
+      "commitShort": "df6341e9",
+      "measurementClass": "post_only_microbenchmark",
+      "area": "JournalReplicationCodec & LogicalPeerTransport",
+      "notes": "Post-only BDN (--inProcess).",
+      "benchmarks": {
+        "CodecEncode_1KiB": {
+          "meanUs": 2.674,
+          "allocatedBytes": 1792
+        },
+        "CodecDecode_1KiB": {
+          "meanUs": 4.373,
+          "allocatedBytes": 1904
+        },
+        "CodecEncode_64KiB": {
+          "meanUs": 11.104,
+          "allocatedBytes": 66304
+        },
+        "CodecDecode_64KiB": {
+          "meanUs": 4.983,
+          "allocatedBytes": 1904
+        },
+        "LogicalPeerTransport_RoundTrip": {
+          "meanUs": 12.580,
+          "allocatedBytes": 970
+        },
+        "LogicalPeerTransport_Burst32": {
+          "meanUs": 171.969,
+          "allocatedBytes": 19865
+        }
+      }
+    },
+    "O08": {
+      "commitShort": "48615edd",
+      "measurementClass": "post_only_microbenchmark",
+      "area": "SandboxBootstrapCoordinator & SandboxLifecycleArbiter",
+      "notes": "Post-only BDN (--inProcess).",
+      "benchmarks": {
+        "ReadinessPoll_InMemory": {
+          "meanUs": 12.10,
+          "allocatedKiB": 1.99
+        },
+        "ReadinessPoll_Sqlite": {
+          "meanMs": 22.80,
+          "medianMs": 15.55,
+          "allocatedKiB": 331.4
+        },
+        "CompleteBootstrap_ConcurrentRevokeAndEnvUnset": {
+          "meanMs": 16.01,
+          "medianMs": 15.74,
+          "allocatedKiB": 5.65,
+          "note": "Two simulated 15 ms operations running concurrently"
+        }
+      }
+    },
+    "O09": {
+      "commitShort": "e545dc54",
+      "measurementClass": "static_layer_audit",
+      "area": "Docker image layer hygiene (sandbox-default, sandbox-vm, noe-anchor)",
+      "reportPath": "docs/perf/docker-layers.md",
+      "validation": "docker buildx build --check, shellcheck, sh -n/bash -n, verify-digests.sh --check-lockfile; full multi-GB docker build NOT executed",
+      "layers": {
+        "sandboxDefaultRuntimeRun": { "before": 9, "after": 2, "delta": -7 },
+        "sandboxDefaultAllStagesRun": { "before": 23, "after": 15, "delta": -8 },
+        "sandboxVmRuntimeRun": { "before": 5, "after": 3, "delta": -2 },
+        "noeAnchorRuntimeRun": { "before": 2, "after": 1, "delta": -1 },
+        "noeAnchorAllStagesRun": { "before": 3, "after": 2, "delta": -1 }
+      }
+    },
+    "O10": {
+      "commitShort": "93eaefc6",
+      "followupCommits": ["ef56cdc", "a757d56"],
+      "measurementClass": "post_only_microbenchmark",
+      "area": "DirectApiOptions, DirectApiSseParser, AdaptivePrefixPrimer, EmberOutputGuard",
+      "notes": "Post-only BDN measured at 93eaefc6; ef56cdc and a757d56 added split BOM stripping, Utf8.IsValid, lone-surrogate protocol failure handling, and RecomputeSum before disable.",
+      "benchmarks": {
+        "ReadFramesAsync_1000": {
+          "meanUs": 339.24,
+          "allocatedKiB": 256.0
+        },
+        "ParseStreamAsync_ChatCompletions_1000": {
+          "meanUs": 1758.77,
+          "allocatedKiB": 258.0
+        },
+        "AdaptivePrefixPrimer": {
+          "meanUs": 1.34,
+          "allocatedBytes": 720
+        },
+        "EmberOutputGuard_Clamped": {
+          "meanNs": 265.64,
+          "allocatedBytes": 296
+        },
+        "EmberOutputGuard_PassThrough": {
+          "meanNs": 54.93,
+          "allocatedBytes": 48
+        }
+      }
+    },
+    "O11": {
+      "commitShort": "c6de0a40",
+      "followupCommits": ["ef56cdc"],
+      "measurementClass": "paired_before_after",
+      "area": "AimdConcurrencyGovernor, ForegroundReservedSemaphore, FourLaneOutbox, OutboxLaneWorker",
+      "notes": "ef56cdc fixed timer-throw cleanup.",
+      "benchmarks": {
+        "Aimd_Uncontended": {
+          "beforeMeanNs": 512.2,
+          "afterMeanNs": 382.4,
+          "speedup": 1.34,
+          "timeDeltaPct": -25.3,
+          "beforeAllocatedBytes": 256,
+          "afterAllocatedBytes": 112,
+          "allocDeltaPct": -56.3
+        },
+        "Aimd_64Waiter_Contended": {
+          "beforeMeanUs": 214.46,
+          "afterMeanUs": 158.22,
+          "speedup": 1.36,
+          "timeDeltaPct": -26.2,
+          "beforeAllocatedKiB": 51.2,
+          "afterAllocatedKiB": 32.8,
+          "allocDeltaPct": -35.9
+        },
+        "ProcessLeaseAsync_64": {
+          "beforeMeanUs": 575.48,
+          "afterMeanUs": 391.37,
+          "speedup": 1.47,
+          "timeDeltaPct": -32.0
+        },
+        "WorkerDrain_64": {
+          "beforeMeanUs": 1169.69,
+          "afterMeanUs": 1154.24,
+          "speedup": 1.01,
+          "timeDeltaPct": -1.3
+        },
+        "RetireStaleEpochAsync_256Threads": {
+          "beforeMeanNs": 28349.7,
+          "afterMeanNs": 225.5,
+          "speedup": 125.7,
+          "timeDeltaPct": -99.2,
+          "beforeAllocatedBytes": 2216,
+          "afterAllocatedBytes": 88,
+          "allocDeltaPct": -96.0
+        }
+      }
+    },
+    "O12": {
+      "commitShort": "c50703e3",
+      "followupCommits": ["ef56cdc", "a757d56"],
+      "measurementClass": "paired_before_after",
+      "area": "ClaudeTranscript, ContextHandoff, SlashCommandQuoter",
+      "notes": "Measured at c50703e3; ef56cdc and a757d56 restored strict whole-file Utf8.IsValid with live trailing truncated-object tolerance.",
+      "benchmarks": {
+        "FindCutPoint_500Lines": {
+          "beforeMeanUs": 16926.9,
+          "afterMeanUs": 1219.17,
+          "speedup": 13.9,
+          "timeDeltaPct": -92.8,
+          "beforeAllocatedKiB": 3899.8,
+          "afterAllocatedKiB": 190.82,
+          "allocDeltaPct": -95.1
+        },
+        "ContextHandoff_BuildSummary_FullThread": {
+          "beforeMeanUs": 517.8,
+          "afterMeanUs": 65.50,
+          "speedup": 7.9,
+          "timeDeltaPct": -87.4,
+          "allocDeltaPct": -54.8
+        },
+        "SideChatDigest": {
+          "beforeMeanUs": 354.8,
+          "afterMeanUs": 56.71,
+          "speedup": 6.3,
+          "timeDeltaPct": -84.0,
+          "allocDeltaPct": -54.3
+        },
+        "NormalizedFastPath": {
+          "beforeMeanUs": 344.4,
+          "afterMeanUs": 22.97,
+          "speedup": 15.0,
+          "timeDeltaPct": -93.3,
+          "allocDeltaPct": -75.7
+        }
+      }
+    },
+    "O13": {
+      "commitShort": "21f52e63",
+      "followupCommits": ["ef56cdc", "a757d56"],
+      "measurementClass": "clean_vs_dirty_path_comparison",
+      "area": "GitEvidenceSnapshotter & GitTransferPackageExporter",
+      "notes": "Clean vs dirty path comparison at 21f52e63 (NOT a pre- vs post-Phase-D speedup of the same operation); ef56cdc and a757d56 bound the clean fast path to status --porcelain=v2 -z --branch --no-ahead-behind HEAD OID.",
+      "benchmarks": {
+        "Snapshot_CleanFastPath": {
+          "meanMs": 9.512,
+          "allocatedKiB": 199.31
+        },
+        "Snapshot_DirtyPath": {
+          "meanMs": 34.172,
+          "allocatedKiB": 520.29
+        },
+        "CleanVsDirtyComparison": {
+          "dirtyOverCleanTimeRatio": 3.59,
+          "cleanVsDirtyTimeDeltaPct": -72.2,
+          "cleanVsDirtyAllocDeltaPct": -61.7
+        },
+        "TransferExport_20Refs_8Untracked": {
+          "meanMs": 186.806,
+          "allocatedKiB": 2616.02
+        }
+      }
+    },
+    "O14": {
+      "commitShort": "760c89e1",
+      "measurementClass": "paired_before_after",
+      "area": "Noe.Events JSON-Pointer filtering & runtime serialization/hashing",
+      "notes": "Jint guards, FacadePrelude.cs, and CheckActivity left untouched.",
+      "benchmarks": {
+        "FilterEngine_EvaluateAll_32Handlers_SharedPointers": {
+          "beforeMeanNs": 68357.0,
+          "afterMeanNs": 2647.0,
+          "speedup": 25.8,
+          "timeDeltaPct": -96.1,
+          "beforeAllocatedBytes": 5584,
+          "afterAllocatedBytes": 184,
+          "allocDeltaPct": -96.7
+        },
+        "FilterSet_Matches_SingleHandler_10Rules": {
+          "beforeMeanNs": 5462.8,
+          "afterMeanNs": 1634.6,
+          "speedup": 3.34,
+          "timeDeltaPct": -70.1,
+          "beforeAllocatedBytes": 424,
+          "afterAllocatedBytes": 0,
+          "allocDeltaPct": -100.0
+        },
+        "FilterSet_Matches_MissFast_EarlyFail": {
+          "beforeMeanNs": 331.2,
+          "afterMeanNs": 246.6,
+          "speedup": 1.34,
+          "timeDeltaPct": -25.5,
+          "beforeAllocatedBytes": 48,
+          "afterAllocatedBytes": 0,
+          "allocDeltaPct": -100.0
+        },
+        "Runtime_ExecuteAsync_NoOpHandler_LargePayload": {
+          "beforeMeanNs": 4210884.5,
+          "afterMeanNs": 3935165.7,
+          "speedup": 1.07,
+          "timeDeltaPct": -6.5,
+          "beforeAllocatedBytes": 1064438,
+          "afterAllocatedBytes": 1052886,
+          "allocDeltaPct": -1.1
+        },
+        "WebhookHygiene_NeutralizeCleanPayload_4KiB": {
+          "beforeMeanNs": 707.5,
+          "afterMeanNs": 676.8,
+          "speedup": 1.05,
+          "timeDeltaPct": -4.3,
+          "beforeAllocatedBytes": 0,
+          "afterAllocatedBytes": 0
+        }
+      }
+    },
+    "O15": {
+      "commitShort": "60611b85",
+      "measurementClass": "paired_before_after",
+      "area": "GitHubWebhookBodySpooler, StreamingJsonFieldExtractor, GitHubWebhookIngress, GitHubPayloadStore",
+      "benchmarks": {
+        "ExtractFields_PullRequest10KiB_Stream": {
+          "beforeMeanUs": 80.91,
+          "afterMeanUsRange": [48.90, 80.45],
+          "beforeAllocatedKiB": 36.24,
+          "afterAllocatedBytes": 4976,
+          "allocDeltaPct": -86.6
+        },
+        "ExtractFields_PullRequest10KiB_ExposedBuffer": {
+          "beforeMeanUs": 106.19,
+          "afterMeanUs": 41.81,
+          "speedup": 2.54,
+          "timeDeltaPct": -60.6,
+          "beforeAllocatedKiB": 36.24,
+          "afterAllocatedBytes": 4976,
+          "allocDeltaPct": -86.6
+        },
+        "SpoolInline_PullRequest10KiB_HmacAndSha256": {
+          "beforeMeanUs": 425.82,
+          "afterMeanUs": 338.54,
+          "speedup": 1.26,
+          "timeDeltaPct": -20.5,
+          "beforeAllocatedKiB": 25.13,
+          "afterAllocatedBytes": 448,
+          "allocDeltaPct": -98.3,
+          "gen0Per1kOps": 0
+        }
+      }
+    },
+    "O16": {
+      "commitShort": "a3c16b8a",
+      "followupCommits": ["117d893", "c46c1c9"],
+      "measurementClass": "asset_size_audit",
+      "area": "Client assets (src/Noe.Web/wwwroot/)",
+      "reportPath": "docs/perf/client-assets.md",
+      "atO16Commit_a3c16b8a_GnuGzip6": {
+        "shellFirstLoadJs": {
+          "files": 7,
+          "rawBytes": 70697,
+          "gzip6Bytes": 27723,
+          "gzip6KiB": 27.07,
+          "deltaVsPreO16Pct": -57.3,
+          "budget40KiBPass": true
+        },
+        "chatFirstLoadJs": {
+          "files": 9,
+          "rawBytes": 161681,
+          "gzip6Bytes": 47537,
+          "gzip6KiB": 46.42,
+          "deltaVsPreO16Pct": -26.8,
+          "budget40KiBPass": false
+        },
+        "firstLoadCss": {
+          "files": 2,
+          "rawBytes": 97397,
+          "gzip6Bytes": 15357,
+          "gzip6KiB": 15.00
+        },
+        "allWwwrootAssets": {
+          "files": 21,
+          "rawBytes": 370177,
+          "gzip6Bytes": 89842
+        }
+      },
+      "atPostPhaseDCommit_a13a608": {
+        "changedFilesSinceO16": [
+          {
+            "path": "css/noe.css",
+            "rawBeforeO16": 89754,
+            "rawAtA13a608": 90600,
+            "rawDelta": 846,
+            "gzip6BeforeO16": 12975,
+            "gzip6AtA13a608": 13147,
+            "gzip6Delta": 172
+          },
+          {
+            "path": "js/wc/noe-stream-scroll.js",
+            "rawAtO16": 27282,
+            "rawAtA13a608": 27419,
+            "rawDelta": 137,
+            "gzip6AtO16": 6670,
+            "gzip6AtA13a608": 6702,
+            "gzip6Delta": 32
+          }
+        ],
+        "pythonZlibGzip6": {
+          "shellFirstLoadJs": { "files": 7, "rawBytes": 70697, "gzip6Bytes": 27721, "gzip6KiB": 27.07 },
+          "chatFirstLoadJs": { "files": 9, "rawBytes": 161818, "gzip6Bytes": 47603, "gzip6KiB": 46.49 },
+          "firstLoadCss": { "files": 2, "rawBytes": 98243, "gzip6Bytes": 15529, "gzip6KiB": 15.17 },
+          "allWwwrootAssets": { "files": 21, "rawBytes": 371160, "gzip6Bytes": 90063, "gzip6KiB": 87.95 }
+        },
+        "gnuGzip6": {
+          "shellFirstLoadJs": { "files": 7, "rawBytes": 70697, "gzip6Bytes": 27723, "gzip6KiB": 27.07 },
+          "chatFirstLoadJs": { "files": 9, "rawBytes": 161818, "gzip6Bytes": 47569, "gzip6KiB": 46.45, "deltaVsPreO16Pct": -26.7 },
+          "firstLoadCss": { "files": 2, "rawBytes": 98243, "gzip6Bytes": 15529, "gzip6KiB": 15.17 },
+          "allWwwrootAssets": { "files": 21, "rawBytes": 371160, "gzip6Bytes": 90046, "gzip6KiB": 87.94 }
+        }
+      }
+    },
+    "O17": {
+      "commitShort": "2fc1e840",
+      "followupCommits": ["ef56cdc"],
+      "measurementClass": "post_only_microbenchmark",
+      "area": "NoeSseFrameWriter, SharedSseFrameCache, NoeSseAppHandler, TailDeltaCoalescer",
+      "notes": "Post-only BDN (--inProcess); ef56cdc added entry.ThreadId vs payload.ThreadId check on cache miss.",
+      "benchmarks": {
+        "TokenDelta_20ViewerFanout": {
+          "meanUs": 10.415,
+          "allocatedBytes": 1560
+        },
+        "MixedFocus": {
+          "meanUs": 6.188,
+          "allocatedBytes": 1560
+        },
+        "SharedSseFrameCache_20ViewerHits": {
+          "meanUs": 1.081,
+          "allocatedBytes": 0
+        },
+        "TailDeltaCoalescer_Burst16AndFlush": {
+          "meanUs": 11.168,
+          "allocatedBytes": 908
+        }
+      }
+    },
+    "O18": {
+      "commitShort": "3368fa0b",
+      "measurementClass": "post_only_microbenchmark",
+      "area": "GC runtime configuration (src/Noe.Host/runtimeconfig.template.json) & LOH allocation audit",
+      "reportPath": "docs/perf/memory.md",
+      "runtimeConfig": {
+        "System.GC.Server": true,
+        "System.GC.DynamicAdaptationMode": 1,
+        "System.GC.ConserveMemory": 5,
+        "System.GC.HeapHardLimitPercent": 75
+      },
+      "highlights": {
+        "sseWritePatchElements4KiBPooledMeanNs": 1844.3,
+        "sseWritePatchElements4KiBPooledAllocBytes": 0,
+        "sseFormatPatchElements96KiBWorkstationMeanNs": 319894.5,
+        "sseFormatPatchElements96KiBWorkstationAllocBytes": 405853,
+        "sseFormatPatchElements96KiBWorkstationGen2Per1k": 124.5117,
+        "sseFormatPatchElements96KiBServerGcMeanNs": 1012861.0,
+        "sseFormatPatchElements96KiBServerGcAllocBytes": 405311,
+        "sseFormatPatchElements96KiBServerGcGen2Per1k": 7.8125,
+        "jsonExtractGitHubWebhook256KiBMeanNs": 389919.2,
+        "jsonExtractGitHubWebhook256KiBAllocBytes": 10466,
+        "jsonExtractGitHubWebhook256KiBGen2Per1k": 0
+      }
+    },
+    "O19": {
+      "commitShort": "c9da5228",
+      "measurementClass": "publish_and_cold_start",
+      "area": "NoeHostBuilder.cs, NoeServerRunner.cs, ReadyToRun publish & cold-start verification",
+      "reportPath": "docs/perf/startup.md",
+      "notes": "TieredPGO is default-on in .NET 11 CoreCLR; PublishReadyToRunComposite is forced false by Microsoft.NET.CrossGen.targets for framework-dependent publishes.",
+      "publishLinuxX64FrameworkDependentR2R": {
+        "totalBytes": 176947140,
+        "totalMiB": 168.75,
+        "fileCount": 218,
+        "noeApphostBytes": 32144,
+        "noeDllBytes": 3734528
+      },
+      "coldStartNoeUpDemo": {
+        "runs": [
+          { "run": 1, "livezMs": 1801.41, "readyzMs": 1821.73, "note": "First cold launch after publish" },
+          { "run": 2, "livezMs": 1026.33, "readyzMs": 1045.78, "note": "Cold process, warm OS page cache" },
+          { "run": 3, "livezMs": 1152.46, "readyzMs": 1175.96, "note": "Cold process, warm OS page cache" }
+        ],
+        "medianLivezMs": 1152.46,
+        "medianReadyzMs": 1175.96
+      }
+    }
+  },
+  "pendingSeparately": [
+    "Final Noe.Events prelude security re-check",
+    "Final Noe.slnx ReadyToRun publish verification",
+    "Deferred SQLite schema v3 / store index follow-ups F1-F6 (docs/perf/eqp/noe-db-eqp.md)",
+    "Deferred LOH allocation reduction sites (docs/perf/memory.md)"
+  ]
+}
