@@ -206,3 +206,12 @@
     font-family: var(--noe-font-sans, sans-serif); font-size: 12px;
   }
 }
+.noe-composer-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 8px; }
+.noe-composer-meta:has(.noe-ctx__strip,.noe-vcomposer__capture) { padding: 4px 10px 0; }
+.noe-composer-meta .noe-vcomposer__capture { margin: 0 auto 0 0; font-size: 12px; }
+.noe-botpage .noe-stream { mask-image: linear-gradient(to bottom, transparent, black 12px); }
+.noe-settings .noe-table-wrap + .noe-settings__form { margin-top: 16px; }
+.noe-ops[data-section="audit"] .noe-table :is(th,td) { padding-inline: 7px; }
+@media (max-width: 560px) {
+  .noe-ops[data-section="events"] .noe-ops__kpi:last-child { grid-column: 1 / -1; }
+}

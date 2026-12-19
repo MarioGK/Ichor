@@ -62,14 +62,6 @@
         </div>
     }
 
-    @if (NoeSoulTriggers.Detect(Text) is { } trigger)
-    {
-        <p class="noe-vcomposer__capture noe-motion-rise" aria-live="polite">
-            <span class="noe-soulpill" data-trigger="@trigger">@trigger</span>
-            <span>Saves to Bot Soul on send.</span>
-        </p>
-    }
-
     @if (_pickerOpen)
     {
         var models = AvailableModels;
@@ -357,10 +349,18 @@
         </div>
     }
 
-    <ComposerContext AppState="@State" Text="@Text" TextChanged="OnContextTextChangedAsync" OnAttach="OnContextAttach"
-                     Commands="ContextCommands" Disabled="@_recording" />
-
     <div class="noe-vcomposer__box">
+        <div class="noe-composer-meta">
+            @if (NoeSoulTriggers.Detect(Text) is { } trigger)
+            {
+                <p class="noe-vcomposer__capture noe-motion-rise" aria-live="polite">
+                    <span class="noe-soulpill" data-trigger="@trigger">@trigger</span>
+                    <span>Saves to Bot Soul on send.</span>
+                </p>
+            }
+            <ComposerContext AppState="@State" Text="@Text" TextChanged="OnContextTextChangedAsync" OnAttach="OnContextAttach"
+                             Commands="ContextCommands" Disabled="@_recording" />
+        </div>
         <label class="noe-sr-only" for="@_inputId">Message the Project Bot</label>
         <textarea id="@_inputId" class="noe-vcomposer__input" rows="1" @ref="_textarea" placeholder="@Placeholder" aria-label="Message the Project Bot"
                   @bind="Text" @bind:event="oninput" disabled="@_recording" aria-describedby="@($"{_inputId}-hint")"></textarea>
@@ -435,7 +435,7 @@
                         title="More controls & voice tier (@NoeUiFormat.TierLabel(ActiveTier))"
                         @onclick="ToggleCompactMenu">
                     <span class="noe-mobile-model">Model</span>
-                    <span class="noe-vcomposer__moretier noe-blz-mono" aria-hidden="true">Voice @ActiveTierShort</span>
+                    <span class="noe-vcomposer__moretier noe-blz-mono" aria-hidden="true">@ActiveVoiceMode</span>
                     <svg class="noe-icon noe-icon--xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor">
                         <circle cx="5" cy="12" r="2" />
                         <circle cx="12" cy="12" r="2" />
@@ -615,11 +615,11 @@
 
     private bool ShowPrimaryStop => IsBotStreaming && !CanSend;
 
-    private string ActiveTierShort => ActiveTier switch
+    private string ActiveVoiceMode => ActiveTier switch
     {
-        VoiceInputTier.ModelAudio => "T1",
-        VoiceInputTier.BrowserStt => "T2",
-        VoiceInputTier.HomeLabSttProxy => "T3",
+        VoiceInputTier.ModelAudio => "Model voice",
+        VoiceInputTier.BrowserStt => "Browser voice",
+        VoiceInputTier.HomeLabSttProxy => "Voice proxy",
         _ => "—"
     };
 

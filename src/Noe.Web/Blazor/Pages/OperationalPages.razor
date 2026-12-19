@@ -27,7 +27,7 @@
         <p class="noe-muted">@Subtitle</p>
         @if (!_failed && (State.Viewer is not null || Current == "onboarding"))
         {
-            <button class="noe-btn noe-btn--ghost" type="button" disabled="@_loading" @onclick="RefreshAsync">Refresh</button>
+            <button class="noe-btn noe-btn--sm" type="button" disabled="@_loading" @onclick="RefreshAsync">Refresh</button>
         }
     </header>
 
@@ -183,7 +183,7 @@
                 }
                 <div class="noe-table-wrap">
                     <table class="noe-table noe-table--compact">
-                        <thead><tr><th scope="col">When (UTC)</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col">Authority term</th></tr></thead>
+                        <thead><tr><th scope="col">When (UTC)</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col" title="Authority term">Term</th></tr></thead>
                         <tbody>
                             @foreach (var entry in _audit)
                             {
