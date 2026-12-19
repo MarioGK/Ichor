@@ -14,6 +14,7 @@ public sealed class FleetTelemetryService
     private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromMinutes(2);
     private readonly SqliteLiveWorkspaceStore _store;
     private readonly INoeRealtimeBroker? _broker;
+    private readonly Dictionary<WorkspaceId, DateTimeOffset> _lastHeartbeatPublish = new();
     private DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(_store.Now);
 
     public FleetTelemetryService(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null)
@@ -32,8 +33,11 @@ public sealed class FleetTelemetryService
                 input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
                 project_slug TEXT, thread_ref TEXT, occurred_at_ms INTEGER NOT NULL
             ) STRICT;
-            CREATE INDEX IF NOT EXISTS app_fleet_spend_time ON app_fleet_spend(workspace_id,occurred_at_ms);
-            CREATE INDEX IF NOT EXISTS app_usage_time ON app_usage(workspace_id,created_at_ms);
+            CREATE INDEX IF NOT EXISTS app_fleet_spend_window
+                ON app_fleet_spend(workspace_id,occurred_at_ms,source,provider,model,cost_usd,input_tokens,output_tokens);
+            CREATE INDEX IF NOT EXISTS app_fleet_spend_history
+                ON app_fleet_spend(workspace_id,source,provider,model,cost_usd,occurred_at_ms,input_tokens,output_tokens);
+            CREATE INDEX IF NOT EXISTS app_usage_history ON app_usage(workspace_id,model,created_at_ms,cost,input,output);
             """));
     }
 
@@ -65,7 +69,15 @@ public sealed class FleetTelemetryService
             WHERE excluded.heartbeat_ms >= app_fleet_nodes.heartbeat_ms
             """, workspaceId.Value, node.NodeId, node.LastHeartbeatUtc.ToUnixTimeMilliseconds(),
             JsonSerializer.Serialize(node, NoeJsonConventions.Options)));
-        if (changed > 0) await PublishAsync(workspaceId, now);
+        if (changed == 0 || _broker is null) return;
+        lock (_lastHeartbeatPublish)
+        {
+            if (_lastHeartbeatPublish.TryGetValue(workspaceId, out var last)
+                && now >= last && now - last < TimeSpan.FromSeconds(1))
+                return;
+            _lastHeartbeatPublish[workspaceId] = now;
+        }
+        await PublishAsync(workspaceId, now);
     }
 
     public async Task RecordSpendAsync(WorkspaceId workspaceId, RecordExternalSpendRequest entry,
@@ -104,35 +116,10 @@ public sealed class FleetTelemetryService
     public async Task<FleetSnapshotDto> GetSnapshotAsync(WorkspaceId workspaceId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        double cpu = await SampleCpuAsync(ct);
+        var cpu = SampleCpuAsync(ct);
         var now = Now;
-        using var db = _store.Open();
-        var (running, queued) = ThreadCounts(db, workspaceId);
-        var nodes = db.Query("""
-            SELECT snapshot_json FROM app_fleet_nodes WHERE workspace_id=$0 ORDER BY node_id
-            """, r =>
-            {
-                var node = JsonSerializer.Deserialize<FleetNodeUtilizationDto>(r.GetString(0), NoeJsonConventions.Options)!;
-                return node with { Online = node.Online && now - node.LastHeartbeatUtc <= HeartbeatTimeout };
-            }, workspaceId.Value);
-        nodes.Insert(0, SampleHost(cpu, running, queued, now));
-
-        // app_usage stores REAL and has no provider column. Convert each recorded cost separately
-        // so SQLite never sums external decimal text using floating-point arithmetic.
-        var spend = db.Query("""
-            SELECT 'noe',NULL,model,cost,input,output,created_at_ms
-              FROM app_usage WHERE workspace_id=$0 AND created_at_ms<=$1
-            UNION ALL
-            SELECT source,provider,model,cost_usd,input_tokens,output_tokens,occurred_at_ms
-              FROM app_fleet_spend WHERE workspace_id=$0 AND occurred_at_ms<=$1
-            """, r =>
-            {
-                ct.ThrowIfCancellationRequested();
-                string model = r.GetString(2);
-                int separator = model.IndexOf('/');
-                string provider = r.Optional(1) ?? (separator > 0 ? model[..separator].ToLowerInvariant() : "unknown");
-                return new Spend(r.GetString(0), provider, model, r.GetDecimal(3), r.GetInt64(4), r.GetInt64(5), r.Date(6));
-            }, workspaceId.Value, now.ToUnixTimeMilliseconds());
+        var (running, queued, nodes, spend) = ReadTelemetry(workspaceId, now, ct);
+        nodes.Insert(0, SampleHost(await cpu, running, queued, now));
 
         DateOnly today = DateOnly.FromDateTime(now.UtcDateTime);
         var sources = Breakdown(spend.GroupBy(s => s.Source), today);
@@ -148,8 +135,63 @@ public sealed class FleetTelemetryService
             daily.Select((cost, i) => new DailySpendPointDto(today.AddDays(i + 1 - daily.Length), cost)).ToArray());
     }
 
+    private (int, int, List<FleetNodeUtilizationDto>, List<Spend>) ReadTelemetry(
+        WorkspaceId workspaceId, DateTimeOffset now, CancellationToken ct)
+    {
+        using var db = _store.OpenRead();
+        using var transaction = db.ReadTransaction();
+        // External prices are decimal text. Combine repeated historical prices in
+        // SQLite before adding them, without converting through binary floating point.
+        transaction.Connection!.CreateAggregate<decimal, long, decimal>("fleet_sum", 0m,
+            static (sum, price, count) => sum + price * count);
+        var (running, queued) = ThreadCounts(db, workspaceId);
+        var nodes = db.Query("""
+            SELECT snapshot_json FROM app_fleet_nodes WHERE workspace_id=$0 ORDER BY node_id
+            """, r =>
+            {
+                var node = JsonSerializer.Deserialize<FleetNodeUtilizationDto>(r.GetString(0), NoeJsonConventions.Options)!;
+                return node with { Online = node.Online && now - node.LastHeartbeatUtc <= HeartbeatTimeout };
+            }, workspaceId.Value);
+        var today = now.UtcDateTime.Date;
+        var windowStart = today.AddDays(-Math.Max(29, today.Day - 1));
+        // Historical groups end before both reporting windows. Their latest timestamp
+        // can therefore be used for LastSeen without ever contributing to a daily bin.
+        var spend = db.Query("""
+            SELECT 'noe',NULL,model,sum(cost),sum(input),sum(output),max(created_at_ms),count(*)
+              FROM app_usage INDEXED BY app_usage_history
+             WHERE workspace_id=$0 AND created_at_ms<$1 GROUP BY model
+            UNION ALL
+            SELECT 'noe',NULL,model,sum(cost),sum(input),sum(output),max(created_at_ms),count(*)
+              FROM app_usage INDEXED BY app_usage_workspace_time
+             WHERE workspace_id=$0 AND created_at_ms >= $1 AND created_at_ms <= $2
+             GROUP BY model,created_at_ms/86400000
+            UNION ALL
+            SELECT source,provider,model,fleet_sum(cost_usd,requests),sum(inputs),sum(outputs),max(last_ms),sum(requests)
+              FROM (
+                SELECT source,provider,model,cost_usd,count(*) requests,sum(input_tokens) inputs,
+                       sum(output_tokens) outputs,max(occurred_at_ms) last_ms
+                  FROM app_fleet_spend INDEXED BY app_fleet_spend_history
+                 WHERE workspace_id=$0 AND occurred_at_ms<$1 GROUP BY source,provider,model,cost_usd
+              ) GROUP BY source,provider,model
+            UNION ALL
+            SELECT source,provider,model,fleet_sum(cost_usd,1),sum(input_tokens),sum(output_tokens),max(occurred_at_ms),count(*)
+              FROM app_fleet_spend INDEXED BY app_fleet_spend_window
+             WHERE workspace_id=$0 AND occurred_at_ms >= $1 AND occurred_at_ms <= $2
+             GROUP BY source,provider,model,occurred_at_ms/86400000
+            """, r =>
+            {
+                ct.ThrowIfCancellationRequested();
+                string model = r.GetString(2);
+                int separator = model.IndexOf('/');
+                string provider = r.Optional(1) ?? (separator > 0 ? model[..separator].ToLowerInvariant() : "unknown");
+                return new Spend(r.GetString(0), provider, model, r.GetDecimal(3), r.GetInt64(4), r.GetInt64(5),
+                    r.Date(6), r.GetInt64(7));
+            }, workspaceId.Value, new DateTimeOffset(windowStart).ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds());
+        return (running, queued, nodes, spend);
+    }
+
     private readonly record struct Spend(string Source, string Provider, string Model, decimal Cost,
-        long Input, long Output, DateTimeOffset At)
+        long Input, long Output, DateTimeOffset At, long Requests)
     {
         public DateOnly Day => DateOnly.FromDateTime(At.UtcDateTime);
     }
@@ -166,7 +208,7 @@ public sealed class FleetTelemetryService
                 group.All(s => s.Model == first.Model) ? first.Model : "multiple",
                 group.Sum(s => s.Day == today ? s.Cost : 0m), group.Sum(s => s.Day >= month ? s.Cost : 0m),
                 group.Sum(s => s.Cost), group.Sum(s => s.Input), group.Sum(s => s.Output),
-                group.LongCount(), group.Max(s => s.At));
+                group.Sum(s => s.Requests), group.Max(s => s.At));
         }).ToArray();
     }
 

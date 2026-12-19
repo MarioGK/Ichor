@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
+using Noe.Primitives.Serialization;
 using Noe.Web.Blazor.Pages;
 using Noe.Web.Projections;
 using Noe.Web.Realtime;
@@ -229,6 +231,87 @@ public sealed partial class FleetDashboardTests
         Assert.Contains("$640.25", text, StringComparison.Ordinal);
         Assert.Contains("1d 01h", text, StringComparison.Ordinal);
         Assert.Contains("6.42", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LiveContractRendersMonthSourcesProvidersAndDailyBars(bool camelCase)
+    {
+        var now = new DateTimeOffset(2026, 3, 10, 15, 30, 0, TimeSpan.Zero);
+        SpendBreakdownItemDto[] rows =
+        [
+            new("agent37", "anthropic", "opus", 5m, 40m, 400m, 110, 90, 3, now),
+            new("t3-code", "openai", "gpt", 4m, 25m, 250m, 80, 50, 2, now),
+            new("noe", "google", "gemini", 3.50m, 15m, 150m, 100, 50, 4, now)
+        ];
+        var trend = Enumerable.Range(-29, 30).Select(i => new DailySpendPointDto(
+            DateOnly.FromDateTime(now.UtcDateTime.AddDays(i)), i == 0 ? 12.5m : i >= -9 ? 7.5m : 0m)).ToArray();
+        var snapshot = new FleetSnapshotDto(SeededIds.Workspace, now, 7, 1, 12.50m, 80m,
+            [new("n1", "omega", "worker", true, 10, 1024, 4096, 15, 50, 1, 7, 3, 2, 600, now),
+             new("n2", "beta", "worker", false, 0, 0, 4096, 15, 50, 0, 12, 0, 0, 600, now)],
+            rows, rows, trend);
+        var json = camelCase ? JsonSerializer.Serialize(snapshot, NoeJsonConventions.Options)
+            : JsonSerializer.Serialize(snapshot);
+        using var client = new HttpClient(new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        })) { BaseAddress = new Uri("http://localhost/") };
+        await using var provider = new ServiceCollection().AddLogging().AddSingleton(client).BuildServiceProvider();
+
+        var html = Text(await RenderAsync(provider));
+        Assert.Contains("Updated 15:30:00 UTC", html);
+        Assert.Contains("1 online · 7 active threads", html);
+        Assert.Contains("data-server=\"omega\"", html);
+        Assert.Contains("Spend this month", html);
+        Assert.Contains("$12.50", html);
+        Assert.Contains("$80.00", html);
+        Assert.Contains("9 reqs", html);
+        foreach (var row in rows)
+        {
+            Assert.Contains($"<strong>{row.Source}</strong>", html);
+            Assert.Contains($">{row.Provider}</td>", html);
+            Assert.Contains($">{row.Model}</td>", html);
+            Assert.Contains(row.MonthUsd.ToString("$0.00", CultureInfo.InvariantCulture), html);
+            Assert.DoesNotContain(row.TotalUsd.ToString("$0.00", CultureInfo.InvariantCulture), html);
+        }
+        Assert.Equal(30, Regex.Count(html, "<rect "));
+        Assert.Equal(9, Regex.Count(html, """<rect [^>]*height="30" """));
+        Assert.Contains("""<rect x="290" y="0" width="8" height="50" """, html);
+        Assert.Contains("2026-03-10 · $12.50", html);
+    }
+
+    [Fact]
+    public async Task RealtimeBurstRefreshesImmediatelyAndOnceMoreAfterCooldown()
+    {
+        await using var broker = new NoeRealtimeBroker();
+        int requests = 0;
+        var leading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var trailing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+        {
+            if (Interlocked.Increment(ref requests) == 1) leading.TrySetResult();
+            else trailing.TrySetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        })) { BaseAddress = new Uri("http://localhost/") };
+        await using var provider = new ServiceCollection().AddLogging().AddSingleton(client)
+            .AddSingleton<INoeRealtimeBroker>(broker).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<FleetDashboard>(
+            ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(FleetDashboard.RealtimeWorkspaceId)] = SeededIds.Workspace,
+                [nameof(FleetDashboard.InitialSnapshot)] = FleetDashboard.CreateBaselinePreview()
+            })));
+
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 20; i++)
+            await broker.PublishLocalAsync(new(0, FleetDashboard.FleetUpdatedEventName, SeededIds.Workspace,
+                null, null, "{}", DateTimeOffset.UtcNow));
+        await leading.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await trailing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(timer.Elapsed >= TimeSpan.FromMilliseconds(1450));
+        Assert.Equal(2, Volatile.Read(ref requests));
     }
 
     [Fact]

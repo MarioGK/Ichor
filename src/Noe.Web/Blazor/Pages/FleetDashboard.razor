@@ -3,6 +3,7 @@
 @using System.Text
 @using System.Text.Json
 @using Microsoft.AspNetCore.Http
+@using Noe.Primitives.Serialization
 @* Fleet & Spend Dashboard (/fleet): live server utilization cards, running threads across the mesh,
    multi-tool AI spend breakdown (Agent37, T3 Code, Noe, OpenCode, Claude, Codex, Antigravity, Gemini),
    and CSRF-protected inline external spend logging. *@
@@ -42,10 +43,10 @@
             <strong class="noe-fleet__kpival noe-blz-mono noe-num">@Usd(_snapshot.TodaySpendUsd)</strong>
             <span class="noe-fleet__kpisub noe-blz-mono noe-num">@_snapshot.SpendByTool.Count tools tracked</span>
         </article>
-        <article class="noe-fleet__kpi" data-kpi="thirty-day-spend">
-            <span class="noe-label">30-Day Spend</span>
+        <article class="noe-fleet__kpi" data-kpi="@(_snapshot.Live is null ? "thirty-day-spend" : "month-spend")">
+            <span class="noe-label">@(_snapshot.Live is null ? "30-Day Spend" : "Spend this month")</span>
             <strong class="noe-fleet__kpival noe-blz-mono noe-num">@Usd(_snapshot.ThirtyDaySpendUsd)</strong>
-            <span class="noe-fleet__kpisub noe-blz-mono noe-num">@CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</span>
+            <span class="noe-fleet__kpisub noe-blz-mono noe-num">@(_snapshot.Live is null ? "" : "All time · ")@CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</span>
         </article>
         <article class="noe-fleet__kpi" data-kpi="running-threads">
             <span class="noe-label">Running Threads</span>
@@ -159,12 +160,31 @@
             <span class="noe-faint noe-blz-mono noe-num">Agent37 · T3 Code · Noe · OpenCode · Claude · Codex · Antigravity · Gemini</span>
         </div>
 
+        @if (_snapshot.Live?.DailyTrendUsd is { Count: > 0 } trend)
+        {
+            var peak = trend.Max(point => point.CostUsd);
+            <figure class="noe-card" data-fleet-trend>
+                <figcaption class="noe-card__title">Daily spend · last 30 days (UTC)</figcaption>
+                <svg width="100%" height="56" viewBox="0 0 @(trend.Count * 10) 50" preserveAspectRatio="none"
+                     role="img" aria-label="Daily spend in USD over the last 30 days">
+                    @for (var i = 0; i < trend.Count; i++)
+                    {
+                        var point = trend[i];
+                        var height = point.CostUsd > 0 ? Math.Max(1, (int)Math.Round(point.CostUsd / peak * 50)) : 0;
+                        <rect x="@(i * 10)" y="@(50 - height)" width="8" height="@height" fill="currentColor">
+                            <title>@point.DateUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) · @Usd(point.CostUsd)</title>
+                        </rect>
+                    }
+                </svg>
+            </figure>
+        }
+
         <div class="noe-fleet__spendgrid">
             <article class="noe-card" data-fleet-spend-tools>
                 <header class="noe-card__header">
                     <div>
                         <h3 class="noe-card__title">Spend by Tool / Source</h3>
-                        <p class="noe-card__subtitle">Proportional 30-day share and daily burn across AI harnesses.</p>
+                        <p class="noe-card__subtitle">@(_snapshot.Live is null ? "30-day spend share by tool." : "Share of this month’s spend by tool.")</p>
                     </div>
                 </header>
 
@@ -191,7 +211,7 @@
                                     </span>
                                 </div>
                                 <div class="noe-fleet__hbartrack" role="progressbar"
-                                     aria-label="@($"{row.Tool} 30-day spend share")"
+                                     aria-label="@($"{row.Tool} {PeriodLabel} spend share")"
                                      aria-valuemin="0" aria-valuemax="100" aria-valuenow="@((int)Math.Round(sharePct))">
                                     <span class="noe-fleet__hbarfill" data-tool="@toolKey"
                                           style="@($"width:{sharePct.ToString("0.#", CultureInfo.InvariantCulture)}%")"></span>
@@ -206,7 +226,7 @@
                                 <tr>
                                     <th scope="col">Tool</th>
                                     <th scope="col" class="is-num">Today</th>
-                                    <th scope="col" class="is-num">30-Day</th>
+                                    <th scope="col" class="is-num">@PeriodLabel</th>
                                     <th scope="col" class="is-num">Requests</th>
                                     <th scope="col" class="is-num">Tokens</th>
                                 </tr>
@@ -232,7 +252,7 @@
                 <header class="noe-card__header">
                     <div>
                         <h3 class="noe-card__title">Spend by Provider &amp; Model</h3>
-                        <p class="noe-card__subtitle">Token volume, request counts, and 30-day USD per model.</p>
+                        <p class="noe-card__subtitle">@(_snapshot.Live is null ? "30-day spend per model." : "Spend this month by provider.")</p>
                     </div>
                 </header>
 
@@ -250,7 +270,7 @@
                                     <th scope="col">Model</th>
                                     <th scope="col" class="is-num">Requests</th>
                                     <th scope="col" class="is-num">Tokens</th>
-                                    <th scope="col" class="is-num">USD</th>
+                                    <th scope="col" class="is-num">@PeriodLabel USD</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -363,6 +383,7 @@
         NoeStateArea.Connection
     };
 
+    private string PeriodLabel => _snapshot.Live is null ? "30-Day" : "Month to date";
     private FleetSnapshotView _snapshot = CreateBaselinePreview();
     private FleetSpendLogDraft _draft = new();
     private bool _isPreview = true;
@@ -374,6 +395,8 @@
     private string _submitStatusKind = "idle";
     private CancellationTokenSource? _realtimeCts;
     private INoeRealtimeSubscription? _realtimeSub;
+    private NoeRealtimeEvent? _pendingUpdate;
+    private Task _refreshLoop = Task.CompletedTask;
 
     /// <summary>Optional explicit snapshot (used by render tests or parent views).</summary>
     [Parameter] public FleetSnapshotView? InitialSnapshot { get; set; }
@@ -444,17 +467,11 @@
                     if (!IsFleetEvent(evt.EventName))
                         continue;
 
-                    await InvokeAsync(async () =>
+                    await InvokeAsync(() =>
                     {
-                        if (TryApplyRealtimeEvent(evt))
-                        {
-                            StateHasChanged();
-                        }
-                        else
-                        {
-                            await RefreshAsync();
-                            StateHasChanged();
-                        }
+                        _pendingUpdate = evt;
+                        if (_refreshLoop.IsCompleted)
+                            _refreshLoop = DrainUpdatesAsync(ct);
                     }).ConfigureAwait(false);
                 }
             }
@@ -475,6 +492,21 @@
         }
     }
 
+    // Keep just the latest signal while a refresh or its cooldown is in progress.
+    // Both the producer and this loop run on the renderer dispatcher.
+    private async Task DrainUpdatesAsync(CancellationToken ct)
+    {
+        while (_pendingUpdate is { } update && !ct.IsCancellationRequested)
+        {
+            _pendingUpdate = null;
+            if (!TryApplyRealtimeEvent(update))
+                await RefreshAsync();
+            if (ct.IsCancellationRequested) return;
+            StateHasChanged();
+            await Task.Delay(TimeSpan.FromMilliseconds(1500), ct);
+        }
+    }
+
     /// <summary>Applies an incoming <c>fleet.updated</c> realtime event when it carries a snapshot payload.</summary>
     public bool TryApplyRealtimeEvent(NoeRealtimeEvent evt)
     {
@@ -482,15 +514,18 @@
         if (!IsFleetEvent(evt.EventName) || string.IsNullOrWhiteSpace(evt.PayloadJson))
             return false;
 
-        if (ParseSnapshotJson(evt.PayloadJson) is { } parsed && (parsed.Servers.Count > 0 || parsed.SpendByTool.Count > 0 || parsed.SpendByModel.Count > 0))
-        {
-            _snapshot = parsed;
-            _isPreview = false;
-            _loadError = null;
-            return true;
-        }
+        FleetSnapshotView? parsed;
+        try { parsed = ParseSnapshotJson(evt.PayloadJson); }
+        catch (JsonException) { return false; }
 
-        return false;
+        if (parsed is null || (parsed.Live is null && parsed.Servers.Count == 0
+            && parsed.SpendByTool.Count == 0 && parsed.SpendByModel.Count == 0))
+            return false;
+
+        _snapshot = parsed;
+        _isPreview = false;
+        _loadError = null;
+        return true;
     }
 
     private static bool IsFleetEvent(string eventName) =>
@@ -529,7 +564,8 @@
             request.Headers.TryAddWithoutValidation("Accept", "application/json");
             AttachForwardedCookie(request);
 
-            using var response = await client.SendAsync(request).ConfigureAwait(false);
+            var ct = _realtimeCts?.Token ?? CancellationToken.None;
+            using var response = await client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
                 if (!isInitial)
@@ -537,7 +573,7 @@
                 return;
             }
 
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct);
             if (ParseSnapshotJson(body) is { } parsed)
             {
                 _snapshot = parsed;
@@ -793,6 +829,29 @@
         return request;
     }
 
+    private static readonly JsonSerializerOptions SnapshotJson = new(NoeJsonConventions.Options)
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    public static FleetSnapshotView FromSnapshot(FleetSnapshotDto snapshot) => new(
+        snapshot.GeneratedAtUtc, snapshot.TotalTodayUsd, snapshot.TotalMonthUsd,
+        snapshot.TotalRunningThreads, snapshot.TotalOnlineNodes,
+        snapshot.Nodes.Select(n => new FleetServerView(n.NodeId, n.Hostname, n.Role,
+            n.Online ? "online" : "offline", FormatUptimeSeconds(n.UptimeSeconds),
+            n.RunningThreads, n.QueuedThreads, n.ActiveSandboxes, n.CpuPercent,
+            n.MemoryUsedMb / 1024d, n.MemoryTotalMb / 1024d,
+            n.MemoryTotalMb > 0 ? 100d * n.MemoryUsedMb / n.MemoryTotalMb : 0,
+            n.DiskUsedGb, n.DiskTotalGb, n.DiskTotalGb > 0 ? 100d * n.DiskUsedGb / n.DiskTotalGb : 0,
+            n.Load1m)).ToArray(),
+        snapshot.SpendBySource.Select(s => new FleetToolSpendView(s.Source, s.TodayUsd, s.MonthUsd,
+            s.RequestCount, s.InputTokens + s.OutputTokens)).ToArray(),
+        snapshot.SpendByProvider.Select(s => new FleetModelSpendView(s.Provider, s.Model,
+            s.RequestCount, s.InputTokens + s.OutputTokens, s.MonthUsd)).ToArray())
+    {
+        Live = snapshot
+    };
+
     /// <summary>Parses a <c>GET /api/fleet/snapshot</c> JSON document into self-contained dashboard view models.</summary>
     public static FleetSnapshotView? ParseSnapshotJson(string json)
     {
@@ -807,6 +866,12 @@
         if (TryGetObject(root, out var wrapped, "snapshot", "fleet", "data"))
             root = wrapped;
 
+        if (TryGetPropertyIgnoreCase(root, nameof(FleetSnapshotDto.TotalMonthUsd), out _)
+            && root.Deserialize<FleetSnapshotDto>(SnapshotJson) is
+                { Nodes: not null, SpendBySource: not null, SpendByProvider: not null } live)
+            return FromSnapshot(live);
+
+        // Legacy preview and realtime payloads use a rolling 30-day reporting period.
         var capturedAt = GetDateTimeOffset(root, "capturedAt", "generatedAt", "updatedAt", "timestamp") ?? DateTimeOffset.UtcNow;
 
         var servers = new List<FleetServerView>();
@@ -1065,6 +1130,10 @@
             try
             {
                 await cts.CancelAsync().ConfigureAwait(false);
+                await _refreshLoop.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
             }
             catch (ObjectDisposedException)
             {
@@ -1308,7 +1377,10 @@
         int OnlineServers,
         IReadOnlyList<FleetServerView> Servers,
         IReadOnlyList<FleetToolSpendView> SpendByTool,
-        IReadOnlyList<FleetModelSpendView> SpendByModel);
+        IReadOnlyList<FleetModelSpendView> SpendByModel)
+    {
+        public FleetSnapshotDto? Live { get; init; }
+    }
 
     public sealed record FleetServerView(
         string ServerId,

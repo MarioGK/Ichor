@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -16,6 +17,7 @@ using Noe.Web.Projections.Live;
 using Noe.Web.Realtime;
 using Noe.Web.Streaming;
 using NSubstitute;
+using Xunit.Abstractions;
 
 namespace Noe.Web.Tests.Fleet;
 
@@ -24,6 +26,7 @@ public sealed class FleetTelemetryTests : IDisposable
     private static readonly WorkspaceId A = new("team-a");
     private static readonly WorkspaceId B = new("team-b");
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("noe-fleet-");
+    private readonly ITestOutputHelper _output;
     private readonly Clock _clock = new();
     private readonly SqliteLiveWorkspaceStore _store;
     private readonly FleetTelemetryService _fleet;
@@ -34,8 +37,9 @@ public sealed class FleetTelemetryTests : IDisposable
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    public FleetTelemetryTests()
+    public FleetTelemetryTests(ITestOutputHelper output)
     {
+        _output = output;
         _store = new(Path.Combine(_dir.FullName, "live.db"), _clock);
         _fleet = new(_store);
     }
@@ -156,6 +160,66 @@ public sealed class FleetTelemetryTests : IDisposable
         Assert.Equal(new DailySpendPointDto(new(2026, 3, 10), snapshot.TotalTodayUsd), snapshot.DailyTrendUsd[^1]);
         Assert.Equal(0m, snapshot.DailyTrendUsd[^2].CostUsd);
         Assert.Equal(19.125m + precise, snapshot.DailyTrendUsd.Sum(p => p.CostUsd));
+    }
+
+    [Fact]
+    public async Task LargeHistoryKeepsExactTotalsAndSeparateMonthAndThirtyDayWindows()
+    {
+        _clock.Now = new(2026, 3, 31, 12, 0, 0, TimeSpan.Zero);
+        Sql("""
+            BEGIN;
+            WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<100000)
+            INSERT INTO app_usage
+                SELECT 'team-a','old','openai/gpt',2,1,0,0.125,$now-60*86400000 FROM rows;
+            INSERT INTO app_fleet_spend(workspace_id,source,provider,model,cost_usd,input_tokens,output_tokens,occurred_at_ms)
+                SELECT workspace_id,'agent37','anthropic','opus','0.01234567890123456789',3,2,created_at_ms FROM app_usage;
+            INSERT INTO app_usage VALUES
+                ('team-a','first','openai/gpt',1,2,0,2,$now-30*86400000-43200000),
+                ('team-a','today','openai/gpt',3,4,0,4.5,$now),
+                ('team-a','future','openai/gpt',1,1,0,999,$now+1);
+            INSERT INTO app_fleet_spend(workspace_id,source,provider,model,cost_usd,input_tokens,output_tokens,occurred_at_ms)
+            VALUES ('team-a','agent37','anthropic','opus','3',1,2,$now-29*86400000-43200000),
+                   ('team-a','agent37','anthropic','opus','8',3,4,$now),
+                   ('team-a','agent37','anthropic','opus','999',1,1,$now+1);
+            COMMIT;
+            """);
+
+        var timer = Stopwatch.StartNew();
+        var snapshot = await _fleet.GetSnapshotAsync(A);
+        timer.Stop();
+        _output.WriteLine($"Snapshot with 200,000 historical rows took {timer.Elapsed.TotalMilliseconds:F1} ms");
+        Assert.Equal(12.5m, snapshot.TotalTodayUsd);
+        Assert.Equal(17.5m, snapshot.TotalMonthUsd);
+        Assert.Equal(30, snapshot.DailyTrendUsd.Count);
+        Assert.Equal(3m, snapshot.DailyTrendUsd[0].CostUsd);
+        Assert.Equal(15.5m, snapshot.DailyTrendUsd.Sum(p => p.CostUsd));
+        Assert.Equal(new SpendBreakdownItemDto("agent37", "anthropic", "opus", 8m, 11m,
+            1234.567890123456789m + 11m, 300004, 200006, 100002, _clock.Now),
+            Assert.Single(snapshot.SpendBySource, s => s.Source == "agent37"));
+        Assert.Equal(new SpendBreakdownItemDto("noe", "openai", "openai/gpt", 4.5m, 6.5m,
+            12506.5m, 200004, 100006, 100002, _clock.Now),
+            Assert.Single(snapshot.SpendByProvider, s => s.Provider == "openai"));
+        Assert.True(timer.Elapsed < TimeSpan.FromMilliseconds(250), $"Snapshot took {timer.Elapsed.TotalMilliseconds:F1} ms");
+    }
+
+    [Fact]
+    public async Task HeartbeatBurstsAreLimitedPerWorkspaceWithoutDelayingSpend()
+    {
+        var broker = Substitute.For<INoeRealtimeBroker>();
+        var service = new FleetTelemetryService(_store, broker);
+        for (int i = 0; i < 50; i++)
+            await service.RecordNodeHeartbeatAsync(A, Node("alpha", i));
+        await service.RecordNodeHeartbeatAsync(B, Node("beta", 1));
+        await broker.Received(1).PublishLocalAsync(Arg.Is<NoeRealtimeEvent>(e => e.WorkspaceId == A));
+        await broker.Received(1).PublishLocalAsync(Arg.Is<NoeRealtimeEvent>(e => e.WorkspaceId == B));
+
+        await service.RecordSpendAsync(A, new("agent37", "anthropic", "opus", 1m, 0, 0));
+        await broker.Received(2).PublishLocalAsync(Arg.Is<NoeRealtimeEvent>(e => e.WorkspaceId == A));
+        Assert.Equal(49, (await service.GetSnapshotAsync(A)).TotalRunningThreads);
+
+        _clock.Now = _clock.Now.AddSeconds(1);
+        await service.RecordNodeHeartbeatAsync(A, Node("alpha", 50));
+        await broker.Received(3).PublishLocalAsync(Arg.Is<NoeRealtimeEvent>(e => e.WorkspaceId == A));
     }
 
     [Fact]
