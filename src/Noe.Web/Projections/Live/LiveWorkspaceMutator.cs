@@ -1,6 +1,8 @@
+using System.Net;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Pages.Onboarding;
+using Noe.Web.Streaming;
 using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
 
 namespace Noe.Web.Projections.Live;
@@ -59,7 +61,10 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
         string color = OnboardingCatalog.AccentSwatches.FirstOrDefault(a => a.Key == accent)?.Hex
             ?? (accent is { Length: 7 } && accent[0] == '#' && accent.Skip(1).All(char.IsAsciiHexDigit) ? accent : "#3d9cff");
         string project = Id("prj");
-        db.Execute("INSERT INTO app_projects VALUES($0,$1,$2,$3,$4,$5,'active',$6,$6)",
+        db.Execute("""
+            INSERT INTO app_projects(workspace_id,project_id,slug,name,repo_path,accent,status,created_at_ms,updated_at_ms)
+            VALUES($0,$1,$2,$3,$4,$5,'active',$6,$6)
+            """,
             actor.WorkspaceId.Value, project, key, title, repo, color, store.Now);
         var thread = InsertThread(db, actor, project, title + " · Bot", ThreadKind.Bot);
         SaveReceipt(db, actor, "project", command, fingerprint, thread.Id.Value);
@@ -92,7 +97,7 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
     internal sealed record Posted(LiveThread Thread, string BlockId, long Seq, string Text, bool Aside, bool Fresh, DateTimeOffset At);
 
     internal Posted Post(ViewerContext actor, string threadId, string? command, string fingerprint, string mode, string text,
-        bool aside, string? promote) => store.Write(db =>
+        bool aside, string? promote, IReadOnlyList<NoeDemoState.Attachment> attachments, bool configured) => store.Write(db =>
     {
         var t = RequireThread(db, actor, threadId);
         bool queue = mode is "queue" or "queued";
@@ -113,10 +118,14 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
             {
                 if (text.Length == 0) text = draft.Text;
                 aside |= draft.Aside;
+                if (attachments.Count == 0) attachments = db.Attachments(draft.Id);
+                db.Execute("DELETE FROM app_message_attachments WHERE message_id=$0", draft.Id);
                 db.Execute("UPDATE app_messages SET status='promoted',client_command_id=NULL WHERE message_id=$0", draft.Id);
             }
         }
-        if (text.Length == 0) throw new LiveCommandException("empty_message");
+        if (text.Length == 0 && attachments.Count == 0) throw new LiveCommandException("empty_message");
+        if (!queue)
+            foreach (var a in attachments) text += $"\n\nAttachment: {WebUtility.HtmlEncode(a.Name)} (sha256:{a.Digest})";
         if (db.Text("SELECT message_id FROM app_messages WHERE thread_id=$0 AND client_command_id=$1", threadId, command) is not null)
             throw new LiveCommandException("idempotency_key_reused", 409);
         string block = Id("blk");
@@ -126,9 +135,22 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
             VALUES($0,$1,$2,'user',$3,$4,$5,$6,$7,$8,$9,$9)
             """, block, threadId, t.Workspace.Value, actor.UserId.Value, actor.DisplayName, text, aside ? "aside" : mode, queue ? "queued" : "complete", command, now);
         long seq = db.Number("SELECT last_insert_rowid()");
+        for (int i = 0; i < attachments.Count; i++)
+        {
+            var a = attachments[i];
+            db.Execute("""
+                INSERT INTO app_message_attachments(message_id,position,digest,name,size,content_type) VALUES($0,$1,$2,$3,$4,$5)
+                """, block, i, a.Digest, a.Name, a.Size, a.ContentType);
+        }
+        bool pending = !queue && !aside && t.Holder is null && configured;
+        if (pending)
+            db.Execute("INSERT INTO app_pending_dispatches(message_id) VALUES($0)", block);
         if (!queue)
         {
-            db.Execute("UPDATE app_threads SET visibility='Active',updated_at_ms=$1 WHERE thread_id=$0", threadId, now);
+            db.Execute("""
+                UPDATE app_threads SET visibility='Active',updated_at_ms=$1,status=CASE WHEN $2 THEN 'Working' ELSE status END
+                WHERE thread_id=$0
+                """, threadId, now, pending);
             db.Execute("UPDATE app_projects SET updated_at_ms=$1 WHERE project_id=$0", t.Project.Value, now);
         }
         SaveReceipt(db, actor, op, command, fingerprint, block);
@@ -143,11 +165,19 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
             UPDATE app_messages SET status='discarded',markdown='',updated_at_ms=$3
             WHERE thread_id=$0 AND author_id=$1 AND (client_command_id=$2 OR message_id=$2) AND status='queued'
             """, threadId, actor.UserId.Value, message, store.Now);
-        if (changed > 0) db.Audit(actor, "queue.discarded", threadId, store.Now);
+        if (changed > 0)
+        {
+            db.Execute("""
+                DELETE FROM app_message_attachments WHERE message_id IN (
+                  SELECT message_id FROM app_messages WHERE thread_id=$0 AND author_id=$1 AND status='discarded'
+                  AND (client_command_id=$2 OR message_id=$2))
+                """, threadId, actor.UserId.Value, message);
+            db.Audit(actor, "queue.discarded", threadId, store.Now);
+        }
         return changed > 0;
     });
 
-    internal LiveThread ChangeThread(ViewerContext actor, string threadId, string action) => store.Write(db =>
+    internal List<(string Id, string Text)> ChangeThread(ViewerContext actor, string threadId, string action) => store.Write(db =>
     {
         var t = RequireThread(db, actor, threadId);
         if (t.Holder is not null && t.Holder != actor.UserId.Value && actor.Role != WorkspaceRole.Owner)
@@ -156,10 +186,20 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
         db.Execute("""
             UPDATE app_threads SET takeover_by=CASE $1 WHEN 'takeover' THEN $2 WHEN 'handback' THEN NULL ELSE takeover_by END,
               visibility=CASE WHEN $1='settle' THEN 'Settled' ELSE visibility END,
-              status=CASE WHEN $1 IN ('interrupt','cancel') THEN 'Idle' ELSE status END,updated_at_ms=$3 WHERE thread_id=$0
+              status=CASE WHEN $1 IN ('interrupt','cancel','takeover') THEN 'Idle' ELSE status END,updated_at_ms=$3 WHERE thread_id=$0
             """, threadId, action, actor.UserId.Value, store.Now);
         db.Audit(actor, "thread." + action, threadId, store.Now);
-        return t;
+        if (action == "takeover")
+        {
+            db.Execute("""
+                DELETE FROM app_pending_dispatches WHERE message_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
+                """, threadId);
+            return db.Query("""
+                UPDATE app_messages SET status='failed',updated_at_ms=$1 WHERE thread_id=$0 AND status='streaming'
+                RETURNING message_id,markdown
+                """, r => (r.GetString(0), r.GetString(1)), threadId, store.Now);
+        }
+        return [];
     });
 
     internal RequestId CreateRequest(ViewerContext actor, ProjectBotSummary project, string? thread, NeedsYouKind kind,

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Registry.Mcp;
 
 namespace Noe.Registry.Skills;
 
@@ -79,6 +80,18 @@ public sealed class InMemorySkillStore : ISkillStore
         return ValueTask.CompletedTask;
     }
 
+    public ValueTask<bool> RejectAsync(SkillId id, Sha256Digest expected, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_skills.TryGetValue(id, out var row) || row.Digest != expected) return ValueTask.FromResult(false);
+            _skills[id] = row with { ApprovalStatus = SkillApprovalStatus.Rejected, UpdatedAt = now };
+            _revisions[(id, expected)] = _skills[id];
+            return ValueTask.FromResult(true);
+        }
+    }
+
     public ValueTask<ResolvedSkillPin?> GetRunPinAsync(RunId runId, SkillId skillId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -149,7 +162,6 @@ public sealed class JsonFileSkillStore : ISkillStore
     private readonly Dictionary<SkillId, SkillRecord> _skills = new();
     private readonly Dictionary<(SkillId SkillId, Sha256Digest Digest), SkillRecord> _revisions = new();
     private readonly Dictionary<RunId, Dictionary<SkillId, ResolvedSkillPin>> _runPins = new();
-    private bool _loaded;
 
     public JsonFileSkillStore(string filePath)
     {
@@ -162,7 +174,8 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _skills.GetValueOrDefault(skillId);
         }
         finally
@@ -176,7 +189,8 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _revisions.GetValueOrDefault((skillId, digest));
         }
         finally
@@ -190,7 +204,8 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _skills.Values
                 .OrderBy(static s => s.Name, StringComparer.Ordinal)
                 .ThenBy(static s => s.SkillId.Value, StringComparer.Ordinal)
@@ -208,10 +223,31 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             _skills[record.SkillId] = record;
             _revisions[(record.SkillId, record.Digest)] = record;
             await PersistLockedAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // Re-read under the file lock so removal cannot restore an older revision over a concurrent install.
+    public async ValueTask<bool> RejectAsync(SkillId id, Sha256Digest expected, DateTimeOffset now, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
+            if (!_skills.TryGetValue(id, out var row) || row.Digest != expected) return false;
+            _skills[id] = row with { ApprovalStatus = SkillApprovalStatus.Rejected, UpdatedAt = now };
+            _revisions[(id, expected)] = _skills[id];
+            await PersistLockedAsync(ct).ConfigureAwait(false);
+            return true;
         }
         finally
         {
@@ -224,7 +260,8 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _runPins.TryGetValue(runId, out var pins) && pins.TryGetValue(skillId, out var pin)
                 ? pin
                 : null;
@@ -240,7 +277,8 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             if (!_runPins.TryGetValue(runId, out var pins) || pins.Count == 0)
             {
                 return [];
@@ -268,7 +306,8 @@ public sealed class JsonFileSkillStore : ISkillStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             foreach (var pin in pins)
             {
                 if (!_runPins.TryGetValue(pin.RunId, out var runMap))
@@ -288,13 +327,13 @@ public sealed class JsonFileSkillStore : ISkillStore
         }
     }
 
-    private async ValueTask EnsureLoadedLockedAsync(CancellationToken ct)
+    private async ValueTask ReloadLockedAsync(CancellationToken ct)
     {
-        if (_loaded)
-        {
-            return;
-        }
-
+        // A directory in place of the JSON file is a failed write target, not an empty registry.
+        if (Directory.Exists(_filePath)) return;
+        _skills.Clear();
+        _revisions.Clear();
+        _runPins.Clear();
         if (File.Exists(_filePath))
         {
             var json = await File.ReadAllTextAsync(_filePath, Encoding.UTF8, ct).ConfigureAwait(false);
@@ -323,18 +362,10 @@ public sealed class JsonFileSkillStore : ISkillStore
                 runMap[pin.SkillId] = pin;
             }
         }
-
-        _loaded = true;
     }
 
     private async ValueTask PersistLockedAsync(CancellationToken ct)
     {
-        var directory = Path.GetDirectoryName(_filePath);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
         var snapshot = new PersistedSkillStoreSnapshot(
             FormatVersion: 1,
             Skills: _skills.Values

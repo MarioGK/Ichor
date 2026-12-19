@@ -20,7 +20,7 @@ Environment=DOTNET_NOLOGO=1
 # Optional secrets/overrides (mode 0600, owned by root:noe):
 #   NB_SETUP_KEY=...
 #   NB_MANAGEMENT_URL=https://api.netbird.io
-#   NOE_VAULT_KEY=...
+#   NOE_VAULT_KEY_FILE=/etc/noe/vault.key
 EnvironmentFile=-/etc/noe/noe.env
 
 ExecStart=/usr/local/bin/noe up --config /etc/noe/noe.toml --foreground

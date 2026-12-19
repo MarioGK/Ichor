@@ -119,6 +119,7 @@ public static partial class NoeAppEndpoints
     private static async ValueTask<CommandReply> RegistryAsync(CommandContext c, string action)
     {
         if (!c.Actor.IsInstanceAdmin) return CommandReply.Error(403, "instance_admin_required");
+        if (action.EndsWith("/sync", StringComparison.Ordinal)) return CommandReply.Error(501, "sync_not_supported");
         if (action.StartsWith("mcp/", StringComparison.Ordinal))
         {
             if (c.Services.GetService<IMcpRegistry>() is not { } mcp) return CommandReply.Unavailable;
@@ -133,7 +134,18 @@ public static partial class NoeAppEndpoints
                     var grant = await mcp.RegisterGrantAsync(new(existing.ServerId, GrantId.New(), peer, secret), c.Ct);
                     if (!grant.IsSuccess) return ServiceFailure(grant.Error);
                 }
-                else if (action.EndsWith("/remove", StringComparison.Ordinal)) c.Live!.Set(c.Viewer, "mcp.removed." + id, "true");
+                else if (action.EndsWith("/remove", StringComparison.Ordinal))
+                {
+                    // The shared mesh interfaces only expose registration. Bind the optional local
+                    // registry capability without requiring every remote implementation to provide it.
+                    var delete = mcp.GetType().GetMethod("DeleteServerAsync", [typeof(McpServerId), typeof(CancellationToken)])
+                        ?.CreateDelegate<Func<McpServerId, CancellationToken, ValueTask<NoeResult<bool>>>>(mcp);
+                    if (delete is null) return CommandReply.Error(501, "remove_not_supported");
+                    var removed = await delete(existing.ServerId, c.Ct);
+                    if (!removed.IsSuccess) return ServiceFailure(removed.Error);
+                    if (!removed.Value) return CommandReply.NotFound;
+                    c.Live!.Set(c.Viewer, "mcp.removed." + id, "true");
+                }
                 return c.Commit(CommandReply.Accepted());
             }
             List<McpServerRegistration> servers = [];
@@ -176,11 +188,6 @@ public static partial class NoeAppEndpoints
             return c.Commit(CommandReply.Accepted(bodyJson: Json(w => w.WriteNumber("count", servers.Count))));
         }
         if (c.Services.GetService<ISkillRegistry>() is not { } skills) return CommandReply.Unavailable;
-        if (action == "skills/sync")
-        {
-            var page = await c.Reader.GetSettingsPageAsync(c.WorkspaceId, c.Ct);
-            return CommandReply.Accepted(bodyJson: Json(w => w.WriteNumber("count", page.InstalledSkillCount)));
-        }
         if (c.Route("skillId") is { } key)
         {
             if (!SkillId.TryParse(key, out var skill) || await skills.GetAsync(skill, c.Ct) is not { } manifest) return CommandReply.NotFound;
@@ -189,6 +196,16 @@ public static partial class NoeAppEndpoints
                 if (!RequestId.TryParse(c.Input.Get("approvalId"), out var approval)) return CommandReply.Error(400, "approval_required");
                 var result = await skills.PublishAsync(manifest, manifest.Digest, approval, c.Ct);
                 if (!result.IsSuccess) return ServiceFailure(result.Error);
+            }
+            else if (action.EndsWith("/remove", StringComparison.Ordinal))
+            {
+                var type = skills.GetType().Assembly.GetType("Noe.Registry.Skills.ISkillStore");
+                var store = type is null ? null : c.Services.GetService(type);
+                var reject = store?.GetType().GetMethod("RejectAsync", [typeof(SkillId), typeof(Sha256Digest), typeof(DateTimeOffset), typeof(CancellationToken)])
+                    ?.CreateDelegate<Func<SkillId, Sha256Digest, DateTimeOffset, CancellationToken, ValueTask<bool>>>(store);
+                if (reject is null) return CommandReply.Error(501, "remove_not_supported");
+                if (!await reject(skill, manifest.Digest, c.Services.GetRequiredService<TimeProvider>().GetUtcNow(), c.Ct))
+                    return CommandReply.Error(409, "skill_changed");
             }
             c.Live!.Set(c.Viewer, "skill." + key, action.EndsWith("/remove", StringComparison.Ordinal) ? "removed" : "approved");
             return c.Commit(CommandReply.Accepted());

@@ -28,9 +28,86 @@ public sealed class SqliteLiveWorkspaceStore
             DefaultTimeout = 5,
             ForeignKeys = true
         }.ToString();
-        using var db = Open();
-        db.Execute("PRAGMA journal_mode=WAL");
-        Write(unit => unit.Execute(Schema));
+        using var connection = new SqliteConnection(_connection);
+        connection.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "PRAGMA journal_mode=WAL";
+        cmd.ExecuteNonQuery();
+        EnsureSchema(connection);
+    }
+
+    /// <summary>Initialize UI tables on an open connection before starting a CLI or web write.</summary>
+    public static void EnsureSchema(SqliteConnection connection)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "PRAGMA foreign_keys";
+        bool foreignKeys = cmd.ExecuteScalar() is 1L;
+        // SQLite requires foreign keys off outside the transaction when rebuilding a referenced table.
+        cmd.CommandText = "PRAGMA foreign_keys=OFF";
+        cmd.ExecuteNonQuery();
+        try
+        {
+            using var transaction = connection.BeginTransaction(deferred: false);
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_projects')) AND (
+                    EXISTS(SELECT 1 FROM pragma_table_info('app_projects') WHERE name='repo_path' AND "notnull"=1)
+                    OR NOT EXISTS(
+                        SELECT 1 FROM pragma_index_list('app_projects') i WHERE i."unique"=1 AND i.partial=0
+                        AND (SELECT group_concat(name, ',' ORDER BY seqno) FROM pragma_index_info(i.name))='workspace_id,project_id'))
+                """;
+            bool rebuild = cmd.ExecuteScalar() is 1L;
+            if (rebuild)
+            {
+                cmd.CommandText = """
+                    CREATE TEMP TABLE legacy_projects AS SELECT workspace_id,project_id,slug,name,repo_path,accent,status,created_at_ms,updated_at_ms FROM app_projects;
+                    DROP TABLE app_projects;
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+            cmd.CommandText = Schema;
+            cmd.ExecuteNonQuery();
+            if (rebuild)
+            {
+                cmd.CommandText = """
+                    INSERT INTO app_projects(workspace_id,project_id,slug,name,repo_path,accent,status,created_at_ms,updated_at_ms)
+                    SELECT workspace_id,project_id,slug,name,repo_path,accent,status,created_at_ms,updated_at_ms FROM legacy_projects;
+                    DROP TABLE legacy_projects;
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+            EnsureProjectBots(transaction);
+            if (rebuild)
+            {
+                cmd.CommandText = "PRAGMA foreign_key_check";
+                if (cmd.ExecuteScalar() is not null) throw new InvalidDataException("Invalid references after migrating app_projects.");
+            }
+            transaction.Commit();
+        }
+        finally
+        {
+            cmd.Transaction = null;
+            if (foreignKeys)
+            {
+                cmd.CommandText = "PRAGMA foreign_keys=ON";
+                cmd.ExecuteNonQuery();
+            }
+        }
+    }
+
+    public static void EnsureProjectBots(SqliteTransaction transaction)
+    {
+        using var cmd = transaction.Connection!.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            WITH missing AS MATERIALIZED (
+                SELECT 'thr-' || lower(hex(randomblob(16))) AS id,p.* FROM app_projects p
+                WHERE NOT EXISTS (SELECT 1 FROM app_threads t WHERE t.project_id=p.project_id AND t.kind='Bot')
+            )
+            INSERT INTO app_threads(thread_id,workspace_id,project_id,slug,title,kind,status,created_at_ms,updated_at_ms)
+            SELECT id,workspace_id,project_id,id,name || ' · Bot','Bot','Idle',created_at_ms,updated_at_ms FROM missing
+            """;
+        cmd.ExecuteNonQuery();
     }
 
     public bool TryGetThreadRepository(ThreadId thread, out string? repoPath)
@@ -116,6 +193,11 @@ public sealed class SqliteLiveWorkspaceStore
             return rows;
         }
 
+        internal List<Streaming.NoeDemoState.Attachment> Attachments(string block) =>
+            Query("""
+                SELECT digest,name,size,content_type FROM app_message_attachments WHERE message_id=$0 ORDER BY position
+                """, r => new Streaming.NoeDemoState.Attachment(r.GetString(0), r.GetString(1), r.GetInt64(2), r.GetString(3)), block);
+
         internal long Revision(WorkspaceId workspace) =>
             Number("SELECT max(id) FROM app_audit_log WHERE workspace_id=$0", workspace.Value);
 
@@ -172,6 +254,14 @@ public sealed class SqliteLiveWorkspaceStore
         CREATE UNIQUE INDEX IF NOT EXISTS app_message_commands ON app_messages(thread_id,client_command_id)
           WHERE client_command_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS app_transcript ON app_messages(thread_id,seq);
+        CREATE TABLE IF NOT EXISTS app_pending_dispatches(
+          message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS app_message_attachments(
+          message_id TEXT NOT NULL REFERENCES app_messages(message_id) ON DELETE CASCADE,
+          position INTEGER NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,
+          PRIMARY KEY(message_id,position)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS app_needs_you(
           id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, thread_id TEXT, kind TEXT NOT NULL,
           title TEXT NOT NULL, body TEXT NOT NULL, urgency INTEGER NOT NULL, status TEXT NOT NULL, claimed_by TEXT,

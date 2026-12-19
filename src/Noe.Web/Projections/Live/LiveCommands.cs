@@ -1,10 +1,8 @@
-using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Projections.Live;
@@ -155,14 +153,16 @@ public static partial class NoeAppEndpoints
         string text = (c.Input.Get("text") ?? c.Input.Get("markdown") ?? c.Input.Get("content") ?? "").Trim();
         if (text.Length > MaxMessageChars) return CommandReply.Error(413, "message_too_long");
         if (await ResolveAttachmentsAsync(c, thread) is not { } attachments) return CommandReply.Error(400, "invalid_attachment");
-        foreach (var a in attachments) text += $"\n\nAttachment: {WebUtility.HtmlEncode(a.Name)} (sha256:{a.Digest})";
         bool queue = mode is "queue" or "queued";
         bool aside = mode == "aside" || c.Input.GetBool("aside") == true;
-        if (mode == "interrupt" && text.Length == 0) return await LiveControlAsync(c, mode);
+        if (mode == "interrupt" && text.Length == 0 && attachments.Count == 0) return await LiveControlAsync(c, mode);
         string? promote = c.Route("messageId") ?? c.Input.Get("promoteFromCommandId") ?? c.Input.Get("queuedId") ?? c.Input.Get("messageId");
         string? command = c.ClientCommandId ?? (queue ? promote ?? NoeConnectionIds.New() : null);
         if (command is { Length: > MaxClientCommandIdLength }) return CommandReply.Error(400, "bad_message_id");
-        var posted = live.Post(c.Viewer, thread.Value, command, RequestFingerprint(c.Http.Request, c.Input), mode, text, aside, queue ? null : promote);
+        var dispatch = c.Services.GetRequiredService<LiveDispatch>();
+        bool configured = dispatch.Configured;
+        var posted = live.Post(c.Viewer, thread.Value, command, RequestFingerprint(c.Http.Request, c.Input), mode, text, aside,
+            queue ? null : promote, attachments, configured);
         var t = posted.Thread;
         var reply = c.Commit(new(202, Json(w =>
         {
@@ -178,49 +178,67 @@ public static partial class NoeAppEndpoints
                 IsAside: posted.Aside, ClientCommandId: command), ct, posted.Aside ? c.UserId : null));
         if (posted.Aside || t.Holder is not null) return reply;
         var shutdown = c.Publisher.ShutdownToken;
-        var recorder = c.Services.GetRequiredService<LiveTranscriptRecorder>();
-        try
-        {
-            if (c.Services.GetService<INoeLiveChatDispatcher>() is not { IsConfigured: true } dispatcher)
-            {
-                await recorder.NoticeAsync(thread.Value,
-                    "Your message is saved. No chat provider is configured. Add a provider API key in Settings → Vault or sign in to a supported CLI on the host, then send a new message.", shutdown);
-                return reply;
-            }
-            if (mode is "steer" or "interrupt")
-            {
-                bool controlled = await dispatcher.ControlThreadAsync(thread.Value, mode, mode == "steer" ? posted.Text : null, shutdown);
-                if (mode == "steer" && controlled) return reply;
-            }
-            var result = await dispatcher.DispatchUserMessageAsync(new(t.Workspace.Value, t.Project.Value, t.Slug, thread.Value,
-                c.UserId.Value, c.Viewer.DisplayName, posted.Text, posted.BlockId, command, t.Repo, mode), shutdown);
-            if (!result.Accepted) await recorder.RecordErrorAsync(thread.Value, "The provider declined this turn. Check your provider configuration.", shutdown);
-        }
-        catch (Exception e) when (e is not OutOfMemoryException && !shutdown.IsCancellationRequested)
-        {
-            c.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Noe.Live").LogWarning("Chat dispatch failed ({Kind})", e.GetType().Name);
-            await recorder.RecordErrorAsync(thread.Value, "Unable to start a turn. Check the provider connection and try again.", shutdown);
-        }
+        if (configured)
+            await dispatch.SubmitAsync(thread.Value, posted.BlockId, shutdown);
+        else
+            await c.Services.GetRequiredService<LiveTranscriptRecorder>().NoticeAsync(thread.Value,
+                "Your message is saved. No chat provider is configured. Add a provider API key in Settings → Vault or sign in to a supported CLI on the host, then send a new message.", shutdown);
         return reply;
     }
 
     private static async ValueTask<CommandReply> LiveControlAsync(CommandContext c, string action)
     {
         string id = c.Route("threadId") ?? throw new KeyNotFoundException();
+        var gate = c.Services.GetRequiredService<LiveDispatch>().Gate(id);
+        await gate.WaitAsync(c.Ct);
+        try
+        {
+            return await ControlLockedAsync(c, action, id);
+        }
+        finally { gate.Release(); }
+    }
+
+    private static async ValueTask<CommandReply> ControlLockedAsync(CommandContext c, string action, string id)
+    {
         using var db = c.Store.Open();
         var t = LiveWorkspaceMutator.RequireThread(db, c.Viewer, id);
         if (t.Holder is not null && t.Holder != c.UserId.Value && c.Viewer.Role != WorkspaceRole.Owner)
             return CommandReply.Error(409, "taken_over");
-        if (action is "interrupt" or "cancel" or "compact" || action == "takeover" && t.Status == ThreadStatus.Working)
+        if (action == "takeover")
+        {
+            // A provider may be running before its first delta changes the projected status.
+            var dispatcher = c.Services.GetService<INoeLiveChatDispatcher>();
+            if (dispatcher is { IsConfigured: true })
+            {
+                if (!await dispatcher.ControlThreadAsync(id, "interrupt", null, c.Ct)
+                    && LiveWorkspaceMutator.RequireThread(db, c.Viewer, id).Status == ThreadStatus.Working)
+                    return CommandReply.Error(409, "control_unavailable");
+            }
+            else if (t.Status == ThreadStatus.Working)
+                return CommandReply.Error(409, "provider_unconfigured");
+        }
+        else if (action is "interrupt" or "cancel" or "compact")
         {
             if (c.Services.GetService<INoeLiveChatDispatcher>() is not { IsConfigured: true } dispatcher)
                 return CommandReply.Error(409, "provider_unconfigured");
-            if (!await dispatcher.ControlThreadAsync(id, action == "takeover" ? "interrupt" : action, null, c.Ct))
+            if (!await dispatcher.ControlThreadAsync(id, action, null, c.Ct))
                 return CommandReply.Error(409, "control_unavailable");
         }
-        c.Live!.ChangeThread(c.Viewer, id, action);
-        if (action is "takeover" or "handback") c.Demo.SetTakeover(t.Id, c.UserId, action == "takeover");
-        return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: Json(w => w.WriteString("action", action))),
-            ct => LiveTranscriptRecorder.StatusAsync(c.Publisher, t, action, ct));
+        // Interrupt can itself cause recorder callbacks. Drain them before committing, then
+        // finalize any interrupted streaming blocks before publishing takeover to the browser.
+        var recorderGate = c.Services.GetRequiredService<LiveTranscriptRecorder>().Gate(id);
+        await recorderGate.WaitAsync(c.Ct);
+        try
+        {
+            var interrupted = c.Live!.ChangeThread(c.Viewer, id, action);
+            if (action is "takeover" or "handback") c.Demo.SetTakeover(t.Id, c.UserId, action == "takeover");
+            return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: Json(w => w.WriteString("action", action))), async ct =>
+            {
+                foreach (var block in interrupted)
+                    await c.Publisher.FinalizeBlockAsync(t.Workspace, t.Project, t.Id, block.Id, block.Text, ct);
+                await LiveTranscriptRecorder.StatusAsync(c.Publisher, t, action, ct);
+            });
+        }
+        finally { recorderGate.Release(); }
     }
 }

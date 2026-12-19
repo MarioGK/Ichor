@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Noe.Contracts.Policy;
 using Noe.Identity.Sessions;
 using Noe.Primitives;
 using Noe.Web.Middleware;
@@ -25,6 +26,8 @@ public static class NoeAuthEndpoints
                 app.MapGet(path, handler);
             app.MapPost(path, handler).WithMetadata(new NoeAuthForm());
         }
+        Func<HttpContext, Task<IResult>> chooser = context => HandleAsync(context, "workspaces");
+        app.MapGet("/auth/workspaces", chooser);
         return app;
     }
 
@@ -37,11 +40,11 @@ public static class NoeAuthEndpoints
         var principal = context.GetNoePrincipal();
         var session = context.GetNoeSession();
         context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers["Referrer-Policy"] = "same-origin";
         context.Response.Headers.ContentSecurityPolicy =
             "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-        if (action is "step-up" or "logout" or "workspace" && (principal is null || session is null))
+        if (action is "step-up" or "logout" or "workspace" or "workspaces" && (principal is null || session is null))
             return Results.Unauthorized();
 
         bool get = HttpMethods.IsGet(request.Method);
@@ -49,6 +52,9 @@ public static class NoeAuthEndpoints
             return get ? Results.NotFound() : Results.Conflict();
 
         string next = LocalPath(request.Query["next"].ToString());
+        if (action == "workspaces")
+            return Page(context, action, next, workspaces: await NoeHostGuards.WorkspacesAsync(
+                context.RequestServices.GetRequiredService<IIdentityStore>(), session!.UserId, ct));
         if (get)
             return Page(context, action, next, token: request.Query["token"].ToString());
 
@@ -98,7 +104,7 @@ public static class NoeAuthEndpoints
                 || !(await identity.ResolvePrincipalAsync(session!, workspace, ct)).IsSuccess)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             NoeHostGuards.SelectWorkspace(context, workspace);
-            return Results.Ok();
+            return Results.Redirect("/");
         }
 
         IResult Error(NoeError error)
@@ -142,7 +148,11 @@ public static class NoeAuthEndpoints
 
         if (!issued.IsSuccess)
             return Error(issued.Error);
-        NoeHostGuards.AppendSessionCookie(context, issued.Value, options);
+        var deviceSession = issued.Value;
+        if (action == "login" && NoeHostGuards.SelectedWorkspace(context) is { } selected
+            && (await identity.ResolvePrincipalAsync(deviceSession.Session, selected, ct)).IsSuccess)
+            deviceSession = deviceSession with { WorkspaceId = selected };
+        NoeHostGuards.AppendSessionCookie(context, deviceSession, options);
         return Results.LocalRedirect(next);
     }
 
@@ -151,11 +161,13 @@ public static class NoeAuthEndpoints
         && RedirectHttpResult.IsLocalUrl(path) ? path : "/";
 
     private static RazorComponentResult<LoginPage> Page(HttpContext context, string action, string next,
-        int status = 200, string? error = null, AuthInput? input = null, string? token = null)
+        int status = 200, string? error = null, AuthInput? input = null, string? token = null,
+        WorkspaceDescriptor[]? workspaces = null)
     {
         var csrf = context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context);
         return new RazorComponentResult<LoginPage>(new Dictionary<string, object?>
         {
+            [nameof(LoginPage.Workspaces)] = workspaces ?? [],
             [nameof(LoginPage.Action)] = action,
             [nameof(LoginPage.Next)] = next,
             [nameof(LoginPage.Error)] = error,

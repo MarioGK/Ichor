@@ -13,7 +13,10 @@ using Noe.Host.Hosting;
 using Noe.Identity.Shares;
 using Noe.Ledger;
 using Noe.Primitives;
+using Noe.Registry.Mcp;
+using Noe.Registry.Skills;
 using Noe.Secrets.Service;
+using Noe.Web.Projections.Live;
 using NSubstitute;
 
 namespace Noe.UnitTests.Host;
@@ -72,6 +75,12 @@ public sealed class DomainCliTests : IDisposable
         var id = first.GetProperty("workspaceId").GetString()!;
         var created = await Json("project", "create", "--name", "Demo", "--slug", "demo", "--repo", Root, "--workspace", id);
         Assert.Equal(id, created.GetProperty("workspaceId").GetString());
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var store = new SqliteLiveWorkspaceStore(Path.Combine(Root, "noe.db"));
+        var reader = new SqliteNoeProjectionReader(store, services);
+        var bot = Assert.Single((await reader.GetSidebarAsync(new(id))).Projects);
+        Assert.Equal(created.GetProperty("projectId").GetString(), bot.ProjectId.Value);
+        Assert.Equal("Demo · Bot", (await reader.GetChatPageAsync(bot.ProjectId, bot.BotThreadId))!.Title);
         var listed = (await Json("project", "list", "--workspace", id))[0];
         Assert.Equal("Demo", listed.GetProperty("name").GetString());
         Assert.Equal(created.GetProperty("projectId").GetString(), listed.GetProperty("projectId").GetString());
@@ -106,6 +115,59 @@ public sealed class DomainCliTests : IDisposable
         _environment["NOE_DATA_DIR"] = Path.Combine(Root, "other");
         Assert.DoesNotContain("Demo", (await Run(["project", "list"])).Output);
         Assert.Equal(1, (await Json("project", "list")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task LegacyCliProjectsMigrateWithStableBotAndNullableRepository()
+    {
+        Execute("""
+            CREATE TABLE app_projects(project_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, slug TEXT NOT NULL,
+              name TEXT NOT NULL, repo_path TEXT NOT NULL, accent TEXT NOT NULL, status TEXT NOT NULL,
+              created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, UNIQUE(workspace_id,slug)) STRICT;
+            INSERT INTO app_projects(project_id,workspace_id,slug,name,repo_path,accent,status,created_at_ms,updated_at_ms)
+              VALUES('prj-1','ws-1','example','Example','/tmp/example','#ffffff','active',1,1);
+            """);
+        using var services = new ServiceCollection().BuildServiceProvider();
+        SqliteNoeProjectionReader Open() => new(new SqliteLiveWorkspaceStore(Path.Combine(Root, "noe.db")), services);
+        var bot = Assert.Single((await Open().GetSidebarAsync(new("ws-1"))).Projects);
+        Assert.Equal("Example", bot.Name);
+        Execute("""
+            PRAGMA foreign_keys=ON;
+            UPDATE app_projects SET repo_path=NULL;
+            INSERT INTO app_projects(workspace_id,project_id,slug,name,accent,status,created_at_ms,updated_at_ms)
+              VALUES('ws-1','prj-2','next','Next','#ffffff','active',2,2);
+            """);
+        var projects = (await Open().GetSidebarAsync(new("ws-1"))).Projects;
+        Assert.Equal(2, projects.Count);
+        Assert.Equal(bot.BotThreadId, projects.Single(p => p.Name == "Example").BotThreadId);
+    }
+
+    [Fact]
+    public async Task LongLivedRegistryStoresMergeCliChangesAndConcurrentWrites()
+    {
+        var mcp = new JsonFileMcpStore(Path.Combine(Root, "mcp.json"));
+        var skills = new JsonFileSkillStore(Path.Combine(Root, "skills.json"));
+        Assert.Empty(await mcp.ListServersAsync());
+        Assert.Empty(await skills.ListAllAsync());
+        await Json("mcp", "add", "--name", "docs", "--transport", "stdio", "--target", "node");
+        var source = Directory.CreateDirectory(Path.Combine(Root, "bundle")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(source, "SKILL.md"), "---\nname: test-skill\ndescription: Local test\n---\nTest body");
+        await Json("skill", "add", source);
+        var server = Assert.Single(await mcp.ListServersAsync());
+        var skill = Assert.Single(await skills.ListAllAsync());
+        await Task.WhenAll(Enumerable.Range(1, 6).Select(async i =>
+        {
+            var m = i == 1 ? mcp : new JsonFileMcpStore(Path.Combine(Root, "mcp.json"));
+            var s = i == 1 ? skills : new JsonFileSkillStore(Path.Combine(Root, "skills.json"));
+            await m.UpsertServerAsync(server with { ServerId = McpServerId.New(), Name = "server-" + i });
+            await s.UpsertSkillAsync(skill with { SkillId = SkillId.New(), Name = "skill-" + i });
+        }));
+        Assert.Equal(7, (await Json("mcp", "list")).GetArrayLength());
+        Assert.Equal(7, (await Json("skill", "list")).GetArrayLength());
+        await Json("mcp", "remove", "docs");
+        await Json("skill", "remove", skill.SkillId.Value);
+        Assert.Null(await mcp.GetServerAsync(server.ServerId));
+        Assert.Equal(SkillApprovalStatus.Rejected, (await skills.GetByIdAsync(skill.SkillId))!.ApprovalStatus);
     }
 
     [Fact]

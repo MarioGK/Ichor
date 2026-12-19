@@ -627,11 +627,8 @@ public sealed class ShareSnapshotTests
     {
         var headers = ShareSnapshotSecurityHeaders.GetHeaders();
 
-        Assert.Contains("default-src 'none'", headers["Content-Security-Policy"], StringComparison.Ordinal);
-        Assert.Contains("frame-ancestors 'none'", headers["Content-Security-Policy"], StringComparison.Ordinal);
-        Assert.Contains("sandbox", headers["Content-Security-Policy"], StringComparison.Ordinal);
-        Assert.Contains("style-src 'unsafe-inline'", headers["Content-Security-Policy"], StringComparison.Ordinal);
-        Assert.Contains("img-src 'self' data:", headers["Content-Security-Policy"], StringComparison.Ordinal);
+        Assert.Equal("default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; frame-ancestors 'none'; sandbox",
+            headers["Content-Security-Policy"]);
         Assert.Equal("nosniff", headers["X-Content-Type-Options"]);
         Assert.Equal("no-referrer", headers["Referrer-Policy"]);
         Assert.Equal("noindex, nofollow", headers["X-Robots-Tag"]);

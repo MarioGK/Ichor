@@ -125,6 +125,8 @@ public sealed partial class NoeHostGuardsMiddleware
 
         if (decision.Session == SessionRequirement.None)
         {
+            if (decision.AnonymousDemo)
+                context.Items[NoeHostGuards.AnonymousDemoKey] = true;
             await _next(context);
             return;
         }
@@ -151,12 +153,19 @@ public sealed partial class NoeHostGuardsMiddleware
             if (session is null)
             {
                 Log.SessionRejected(_logger);
-                NoeHostGuards.DeleteSessionCookie(context, guardOptions);
+                // Keep the preference through reauthentication. Login revalidates it for the new session.
+                NoeHostGuards.DeleteSessionCookie(context, guardOptions, clearWorkspace: false);
             }
         }
 
         if (session is not null && principal is not null)
         {
+            if (context.Items.ContainsKey(NoeHostGuards.ChooseWorkspaceKey))
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                context.Response.Redirect("/auth/workspaces");
+                return;
+            }
             context.Items[NoeHostGuards.SessionKey] = session;
             context.Items[NoeHostGuards.PrincipalKey] = principal;
         }
@@ -183,9 +192,21 @@ public sealed partial class NoeHostGuardsMiddleware
         if (_identity is null)
             return IdentitySessionService.ToPrincipal(session); // no membership source: no workspace privileges
 
-        WorkspaceId? target = _options.ResolveWorkspace is { } resolve
-            ? resolve(context, session)
-            : NoeHostGuards.SelectedWorkspace(context) ?? await SoleActiveWorkspaceAsync(session.UserId, ct);
+        WorkspaceId? target;
+        if (_options.ResolveWorkspace is { } resolve)
+            target = resolve(context, session);
+        else if (_store is not null)
+        {
+            var choices = await NoeHostGuards.WorkspacesAsync(_store, session.UserId, ct);
+            var selected = NoeHostGuards.SelectedWorkspace(context);
+            target = choices.Length == 1 ? choices[0].WorkspaceId
+                : choices.Any(w => w.WorkspaceId == selected) ? selected : null;
+            if (target is null && choices.Length > 1 && !context.Request.Path.StartsWithSegments("/auth")
+                && IsHtmlNavigation(context.Request))
+                context.Items[NoeHostGuards.ChooseWorkspaceKey] = true;
+        }
+        else
+            target = NoeHostGuards.SelectedWorkspace(context);
         if (target is { } workspace && workspace != default)
         {
             var scoped = await _identity.ResolvePrincipalAsync(session, workspace, ct);
@@ -198,28 +219,6 @@ public sealed partial class NoeHostGuardsMiddleware
 
         var unscoped = await _identity.ResolvePrincipalAsync(session, null, ct);
         return unscoped.IsSuccess ? unscoped.Value : null;
-    }
-
-    /// <summary>The user's workspace when it has exactly one active membership in an existing workspace; never a guess between several.</summary>
-    private async ValueTask<WorkspaceId?> SoleActiveWorkspaceAsync(UserId user, CancellationToken ct)
-    {
-        if (_store is null)
-            return null;
-
-        return await _store.ExecuteAsync<WorkspaceId?>(tx =>
-        {
-            WorkspaceId? sole = null;
-            foreach (var membership in tx.ListMemberships(user))
-            {
-                if (membership.RemovedAt is not null || membership.UserId != user || tx.FindWorkspace(membership.WorkspaceId) is null)
-                    continue;
-                if (sole is { } seen && seen != membership.WorkspaceId)
-                    return null;
-                sole = membership.WorkspaceId;
-            }
-
-            return sole;
-        }, ct);
     }
 
     private async ValueTask<PeerId?> ResolvePeerAsync(IPAddress? remote, CancellationToken ct)
@@ -248,17 +247,18 @@ public sealed partial class NoeHostGuardsMiddleware
         }
     }
 
-    private async Task UnauthenticatedAsync(HttpContext context)
-    {
-        var request = context.Request;
-        bool navigation = _options.LoginPath is { Length: > 0 }
-            && HttpMethods.IsGet(request.Method)
+    private static bool IsHtmlNavigation(HttpRequest request) =>
+        HttpMethods.IsGet(request.Method)
             && request.Headers[DatastarRequestHeader].Count == 0
             && !request.Path.StartsWithSegments("/cmd") && !request.Path.StartsWithSegments("/api")
             && !request.Path.StartsWithSegments("/stream") && !request.Path.StartsWithSegments("/frag")
-            && !context.WebSockets.IsWebSocketRequest
+            && !request.HttpContext.WebSockets.IsWebSocketRequest
             && request.GetTypedHeaders().Accept?.Any(a => a.Quality != 0 && a.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)) == true;
-        if (navigation)
+
+    private async Task UnauthenticatedAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (_options.LoginPath is { Length: > 0 } && IsHtmlNavigation(request))
         {
             context.Response.Headers.CacheControl = "no-store";
             var setup = _identity is not null && !await _identity.HasUsersAsync(context.RequestAborted);
@@ -303,14 +303,24 @@ public static class NoeHostGuards
     internal static readonly object PrincipalKey = new();
     internal static readonly object AnonymousDemoKey = new();
 
+    internal static readonly object ChooseWorkspaceKey = new();
+
+    internal static ValueTask<WorkspaceDescriptor[]> WorkspacesAsync(IIdentityStore store, UserId user, CancellationToken ct) =>
+        store.ExecuteAsync(tx => tx.ListMemberships(user)
+            .Where(m => m.UserId == user && m.RemovedAt is null)
+            .Select(m => m.WorkspaceId).Distinct().Select(tx.FindWorkspace).OfType<WorkspaceDescriptor>()
+            .OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase).ToArray(), ct);
+
     private const string HostPrefix = "__Host-";
 
     private static string WorkspaceCookie(HttpContext context) =>
+        context.Request.IsHttps ? "__Host-noe_ws" : "noe_ws";
+
+    private static string LegacyWorkspaceCookie(HttpContext context) =>
         context.Request.IsHttps ? "__Host-noe_workspace" : "noe_workspace";
 
     public static WorkspaceId? SelectedWorkspace(HttpContext context) =>
-        context.Request.Cookies.TryGetValue(WorkspaceCookie(context), out var raw)
-            && WorkspaceId.TryParse(raw, out var id) ? id : null;
+        WorkspaceId.TryParse(context.Request.Cookies[WorkspaceCookie(context)] ?? context.Request.Cookies[LegacyWorkspaceCookie(context)], out var id) ? id : null;
 
     internal static void SelectWorkspace(HttpContext context, WorkspaceId? workspace)
     {
@@ -318,6 +328,8 @@ public static class NoeHostGuards
         {
             HttpOnly = true, Secure = context.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true,
         };
+        if (context.Request.Cookies.ContainsKey(LegacyWorkspaceCookie(context)))
+            context.Response.Cookies.Delete(LegacyWorkspaceCookie(context), options);
         if (workspace is { } id)
             context.Response.Cookies.Append(WorkspaceCookie(context), id.Value, options);
         else if (context.Request.Cookies.ContainsKey(WorkspaceCookie(context)))
@@ -376,10 +388,13 @@ public static class NoeHostGuards
     }
 
     /// <summary>Expires the session cookie for this request's scheme.</summary>
-    public static void DeleteSessionCookie(HttpContext context, NoeHostGuardOptions options)
+    public static void DeleteSessionCookie(HttpContext context, NoeHostGuardOptions options) =>
+        DeleteSessionCookie(context, options, clearWorkspace: true);
+
+    internal static void DeleteSessionCookie(HttpContext context, NoeHostGuardOptions options, bool clearWorkspace)
     {
         ArgumentNullException.ThrowIfNull(context);
-        SelectWorkspace(context, null);
+        if (clearWorkspace) SelectWorkspace(context, null);
         bool https = context.Request.IsHttps;
         context.Response.Cookies.Delete(SessionCookieNameFor(https, options), new CookieOptions
         {

@@ -179,7 +179,6 @@ public sealed class JsonFileMcpStore : IMcpStore
     private readonly Dictionary<McpServerId, McpServerRecord> _servers = new();
     private readonly Dictionary<(McpScope Scope, string ScopeId, string Name), McpServerId> _scopeIndex = new();
     private readonly Dictionary<GrantId, McpOAuthGrant> _grants = new();
-    private bool _loaded;
 
     public JsonFileMcpStore(string filePath)
     {
@@ -192,7 +191,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _servers.GetValueOrDefault(serverId);
         }
         finally
@@ -212,7 +212,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _scopeIndex.TryGetValue(key, out var id) && _servers.TryGetValue(id, out var record)
                 ? record
                 : null;
@@ -228,7 +229,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _servers.Values
                 .OrderBy(static s => s.Scope)
                 .ThenBy(static s => s.ScopeId ?? string.Empty, StringComparer.Ordinal)
@@ -249,7 +251,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             if (_scopeIndex.TryGetValue(newKey, out var existingId) && existingId != record.ServerId)
             {
                 throw new InvalidOperationException(
@@ -285,7 +288,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             if (!_servers.TryGetValue(serverId, out var removed))
             {
                 return false;
@@ -311,7 +315,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _grants.GetValueOrDefault(grantId);
         }
         finally
@@ -325,7 +330,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             return _grants.Values
                 .OrderBy(static g => g.GrantId.Value, StringComparer.Ordinal)
                 .ToArray();
@@ -342,7 +348,8 @@ public sealed class JsonFileMcpStore : IMcpStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureLoadedLockedAsync(ct).ConfigureAwait(false);
+            using var lease = await RegistryFileLock.AcquireAsync(_filePath, ct).ConfigureAwait(false);
+            await ReloadLockedAsync(ct).ConfigureAwait(false);
             var nextGrants = _grants.Values
                 .Where(g => g.GrantId != grant.GrantId)
                 .Append(grant)
@@ -356,13 +363,13 @@ public sealed class JsonFileMcpStore : IMcpStore
         }
     }
 
-    private async ValueTask EnsureLoadedLockedAsync(CancellationToken ct)
+    private async ValueTask ReloadLockedAsync(CancellationToken ct)
     {
-        if (_loaded)
-        {
-            return;
-        }
-
+        // A directory in place of the JSON file is a failed write target, not an empty registry.
+        if (Directory.Exists(_filePath)) return;
+        _servers.Clear();
+        _scopeIndex.Clear();
+        _grants.Clear();
         if (File.Exists(_filePath))
         {
             var json = await File.ReadAllTextAsync(_filePath, Encoding.UTF8, ct).ConfigureAwait(false);
@@ -380,8 +387,6 @@ public sealed class JsonFileMcpStore : IMcpStore
                 _grants[grant.GrantId] = grant;
             }
         }
-
-        _loaded = true;
     }
 
     private async ValueTask PersistLockedAsync(
@@ -389,19 +394,6 @@ public sealed class JsonFileMcpStore : IMcpStore
         IEnumerable<McpOAuthGrant> grants,
         CancellationToken ct)
     {
-        var directory = Path.GetDirectoryName(_filePath);
-        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            }
-            else
-            {
-                Directory.CreateDirectory(directory);
-            }
-        }
-
         var snapshot = new PersistedMcpStoreSnapshot(
             FormatVersion: 1,
             Servers: servers
@@ -463,4 +455,30 @@ public sealed class JsonFileMcpStore : IMcpStore
         int FormatVersion,
         IReadOnlyList<McpServerRecord> Servers,
         IReadOnlyList<McpOAuthGrant> Grants);
+}
+
+/// <summary>All registry clients lock a stable sibling file across reload, mutation and atomic rename.</summary>
+internal static class RegistryFileLock
+{
+    internal static async ValueTask<FileStream> AcquireAsync(string path, CancellationToken ct)
+    {
+        var directory = Path.GetDirectoryName(path)!;
+        if (!Directory.Exists(directory))
+        {
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
+            else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        for (int attempt = 0; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (attempt < 250)
+            {
+                await Task.Delay(20, ct).ConfigureAwait(false);
+            }
+        }
+    }
 }

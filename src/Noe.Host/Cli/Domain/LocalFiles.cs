@@ -186,7 +186,8 @@ internal sealed class JsonSkillRegistry(string path, TimeProvider clock)
             return DomainCliResult<SkillRevokeResult>.Invalid("skill.lookup", "Specify a unique skill id from 'noe skill list'.");
         var skill = matches[0];
         // Preserve pinned revisions and run history while removing the skill from active resolution.
-        await _store.UpsertSkillAsync(skill with { ApprovalStatus = SkillApprovalStatus.Rejected, UpdatedAt = clock.GetUtcNow() }, ct);
+        if (!await _store.RejectAsync(skill.SkillId, skill.Digest, clock.GetUtcNow(), ct))
+            return DomainCliResult<SkillRevokeResult>.Fail("skill.changed", "The skill changed during removal. Check its current revision.");
         return DomainCliResult<SkillRevokeResult>.Ok(new(skill.SkillId.Value, true, $"Removed skill '{skill.Name}'."));
     }
 }
