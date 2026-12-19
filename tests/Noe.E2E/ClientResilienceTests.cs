@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
@@ -13,27 +12,30 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Playwright;
 using Noe.Abstractions.Queues;
+using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
 using Noe.Primitives;
 using Noe.Queues.Stream;
 using Noe.Web;
+using Noe.Web.Blazor;
 using Noe.Web.Endpoints;
 using Noe.Web.Projections;
 using Noe.Web.Pty;
-using Noe.Web.Sse;
+using Noe.Web.Realtime;
 using Noe.Web.Streaming;
 
 namespace Noe.E2E;
 
 /// <summary>
-/// Client resilience, SSE cursor replay, SQLite anchor restart recovery, idempotency,
-/// secret redaction, PTY WebSocket ticket security, and optional Playwright Chromium E2E tests (T24).
+/// Client resilience, Blazor SignalR realtime cursor replay, SQLite anchor restart recovery, idempotency,
+/// secret redaction, PTY WebSocket ticket security, and optional Playwright Chromium E2E tests.
 /// </summary>
 public sealed class ClientResilienceTests
 {
@@ -42,29 +44,57 @@ public sealed class ClientResilienceTests
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
     // -------------------------------------------------------------------------
-    // 1. SSE disconnect & seamless cursor replay
+    // 0. Blazor SignalR hub, version endpoint, and PWA manifest contracts
     // -------------------------------------------------------------------------
 
     [Fact]
-    public async Task SseDisconnect_ReplaysMissedEventsMonotonically_WithNoLossOrDuplicates()
+    public async Task BlazorAppEndpoints_ExposeSignalRHubVersionAndManifest_WithoutDatastar()
+    {
+        await using var host = await LoopbackWebHost.StartInMemoryAsync(serveStaticWebAssets: true);
+
+        string pageHtml = await host.Client.GetStringAsync("/p/noe");
+        Assert.Contains("_framework/blazor.web.js", pageHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("/sse/app", pageHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-on:", pageHtml, StringComparison.OrdinalIgnoreCase);
+
+        using (HttpResponseMessage versionResp = await host.Client.GetAsync("/_noe/version"))
+        {
+            Assert.Equal(HttpStatusCode.OK, versionResp.StatusCode);
+            Assert.Contains("no-store", versionResp.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            using JsonDocument versionJson = JsonDocument.Parse(await versionResp.Content.ReadAsStringAsync());
+            Assert.Equal(JsonValueKind.Object, versionJson.RootElement.ValueKind);
+        }
+
+        using (HttpResponseMessage manifestResp = await host.Client.GetAsync("/manifest.webmanifest"))
+        {
+            Assert.Equal(HttpStatusCode.OK, manifestResp.StatusCode);
+            using JsonDocument manifestJson = JsonDocument.Parse(await manifestResp.Content.ReadAsStringAsync());
+            Assert.True(manifestJson.RootElement.TryGetProperty("icons", out JsonElement icons));
+            Assert.Equal(JsonValueKind.Array, icons.ValueKind);
+        }
+
+        using HttpResponseMessage negotiateResp = await host.Client.PostAsync("/hubs/noe/negotiate?negotiateVersion=1", content: null);
+        Assert.Equal(HttpStatusCode.OK, negotiateResp.StatusCode);
+        using JsonDocument negotiateJson = JsonDocument.Parse(await negotiateResp.Content.ReadAsStringAsync());
+        Assert.True(negotiateJson.RootElement.TryGetProperty("connectionId", out _));
+        Assert.True(negotiateJson.RootElement.TryGetProperty("availableTransports", out _));
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. SignalR realtime broker disconnect & seamless cursor replay
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public async Task RealtimeBrokerDisconnect_ReplaysMissedEventsMonotonically_WithNoLossOrDuplicates()
     {
         await using var host = await LoopbackWebHost.StartInMemoryAsync();
 
-        // Seed event 1 so /p/noe embeds rev=1 and the client replays deterministically from cursor 1.
-        await host.AppendSeedEventAsync();
+        long seedSeq = await host.AppendSeedEventAsync();
+        Assert.Equal(1, seedSeq);
 
-        string pageHtml = await host.Client.GetStringAsync("/p/noe");
-        string cid = ExtractQueryValue(pageHtml, "/sse/app?cid=");
-        string rev = ExtractQueryValue(pageHtml, "&amp;rev=");
-        Assert.Equal("1", rev);
-
-        long lastSeenId;
-        using (LoopbackSseClient firstStream = await host.OpenSseAsync($"/sse/app?cid={cid}&rev={rev}"))
+        long lastSeenSeq;
+        await using (RealtimeSubscriptionClient firstSub = await host.OpenRealtimeAsync(fromSequence: seedSeq))
         {
-            Assert.Equal(HttpStatusCode.OK, firstStream.Response.StatusCode);
-            Assert.Equal("text/event-stream", firstStream.Response.Content.Headers.ContentType?.MediaType);
-            await firstStream.ReadUntilAsync(f => f.Data.Contains("\"_hb\":", StringComparison.Ordinal), "initial heartbeat");
-
             for (int i = 1; i <= 3; i++)
             {
                 using HttpResponseMessage resp = await host.PostJsonAsync(
@@ -74,26 +104,19 @@ public sealed class ClientResilienceTests
                 Assert.Equal(HttpStatusCode.Accepted, resp.StatusCode);
             }
 
-            IReadOnlyList<SseFrame> initialFrames = await firstStream.ReadUntilAsync(
-                f => f.Data.Contains("before-drop-3", StringComparison.Ordinal),
+            IReadOnlyList<NoeRealtimeEvent> initialEvents = await firstSub.ReadUntilAsync(
+                e => e.PayloadJson.Contains("before-drop-3", StringComparison.Ordinal),
                 "initial events 1..3");
 
-            List<SseFrame> idFrames = initialFrames.Where(f => f.Id.HasValue).ToList();
-            Assert.Equal(3, idFrames.Count);
-            AssertStrictlyMonotonic(idFrames);
-            Assert.Contains(idFrames, f => f.Data.Contains("before-drop-1", StringComparison.Ordinal));
-            Assert.Contains(idFrames, f => f.Data.Contains("before-drop-2", StringComparison.Ordinal));
-            Assert.Contains(idFrames, f => f.Data.Contains("before-drop-3", StringComparison.Ordinal));
+            List<NoeRealtimeEvent> committed = initialEvents.Where(e => e.Sequence > seedSeq).ToList();
+            Assert.Equal(3, committed.Count);
+            AssertStrictlyMonotonic(committed);
+            Assert.Contains(committed, e => e.PayloadJson.Contains("before-drop-1", StringComparison.Ordinal));
+            Assert.Contains(committed, e => e.PayloadJson.Contains("before-drop-2", StringComparison.Ordinal));
+            Assert.Contains(committed, e => e.PayloadJson.Contains("before-drop-3", StringComparison.Ordinal));
 
-            lastSeenId = idFrames[^1].Id!.Value;
-
-            // Abruptly abort the HTTP SSE connection.
-            firstStream.Abort();
+            lastSeenSeq = committed[^1].Sequence;
         }
-
-        await WaitUntilAsync(
-            () => host.Registry.GetActive(cid) is null,
-            "server observes abrupt SSE disconnect");
 
         // Publish 4 events while disconnected.
         for (int i = 1; i <= 4; i++)
@@ -105,27 +128,22 @@ public sealed class ClientResilienceTests
             Assert.Equal(HttpStatusCode.Accepted, resp.StatusCode);
         }
 
-        // Reconnect with Last-Event-ID set to the last received id.
-        using LoopbackSseClient reconnected = await host.OpenSseAsync(
-            $"/sse/app?cid={cid}",
-            lastEventId: lastSeenId.ToString(CultureInfo.InvariantCulture),
-            refererPath: "/p/noe");
+        // Reconnect from the last received sequence.
+        await using RealtimeSubscriptionClient reconnected = await host.OpenRealtimeAsync(fromSequence: lastSeenSeq);
 
-        Assert.Equal(HttpStatusCode.OK, reconnected.Response.StatusCode);
-        IReadOnlyList<SseFrame> replayFrames = await reconnected.ReadUntilAsync(
-            f => f.Data.Contains("missed-gap-4", StringComparison.Ordinal),
+        IReadOnlyList<NoeRealtimeEvent> replayEvents = await reconnected.ReadUntilAsync(
+            e => e.PayloadJson.Contains("missed-gap-4", StringComparison.Ordinal),
             "replayed events N+1..N+4");
 
-        List<SseFrame> replayedWithId = replayFrames.Where(f => f.Id.HasValue).ToList();
-        Assert.Equal(4, replayedWithId.Count);
-        AssertStrictlyMonotonic(replayedWithId);
-        Assert.All(replayedWithId, f => Assert.True(f.Id!.Value > lastSeenId, $"Expected id > {lastSeenId}, got {f.Id}"));
+        Assert.Equal(4, replayEvents.Count);
+        AssertStrictlyMonotonic(replayEvents);
+        Assert.All(replayEvents, e => Assert.True(e.Sequence > lastSeenSeq, $"Expected seq > {lastSeenSeq}, got {e.Sequence}"));
 
         for (int i = 1; i <= 4; i++)
-            Assert.Contains(replayedWithId, f => f.Data.Contains($"missed-gap-{i}", StringComparison.Ordinal));
+            Assert.Contains(replayEvents, e => e.PayloadJson.Contains($"missed-gap-{i}", StringComparison.Ordinal));
 
         for (int i = 1; i <= 3; i++)
-            Assert.DoesNotContain(replayedWithId, f => f.Data.Contains($"before-drop-{i}", StringComparison.Ordinal));
+            Assert.DoesNotContain(replayEvents, e => e.PayloadJson.Contains($"before-drop-{i}", StringComparison.Ordinal));
 
         // Verify live streaming continues seamlessly after replay.
         using (HttpResponseMessage liveResp = await host.PostJsonAsync(
@@ -136,11 +154,11 @@ public sealed class ClientResilienceTests
             Assert.Equal(HttpStatusCode.Accepted, liveResp.StatusCode);
         }
 
-        IReadOnlyList<SseFrame> liveFrames = await reconnected.ReadUntilAsync(
-            f => f.Data.Contains("live-after-replay", StringComparison.Ordinal),
+        IReadOnlyList<NoeRealtimeEvent> liveEvents = await reconnected.ReadUntilAsync(
+            e => e.PayloadJson.Contains("live-after-replay", StringComparison.Ordinal),
             "live event after replay");
-        SseFrame liveFrame = Assert.Single(liveFrames, f => f.Data.Contains("live-after-replay", StringComparison.Ordinal));
-        Assert.True(liveFrame.Id!.Value > replayedWithId[^1].Id!.Value);
+        NoeRealtimeEvent liveEvent = Assert.Single(liveEvents, e => e.PayloadJson.Contains("live-after-replay", StringComparison.Ordinal));
+        Assert.True(liveEvent.Sequence > replayEvents[^1].Sequence);
     }
 
     // -------------------------------------------------------------------------
@@ -155,8 +173,7 @@ public sealed class ClientResilienceTests
 
         try
         {
-            string cid = NoeConnectionIds.New();
-            long lastSeenId;
+            long lastSeenSeq;
 
             // --- Anchor #1 ---
             await using (LoopbackWebHost anchor1 = await LoopbackWebHost.StartSqliteAsync(tempDir, initializeSchema: true))
@@ -164,11 +181,8 @@ public sealed class ClientResilienceTests
                 long seedSeq = await anchor1.AppendSeedEventAsync();
                 Assert.Equal(1, seedSeq);
 
-                using (LoopbackSseClient sse1 = await anchor1.OpenSseAsync($"/sse/app?cid={cid}&rev={seedSeq}", refererPath: "/p/noe"))
+                await using (RealtimeSubscriptionClient sub1 = await anchor1.OpenRealtimeAsync(fromSequence: seedSeq))
                 {
-                    Assert.Equal(HttpStatusCode.OK, sse1.Response.StatusCode);
-                    await sse1.ReadUntilAsync(f => f.Data.Contains("\"_hb\":", StringComparison.Ordinal), "anchor #1 initial heartbeat");
-
                     for (int i = 1; i <= 2; i++)
                     {
                         using HttpResponseMessage resp = await anchor1.PostJsonAsync(
@@ -178,20 +192,15 @@ public sealed class ClientResilienceTests
                         Assert.Equal(HttpStatusCode.Accepted, resp.StatusCode);
                     }
 
-                    IReadOnlyList<SseFrame> initial = await sse1.ReadUntilAsync(
-                        f => f.Data.Contains("anchor1-live-2", StringComparison.Ordinal),
+                    IReadOnlyList<NoeRealtimeEvent> initial = await sub1.ReadUntilAsync(
+                        e => e.PayloadJson.Contains("anchor1-live-2", StringComparison.Ordinal),
                         "anchor #1 initial messages");
 
-                    List<SseFrame> idFrames = initial.Where(f => f.Id.HasValue).ToList();
-                    Assert.Equal(2, idFrames.Count);
-                    AssertStrictlyMonotonic(idFrames);
-                    lastSeenId = idFrames[^1].Id!.Value;
-                    sse1.Abort();
+                    List<NoeRealtimeEvent> committed = initial.Where(e => e.Sequence > seedSeq).ToList();
+                    Assert.Equal(2, committed.Count);
+                    AssertStrictlyMonotonic(committed);
+                    lastSeenSeq = committed[^1].Sequence;
                 }
-
-                await WaitUntilAsync(
-                    () => anchor1.Registry.GetActive(cid) is null,
-                    "anchor #1 observes SSE disconnect");
 
                 // Persist additional events into noe-stream.db after client disconnected, before anchor #1 shuts down.
                 for (int i = 1; i <= 2; i++)
@@ -209,26 +218,19 @@ public sealed class ClientResilienceTests
             // --- Anchor #2 against the same temp-file SQLite noe-stream.db ---
             await using (LoopbackWebHost anchor2 = await LoopbackWebHost.StartSqliteAsync(tempDir, initializeSchema: false))
             {
-                using LoopbackSseClient sse2 = await anchor2.OpenSseAsync(
-                    $"/sse/app?cid={cid}",
-                    lastEventId: lastSeenId.ToString(CultureInfo.InvariantCulture),
-                    refererPath: "/p/noe");
+                await using RealtimeSubscriptionClient sub2 = await anchor2.OpenRealtimeAsync(fromSequence: lastSeenSeq);
 
-                Assert.Equal(HttpStatusCode.OK, sse2.Response.StatusCode);
-                Assert.Equal("text/event-stream", sse2.Response.Content.Headers.ContentType?.MediaType);
-
-                IReadOnlyList<SseFrame> resumed = await sse2.ReadUntilAsync(
-                    f => f.Data.Contains("anchor1-persisted-gap-2", StringComparison.Ordinal),
+                IReadOnlyList<NoeRealtimeEvent> resumed = await sub2.ReadUntilAsync(
+                    e => e.PayloadJson.Contains("anchor1-persisted-gap-2", StringComparison.Ordinal),
                     "anchor #2 persisted SQLite replay");
 
-                List<SseFrame> replayedWithId = resumed.Where(f => f.Id.HasValue).ToList();
-                Assert.Equal(2, replayedWithId.Count);
-                AssertStrictlyMonotonic(replayedWithId);
-                Assert.All(replayedWithId, f => Assert.True(f.Id!.Value > lastSeenId));
-                Assert.Contains(replayedWithId, f => f.Data.Contains("anchor1-persisted-gap-1", StringComparison.Ordinal));
-                Assert.Contains(replayedWithId, f => f.Data.Contains("anchor1-persisted-gap-2", StringComparison.Ordinal));
-                Assert.DoesNotContain(replayedWithId, f => f.Data.Contains("anchor1-live-1", StringComparison.Ordinal));
-                Assert.DoesNotContain(replayedWithId, f => f.Data.Contains("anchor1-live-2", StringComparison.Ordinal));
+                Assert.Equal(2, resumed.Count);
+                AssertStrictlyMonotonic(resumed);
+                Assert.All(resumed, e => Assert.True(e.Sequence > lastSeenSeq));
+                Assert.Contains(resumed, e => e.PayloadJson.Contains("anchor1-persisted-gap-1", StringComparison.Ordinal));
+                Assert.Contains(resumed, e => e.PayloadJson.Contains("anchor1-persisted-gap-2", StringComparison.Ordinal));
+                Assert.DoesNotContain(resumed, e => e.PayloadJson.Contains("anchor1-live-1", StringComparison.Ordinal));
+                Assert.DoesNotContain(resumed, e => e.PayloadJson.Contains("anchor1-live-2", StringComparison.Ordinal));
 
                 // Publish a fresh live event on Anchor #2 and confirm delivery without 500 or hang.
                 using (HttpResponseMessage liveResp = await anchor2.PostJsonAsync(
@@ -239,11 +241,11 @@ public sealed class ClientResilienceTests
                     Assert.Equal(HttpStatusCode.Accepted, liveResp.StatusCode);
                 }
 
-                IReadOnlyList<SseFrame> liveFrames = await sse2.ReadUntilAsync(
-                    f => f.Data.Contains("anchor2-new-live", StringComparison.Ordinal),
+                IReadOnlyList<NoeRealtimeEvent> liveEvents = await sub2.ReadUntilAsync(
+                    e => e.PayloadJson.Contains("anchor2-new-live", StringComparison.Ordinal),
                     "anchor #2 live event");
-                SseFrame liveFrame = Assert.Single(liveFrames, f => f.Data.Contains("anchor2-new-live", StringComparison.Ordinal));
-                Assert.True(liveFrame.Id!.Value > replayedWithId[^1].Id!.Value);
+                NoeRealtimeEvent liveEvent = Assert.Single(liveEvents, e => e.PayloadJson.Contains("anchor2-new-live", StringComparison.Ordinal));
+                Assert.True(liveEvent.Sequence > resumed[^1].Sequence);
             }
         }
         finally
@@ -254,17 +256,14 @@ public sealed class ClientResilienceTests
     }
 
     // -------------------------------------------------------------------------
-    // 3. Last-Event-ID behind retention floor -> fat morph + live continuation
+    // 3. Stale cursor behind retention floor -> stream.resync + live continuation
     // -------------------------------------------------------------------------
 
     [Fact]
-    public async Task StaleLastEventId_BehindRetentionFloor_DeliversFatMorphAndContinuesLive()
+    public async Task StaleCursor_BehindRetentionFloor_EmitsStreamResyncAndContinuesLive()
     {
         // Bounded capacity of 5 forces RetentionFloor > 5 once 12 entries are appended.
         await using var host = await LoopbackWebHost.StartInMemoryAsync(inMemoryCapacity: 5);
-
-        string pageHtml = await host.Client.GetStringAsync("/p/noe");
-        string cid = ExtractQueryValue(pageHtml, "/sse/app?cid=");
 
         for (int i = 1; i <= 12; i++)
         {
@@ -279,55 +278,35 @@ public sealed class ClientResilienceTests
         Assert.True(stream.RetentionFloor >= 6, $"Expected RetentionFloor >= 6, got {stream.RetentionFloor}");
         Assert.Equal(12, stream.HeadSeq);
 
-        // Reconnect with stale Last-Event-ID: 1 (well behind RetentionFloor - 1).
-        using LoopbackSseClient sse = await host.OpenSseAsync(
-            $"/sse/app?cid={cid}",
-            lastEventId: "1",
-            refererPath: "/p/noe");
+        // Reconnect with stale cursor 1 (well behind RetentionFloor - 1).
+        await using RealtimeSubscriptionClient sub = await host.OpenRealtimeAsync(fromSequence: 1);
 
-        Assert.Equal(HttpStatusCode.OK, sse.Response.StatusCode);
+        IReadOnlyList<NoeRealtimeEvent> resyncEvents = await sub.ReadUntilAsync(
+            e => e.EventName == NoeRealtimeBroker.ResyncEventName,
+            "stream.resync event");
 
-        // NoeFatMorphProvider emits: #main patch, #needs-you-drawer patch, and signals {"_resync":false,"_rev":12}.
-        IReadOnlyList<SseFrame> morphFrames = await sse.ReadUntilAsync(
-            f => f.Event == DatastarSseFormatter.PatchSignalsEventType
-                 && f.Data.Contains("\"_resync\":false", StringComparison.Ordinal)
-                 && f.Data.Contains("\"_rev\":12", StringComparison.Ordinal),
-            "fat morph completion signals frame");
+        NoeRealtimeEvent resync = Assert.Single(resyncEvents, e => e.EventName == NoeRealtimeBroker.ResyncEventName);
+        using JsonDocument payload = JsonDocument.Parse(resync.PayloadJson);
+        Assert.Equal("behind_retention_floor", payload.RootElement.GetProperty("reason").GetString());
 
-        Assert.Contains(morphFrames, f =>
-            f.Event == DatastarSseFormatter.PatchElementsEventType
-            && f.Id == 12
-            && f.Data.Contains("selector #main", StringComparison.Ordinal));
+        // Ensure skipped individual events (seqs 2..11) were NOT replayed one-by-one.
+        Assert.DoesNotContain(resyncEvents, e => e.EventName != NoeRealtimeBroker.ResyncEventName && e.Sequence is >= 2 and <= 11);
 
-        Assert.Contains(morphFrames, f =>
-            f.Event == DatastarSseFormatter.PatchElementsEventType
-            && f.Id == 12
-            && f.Data.Contains("selector #needs-you-drawer", StringComparison.Ordinal));
-
-        Assert.Contains(morphFrames, f =>
-            f.Event == DatastarSseFormatter.PatchSignalsEventType
-            && f.Id == 12
-            && f.Data.Contains("\"_resync\":false", StringComparison.Ordinal)
-            && f.Data.Contains("\"_rev\":12", StringComparison.Ordinal));
-
-        // Ensure skipped individual events (seqs 2..11) were NOT replayed one-by-one before the fat morph.
-        Assert.DoesNotContain(morphFrames, f => f.Id is >= 2 and <= 11);
-
-        // Live streaming continues cleanly after the fat morph.
+        // Live streaming continues cleanly after stream.resync.
         using (HttpResponseMessage liveResp = await host.PostJsonAsync(
             $"/cmd/threads/{BotThread}/messages",
-            JsonSerializer.Serialize(new { text = "live-after-fat-morph", clientCommandId = "cmd-after-morph" }),
+            JsonSerializer.Serialize(new { text = "live-after-resync", clientCommandId = "cmd-after-resync" }),
             ("X-Noe-Csrf", "1")))
         {
             Assert.Equal(HttpStatusCode.Accepted, liveResp.StatusCode);
         }
 
-        IReadOnlyList<SseFrame> afterMorph = await sse.ReadUntilAsync(
-            f => f.Data.Contains("live-after-fat-morph", StringComparison.Ordinal),
-            "live event after fat morph");
+        IReadOnlyList<NoeRealtimeEvent> afterResync = await sub.ReadUntilAsync(
+            e => e.PayloadJson.Contains("live-after-resync", StringComparison.Ordinal),
+            "live event after stream.resync");
 
-        SseFrame liveFrame = Assert.Single(afterMorph, f => f.Data.Contains("live-after-fat-morph", StringComparison.Ordinal));
-        Assert.Equal(13, liveFrame.Id);
+        NoeRealtimeEvent liveEvent = Assert.Single(afterResync, e => e.PayloadJson.Contains("live-after-resync", StringComparison.Ordinal));
+        Assert.Equal(13, liveEvent.Sequence);
     }
 
     // -------------------------------------------------------------------------
@@ -338,14 +317,9 @@ public sealed class ClientResilienceTests
     public async Task DuplicateClientCommandId_ReplaysFirstOutcomeWithoutDuplicateMutationsOrEvents()
     {
         await using var host = await LoopbackWebHost.StartInMemoryAsync();
-        await host.AppendSeedEventAsync();
+        long seedSeq = await host.AppendSeedEventAsync();
 
-        string pageHtml = await host.Client.GetStringAsync("/p/noe");
-        string cid = ExtractQueryValue(pageHtml, "/sse/app?cid=");
-        string rev = ExtractQueryValue(pageHtml, "&amp;rev=");
-
-        using LoopbackSseClient sse = await host.OpenSseAsync($"/sse/app?cid={cid}&rev={rev}");
-        await sse.ReadUntilAsync(f => f.Data.Contains("\"_hb\":", StringComparison.Ordinal), "initial heartbeat");
+        await using RealtimeSubscriptionClient sub = await host.OpenRealtimeAsync(fromSequence: seedSeq);
 
         // 4a. Duplicate POST /cmd/threads/{id}/messages with identical clientCommandId.
         long headBeforeMessage = host.InMemoryStream!.HeadSeq;
@@ -366,10 +340,12 @@ public sealed class ClientResilienceTests
         Assert.Equal(msg1Body, msg2Body);
         Assert.Equal(headBeforeMessage + 1, host.InMemoryStream.HeadSeq);
 
-        string renderedPage = await host.Client.GetStringAsync("/p/noe");
-        Assert.Equal(1, CountOccurrences(renderedPage, "idempotent-message-sentinel"));
+        var chat = await host.Services.GetRequiredService<INoeProjectionReader>()
+            .GetChatPageAsync(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, limit: 100);
+        Assert.NotNull(chat);
+        Assert.Single(chat.Blocks, b => b.ContentMarkdown.Contains("idempotent-message-sentinel", StringComparison.Ordinal));
 
-        // Publish a distinct marker message to prove only one SSE event was emitted for the duplicate message command.
+        // Publish a distinct marker message to prove only one realtime event was emitted for the duplicate message command.
         using (HttpResponseMessage marker = await host.PostJsonAsync(
             $"/cmd/threads/{BotThread}/messages",
             JsonSerializer.Serialize(new { text = "idempotent-barrier-marker", clientCommandId = "cmd-dup-barrier" }),
@@ -378,10 +354,10 @@ public sealed class ClientResilienceTests
             Assert.Equal(HttpStatusCode.Accepted, marker.StatusCode);
         }
 
-        IReadOnlyList<SseFrame> streamed = await sse.ReadUntilAsync(
-            f => f.Data.Contains("idempotent-barrier-marker", StringComparison.Ordinal),
-            "barrier message over SSE");
-        Assert.Equal(1, streamed.Count(f => f.Data.Contains("idempotent-message-sentinel", StringComparison.Ordinal)));
+        IReadOnlyList<NoeRealtimeEvent> streamed = await sub.ReadUntilAsync(
+            e => e.PayloadJson.Contains("idempotent-barrier-marker", StringComparison.Ordinal),
+            "barrier message over realtime broker");
+        Assert.Equal(1, streamed.Count(e => e.PayloadJson.Contains("idempotent-message-sentinel", StringComparison.Ordinal)));
 
         // 4b. Duplicate POST /cmd/needs-you/{id}/claim (without idempotency, second claim would fail or emit a second event).
         long headBeforeClaim = host.InMemoryStream.HeadSeq;
@@ -413,8 +389,7 @@ public sealed class ClientResilienceTests
         Assert.Equal(HttpStatusCode.OK, theme2.StatusCode);
         Assert.Equal(theme1Body, theme2Body);
 
-        // 4d. Duplicate POST of a simulated demo operation (the subagents pane's swarm cancel) with identical clientCommandId.
-        // Only operations with a UI control are acknowledged by the demo; unknown command routes are 404.
+        // 4d. Duplicate POST of a simulated demo operation with identical clientCommandId; unknown command routes are 404.
         string cancelPayload = JsonSerializer.Serialize(new { clientCommandId = "cmd-dup-cancel-001" });
         using HttpResponseMessage cancel1 = await host.PostJsonAsync($"/cmd/threads/{BotThread}/swarm/cancel", cancelPayload, ("X-Noe-Csrf", "1"));
         string cancel1Body = await cancel1.Content.ReadAsStringAsync();
@@ -445,7 +420,7 @@ public sealed class ClientResilienceTests
             services.AddSingleton<Noe.Abstractions.Policy.IMultiplayerService>(multiplayer);
             services.AddSingleton<Noe.Identity.Multiplayer.IMultiplayerStore>(requests);
         });
-        await host.AppendSeedEventAsync();
+        long seedSeq = await host.AppendSeedEventAsync();
 
         // A genuine secret request (kind Secret, claimed by the demo viewer), not a decision.
         var secretRequest = RequestId.New();
@@ -455,15 +430,9 @@ public sealed class ClientResilienceTests
             NeedsYouKind.Secret, NeedsYouState.Claimed, "E2E provider key", 3,
             new AuthorityTerm(1), now, now, ClaimedByUserId: SeededIds.UserMario), CancellationToken.None);
 
-        string pageHtml = await host.Client.GetStringAsync("/p/noe");
-        string cid = ExtractQueryValue(pageHtml, "/sse/app?cid=");
-        string rev = ExtractQueryValue(pageHtml, "&amp;rev=");
-
-        long lastSeenId;
-        using (LoopbackSseClient sse = await host.OpenSseAsync($"/sse/app?cid={cid}&rev={rev}"))
+        long lastSeenSeq;
+        await using (RealtimeSubscriptionClient sub = await host.OpenRealtimeAsync(fromSequence: seedSeq))
         {
-            await sse.ReadUntilAsync(f => f.Data.Contains("\"_hb\":", StringComparison.Ordinal), "initial heartbeat");
-
             // Fulfill a Needs-You secret request via /cmd/secrets/request-fulfill.
             string fulfillUrl = $"/cmd/secrets/request-fulfill?requestId={secretRequest.Value}";
             string fulfillPayload = JsonSerializer.Serialize(new
@@ -513,35 +482,29 @@ public sealed class ClientResilienceTests
             Assert.Equal(set1Body, setRetryBody);
             AssertResponseNeverContainsSecret(setRetry, setRetryBody, SecretSentinel);
 
-            // Wait for SSE frames for the secret mutations and verify no secret ever crossed the wire.
+            // Wait for realtime events for the secret mutations and verify no secret ever crossed the wire.
             long expectedHead = host.InMemoryStream.HeadSeq;
-            IReadOnlyList<SseFrame> liveFrames = await sse.ReadUntilAsync(
-                f => f.Id.HasValue && f.Id.Value >= expectedHead,
-                "SSE frames for secret commands");
+            IReadOnlyList<NoeRealtimeEvent> liveEvents = await sub.ReadUntilAsync(
+                e => e.Sequence >= expectedHead,
+                "realtime events for secret commands");
 
-            Assert.NotEmpty(liveFrames);
-            Assert.All(liveFrames, f => Assert.DoesNotContain(SecretSentinel, f.RawText, StringComparison.Ordinal));
-            lastSeenId = liveFrames.Last(f => f.Id.HasValue).Id!.Value;
-            sse.Abort();
+            Assert.NotEmpty(liveEvents);
+            Assert.All(liveEvents, e => Assert.DoesNotContain(SecretSentinel, e.PayloadJson, StringComparison.Ordinal));
+            lastSeenSeq = liveEvents[^1].Sequence;
         }
 
-        // Reconnect from before the secret commands (Last-Event-ID: 1) and verify replayed SSE frames never contain the secret.
-        using (LoopbackSseClient replayedSse = await host.OpenSseAsync(
-            $"/sse/app?cid={NoeConnectionIds.New()}",
-            lastEventId: "1",
-            refererPath: "/p/noe"))
+        // Reconnect from before the secret commands (fromSequence: 1) and verify replayed events never contain the secret.
+        await using (RealtimeSubscriptionClient replayedSub = await host.OpenRealtimeAsync(fromSequence: 1))
         {
-            IReadOnlyList<SseFrame> replayedFrames = await replayedSse.ReadUntilAsync(
-                f => f.Id.HasValue && f.Id.Value >= lastSeenId,
-                "replayed SSE frames after reconnect");
-            Assert.All(replayedFrames, f => Assert.DoesNotContain(SecretSentinel, f.RawText, StringComparison.Ordinal));
+            IReadOnlyList<NoeRealtimeEvent> replayedEvents = await replayedSub.ReadUntilAsync(
+                e => e.Sequence >= lastSeenSeq,
+                "replayed realtime events after reconnect");
+            Assert.All(replayedEvents, e => Assert.DoesNotContain(SecretSentinel, e.PayloadJson, StringComparison.Ordinal));
         }
 
-        // Verify persisted stream snapshot and rendered fragments/vault page never contain the plaintext sentinel.
+        // Verify persisted stream snapshot and rendered vault page never contain the plaintext sentinel.
         Assert.DoesNotContain(host.InMemoryStream!.Snapshot(), e => e.PayloadJson.Contains(SecretSentinel, StringComparison.Ordinal));
-        string needsYouFrag = await host.Client.GetStringAsync("/frag/needs-you");
         string vaultPage = await host.Client.GetStringAsync("/settings/vault");
-        Assert.DoesNotContain(SecretSentinel, needsYouFrag, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretSentinel, vaultPage, StringComparison.Ordinal);
     }
 
@@ -772,7 +735,7 @@ public sealed class ClientResilienceTests
     }
 
     [PlaywrightFact]
-    public async Task Playwright_ProjectPage_RendersSseAnchorWithZeroConsoleErrors()
+    public async Task Playwright_ProjectPage_RendersBlazorAppWithZeroConsoleErrors()
     {
         await using var host = await LoopbackWebHost.StartInMemoryAsync(serveStaticWebAssets: true);
         using IPlaywright playwright = await Playwright.CreateAsync();
@@ -797,14 +760,8 @@ public sealed class ClientResilienceTests
         Assert.NotNull(response);
         Assert.Equal(200, response!.Status);
 
-        ILocator sseEl = page.Locator("#noe-sse");
-        Assert.Equal(1, await sseEl.CountAsync());
-        string? cid = await sseEl.GetAttributeAsync("data-cid");
-        string? dataInit = await sseEl.GetAttributeAsync("data-init");
-        Assert.False(string.IsNullOrWhiteSpace(cid));
-        Assert.Contains("/sse/app?cid=", dataInit ?? string.Empty, StringComparison.Ordinal);
-
-        Assert.True(await page.Locator("#main").IsVisibleAsync());
+        Assert.Equal(0, await page.Locator("#noe-sse").CountAsync());
+        Assert.True(await page.Locator("#noe-main").IsVisibleAsync());
         Assert.Empty(consoleErrors);
         Assert.Empty(pageErrors);
     }
@@ -846,14 +803,13 @@ public sealed class ClientResilienceTests
         return playwright.Chromium.LaunchAsync(options);
     }
 
-    private static void AssertStrictlyMonotonic(IReadOnlyList<SseFrame> frames)
+    private static void AssertStrictlyMonotonic(IReadOnlyList<NoeRealtimeEvent> events)
     {
         long prev = long.MinValue;
-        foreach (SseFrame frame in frames)
+        foreach (NoeRealtimeEvent evt in events)
         {
-            Assert.True(frame.Id.HasValue, "Expected SSE frame to carry an id.");
-            Assert.True(frame.Id!.Value > prev, $"Expected strictly monotonic SSE ids, got {frame.Id.Value} after {prev}.");
-            prev = frame.Id.Value;
+            Assert.True(evt.Sequence > prev, $"Expected strictly monotonic event sequences, got {evt.Sequence} after {prev}.");
+            prev = evt.Sequence;
         }
     }
 
@@ -911,36 +867,6 @@ public sealed class ClientResilienceTests
             if (result.MessageType == WebSocketMessageType.Close)
                 return result;
         }
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition, string because, TimeSpan? timeout = null)
-    {
-        DateTime deadline = DateTime.UtcNow + (timeout ?? DefaultTimeout);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > deadline)
-                Assert.Fail($"Timed out waiting until {because}.");
-            await Task.Delay(15);
-        }
-    }
-
-    private static int CountOccurrences(string text, string value)
-    {
-        int count = 0;
-        for (int i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
-            count++;
-        return count;
-    }
-
-    private static string ExtractQueryValue(string html, string marker)
-    {
-        int start = html.IndexOf(marker, StringComparison.Ordinal);
-        Assert.True(start >= 0, $"The page has no '{marker}'.");
-        start += marker.Length;
-        int end = start;
-        while (end < html.Length && (char.IsAsciiLetterOrDigit(html[end]) || html[end] is '-' or '_'))
-            end++;
-        return html[start..end];
     }
 
     private static void TryDeleteDirectory(string path)
@@ -1081,7 +1007,7 @@ public sealed class ClientResilienceTests
         public HttpClient Client { get; }
         public IServiceProvider Services => App.Services;
         public InMemoryNoeEventStream? InMemoryStream => Services.GetService<InMemoryNoeEventStream>();
-        public NoeSseConnectionRegistry Registry => Services.GetRequiredService<NoeSseConnectionRegistry>();
+        public INoeRealtimeBroker Broker => Services.GetRequiredService<INoeRealtimeBroker>();
 
         public static async Task<LoopbackWebHost> StartInMemoryAsync(
             int inMemoryCapacity = InMemoryNoeEventStream.DefaultCapacity,
@@ -1092,16 +1018,22 @@ public sealed class ClientResilienceTests
             builder.Logging.ClearProviders();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
 
-            builder.Services.AddRazorComponents();
+            builder.Services.AddRazorComponents().AddInteractiveServerComponents();
             builder.Services.AddNoeWebCore(o =>
             {
                 o.AllowAnonymousLocalViewer = true;
+                o.LocalWorkspaceId = SeededIds.Workspace.Value;
+                o.LocalUserId = SeededIds.UserMario.Value;
                 o.RendererPoolSize = 2;
                 o.KeepaliveInterval = TimeSpan.FromSeconds(30);
             });
             builder.Services.AddNoeSeededProjections();
+            builder.Services.TryAddSingleton<INoeRichProjectionReader>(static sp =>
+                sp.GetRequiredService<SeededNoeProjectionReader>());
             builder.Services.AddNoeInMemoryEventStream(inMemoryCapacity);
             builder.Services.AddNoeWebStreaming();
+            builder.Services.AddNoeRealtime();
+            builder.Services.AddNoeBlazorUi();
             configure?.Invoke(builder.Services);
 
             WebApplication app = builder.Build();
@@ -1113,8 +1045,12 @@ public sealed class ClientResilienceTests
                 });
             }
 
+            app.UseAntiforgery();
             app.MapNoeWebCore();
             app.MapNoeAppPagesAndCommands();
+            app.MapNoeVersionEndpoints();
+            app.MapNoeRealtimeHub();
+            app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
             await app.StartAsync();
 
             Uri baseUri = GetBoundUri(app);
@@ -1132,19 +1068,29 @@ public sealed class ClientResilienceTests
 
             builder.Services.AddNoeSqliteWriters(dataDirectory, new SqliteWriterOptions { MaxBatchDelay = TimeSpan.Zero });
             builder.Services.AddNoeEventStream(streamOptions ?? new StreamEngineOptions { InMemoryRingCapacity = 128 });
-            builder.Services.AddRazorComponents();
+            builder.Services.AddRazorComponents().AddInteractiveServerComponents();
             builder.Services.AddNoeWebCore(o =>
             {
                 o.AllowAnonymousLocalViewer = true;
+                o.LocalWorkspaceId = SeededIds.Workspace.Value;
+                o.LocalUserId = SeededIds.UserMario.Value;
                 o.RendererPoolSize = 2;
                 o.KeepaliveInterval = TimeSpan.FromSeconds(30);
             });
             builder.Services.AddNoeSeededProjections();
+            builder.Services.TryAddSingleton<INoeRichProjectionReader>(static sp =>
+                sp.GetRequiredService<SeededNoeProjectionReader>());
             builder.Services.AddNoeWebStreaming();
+            builder.Services.AddNoeRealtime();
+            builder.Services.AddNoeBlazorUi();
 
             WebApplication app = builder.Build();
+            app.UseAntiforgery();
             app.MapNoeWebCore();
             app.MapNoeAppPagesAndCommands();
+            app.MapNoeVersionEndpoints();
+            app.MapNoeRealtimeHub();
+            app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
             if (initializeSchema)
             {
@@ -1182,25 +1128,12 @@ public sealed class ClientResilienceTests
             return Client.SendAsync(request);
         }
 
-        public async Task<LoopbackSseClient> OpenSseAsync(string url, string? lastEventId = null, string? refererPath = null)
+        public async Task<RealtimeSubscriptionClient> OpenRealtimeAsync(long? fromSequence = null)
         {
-            // Dedicated HttpClient per SSE stream so Abort() tears down the TCP socket immediately.
-            var sseHttpClient = new HttpClient { BaseAddress = BaseUri, Timeout = Timeout.InfiniteTimeSpan };
-            var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
-            request.Headers.TryAddWithoutValidation("Datastar-Request", "true");
-            if (!string.IsNullOrEmpty(lastEventId))
-                request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
-            if (!string.IsNullOrEmpty(refererPath))
-                request.Headers.Referrer = new Uri(BaseUri, refererPath);
-
-            using var connectCts = new CancellationTokenSource(DefaultTimeout);
-            HttpResponseMessage response = await sseHttpClient.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                connectCts.Token);
-            Stream body = await response.Content.ReadAsStreamAsync(connectCts.Token);
-            return new LoopbackSseClient(sseHttpClient, request, response, body);
+            INoeRealtimeSubscription sub = await Broker.SubscribeAsync(
+                new NoeRealtimeSubscriptionFilter(SeededIds.Workspace, SeededIds.UserMario, FromSequence: fromSequence),
+                CancellationToken.None);
+            return new RealtimeSubscriptionClient(sub);
         }
 
         public async ValueTask DisposeAsync()
@@ -1285,123 +1218,72 @@ public sealed class ClientResilienceTests
     }
 
     // -------------------------------------------------------------------------
-    // SSE frame reader & PTY fakes
+    // Realtime broker subscription reader & PTY fakes
     // -------------------------------------------------------------------------
 
-    private sealed record SseFrame(string? Event, long? Id, string Data, string RawText);
-
-    private sealed class LoopbackSseClient : IDisposable
+    private sealed class RealtimeSubscriptionClient : IAsyncDisposable
     {
-        private readonly HttpClient _httpClient;
-        private readonly HttpRequestMessage _request;
-        private readonly Stream _body;
-        private readonly StreamReader _reader;
-        private readonly List<SseFrame> _received = [];
+        private readonly INoeRealtimeSubscription _subscription;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly IAsyncEnumerator<NoeRealtimeEvent> _enumerator;
+        private readonly List<NoeRealtimeEvent> _received = [];
         private bool _disposed;
 
-        public LoopbackSseClient(HttpClient httpClient, HttpRequestMessage request, HttpResponseMessage response, Stream body)
+        public RealtimeSubscriptionClient(INoeRealtimeSubscription subscription)
         {
-            _httpClient = httpClient;
-            _request = request;
-            Response = response;
-            _body = body;
-            _reader = new StreamReader(body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+            _subscription = subscription;
+            _enumerator = subscription.ReadAllAsync(_cts.Token).GetAsyncEnumerator(_cts.Token);
         }
 
-        public HttpResponseMessage Response { get; }
-
-        public async Task<IReadOnlyList<SseFrame>> ReadUntilAsync(Func<SseFrame, bool> predicate, string because, TimeSpan? timeout = null)
+        public async Task<IReadOnlyList<NoeRealtimeEvent>> ReadUntilAsync(
+            Func<NoeRealtimeEvent, bool> predicate,
+            string because,
+            TimeSpan? timeout = null)
         {
-            foreach (SseFrame existing in _received)
+            foreach (NoeRealtimeEvent existing in _received)
             {
                 if (predicate(existing))
                     return _received.ToArray();
             }
 
-            using var cts = new CancellationTokenSource(timeout ?? DefaultTimeout);
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            waitCts.CancelAfter(timeout ?? DefaultTimeout);
             try
             {
                 while (true)
                 {
-                    SseFrame? frame = await ReadNextFrameAsync(cts.Token);
-                    if (frame is null)
-                        Assert.Fail($"SSE stream ended before {because}. Frames received: {_received.Count}");
+                    Task<bool> next = _enumerator.MoveNextAsync().AsTask();
+                    if (!await next.WaitAsync(waitCts.Token))
+                        Assert.Fail($"Realtime stream ended before {because}. Events received: {_received.Count}");
 
-                    _received.Add(frame);
-                    if (predicate(frame))
+                    NoeRealtimeEvent evt = _enumerator.Current;
+                    _received.Add(evt);
+                    if (predicate(evt))
                         return _received.ToArray();
                 }
             }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            catch (OperationCanceledException) when (waitCts.IsCancellationRequested)
             {
-                Assert.Fail($"Timed out waiting for {because}. Frames received: {_received.Count}");
+                Assert.Fail($"Timed out waiting for {because}. Events received: {_received.Count}");
                 return [];
             }
         }
 
-        public void Abort() => Dispose();
-
-        public void Dispose()
+        public async ValueTask DisposeAsync()
         {
             if (_disposed)
                 return;
             _disposed = true;
-            _reader.Dispose();
-            _body.Dispose();
-            Response.Dispose();
-            _request.Dispose();
-            _httpClient.Dispose();
-        }
-
-        private async Task<SseFrame?> ReadNextFrameAsync(CancellationToken ct)
-        {
-            var rawLines = new List<string>();
-            var dataLines = new List<string>();
-            string? eventName = null;
-            long? eventId = null;
-
-            while (true)
+            _cts.Cancel();
+            try
             {
-                string? line = await _reader.ReadLineAsync(ct);
-                if (line is null)
-                {
-                    if (rawLines.Count == 0)
-                        return null;
-                    break;
-                }
-
-                if (line.Length == 0)
-                {
-                    if (rawLines.Count == 0)
-                        continue;
-                    break;
-                }
-
-                rawLines.Add(line);
-                if (line.StartsWith("event:", StringComparison.Ordinal))
-                {
-                    eventName = line["event:".Length..].Trim();
-                }
-                else if (line.StartsWith("id:", StringComparison.Ordinal))
-                {
-                    string rawId = line["id:".Length..].Trim();
-                    if (long.TryParse(rawId, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed))
-                        eventId = parsed;
-                }
-                else if (line.StartsWith("data:", StringComparison.Ordinal))
-                {
-                    string value = line["data:".Length..];
-                    if (value.StartsWith(' '))
-                        value = value[1..];
-                    dataLines.Add(value);
-                }
+                await _enumerator.DisposeAsync();
             }
-
-            return new SseFrame(
-                eventName,
-                eventId,
-                string.Join('\n', dataLines),
-                string.Join('\n', rawLines));
+            catch (OperationCanceledException)
+            {
+            }
+            await _subscription.DisposeAsync();
+            _cts.Dispose();
         }
     }
 

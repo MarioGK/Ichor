@@ -281,38 +281,6 @@
         }
       }
     },
-    "O03": {
-      "commitShort": "11219a67",
-      "measurementClass": "post_only_microbenchmark",
-      "area": "DatastarSseFormatter, PipeDatastarStream, DatastarFragmentResult",
-      "notes": "Post-only BDN (--inProcess).",
-      "benchmarks": {
-        "FormatPatchElements_SingleLine": {
-          "meanNs": 182.77,
-          "allocatedBytes": 208
-        },
-        "FormatPatchElements_MultiLine": {
-          "meanNs": 554.29,
-          "allocatedBytes": 416
-        },
-        "FormatPatchSignals": {
-          "meanNs": 88.14,
-          "allocatedBytes": 152
-        },
-        "WritePatchElements_MultiLine": {
-          "meanNs": 281.78,
-          "allocatedBytes": 0
-        },
-        "PipeDatastarStream_PatchElements": {
-          "meanNs": 373.47,
-          "allocatedBytes": 0
-        },
-        "PipeDatastarStream_PatchSignals": {
-          "meanNs": 103.99,
-          "allocatedBytes": 0
-        }
-      }
-    },
     "O04": {
       "commitShort": "09323ae5",
       "measurementClass": "paired_before_after",
@@ -858,31 +826,6 @@
           "chatFirstLoadJs": { "files": 9, "rawBytes": 161818, "gzip6Bytes": 47569, "gzip6KiB": 46.45, "deltaVsPreO16Pct": -26.7 },
           "firstLoadCss": { "files": 2, "rawBytes": 98243, "gzip6Bytes": 15529, "gzip6KiB": 15.17 },
           "allWwwrootAssets": { "files": 21, "rawBytes": 371160, "gzip6Bytes": 90046, "gzip6KiB": 87.94 }
-        }
-      }
-    },
-    "O17": {
-      "commitShort": "2fc1e840",
-      "followupCommits": ["ef56cdc"],
-      "measurementClass": "post_only_microbenchmark",
-      "area": "NoeSseFrameWriter, SharedSseFrameCache, NoeSseAppHandler, TailDeltaCoalescer",
-      "notes": "Post-only BDN (--inProcess); ef56cdc added entry.ThreadId vs payload.ThreadId check on cache miss.",
-      "benchmarks": {
-        "TokenDelta_20ViewerFanout": {
-          "meanUs": 10.415,
-          "allocatedBytes": 1560
-        },
-        "MixedFocus": {
-          "meanUs": 6.188,
-          "allocatedBytes": 1560
-        },
-        "SharedSseFrameCache_20ViewerHits": {
-          "meanUs": 1.081,
-          "allocatedBytes": 0
-        },
-        "TailDeltaCoalescer_Burst16AndFlush": {
-          "meanUs": 11.168,
-          "allocatedBytes": 908
         }
       }
     },

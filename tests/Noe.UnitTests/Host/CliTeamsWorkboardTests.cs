@@ -317,16 +317,17 @@ public sealed class CliTeamsWorkboardTests : IDisposable
         Assert.True(riskyItem.GetProperty("requiresApproval").GetBoolean());
         Assert.False(string.IsNullOrWhiteSpace(riskyItem.GetProperty("approvalReason").GetString()));
 
-        // Triage a multi-line brain dump into numbered Mission steps.
+        // Triage a multi-line brain dump into numbered Mission steps (non-risky heading so only riskyItem enters NeedsYou).
         var triaged = await RunJsonAsync([
             "mission", "add", "atlas",
-            "Release prep:\n1. Update web bundle\n2. Verify api healthcheck",
+            "Sprint prep:\n1. Update web bundle\n2. Verify api healthcheck",
             "--triage",
         ]);
         Assert.Equal(2, triaged.GetArrayLength());
-        Assert.Equal("Release prep", triaged[0].GetProperty("missionTitle").GetString());
+        Assert.Equal("Sprint prep", triaged[0].GetProperty("missionTitle").GetString());
         Assert.Equal(1, triaged[0].GetProperty("stepOrder").GetInt32());
         Assert.Equal(2, triaged[1].GetProperty("stepOrder").GetInt32());
+        Assert.All(triaged.EnumerateArray(), item => Assert.False(item.GetProperty("requiresApproval").GetBoolean()));
 
         // List full workboard snapshot (JSON and text) and status filter.
         var board = await RunJsonAsync(["mission", "list", "atlas"]);
