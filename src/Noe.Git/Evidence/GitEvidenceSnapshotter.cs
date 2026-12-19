@@ -12,8 +12,54 @@ public sealed record GitMutationResult<T>(GitCheckedRevision Before, GitCheckedR
 
 public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
 {
+    private static readonly Dictionary<string, string?> ReadOnlyEnvironment = new()
+    {
+        ["GIT_NO_REPLACE_OBJECTS"] = "1",
+        ["GIT_NO_LAZY_FETCH"] = "1",
+        ["GIT_OPTIONAL_LOCKS"] = "0"
+    };
+
+    private static readonly string[] CleanStatusArgs =
+    [
+        "-c", "core.fsmonitor=false",
+        "-c", "core.splitIndex=false",
+        "status", "--porcelain=v1", "-z", "--untracked-files=normal",
+        "--ignore-submodules=none", "--no-renames"
+    ];
+
+    private static readonly string[] CleanRevParseArgs =
+    [
+        "-c", "core.fsmonitor=false",
+        "-c", "core.splitIndex=false",
+        "rev-parse", "--path-format=absolute",
+        "--git-dir", "--git-common-dir", "HEAD", "HEAD^{tree}", "--"
+    ];
+
     public async Task<GitCheckedRevision> CaptureAsync(string repo, CancellationToken cancellationToken = default)
     {
+        var status = await runner.RunAsync(repo, CleanStatusArgs, ReadOnlyEnvironment, cancellationToken: cancellationToken);
+        if (status.ExitCode == 0 && !status.StdoutTruncated && status.Stdout.Length == 0)
+        {
+            var rev = await runner.RunAsync(repo, CleanRevParseArgs, ReadOnlyEnvironment, cancellationToken: cancellationToken);
+            if (rev.ExitCode == 0 && !rev.StdoutTruncated)
+            {
+                var lines = rev.Stdout.TrimEnd('\n').Split('\n');
+                if (lines.Length == 5 && lines[4].TrimEnd('\r') == "--")
+                {
+                    var gitDir = lines[0].TrimEnd('\r');
+                    var gitCommonDir = lines[1].TrimEnd('\r');
+                    var cleanHeadSha = lines[2].TrimEnd('\r');
+                    var cleanTreeSha = lines[3].TrimEnd('\r');
+                    if (Path.IsPathFullyQualified(gitDir) && Path.IsPathFullyQualified(gitCommonDir))
+                    {
+                        GitArgGuard.RequireObjectId(cleanHeadSha, nameof(cleanHeadSha));
+                        GitArgGuard.RequireObjectId(cleanTreeSha, nameof(cleanTreeSha));
+                        return new(cleanHeadSha, cleanTreeSha, gitDir != gitCommonDir, DateTimeOffset.UtcNow);
+                    }
+                }
+            }
+        }
+
         using var workspace = new PrivateGitWorkspace();
         var linked = await workspace.PrepareAsync(runner, repo, copyIndex: true, cancellationToken);
         var head = await workspace.RunAsync(runner, repo, ["rev-parse", "--verify", "--quiet", "HEAD"], cancellationToken);
@@ -44,7 +90,7 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
         GitArgGuard.RequireObjectId(commitSha, nameof(commitSha));
         var result = await runner.RunAsync(repo, ["--no-replace-objects", "rev-parse", "--verify",
             "--end-of-options", commitSha + "^{commit}^{tree}"],
-            new Dictionary<string, string?> { ["GIT_NO_LAZY_FETCH"] = "1" }, cancellationToken: cancellationToken);
+            ReadOnlyEnvironment, cancellationToken: cancellationToken);
         return result.RequireOutput().Trim();
     }
 }
