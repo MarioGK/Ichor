@@ -1,9 +1,12 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Data.Writers;
@@ -58,6 +61,8 @@ public sealed partial class NoeDbInitializer
 
     private const string BackupTimestampFormat = "yyyyMMdd'T'HHmmssfff'Z'";
 
+    private static readonly HashSet<string> KnownMigrations = DiscoverKnownMigrations();
+
     private readonly SqlitePragmaConfigurator _pragmas;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
@@ -87,16 +92,15 @@ public sealed partial class NoeDbInitializer
 
         using var ownerLock = new SqliteDatabaseLockFile(path);
 
-        await using var connection = new SqliteConnection(ConnectionString(path, SqliteOpenMode.ReadWriteCreate));
-        await using var db = new NoeDbContext(NoeDbContext.CreateOptions(connection));
-        var knownMigrations = db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
-
         // 1. Newer-schema guard on a read-only connection: a refused database is never written.
+        //    When an existing non-empty database is already at CurrentSchemaVersion with all known migrations applied,
+        //    WAL active, auto_vacuum not FULL, and no leftover __noe_v2_carry_* state, return on the warm-restart fast
+        //    path without opening a second read-write connection, constructing NoeDbContext, or running PRAGMA optimize.
         long versionBefore = 0;
         var existing = new FileInfo(path);
         if (existing.Exists && existing.Length > 0)
         {
-            var probe = await ProbeAsync(path, knownMigrations, ct).ConfigureAwait(false);
+            var probe = await ProbeAsync(path, KnownMigrations, ct).ConfigureAwait(false);
             if (probe.SchemaVersion > NoeSchemaMetadata.CurrentSchemaVersion || probe.UnknownMigrationId is not null)
             {
                 LogRefusedNewerSchema(path, probe.SchemaVersion, NoeSchemaMetadata.CurrentSchemaVersion);
@@ -104,7 +108,24 @@ public sealed partial class NoeDbInitializer
             }
 
             versionBefore = probe.SchemaVersion;
+
+            if (probe.CanFastPath(KnownMigrations.Count))
+            {
+                var fastPruned = ScavengeIncompleteBackups(backups);
+                return new NoeDbInitializationResult(
+                    path,
+                    Created: false,
+                    versionBefore,
+                    NoeSchemaMetadata.CurrentSchemaVersion,
+                    Array.Empty<string>(),
+                    BackupPath: null,
+                    fastPruned,
+                    NeedsIncrementalVacuum: probe.AutoVacuumMode == 0);
+            }
         }
+
+        await using var connection = new SqliteConnection(ConnectionString(path, SqliteOpenMode.ReadWriteCreate));
+        await using var db = new NoeDbContext(NoeDbContext.CreateOptions(connection));
 
         await connection.OpenAsync(ct).ConfigureAwait(false);
         bool hadSchema = await HasSchemaAsync(connection, ct).ConfigureAwait(false);
@@ -134,7 +155,7 @@ public sealed partial class NoeDbInitializer
         {
             // A v1 database the store initializers already opened carries some schema-v2 columns (R-REAUTH2 H3): set them
             // aside so AddAlignedStoreColumns adds them cleanly, then put their values back below.
-            if (hadSchema && IsSchemaV2UpgradePending(knownMigrations, pending))
+            if (hadSchema && IsSchemaV2UpgradePending(KnownMigrations, pending))
                 await SetAsidePreAddedV2ColumnsAsync(connection, path, ct).ConfigureAwait(false);
 
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
@@ -234,6 +255,9 @@ public sealed partial class NoeDbInitializer
     /// <summary>Creates <paramref name="directory"/> and flushes the parent of each newly created segment (R-REXFER5 M5).</summary>
     private static void EnsureDirectoryDurable(string directory)
     {
+        if (Directory.Exists(directory))
+            return;
+
         var parentsToFlush = new List<string>();
         string? cursor = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         while (!string.IsNullOrEmpty(cursor) && !Directory.Exists(cursor))
@@ -438,6 +462,8 @@ public sealed partial class NoeDbInitializer
     /// <summary>Table holding pre-added <c>inbox_receipts</c> v2 values while <c>AddAlignedStoreColumns</c> rebuilds the table.</summary>
     internal const string V2InboxCarryTable = "__noe_v2_carry_inbox_receipts";
 
+    private static readonly string CarryColumnsExistSql = BuildCarryColumnsExistSql();
+
     /// <summary>True when <c>AddAlignedStoreColumns</c> is about to run on top of an already applied <c>InitialCreate</c>.</summary>
     private static bool IsSchemaV2UpgradePending(HashSet<string> knownMigrations, List<string> pending)
     {
@@ -589,44 +615,189 @@ public sealed partial class NoeDbInitializer
             DefaultTimeout = 5,
         }.ToString();
 
-    private readonly record struct SchemaProbe(long SchemaVersion, string? UnknownMigrationId);
+    private readonly record struct SchemaProbe(
+        long UserVersion,
+        long SchemaVersion,
+        string? UnknownMigrationId,
+        int AppliedKnownMigrationCount,
+        bool HasMetaTable,
+        bool IsWal,
+        long AutoVacuumMode,
+        bool HasV2CarryLeftovers)
+    {
+        public bool CanFastPath(int knownMigrationCount) =>
+            HasMetaTable
+            && UserVersion == NoeSchemaMetadata.CurrentSchemaVersion
+            && SchemaVersion == NoeSchemaMetadata.CurrentSchemaVersion
+            && UnknownMigrationId is null
+            && knownMigrationCount > 0
+            && AppliedKnownMigrationCount == knownMigrationCount
+            && IsWal
+            && AutoVacuumMode != 1 // FULL (1) needs one-time switch to INCREMENTAL (2) on the RW path.
+            && !HasV2CarryLeftovers;
+    }
+
+    private static HashSet<string> DiscoverKnownMigrations()
+    {
+        var migrations = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var type in typeof(NoeDbContext).Assembly.GetTypes())
+        {
+            if (!typeof(Migration).IsAssignableFrom(type) || type.IsAbstract)
+                continue;
+
+            var contextAttr = type.GetCustomAttribute<DbContextAttribute>();
+            if (contextAttr?.ContextType != typeof(NoeDbContext))
+                continue;
+
+            var migrationAttr = type.GetCustomAttribute<MigrationAttribute>();
+            if (migrationAttr is not null)
+                migrations.Add(migrationAttr.Id);
+        }
+
+        return migrations;
+    }
+
+    private static string BuildCarryColumnsExistSql()
+    {
+        var checks = V2AddedColumns
+            .GroupBy(static item => item.Table, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                string carries = string.Join(", ", group.Select(item => $"'{V2CarryColumnPrefix}{item.Column}'"));
+                return $"SELECT 1 FROM pragma_table_info('{group.Key}') WHERE name IN ({carries})";
+            });
+        return $"SELECT EXISTS({string.Join(" UNION ALL ", checks)});";
+    }
 
     private static async Task<SchemaProbe> ProbeAsync(string path, HashSet<string> knownMigrations, CancellationToken ct)
     {
         await using var connection = new SqliteConnection(ConnectionString(path, SqliteOpenMode.ReadOnly));
         await connection.OpenAsync(ct).ConfigureAwait(false);
 
-        long version = await ScalarInt64Async(connection, "PRAGMA user_version;", ct).ConfigureAwait(false);
-        if (await TableExistsAsync(connection, NoeSchemaMetadata.MetaTableName, ct).ConfigureAwait(false))
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"""SELECT "value" FROM "{NoeSchemaMetadata.MetaTableName}" WHERE "key" = $key;""";
-            command.Parameters.AddWithValue("$key", NoeSchemaMetadata.SchemaVersionKey);
-            if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string text
-                && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long metaVersion))
-            {
-                version = Math.Max(version, metaVersion);
-            }
-        }
+        long userVersion = 0;
+        bool isWal = false;
+        long autoVacuum = 0;
+        bool hasMetaTable = false;
+        bool hasHistoryTable = false;
+        bool hasInboxCarryTable = false;
 
-        string? unknown = null;
-        if (await TableExistsAsync(connection, "__EFMigrationsHistory", ct).ConfigureAwait(false))
+        await using (var headerCmd = connection.CreateCommand())
         {
-            await using var command = connection.CreateCommand();
-            command.CommandText = """SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY "MigrationId";""";
-            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            headerCmd.CommandText = $"""
+                PRAGMA user_version;
+                PRAGMA journal_mode;
+                PRAGMA auto_vacuum;
+                SELECT name FROM sqlite_schema
+                WHERE type = 'table' AND name IN ('{NoeSchemaMetadata.MetaTableName}', '__EFMigrationsHistory', '{V2InboxCarryTable}');
+                """;
+            await using var reader = await headerCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                userVersion = reader.GetInt64(0);
+            if (await reader.NextResultAsync(ct).ConfigureAwait(false) && await reader.ReadAsync(ct).ConfigureAwait(false))
+                isWal = string.Equals(reader.GetString(0), "wal", StringComparison.OrdinalIgnoreCase);
+            if (await reader.NextResultAsync(ct).ConfigureAwait(false) && await reader.ReadAsync(ct).ConfigureAwait(false))
+                autoVacuum = reader.GetInt64(0);
+            if (await reader.NextResultAsync(ct).ConfigureAwait(false))
             {
-                string id = reader.GetString(0);
-                if (!knownMigrations.Contains(id))
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
-                    unknown = id;
-                    break;
+                    string name = reader.GetString(0);
+                    if (string.Equals(name, NoeSchemaMetadata.MetaTableName, StringComparison.Ordinal))
+                        hasMetaTable = true;
+                    else if (string.Equals(name, "__EFMigrationsHistory", StringComparison.Ordinal))
+                        hasHistoryTable = true;
+                    else if (string.Equals(name, V2InboxCarryTable, StringComparison.Ordinal))
+                        hasInboxCarryTable = true;
                 }
             }
         }
 
-        return new SchemaProbe(version, unknown);
+        long version = userVersion;
+        string? unknown = null;
+        int appliedKnownCount = 0;
+        bool hasCarryColumns = false;
+
+        if (hasMetaTable && hasHistoryTable)
+        {
+            // Common warm-restart path: read schema_version, applied migrations, and carry-column check in one round-trip.
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"""
+                SELECT "value" FROM "{NoeSchemaMetadata.MetaTableName}" WHERE "key" = $key;
+                SELECT DISTINCT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY "MigrationId";
+                {CarryColumnsExistSql}
+                """;
+            command.Parameters.AddWithValue("$key", NoeSchemaMetadata.SchemaVersionKey);
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+            if (await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
+                && long.TryParse(reader.GetString(0), NumberStyles.Integer, CultureInfo.InvariantCulture, out long metaVersion))
+            {
+                version = Math.Max(version, metaVersion);
+            }
+
+            if (await reader.NextResultAsync(ct).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    string id = reader.GetString(0);
+                    if (!knownMigrations.Contains(id))
+                    {
+                        unknown = id;
+                        break;
+                    }
+
+                    appliedKnownCount++;
+                }
+            }
+
+            if (unknown is null && await reader.NextResultAsync(ct).ConfigureAwait(false)
+                && await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                hasCarryColumns = reader.GetInt64(0) == 1L;
+            }
+        }
+        else
+        {
+            if (hasMetaTable)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = $"""SELECT "value" FROM "{NoeSchemaMetadata.MetaTableName}" WHERE "key" = $key;""";
+                command.Parameters.AddWithValue("$key", NoeSchemaMetadata.SchemaVersionKey);
+                if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string text
+                    && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long metaVersion))
+                {
+                    version = Math.Max(version, metaVersion);
+                }
+            }
+
+            if (hasHistoryTable)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = """SELECT DISTINCT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY "MigrationId";""";
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    string id = reader.GetString(0);
+                    if (!knownMigrations.Contains(id))
+                    {
+                        unknown = id;
+                        break;
+                    }
+
+                    appliedKnownCount++;
+                }
+            }
+        }
+
+        return new SchemaProbe(
+            userVersion,
+            version,
+            unknown,
+            appliedKnownCount,
+            hasMetaTable,
+            isWal,
+            autoVacuum,
+            hasInboxCarryTable || hasCarryColumns);
     }
 
     private static async Task UpsertAppVersionAsync(SqliteConnection connection, CancellationToken ct)
