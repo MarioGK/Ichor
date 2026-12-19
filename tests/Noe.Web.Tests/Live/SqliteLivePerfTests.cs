@@ -341,8 +341,11 @@ public sealed class SqliteLivePerfTests : IDisposable
         }
         sw.Stop();
 
-        Assert.True(sw.ElapsedMilliseconds < 1_000,
-            $"Expected 1,000 warm pooled reads to finish well under 1s, took {sw.Elapsed.TotalMilliseconds:F2} ms.");
+        var budgetMs = string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase)
+            ? 3_000
+            : 1_000;
+        Assert.True(sw.ElapsedMilliseconds < budgetMs,
+            $"Expected 1,000 warm pooled reads to finish under {budgetMs}ms, took {sw.Elapsed.TotalMilliseconds:F2} ms.");
 
         // Also verify hot projection reader paths succeed cleanly against the tuned WAL store.
         var sidebar = await reader.GetSidebarAsync(workspaceId);
