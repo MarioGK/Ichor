@@ -1,13 +1,10 @@
-using System.Text.Json.Nodes;
-using static Noe.Compaction.Claude.ClaudeRow;
+using System.Text.Json;
 using static Noe.Compaction.Claude.TranscriptFailure;
 
 namespace Noe.Compaction.Claude;
 
 internal sealed partial class ClaudeTranscript
 {
-    private const string Command = "<command-name>/compact</command-name>";
-
     // A copied row beyond the original cut can be an unadopted splice. Neither that
     // nor a user resume is compact-command plumbing, even with the original title.
     public void RequireUnused(Guid sourceId, Guid cut, string title, bool cleanup, bool requireSummary)
@@ -21,14 +18,13 @@ internal sealed partial class ClaudeTranscript
         var copied = new HashSet<Guid>();
         foreach (var row in Rows)
         {
-            var data = row.Data;
             Check(row.Type != "attachment");
             if (row.Sidechain)
                 continue;
-            if (data["forkedFrom"] is { } from)
+            if (row.ForkedFromSessionId is { } fromSession)
             {
-                Check(copiedCut == null && row.Parent == previous && Uuid(from["sessionId"]) == sourceId);
-                var original = Uuid(from["messageUuid"]);
+                Check(copiedCut == null && row.Parent == previous && fromSession == sourceId);
+                var original = row.ForkedFromMessageUuid!.Value;
                 Check(copied.Add(original));
                 if (original == cut)
                     copiedCut = row.Id;
@@ -38,7 +34,7 @@ internal sealed partial class ClaudeTranscript
             Check(copiedCut != null && !prompt);
             if (row.Type == "custom-title")
             {
-                Check(!titled && Text(data, "customTitle") == title);
+                Check(!titled && row.CustomTitle == title);
                 titled = true;
                 continue;
             }
@@ -46,13 +42,13 @@ internal sealed partial class ClaudeTranscript
             if (row.Type == "queue-operation")
             {
                 Check(!boundary);
-                var value = Text(data, "content");
-                if (Text(data, "operation") == "dequeue")
+                var value = row.QueueContent;
+                if (row.IsDequeue)
                 {
                     Check(enqueued && !dequeued && value == null);
                     dequeued = true;
                 }
-                else if (value == "/compact" || !data.ContainsKey("content"))
+                else if (value == "/compact" || !row.HasQueueContent)
                 {
                     Check(!enqueued && !command);
                     enqueued = true;
@@ -66,19 +62,19 @@ internal sealed partial class ClaudeTranscript
             }
             if (row.Type == "last-prompt")
             {
-                Check(summary && Text(data, "lastPrompt") == "/compact" && Uuid(data["leafUuid"]) == previous);
+                Check(summary && row.LastPrompt == "/compact" && row.LeafUuid == previous);
                 prompt = true;
                 continue;
             }
             if (row.IsNotification)
             {
-                Check(cleanup && !row.IsChain && row.Parent == copiedCut && notifications.Remove(row.Content!));
+                Check(cleanup && !row.IsChain && row.Parent == copiedCut && notifications.Remove(row.NotificationContent!));
                 continue;
             }
             if (row.IsBoundary)
             {
-                Check(!boundary && Uuid(data["logicalParentUuid"]) == previous &&
-                    Text(data["compactMetadata"], "trigger") == "manual");
+                Check(!boundary && (row.LogicalParentUuid ?? throw new JsonException()) == previous &&
+                    row.IsManualCompactTrigger);
                 boundary = true;
             }
             else
@@ -86,11 +82,7 @@ internal sealed partial class ClaudeTranscript
                 Check(row.Parent == previous && (!synthetic || boundary));
                 if (row.Type == "assistant")
                 {
-                    var message = data["message"];
-                    Check(!boundary && !synthetic && Text(message, "model") == "<synthetic>" &&
-                        Text(message, "stop_reason") == "stop_sequence" &&
-                        message?["content"] is JsonArray { Count: 1 } blocks &&
-                        Text(blocks[0], "text") == "No response requested.");
+                    Check(!boundary && !synthetic && row.IsSyntheticCompactReply);
                     synthetic = true;
                 }
                 else if (row.IsSummary)
@@ -98,20 +90,25 @@ internal sealed partial class ClaudeTranscript
                     Check(boundary && !summary);
                     summary = true;
                 }
-                else if (row.Content?.StartsWith(Command, StringComparison.Ordinal) == true)
+                else if (row.UserContentKind == UserContentKind.CompactCommandLocal)
                 {
-                    Check(!boundary && !command && Text(data, "rowSource") == "local");
+                    Check(!boundary && !command);
                     command = true;
                 }
+                else if (row.UserContentKind == UserContentKind.CompactCommandNonLocal)
+                {
+                    Check(false);
+                }
                 else
-                    Check(row.Content?.StartsWith("<local-command-caveat>", StringComparison.Ordinal) == true && !boundary ||
-                          row.Content?.StartsWith("<local-command-stdout>", StringComparison.Ordinal) == true && summary);
+                {
+                    Check((row.UserContentKind == UserContentKind.LocalCommandCaveat && !boundary) ||
+                          (row.UserContentKind == UserContentKind.LocalCommandStdout && summary));
+                }
             }
             previous = row.Id;
         }
         Check(titled && notifications.Count == 0 && (!requireSummary || summary));
         Check(!synthetic || boundary || cleanup && Chain[^1].Parent == copiedCut);
-        Check(command || !Rows.Any(r => r.Type == "queue-operation" && Text(r.Data, "operation") == "enqueue"
-            && !r.Data.ContainsKey("content")));
+        Check(command || !Rows.Any(r => r.Type == "queue-operation" && !r.IsDequeue && !r.HasQueueContent));
     }
 }

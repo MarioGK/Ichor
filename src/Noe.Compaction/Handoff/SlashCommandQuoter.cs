@@ -11,6 +11,9 @@ public static partial class SlashCommandQuoter
     [GeneratedRegex(@"^\s*/(?!\u2060)[^\s/]+(?:\s|$)")]
     private static partial Regex OpeningCommand();
 
-    public static string Quote(string text) => QuotedCommand().Replace(text, "/\u2060");
-    public static bool IsSlashCommand(string userText) => OpeningCommand().IsMatch(userText);
+    public static string Quote(string text) =>
+        text.IndexOf('/') < 0 ? text : QuotedCommand().Replace(text, "/\u2060");
+
+    public static bool IsSlashCommand(string userText) =>
+        userText.IndexOf('/') >= 0 && OpeningCommand().IsMatch(userText);
 }
