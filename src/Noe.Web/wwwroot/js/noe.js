@@ -10,10 +10,61 @@ import { postCommand, connectionId } from "./noe-nav.js";
 
 export { uuidv7 };
 
-// --- Web Components (Packet U13). Loaded dynamically so a missing wc/index.js cannot break the shell. ---------
-import("./wc/index.js").catch((err) => {
-  console.warn("noe: web components unavailable", err?.message ?? err);
-});
+// --- Web Components: lazy-load each custom element only when its tag enters the DOM. -------------------------
+const WC_LOADERS = {
+  "noe-composer": () => import("./wc/noe-composer.js"),
+  "noe-stream-scroll": () => import("./wc/noe-stream-scroll.js"),
+  "noe-diff": () => import("./wc/noe-diff.js"),
+  "noe-terminal": () => import("./wc/noe-terminal.js"),
+};
+const pendingWcTags = new Set(Object.keys(WC_LOADERS));
+let pendingWcSelector = [...pendingWcTags].join(",");
+let wcObserver = null;
+
+function loadWcTag(tag) {
+  if (!pendingWcTags.delete(tag)) return;
+  pendingWcSelector = [...pendingWcTags].join(",");
+  WC_LOADERS[tag]()
+    .then(() => {
+      if (pendingWcTags.size === 0 && wcObserver) {
+        wcObserver.disconnect();
+        wcObserver = null;
+      }
+    })
+    .catch((err) => {
+      pendingWcTags.add(tag);
+      pendingWcSelector = [...pendingWcTags].join(",");
+      console.warn(`noe: ${tag} unavailable`, err?.message ?? err);
+    });
+}
+
+function scanForWebComponents(rootNode) {
+  if (!rootNode || pendingWcTags.size === 0) return;
+  if (rootNode.nodeType === 1 && pendingWcTags.has(rootNode.localName)) {
+    loadWcTag(rootNode.localName);
+    if (pendingWcTags.size === 0) return;
+  }
+  if (rootNode.childElementCount === 0) return;
+  for (const el of rootNode.querySelectorAll(pendingWcSelector)) {
+    loadWcTag(el.localName);
+    if (pendingWcTags.size === 0) break;
+  }
+}
+
+scanForWebComponents(document);
+if (pendingWcTags.size > 0 && typeof MutationObserver !== "undefined" && document.documentElement) {
+  wcObserver = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node.nodeType === 1) {
+          scanForWebComponents(node);
+          if (pendingWcTags.size === 0) return;
+        }
+      }
+    }
+  });
+  wcObserver.observe(document.documentElement, { childList: true, subtree: true });
+}
 
 // --- Theme: `oled` (default) ↔ `light`, persisted in localStorage ----------------------------------------------
 

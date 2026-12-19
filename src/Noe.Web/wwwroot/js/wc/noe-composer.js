@@ -1,3 +1,5 @@
+import { uuidv7 } from "../noe-uuid.js";
+
 const DEFAULT_UPLOAD_URL = "/api/uploads";
 const DRAFT_DEBOUNCE_MS = 250;
 const TYPING_THROTTLE_MS = 3000;
@@ -20,31 +22,6 @@ const DEFAULT_SLASH_COMMANDS = [
 ];
 
 const DELIVERY_MODES = new Set(["steer", "interrupt", "queue", "queued", "send"]);
-
-function generateUuidV7() {
-  const bytes = new Uint8Array(16);
-  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < 16; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-
-  const now = BigInt(Date.now());
-  bytes[0] = Number((now >> 40n) & 0xffn);
-  bytes[1] = Number((now >> 32n) & 0xffn);
-  bytes[2] = Number((now >> 24n) & 0xffn);
-  bytes[3] = Number((now >> 16n) & 0xffn);
-  bytes[4] = Number((now >> 8n) & 0xffn);
-  bytes[5] = Number(now & 0xffn);
-
-  bytes[6] = (bytes[6] & 0x0f) | 0x70;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
@@ -569,6 +546,33 @@ textarea.input:focus-visible {
 }
 `;
 
+let sharedStyleSheet;
+
+function applyStyles(root) {
+  if (sharedStyleSheet === undefined) {
+    try {
+      if (typeof CSSStyleSheet === "function" && typeof CSSStyleSheet.prototype.replaceSync === "function") {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(STYLES);
+        sharedStyleSheet = sheet;
+      } else {
+        sharedStyleSheet = null;
+      }
+    } catch {
+      sharedStyleSheet = null;
+    }
+  }
+  if (sharedStyleSheet && "adoptedStyleSheets" in root) {
+    try {
+      root.adoptedStyleSheets = [sharedStyleSheet];
+      return;
+    } catch { /* fall back to inline <style> */ }
+  }
+  const style = document.createElement("style");
+  style.textContent = STYLES;
+  root.append(style);
+}
+
 export class NoeComposerElement extends HTMLElement {
   static get observedAttributes() {
     return ["thread-id", "workspace-id", "placeholder", "upload-url", "disabled", "readonly"];
@@ -606,8 +610,7 @@ export class NoeComposerElement extends HTMLElement {
   }
 
   _buildDom() {
-    const style = document.createElement("style");
-    style.textContent = STYLES;
+    applyStyles(this._root);
 
     const shell = document.createElement("div");
     shell.className = "composer-shell";
@@ -789,7 +792,7 @@ export class NoeComposerElement extends HTMLElement {
     hint.append(hintLeft, hintRight);
 
     shell.append(queuedRow, errorBanner, box, hint);
-    this._root.append(style, shell);
+    this._root.append(shell);
 
     this._els = {
       queuedRow,
@@ -1079,7 +1082,7 @@ export class NoeComposerElement extends HTMLElement {
       ? items
           .filter((item) => item && typeof item === "object")
           .map((item) => {
-            const commandId = String(item.clientCommandId ?? item.messageId ?? item.id ?? generateUuidV7());
+            const commandId = String(item.clientCommandId ?? item.messageId ?? item.id ?? uuidv7());
             return {
               clientCommandId: commandId,
               messageId: String(item.messageId ?? commandId),
@@ -1179,7 +1182,7 @@ export class NoeComposerElement extends HTMLElement {
         ? parsed.attachments
             .filter((ref) => ref && typeof ref === "object")
             .map((ref) => ({
-              localId: generateUuidV7(),
+              localId: uuidv7(),
               name: String(ref.name ?? ref.filename ?? ref.id ?? "attachment"),
               size: Number(ref.size ?? 0),
               status: "ready",
@@ -1618,7 +1621,7 @@ export class NoeComposerElement extends HTMLElement {
 
   async _uploadSingleFile(file, existingEntry = null) {
     const entry = existingEntry ?? {
-      localId: generateUuidV7(),
+      localId: uuidv7(),
       name: file.name || "pasted-file",
       size: file.size || 0,
       status: "uploading",
@@ -1806,7 +1809,7 @@ export class NoeComposerElement extends HTMLElement {
         "X-Noe-Csrf": "1",
       },
       body: JSON.stringify({
-        clientCommandId: generateUuidV7(),
+        clientCommandId: uuidv7(),
         typing,
         aside: this._aside,
       }),
@@ -1895,7 +1898,7 @@ export class NoeComposerElement extends HTMLElement {
     if (item?.status !== "queued") return;
     this._clearError();
 
-    const reusedCommandId = item.clientCommandId || item.messageId || generateUuidV7();
+    const reusedCommandId = item.clientCommandId || item.messageId || uuidv7();
     const reusedMessageId = item.messageId || reusedCommandId;
     const payload = {
       clientCommandId: reusedCommandId,
@@ -1930,7 +1933,7 @@ export class NoeComposerElement extends HTMLElement {
     this._els.textarea.value = item.text;
     this._aside = Boolean(item.aside);
     this._attachments = (item.attachments || []).map((ref) => ({
-      localId: generateUuidV7(),
+      localId: uuidv7(),
       name: String(ref.name ?? ref.filename ?? ref.id ?? "attachment"),
       size: Number(ref.size ?? 0),
       status: "ready",
@@ -2007,7 +2010,7 @@ export class NoeComposerElement extends HTMLElement {
 
     if (!trimmed && readyAttachments.length === 0) return;
 
-    const commandId = generateUuidV7();
+    const commandId = uuidv7();
     const payload = {
       clientCommandId: commandId,
       threadId: this.threadId,

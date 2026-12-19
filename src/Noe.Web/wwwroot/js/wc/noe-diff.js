@@ -1,3 +1,5 @@
+import { uuidv7 } from "../noe-uuid.js";
+
 const TRIAGE_STATUSES = [
   { value: "open", label: "Open" },
   { value: "resolved", label: "Resolved" },
@@ -5,28 +7,6 @@ const TRIAGE_STATUSES = [
 ];
 
 const DEFAULT_COLLAPSE_THRESHOLD = 400;
-
-function generateUuidV7() {
-  const bytes = new Uint8Array(16);
-  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < 16; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  const now = BigInt(Date.now());
-  bytes[0] = Number((now >> 40n) & 0xffn);
-  bytes[1] = Number((now >> 32n) & 0xffn);
-  bytes[2] = Number((now >> 24n) & 0xffn);
-  bytes[3] = Number((now >> 16n) & 0xffn);
-  bytes[4] = Number((now >> 8n) & 0xffn);
-  bytes[5] = Number(now & 0xffn);
-  bytes[6] = (bytes[6] & 0x0f) | 0x70;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 function normalizePath(p) {
   if (!p) return "";
@@ -278,7 +258,7 @@ function buildSplitRows(hunkLines) {
 }
 
 function normalizeFinding(item) {
-  const id = String(item.id ?? item.findingId ?? generateUuidV7());
+  const id = String(item.id ?? item.findingId ?? uuidv7());
   const path = normalizePath(item.path ?? item.file ?? item.filePath ?? "");
   const newLineRaw = item.newLine ?? (item.side === "old" || item.side === "left" ? null : item.line);
   const oldLineRaw = item.oldLine ?? (item.side === "old" || item.side === "left" ? item.line : null);
@@ -751,6 +731,33 @@ tr.finding-row td {
 }
 `;
 
+let sharedStyleSheet;
+
+function applyStyles(root) {
+  if (sharedStyleSheet === undefined) {
+    try {
+      if (typeof CSSStyleSheet === "function" && typeof CSSStyleSheet.prototype.replaceSync === "function") {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(STYLES);
+        sharedStyleSheet = sheet;
+      } else {
+        sharedStyleSheet = null;
+      }
+    } catch {
+      sharedStyleSheet = null;
+    }
+  }
+  if (sharedStyleSheet && "adoptedStyleSheets" in root) {
+    try {
+      root.adoptedStyleSheets = [sharedStyleSheet];
+      return;
+    } catch { /* fall back to inline <style> */ }
+  }
+  const style = document.createElement("style");
+  style.textContent = STYLES;
+  root.append(style);
+}
+
 export class NoeDiffElement extends HTMLElement {
   static get observedAttributes() {
     return ["src", "findings-src", "mode", "collapse-threshold"];
@@ -777,8 +784,7 @@ export class NoeDiffElement extends HTMLElement {
   }
 
   _buildDom() {
-    const style = document.createElement("style");
-    style.textContent = STYLES;
+    applyStyles(this._root);
 
     const toolbar = document.createElement("div");
     toolbar.className = "toolbar";
@@ -844,7 +850,7 @@ export class NoeDiffElement extends HTMLElement {
     content.className = "files";
     content.setAttribute("part", "files");
 
-    this._root.append(style, toolbar, content);
+    this._root.append(toolbar, content);
     this._els = {
       fileCount,
       addCount,
@@ -1171,7 +1177,7 @@ export class NoeDiffElement extends HTMLElement {
   async _triageFinding(finding, nextStatus) {
     if (finding.pending || finding.status === nextStatus) return;
     const previousStatus = finding.status;
-    const clientCommandId = generateUuidV7();
+    const clientCommandId = uuidv7();
 
     finding.status = nextStatus;
     finding.pending = true;
