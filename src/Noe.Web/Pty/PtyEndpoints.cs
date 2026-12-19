@@ -35,7 +35,7 @@ public static class PtyEndpoints
             .AddEndpointFilter(NoeAppEndpoints.GuardBrowserMutationAsync)
             .WithDisplayName("Noe PTY ticket issuer");
 
-        endpoints.MapGet(WebSocketRoute, ConnectWebSocketAsync)
+        endpoints.MapMethods(WebSocketRoute, [HttpMethods.Get, HttpMethods.Connect], ConnectWebSocketAsync)
             .WithDisplayName("Noe PTY WebSocket stream")
             .DisableRequestTimeout();
 
