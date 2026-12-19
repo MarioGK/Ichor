@@ -23,6 +23,13 @@ public sealed class SandboxBootstrapCoordinator
     private readonly IBootstrapTokenStore _tokenStore;
     private readonly SemaphoreSlim _cleanupGate = new(1, 1);
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(15);
+    private static readonly GuestReadinessStage[] OrderedReadinessStages =
+    [
+        GuestReadinessStage.ProcessAlive,
+        GuestReadinessStage.Authenticated,
+        GuestReadinessStage.StateSynchronized,
+        GuestReadinessStage.ExecutionReady
+    ];
     private readonly IBootstrapEnvCleaner _envCleaner;
     private readonly ISandboxStateTracker _stateTracker;
     private readonly SandboxBootstrapOptions _options;
@@ -230,14 +237,37 @@ public sealed class SandboxBootstrapCoordinator
 
             if (revoke is null && _meshSetupKeyRevoker is not null)
                 revoke = _meshSetupKeyRevoker.RevokeSetupKeyAsync;
-            var meshAttempted = item.SetupKeyId is not null && revoke is not null;
-            var meshError = meshAttempted
-                ? await Attempt(BootstrapCleanupAction.SetupKeyRevocation, token => revoke!(item.SetupKeyId!, token))
-                : null;
-            var envError = item.ExternalId is { } external
-                ? await Attempt(BootstrapCleanupAction.EnvCleanup, token => _envCleaner.UnsetBootstrapTokenAsync(external, token))
-                : null;
-            return (meshAttempted, meshError, item.ExternalId is not null, envError);
+            bool meshAttempted = item.SetupKeyId is not null && revoke is not null;
+            bool envAttempted = item.ExternalId is not null;
+
+            Exception? meshError = null;
+            Exception? envError = null;
+            if (meshAttempted && envAttempted)
+            {
+                Task<Exception?> meshTask = Attempt(
+                    BootstrapCleanupAction.SetupKeyRevocation,
+                    token => revoke!(item.SetupKeyId!, token));
+                Task<Exception?> envTask = Attempt(
+                    BootstrapCleanupAction.EnvCleanup,
+                    token => _envCleaner.UnsetBootstrapTokenAsync(item.ExternalId!.Value, token));
+                await Task.WhenAll(meshTask, envTask).ConfigureAwait(false);
+                meshError = await meshTask.ConfigureAwait(false);
+                envError = await envTask.ConfigureAwait(false);
+            }
+            else if (meshAttempted)
+            {
+                meshError = await Attempt(
+                    BootstrapCleanupAction.SetupKeyRevocation,
+                    token => revoke!(item.SetupKeyId!, token)).ConfigureAwait(false);
+            }
+            else if (envAttempted)
+            {
+                envError = await Attempt(
+                    BootstrapCleanupAction.EnvCleanup,
+                    token => _envCleaner.UnsetBootstrapTokenAsync(item.ExternalId!.Value, token)).ConfigureAwait(false);
+            }
+
+            return (meshAttempted, meshError, envAttempted, envError);
         }
         finally { _cleanupGate.Release(); }
     }
@@ -274,29 +304,46 @@ public sealed class SandboxBootstrapCoordinator
         var stageDetails = new Dictionary<GuestReadinessStage, string?>();
         GuestReadinessStage highestObserved = GuestReadinessStage.Unknown;
         GuestReadinessStage currentStage = GuestReadinessStage.Unknown;
+        GuestReadinessStage? lastPersistedStage = null;
         string? lastBlockingReason = null;
         int attempts = 0;
+
+        Func<bool, Task<GuestReadiness>>? admittedProbe = _arbiter is null
+            ? null
+            : async cold =>
+            {
+                if (synchronize is not null)
+                    await synchronize(cold).ConfigureAwait(false);
+                else if (cold && _coldWakeResyncHandler is not null)
+                    await _coldWakeResyncHandler.HandleColdWakeResyncAsync(externalId, null, ct).ConfigureAwait(false);
+                return await _sandboxProvider.GetReadinessAsync(externalId, ct).ConfigureAwait(false);
+            };
 
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             attempts++;
             DateTimeOffset probeAtUtc = _timeProvider.GetUtcNow();
+            bool persistedThisTick = false;
 
             try
             {
                 var info = await _sandboxProvider.GetAsync(externalId, ct).ConfigureAwait(false);
                 if (info is not { State: SandboxState.Running } || info.ExternalId != externalId)
                     return BuildSimpleUnready(externalId, probeAtUtc, "Management has not confirmed a running sandbox.");
-                async Task<GuestReadiness> Probe(bool cold)
+
+                GuestReadiness? probed;
+                if (admittedProbe is not null)
+                {
+                    probed = await ProbeWithAdmissionAsync(info, admittedProbe, ct).ConfigureAwait(false);
+                }
+                else
                 {
                     if (synchronize is not null)
-                        await synchronize(cold).ConfigureAwait(false);
-                    else if (cold && _coldWakeResyncHandler is not null)
-                        await _coldWakeResyncHandler.HandleColdWakeResyncAsync(externalId, null, ct).ConfigureAwait(false);
-                    return await _sandboxProvider.GetReadinessAsync(externalId, ct).ConfigureAwait(false);
+                        await synchronize(false).ConfigureAwait(false);
+                    probed = await _sandboxProvider.GetReadinessAsync(externalId, ct).ConfigureAwait(false);
                 }
-                var probed = await ProbeWithAdmissionAsync(info, Probe, ct).ConfigureAwait(false);
+
                 if (probed is null || probed.ExternalId != externalId)
                     return BuildSimpleUnready(externalId, probeAtUtc, "Lifecycle has not admitted this guest probe.");
                 (GuestReadinessStage validatedStage, string? validationWarning) = ValidateStrictProgression(probed);
@@ -318,9 +365,16 @@ public sealed class SandboxBootstrapCoordinator
                     highestObserved = validatedStage;
 
                 RecordReachedStages(reachedAt, stageDetails, validatedStage, probeAtUtc, probed.StageDetails, lastBlockingReason);
-                await _stateTracker.MarkReadinessStageAsync(externalId, validatedStage, probeAtUtc, ct).ConfigureAwait(false);
 
-                if (validatedStage >= targetStage && HasMetTargetBooleans(probed, targetStage))
+                bool reachedTarget = validatedStage >= targetStage && HasMetTargetBooleans(probed, targetStage);
+                if (lastPersistedStage != validatedStage || reachedTarget)
+                {
+                    await _stateTracker.MarkReadinessStageAsync(externalId, validatedStage, probeAtUtc, ct).ConfigureAwait(false);
+                    lastPersistedStage = validatedStage;
+                    persistedThisTick = true;
+                }
+
+                if (reachedTarget)
                 {
                     return BuildDiagnosticReadiness(
                         externalId,
@@ -337,6 +391,11 @@ public sealed class SandboxBootstrapCoordinator
             }
             catch (Agent37ApiException ex) when (ex.Code is Agent37ErrorCode.AutoWakeDisabled or Agent37ErrorCode.InstanceSuspended)
             {
+                if (lastPersistedStage.HasValue && !persistedThisTick)
+                {
+                    await _stateTracker.MarkReadinessStageAsync(externalId, currentStage, probeAtUtc, ct).ConfigureAwait(false);
+                }
+
                 string failFastReason = string.Create(
                     CultureInfo.InvariantCulture,
                     $"Readiness aborted after {attempts} attempt(s): {ex.RawCode} ({ex.Message}).");
@@ -363,6 +422,11 @@ public sealed class SandboxBootstrapCoordinator
             TimeSpan remaining = deadlineUtc - nowUtc;
             if (remaining <= TimeSpan.Zero)
             {
+                if (lastPersistedStage.HasValue && !persistedThisTick)
+                {
+                    await _stateTracker.MarkReadinessStageAsync(externalId, currentStage, nowUtc, ct).ConfigureAwait(false);
+                }
+
                 TimeSpan elapsed = nowUtc - startedAtUtc;
                 string timeoutReason = string.Create(
                     CultureInfo.InvariantCulture,
@@ -748,6 +812,12 @@ public sealed class SandboxBootstrapCoordinator
         CancellationToken ct)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
+        if (_stateTracker is SandboxStateTracker tracker)
+        {
+            await tracker.UpdateStatePreservingFieldsAsync(externalId, newState, now, ct).ConfigureAwait(false);
+            return;
+        }
+
         TrackedSandboxState? existing = await _stateTracker.GetAsync(externalId, ct).ConfigureAwait(false);
         if (existing is not null)
         {
@@ -842,15 +912,7 @@ public sealed class SandboxBootstrapCoordinator
             }
         }
 
-        GuestReadinessStage[] ordered =
-        [
-            GuestReadinessStage.ProcessAlive,
-            GuestReadinessStage.Authenticated,
-            GuestReadinessStage.StateSynchronized,
-            GuestReadinessStage.ExecutionReady
-        ];
-
-        foreach (GuestReadinessStage stage in ordered)
+        foreach (GuestReadinessStage stage in OrderedReadinessStages)
         {
             if (validatedStage >= stage)
             {
@@ -868,15 +930,7 @@ public sealed class SandboxBootstrapCoordinator
         Dictionary<GuestReadinessStage, string?> stageDetails,
         GuestReadinessStage newStage)
     {
-        GuestReadinessStage[] ordered =
-        [
-            GuestReadinessStage.ProcessAlive,
-            GuestReadinessStage.Authenticated,
-            GuestReadinessStage.StateSynchronized,
-            GuestReadinessStage.ExecutionReady
-        ];
-
-        foreach (GuestReadinessStage stage in ordered)
+        foreach (GuestReadinessStage stage in OrderedReadinessStages)
         {
             if (stage > newStage)
             {
