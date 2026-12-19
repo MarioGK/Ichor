@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Endpoints;
 using Noe.Web.Projections.Live;
-using Noe.Web.Sse;
-using Noe.Web.Streaming;
+using Noe.Web.Realtime;
 
 namespace Noe.Web.Fleet;
 
@@ -19,18 +19,16 @@ public static class FleetEndpoints
         {
             var http = invocation.HttpContext;
             http.Response.Headers.CacheControl = "no-store";
-            var resolver = http.RequestServices.GetRequiredService<NoeSseViewerResolver>();
-            var (access, denial) = await resolver.EvaluateAccessAsync(http, http.RequestAborted);
-            if (access is not { Demo: false } || access.Actor.SessionId is null && http.User.Identity?.IsAuthenticated != true)
-                return Results.StatusCode(denial switch
-                {
-                    NoeSseViewerResolver.AccessDenial.Forbidden => 403,
-                    NoeSseViewerResolver.AccessDenial.Unavailable => 503,
-                    _ => 401
-                });
+            if (http.RequestServices.GetService<NoeCircuitContext>() is null)
+                return Results.StatusCode(503);
+            var access = await NoeAppEndpoints.ResolveAccessAsync(http);
+            if (access is null)
+                return Results.Empty;
+            if (access.Demo || (access.Actor.SessionId is null && http.User.Identity?.IsAuthenticated != true))
+                return Results.StatusCode(401);
             if (!HttpMethods.IsGet(http.Request.Method) &&
-                (access.Actor.WorkspaceRole is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator) ||
-                 !NoeCommandRequest.HasAntiForgeryHeader(http.Request)))
+                (access.Viewer.Role is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator) ||
+                 !NoeAppEndpoints.HasAntiForgeryHeader(http.Request)))
                 return Results.StatusCode(403);
 
             http.Items[typeof(FleetEndpoints)] = access.WorkspaceId;

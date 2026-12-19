@@ -70,6 +70,7 @@ using Noe.Web.Blazor;
 using Noe.Web.Blazor.Adapters;
 using Noe.Web.Blazor.State;
 using Noe.Web.Endpoints;
+using Noe.Web.Fleet;
 using Noe.Web.Middleware;
 using Noe.Web.Projections;
 using Noe.Web.Projections.Live;
@@ -922,6 +923,10 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             app.MapNoeTeamSubscriptionEndpoints();
         else
             app.MapMethods("/api/teams/{**path}", ["GET", "POST", "PUT", "DELETE"], () => Results.Unauthorized());
+        if (app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(FleetTelemetryService)))
+            app.MapNoeFleetEndpoints();
+        else
+            app.MapMethods("/api/fleet/{**path}", ["GET", "POST"], () => Results.Unauthorized());
         app.MapNoeVoiceEndpoints();
         app.MapNoeAuthEndpoints();
         app.MapNoeAppPagesAndCommands();

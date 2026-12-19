@@ -90,6 +90,7 @@
         foreach (var project in State.Projects)
             yield return new("p-" + project.Slug, project.Name + " Bot", "Project Bot", null, $"/p/{project.Slug}");
         yield return new("needs", "Needs You queue", "Go to", null, "/#needs-you");
+        yield return new("fleet", "Fleet & Spend utilization", "Go to", "G F", "/fleet");
         yield return new("sandboxes", "Sandboxes", "Go to", null, "/sandboxes");
         yield return new("recover", "Recoverability", "Go to", null, "/recoverability");
         yield return new("events", "Events", "Go to", null, "/events");

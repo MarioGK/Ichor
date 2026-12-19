@@ -11,6 +11,7 @@ using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Secrets.Service;
+using Noe.Web.Fleet;
 using Noe.Web.Streaming;
 
 namespace Noe.Web.Projections.Live;
@@ -52,6 +53,7 @@ public static class LiveServices
                 sp.GetService<Func<WorkspaceId, string, string, bool?>>());
         });
         services.TryAddSingleton<INoeTeamSubscriptionService>(sp => sp.GetRequiredService<TeamSubscriptionService>());
+        services.TryAddSingleton<FleetTelemetryService>();
         services.TryAddSingleton<LiveWorkspaceMutator>();
         services.TryAddSingleton<SqliteNoeProjectionReader>();
         services.AddSingleton<INoeProjectionReader>(sp => sp.GetRequiredService<SqliteNoeProjectionReader>());

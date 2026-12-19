@@ -8,6 +8,7 @@ using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Events;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Fleet;
 using Noe.Web.Pages.Onboarding;
 using Noe.Web.Pty;
 using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
@@ -85,11 +86,19 @@ public sealed partial class SqliteNoeProjectionReader
 
     public async ValueTask<SandboxesPageProjection> GetSandboxesPageAsync(WorkspaceId workspaceId, CancellationToken ct = default)
     {
-        using var db = store.Open();
+        using var db = store.OpenRead();
+        var fleetSnapshot = services.GetService<FleetTelemetryService>() is { } fleet
+            ? await fleet.GetSnapshotAsync(workspaceId, ct).ConfigureAwait(false)
+            : null;
+        var localNode = fleetSnapshot?.Nodes.FirstOrDefault(static n => n.NodeId == "local");
+        int localThreads = localNode?.RunningThreads ?? fleetSnapshot?.TotalRunningThreads ?? 0;
         List<SandboxSummaryProjection> rows = [];
         if (LocalAvailable)
             rows.Add(new(new("local"), new("local"), "Local host", SandboxPoolType.Default, SandboxState.Running,
-                GuestReadinessStage.ProcessAlive, Environment.ProcessorCount, 0, 0, "local", 0, false, null, Now));
+                GuestReadinessStage.ProcessAlive, Environment.ProcessorCount,
+                localNode is not null ? (int)Math.Round(localNode.MemoryTotalMb / 1024.0) : 0,
+                localNode is not null ? (int)Math.Round(localNode.DiskTotalGb) : 0,
+                "local", localThreads, false, null, Now));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(4));
         foreach (var provider in services.GetServices<ISandboxProvider>())
@@ -105,9 +114,12 @@ public sealed partial class SqliteNoeProjectionReader
             catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested) { }
         }
         decimal.TryParse(db.Setting(workspaceId, "monthlyBudgetUsd"), CultureInfo.InvariantCulture, out decimal budget);
-        var costs = new SeededSandboxCostBreakdown(0, 0, 0, 0, rows.Sum(s => s.DiskGb), budget);
+        decimal monthSpend = fleetSnapshot?.TotalMonthUsd ?? 0m;
+        decimal agent37Spend = fleetSnapshot?.SpendBySource.FirstOrDefault(static s => s.Source == "agent37")?.MonthUsd ?? 0m;
+        decimal computeSpend = Math.Max(0m, monthSpend - agent37Spend);
+        var costs = new SeededSandboxCostBreakdown(monthSpend, computeSpend, agent37Spend, 0, rows.Sum(s => s.DiskGb), budget);
         if (Http is { } http) http.Items[typeof(SeededSandboxCostBreakdown)] = costs;
-        return new(rows, 0, budget, rows.Count(x => x.State == SandboxState.Running), rows.Count(x => x.State == SandboxState.Sleeping), db.Revision(workspaceId));
+        return new(rows, monthSpend, budget, rows.Count(x => x.State == SandboxState.Running), rows.Count(x => x.State == SandboxState.Sleeping), db.Revision(workspaceId));
     }
 
     public SeededSandboxCostBreakdown GetSandboxCostBreakdown() =>
