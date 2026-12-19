@@ -19,6 +19,7 @@ public sealed class Utf8BufferTextWriter : TextWriter
 
     private readonly Encoder _encoder = Utf8NoBom.GetEncoder();
     private IBufferWriter<byte>? _writer;
+    private bool _hasPendingSurrogate;
 
     public Utf8BufferTextWriter()
         : base(System.Globalization.CultureInfo.InvariantCulture)
@@ -38,19 +39,37 @@ public sealed class Utf8BufferTextWriter : TextWriter
     public void Reset(IBufferWriter<byte> writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
-        _encoder.Reset();
+        if (_hasPendingSurrogate)
+        {
+            _encoder.Reset();
+            _hasPendingSurrogate = false;
+        }
+
         _writer = writer;
     }
 
     /// <summary>Flushes pending encoder state and detaches the current target.</summary>
     public void Detach()
     {
-        if (_writer is not null)
+        if (_writer is not null && _hasPendingSurrogate)
             Flush();
         _writer = null;
+        _hasPendingSurrogate = false;
     }
 
-    public override void Write(char value) => Write(new ReadOnlySpan<char>(in value));
+    public override void Write(char value)
+    {
+        if (value < 0x80 && !_hasPendingSurrogate)
+        {
+            IBufferWriter<byte> writer = Target;
+            Span<byte> span = writer.GetSpan(1);
+            span[0] = (byte)value;
+            writer.Advance(1);
+            return;
+        }
+
+        Write(new ReadOnlySpan<char>(in value));
+    }
 
     public override void Write(string? value)
     {
@@ -72,19 +91,40 @@ public sealed class Utf8BufferTextWriter : TextWriter
             return;
 
         IBufferWriter<byte> writer = Target;
+        if (!_hasPendingSurrogate)
+        {
+            Span<byte> asciiSpan = writer.GetSpan(buffer.Length);
+            if (Ascii.FromUtf16(buffer, asciiSpan, out int asciiWritten) == OperationStatus.Done)
+            {
+                writer.Advance(asciiWritten);
+                return;
+            }
+
+            if (asciiWritten > 0)
+            {
+                writer.Advance(asciiWritten);
+                buffer = buffer.Slice(asciiWritten);
+            }
+        }
+
         // +4 covers a high surrogate carried over from the previous call.
         Span<byte> span = writer.GetSpan(Utf8NoBom.GetMaxByteCount(buffer.Length) + 4);
         int written = _encoder.GetBytes(buffer, span, flush: false);
         writer.Advance(written);
+        _hasPendingSurrogate = char.IsHighSurrogate(buffer[^1]);
     }
 
     public override void Flush()
     {
         IBufferWriter<byte> writer = Target;
+        if (!_hasPendingSurrogate)
+            return;
+
         Span<byte> span = writer.GetSpan(8);
         int written = _encoder.GetBytes(ReadOnlySpan<char>.Empty, span, flush: true);
         if (written > 0)
             writer.Advance(written);
+        _hasPendingSurrogate = false;
     }
 
     public override Task FlushAsync()

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -27,7 +28,7 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _logger;
     private readonly Channel<RendererLease> _pool;
-    private readonly RendererLease[] _leases;
+    private readonly int _poolSize;
     private readonly int _recycleAfter;
     private long _renderersCreated;
     private long _renderersDisposed;
@@ -46,6 +47,7 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         _scopeFactory = scopeFactory;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _logger = _loggerFactory.CreateLogger<PooledFragmentRenderer>();
+        _poolSize = poolSize;
         _recycleAfter = value.RecycleAfterRenders;
         _pool = Channel.CreateBounded<RendererLease>(new BoundedChannelOptions(poolSize)
         {
@@ -54,16 +56,12 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
             FullMode = BoundedChannelFullMode.Wait,
         });
 
-        _leases = new RendererLease[poolSize];
         for (int i = 0; i < poolSize; i++)
-        {
-            _leases[i] = new RendererLease();
-            _pool.Writer.TryWrite(_leases[i]);
-        }
+            _pool.Writer.TryWrite(new RendererLease());
     }
 
     /// <summary>Number of pooled renderers (each with its own DI scope).</summary>
-    public int PoolSize => _leases.Length;
+    public int PoolSize => _poolSize;
 
     /// <summary>Renders after which a lease's renderer is disposed and recreated.</summary>
     public int RecycleAfterRenders => _recycleAfter;
@@ -88,16 +86,13 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         try
         {
             HtmlRenderer renderer = EnsureRenderer(lease);
-            await renderer.Dispatcher.InvokeAsync(async () =>
-            {
-                // No ConfigureAwait(false) here: WriteHtmlTo must run on the renderer's dispatcher.
-                HtmlRootComponent root = await renderer.RenderComponentAsync<TComponent>(parameters);
-                root.WriteHtmlTo(destination);
-            }).ConfigureAwait(false);
+            lease.BeginRender(typeof(TComponent), parameters, destination);
+            await renderer.Dispatcher.InvokeAsync(lease.RenderToDestinationCallback).ConfigureAwait(false);
             faulted = false;
         }
         finally
         {
+            lease.ClearRenderState();
             await ReleaseAsync(lease, faulted).ConfigureAwait(false);
         }
     }
@@ -106,25 +101,14 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         where TComponent : IComponent
     {
         RendererLease lease = await AcquireAsync(ct).ConfigureAwait(false);
-        var buffer = new PooledByteBufferWriter(lease.BufferSizeHint);
+        PooledByteBufferWriter buffer = lease.Buffer;
         bool faulted = true;
         try
         {
+            buffer.Prepare(lease.BufferSizeHint);
             HtmlRenderer renderer = EnsureRenderer(lease);
-            Utf8BufferTextWriter writer = lease.Writer;
-            await renderer.Dispatcher.InvokeAsync(async () =>
-            {
-                writer.Reset(buffer);
-                try
-                {
-                    HtmlRootComponent root = await renderer.RenderComponentAsync<TComponent>(parameters);
-                    root.WriteHtmlTo(writer);
-                }
-                finally
-                {
-                    writer.Detach();
-                }
-            }).ConfigureAwait(false);
+            lease.BeginRender(typeof(TComponent), parameters);
+            await renderer.Dispatcher.InvokeAsync(lease.RenderToBufferCallback).ConfigureAwait(false);
 
             lease.ObserveRenderedSize(buffer.WrittenCount);
             faulted = false;
@@ -132,7 +116,8 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         }
         finally
         {
-            buffer.Dispose();
+            lease.ClearRenderState();
+            buffer.ResetOrShed(RendererLease.MaxBufferHint);
             await ReleaseAsync(lease, faulted).ConfigureAwait(false);
         }
     }
@@ -141,8 +126,59 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
     public async ValueTask<string> RenderToStringAsync<TComponent>(ParameterView parameters, CancellationToken ct)
         where TComponent : IComponent
     {
-        using PooledHtml html = await RenderToBufferAsync<TComponent>(parameters, ct).ConfigureAwait(false);
-        return html.ToHtmlString();
+        RendererLease lease = await AcquireAsync(ct).ConfigureAwait(false);
+        PooledByteBufferWriter buffer = lease.Buffer;
+        bool faulted = true;
+        try
+        {
+            buffer.Prepare(lease.BufferSizeHint);
+            HtmlRenderer renderer = EnsureRenderer(lease);
+            lease.BeginRender(typeof(TComponent), parameters);
+            await renderer.Dispatcher.InvokeAsync(lease.RenderToBufferCallback).ConfigureAwait(false);
+
+            int written = buffer.WrittenCount;
+            lease.ObserveRenderedSize(written);
+            string html = written == 0 ? string.Empty : Encoding.UTF8.GetString(buffer.WrittenSpan);
+            faulted = false;
+            return html;
+        }
+        finally
+        {
+            lease.ClearRenderState();
+            buffer.ResetOrShed(RendererLease.MaxBufferHint);
+            await ReleaseAsync(lease, faulted).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Renders directly into the lease's reusable buffer and copies once to an exact-size UTF-8 array for
+    /// <see cref="NoeFragmentCache"/>, avoiding intermediate <see cref="PooledHtml"/> and pool churn.
+    /// </summary>
+    internal async ValueTask<byte[]> RenderToOwnedBytesAsync<TComponent>(ParameterView parameters, CancellationToken ct)
+        where TComponent : IComponent
+    {
+        RendererLease lease = await AcquireAsync(ct).ConfigureAwait(false);
+        PooledByteBufferWriter buffer = lease.Buffer;
+        bool faulted = true;
+        try
+        {
+            buffer.Prepare(lease.BufferSizeHint);
+            HtmlRenderer renderer = EnsureRenderer(lease);
+            lease.BeginRender(typeof(TComponent), parameters);
+            await renderer.Dispatcher.InvokeAsync(lease.RenderToBufferCallback).ConfigureAwait(false);
+
+            int written = buffer.WrittenCount;
+            lease.ObserveRenderedSize(written);
+            byte[] copy = written == 0 ? [] : buffer.ToArray();
+            faulted = false;
+            return copy;
+        }
+        finally
+        {
+            lease.ClearRenderState();
+            buffer.ResetOrShed(RendererLease.MaxBufferHint);
+            await ReleaseAsync(lease, faulted).ConfigureAwait(false);
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -154,21 +190,37 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         // because TryWrite fails on the completed channel.
         _pool.Writer.TryComplete();
         while (_pool.Reader.TryRead(out RendererLease? lease))
-            await DisposeRendererAsync(lease).ConfigureAwait(false);
+            await DisposeLeaseAsync(lease).ConfigureAwait(false);
     }
 
     /// <summary>Synchronous disposal for hosts that dispose the container synchronously; nothing here needs a context.</summary>
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
-    private async ValueTask<RendererLease> AcquireAsync(CancellationToken ct)
+    private ValueTask<RendererLease> AcquireAsync(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
+        if (ct.IsCancellationRequested)
+            return ValueTask.FromCanceled<RendererLease>(ct);
+
+        if (_pool.Reader.TryRead(out RendererLease? lease))
+        {
+            if (IsDisposed)
+                return DisposeLeaseAndThrowAsync(lease);
+
+            return ValueTask.FromResult(lease);
+        }
+
+        return AcquireSlowAsync(ct);
+    }
+
+    private async ValueTask<RendererLease> AcquireSlowAsync(CancellationToken ct)
+    {
         try
         {
             RendererLease lease = await _pool.Reader.ReadAsync(ct).ConfigureAwait(false);
             if (IsDisposed)
             {
-                await DisposeRendererAsync(lease).ConfigureAwait(false);
+                await DisposeLeaseAsync(lease).ConfigureAwait(false);
                 throw new ObjectDisposedException(nameof(PooledFragmentRenderer));
             }
 
@@ -178,6 +230,12 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         {
             throw new ObjectDisposedException(nameof(PooledFragmentRenderer));
         }
+    }
+
+    private async ValueTask<RendererLease> DisposeLeaseAndThrowAsync(RendererLease lease)
+    {
+        await DisposeLeaseAsync(lease).ConfigureAwait(false);
+        throw new ObjectDisposedException(nameof(PooledFragmentRenderer));
     }
 
     private HtmlRenderer EnsureRenderer(RendererLease lease)
@@ -200,7 +258,25 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         }
     }
 
-    private async ValueTask ReleaseAsync(RendererLease lease, bool faulted)
+    private ValueTask ReleaseAsync(RendererLease lease, bool faulted)
+    {
+        if (!faulted && lease.Renderer is not null)
+        {
+            int nextCount = lease.RenderCount + 1;
+            if (nextCount < _recycleAfter)
+            {
+                lease.RenderCount = nextCount;
+                if (!IsDisposed && _pool.Writer.TryWrite(lease))
+                    return ValueTask.CompletedTask;
+
+                return DisposeLeaseAsync(lease);
+            }
+        }
+
+        return ReleaseSlowAsync(lease, faulted);
+    }
+
+    private async ValueTask ReleaseSlowAsync(RendererLease lease, bool faulted)
     {
         try
         {
@@ -222,7 +298,19 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         finally
         {
             if (IsDisposed || !_pool.Writer.TryWrite(lease))
-                await DisposeRendererAsync(lease).ConfigureAwait(false);
+                await DisposeLeaseAsync(lease).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask DisposeLeaseAsync(RendererLease lease)
+    {
+        try
+        {
+            await DisposeRendererAsync(lease).ConfigureAwait(false);
+        }
+        finally
+        {
+            lease.Buffer.Dispose();
         }
     }
 
@@ -257,30 +345,62 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
         }
     }
 
-    /// <summary>One pooled renderer slot. Only touched by the caller that holds it (or by pool disposal).</summary>
+    /// <summary>
+    /// One pooled renderer slot. Strictly exclusively owned by the single caller that dequeued it from
+    /// <see cref="_pool"/> (or by <see cref="DisposeAsync"/> once drained), with happens-before guaranteed by
+    /// <see cref="Channel{T}"/>, so no per-lease lock is needed.
+    /// </summary>
     private sealed class RendererLease
     {
-        private const int MinBufferHint = 1024;
-        private const int MaxBufferHint = 64 * 1024;
-        private readonly Lock _gate = new();
+        public const int MinBufferHint = 1024;
+        public const int MaxBufferHint = 64 * 1024;
+
         private AsyncServiceScope? _scope;
         private HtmlRenderer? _renderer;
         private int _bufferSizeHint = MinBufferHint;
+        private Type? _componentType;
+        private ParameterView _parameters;
+        private TextWriter? _destination;
 
-        public HtmlRenderer? Renderer
+        public RendererLease()
         {
-            get
-            {
-                lock (_gate)
-                    return _renderer;
-            }
+            RenderToBufferCallback = RenderToBufferOnDispatcherAsync;
+            RenderToDestinationCallback = RenderToDestinationOnDispatcherAsync;
         }
+
+        public HtmlRenderer? Renderer => _renderer;
 
         public int RenderCount { get; set; }
 
         public Utf8BufferTextWriter Writer { get; } = new();
 
+        public PooledByteBufferWriter Buffer { get; } = PooledByteBufferWriter.CreateReusable();
+
+        public Func<Task> RenderToBufferCallback { get; }
+
+        public Func<Task> RenderToDestinationCallback { get; }
+
         public int BufferSizeHint => _bufferSizeHint;
+
+        public void BeginRender(Type componentType, ParameterView parameters)
+        {
+            _componentType = componentType;
+            _parameters = parameters;
+        }
+
+        public void BeginRender(Type componentType, ParameterView parameters, TextWriter destination)
+        {
+            _componentType = componentType;
+            _parameters = parameters;
+            _destination = destination;
+        }
+
+        public void ClearRenderState()
+        {
+            _componentType = null;
+            _parameters = default;
+            _destination = null;
+        }
 
         public void ObserveRenderedSize(int bytes)
         {
@@ -292,24 +412,91 @@ public sealed class PooledFragmentRenderer : IRazorFragmentRenderer, IAsyncDispo
 
         public void Attach(AsyncServiceScope scope, HtmlRenderer renderer)
         {
-            lock (_gate)
-            {
-                _scope = scope;
-                _renderer = renderer;
-                RenderCount = 0;
-            }
+            _scope = scope;
+            _renderer = renderer;
+            RenderCount = 0;
         }
 
         public (HtmlRenderer? Renderer, AsyncServiceScope? Scope) Detach()
         {
-            lock (_gate)
+            var detached = (_renderer, _scope);
+            _renderer = null;
+            _scope = null;
+            RenderCount = 0;
+            return detached;
+        }
+
+        private Task RenderToBufferOnDispatcherAsync()
+        {
+            HtmlRenderer renderer = _renderer!;
+            Type componentType = _componentType!;
+            ParameterView parameters = _parameters;
+            _componentType = null;
+            _parameters = default;
+
+            HtmlRootComponent root = renderer.BeginRenderingComponent(componentType, parameters);
+            Task quiescence = root.QuiescenceTask;
+            if (quiescence.IsCompletedSuccessfully)
             {
-                var detached = (_renderer, _scope);
-                _renderer = null;
-                _scope = null;
-                RenderCount = 0;
-                return detached;
+                WriteToBuffer(root);
+                return Task.CompletedTask;
             }
+
+            if (quiescence.IsFaulted || quiescence.IsCanceled)
+                return quiescence;
+
+            return FinishRenderToBufferAsync(root, quiescence);
+        }
+
+        private async Task FinishRenderToBufferAsync(HtmlRootComponent root, Task quiescence)
+        {
+            // No ConfigureAwait(false) here: WriteHtmlTo must run on the renderer's dispatcher.
+            await quiescence;
+            WriteToBuffer(root);
+        }
+
+        private void WriteToBuffer(HtmlRootComponent root)
+        {
+            Writer.Reset(Buffer);
+            try
+            {
+                root.WriteHtmlTo(Writer);
+            }
+            finally
+            {
+                Writer.Detach();
+            }
+        }
+
+        private Task RenderToDestinationOnDispatcherAsync()
+        {
+            HtmlRenderer renderer = _renderer!;
+            Type componentType = _componentType!;
+            ParameterView parameters = _parameters;
+            TextWriter destination = _destination!;
+            _componentType = null;
+            _parameters = default;
+            _destination = null;
+
+            HtmlRootComponent root = renderer.BeginRenderingComponent(componentType, parameters);
+            Task quiescence = root.QuiescenceTask;
+            if (quiescence.IsCompletedSuccessfully)
+            {
+                root.WriteHtmlTo(destination);
+                return Task.CompletedTask;
+            }
+
+            if (quiescence.IsFaulted || quiescence.IsCanceled)
+                return quiescence;
+
+            return FinishRenderToDestinationAsync(root, quiescence, destination);
+        }
+
+        private static async Task FinishRenderToDestinationAsync(HtmlRootComponent root, Task quiescence, TextWriter destination)
+        {
+            // No ConfigureAwait(false) here: WriteHtmlTo must run on the renderer's dispatcher.
+            await quiescence;
+            root.WriteHtmlTo(destination);
         }
     }
 }
