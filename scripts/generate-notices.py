@@ -328,6 +328,31 @@ def is_license_allowed(expr: str | None, allowed_set: set[str]) -> tuple[bool, s
     return False, "; ".join(branch_errors) if branch_errors else f"disallowed license '{cleaned}'"
 
 
+def check_entry_license(
+    repo_root: Path, section: str, entry: dict[str, Any], allowed_set: set[str]
+) -> tuple[bool, str]:
+    license_id = entry.get("resolvedLicense")
+    if license_id != "OFL-1.1":
+        return is_license_allowed(license_id, allowed_set)
+
+    # Keep the font exception out of the general dependency allowlist.
+    path = Path(entry.get("path") or "")
+    if (
+        section != "jsAssets"
+        or not entry.get("vendored")
+        or path.suffix != ".woff2"
+        or not path.is_relative_to("src/Noe.Web/wwwroot/fonts")
+        or ".." in path.parts
+    ):
+        return False, "OFL-1.1 is limited to bundled WOFF2 fonts"
+    license_file = path.with_name("OFL.txt")
+    if entry.get("licenseFile") != license_file.as_posix() or not (repo_root / license_file).is_file():
+        return False, f"missing bundled font license {license_file}"
+    if "SIL OPEN FONT LICENSE Version 1.1" not in (repo_root / license_file).read_text(encoding="utf-8"):
+        return False, f"expected SIL OFL 1.1 text in {license_file}"
+    return True, "allowed"
+
+
 def sha256_file(path: Path) -> tuple[str, int]:
     data = path.read_bytes()
     return hashlib.sha256(data).hexdigest(), len(data)
@@ -416,7 +441,7 @@ def validate_inventory(
             license_counts[resolved] += 1
 
         if is_redist or enforce_all:
-            ok, reason = is_license_allowed(resolved, allowed_set)
+            ok, reason = check_entry_license(repo_root, section, entry, allowed_set)
             if not ok:
                 disallowed_redistributables += 1
                 errors.append(f"DISALLOWED LICENSE in {section}/{eid} ({resolved}): {reason}")
@@ -751,7 +776,7 @@ def refresh_inventory(
     disallowed_count = 0
     for section in ("nugetPackages", "vendoredAndPortedRepos", "jsAssets", "nativeAndRuntimeAssets"):
         for entry in inventory.get(section, []):
-            ok, _ = is_license_allowed(entry.get("resolvedLicense"), allowed_set)
+            ok, _ = check_entry_license(repo_root, section, entry, allowed_set)
             entry["disallowed"] = not ok
             if not ok:
                 disallowed_count += 1

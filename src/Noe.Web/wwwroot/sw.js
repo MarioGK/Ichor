@@ -2,13 +2,21 @@
  * Strictly bypasses real-time streams, commands, uploads, webhooks, APIs, auth, and all non-GET requests.
  */
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const SHELL_CACHE = `noe-shell-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
 const SHELL_ASSETS = [
   '/css/tokens.css',
   '/css/noe.css',
+  '/fonts/instrument-sans/instrument-sans-latin-ext-wght-normal.woff2',
+  '/fonts/instrument-sans/instrument-sans-latin-wght-normal.woff2',
+  '/fonts/instrument-sans/instrument-sans-latin-ext-wght-italic.woff2',
+  '/fonts/instrument-sans/instrument-sans-latin-wght-italic.woff2',
+  '/fonts/jetbrains-mono/jetbrains-mono-latin-ext-wght-normal.woff2',
+  '/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2',
+  '/fonts/jetbrains-mono/jetbrains-mono-latin-ext-wght-italic.woff2',
+  '/fonts/jetbrains-mono/jetbrains-mono-latin-wght-italic.woff2',
   '/js/datastar-1.0.5.js',
   '/js/offline.js',
   '/offline.html',
@@ -31,6 +39,7 @@ const BYPASS_PREFIXES = [
 
 const SHELL_PREFIXES = [
   '/css/',
+  '/fonts/',
   '/js/',
   '/icons/',
 ];

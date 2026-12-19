@@ -13,7 +13,7 @@ public static class OledAccentPalette
 {
     public static IReadOnlyList<OledAccentEntry> All { get; } =
     [
-        new("--noe-accent-violet", "#7c5cff", "#000000"),
+        new("--noe-accent-cobalt", "#588bff", "#000000"),
         new("--noe-accent-blue", "#3d9cff", "#000000"),
         new("--noe-accent-cyan", "#22d3ee", "#000000"),
         new("--noe-accent-mint", "#2ee59d", "#000000"),
@@ -22,7 +22,7 @@ public static class OledAccentPalette
         new("--noe-accent-orange", "#ff8a3d", "#000000"),
         new("--noe-accent-red", "#ff4f5e", "#000000"),
         new("--noe-accent-pink", "#ff3ea5", "#000000"),
-        new("--noe-accent-fuchsia", "#e879f9", "#000000"),
+        new("--noe-accent-coral", "#ff795f", "#000000"),
     ];
 
     private static readonly Dictionary<string, OledAccentEntry> ByToken =
@@ -43,7 +43,7 @@ public static class OledAccentPalette
     }
 
     /// <summary>
-    /// Resolves a token name (<c>--noe-accent-violet</c>) or hex color (<c>#7c5cff</c>) to its canonical palette entry.
+    /// Resolves a token name (<c>--noe-accent-cobalt</c>) or hex color (<c>#588bff</c>) to its canonical palette entry.
     /// </summary>
     public static bool TryResolve(string? accentToken, out OledAccentEntry? entry)
     {
@@ -51,7 +51,14 @@ public static class OledAccentPalette
         if (string.IsNullOrWhiteSpace(accentToken))
             return false;
 
+        // Keep existing assignments usable without returning retired tokens to new callers.
         var trimmed = accentToken.Trim();
+        trimmed = trimmed.ToLowerInvariant() switch
+        {
+            "violet" or "--noe-accent-violet" or "#7c5cff" or "#5e3be0" => "--noe-accent-cobalt",
+            "fuchsia" or "--noe-accent-fuchsia" or "#e879f9" or "#9619a3" => "--noe-accent-coral",
+            _ => trimmed
+        };
         return ByToken.TryGetValue(trimmed, out entry) || ByHex.TryGetValue(trimmed, out entry);
     }
 

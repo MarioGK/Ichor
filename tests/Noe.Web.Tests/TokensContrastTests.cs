@@ -13,12 +13,13 @@ public sealed partial class TokensContrastTests
         "--noe-bg",
         "--noe-surface-1",
         "--noe-surface-2",
-        "--noe-surface-3"
+        "--noe-surface-3",
+        "--noe-surface-hover"
     ];
 
     private static readonly string[] ProjectAccentNames =
     [
-        "violet",
+        "cobalt",
         "blue",
         "cyan",
         "mint",
@@ -27,7 +28,7 @@ public sealed partial class TokensContrastTests
         "orange",
         "red",
         "pink",
-        "fuchsia"
+        "coral"
     ];
 
     private static readonly string[] SemanticForegroundTokens =
@@ -61,7 +62,7 @@ public sealed partial class TokensContrastTests
         Assert.Equal("#2a2a2a", ResolveHex(tokens, "--noe-border-strong"));
         Assert.Equal("#ededed", ResolveHex(tokens, "--noe-text"));
         Assert.Equal("#9a9a9a", ResolveHex(tokens, "--noe-text-muted"));
-        Assert.Equal("#6b6b6b", ResolveHex(tokens, "--noe-text-faint"));
+        Assert.Equal("#858585", ResolveHex(tokens, "--noe-text-faint"));
     }
 
     [Fact]
@@ -92,7 +93,7 @@ public sealed partial class TokensContrastTests
                 ResolveHex(tokens, "--noe-text-faint"),
                 surface,
                 bg,
-                UiAccentAndLargeTextMinContrast);
+                NormalTextMinContrast);
         }
     }
 
@@ -101,7 +102,7 @@ public sealed partial class TokensContrastTests
     {
         var tokens = LoadThemeTokens().Oled;
 
-        AssertAccentSet(tokens, "OLED", minContrastOnElevatedSurfaces: UiAccentAndLargeTextMinContrast);
+        AssertAccentSet(tokens, "OLED");
     }
 
     [Fact]
@@ -164,7 +165,7 @@ public sealed partial class TokensContrastTests
     {
         var tokens = LoadThemeTokens().Light;
 
-        AssertAccentSet(tokens, "Light", minContrastOnElevatedSurfaces: NormalTextMinContrast);
+        AssertAccentSet(tokens, "Light");
     }
 
     [Fact]
@@ -185,6 +186,40 @@ public sealed partial class TokensContrastTests
                     ResolveHex(tokens, surface),
                     NormalTextMinContrast);
             }
+        }
+    }
+
+    [Fact]
+    public void ActionsAndFocus_AreThemeOwnedAndLegibleAcrossSurfaces()
+    {
+        var (oled, light) = LoadThemeTokens();
+        foreach (var (theme, action, ink) in new[] { (oled, "#3d9cff", "#000000"), (light, "#0960bd", "#ffffff") })
+        {
+            Assert.Equal(action, ResolveHex(theme, "--noe-action"));
+            Assert.Equal(action, ResolveHex(theme, "--noe-accent"));
+            Assert.Equal(ink, ResolveHex(theme, "--noe-action-contrast"));
+            AssertContrast("Button", ink, "action", action, NormalTextMinContrast);
+            theme["--noe-accent"] = "#808080";
+            Assert.Equal(action, ResolveHex(theme, "--noe-focus-ring"));
+            foreach (var surface in SurfaceTokens)
+            {
+                var bg = ResolveHex(theme, surface);
+                AssertContrast("Link", action, surface, bg, NormalTextMinContrast);
+                AssertContrast("Focus", ResolveHex(theme, "--noe-focus-ring"), surface, bg, UiAccentAndLargeTextMinContrast);
+            }
+        }
+    }
+
+    [Fact]
+    public void OledPalette_ExactlyMatchesAssignableProjectBotColors()
+    {
+        var tokens = LoadThemeTokens().Oled;
+        var palette = Noe.Agents.Bot.OledAccentPalette.All;
+        Assert.Equal(ProjectAccentNames.Select(name => $"--noe-accent-{name}"), palette.Select(entry => entry.Token));
+        foreach (var entry in palette)
+        {
+            Assert.Equal(entry.Hex, ResolveHex(tokens, entry.Token));
+            Assert.Equal(entry.ContrastHex, ResolveHex(tokens, $"{entry.Token}-contrast"));
         }
     }
 
@@ -220,8 +255,7 @@ public sealed partial class TokensContrastTests
 
     private static void AssertAccentSet(
         IReadOnlyDictionary<string, string> tokens,
-        string themeLabel,
-        double minContrastOnElevatedSurfaces)
+        string themeLabel)
     {
         var defaultAccent = ResolveHex(tokens, "--noe-accent");
         var defaultContrast = ResolveHex(tokens, "--noe-accent-contrast");
@@ -253,33 +287,15 @@ public sealed partial class TokensContrastTests
                 accentHex,
                 NormalTextMinContrast);
 
-            AssertContrast(
-                $"{themeLabel} {tokenName}",
-                accentHex,
-                "--noe-bg",
-                ResolveHex(tokens, "--noe-bg"),
-                NormalTextMinContrast);
-
-            AssertContrast(
-                $"{themeLabel} {tokenName}",
-                accentHex,
-                "--noe-surface-1",
-                ResolveHex(tokens, "--noe-surface-1"),
-                NormalTextMinContrast);
-
-            AssertContrast(
-                $"{themeLabel} {tokenName}",
-                accentHex,
-                "--noe-surface-2",
-                ResolveHex(tokens, "--noe-surface-2"),
-                minContrastOnElevatedSurfaces);
-
-            AssertContrast(
-                $"{themeLabel} {tokenName}",
-                accentHex,
-                "--noe-surface-3",
-                ResolveHex(tokens, "--noe-surface-3"),
-                minContrastOnElevatedSurfaces);
+            foreach (var surface in SurfaceTokens)
+            {
+                AssertContrast(
+                    $"{themeLabel} {tokenName}",
+                    accentHex,
+                    surface,
+                    ResolveHex(tokens, surface),
+                    NormalTextMinContrast);
+            }
         }
     }
 
