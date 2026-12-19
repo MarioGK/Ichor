@@ -27,14 +27,23 @@ internal sealed partial class ClaudeTranscript
     // Unknown preservation bounds require the conservative attachment budget.
     private Guid[]? Retained(Guid[] tail)
     {
-        var metadata = Chain.Last(r => r.IsBoundary).Data["compactMetadata"]!;
+        var boundary = ParseRowObject(Chain.Last(r => r.IsBoundary));
+        var metadata = boundary["compactMetadata"]!;
         var preserved = metadata["preservedMessages"];
         var ids = preserved?["allUuids"] ?? preserved?["uuids"];
         if (ids is null)
             return preserved != null || metadata["preservedSegment"] != null ? null : tail;
         var keep = ids.AsArray().Select(Uuid).ToHashSet();
-        var from = Rows.Where(r => keep.Contains(r.Id)).Select(r => r.Data["forkedFrom"]?["messageUuid"]).ToList();
-        return from.Count == keep.Count && from.All(n => n != null) ? [.. from.Select(Uuid), .. tail] : null;
+        var from = new List<Guid>(keep.Count);
+        foreach (var r in Rows)
+        {
+            if (!keep.Contains(r.Id))
+                continue;
+            if (r.ForkedFromMessageUuid is not { } original)
+                return null;
+            from.Add(original);
+        }
+        return from.Count == keep.Count ? [.. from, .. tail] : null;
     }
 
     private sealed class Siblings
@@ -90,7 +99,7 @@ internal sealed partial class ClaudeTranscript
             ordered.Add(row);
             if (!groups.TryGetValue(row, out var group))
                 continue;
-            ordered.AddRange(group.Calls.OrderBy(r => r.Timestamp, StringComparer.Ordinal));
+            ordered.AddRange(group.Calls.OrderBy(GetTimestamp, StringComparer.Ordinal));
             var results = group.Direct.OrderBy(r => assistants[r.Parent!.Value].Index).ToList();
             answered.UnionWith(results.SelectMany(r => r.Results));
             foreach (var linked in group.Linked)
@@ -100,7 +109,7 @@ internal sealed partial class ClaudeTranscript
                 answered.UnionWith(linked.Results);
                 results.Add(linked);
             }
-            ordered.AddRange(results.OrderBy(r => r.Timestamp, StringComparer.Ordinal));
+            ordered.AddRange(results.OrderBy(GetTimestamp, StringComparer.Ordinal));
         }
 
         var pending = new HashSet<string>();
@@ -124,7 +133,7 @@ internal sealed partial class ClaudeTranscript
         {
             var id = generate();
             Require(id.Version == 4 && reserved.Add(id));
-            var data = row.Data.DeepClone().AsObject();
+            var data = ParseRowObject(row);
             data["uuid"] = id.ToString();
             data["parentUuid"] = parent?.ToString();
             data["sessionId"] = copyId.ToString();
@@ -132,7 +141,7 @@ internal sealed partial class ClaudeTranscript
             data.Remove("logicalParentUuid");
             if (data.Remove("sourceToolAssistantUUID", out var assistant) && mapped.TryGetValue(Uuid(assistant), out var tool))
                 data["sourceToolAssistantUUID"] = tool.ToString();
-            if (copy == null)
+            if (copy == null && row.HasBackgroundTaskId)
                 Detach(data, sourceId);
             mapped.Add(row.Id, id);
             parent = id;

@@ -65,11 +65,24 @@ public sealed partial class ClaudeCompactionBridge
         VerifyVersion(cliVersion);
         var copy = new ClaudeTranscript(jsonl, copySessionId, _versions);
         copy.RequireUnused(sourceSessionId, cut, _title, cleanup: false, requireSummary: false);
-        var lines = jsonl.Split('\n');
+        StringBuilder? sb = null;
+        int copied = 0;
         foreach (var row in copy.Rows)
-            if (ClaudeTranscript.Detach(row.Data, sourceSessionId))
-                lines[row.Index] = row.Data.ToJsonString();
-        return string.Join('\n', lines);
+        {
+            if (row.Type != "user" || row.ForkedFromSessionId != sourceSessionId || !row.HasBackgroundTaskId)
+                continue;
+            var data = copy.ParseRowObject(row);
+            if (!ClaudeTranscript.Detach(data, sourceSessionId))
+                continue;
+            sb ??= new StringBuilder(jsonl.Length);
+            sb.Append(jsonl, copied, row.RawStart - copied);
+            sb.Append(data.ToJsonString());
+            copied = row.RawStart + row.RawLength;
+        }
+        if (sb is null)
+            return jsonl;
+        sb.Append(jsonl, copied, jsonl.Length - copied);
+        return sb.ToString();
     });
 
     public ClaudeResult<ClaudeFork> Prepare(string cliVersion, ThreadId threadId, OwnerEpoch ownerEpoch,
@@ -86,7 +99,7 @@ public sealed partial class ClaudeCompactionBridge
                 FallbackReason.AdoptionConflict);
 
         var bytes = File.ReadAllBytes(sourcePath);
-        var source = new ClaudeTranscript(Utf8.GetString(bytes), sourceSessionId, _versions);
+        var source = new ClaudeTranscript(bytes, sourceSessionId, _versions);
         var cut = source.CutPoint();
         var rows = source.Rechain(source.ForkRows(cut), sourceSessionId, id, _generate);
         var forkBytes = Render(rows.Append(new JsonObject
@@ -127,7 +140,7 @@ public sealed partial class ClaudeCompactionBridge
 
     private ClaudeTranscript ReadCopy(ClaudeFork fork, byte[] bytes, bool cleanup = false)
     {
-        var copy = new ClaudeTranscript(Utf8.GetString(bytes), fork.CopySessionId, _versions);
+        var copy = new ClaudeTranscript(bytes, fork.CopySessionId, _versions);
         copy.RequireUnused(fork.SourceSessionId, fork.CutPoint, _title, cleanup, requireSummary: !cleanup);
         // Our fork writer never emits sidechains. A later sidechain is unconfirmed work.
         Require(!copy.Rows.Any(r => r.Sidechain) && bytes.Length >= fork.ForkLength &&
@@ -141,7 +154,7 @@ public sealed partial class ClaudeCompactionBridge
         // Only append-only growth may occur between the fork and the settled read.
         Require(bytes.Length >= fork.SourceLength && Sha256Digest.Compute(bytes.AsSpan(0, fork.SourceLength)) == fork.SourceDigest,
             FallbackReason.FileChanged);
-        return new ClaudeTranscript(Utf8.GetString(bytes), fork.SourceSessionId, _versions, live);
+        return new ClaudeTranscript(bytes, fork.SourceSessionId, _versions, live);
     }
 
     public ClaudeResult<ClaudeTail> Preview(Guid copySessionId) => Try(() =>
