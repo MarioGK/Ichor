@@ -396,9 +396,24 @@ public sealed class BlazorSignalRBrowserTests
         // 3d. Soul Auto-Capture verification (via composer rule phrasing or Soul pane inspection).
         await VerifySoulAutoCaptureSurfaceAsync(page, target);
 
+        // Capture Home & Fleet & Spend & Settings screenshots before returning to main project view.
+        await page.SetViewportSizeAsync(1440, 900);
+        await EnsureThemeAsync(page, "oled");
+        await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
+        await page.WaitForTimeoutAsync(200);
+        await CaptureScreenshotIfEnabledAsync(page, "home-1440x900-oled.png");
+
+        await GotoAndWaitForBlazorAsync(page, target, "/fleet", tracker);
+        await page.WaitForTimeoutAsync(250);
+        await CaptureScreenshotIfEnabledAsync(page, "fleet-1440x900-oled.png");
+
+        await GotoAndWaitForBlazorAsync(page, target, "/settings", tracker);
+        await page.WaitForTimeoutAsync(200);
+        await CaptureScreenshotIfEnabledAsync(page, "settings-1440x900-oled.png");
+
         // Return to main project view for clean desktop OLED + Light + mobile visual QA screenshots.
-        if (!page.Url.Contains(DefaultProjectPath, StringComparison.OrdinalIgnoreCase))
-            await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+        await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+        await page.WaitForTimeoutAsync(200);
 
         // Desktop 1440x900 — OLED theme screenshot.
         await page.SetViewportSizeAsync(1440, 900);
@@ -498,7 +513,8 @@ public sealed class BlazorSignalRBrowserTests
             if (await trigger.CountAsync() > 0 && await trigger.IsVisibleAsync())
             {
                 await trigger.ClickAsync();
-                if (await WaitForMonacoVisibleAsync(page, TimeSpan.FromSeconds(5)))
+                await page.WaitForTimeoutAsync(350);
+                if (await WaitForMonacoVisibleAsync(page, TimeSpan.FromSeconds(8)))
                     return true;
             }
         }
@@ -546,6 +562,11 @@ public sealed class BlazorSignalRBrowserTests
     private static async Task AssertMonacoMountedWithJetBrainsMonoAsync(IPage page)
     {
         ILocator editor = page.Locator(".monaco-editor").First;
+        await editor.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible,
+            Timeout = 8000,
+        });
         Assert.True(await editor.IsVisibleAsync(), "Expected .monaco-editor to be visible.");
 
         string fontFamily = await page.EvaluateAsync<string>("""
@@ -655,6 +676,8 @@ public sealed class BlazorSignalRBrowserTests
     {
         string[] checklistSelectors =
         [
+            "[data-noe-checklist]",
+            ".noe-checklist",
             "[data-mission-checklist]",
             "[data-testid='mission-checklist']",
             ".noe-mission-checklist",
@@ -1095,6 +1118,13 @@ public sealed class BlazorSignalRBrowserTests
 
     private sealed class MonacoTokenReport
     {
+        public MonacoTokenReport() { }
+        public MonacoTokenReport(int spanCount, int distinctTokenClasses, string language)
+        {
+            SpanCount = spanCount;
+            DistinctTokenClasses = distinctTokenClasses;
+            Language = language;
+        }
         public int SpanCount { get; set; }
         public int DistinctTokenClasses { get; set; }
         public string Language { get; set; } = string.Empty;

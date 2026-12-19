@@ -883,8 +883,9 @@
 
 .noe-botpage__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--noe-space-3);
+  gap: var(--noe-space-2) var(--noe-space-3);
   padding: var(--noe-space-3) var(--noe-space-4);
   border-bottom: 1px solid var(--noe-border);
   background: var(--noe-bg);
@@ -896,8 +897,8 @@
 }
 
 .noe-botpage__titles {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 200px;
+  min-width: 180px;
 }
 
 .noe-botpage__title {
@@ -2028,7 +2029,7 @@ button.noe-mstep__box:not(:disabled):hover {
 .noe-sidepane__tab {
   flex: none;
   height: 30px;
-  padding: 0 var(--noe-space-2);
+  padding: 0 7px;
   border-radius: var(--noe-radius-sm);
   color: var(--noe-text-muted);
   font-size: var(--noe-text-xs);
@@ -2048,8 +2049,18 @@ button.noe-mstep__box:not(:disabled):hover {
 .noe-sidepane__close {
   position: sticky;
   right: 0;
+  z-index: 2;
+  flex: none;
   margin-left: auto;
   background: var(--noe-surface-1);
+  box-shadow: -8px 0 8px var(--noe-surface-1);
+}
+
+/* Suppress harsh mouse/programmatic FocusOnNavigate outline on h1/main while keeping keyboard :focus-visible */
+h1[tabindex="-1"]:focus:not(:focus-visible),
+main[tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .noe-sidepane__panel {

@@ -287,7 +287,10 @@
             content = await files.ReadFileAsync(viewer, project.ProjectId, path);
         if (_disposed || load != _fileLoad || scope != State.ProjectScope)
             return;
-        content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown ?? string.Empty;
+        content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown;
+        if (content is null && _detail?.DiffFiles.FirstOrDefault(d => d.Path == path) is { } diff)
+            content = NoeDiffText.Reconstruct(diff).Modified;
+        content ??= string.Empty;
         State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), content, "drive"));
     }
 
