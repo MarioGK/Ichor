@@ -65,8 +65,13 @@ public sealed partial class LiveBotSoulStore(SqliteLiveWorkspaceStore store)
     public BotSoulSnapshot Get(WorkspaceId workspace, ProjectId project)
     {
         using var db = _schema.Open();
-        if (ReadSoul(db, workspace, project) is { } existing)
-            return Snapshot(db, workspace, project, existing);
+        using (new DeferredRead(db))
+        {
+            if (ReadSoul(db, workspace, project) is { } existing)
+                return Snapshot(db, workspace, project, existing);
+        }
+
+        // Start a fresh write transaction for first access. EnsureSoul tolerates a concurrent insert.
         using var tx = db.Begin();
         EnsureSoul(db, workspace, project, null);
         var snapshot = Snapshot(db, workspace, project, ReadSoul(db, workspace, project)!);
@@ -74,7 +79,8 @@ public sealed partial class LiveBotSoulStore(SqliteLiveWorkspaceStore store)
         return snapshot;
     }
 
-    public BotSoulSnapshot Update(WorkspaceId workspace, ProjectId project, string? soulMarkdown, string? instructionsMarkdown, string? actor)
+    public BotSoulSnapshot Update(WorkspaceId workspace, ProjectId project, string? soulMarkdown, string? instructionsMarkdown, string? actor,
+        long? expectedRevision = null)
     {
         if (soulMarkdown is { Length: > MaxMarkdownChars } || instructionsMarkdown is { Length: > MaxMarkdownChars })
             throw new BotIntelligenceException("markdown_too_large", 413);
@@ -82,6 +88,8 @@ public sealed partial class LiveBotSoulStore(SqliteLiveWorkspaceStore store)
         using var tx = db.Begin();
         EnsureSoul(db, workspace, project, actor);
         var row = ReadSoul(db, workspace, project)!;
+        if (expectedRevision is { } expected && row.Revision != expected)
+            throw new BotIntelligenceException("revision_conflict", 409);
         string soul = soulMarkdown is null ? row.Soul : Normalize(soulMarkdown);
         string instructions = instructionsMarkdown is null ? row.Instructions : Normalize(instructionsMarkdown);
         instructions = Render(instructions, ActiveRules(db, workspace, project));
@@ -302,6 +310,20 @@ public sealed class BotIntelligenceException(string code, int status = 400) : Ex
 {
     public string Code { get; } = code;
     public int Status { get; } = status;
+}
+
+/// <summary>Scopes a consistent read without reserving SQLite's writer slot like Unit.Begin does.</summary>
+internal sealed class DeferredRead : IDisposable
+{
+    private readonly SqliteLiveWorkspaceStore.Unit _db;
+
+    internal DeferredRead(SqliteLiveWorkspaceStore.Unit db)
+    {
+        _db = db;
+        db.Execute("BEGIN DEFERRED");
+    }
+
+    public void Dispose() => _db.Execute("ROLLBACK");
 }
 
 /// <summary>Idempotent schema for the Bot Intelligence tables in the shared live SQLite database.</summary>

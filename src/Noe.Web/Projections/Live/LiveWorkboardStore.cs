@@ -54,12 +54,28 @@ public sealed class LiveWorkboardStore
         db.Text("SELECT thread_id FROM app_threads WHERE workspace_id=$0 AND project_id=$1 AND kind='Bot'",
             ws.Value, project.Value) is { } id ? db.Thread(id, ws) : null;
 
-    internal WorkboardSnapshot? Snapshot(WorkspaceId ws, ProjectId project) => _store.Write(db =>
-        Bot(db, ws, project) is { } bot ? Snapshot(db, bot) : null);
-
-    private WorkboardSnapshot Snapshot(Unit db, LiveThread bot)
+    internal WorkboardSnapshot? Snapshot(WorkspaceId ws, ProjectId project)
     {
-        var repos = _repos.List(db, bot.Workspace, bot.Project);
+        using (var db = _store.Open())
+        using (new DeferredRead(db))
+        {
+            if (Bot(db, ws, project) is not { } bot) return null;
+            // LiveProjectRepoStore.List also writes, even when the primary repo already exists.
+            var repos = db.Query("""
+                SELECT repo_id,alias,local_path,remote_url,default_branch,is_primary,created_at_utc
+                FROM app_project_repos WHERE workspace_id=$0 AND project_id=$1 ORDER BY is_primary DESC,created_at_utc,rowid
+                """, r => new ProjectRepoSummary(r.GetString(0), project, r.GetString(1), r.GetString(2), r.Optional(3),
+                    r.GetString(4), r.GetBoolean(5), r.Date(6)), ws.Value, project.Value);
+            if (repos.Count > 0 || string.IsNullOrEmpty(bot.Repo?.Trim(' ')))
+                return Snapshot(db, bot, repos);
+        }
+
+        // Only legacy projects with a path and no repo rows need a write. Recheck under the writer lock.
+        return _store.Write(db => Bot(db, ws, project) is { } bot ? Snapshot(db, bot, _repos.List(db, ws, project)) : null);
+    }
+
+    private static WorkboardSnapshot Snapshot(Unit db, LiveThread bot, List<ProjectRepoSummary> repos)
+    {
         var items = db.Query(Select + " AND project_id=$1 ORDER BY created_at_utc,rowid", Read, bot.Workspace.Value, bot.Project.Value);
         var compacted = db.Number("""
             SELECT max(created_at_ms) FROM app_audit_log WHERE workspace_id=$0 AND target=$1 AND action='bot.compacted'
@@ -78,7 +94,7 @@ public sealed class LiveWorkboardStore
     {
         if (Bot(db, ws, project) is not { } bot || bot.Id != thread) throw new KeyNotFoundException();
         db.Audit(ws, null, "Project Bot", "bot.compacted", thread.Value, _store.Now);
-        return Snapshot(db, bot);
+        return Snapshot(db, bot, _repos.List(db, ws, project));
     });
 
     private static void RequireEditor(ViewerContext viewer)

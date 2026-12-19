@@ -115,12 +115,13 @@ public sealed class LiveRoutineStore(SqliteLiveWorkspaceStore store)
     {
         using var db = _schema.Open();
         using var tx = db.Begin();
-        int changed = db.Execute("""
+        db.Execute("""
             UPDATE app_bot_routines SET last_run_at_ms=$3, last_outcome=$4, revision=revision+1, updated_at_ms=$5
             WHERE workspace_id=$0 AND project_id=$1 AND routine_id=$2 AND deleted=0
+              AND (last_run_at_ms IS NULL OR last_run_at_ms <= $3)
             """, workspace.Value, project.Value, routineId, at.ToUnixTimeMilliseconds(), RuleIntentDetector.Truncate(outcome, 1_000), store.Now);
-        if (changed == 0) return null;
-        var routine = Routines(db, "r.workspace_id=$0 AND r.project_id=$1 AND r.routine_id=$2", workspace.Value, project.Value, routineId).Single();
+        // A late completion still refers to a live routine. Return its newer state instead of reporting it missing.
+        var routine = Routines(db, "r.workspace_id=$0 AND r.project_id=$1 AND r.routine_id=$2", workspace.Value, project.Value, routineId).SingleOrDefault();
         tx.Commit();
         return routine;
     }

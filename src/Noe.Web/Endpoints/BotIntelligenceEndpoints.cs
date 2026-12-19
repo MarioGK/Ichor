@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -43,8 +44,16 @@ public static class BotIntelligenceEndpoints
             Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.GetSoulAsync(viewer, pid, ct))));
 
         group.MapPut("/soul", (HttpContext http, string projectId) =>
-            RunWithBody<UpdateBotSoulRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                Ok(await svc.UpdateSoulAsync(viewer, pid, body, ct))));
+            RunWithBody<SoulUpdateBody>(http, projectId, async (svc, viewer, pid, body, ct) =>
+            {
+                var request = new UpdateBotSoulRequest(body.SoulMarkdown, body.InstructionsMarkdown);
+                var expected = ExpectedRevision(http.Request, body.ExpectedRevision);
+                if (expected is null)
+                    return Ok(await svc.UpdateSoulAsync(viewer, pid, request, ct));
+                if (svc is not BotIntelligenceService live)
+                    return Error(StatusCodes.Status503ServiceUnavailable, "revision_check_unavailable");
+                return Ok(await live.UpdateSoulAsync(viewer, pid, request, expected, ct));
+            }));
 
         group.MapPost("/soul/rules", (HttpContext http, string projectId) =>
             RunWithBody<CreateBotRuleRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
@@ -97,6 +106,26 @@ public static class BotIntelligenceEndpoints
                 await svc.DeleteSkillAsync(viewer, pid, skillId, ct) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
 
         return app;
+    }
+
+    private sealed record SoulUpdateBody(string? SoulMarkdown, string? InstructionsMarkdown, long? ExpectedRevision);
+
+    private static long? ExpectedRevision(HttpRequest request, long? expected)
+    {
+        // Reject ambiguous preconditions instead of silently overriding one of them.
+        void Include(string? value)
+        {
+            if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision)
+                || (expected.HasValue && expected.Value != revision))
+                throw new BotIntelligenceException("invalid_expected_revision");
+            expected = revision;
+        }
+
+        foreach (var value in request.Query["expectedRevision"]) Include(value);
+        foreach (var value in request.Headers["expectedRevision"]) Include(value);
+        foreach (var value in request.Headers["Expected-Revision"]) Include(value);
+        foreach (var value in request.Headers["X-Expected-Revision"]) Include(value);
+        return expected;
     }
 
     private delegate Task<IResult> Handler(INoeBotIntelligenceService service, ViewerContext viewer, ProjectId projectId, CancellationToken ct);

@@ -166,7 +166,10 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
             feed = existing;
             subscription.Attach(feed);
             if (startPump)
-                Track(Task.Run(() => RunPumpAsync(feed, pumpFrom, feed.Token)));
+            {
+                feed.Pump = Task.Run(() => RunPumpAsync(feed, pumpFrom, feed.Token));
+                Track(feed.Pump);
+            }
             if (replay)
                 Track(Task.Run(() => ReplayAsync(subscription, from!.Value, replayTarget, replayTargetIsEntry, subscription.ReplayToken)));
         }
@@ -265,7 +268,7 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
         {
             all = [.. _feeds.Values.SelectMany(static f => f.Snapshot)];
             foreach (WorkspaceFeed feed in _feeds.Values)
-                feed.Stop();
+                feed.Dispose();
             _feeds.Clear();
         }
 
@@ -290,7 +293,7 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
             }
         }
 
-        stopped?.Stop();
+        stopped?.Dispose();
     }
 
     private void Track(Task task)
@@ -538,6 +541,9 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
 
         public CancellationToken Token { get; } = cts.Token;
 
+        // Assigned under the broker gate before a subscription can retire this feed.
+        public Task Pump { get; set; } = Task.CompletedTask;
+
         public int Count
         {
             get
@@ -628,21 +634,21 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
             }
         }
 
-        public void Stop()
+        public void Dispose()
         {
             try
             {
                 cts.Cancel();
             }
-            catch (ObjectDisposedException)
+            finally
             {
+                // Local-only feeds have no pump. A slow pump can outlive even the broker's shutdown timeout.
+                if (Pump.IsCompleted)
+                    cts.Dispose();
+                else
+                    _ = Pump.ContinueWith(static (_, state) => ((CancellationTokenSource)state!).Dispose(), cts,
+                        CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
-        }
-
-        public void Dispose()
-        {
-            Stop();
-            cts.Dispose();
         }
     }
 
