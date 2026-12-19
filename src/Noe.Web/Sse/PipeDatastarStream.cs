@@ -81,8 +81,19 @@ public sealed class PipeDatastarStream : IDatastarFrameStream
     public ValueTask PatchElementsAsync(PatchElements patch, long? eventId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(patch);
+        return PatchElementsDirectAsync(patch.Html.Span, patch.Selector, patch.Mode, patch.UseViewTransition, eventId, ct);
+    }
+
+    internal ValueTask PatchElementsDirectAsync(
+        ReadOnlySpan<byte> htmlUtf8,
+        string? selector,
+        PatchMode mode,
+        bool useViewTransition,
+        long? eventId,
+        CancellationToken ct)
+    {
         ThrowIfUnusable(ct);
-        DatastarSseFormatter.WritePatchElements(_output, patch.Html.Span, patch.Selector, patch.Mode, patch.UseViewTransition, eventId);
+        DatastarSseFormatter.WritePatchElements(_output, htmlUtf8, selector, mode, useViewTransition, eventId);
         return Complete(eventId, ct);
     }
 
@@ -99,14 +110,22 @@ public sealed class PipeDatastarStream : IDatastarFrameStream
 
         ThrowIfUnusable(ct);
         using PooledHtml html = await _renderer.RenderToBufferAsync<TComponent>(parameters, ct).ConfigureAwait(false);
+        ThrowIfUnusable(ct);
         DatastarSseFormatter.WritePatchElements(_output, html.Span, selector, mode, useViewTransition: false, eventId);
         await Complete(eventId, ct).ConfigureAwait(false);
     }
 
-    public ValueTask PatchSignalsAsync(ReadOnlyMemory<byte> signalsJson, bool onlyIfMissing, long? eventId, CancellationToken ct)
+    public ValueTask PatchSignalsAsync(ReadOnlyMemory<byte> signalsJson, bool onlyIfMissing, long? eventId, CancellationToken ct) =>
+        PatchSignalsDirectAsync(signalsJson.Span, onlyIfMissing, eventId, ct);
+
+    internal ValueTask PatchSignalsDirectAsync(
+        ReadOnlySpan<byte> signalsJsonUtf8,
+        bool onlyIfMissing,
+        long? eventId,
+        CancellationToken ct)
     {
         ThrowIfUnusable(ct);
-        DatastarSseFormatter.WritePatchSignals(_output, signalsJson.Span, onlyIfMissing, eventId);
+        DatastarSseFormatter.WritePatchSignals(_output, signalsJsonUtf8, onlyIfMissing, eventId);
         return Complete(eventId, ct);
     }
 
@@ -129,23 +148,15 @@ public sealed class PipeDatastarStream : IDatastarFrameStream
     public ValueTask FlushAsync(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        ValueTask<FlushResult> flush = _output.FlushAsync(ct);
-        if (flush.IsCompletedSuccessfully)
-        {
-            ThrowIfFlushFailed(flush.Result, ct);
-            return ValueTask.CompletedTask;
-        }
-
-        return AwaitFlushAsync(flush, ct);
+        return FlushCore(eventId: null, ct);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0 || _leaveOpen)
+            return ValueTask.CompletedTask;
 
-        if (!_leaveOpen)
-            await _output.CompleteAsync().ConfigureAwait(false);
+        return _output.CompleteAsync();
     }
 
     private ValueTask Complete(long? eventId, CancellationToken ct)
@@ -157,55 +168,64 @@ public sealed class PipeDatastarStream : IDatastarFrameStream
             return ValueTask.CompletedTask;
         }
 
-        ValueTask flush = FlushAsync(ct);
+        return FlushCore(eventId, ct);
+    }
+
+    private ValueTask FlushCore(long? eventId, CancellationToken ct)
+    {
+        ValueTask<FlushResult> flush = _output.FlushAsync(ct);
         if (flush.IsCompletedSuccessfully)
         {
+            ThrowIfFlushFailed(flush.Result, ct);
             if (eventId is { } id)
                 Volatile.Write(ref _lastEventId, id);
             return ValueTask.CompletedTask;
         }
 
-        return AwaitCompleteAsync(flush, eventId);
+        return AwaitFlushAsync(flush, eventId, ct);
     }
 
-    private async ValueTask AwaitCompleteAsync(ValueTask flush, long? eventId)
+    private async ValueTask AwaitFlushAsync(ValueTask<FlushResult> flush, long? eventId, CancellationToken ct)
     {
-        await flush.ConfigureAwait(false);
-        if (eventId is { } id)
-            Volatile.Write(ref _lastEventId, id);
-    }
-
-    private async ValueTask AwaitFlushAsync(ValueTask<FlushResult> flush, CancellationToken ct)
-    {
-        if (_flushTimeout == Timeout.InfiniteTimeSpan)
-        {
-            ThrowIfFlushFailed(await flush.ConfigureAwait(false), ct);
-            return;
-        }
-
-        Task<FlushResult> pending = flush.AsTask();
         FlushResult result;
-        try
+        if (flush.IsCompleted || _flushTimeout == Timeout.InfiniteTimeSpan)
         {
-            result = await pending.WaitAsync(_flushTimeout, _timeProvider, ct).ConfigureAwait(false);
+            result = await flush.ConfigureAwait(false);
         }
-        catch (TimeoutException)
+        else
         {
-            // Unblock the writer, observe the cancelled flush, and report the stalled client.
-            _output.CancelPendingFlush();
-            try
+            Task<FlushResult> pending = flush.AsTask();
+            if (pending.IsCompleted)
             {
-                await pending.ConfigureAwait(false);
+                result = await pending.ConfigureAwait(false);
             }
-            catch (Exception)
+            else
             {
-                // The flush is abandoned either way.
-            }
+                try
+                {
+                    result = await pending.WaitAsync(_flushTimeout, _timeProvider, ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // Unblock the writer, observe the cancelled flush, and report the stalled client.
+                    _output.CancelPendingFlush();
+                    try
+                    {
+                        await pending.ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // The flush is abandoned either way.
+                    }
 
-            throw new SseFlushTimeoutException(_flushTimeout);
+                    throw new SseFlushTimeoutException(_flushTimeout);
+                }
+            }
         }
 
         ThrowIfFlushFailed(result, ct);
+        if (eventId is { } id)
+            Volatile.Write(ref _lastEventId, id);
     }
 
     private static void ThrowIfFlushFailed(FlushResult result, CancellationToken ct)
