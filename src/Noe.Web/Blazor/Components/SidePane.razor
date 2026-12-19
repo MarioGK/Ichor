@@ -1,5 +1,5 @@
 @using Noe.Web.Projections
-@* Project Bot side pane: Checklist · Code / Drive · Diffs · Workers · Terminal · Soul & Rules · Routines & Skills. *@
+@* Project Bot side pane: Checklist · Code / Drive · Diffs · Threads · Terminal · Soul & Rules · Routines & Skills. *@
 <aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()" aria-label="Project side pane">
     <div class="noe-sidepane__tabs" role="tablist" aria-label="Side pane">
         @foreach (var (tab, label) in Tabs)
@@ -106,49 +106,196 @@
                 break;
 
             case NoeSidePaneTab.Workers:
-                <div class="noe-workers">
-                    @if (Workers.Count == 0 && (Detail?.Subagents.Count ?? 0) == 0)
+                var tree = EffectiveTree;
+                <div class="noe-ttree" data-noe-thread-tree="true">
+                    @if (tree is null || tree.Roots.Count == 0)
                     {
-                        <p class="noe-soulpanel__empty">No workers running. The Project Bot spawns workers for mission steps.</p>
+                        <p class="noe-soulpanel__empty">No threads yet. The Project Bot spawns agents and child threads as missions run.</p>
                     }
-                    @foreach (var item in Workers)
+                    else
                     {
-                        var selected = _worker == item.WorkerThreadId?.Value;
-                        <article class="noe-worker @(selected ? "is-selected" : null)" data-state="@NoeMissionChecklist.StateToken(item.Status)">
-                            <button type="button" class="noe-worker__head noe-blz-touch" aria-expanded="@(selected ? "true" : "false")"
-                                    @onclick="() => _worker = selected ? null : item.WorkerThreadId?.Value">
-                                <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(item.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(item.Status)</span>
-                                <span class="noe-worker__title">@item.Title</span>
-                                <span class="noe-faint">@NoeMissionChecklist.StatusLabel(item.Status)</span>
-                            </button>
-                            @if (item.LiveStatusLine is { Length: > 0 } line)
-                            {
-                                <div class="noe-mstep__heartbeat"><span class="noe-blz-pulse" aria-hidden="true"></span><span class="noe-mstep__heartbeattext">@line</span></div>
-                            }
-                            @if (selected)
-                            {
-                                <dl class="noe-worker__detail">
-                                    <dt>Thread</dt><dd class="noe-blz-mono">@item.WorkerThreadId</dd>
-                                    <dt>Repos</dt><dd class="noe-blz-mono">@string.Join(", ", item.TargetRepoAliases)</dd>
-                                    <dt>Goal</dt><dd>@item.Goal</dd>
-                                    @if (item.TaskFolderId is { } folder)
-                                    {
-                                        <dt>Task folder</dt><dd class="noe-blz-mono">@folder</dd>
-                                    }
-                                </dl>
-                                <a class="noe-btn noe-btn--sm noe-blz-touch" href="@($"/p/{State.FocusedProject?.Slug}/t/{item.WorkerThreadId}")">Open worker thread</a>
-                            }
-                        </article>
-                    }
-                    @foreach (var sub in Detail?.Subagents ?? [])
-                    {
-                        <article class="noe-worker" data-state="@sub.Status.ToString().ToLowerInvariant()">
-                            <div class="noe-worker__head">
-                                <span class="noe-worker__title">@sub.Label</span>
-                                <span class="noe-blz-mono noe-faint">@sub.Model</span>
+                        var botRoot = tree.Roots[0];
+                        var selectedNode = _selectedThreadId is null ? null : FindNode(tree, _selectedThreadId);
+                        var canEdit = CanSpawnThreads;
+
+                        <div class="noe-ttree__summary">
+                            <div class="noe-ttree__summarycounts noe-blz-mono">
+                                <span>@tree.AgentCount @(tree.AgentCount == 1 ? "agent" : "agents")</span>
+                                <span aria-hidden="true">·</span>
+                                <span>@tree.ActiveAgentCount active</span>
+                                <span aria-hidden="true">·</span>
+                                <span>@tree.TotalThreadCount @(tree.TotalThreadCount == 1 ? "thread" : "threads")</span>
                             </div>
-                            <div class="noe-mstep__heartbeat"><span class="noe-mstep__heartbeattext">@sub.CurrentTask</span></div>
-                        </article>
+                            @if (canEdit)
+                            {
+                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch"
+                                        @onclick="() => OpenSpawnForm(botRoot.ThreadId, botRoot.Title)">
+                                    <NoeIcon Name="plus" Size="NoeSize.Xs" />Agent
+                                </button>
+                            }
+                        </div>
+
+                        <ul class="noe-ttree__list" role="tree" aria-label="Project Bot thread hierarchy">
+                            <li class="noe-ttree__item" role="treeitem" aria-expanded="true" @key="botRoot.ThreadId.Value">
+                                @RenderTreeNode(botRoot)
+                            </li>
+                        </ul>
+
+                        @if (tree.TotalThreadCount == 0)
+                        {
+                            <p class="noe-soulpanel__empty">No agents spawned yet. Ask the Project Bot to delegate work or spawn an agent above.</p>
+                        }
+
+                        @if (_spawnParentId is { } spawnParent)
+                        {
+                            <form class="noe-ttree__spawn" @onsubmit="SubmitSpawnAsync" @onsubmit:preventDefault aria-label="Spawn child thread">
+                                <div class="noe-ttree__spawnhead">
+                                    <span class="noe-ttree__spawntitle">Spawn under <strong>@_spawnParentTitle</strong></span>
+                                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch"
+                                            aria-label="Cancel spawn" @onclick="CloseSpawnForm">
+                                        <NoeIcon Name="x" Size="NoeSize.Xs" />
+                                    </button>
+                                </div>
+                                <div class="noe-ttree__spawnrow">
+                                    <input class="noe-input" aria-label="Child thread title" placeholder="Thread title (e.g. Audit auth endpoints)"
+                                           maxlength="200" required @bind="_spawnTitle" />
+                                    <select class="noe-input noe-ttree__kindselect" aria-label="Thread kind" @bind="_spawnKind">
+                                        <option value="@ThreadKind.Subagent">Subagent</option>
+                                        <option value="@ThreadKind.Specialist">Specialist</option>
+                                        <option value="@ThreadKind.Side">Side</option>
+                                        <option value="@ThreadKind.Fork">Fork</option>
+                                    </select>
+                                </div>
+                                <textarea class="noe-input noe-ttree__spawnprompt" rows="2" aria-label="Initial prompt"
+                                          placeholder="Optional initial prompt or delegation context..." @bind="_spawnPrompt"></textarea>
+                                @if (_spawnError is { Length: > 0 } spawnErr)
+                                {
+                                    <p class="noe-ttree__spawnerr" role="alert">@spawnErr</p>
+                                }
+                                <div class="noe-ttree__spawnactions">
+                                    <button type="submit" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch" disabled="@_spawning">
+                                        @(_spawning ? "Spawning…" : "Spawn thread")
+                                    </button>
+                                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="CloseSpawnForm">Cancel</button>
+                                </div>
+                            </form>
+                        }
+
+                        @if (selectedNode is not null && selectedNode.Kind != ThreadKind.Bot)
+                        {
+                            var trail = BuildTrail(tree, selectedNode.ThreadId);
+                            var statusToken = StatusToken(selectedNode.Status);
+                            var matchingWorkItem = Workers.FirstOrDefault(w => w.WorkerThreadId == selectedNode.ThreadId);
+
+                            <section class="noe-ttree__inspector" aria-label="@($"Thread inspector: {selectedNode.Title}")" data-thread-id="@selectedNode.ThreadId.Value">
+                                <nav class="noe-ttree__crumb" aria-label="Thread breadcrumb">
+                                    @for (var i = 0; i < trail.Count; i++)
+                                    {
+                                        var crumb = trail[i];
+                                        var isLast = i == trail.Count - 1;
+                                        if (i > 0)
+                                        {
+                                            <span class="noe-ttree__crumbsep" aria-hidden="true">›</span>
+                                        }
+                                        if (isLast)
+                                        {
+                                            <span class="noe-ttree__crumbcur" aria-current="location">@crumb.Title</span>
+                                        }
+                                        else if (crumb.Kind == ThreadKind.Bot)
+                                        {
+                                            <button type="button" class="noe-ttree__crumbbtn" @onclick="FocusBotRoot">@crumb.Title</button>
+                                        }
+                                        else
+                                        {
+                                            <button type="button" class="noe-ttree__crumbbtn" @onclick="() => SelectThreadAsync(crumb.ThreadId)">@crumb.Title</button>
+                                        }
+                                    }
+                                </nav>
+
+                                <header class="noe-ttree__insphead">
+                                    <div class="noe-ttree__insptitle">
+                                        <span class="noe-ttree__dot" data-status="@statusToken" aria-hidden="true"></span>
+                                        <h3>@selectedNode.Title</h3>
+                                    </div>
+                                    <span class="noe-ttree__statusbadge" data-status="@statusToken">@StatusLabel(selectedNode.Status)</span>
+                                </header>
+
+                                <div class="noe-ttree__metabar">
+                                    <code class="noe-ttree__id noe-blz-mono">@selectedNode.ThreadId.Value</code>
+                                    <span class="noe-ttree__badge">@selectedNode.Kind</span>
+                                    <span class="noe-blz-mono noe-faint">@selectedNode.MessageCount @(selectedNode.MessageCount == 1 ? "msg" : "msgs")</span>
+                                    @foreach (var alias in selectedNode.TargetRepoAliases)
+                                    {
+                                        <span class="noe-ttree__repo noe-blz-mono">@alias</span>
+                                    }
+                                </div>
+
+                                @if (selectedNode.LiveStatusLine is { Length: > 0 } liveLine)
+                                {
+                                    <div class="noe-mstep__heartbeat">
+                                        @if (selectedNode.Status == ThreadStatus.Working)
+                                        {
+                                            <span class="noe-blz-pulse" aria-hidden="true"></span>
+                                        }
+                                        <span class="noe-mstep__heartbeattext">@liveLine</span>
+                                    </div>
+                                }
+
+                                <div class="noe-ttree__transcript" aria-label="Thread transcript">
+                                    @if (_inspectorLoading)
+                                    {
+                                        <p class="noe-muted">Loading thread transcript…</p>
+                                    }
+                                    else if (_inspectedChat?.Blocks is { Count: > 0 } blocks)
+                                    {
+                                        @foreach (var block in blocks)
+                                        {
+                                            <article class="noe-ttree__msg" data-role="@block.AuthorRole" @key="block.BlockId">
+                                                <header class="noe-ttree__msghead">
+                                                    <strong>@block.AuthorLabel</strong>
+                                                    <span class="noe-blz-mono noe-faint">@NoeUiFormat.Relative(block.CreatedAt, DateTimeOffset.UtcNow)</span>
+                                                </header>
+                                                <div class="noe-ttree__msgbody">
+                                                    <NoeMarkdownCodeView Markdown="@block.ContentMarkdown" />
+                                                </div>
+                                            </article>
+                                        }
+                                    }
+                                    else if (matchingWorkItem is not null)
+                                    {
+                                        <dl class="noe-worker__detail">
+                                            <dt>Goal</dt><dd>@matchingWorkItem.Goal</dd>
+                                            @if (matchingWorkItem.TaskFolderId is { } folder)
+                                            {
+                                                <dt>Task folder</dt><dd class="noe-blz-mono">@folder</dd>
+                                            }
+                                        </dl>
+                                    }
+                                    else
+                                    {
+                                        <p class="noe-soulpanel__empty">No messages in this thread yet.</p>
+                                    }
+                                </div>
+
+                                <div class="noe-ttree__actions">
+                                    <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch"
+                                            @onclick="() => AskBotAboutThreadAsync(selectedNode)">
+                                        <NoeIcon Name="bot" Size="NoeSize.Xs" />Ask Bot about this thread
+                                    </button>
+                                    @if (canEdit)
+                                    {
+                                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch"
+                                                @onclick="() => OpenSpawnForm(selectedNode.ThreadId, selectedNode.Title)">
+                                            <NoeIcon Name="plus" Size="NoeSize.Xs" />Spawn child thread
+                                        </button>
+                                    }
+                                    @if (State.FocusedProject?.Slug is { Length: > 0 } slug)
+                                    {
+                                        <a class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" href="@($"/p/{slug}/t/{selectedNode.ThreadId.Value}")">Open worker thread</a>
+                                    }
+                                </div>
+                            </section>
+                        }
                     }
                 </div>
                 break;
@@ -182,7 +329,7 @@
         (NoeSidePaneTab.Checklist, "Checklist"),
         (NoeSidePaneTab.Code, "Code / Drive"),
         (NoeSidePaneTab.Diffs, "Diffs"),
-        (NoeSidePaneTab.Workers, "Workers"),
+        (NoeSidePaneTab.Workers, "Threads"),
         (NoeSidePaneTab.Terminal, "Terminal"),
         (NoeSidePaneTab.Soul, "Soul & Rules"),
         (NoeSidePaneTab.Routines, "Routines & Skills")
@@ -195,11 +342,26 @@
 
     private SeededSidePaneDetail? _detail;
     private long _fileLoad;
+    private long _treeLoad;
+    private long _inspectorLoad;
     private bool _disposed;
     private ThreadId? _detailFor;
+    private ProjectId? _treeFor;
+    private ProjectThreadTreeProjection? _tree;
     private IReadOnlyList<string>? _files;
     private string? _diffPath;
-    private string? _worker;
+    private string? _selectedThreadId;
+    private string? _lastSelectedParam;
+    private ChatPageProjection? _inspectedChat;
+    private bool _inspectorLoading;
+    private readonly HashSet<string> _collapsedNodes = new(StringComparer.Ordinal);
+    private ThreadId? _spawnParentId;
+    private string _spawnParentTitle = string.Empty;
+    private string _spawnTitle = string.Empty;
+    private string _spawnPrompt = string.Empty;
+    private ThreadKind _spawnKind = ThreadKind.Subagent;
+    private bool _spawning;
+    private string? _spawnError;
     private bool _newFileOpen;
     private string _newFilePath = string.Empty;
 
@@ -213,6 +375,9 @@
     private bool Open => ForceOpen || State.IsSidePaneOpen;
     private SeededSidePaneDetail? Detail => _detail;
 
+    private bool CanSpawnThreads =>
+        State.Viewer is null or { Role: WorkspaceRole.Owner or WorkspaceRole.Collaborator };
+
     private IReadOnlyList<WorkItemSummary> Workers => (State.Workboard?.Items ?? [])
         .Where(static i => i.WorkerThreadId is not null && i.Status != WorkItemStatus.Archived)
         .OrderBy(static i => i.Status == WorkItemStatus.Done)
@@ -221,18 +386,147 @@
     private IReadOnlyList<string> Files => _files
         ?? State.ChangedFiles.Concat(_detail?.DriveDocs.Select(static d => d.Path) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
+    private ProjectThreadTreeProjection? EffectiveTree => _tree ?? BuildFallbackTree();
+
+    private RenderFragment RenderTreeNode(ProjectThreadTreeNode node) => __builder =>
+    {
+        var statusToken = StatusToken(node.Status);
+        var isRoot = node.Kind == ThreadKind.Bot;
+        var hasChildren = node.Children.Count > 0;
+        var expanded = isRoot || !_collapsedNodes.Contains(node.ThreadId.Value);
+        var isSelected = isRoot
+            ? _selectedThreadId is null
+            : string.Equals(_selectedThreadId, node.ThreadId.Value, StringComparison.Ordinal);
+
+        if (isRoot)
+        {
+            <div class="noe-ttree__node noe-ttree__node--root @(isSelected ? "is-selected" : null)"
+                 data-depth="0" data-status="@statusToken" data-thread-id="@node.ThreadId.Value">
+                <button type="button" class="noe-ttree__select noe-blz-touch" @onclick="FocusBotRoot"
+                        aria-current="@(isSelected ? "true" : null)">
+                    <span class="noe-ttree__rooticon" aria-hidden="true"><NoeIcon Name="bot" Size="NoeSize.Xs" /></span>
+                    <span class="noe-ttree__body">
+                        <span class="noe-ttree__headline">
+                            <span class="noe-ttree__title">@node.Title</span>
+                            <span class="noe-ttree__badge noe-ttree__badge--coord">Coordinator</span>
+                        </span>
+                        <span class="noe-ttree__meta noe-blz-mono">
+                            @node.Children.Count @(node.Children.Count == 1 ? "agent" : "agents") · @node.MessageCount @(node.MessageCount == 1 ? "msg" : "msgs")
+                        </span>
+                    </span>
+                </button>
+            </div>
+        }
+        else
+        {
+            <div class="noe-ttree__node @(node.Depth == 1 ? "noe-ttree__node--agent" : "noe-ttree__node--child") @(isSelected ? "is-selected" : null)"
+                 data-depth="@node.Depth" data-status="@statusToken" data-thread-id="@node.ThreadId.Value">
+                @if (hasChildren)
+                {
+                    <button type="button" class="noe-ttree__toggle noe-blz-touch"
+                            aria-expanded="@(expanded ? "true" : "false")"
+                            aria-label="@(expanded ? $"Collapse {node.Title}" : $"Expand {node.Title}")"
+                            @onclick="() => ToggleNode(node.ThreadId.Value)">
+                        <span class="noe-ttree__chevron @(expanded ? "is-open" : null)" aria-hidden="true"></span>
+                    </button>
+                }
+                else
+                {
+                    <span class="noe-ttree__leaf" aria-hidden="true"></span>
+                }
+
+                <button type="button" class="noe-ttree__select noe-blz-touch"
+                        aria-current="@(isSelected ? "true" : null)"
+                        @onclick="() => SelectThreadAsync(node.ThreadId)">
+                    <span class="noe-ttree__dot" data-status="@statusToken" aria-hidden="true"></span>
+                    <span class="noe-ttree__body">
+                        <span class="noe-ttree__headline">
+                            <span class="noe-ttree__title">@node.Title</span>
+                            <span class="noe-ttree__meta noe-blz-mono">
+                                @node.MessageCount @(node.MessageCount == 1 ? "msg" : "msgs") · @NoeUiFormat.Relative(node.UpdatedAt, DateTimeOffset.UtcNow)
+                            </span>
+                        </span>
+                        @if (node.LiveStatusLine is { Length: > 0 } line)
+                        {
+                            <span class="noe-ttree__heartbeat">
+                                @if (node.Status == ThreadStatus.Working)
+                                {
+                                    <span class="noe-blz-pulse" aria-hidden="true"></span>
+                                }
+                                <span class="noe-ttree__heartbeattext">@line</span>
+                            </span>
+                        }
+                        @if (node.TargetRepoAliases.Count > 0)
+                        {
+                            <span class="noe-ttree__repos">
+                                @foreach (var alias in node.TargetRepoAliases)
+                                {
+                                    <span class="noe-ttree__repo noe-blz-mono">@alias</span>
+                                }
+                            </span>
+                        }
+                    </span>
+                </button>
+
+                @if (CanSpawnThreads)
+                {
+                    <button type="button" class="noe-ttree__addbtn noe-blz-touch"
+                            title="@(node.Depth == 1 ? $"Spawn child thread under {node.Title}" : $"Spawn sub-thread under {node.Title}")"
+                            @onclick="() => OpenSpawnForm(node.ThreadId, node.Title)">
+                        @(node.Depth == 1 ? "+ Thread" : "+ Sub-thread")
+                    </button>
+                }
+            </div>
+        }
+
+        @if (hasChildren && expanded)
+        {
+            <ul class="noe-ttree__branch" role="group">
+                @foreach (var child in node.Children)
+                {
+                    <li class="noe-ttree__item" role="treeitem" @key="child.ThreadId.Value">
+                        @RenderTreeNode(child)
+                    </li>
+                }
+            </ul>
+        }
+    };
+
     protected override async Task OnParametersSetAsync()
     {
-        if (SelectedWorkerThreadId is not null)
-            _worker = SelectedWorkerThreadId;
+        var paramChanged = !string.Equals(_lastSelectedParam, SelectedWorkerThreadId, StringComparison.Ordinal);
+        if (paramChanged)
+        {
+            _lastSelectedParam = SelectedWorkerThreadId;
+            if (SelectedWorkerThreadId is not null)
+                _selectedThreadId = SelectedWorkerThreadId;
+        }
+
         await LoadDetailAsync();
+        await LoadThreadTreeAsync();
+
+        if (_selectedThreadId is { Length: > 0 } selectedId
+            && Tab == NoeSidePaneTab.Workers
+            && (_inspectedChat is null || !string.Equals(_inspectedChat.ThreadId.Value, selectedId, StringComparison.Ordinal)))
+        {
+            await LoadInspectorAsync(new ThreadId(selectedId));
+        }
+
         await EnsureInitialCodeFileAsync();
     }
 
     protected override async Task OnStateChangedAsync(NoeStateChange change)
     {
         if (change.Area == NoeStateArea.Navigation)
+        {
             await LoadDetailAsync();
+            await LoadThreadTreeAsync();
+        }
+        else if (change.Area == NoeStateArea.Workboard && Tab == NoeSidePaneTab.Workers)
+        {
+            await LoadThreadTreeAsync(force: true);
+        }
+
         if (change.Area is NoeStateArea.Navigation or NoeStateArea.Editor)
             await EnsureInitialCodeFileAsync();
     }
@@ -277,6 +571,308 @@
             }
         }
     }
+
+    private async Task LoadThreadTreeAsync(bool force = false)
+    {
+        if (State.FocusedProject is not { } project)
+        {
+            _tree = null;
+            _treeFor = null;
+            return;
+        }
+
+        if (!force && _treeFor == project.ProjectId && _tree is not null)
+            return;
+
+        if (State.Viewer is not { } viewer || Optional<INoeProjectThreadTreeService>() is not { } treeService)
+        {
+            if (_treeFor != project.ProjectId)
+            {
+                _treeFor = project.ProjectId;
+                _tree = null;
+                _inspectedChat = null;
+            }
+            return;
+        }
+
+        var load = ++_treeLoad;
+        _treeFor = project.ProjectId;
+        try
+        {
+            var tree = await treeService.GetTreeAsync(viewer, project.ProjectId);
+            if (!_disposed && load == _treeLoad && _treeFor == project.ProjectId)
+                _tree = tree;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException)
+        {
+            if (load == _treeLoad && _treeFor == project.ProjectId)
+                _tree = null;
+        }
+    }
+
+    private ProjectThreadTreeProjection? BuildFallbackTree()
+    {
+        if (State.FocusedProject is not { } project)
+            return null;
+
+        var agentNodes = new List<ProjectThreadTreeNode>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var item in Workers)
+        {
+            if (item.WorkerThreadId is not { } tid || !seen.Add(tid.Value))
+                continue;
+
+            var status = item.Status switch
+            {
+                WorkItemStatus.Running => ThreadStatus.Working,
+                WorkItemStatus.NeedsYou => ThreadStatus.Waiting,
+                WorkItemStatus.Failed => ThreadStatus.Failed,
+                _ => ThreadStatus.Idle
+            };
+
+            agentNodes.Add(new ProjectThreadTreeNode(
+                tid,
+                project.BotThreadId,
+                item.Title,
+                ThreadKind.Subagent,
+                status,
+                Depth: 1,
+                item.WorkItemId,
+                item.LiveStatusLine,
+                item.TargetRepoAliases,
+                MessageCount: 0,
+                item.UpdatedAt,
+                Children: []));
+        }
+
+        foreach (var sub in Detail?.Subagents ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(sub.SubagentId) || !seen.Add(sub.SubagentId))
+                continue;
+
+            agentNodes.Add(new ProjectThreadTreeNode(
+                new ThreadId(sub.SubagentId),
+                project.BotThreadId,
+                sub.Label,
+                ThreadKind.Subagent,
+                sub.Status,
+                Depth: 1,
+                WorkItemId: null,
+                LiveStatusLine: sub.CurrentTask,
+                TargetRepoAliases: [],
+                MessageCount: 0,
+                project.UpdatedAt,
+                Children: []));
+        }
+
+        var botRoot = new ProjectThreadTreeNode(
+            project.BotThreadId,
+            ParentThreadId: null,
+            $"{project.Name} Bot",
+            ThreadKind.Bot,
+            project.Status,
+            Depth: 0,
+            WorkItemId: null,
+            LiveStatusLine: null,
+            TargetRepoAliases: [],
+            MessageCount: State.Stream.Count,
+            project.UpdatedAt,
+            Children: agentNodes);
+
+        var activeAgents = agentNodes.Count(static n => n.Status is ThreadStatus.Working or ThreadStatus.Waiting);
+        return new ProjectThreadTreeProjection(
+            project.ProjectId,
+            project.Slug,
+            project.BotThreadId,
+            agentNodes.Count,
+            activeAgents,
+            agentNodes.Count,
+            [botRoot]);
+    }
+
+    private void ToggleNode(string threadId)
+    {
+        if (!_collapsedNodes.Add(threadId))
+            _collapsedNodes.Remove(threadId);
+    }
+
+    private void FocusBotRoot()
+    {
+        _selectedThreadId = null;
+        _inspectedChat = null;
+        _inspectorLoading = false;
+    }
+
+    private async Task SelectThreadAsync(ThreadId threadId)
+    {
+        _selectedThreadId = threadId.Value;
+        await LoadInspectorAsync(threadId);
+    }
+
+    private async Task LoadInspectorAsync(ThreadId threadId)
+    {
+        if (State.FocusedProject is not { } project || Optional<INoeProjectionReader>() is not { } reader)
+        {
+            _inspectedChat = null;
+            _inspectorLoading = false;
+            return;
+        }
+
+        var load = ++_inspectorLoad;
+        _inspectorLoading = true;
+        try
+        {
+            var chat = await reader.GetChatPageAsync(project.ProjectId, threadId, limit: 50);
+            if (!_disposed && load == _inspectorLoad)
+                _inspectedChat = chat;
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or OperationCanceledException)
+        {
+            if (load == _inspectorLoad)
+                _inspectedChat = null;
+        }
+        finally
+        {
+            if (load == _inspectorLoad)
+                _inspectorLoading = false;
+        }
+    }
+
+    private void OpenSpawnForm(ThreadId parentId, string parentTitle)
+    {
+        _spawnParentId = parentId;
+        _spawnParentTitle = parentTitle;
+        _spawnTitle = string.Empty;
+        _spawnPrompt = string.Empty;
+        _spawnKind = ThreadKind.Subagent;
+        _spawnError = null;
+    }
+
+    private void CloseSpawnForm()
+    {
+        _spawnParentId = null;
+        _spawnParentTitle = string.Empty;
+        _spawnTitle = string.Empty;
+        _spawnPrompt = string.Empty;
+        _spawnError = null;
+    }
+
+    private async Task SubmitSpawnAsync()
+    {
+        if (_spawning || _spawnParentId is not { } parentId)
+            return;
+
+        var title = _spawnTitle.Trim();
+        if (title.Length == 0)
+        {
+            _spawnError = "Enter a title for the child thread.";
+            return;
+        }
+
+        if (State.Viewer is not { } viewer || State.FocusedProject is not { } project
+            || Optional<INoeProjectThreadTreeService>() is not { } treeService)
+        {
+            State.ShowToast("warning", "Spawn unavailable", "Spawning child threads requires a live workspace.");
+            CloseSpawnForm();
+            return;
+        }
+
+        _spawning = true;
+        _spawnError = null;
+        try
+        {
+            var prompt = string.IsNullOrWhiteSpace(_spawnPrompt) ? null : _spawnPrompt.Trim();
+            var created = await treeService.SpawnChildThreadAsync(
+                viewer,
+                project.ProjectId,
+                new SpawnProjectThreadRequest(title, parentId, _spawnKind, prompt));
+
+            if (created is null)
+            {
+                _spawnError = "Could not spawn child thread for this project.";
+                return;
+            }
+
+            _collapsedNodes.Remove(parentId.Value);
+            CloseSpawnForm();
+            await LoadThreadTreeAsync(force: true);
+            await SelectThreadAsync(created.ThreadId);
+            State.ShowToast("success", "Thread spawned", created.Title);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _spawnError = ex.Message;
+        }
+        finally
+        {
+            _spawning = false;
+        }
+    }
+
+    private Task AskBotAboutThreadAsync(ProjectThreadTreeNode node) =>
+        State.SendMessageAsync($"Check thread “{node.Title}” (`{node.ThreadId.Value}`) and summarize its current progress and next steps.");
+
+    private static ProjectThreadTreeNode? FindNode(ProjectThreadTreeProjection tree, string threadId)
+    {
+        foreach (var root in tree.Roots)
+        {
+            if (FindNode(root, threadId) is { } found)
+                return found;
+        }
+
+        return null;
+    }
+
+    private static ProjectThreadTreeNode? FindNode(ProjectThreadTreeNode node, string threadId)
+    {
+        if (string.Equals(node.ThreadId.Value, threadId, StringComparison.Ordinal))
+            return node;
+        foreach (var child in node.Children)
+        {
+            if (FindNode(child, threadId) is { } found)
+                return found;
+        }
+
+        return null;
+    }
+
+    private static List<ProjectThreadTreeNode> BuildTrail(ProjectThreadTreeProjection tree, ThreadId target)
+    {
+        var path = new List<ProjectThreadTreeNode>();
+        foreach (var root in tree.Roots)
+        {
+            if (CollectTrail(root, target, path))
+                return path;
+        }
+
+        return path;
+    }
+
+    private static bool CollectTrail(ProjectThreadTreeNode current, ThreadId target, List<ProjectThreadTreeNode> path)
+    {
+        path.Add(current);
+        if (current.ThreadId == target)
+            return true;
+        foreach (var child in current.Children)
+        {
+            if (CollectTrail(child, target, path))
+                return true;
+        }
+
+        path.RemoveAt(path.Count - 1);
+        return false;
+    }
+
+    private static string StatusToken(ThreadStatus status) => status.ToString().ToLowerInvariant();
+
+    private static string StatusLabel(ThreadStatus status) => status switch
+    {
+        ThreadStatus.Working => "Working",
+        ThreadStatus.Waiting => "Waiting",
+        ThreadStatus.Failed => "Failed",
+        _ => "Idle"
+    };
 
     private async Task OpenFileAsync(string path)
     {

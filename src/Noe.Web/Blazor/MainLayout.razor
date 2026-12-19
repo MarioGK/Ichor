@@ -70,7 +70,8 @@
                                 {
                                     var active = State.FocusedProject?.ProjectId == project.ProjectId;
                                     var digest = State.DigestFor(project.ProjectId);
-                                    <li @key="project.ProjectId">
+                                    var agentBadgeCount = Math.Max(digest?.RunningWorkerCount ?? 0, project.ActiveSwarmCount);
+                                    <li @key="project.ProjectId" class="noe-projlist__row">
                                         <a class="noe-projlist__item @(active ? "is-active" : null)" href="@($"/p/{project.Slug}")"
                                            aria-current="@(active ? "page" : null)" style="--noe-project-accent:@NoeUiFormat.SafeAccent(project.AccentColor)">
                                             <span class="noe-projlist__mono" aria-hidden="true">@NoeUiFormat.Monogram(project.Name)</span>
@@ -106,6 +107,15 @@
                                                 </span>
                                             }
                                         </a>
+                                        @if (group.Key && agentBadgeCount > 0)
+                                        {
+                                            <button type="button" class="noe-projlist__agents noe-num noe-blz-touch"
+                                                    title="@($"{agentBadgeCount} active {(agentBadgeCount == 1 ? "agent" : "agents")} — open Threads")"
+                                                    aria-label="@($"Open {project.Name} Threads ({agentBadgeCount} active)")"
+                                                    @onclick="() => OpenProjectThreadsAsync(project.Slug)">
+                                                <NoeIcon Name="git-branch" Size="NoeSize.Xs" />@agentBadgeCount
+                                            </button>
+                                        }
                                     </li>
                                 }
                             </ul>
@@ -187,6 +197,16 @@
     {
         if (!_collapsedLists.Add(listId))
             _collapsedLists.Remove(listId);
+    }
+
+    private async Task OpenProjectThreadsAsync(string slug)
+    {
+        State.ToggleNav(false);
+        State.OpenSidePane(NoeSidePaneTab.Workers);
+        if (Services.GetService<NavigationManager>() is { } nav)
+            nav.NavigateTo($"/p/{slug}");
+        else
+            await State.FocusProjectAsync(slug);
     }
 
     private NoeAppState State => _state ??= Services.GetService<NoeAppState>() ?? (_ownedState = new NoeAppState(Services));

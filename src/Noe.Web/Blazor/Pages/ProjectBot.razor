@@ -45,9 +45,14 @@ else
                     @foreach (var (tab, label, icon) in Tools)
                     {
                         var active = PaneOpen && State.SidePaneTab == tab;
+                        var badgeCount = tab == NoeSidePaneTab.Workers ? ThreadBadgeCount : 0;
                         <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch @(active ? "is-active" : null)"
                                 aria-pressed="@(active ? "true" : "false")" @onclick="() => TogglePane(tab)">
                             <NoeIcon Name="@icon" Size="NoeSize.Xs" /><span class="noe-botpage__toollabel">@label</span>
+                            @if (badgeCount > 0)
+                            {
+                                <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{badgeCount} threads")">@badgeCount</span>
+                            }
                         </button>
                     }
                 </nav>
@@ -74,7 +79,7 @@ else
     [
         (NoeSidePaneTab.Code, "Code", "file-code"),
         (NoeSidePaneTab.Diffs, "Diffs", "git-pull-request"),
-        (NoeSidePaneTab.Workers, "Workers", "users"),
+        (NoeSidePaneTab.Workers, "Threads", "git-branch"),
         (NoeSidePaneTab.Terminal, "Terminal", "terminal"),
         (NoeSidePaneTab.Soul, "Soul", "sparkles"),
         (NoeSidePaneTab.Routines, "Routines", "clock")
@@ -88,6 +93,8 @@ else
     private bool _loaded;
     private long _loadGeneration;
     private string? _focused;
+    private int _treeThreadCount;
+    private ProjectId? _treeCountFor;
 
     [Parameter] public string Slug { get; set; } = string.Empty;
     [Parameter] public string? WorkerThreadId { get; set; }
@@ -98,6 +105,16 @@ else
 
     private bool PaneOpen => State.IsSidePaneOpen;
 
+    private int ThreadBadgeCount
+    {
+        get
+        {
+            var workboardWorkers = (State.Workboard?.Items ?? [])
+                .Count(static i => i.WorkerThreadId is not null && i.Status != WorkItemStatus.Archived);
+            return Math.Max(_treeThreadCount, workboardWorkers);
+        }
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         if (!string.Equals(_focused, Slug, StringComparison.OrdinalIgnoreCase))
@@ -105,14 +122,45 @@ else
             var generation = ++_loadGeneration;
             _loaded = false;
             _focused = Slug;
+            _treeThreadCount = 0;
+            _treeCountFor = null;
             await State.FocusProjectAsync(Slug);
             if (generation != _loadGeneration)
                 return;
         }
 
+        await RefreshThreadCountAsync();
+
         if (WorkerThreadId is not null && !(State.IsSidePaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers))
             State.OpenSidePane(NoeSidePaneTab.Workers);
         _loaded = true;
+    }
+
+    protected override async Task OnStateChangedAsync(NoeStateChange change)
+    {
+        if (change.Area is NoeStateArea.Workboard or NoeStateArea.Navigation)
+            await RefreshThreadCountAsync(force: change.Area == NoeStateArea.Workboard);
+    }
+
+    private async Task RefreshThreadCountAsync(bool force = false)
+    {
+        if (Project is not { } project || State.Viewer is not { } viewer)
+            return;
+        if (!force && _treeCountFor == project.ProjectId)
+            return;
+        if (Optional<INoeProjectThreadTreeService>() is not { } treeService)
+            return;
+
+        _treeCountFor = project.ProjectId;
+        try
+        {
+            var tree = await treeService.GetTreeAsync(viewer, project.ProjectId);
+            if (_treeCountFor == project.ProjectId && tree is not null)
+                _treeThreadCount = tree.TotalThreadCount;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException)
+        {
+        }
     }
 
     private void TogglePane(NoeSidePaneTab tab)
