@@ -296,6 +296,12 @@ public abstract class SandboxStateTracker : ISandboxStateTracker
         DateTimeOffset observedAtUtc, CancellationToken ct = default) =>
         await UpdateAsync(externalId, old => (old ?? new TrackedSandboxState(externalId, SandboxState.Running, observedAtUtc)) with
             { LastReadinessStage = stage, UpdatedAtUtc = observedAtUtc }, ct);
+
+    internal async ValueTask UpdateStatePreservingFieldsAsync(SandboxExternalId externalId, SandboxState newState,
+        DateTimeOffset observedAtUtc, CancellationToken ct = default) =>
+        await UpdateAsync(externalId, old => old is not null
+            ? old with { State = newState, UpdatedAtUtc = observedAtUtc }
+            : new TrackedSandboxState(externalId, newState, observedAtUtc), ct).ConfigureAwait(false);
 }
 
 public sealed class InMemorySandboxStateTracker : SandboxStateTracker

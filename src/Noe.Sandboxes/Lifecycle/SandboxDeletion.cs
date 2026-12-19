@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,8 +56,7 @@ public sealed class NetBirdPeerDeleteReconciler(IMeshProvider mesh) : IEffectRec
 public sealed partial class SandboxEvacuationService
 {
     private sealed record DeletePlan(DeletionReceipt Receipt, EffectIntent Sandbox, EffectIntent? Peer);
-    private readonly ConcurrentDictionary<SandboxId, SemaphoreSlim> _deleteGates = new();
-    private SemaphoreSlim DeleteGate(SandboxId id) => _deleteGates.GetOrAdd(id, _ => new(1, 1));
+    private readonly SandboxGatePool _deleteGates = new();
 
     public ValueTask<NoeResult<DeletionReceipt>> EvacuateAndDeleteAsync(SandboxId sandboxId, AuthorityTerm term,
         CancellationToken ct) => DeleteWithEvacuationAsync(sandboxId, term, ct);
@@ -70,10 +68,8 @@ public sealed partial class SandboxEvacuationService
     internal async ValueTask<NoeResult<DeletionReceipt>> DeleteWithDeadlineAsync(SandboxId sandboxId,
         AuthorityTerm term, SandboxDeadline? deadline, CancellationToken ct)
     {
-        var gate = DeleteGate(sandboxId);
-        await gate.WaitAsync(ct);
-        try { return await DeleteCore(sandboxId, term, deadline, ct); }
-        finally { gate.Release(); }
+        using var gate = await _deleteGates.AcquireAsync(sandboxId, ct).ConfigureAwait(false);
+        return await DeleteCore(sandboxId, term, deadline, ct);
     }
 
     private async ValueTask<NoeResult<DeletionReceipt>> DeleteCore(SandboxId sandboxId, AuthorityTerm term,
@@ -293,19 +289,14 @@ public sealed partial class SandboxEvacuationService
 
     internal async ValueTask<bool> RetryPeer(SandboxId id, AuthorityTerm term, CancellationToken ct, EffectRecord? prior = null)
     {
-        var gate = DeleteGate(id);
-        await gate.WaitAsync(ct);
-        try
-        {
-            var intent = await store.WithSandbox(id, box =>
-                box.Authoritative(term) && box.State == SandboxState.Deleted ? PeerIntent(box) : null, ct);
-            if (intent is null || prior is not null && prior.IntentKey != intent.IntentKey)
-                return false;
-            var record = await ledger().PlanAsync(intent, ct);
-            return (prior is null || prior.EffectId == record.EffectId && prior.Attempts == record.Attempts) &&
-                await DeletePeer(record, term, ct);
-        }
-        finally { gate.Release(); }
+        using var gate = await _deleteGates.AcquireAsync(id, ct).ConfigureAwait(false);
+        var intent = await store.WithSandbox(id, box =>
+            box.Authoritative(term) && box.State == SandboxState.Deleted ? PeerIntent(box) : null, ct);
+        if (intent is null || prior is not null && prior.IntentKey != intent.IntentKey)
+            return false;
+        var record = await ledger().PlanAsync(intent, ct);
+        return (prior is null || prior.EffectId == record.EffectId && prior.Attempts == record.Attempts) &&
+            await DeletePeer(record, term, ct);
     }
 
     private async ValueTask<bool> DeletePeer(EffectRecord record, AuthorityTerm term, CancellationToken ct)

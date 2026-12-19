@@ -36,9 +36,10 @@ public sealed class SandboxLifecycleArbiter(
     : ISandboxLifecycleArbiter
 {
     // The writer serializes admissions. This gate also serializes guest I/O with the start of drain.
-    private readonly ConcurrentDictionary<SandboxId, SemaphoreSlim> _gates = new();
-    private readonly ConcurrentDictionary<SandboxId, SemaphoreSlim> _drains = new();
-    private SemaphoreSlim Gate(SandboxId id) => _gates.GetOrAdd(id, _ => new(1, 1));
+    private readonly SandboxGatePool _gates = new();
+    private readonly ConcurrentDictionary<SandboxId, byte> _activeDrains = new();
+    internal int ActiveGateCount => _gates.ActiveGateCount;
+    internal int ActiveDrainCount => _activeDrains.Count;
     private static readonly TimeSpan DefaultLease = TimeSpan.FromMinutes(30);
 
     public ValueTask<NoeResult<LifecycleHold>> AcquireHoldAsync(HoldRequest request, CancellationToken ct) =>
@@ -106,35 +107,30 @@ public sealed class SandboxLifecycleArbiter(
         var sandbox = await store.Write(db => db.Set<LifecycleHoldEntity>().Find(id.Value)?.SandboxId, ct);
         if (sandbox is null)
             return false;
-        var gate = Gate(new(sandbox));
-        await gate.WaitAsync(ct);
-        try
+        using var gate = await _gates.AcquireAsync(new(sandbox), ct).ConfigureAwait(false);
+        return await store.WithSandbox(new(sandbox), box =>
         {
-            return await store.WithSandbox(new(sandbox), box =>
+            var hold = box.Holds.Find(h => h.HoldId == id.Value);
+            if (hold is null)
+                return false;
+            if (ttl is { } duration)
             {
-                var hold = box.Holds.Find(h => h.HoldId == id.Value);
-                if (hold is null)
+                if (!ValidTtl(box, duration) || hold.AuthorityTerm != box.Term.Value)
                     return false;
-                if (ttl is { } duration)
-                {
-                    if (!ValidTtl(box, duration) || hold.AuthorityTerm != box.Term.Value)
-                        return false;
-                    hold.ExpiresAtMs = (box.Now + duration).ToUnixTimeMilliseconds();
-                }
-                else
-                {
-                    hold.State = "released";
-                    hold.ReleasedAtMs = box.NowMs;
-                    box.Holds.Remove(hold);
-                    if (SandboxTransaction.IsKind(hold, HoldKind.Evacuation))
-                        box.PublishPeerState();
-                }
-                if (box.State == SandboxState.Running)
-                    box.Schedule();
-                return true;
-            }, ct);
-        }
-        finally { gate.Release(); }
+                hold.ExpiresAtMs = (box.Now + duration).ToUnixTimeMilliseconds();
+            }
+            else
+            {
+                hold.State = "released";
+                hold.ReleasedAtMs = box.NowMs;
+                box.Holds.Remove(hold);
+                if (SandboxTransaction.IsKind(hold, HoldKind.Evacuation))
+                    box.PublishPeerState();
+            }
+            if (box.State == SandboxState.Running)
+                box.Schedule();
+            return true;
+        }, ct);
     }
 
     private static LifecycleHold ToHold(LifecycleHoldEntity h) => new(new(h.HoldId), new(h.SandboxId),
@@ -151,22 +147,17 @@ public sealed class SandboxLifecycleArbiter(
 
     public async ValueTask<bool> SendActivityHeartbeatIfHeldAsync(SandboxId sandboxId, CancellationToken ct)
     {
-        var gate = Gate(sandboxId);
-        await gate.WaitAsync(ct);
-        try
+        using var gate = await _gates.AcquireAsync(sandboxId, ct).ConfigureAwait(false);
+        var target = await store.WithSandbox(sandboxId, box => (box.HeartbeatDue, box.ExternalId, box.Row.GuestPort), ct);
+        if (!target.HeartbeatDue || !await heartbeat.SendAsync(target.ExternalId, target.GuestPort, ct))
+            return false;
+        return await store.WithSandbox(sandboxId, box =>
         {
-            var target = await store.WithSandbox(sandboxId, box => (box.HeartbeatDue, box.ExternalId, box.Row.GuestPort), ct);
-            if (!target.HeartbeatDue || !await heartbeat.SendAsync(target.ExternalId, target.GuestPort, ct))
-                return false;
-            return await store.WithSandbox(sandboxId, box =>
-            {
-                box.Control.LastHeartbeatMs = box.NowMs;
-                if (box.Holds.Count > 0)
-                    box.Schedule();
-                return true;
-            }, CancellationToken.None);
-        }
-        finally { gate.Release(); }
+            box.Control.LastHeartbeatMs = box.NowMs;
+            if (box.Holds.Count > 0)
+                box.Schedule();
+            return true;
+        }, CancellationToken.None);
     }
 
     public ValueTask<SleepEligibility> EvaluateSleepEligibilityAsync(SandboxId sandboxId,
@@ -202,40 +193,35 @@ public sealed class SandboxLifecycleArbiter(
     private async ValueTask<NoeResult<SandboxLifecycleStatus>> Begin(SandboxId id, AuthorityTerm term,
         bool claim, SandboxDeadline? deadline, CancellationToken ct)
     {
-        var gate = Gate(id);
-        await gate.WaitAsync(ct);
-        try
+        using var gate = await _gates.AcquireAsync(id, ct).ConfigureAwait(false);
+        return await store.WithSandbox(id, box =>
         {
-            return await store.WithSandbox(id, box =>
+            if (!box.Authoritative(term))
+                return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.StaleTerm, "Stale drain authority.");
+            if (deadline is not null && !box.Matches(deadline))
+                return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.Conflict, "Superseded sleep check.");
+            if (claim && box.State == SandboxState.Draining && !box.Control.PauseCommitted &&
+                !box.Control.Flushing && box.Row.AuthorityTerm == term.Value)
             {
-                if (!box.Authoritative(term))
-                    return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.StaleTerm, "Stale drain authority.");
-                if (deadline is not null && !box.Matches(deadline))
-                    return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.Conflict, "Superseded sleep check.");
-                if (claim && box.State == SandboxState.Draining && !box.Control.PauseCommitted &&
-                    !box.Control.Flushing && box.Row.AuthorityTerm == term.Value)
+                if (box.Holds.Count != 0 || box.Reservations != 0)
                 {
-                    if (box.Holds.Count != 0 || box.Reservations != 0)
-                    {
-                        box.Transition(SandboxState.Running);
-                        return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.Conflict, Blocker(box, box.Reservations)!);
-                    }
-                    box.Control.Flushing = true;
-                    return NoeResult<SandboxLifecycleStatus>.Success(box.Status);
+                    box.Transition(SandboxState.Running);
+                    return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.Conflict, Blocker(box, box.Reservations)!);
                 }
-                // No await between reading leases/holds and changing placement visibility.
-                if (Blocker(box, box.Reservations) is { } blocked)
-                {
-                    if (deadline is not null && box.State == SandboxState.Running && box.Holds.Count == 0)
-                        box.DeferUntilReservationsExpire();
-                    return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.Conflict, blocked);
-                }
-                box.Transition(SandboxState.Draining);
-                box.Control.Flushing = claim;
+                box.Control.Flushing = true;
                 return NoeResult<SandboxLifecycleStatus>.Success(box.Status);
-            }, ct);
-        }
-        finally { gate.Release(); }
+            }
+            // No await between reading leases/holds and changing placement visibility.
+            if (Blocker(box, box.Reservations) is { } blocked)
+            {
+                if (deadline is not null && box.State == SandboxState.Running && box.Holds.Count == 0)
+                    box.DeferUntilReservationsExpire();
+                return NoeResult<SandboxLifecycleStatus>.Failure(NoeErrorCode.Conflict, blocked);
+            }
+            box.Transition(SandboxState.Draining);
+            box.Control.Flushing = claim;
+            return NoeResult<SandboxLifecycleStatus>.Success(box.Status);
+        }, ct);
     }
 
     public ValueTask<NoeResult<SleepOutcome>> TrySleepAsync(SandboxId sandboxId, AuthorityTerm term,
@@ -247,11 +233,11 @@ public sealed class SandboxLifecycleArbiter(
     internal async ValueTask<NoeResult<SleepOutcome>> Sleep(SandboxId id, AuthorityTerm term,
         SandboxDeadline? deadline, CancellationToken ct)
     {
-        var claim = _drains.GetOrAdd(id, _ => new(1, 1));
-        if (!await claim.WaitAsync(0, ct))
+        ct.ThrowIfCancellationRequested();
+        if (!_activeDrains.TryAdd(id, 0))
             return NoeResult<SleepOutcome>.Failure(NoeErrorCode.Conflict, "Drain already in progress.");
         try { return await SleepCore(id, term, deadline, ct); }
-        finally { claim.Release(); }
+        finally { _activeDrains.TryRemove(id, out _); }
     }
 
     private async ValueTask<NoeResult<SleepOutcome>> SleepCore(SandboxId id, AuthorityTerm term,
@@ -311,61 +297,56 @@ public sealed class SandboxLifecycleArbiter(
     internal async ValueTask<NoeResult<WakeOutcome>> Wake(SandboxId sandboxId, AuthorityTerm term,
         SandboxLifecycleWakePayload? request, CancellationToken ct)
     {
-        var gate = Gate(sandboxId);
-        await gate.WaitAsync(ct);
-        try
+        using var gate = await _gates.AcquireAsync(sandboxId, ct).ConfigureAwait(false);
+        var before = await store.WithSandbox(sandboxId, box =>
         {
-            var before = await store.WithSandbox(sandboxId, box =>
-            {
-                if (!box.Authoritative(term) || box.State is not (SandboxState.Sleeping or SandboxState.Stopped) ||
-                    box.Holds.Count > 0)
-                    return null;
-                // Validate in the admission transaction. The same generation can sleep many times.
-                if (request is not null && (box.State != SandboxState.Sleeping || request.SandboxId != box.Id ||
-                    request.ExternalId != box.ExternalId || request.Generation != box.Generation ||
-                    request.RequestedAtUtc.ToUnixTimeMilliseconds() < box.Row.UpdatedAtMs ||
-                    request.RequestedAtUtc.ToUnixTimeMilliseconds() > box.NowMs))
-                    return null;
-                box.Control.ManifestId = null;
-                box.Control.AckId = null;
-                box.Transition(SandboxState.Waking);
-                return box.Status;
-            }, ct);
-            if (before is null)
-                return NoeResult<WakeOutcome>.Failure(NoeErrorCode.Conflict, "Wake requires an idle sleeping sandbox and current authority.");
-            WakeOutcome result;
-            try { result = await provider.StartAsync(before.ExternalId, ct); }
-            catch
-            {
-                await RecoverTransitionAsync(before, true, term, CancellationToken.None);
-                throw;
-            }
-            return await store.WithSandbox(sandboxId, box =>
-            {
-                if (box.Row.StateVersion != before.StateVersion || !box.Authoritative(term))
-                    return NoeResult<WakeOutcome>.Failure(NoeErrorCode.StaleTerm, "Wake ownership changed.");
-                if (result.ExternalId != before.ExternalId)
-                    return NoeResult<WakeOutcome>.Failure(NoeErrorCode.Conflict, "Wake returned a different sandbox.");
-                box.Control.ColdWakeRequired |= result.MemoryNotRestored || result.RequiresGuestRebootstrap;
-                box.Transition(result.CurrentState switch
-                {
-                    SandboxState.Running => SandboxState.Waking,
-                    SandboxState.Provisioning or SandboxState.Restarting => SandboxState.Starting,
-                    _ => result.CurrentState
-                });
-                // Start acceptance, including synchronous warm starts, is not guest readiness.
-                result = result with { CurrentState = box.State };
-                return NoeResult<WakeOutcome>.Success(before.ColdWakeRequired
-                    ? result with { MemoryNotRestored = true, RequiresGuestRebootstrap = true } : result);
-            }, CancellationToken.None);
+            if (!box.Authoritative(term) || box.State is not (SandboxState.Sleeping or SandboxState.Stopped) ||
+                box.Holds.Count > 0)
+                return null;
+            // Validate in the admission transaction. The same generation can sleep many times.
+            if (request is not null && (box.State != SandboxState.Sleeping || request.SandboxId != box.Id ||
+                request.ExternalId != box.ExternalId || request.Generation != box.Generation ||
+                request.RequestedAtUtc.ToUnixTimeMilliseconds() < box.Row.UpdatedAtMs ||
+                request.RequestedAtUtc.ToUnixTimeMilliseconds() > box.NowMs))
+                return null;
+            box.Control.ManifestId = null;
+            box.Control.AckId = null;
+            box.Transition(SandboxState.Waking);
+            return box.Status;
+        }, ct);
+        if (before is null)
+            return NoeResult<WakeOutcome>.Failure(NoeErrorCode.Conflict, "Wake requires an idle sleeping sandbox and current authority.");
+        WakeOutcome result;
+        try { result = await provider.StartAsync(before.ExternalId, ct); }
+        catch
+        {
+            await RecoverTransitionAsync(before, true, term, CancellationToken.None);
+            throw;
         }
-        finally { gate.Release(); }
+        return await store.WithSandbox(sandboxId, box =>
+        {
+            if (box.Row.StateVersion != before.StateVersion || !box.Authoritative(term))
+                return NoeResult<WakeOutcome>.Failure(NoeErrorCode.StaleTerm, "Wake ownership changed.");
+            if (result.ExternalId != before.ExternalId)
+                return NoeResult<WakeOutcome>.Failure(NoeErrorCode.Conflict, "Wake returned a different sandbox.");
+            box.Control.ColdWakeRequired |= result.MemoryNotRestored || result.RequiresGuestRebootstrap;
+            box.Transition(result.CurrentState switch
+            {
+                SandboxState.Running => SandboxState.Waking,
+                SandboxState.Provisioning or SandboxState.Restarting => SandboxState.Starting,
+                _ => result.CurrentState
+            });
+            // Start acceptance, including synchronous warm starts, is not guest readiness.
+            result = result with { CurrentState = box.State };
+            return NoeResult<WakeOutcome>.Success(before.ColdWakeRequired
+                ? result with { MemoryNotRestored = true, RequiresGuestRebootstrap = true } : result);
+        }, CancellationToken.None);
     }
 
     internal async Task RecoverDrainAsync(SandboxId id, SandboxDeadline? deadline, AuthorityTerm term, CancellationToken ct)
     {
-        var claim = _drains.GetOrAdd(id, _ => new(1, 1));
-        if (!await claim.WaitAsync(0, ct))
+        ct.ThrowIfCancellationRequested();
+        if (!_activeDrains.TryAdd(id, 0))
             return;
         try
         {
@@ -375,7 +356,7 @@ public sealed class SandboxLifecycleArbiter(
             if (snapshot.Status is not null)
                 await RecoverTransitionAsync(snapshot.Status, snapshot.PauseCommitted, term, ct);
         }
-        finally { claim.Release(); }
+        finally { _activeDrains.TryRemove(id, out _); }
     }
 
     // Share the admission gate with Begin so a drain cannot begin between management
@@ -383,41 +364,31 @@ public sealed class SandboxLifecycleArbiter(
     internal async Task<GuestReadiness?> ProbeRunningAsync(SandboxInfo info,
         Func<bool, Task<GuestReadiness>> probe, CancellationToken ct)
     {
-        var gate = Gate(info.SandboxId);
-        await gate.WaitAsync(ct);
-        try
-        {
-            var before = await store.WithSandbox(info.SandboxId, box =>
-                box.ExternalId == info.ExternalId && box.Generation == info.Generation && box.Authoritative(box.Term)
-                    ? (box.Status, box.Term) : default, ct);
-            if (before.Status is null)
-                return null;
-            if (before.Status.State is SandboxState.Waking or SandboxState.Starting)
-                return await RecoverTransitionAsync(before.Status, true, before.Term, ct, info, probe);
-            return before.Status.State == SandboxState.Running ? await probe(false) : null;
-        }
-        finally { gate.Release(); }
+        using var gate = await _gates.AcquireAsync(info.SandboxId, ct).ConfigureAwait(false);
+        var before = await store.WithSandbox(info.SandboxId, box =>
+            box.ExternalId == info.ExternalId && box.Generation == info.Generation && box.Authoritative(box.Term)
+                ? (box.Status, box.Term) : default, ct);
+        if (before.Status is null)
+            return null;
+        if (before.Status.State is SandboxState.Waking or SandboxState.Starting)
+            return await RecoverTransitionAsync(before.Status, true, before.Term, ct, info, probe);
+        return before.Status.State == SandboxState.Running ? await probe(false) : null;
     }
 
     internal async Task RecoverWakeAsync(SandboxId id, SandboxDeadline? deadline, AuthorityTerm term, CancellationToken ct)
     {
-        var gate = Gate(id);
-        await gate.WaitAsync(ct);
-        try
+        using var gate = await _gates.AcquireAsync(id, ct).ConfigureAwait(false);
+        var before = await store.WithSandbox(id, box =>
         {
-            var before = await store.WithSandbox(id, box =>
-            {
-                if (box.State is not (SandboxState.Waking or SandboxState.Starting) || !box.Authoritative(term) ||
-                    deadline is not null && !box.Matches(deadline))
-                    return null;
-                if (box.Control.DeadlineMs is null)
-                    box.Schedule();
-                return box.Status;
-            }, ct);
-            if (before is not null)
-                await RecoverTransitionAsync(before, true, term, ct);
-        }
-        finally { gate.Release(); }
+            if (box.State is not (SandboxState.Waking or SandboxState.Starting) || !box.Authoritative(term) ||
+                deadline is not null && !box.Matches(deadline))
+                return null;
+            if (box.Control.DeadlineMs is null)
+                box.Schedule();
+            return box.Status;
+        }, ct);
+        if (before is not null)
+            await RecoverTransitionAsync(before, true, term, ct);
     }
 
     // A pending start stays fenced across restart and transient management or guest failures.
