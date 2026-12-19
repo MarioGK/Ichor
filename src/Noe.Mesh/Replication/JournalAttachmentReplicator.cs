@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Queues;
@@ -231,6 +233,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
         if (!File.Exists(path))
             return false;
 
+        var buffer = ArrayPool<byte>.Shared.Rent(81_920);
         try
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -244,7 +247,6 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                     Options = FileOptions.SequentialScan
                 });
 
-            var buffer = new byte[81_920];
             while (true)
             {
                 int read = stream.Read(buffer, 0, buffer.Length);
@@ -253,7 +255,9 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                 hash.AppendData(buffer.AsSpan(0, read));
             }
 
-            var actual = new Sha256Digest(Convert.ToHexStringLower(hash.GetHashAndReset()));
+            Span<byte> digestBytes = stackalloc byte[32];
+            hash.GetHashAndReset(digestBytes);
+            var actual = new Sha256Digest(Convert.ToHexStringLower(digestBytes));
             return actual == digest;
         }
         catch (IOException)
@@ -263,6 +267,10 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
         catch (UnauthorizedAccessException)
         {
             return false;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -1043,33 +1051,62 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                 new AttachmentReplicationResult(manifest.Sha256, manifest.ByteLength, SkippedAlreadyPresent: true));
         }
 
-        if (!await HasValidAttachmentAsync(manifest.Sha256, ct).ConfigureAwait(false))
+        if (string.IsNullOrEmpty(manifest.Sha256.Value) || !Sha256Digest.TryParse(manifest.Sha256.Value, out _))
         {
             return NoeResult<AttachmentReplicationResult>.Failure(
                 NoeErrorCode.NotFound,
                 $"Local attachment '{manifest.Sha256.Value}' is missing or corrupt in CAS.");
         }
 
-        byte[] bytes;
-        await using (var stream = await _casStore.OpenReadAsync(manifest.Sha256, ct).ConfigureAwait(false))
+        byte[]? encoded;
+        long byteLength;
+        var correlationId = RequestId.New();
+        try
         {
-            if (stream.Length > _options.MaxAttachmentBytes)
+            await using var stream = await _casStore.OpenReadAsync(manifest.Sha256, ct).ConfigureAwait(false);
+            byteLength = stream.Length;
+            if (byteLength > _options.MaxAttachmentBytes)
             {
+                if (!await HasValidAttachmentAsync(manifest.Sha256, ct).ConfigureAwait(false))
+                {
+                    return NoeResult<AttachmentReplicationResult>.Failure(
+                        NoeErrorCode.NotFound,
+                        $"Local attachment '{manifest.Sha256.Value}' is missing or corrupt in CAS.");
+                }
+
                 return NoeResult<AttachmentReplicationResult>.Failure(
                     NoeErrorCode.ValidationFailed,
-                    $"Attachment '{manifest.Sha256.Value}' ({stream.Length}B) exceeds limit {_options.MaxAttachmentBytes}B.");
+                    $"Attachment '{manifest.Sha256.Value}' ({byteLength}B) exceeds limit {_options.MaxAttachmentBytes}B.");
             }
 
-            bytes = new byte[stream.Length];
-            await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+            encoded = await JournalReplicationCodec.EncodeFromStreamAsync(
+                ReplicationMessageKind.PutAttachmentRequest,
+                new ReplicationHeader(correlationId, Attachment: manifest),
+                stream,
+                byteLength,
+                expectedDigest: manifest.Sha256,
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return NoeResult<AttachmentReplicationResult>.Failure(
+                NoeErrorCode.NotFound,
+                $"Local attachment '{manifest.Sha256.Value}' is missing or corrupt in CAS.");
         }
 
-        var response = await SendRpcAsync(
+        if (encoded is null)
+        {
+            return NoeResult<AttachmentReplicationResult>.Failure(
+                NoeErrorCode.NotFound,
+                $"Local attachment '{manifest.Sha256.Value}' is missing or corrupt in CAS.");
+        }
+
+        var response = await SendEncodedRpcAsync(
             transport,
             authorityTerm,
             ReplicationMessageKind.PutAttachmentRequest,
-            new ReplicationHeader(RequestId.New(), Attachment: manifest),
-            bytes,
+            correlationId,
+            encoded,
             ct).ConfigureAwait(false);
 
         if (!response.IsSuccess)
@@ -1079,7 +1116,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
             return NoeResult<AttachmentReplicationResult>.Failure(response.Value.Header.Error);
 
         return NoeResult<AttachmentReplicationResult>.Success(
-            new AttachmentReplicationResult(manifest.Sha256, bytes.Length, SkippedAlreadyPresent: false));
+            new AttachmentReplicationResult(manifest.Sha256, byteLength, SkippedAlreadyPresent: false));
     }
 
     /// <summary>
@@ -1180,31 +1217,49 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                         continue;
                     }
 
-                    if (!await HasValidAttachmentAsync(digest, ct).ConfigureAwait(false))
+                    if (string.IsNullOrEmpty(digest.Value) || !Sha256Digest.TryParse(digest.Value, out _))
                     {
                         missingAttachments.Add(digest);
                         continue;
-                    }
-
-                    byte[] bytes;
-                    await using (var stream = await _casStore.OpenReadAsync(digest, ct).ConfigureAwait(false))
-                    {
-                        bytes = new byte[stream.Length];
-                        await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
                     }
 
                     var attachmentOwnership = ownership ?? new ThreadOwnership(
                         new ThreadId($"sandbox-{manifest.SandboxId.Value}"),
                         sandboxPeerId,
                         ownerEpoch);
-                    var attachmentManifest = new AttachmentManifest(attachmentOwnership, gen, bytes.Length, digest);
+                    var correlationId = RequestId.New();
+                    byte[]? encoded;
+                    try
+                    {
+                        await using var stream = await _casStore.OpenReadAsync(digest, ct).ConfigureAwait(false);
+                        long byteLength = stream.Length;
+                        var attachmentManifest = new AttachmentManifest(attachmentOwnership, gen, byteLength, digest);
+                        encoded = await JournalReplicationCodec.EncodeFromStreamAsync(
+                            ReplicationMessageKind.PutAttachmentRequest,
+                            new ReplicationHeader(correlationId, Attachment: attachmentManifest),
+                            stream,
+                            byteLength,
+                            expectedDigest: digest,
+                            ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or InvalidOperationException)
+                    {
+                        missingAttachments.Add(digest);
+                        continue;
+                    }
 
-                    var putResp = await SendRpcAsync(
+                    if (encoded is null)
+                    {
+                        missingAttachments.Add(digest);
+                        continue;
+                    }
+
+                    var putResp = await SendEncodedRpcAsync(
                         transport,
                         authorityTerm,
                         ReplicationMessageKind.PutAttachmentRequest,
-                        new ReplicationHeader(RequestId.New(), Attachment: attachmentManifest),
-                        bytes,
+                        correlationId,
+                        encoded,
                         ct).ConfigureAwait(false);
 
                     if (!putResp.IsSuccess || putResp.Value.Header.Error is not null)
@@ -1451,31 +1506,37 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
             return null;
 
         // Verify the byte right before targetBound is a newline frame delimiter.
-        var lastByte = new byte[1];
-        stream.Seek(targetBound - 1, SeekOrigin.Begin);
-        await stream.ReadExactlyAsync(lastByte, ct).ConfigureAwait(false);
-        if (lastByte[0] != (byte)'\n')
-            return null;
-
-        long contentEnd = targetBound - 1;
-        long pos = contentEnd;
         const int bufferSize = 4096;
-        var chunk = new byte[bufferSize];
-        while (pos > 0)
+        var chunk = ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
         {
-            int toRead = (int)Math.Min(bufferSize, pos);
-            pos -= toRead;
-            stream.Seek(pos, SeekOrigin.Begin);
-            await stream.ReadExactlyAsync(chunk.AsMemory(0, toRead), ct).ConfigureAwait(false);
-            int newlineIdx = chunk.AsSpan(0, toRead).LastIndexOf((byte)'\n');
-            if (newlineIdx >= 0)
-            {
-                long lineStart = pos + newlineIdx + 1;
-                return await HashRangeAsync(stream, lineStart, contentEnd - lineStart, ct).ConfigureAwait(false);
-            }
-        }
+            stream.Seek(targetBound - 1, SeekOrigin.Begin);
+            await stream.ReadExactlyAsync(chunk.AsMemory(0, 1), ct).ConfigureAwait(false);
+            if (chunk[0] != (byte)'\n')
+                return null;
 
-        return await HashRangeAsync(stream, 0, contentEnd, ct).ConfigureAwait(false);
+            long contentEnd = targetBound - 1;
+            long pos = contentEnd;
+            while (pos > 0)
+            {
+                int toRead = (int)Math.Min(bufferSize, pos);
+                pos -= toRead;
+                stream.Seek(pos, SeekOrigin.Begin);
+                await stream.ReadExactlyAsync(chunk.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                int newlineIdx = chunk.AsSpan(0, toRead).LastIndexOf((byte)'\n');
+                if (newlineIdx >= 0)
+                {
+                    long lineStart = pos + newlineIdx + 1;
+                    return await HashRangeAsync(stream, lineStart, contentEnd - lineStart, ct).ConfigureAwait(false);
+                }
+            }
+
+            return await HashRangeAsync(stream, 0, contentEnd, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
     }
 
     private static async ValueTask<Sha256Digest> HashRangeAsync(
@@ -1486,19 +1547,32 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         stream.Seek(startOffset, SeekOrigin.Begin);
-        var buffer = new byte[(int)Math.Min(length, 16 * 1024)];
-        long remaining = length;
-        while (remaining > 0)
+        if (length > 0)
         {
-            int toRead = (int)Math.Min(buffer.Length, remaining);
-            int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
-            if (read == 0)
-                throw new EndOfStreamException("Unexpected EOF while hashing journal frame.");
-            hash.AppendData(buffer.AsSpan(0, read));
-            remaining -= read;
+            int rentSize = (int)Math.Min(length, 16 * 1024);
+            var buffer = ArrayPool<byte>.Shared.Rent(rentSize);
+            try
+            {
+                long remaining = length;
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(rentSize, remaining);
+                    int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                    if (read == 0)
+                        throw new EndOfStreamException("Unexpected EOF while hashing journal frame.");
+                    hash.AppendData(buffer.AsSpan(0, read));
+                    remaining -= read;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
 
-        return new Sha256Digest(Convert.ToHexStringLower(hash.GetHashAndReset()));
+        Span<byte> digestBytes = stackalloc byte[32];
+        hash.GetHashAndReset(digestBytes);
+        return new Sha256Digest(Convert.ToHexStringLower(digestBytes));
     }
 
     private async ValueTask<JournalChunkReadResult> ReadAlignedChunkWithOversizedFrameFallbackAsync(
@@ -1544,27 +1618,34 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
             stream.Seek(cursor, SeekOrigin.Begin);
 
             using var frameMs = new MemoryStream();
-            var buffer = new byte[Math.Min(64 * 1024, (int)Math.Max(1, maxFrameBytes))];
+            int readChunkSize = Math.Min(64 * 1024, (int)Math.Max(1, maxFrameBytes));
+            var buffer = ArrayPool<byte>.Shared.Rent(readChunkSize);
             long scanned = 0;
             int foundBytes = -1;
-
-            while (scanned < maxFrameBytes)
+            try
             {
-                int toRead = (int)Math.Min(buffer.Length, maxFrameBytes - scanned);
-                int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
-                if (read == 0)
-                    break;
-
-                int nlIdx = buffer.AsSpan(0, read).IndexOf((byte)'\n');
-                if (nlIdx >= 0)
+                while (scanned < maxFrameBytes)
                 {
-                    frameMs.Write(buffer, 0, nlIdx + 1);
-                    foundBytes = (int)scanned + nlIdx + 1;
-                    break;
-                }
+                    int toRead = (int)Math.Min(readChunkSize, maxFrameBytes - scanned);
+                    int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                    if (read == 0)
+                        break;
 
-                frameMs.Write(buffer, 0, read);
-                scanned += read;
+                    int nlIdx = buffer.AsSpan(0, read).IndexOf((byte)'\n');
+                    if (nlIdx >= 0)
+                    {
+                        frameMs.Write(buffer, 0, nlIdx + 1);
+                        foundBytes = (int)scanned + nlIdx + 1;
+                        break;
+                    }
+
+                    frameMs.Write(buffer, 0, read);
+                    scanned += read;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
 
             if (foundBytes <= 0)
@@ -1699,7 +1780,9 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                         new ReplicationHeader(corr, Error: new NoeError(NoeErrorCode.ValidationFailed, "Missing attachment manifest.")));
                 }
 
-                using var stream = new MemoryStream(message.Payload.ToArray(), writable: false);
+                using Stream stream = MemoryMarshal.TryGetArray(message.Payload, out var segment) && segment.Array is not null
+                    ? new MemoryStream(segment.Array, segment.Offset, segment.Count, writable: false)
+                    : new ReadOnlyMemoryStream(message.Payload);
                 var result = await PutAttachmentAsync(manifest, stream, ct).ConfigureAwait(false);
                 return result.IsSuccess
                     ? (ReplicationMessageKind.PutAttachmentResponse, new ReplicationHeader(corr, Attachment: result.Value))
@@ -1713,7 +1796,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
         }
     }
 
-    private async ValueTask<NoeResult<DecodedReplicationMessage>> SendRpcAsync(
+    private ValueTask<NoeResult<DecodedReplicationMessage>> SendRpcAsync(
         IPeerTransport transport,
         AuthorityTerm authorityTerm,
         ReplicationMessageKind kind,
@@ -1721,12 +1804,23 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
         ReadOnlyMemory<byte> payload,
         CancellationToken ct)
     {
+        var encoded = JournalReplicationCodec.Encode(kind, header, payload.Span);
+        return SendEncodedRpcAsync(transport, authorityTerm, kind, header.CorrelationId, encoded, ct);
+    }
+
+    private async ValueTask<NoeResult<DecodedReplicationMessage>> SendEncodedRpcAsync(
+        IPeerTransport transport,
+        AuthorityTerm authorityTerm,
+        ReplicationMessageKind kind,
+        RequestId correlationId,
+        ReadOnlyMemory<byte> encodedPayload,
+        CancellationToken ct)
+    {
         var tcs = new TaskCompletionSource<DecodedReplicationMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingRpcs[header.CorrelationId] = tcs;
+        _pendingRpcs[correlationId] = tcs;
 
         try
         {
-            var encoded = JournalReplicationCodec.Encode(kind, header, payload.Span);
             var envelope = new PeerEnvelope(
                 Sender: transport.Remote,
                 AuthorityTerm: authorityTerm,
@@ -1734,8 +1828,8 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                 Stream: PeerStream.Journals,
                 Seq: 1,
                 Ack: 0,
-                DedupeKey: header.CorrelationId,
-                Payload: encoded);
+                DedupeKey: correlationId,
+                Payload: encodedPayload);
 
             using var timeoutCts = new CancellationTokenSource(_options.RequestTimeout, _timeProvider);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -1759,7 +1853,7 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
         }
         finally
         {
-            _pendingRpcs.TryRemove(header.CorrelationId, out _);
+            _pendingRpcs.TryRemove(correlationId, out _);
         }
     }
 
@@ -1833,7 +1927,9 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
                     $"Attachment length mismatch: expected {_expectedLength} bytes, received {_bytesRead} bytes.");
             }
 
-            var actual = new Sha256Digest(Convert.ToHexStringLower(_hash.GetHashAndReset()));
+            Span<byte> digestBytes = stackalloc byte[32];
+            _hash.GetHashAndReset(digestBytes);
+            var actual = new Sha256Digest(Convert.ToHexStringLower(digestBytes));
             if (actual != _expectedDigest)
             {
                 throw new InvalidDataException(
@@ -1915,5 +2011,69 @@ public sealed class JournalAttachmentReplicator : IJournalReplicator, IDisposabl
             await _inner.DisposeAsync().ConfigureAwait(false);
             await base.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private sealed class ReadOnlyMemoryStream(ReadOnlyMemory<byte> memory) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => memory.Length;
+        public override long Position
+        {
+            get => _position;
+            set
+            {
+                if (value < 0 || value > memory.Length)
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                _position = (int)value;
+            }
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int available = memory.Length - _position;
+            if (available <= 0 || buffer.IsEmpty)
+                return 0;
+
+            int toCopy = Math.Min(available, buffer.Length);
+            memory.Span.Slice(_position, toCopy).CopyTo(buffer);
+            _position += toCopy;
+            return toCopy;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            cancellationToken.IsCancellationRequested
+                ? ValueTask.FromCanceled<int>(cancellationToken)
+                : ValueTask.FromResult(Read(buffer.Span));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            cancellationToken.IsCancellationRequested
+                ? Task.FromCanceled<int>(cancellationToken)
+                : Task.FromResult(Read(buffer.AsSpan(offset, count)));
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            long target = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => _position + offset,
+                SeekOrigin.End => memory.Length + offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+            if (target < 0 || target > memory.Length)
+                throw new IOException("Attempted to seek outside the memory stream bounds.");
+            _position = (int)target;
+            return _position;
+        }
+
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }
