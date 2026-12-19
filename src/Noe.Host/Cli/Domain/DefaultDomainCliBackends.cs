@@ -48,10 +48,13 @@ internal static class NoeErrorMapper
     }
 }
 
-public sealed class DefaultProjectCliBackend(IProjectBotService? projectBots = null) : IProjectCliBackend
+public sealed class DefaultProjectCliBackend(IProjectBotService? projectBots = null) : DomainCliBackend, IProjectCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<ProjectSummary>>> ListAsync(string? workspace, CancellationToken ct)
     {
+        if (projectBots is null && Local is not null)
+            return await Local.Run(store => store.Projects(workspace, ct));
+
         if (projectBots is null)
             return DomainCliResult<IReadOnlyList<ProjectSummary>>.NotConfigured(nameof(IProjectBotService));
 
@@ -75,13 +78,17 @@ public sealed class DefaultProjectCliBackend(IProjectBotService? projectBots = n
 
     public async ValueTask<DomainCliResult<ProjectSummary>> AddAsync(ProjectAddRequest request, CancellationToken ct)
     {
+        if (projectBots is null && Local is not null)
+            return await Local.Run(store => store.CreateProject(request, ct));
+
         if (projectBots is null)
             return DomainCliResult<ProjectSummary>.NotConfigured(nameof(IProjectBotService));
 
         if (!ProjectId.TryParse(request.Slug, out var projectId))
             return DomainCliResult<ProjectSummary>.Invalid("project.invalid_slug", $"Invalid project slug '{request.Slug}'.");
 
-        var workspaceId = WorkspaceId.TryParse("ws_default", out var parsed) ? parsed : new WorkspaceId("ws_default");
+        if (!WorkspaceId.TryParse(request.Workspace ?? "ws_default", out var workspaceId))
+            return DomainCliResult<ProjectSummary>.Invalid("project.invalid_workspace", "Invalid workspace id.");
         var accent = string.IsNullOrWhiteSpace(request.Accent) ? "default" : request.Accent.Trim();
         var result = await projectBots.EnsureBotAsync(projectId, workspaceId, request.Repo, "main", accent, ct).ConfigureAwait(false);
         if (!result.IsSuccess)
@@ -102,6 +109,9 @@ public sealed class DefaultProjectCliBackend(IProjectBotService? projectBots = n
 
     public async ValueTask<DomainCliResult<ProjectSummary>> ShowAsync(string slug, CancellationToken ct)
     {
+        if (projectBots is null && Local is not null)
+            return await Local.Run(store => store.ShowProject(slug, ct));
+
         if (projectBots is null)
             return DomainCliResult<ProjectSummary>.NotConfigured(nameof(IProjectBotService));
 
@@ -133,10 +143,13 @@ public sealed class DefaultProjectCliBackend(IProjectBotService? projectBots = n
     }
 }
 
-public sealed class DefaultSecretCliBackend(IVaultService? vault = null) : ISecretCliBackend
+public sealed class DefaultSecretCliBackend(IVaultService? vault = null) : DomainCliBackend, ISecretCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<SecretMetadataView>>> ListAsync(string? scope, CancellationToken ct)
     {
+        if (vault is null && Local is not null)
+            return await Local.Run(store => store.Secrets(scope, ct));
+
         if (vault is null)
             return DomainCliResult<IReadOnlyList<SecretMetadataView>>.NotConfigured(nameof(IVaultService));
 
@@ -235,7 +248,7 @@ public sealed class DefaultSecretCliBackend(IVaultService? vault = null) : ISecr
             $"Revoked {result.Value} grant(s) for '{grantId}'."));
     }
 
-    private static bool TryParseScope(string? raw, out SecretScope scope, out string? scopeId)
+    internal static bool TryParseScope(string? raw, out SecretScope scope, out string? scopeId)
     {
         scopeId = null;
         if (string.IsNullOrWhiteSpace(raw))
@@ -296,10 +309,13 @@ public sealed class DefaultSecretCliBackend(IVaultService? vault = null) : ISecr
 
 public sealed class DefaultMcpCliBackend(
     IMcpRegistry? registry = null,
-    McpCompatibilityMatrix? matrix = null) : IMcpCliBackend
+    McpCompatibilityMatrix? matrix = null) : DomainCliBackend, IMcpCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<McpServerView>>> ListAsync(string? scope, CancellationToken ct)
     {
+        if (registry is null && Local is not null)
+            return await Local.Run(store => store.Mcp.List(scope, ct));
+
         if (registry is null)
             return DomainCliResult<IReadOnlyList<McpServerView>>.NotConfigured(nameof(IMcpRegistry));
 
@@ -317,6 +333,9 @@ public sealed class DefaultMcpCliBackend(
 
     public async ValueTask<DomainCliResult<McpServerView>> AddAsync(McpAddRequest request, CancellationToken ct)
     {
+        if (registry is null && Local is not null)
+            return await Local.Run(store => store.Mcp.Add(request, ct));
+
         if (registry is null)
             return DomainCliResult<McpServerView>.NotConfigured(nameof(IMcpRegistry));
 
@@ -346,6 +365,9 @@ public sealed class DefaultMcpCliBackend(
 
     public ValueTask<DomainCliResult<McpRemoveResult>> RemoveAsync(string name, CancellationToken ct)
     {
+        if (registry is null && Local is not null)
+            return Local.Run(store => store.Mcp.Remove(name, ct));
+
         if (registry is null)
             return ValueTask.FromResult(DomainCliResult<McpRemoveResult>.NotConfigured(nameof(IMcpRegistry)));
 
@@ -382,10 +404,13 @@ public sealed class DefaultMcpCliBackend(
     }
 }
 
-public sealed class DefaultSkillCliBackend(ISkillRegistry? registry = null) : ISkillCliBackend
+public sealed class DefaultSkillCliBackend(ISkillRegistry? registry = null) : DomainCliBackend, ISkillCliBackend
 {
     public ValueTask<DomainCliResult<IReadOnlyList<SkillView>>> ListAsync(string? origin, CancellationToken ct)
     {
+        if (registry is null && Local is not null)
+            return Local.Run(store => store.Skills.List(origin, ct));
+
         if (registry is null)
             return ValueTask.FromResult(DomainCliResult<IReadOnlyList<SkillView>>.NotConfigured(nameof(ISkillRegistry)));
 
@@ -394,6 +419,9 @@ public sealed class DefaultSkillCliBackend(ISkillRegistry? registry = null) : IS
 
     public ValueTask<DomainCliResult<SkillView>> InstallAsync(SkillInstallRequest request, CancellationToken ct)
     {
+        if (registry is null && Local is not null)
+            return Local.Run(store => store.Skills.Add(request, ct));
+
         if (registry is null)
             return ValueTask.FromResult(DomainCliResult<SkillView>.NotConfigured(nameof(ISkillRegistry)));
 
@@ -420,6 +448,9 @@ public sealed class DefaultSkillCliBackend(ISkillRegistry? registry = null) : IS
 
     public ValueTask<DomainCliResult<SkillRevokeResult>> RevokeAsync(string skillId, CancellationToken ct)
     {
+        if (registry is null && Local is not null)
+            return Local.Run(store => store.Skills.Remove(skillId, ct));
+
         if (registry is null)
             return ValueTask.FromResult(DomainCliResult<SkillRevokeResult>.NotConfigured(nameof(ISkillRegistry)));
 
@@ -442,10 +473,13 @@ public sealed class DefaultSandboxCliBackend(
     NoeConfig? config = null,
     ISandboxLifecycleArbiter? lifecycleArbiter = null,
     IAuthorityLog? authorityLog = null,
-    INoeAuthorityCliService? authorityCliService = null) : ISandboxCliBackend
+    INoeAuthorityCliService? authorityCliService = null) : DomainCliBackend, ISandboxCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<SandboxView>>> ListAsync(string? pool, CancellationToken ct)
     {
+        if (provider is null && Local is not null)
+            return await Local.Run(store => store.Sandboxes(pool, ct));
+
         if (provider is null)
             return DomainCliResult<IReadOnlyList<SandboxView>>.NotConfigured(nameof(ISandboxProvider));
 
@@ -643,10 +677,13 @@ public sealed class DefaultSandboxCliBackend(
 
 public sealed class DefaultImageCliBackend(
     ISandboxSnapshotPipeline? snapshots = null,
-    string? lockFilePath = null) : IImageCliBackend
+    string? lockFilePath = null) : DomainCliBackend, IImageCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<ImageSnapshotView>>> ListAsync(CancellationToken ct)
     {
+        if (snapshots is null && Local is not null)
+            return await Local.Run(store => store.Images(ct));
+
         if (snapshots is null)
             return DomainCliResult<IReadOnlyList<ImageSnapshotView>>.NotConfigured(nameof(ISandboxSnapshotPipeline));
 
@@ -895,7 +932,7 @@ public sealed class DefaultImageCliBackend(
 
 public sealed class DefaultEventsCliBackend(
     IEventBus? eventBus = null,
-    TimeProvider? clock = null) : IEventsCliBackend
+    TimeProvider? clock = null) : DomainCliBackend, IEventsCliBackend
 {
     public ValueTask<DomainCliResult<EventCatalogView>> GetCatalogAsync(CancellationToken ct)
     {
@@ -909,6 +946,9 @@ public sealed class DefaultEventsCliBackend(
 
     public ValueTask<DomainCliResult<IReadOnlyList<EventHandlerView>>> ListHandlersAsync(string? project, CancellationToken ct)
     {
+        if (eventBus is null && Local is not null)
+            return Local.Run(store => store.Handlers(project, ct));
+
         if (eventBus is null)
             return ValueTask.FromResult(DomainCliResult<IReadOnlyList<EventHandlerView>>.NotConfigured(nameof(IEventBus)));
 
@@ -954,6 +994,9 @@ public sealed class DefaultEventsCliBackend(
 
     public ValueTask<DomainCliResult<IReadOnlyList<EventRunView>>> ListRunsAsync(string? handler, int limit, CancellationToken ct)
     {
+        if (eventBus is null && Local is not null)
+            return Local.Run(store => store.Runs(handler, limit, ct));
+
         if (eventBus is null)
             return ValueTask.FromResult(DomainCliResult<IReadOnlyList<EventRunView>>.NotConfigured(nameof(IEventBus)));
 
@@ -961,10 +1004,13 @@ public sealed class DefaultEventsCliBackend(
     }
 }
 
-public sealed class DefaultLedgerCliBackend(IExecutionLedger? ledger = null) : ILedgerCliBackend
+public sealed class DefaultLedgerCliBackend(IExecutionLedger? ledger = null) : DomainCliBackend, ILedgerCliBackend
 {
     public async ValueTask<DomainCliResult<IReadOnlyList<LedgerEffectView>>> ListEffectsAsync(string? status, int limit, CancellationToken ct)
     {
+        if (ledger is null && Local is not null)
+            return await Local.Run(store => store.Effects(status, limit, ct));
+
         if (ledger is null)
             return DomainCliResult<IReadOnlyList<LedgerEffectView>>.NotConfigured(nameof(IExecutionLedger));
 
@@ -1055,10 +1101,13 @@ public sealed class DefaultLedgerCliBackend(IExecutionLedger? ledger = null) : I
         r.UpdatedAt);
 }
 
-public sealed class DefaultWorkspaceCliBackend(IIdentitySessionService? identity = null) : IWorkspaceCliBackend
+public sealed class DefaultWorkspaceCliBackend(IIdentitySessionService? identity = null) : DomainCliBackend, IWorkspaceCliBackend
 {
     public ValueTask<DomainCliResult<IReadOnlyList<WorkspaceView>>> ListAsync(CancellationToken ct)
     {
+        if (identity is null && Local is not null)
+            return Local.Run(store => store.Workspaces(ct));
+
         if (identity is null)
             return ValueTask.FromResult(DomainCliResult<IReadOnlyList<WorkspaceView>>.NotConfigured(nameof(IIdentitySessionService)));
 
@@ -1067,6 +1116,9 @@ public sealed class DefaultWorkspaceCliBackend(IIdentitySessionService? identity
 
     public async ValueTask<DomainCliResult<WorkspaceView>> CreateAsync(string name, CancellationToken ct)
     {
+        if (identity is null && Local is not null)
+            return await Local.Run(store => store.CreateWorkspace(name, ct));
+
         if (identity is null)
             return DomainCliResult<WorkspaceView>.NotConfigured(nameof(IIdentitySessionService));
 
@@ -1176,10 +1228,13 @@ public sealed class DefaultWorkspaceCliBackend(IIdentitySessionService? identity
 public sealed class DefaultShareCliBackend(
     IShareSnapshotService? shares = null,
     NoeConfig? config = null,
-    TimeProvider? clock = null) : IShareCliBackend
+    TimeProvider? clock = null) : DomainCliBackend, IShareCliBackend
 {
     public ValueTask<DomainCliResult<IReadOnlyList<ShareSnapshotView>>> ListAsync(CancellationToken ct)
     {
+        if (shares is null && Local is not null)
+            return Local.Run(store => store.Shares(ct));
+
         if (shares is null)
             return ValueTask.FromResult(DomainCliResult<IReadOnlyList<ShareSnapshotView>>.NotConfigured(nameof(IShareSnapshotService)));
 
@@ -1218,6 +1273,9 @@ public sealed class DefaultShareCliBackend(
 
     public async ValueTask<DomainCliResult<ShareRevokeResult>> RevokeAsync(string shareId, CancellationToken ct)
     {
+        if (shares is null && Local is not null)
+            return await Local.Run(store => store.RevokeShare(shareId, ct));
+
         if (shares is null)
             return DomainCliResult<ShareRevokeResult>.NotConfigured(nameof(IShareSnapshotService));
 

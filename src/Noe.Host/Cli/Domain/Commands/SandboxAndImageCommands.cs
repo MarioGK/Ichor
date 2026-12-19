@@ -27,6 +27,7 @@ public static partial class DomainCliCommandGroup
         string? pool = null;
         var json = false;
         var cmd = Leaf("list", "List sandboxes.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("pool=", "Filter by pool (default|public|vm).", v => pool = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -228,6 +229,7 @@ public static partial class DomainCliCommandGroup
     {
         var json = false;
         var cmd = Leaf("list", "List stored golden image snapshots.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
         {

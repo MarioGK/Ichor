@@ -14,7 +14,8 @@ public static partial class DomainCliCommandGroup
     {
         var group = Group("project", "Manage Noe projects and repository onboarding.");
         group.Add(CreateProjectListCommand(context));
-        group.Add(CreateProjectAddCommand(context));
+        group.Add(CreateProjectAddCommand(context, "add"));
+        group.Add(CreateProjectAddCommand(context, "create"));
         group.Add(CreateProjectShowCommand(context));
         group.Add(CreateProjectArchiveCommand(context));
         return group;
@@ -25,6 +26,7 @@ public static partial class DomainCliCommandGroup
         string? workspace = null;
         var json = false;
         var cmd = Leaf("list", "List registered projects.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("workspace=", "Filter by workspace id.", v => workspace = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -55,17 +57,20 @@ public static partial class DomainCliCommandGroup
         return cmd;
     }
 
-    private static Command CreateProjectAddCommand(DomainCliContext context)
+    private static Command CreateProjectAddCommand(DomainCliContext context, string verb)
     {
         string? repo = null;
         string? slug = null;
         string? name = null;
         string? accent = null;
         var json = false;
-        var cmd = Leaf("add", "Register a repository as a Noe project.");
+        string? workspace = null;
+        var cmd = Leaf(verb, "Register a repository as a Noe project.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("repo=", "Repository URL or local path (required).", v => repo = v);
         cmd.Add("slug=", "Unique project slug (required).", v => slug = v);
         cmd.Add("name=", "Optional display name.", v => name = v);
+        cmd.Add("workspace=", "Workspace id or name (defaults to the first workspace).", v => workspace = v);
         cmd.Add("accent=", "Optional UI accent token.", v => accent = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -77,7 +82,7 @@ public static partial class DomainCliCommandGroup
                 return WriteError(context, runCtx, "project.slug_required", "Option --slug is required.", DomainCliExitCodes.InvalidArguments, json);
 
             var result = await context.Backends.Projects.AddAsync(
-                new ProjectAddRequest(repo.Trim(), slug.Trim(), name?.Trim(), accent?.Trim()), ct).ConfigureAwait(false);
+                new ProjectAddRequest(repo.Trim(), slug.Trim(), name?.Trim(), accent?.Trim(), workspace?.Trim()), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
                 return WriteFailure(context, runCtx, result, json);
 
@@ -96,6 +101,7 @@ public static partial class DomainCliCommandGroup
         string? slug = null;
         var json = false;
         var cmd = Leaf("show", "Show details for a project.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("<slug>", "Project slug.", v => slug = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -170,6 +176,7 @@ public static partial class DomainCliCommandGroup
     {
         var json = false;
         var cmd = Leaf("list", "List accessible workspaces.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
         {
@@ -195,6 +202,7 @@ public static partial class DomainCliCommandGroup
         string? name = null;
         var json = false;
         var cmd = Leaf("create", "Create a new workspace.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("name=", "Workspace name (required).", v => name = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -329,6 +337,7 @@ public static partial class DomainCliCommandGroup
     {
         var json = false;
         var cmd = Leaf("list", "List active and revoked share snapshots.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
         {
@@ -403,6 +412,7 @@ public static partial class DomainCliCommandGroup
         string? shareId = null;
         var json = false;
         var cmd = Leaf("revoke", "Revoke a share snapshot link.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("<shareId>", "Share snapshot id.", v => shareId = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>

@@ -30,6 +30,7 @@ public static partial class DomainCliCommandGroup
         string? scope = null;
         var json = false;
         var cmd = Leaf("list", "List secret metadata (names and versions only — never values).");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("scope=", "Filter by scope (e.g., global, project:<id>, provider, mcp, webhook).", v => scope = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -245,6 +246,7 @@ public static partial class DomainCliCommandGroup
         string? scope = null;
         var json = false;
         var cmd = Leaf("list", "List registered MCP servers.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("scope=", "Filter by scope (global|project:<id>).", v => scope = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -274,6 +276,7 @@ public static partial class DomainCliCommandGroup
         var scope = "global";
         var json = false;
         var cmd = Leaf("add", "Register an MCP server.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("name=", "Server name (required).", v => name = v);
         cmd.Add("transport=", "Transport: stdio|http|sse (required).", v => transport = v);
         cmd.Add("target=", "Command or URL target (required).", v => target = v);
@@ -313,6 +316,7 @@ public static partial class DomainCliCommandGroup
         string? name = null;
         var json = false;
         var cmd = Leaf("remove", "Remove a registered MCP server.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("<name>", "Server name.", v => name = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -365,9 +369,11 @@ public static partial class DomainCliCommandGroup
     {
         var group = Group("skill", "Manage hash-locked skills and owner shadowing approvals.");
         group.Add(CreateSkillListCommand(context));
-        group.Add(CreateSkillInstallCommand(context));
+        group.Add(CreateSkillInstallCommand(context, "install"));
+        group.Add(CreateSkillInstallCommand(context, "add"));
         group.Add(CreateSkillApproveCommand(context));
-        group.Add(CreateSkillRevokeCommand(context));
+        group.Add(CreateSkillRevokeCommand(context, "revoke"));
+        group.Add(CreateSkillRevokeCommand(context, "remove"));
         group.Add(CreateSkillVerifyCommand(context));
         return group;
     }
@@ -377,6 +383,7 @@ public static partial class DomainCliCommandGroup
         string? origin = null;
         var json = false;
         var cmd = Leaf("list", "List registered skills.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("origin=", "Filter by origin (builtin|global|project|repository).", v => origin = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -398,13 +405,14 @@ public static partial class DomainCliCommandGroup
         return cmd;
     }
 
-    private static Command CreateSkillInstallCommand(DomainCliContext context)
+    private static Command CreateSkillInstallCommand(DomainCliContext context, string verb)
     {
         string? source = null;
         var approveShadowing = false;
         var json = false;
-        var cmd = Leaf("install", "Install a skill bundle from a path, repo, or URL.");
-        cmd.Add("<source>", "Skill source path or URI.", v => source = v);
+        var cmd = Leaf(verb, "Register a local skill bundle containing SKILL.md.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
+        cmd.Add("<source>", "Path to a skill directory or SKILL.md.", v => source = v);
         cmd.Add("approve-shadowing", "Explicitly approve privileged/built-in shadowing (owner gate).", v => approveShadowing = v is not null);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -456,11 +464,12 @@ public static partial class DomainCliCommandGroup
         return cmd;
     }
 
-    private static Command CreateSkillRevokeCommand(DomainCliContext context)
+    private static Command CreateSkillRevokeCommand(DomainCliContext context, string verb)
     {
         string? skillId = null;
         var json = false;
-        var cmd = Leaf("revoke", "Revoke an approved skill.");
+        var cmd = Leaf(verb, "Remove a skill from the active registry.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("<skillId>", "Skill id.", v => skillId = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
