@@ -100,7 +100,10 @@ public sealed partial class NoeHostGuardsMiddleware
         // The endpoint must do this after the claims bridge has populated HttpContext.User.
         bool nativeForm = request.HasFormContentType && HttpMethods.IsPost(request.Method)
             && context.GetEndpoint()?.Metadata.GetMetadata<NoeAuthForm>() is not null;
+        var extendedConnect = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpExtendedConnectFeature>();
         bool websocket = context.WebSockets.IsWebSocketRequest
+            || (extendedConnect is { IsExtendedConnect: true }
+                && string.Equals(extendedConnect.Protocol, "websocket", StringComparison.OrdinalIgnoreCase))
             || (HttpMethods.IsGet(request.Method)
                 && request.Headers.Upgrade.Any(value => string.Equals(value, "websocket", StringComparison.OrdinalIgnoreCase)));
         var decision = _guard.Evaluate(new HostGuardRequest(

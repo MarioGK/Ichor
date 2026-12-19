@@ -2446,6 +2446,12 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   max-width: 100%;
 }
 
+.noe-swarm-card__summary .noe-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .noe-swarm-card__progress {
   display: flex;
   width: 100%;
