@@ -86,6 +86,19 @@ public sealed class SqliteEventStream : IEventStream
     private const string PrunePresenceSql =
         "DELETE FROM presence WHERE last_seen_ms < @cutoff_ms;";
 
+    private const string ReplayAllSql =
+        """
+        SELECT stream_seq, topic, workspace_id, project_id, thread_id, kind, payload_json, revision, created_at_ms
+        FROM stream_events
+        WHERE workspace_id = @ws AND stream_seq > @after
+        ORDER BY stream_seq
+        LIMIT @limit;
+        """;
+
+    private const int CachedReplaySqlMaxTopics = 64;
+    private static readonly string?[] CachedBoundTopicReplaySql = new string?[CachedReplaySqlMaxTopics + 1];
+    private static readonly string[] BoundTopicParamNames = CreateBoundTopicParamNames(CachedReplaySqlMaxTopics);
+
     private readonly IStreamWriteExecutor _writeExecutor;
     private readonly ICommitNotifier _commitNotifier;
     private readonly Func<CancellationToken, ValueTask<DbConnection>> _readConnectionFactory;
@@ -280,23 +293,107 @@ public sealed class SqliteEventStream : IEventStream
                 int deduped = 0;
                 long lastSeq = 0;
 
-                for (int i = 0; i < appends.Count; i++)
-                {
-                    var (entry, seq, inserted) = AppendCore(unit, appends[i]);
-                    if (seq > lastSeq)
-                    {
-                        lastSeq = seq;
-                    }
+                using var insertCmd = unit.Connection.CreateCommand();
+                insertCmd.Transaction = unit.Transaction;
+                insertCmd.CommandText = InsertStreamEventSql;
 
-                    if (inserted && entry is not null)
+                var pTopic = CreateParameter(insertCmd, "@topic");
+                var pWorkspaceId = CreateParameter(insertCmd, "@workspace_id");
+                var pProjectId = CreateParameter(insertCmd, "@project_id");
+                var pThreadId = CreateParameter(insertCmd, "@thread_id");
+                var pKind = CreateParameter(insertCmd, "@kind");
+                var pPayloadJson = CreateParameter(insertCmd, "@payload_json");
+                var pSourceDb = CreateParameter(insertCmd, "@source_db");
+                var pSourceRev = CreateParameter(insertCmd, "@source_rev");
+                var pRevision = CreateParameter(insertCmd, "@revision");
+                var pCreatedAtMs = CreateParameter(insertCmd, "@created_at_ms");
+
+                insertCmd.Prepare();
+
+                DbCommand? existingCmd = null;
+                DbParameter? pExistingSourceDb = null;
+                DbParameter? pExistingSourceRev = null;
+
+                try
+                {
+                    for (int i = 0; i < appends.Count; i++)
                     {
-                        insertedEntries.Add(entry);
-                        seqs.Add(seq);
-                    }
-                    else
-                    {
+                        var append = appends[i];
+                        ValidateAppend(append);
+
+                        DateTimeOffset createdAt = append.CreatedAt == default ? _timeProvider.GetUtcNow() : append.CreatedAt;
+                        long createdAtMs = createdAt.ToUnixTimeMilliseconds();
+
+                        pTopic.Value = append.Topic.Value;
+                        pWorkspaceId.Value = append.WorkspaceId.Value;
+                        pProjectId.Value = (object?)append.ProjectId?.Value ?? DBNull.Value;
+                        pThreadId.Value = (object?)append.ThreadId?.Value ?? DBNull.Value;
+                        pKind.Value = append.Kind;
+                        pPayloadJson.Value = append.PayloadJson;
+                        pSourceDb.Value = (object?)append.SourceDb ?? DBNull.Value;
+                        pSourceRev.Value = append.SourceRev.HasValue ? append.SourceRev.Value : DBNull.Value;
+                        pRevision.Value = append.Revision.HasValue ? append.Revision.Value : DBNull.Value;
+                        pCreatedAtMs.Value = createdAtMs;
+
+                        object? scalar = insertCmd.ExecuteScalar();
+                        if (scalar is not null && scalar is not DBNull)
+                        {
+                            long seq = scalar is long l ? l : Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
+                            unit.RegisterPostCommitTopic(append.Topic);
+
+                            var entry = new StreamEntry(
+                                Seq: seq,
+                                Topic: append.Topic,
+                                WorkspaceId: append.WorkspaceId,
+                                Kind: append.Kind,
+                                PayloadJson: append.PayloadJson,
+                                CreatedAt: DateTimeOffset.FromUnixTimeMilliseconds(createdAtMs),
+                                ProjectId: append.ProjectId,
+                                ThreadId: append.ThreadId,
+                                Revision: append.Revision);
+
+                            if (seq > lastSeq)
+                            {
+                                lastSeq = seq;
+                            }
+
+                            insertedEntries.Add(entry);
+                            seqs.Add(seq);
+                            continue;
+                        }
+
+                        // Deduplicated via ON CONFLICT(source_db, source_rev) DO NOTHING.
+                        if (append.SourceRev.HasValue && append.SourceDb is not null)
+                        {
+                            if (existingCmd is null)
+                            {
+                                existingCmd = unit.Connection.CreateCommand();
+                                existingCmd.Transaction = unit.Transaction;
+                                existingCmd.CommandText = SelectExistingSourceSeqSql;
+                                pExistingSourceDb = CreateParameter(existingCmd, "@source_db");
+                                pExistingSourceRev = CreateParameter(existingCmd, "@source_rev");
+                                existingCmd.Prepare();
+                            }
+
+                            pExistingSourceDb!.Value = append.SourceDb;
+                            pExistingSourceRev!.Value = append.SourceRev.Value;
+                            object? existing = existingCmd.ExecuteScalar();
+                            if (existing is not null && existing is not DBNull)
+                            {
+                                long existingSeq = existing is long l ? l : Convert.ToInt64(existing, CultureInfo.InvariantCulture);
+                                if (existingSeq > lastSeq)
+                                {
+                                    lastSeq = existingSeq;
+                                }
+                            }
+                        }
+
                         deduped++;
                     }
+                }
+                finally
+                {
+                    existingCmd?.Dispose();
                 }
 
                 if (seqs.Count > 0)
@@ -392,15 +489,27 @@ public sealed class SqliteEventStream : IEventStream
                         BehindRetentionFloor: false,
                         RetentionFloor: RetentionFloor);
 
+                    if (ringScannedToSeq > cursor)
+                    {
+                        cursor = ringScannedToSeq;
+                    }
+
                     if (ringHasMore)
                     {
                         continue;
                     }
                 }
-
-                if (ringScannedToSeq > cursor)
+                else
                 {
-                    cursor = ringScannedToSeq;
+                    if (ringScannedToSeq > cursor)
+                    {
+                        cursor = ringScannedToSeq;
+                    }
+
+                    if (ringHasMore)
+                    {
+                        continue;
+                    }
                 }
             }
             else
@@ -659,13 +768,14 @@ public sealed class SqliteEventStream : IEventStream
         {
             boundTopics = [];
             requiresClientTopicFilter = false;
-            return """
-                SELECT stream_seq, topic, workspace_id, project_id, thread_id, kind, payload_json, revision, created_at_ms
-                FROM stream_events
-                WHERE workspace_id = @ws AND stream_seq > @after
-                ORDER BY stream_seq
-                LIMIT @limit;
-                """;
+            return ReplayAllSql;
+        }
+
+        if (topics.IsEmpty || topics.Count > maxBoundTopics)
+        {
+            boundTopics = [];
+            requiresClientTopicFilter = true;
+            return ReplayAllSql;
         }
 
         bool hasWildcard = false;
@@ -685,17 +795,25 @@ public sealed class SqliteEventStream : IEventStream
         {
             boundTopics = [];
             requiresClientTopicFilter = true;
-            return """
-                SELECT stream_seq, topic, workspace_id, project_id, thread_id, kind, payload_json, revision, created_at_ms
-                FROM stream_events
-                WHERE workspace_id = @ws AND stream_seq > @after
-                ORDER BY stream_seq
-                LIMIT @limit;
-                """;
+            return ReplayAllSql;
         }
 
         boundTopics = exactList;
         requiresClientTopicFilter = false;
+
+        return GetOrBuildBoundTopicReplaySql(exactList.Count);
+    }
+
+    private static string GetOrBuildBoundTopicReplaySql(int topicCount)
+    {
+        if (topicCount < CachedBoundTopicReplaySql.Length)
+        {
+            string? cached = Volatile.Read(ref CachedBoundTopicReplaySql[topicCount]);
+            if (cached is not null)
+            {
+                return cached;
+            }
+        }
 
         var sql = new StringBuilder(
             """
@@ -704,15 +822,22 @@ public sealed class SqliteEventStream : IEventStream
             WHERE workspace_id = @ws AND stream_seq > @after AND topic IN (
             """);
 
-        for (int i = 0; i < exactList.Count; i++)
+        for (int i = 0; i < topicCount; i++)
         {
             if (i > 0)
             {
                 sql.Append(", ");
             }
 
-            sql.Append("@t");
-            sql.Append(i.ToString(CultureInfo.InvariantCulture));
+            if (i < BoundTopicParamNames.Length)
+            {
+                sql.Append(BoundTopicParamNames[i]);
+            }
+            else
+            {
+                sql.Append("@t");
+                sql.Append(i.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         sql.Append(
@@ -722,11 +847,29 @@ public sealed class SqliteEventStream : IEventStream
             LIMIT @limit;
             """);
 
-        return sql.ToString();
+        string built = sql.ToString();
+        if (topicCount < CachedBoundTopicReplaySql.Length)
+        {
+            Volatile.Write(ref CachedBoundTopicReplaySql[topicCount], built);
+        }
+
+        return built;
     }
 
-    private (StreamEntry? Entry, long Seq, bool Inserted) AppendCore(IStreamWriteUnit unit, StreamAppend append)
+    private static string[] CreateBoundTopicParamNames(int count)
     {
+        var names = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            names[i] = "@t" + i.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return names;
+    }
+
+    private static void ValidateAppend(StreamAppend append)
+    {
+        ArgumentNullException.ThrowIfNull(append);
         ArgumentException.ThrowIfNullOrWhiteSpace(append.Kind);
         ArgumentNullException.ThrowIfNull(append.PayloadJson);
 
@@ -734,6 +877,11 @@ public sealed class SqliteEventStream : IEventStream
         {
             throw new ArgumentException("SourceDb must be provided when SourceRev is set.", nameof(append));
         }
+    }
+
+    private (StreamEntry? Entry, long Seq, bool Inserted) AppendCore(IStreamWriteUnit unit, StreamAppend append)
+    {
+        ValidateAppend(append);
 
         DateTimeOffset createdAt = append.CreatedAt == default ? _timeProvider.GetUtcNow() : append.CreatedAt;
         long createdAtMs = createdAt.ToUnixTimeMilliseconds();
@@ -809,7 +957,10 @@ public sealed class SqliteEventStream : IEventStream
 
         for (int i = 0; i < boundTopics.Count; i++)
         {
-            AddParameter(cmd, "@t" + i.ToString(CultureInfo.InvariantCulture), boundTopics[i].Value);
+            string paramName = i < BoundTopicParamNames.Length
+                ? BoundTopicParamNames[i]
+                : "@t" + i.ToString(CultureInfo.InvariantCulture);
+            AddParameter(cmd, paramName, boundTopics[i].Value);
         }
 
         var entries = new List<StreamEntry>(Math.Min(maxBatchSize, 256));
@@ -909,6 +1060,15 @@ public sealed class SqliteEventStream : IEventStream
         "typing" => PresenceState.Typing,
         _ => throw new InvalidOperationException($"Unknown presence state '{state}'.")
     };
+
+    private static DbParameter CreateParameter(DbCommand command, string name)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = DBNull.Value;
+        command.Parameters.Add(parameter);
+        return parameter;
+    }
 
     private static void AddParameter(DbCommand command, string name, object? value)
     {

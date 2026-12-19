@@ -1,5 +1,9 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Noe.Contracts.Queues;
 using Noe.Primitives;
+
+[assembly: InternalsVisibleTo("Noe.Benchmarks")]
 
 namespace Noe.Queues.Stream;
 
@@ -12,6 +16,7 @@ internal sealed class StreamRingBuffer
 {
     private readonly Lock _gate = new();
     private readonly StreamEntry[] _entries;
+    private readonly int _mask;
     private readonly SortedSet<long> _pendingSeqs = [];
     private readonly SortedDictionary<long, StreamEntry> _stagedEntries = [];
 
@@ -26,6 +31,7 @@ internal sealed class StreamRingBuffer
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
         _entries = capacity == 0 ? [] : new StreamEntry[capacity];
+        _mask = BitOperations.IsPow2(capacity) ? capacity - 1 : -1;
     }
 
     public int Capacity => _entries.Length;
@@ -63,16 +69,7 @@ internal sealed class StreamRingBuffer
         }
     }
 
-    public long HeadSeq
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _headSeq;
-            }
-        }
-    }
+    public long HeadSeq => Volatile.Read(ref _headSeq);
 
     public void InitializeFromSnapshot(IReadOnlyList<StreamEntry> tailEntries, long dbMaxSeq, long retentionFloor, bool truncated)
     {
@@ -87,10 +84,7 @@ internal sealed class StreamRingBuffer
             {
                 _coverageFloor = Math.Max(dbMaxSeq, retentionFloor);
                 _publishedMaxSeq = dbMaxSeq;
-                if (_publishedMaxSeq > _headSeq)
-                {
-                    _headSeq = _publishedMaxSeq;
-                }
+                UpdateHeadSeqUnlocked(_publishedMaxSeq);
                 ApplyPendingBypassFloorUnlocked();
                 return;
             }
@@ -116,11 +110,7 @@ internal sealed class StreamRingBuffer
                 _publishedMaxSeq = dbMaxSeq;
             }
 
-            if (_publishedMaxSeq > _headSeq)
-            {
-                _headSeq = _publishedMaxSeq;
-            }
-
+            UpdateHeadSeqUnlocked(_publishedMaxSeq);
             ApplyPendingBypassFloorUnlocked();
         }
     }
@@ -151,16 +141,16 @@ internal sealed class StreamRingBuffer
     {
         lock (_gate)
         {
-            if (entry.Seq > _headSeq)
-            {
-                _headSeq = entry.Seq;
-            }
+            UpdateHeadSeqUnlocked(entry.Seq);
 
             _pendingSeqs.Remove(entry.Seq);
             if (_pendingSeqs.Count == 0 || entry.Seq < _pendingSeqs.Min)
             {
                 AppendUnlocked(entry);
-                DrainStagedUnlocked();
+                if (_stagedEntries.Count > 0)
+                {
+                    DrainStagedUnlocked();
+                }
             }
             else
             {
@@ -176,15 +166,46 @@ internal sealed class StreamRingBuffer
 
         lock (_gate)
         {
+            bool strictlyAscending = true;
+            long prevSeq = long.MinValue;
+
             for (int i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
-                if (entry.Seq > _headSeq)
+                long seq = entry.Seq;
+                UpdateHeadSeqUnlocked(seq);
+                _pendingSeqs.Remove(seq);
+
+                if (seq <= prevSeq)
                 {
-                    _headSeq = entry.Seq;
+                    strictlyAscending = false;
                 }
 
-                _pendingSeqs.Remove(entry.Seq);
+                prevSeq = seq;
+            }
+
+            if (strictlyAscending && _stagedEntries.Count == 0)
+            {
+                long minPending = _pendingSeqs.Count > 0 ? _pendingSeqs.Min : long.MaxValue;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var entry = entries[i];
+                    if (entry.Seq < minPending)
+                    {
+                        AppendUnlocked(entry);
+                    }
+                    else
+                    {
+                        _stagedEntries[entry.Seq] = entry;
+                    }
+                }
+
+                return;
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
                 _stagedEntries[entry.Seq] = entry;
             }
 
@@ -228,10 +249,7 @@ internal sealed class StreamRingBuffer
     {
         lock (_gate)
         {
-            if (seq > _headSeq)
-            {
-                _headSeq = seq;
-            }
+            UpdateHeadSeqUnlocked(seq);
 
             if (_coverageFloor == long.MaxValue)
             {
@@ -257,7 +275,7 @@ internal sealed class StreamRingBuffer
             while (_count > 0 && _entries[_head].Seq < newRetentionFloor)
             {
                 _entries[_head] = null!;
-                _head = (_head + 1) % _entries.Length;
+                _head = NextIndex(_head);
                 _count--;
             }
 
@@ -287,34 +305,64 @@ internal sealed class StreamRingBuffer
                 return false;
             }
 
-            if (_pendingSeqs.Count > 0)
+            bool hasPending = _pendingSeqs.Count > 0;
+            long safeUpperSeq = long.MaxValue;
+            if (hasPending)
             {
-                matches = [];
-                scannedToSeq = afterSeq;
-                hasMore = false;
-                return false;
-            }
-
-            int startIndex = LowerBoundExclusiveUnlocked(afterSeq);
-            matches = new List<StreamEntry>(Math.Min(maxCount, Math.Max(0, _count - startIndex)));
-
-            for (int i = startIndex; i < _count; i++)
-            {
-                var entry = _entries[(_head + i) % _entries.Length];
-                if (entry.WorkspaceId == workspaceId && topics.Matches(entry.Topic))
+                // Serve contiguous committed entries strictly before the earliest pending seq
+                // without exposing uncommitted or gapped entries. If the caller is already at
+                // or past the committed prefix before minPendingSeq, fall back to SQLite.
+                long minPendingSeq = _pendingSeqs.Min;
+                safeUpperSeq = Math.Min(_publishedMaxSeq, minPendingSeq - 1);
+                if (afterSeq >= safeUpperSeq)
                 {
-                    matches.Add(entry);
-                    if (matches.Count == maxCount)
-                    {
-                        scannedToSeq = entry.Seq;
-                        hasMore = i + 1 < _count;
-                        return true;
-                    }
+                    matches = [];
+                    scannedToSeq = afterSeq;
+                    hasMore = false;
+                    return false;
                 }
             }
 
-            scannedToSeq = Math.Max(afterSeq, _publishedMaxSeq);
-            hasMore = false;
+            int startIndex = LowerBoundExclusiveUnlocked(afterSeq);
+            List<StreamEntry>? found = null;
+            int slot = startIndex < _count ? SlotIndex(startIndex) : 0;
+
+            for (int i = startIndex; i < _count; i++)
+            {
+                var entry = _entries[slot];
+                if (entry.Seq > safeUpperSeq)
+                {
+                    break;
+                }
+
+                if (entry.WorkspaceId == workspaceId && topics.Matches(entry.Topic))
+                {
+                    found ??= new List<StreamEntry>(Math.Min(maxCount, Math.Min(16, _count - i)));
+                    found.Add(entry);
+                    if (found.Count == maxCount)
+                    {
+                        matches = found;
+                        scannedToSeq = entry.Seq;
+                        hasMore = hasPending || i + 1 < _count;
+                        return true;
+                    }
+                }
+
+                slot = NextIndex(slot);
+            }
+
+            matches = found ?? [];
+            if (hasPending)
+            {
+                scannedToSeq = safeUpperSeq;
+                hasMore = true;
+            }
+            else
+            {
+                scannedToSeq = Math.Max(afterSeq, _publishedMaxSeq);
+                hasMore = false;
+            }
+
             return true;
         }
     }
@@ -326,7 +374,7 @@ internal sealed class StreamRingBuffer
         while (lo < hi)
         {
             int mid = lo + ((hi - lo) >> 1);
-            if (_entries[(_head + mid) % _entries.Length].Seq <= afterSeq)
+            if (_entries[SlotIndex(mid)].Seq <= afterSeq)
             {
                 lo = mid + 1;
             }
@@ -341,12 +389,18 @@ internal sealed class StreamRingBuffer
 
     private void DrainStagedUnlocked()
     {
+        if (_stagedEntries.Count == 0)
+        {
+            return;
+        }
+
+        long minPending = _pendingSeqs.Count > 0 ? _pendingSeqs.Min : long.MaxValue;
         while (_stagedEntries.Count > 0)
         {
             using var enumerator = _stagedEntries.GetEnumerator();
             enumerator.MoveNext();
             var next = enumerator.Current;
-            if (_pendingSeqs.Count > 0 && next.Key >= _pendingSeqs.Min)
+            if (next.Key >= minPending)
             {
                 break;
             }
@@ -371,10 +425,7 @@ internal sealed class StreamRingBuffer
             {
                 _publishedMaxSeq = entry.Seq;
             }
-            if (entry.Seq > _headSeq)
-            {
-                _headSeq = entry.Seq;
-            }
+            UpdateHeadSeqUnlocked(entry.Seq);
             return;
         }
 
@@ -383,11 +434,11 @@ internal sealed class StreamRingBuffer
             var evicted = _entries[_head];
             _coverageFloor = Math.Max(_coverageFloor, evicted.Seq);
             _entries[_head] = entry;
-            _head = (_head + 1) % _entries.Length;
+            _head = NextIndex(_head);
         }
         else
         {
-            int tail = (_head + _count) % _entries.Length;
+            int tail = SlotIndex(_count);
             _entries[tail] = entry;
             _count++;
         }
@@ -397,10 +448,7 @@ internal sealed class StreamRingBuffer
             _publishedMaxSeq = entry.Seq;
         }
 
-        if (entry.Seq > _headSeq)
-        {
-            _headSeq = entry.Seq;
-        }
+        UpdateHeadSeqUnlocked(entry.Seq);
     }
 
     private void ApplyPendingBypassFloorUnlocked()
@@ -410,5 +458,39 @@ internal sealed class StreamRingBuffer
             _coverageFloor = Math.Max(_coverageFloor, _pendingBypassFloor);
             _pendingBypassFloor = 0;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void UpdateHeadSeqUnlocked(long seq)
+    {
+        if (seq > _headSeq)
+        {
+            Volatile.Write(ref _headSeq, seq);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int SlotIndex(int offset)
+    {
+        int idx = _head + offset;
+        if (_mask >= 0)
+        {
+            return idx & _mask;
+        }
+
+        int len = _entries.Length;
+        return idx >= len ? idx - len : idx;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int NextIndex(int index)
+    {
+        int next = index + 1;
+        if (_mask >= 0)
+        {
+            return next & _mask;
+        }
+
+        return next == _entries.Length ? 0 : next;
     }
 }
