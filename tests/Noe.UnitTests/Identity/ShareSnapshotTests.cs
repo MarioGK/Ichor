@@ -691,6 +691,96 @@ public sealed class ShareSnapshotTests
         }
     }
 
+    private sealed class Source(ShareSnapshotSourceDocument document) : IShareSnapshotSourceProvider
+    {
+        public ValueTask<ShareSnapshotSourceDocument?> LoadAsync(Principal actor, ShareSnapshotRequest request,
+            CancellationToken ct) => ValueTask.FromResult<ShareSnapshotSourceDocument?>(document);
+    }
+
+    [Fact]
+    public async Task FileContentStoreRejectsChangedHtmlAndInvalidAddresses()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new FileShareSnapshotContentStore(root.FullName);
+            var freezer = new ShareSnapshotFreezer(new StreamingSecretMaskerRedactor(["redacted-value"]));
+            var frozen = await freezer.FreezeAsync(ShareSnapshotId.New(), Workspace, ShareSnapshotKind.Pow,
+                SampleDocument(), BaseTime, default);
+            var address = $"cas:sha256:{frozen.ContentDigest.Value}";
+            await store.StoreAsync(address, frozen, default);
+            await store.StoreAsync(address, frozen, default);
+            var path = Assert.Single(root.GetFiles()).FullName;
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(frozen with { FrozenHtml = "changed" }));
+            Assert.Null(await store.GetAsync(address, default));
+            await Assert.ThrowsAsync<ArgumentException>(() => store.GetAsync("cas:sha256:../signing.key", default).AsTask());
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ProductionSharesSurviveRestartWithRedactionAndDurableRevocation()
+    {
+        const string secret = "private-token-12345";
+        var root = Directory.CreateTempSubdirectory();
+        var owner = Owner();
+        var source = new Source(new ShareSnapshotSourceDocument
+        {
+            SourceRef = "thread:42",
+            Title = "Summary",
+            Items = [new() { Kind = ShareSnapshotItemKind.Message, Body = $"value={secret}", CreatedAt = BaseTime }],
+            JsonBody = "requested"
+        });
+        ServiceProvider Host() => new ServiceCollection()
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(BaseTime))
+            .AddSingleton<IShareSnapshotSourceProvider>(source)
+            .AddSingleton<ISecretRedactor>(new StreamingSecretMaskerRedactor([secret]))
+            .AddNoeProductionShareSnapshots(root.FullName)
+            .BuildServiceProvider();
+
+        try
+        {
+            string token;
+            using (var first = Host())
+            {
+                var service = first.GetRequiredService<IShareSnapshotService>();
+                var request = new ShareSnapshotRequest(Workspace, ShareSnapshotKind.Pow, "thread:42");
+                var firstPage = (await service.FreezeAsync(owner, request, default)).Value;
+                var page = (await service.FreezeAsync(owner, request, default)).Value;
+                Assert.NotEqual(firstPage.FrozenHtmlRef, page.FrozenHtmlRef);
+                token = (await service.CreateTokenAsync(owner, page.SnapshotId, BaseTime.AddDays(1), default)).Value;
+            }
+            using (var second = Host())
+            {
+                var service = second.GetRequiredService<ShareSnapshotService>();
+                var record = (await service.ResolveAsync(token, false, default)).Value;
+                var content = await service.GetFrozenContentAsync(record, default);
+                Assert.NotNull(content);
+                Assert.Equal(record.SnapshotId, content.SnapshotId);
+                Assert.Contains("value=***", content.FrozenHtml);
+                Assert.Contains("value=***", content.FrozenJson);
+                Assert.True((await service.RevokeAsync(owner, record.SnapshotId, default)).IsSuccess);
+            }
+            using var third = Host();
+            var denied = await third.GetRequiredService<IShareSnapshotService>().ResolveAsync(token, false, default);
+            Assert.Equal(NoeErrorCode.NotFound, denied.Error?.Code);
+            var shares = Path.Combine(root.FullName, "shares");
+            Assert.Equal(32, File.ReadAllBytes(Path.Combine(shares, "signing.key")).Length);
+            Assert.Equal(6, File.ReadAllLines(Path.Combine(shares, "audit.jsonl")).Length);
+            foreach (var file in Directory.GetFiles(shares, "*", SearchOption.AllDirectories))
+            {
+                if (!OperatingSystem.IsWindows())
+                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+                if (file.EndsWith(".key", StringComparison.Ordinal))
+                    continue;
+                var text = File.ReadAllText(file);
+                Assert.DoesNotContain(token, text);
+                Assert.DoesNotContain(secret, text);
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task ServiceCollectionExtensions_RegistersIShareSnapshotService()
     {

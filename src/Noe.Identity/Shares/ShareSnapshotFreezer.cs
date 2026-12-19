@@ -117,7 +117,7 @@ public sealed class ShareSnapshotFreezer
     public const string RedactorNotConfiguredMessage =
         "Share snapshots cannot be frozen without a configured secret redactor.";
 
-    private static readonly byte[] DigestDomainTag = "Noe.ShareSnapshot.Content.v1"u8.ToArray();
+    private static readonly byte[] DigestDomainTag = "Noe.ShareSnapshot.Content.v2"u8.ToArray();
     private readonly ISecretRedactor _redactor;
     private readonly bool _allowUnredactedForTesting;
 
@@ -199,6 +199,9 @@ public sealed class ShareSnapshotFreezer
         string frozenHtml = await _redactor.RedactAsync(RenderReadOnlyHtml(title, items), ct).ConfigureAwait(false);
 
         Sha256Digest contentDigest = ComputeContentDigest(
+            snapshotId,
+            workspaceId,
+            frozenAt,
             kind,
             sourceRef,
             title,
@@ -290,7 +293,10 @@ public sealed class ShareSnapshotFreezer
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    private static Sha256Digest ComputeContentDigest(
+    internal static Sha256Digest ComputeContentDigest(
+        ShareSnapshotId snapshotId,
+        WorkspaceId workspaceId,
+        DateTimeOffset frozenAt,
         ShareSnapshotKind kind,
         string sourceRef,
         string title,
@@ -300,6 +306,11 @@ public sealed class ShareSnapshotFreezer
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendLengthPrefixed(hash, DigestDomainTag);
+        // Identical rendered pages can belong to distinct snapshots. Their persisted envelopes
+        // must never alias because the serving endpoint verifies both IDs.
+        AppendLengthPrefixed(hash, snapshotId.Value);
+        AppendLengthPrefixed(hash, workspaceId.Value);
+        AppendInt64(hash, frozenAt.UtcTicks);
         AppendInt32(hash, (int)kind);
         AppendLengthPrefixed(hash, sourceRef);
         AppendLengthPrefixed(hash, title);

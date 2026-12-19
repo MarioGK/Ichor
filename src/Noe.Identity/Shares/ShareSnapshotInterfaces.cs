@@ -64,18 +64,6 @@ public interface IShareSigningKeyProvider
 }
 
 /// <summary>
-/// Secret-redaction hook executed during the freeze pipeline before computing <c>ContentDigest</c>.
-/// <see cref="ShareSnapshotFreezer"/> refuses to freeze with a redactor that is not <see cref="IsConfigured"/>.
-/// </summary>
-public interface ISecretRedactor
-{
-    ValueTask<string> RedactAsync(string input, CancellationToken ct);
-
-    /// <summary>False for placeholders that redact nothing (for example <see cref="NoOpSecretRedactor"/>).</summary>
-    bool IsConfigured => true;
-}
-
-/// <summary>
 /// Audit sink for snapshot lifecycle and view events.
 /// </summary>
 public interface IShareSnapshotAuditSink

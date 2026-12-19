@@ -23,6 +23,7 @@ public sealed partial class VaultService : IVaultService, IDisposable
     private readonly Lock _gate = new();
     private readonly VaultKeyRing _keys;
     private readonly IVaultStore _store;
+    private readonly FileVaultKeyRingStore? _keyStore;
     private readonly TimeProvider _clock;
     private readonly IPolicyEngine? _policy;
     private readonly ILogger<VaultService>? _logger;
@@ -44,9 +45,10 @@ public sealed partial class VaultService : IVaultService, IDisposable
     public VaultService(VaultKeyRing keys, IVaultStore? store = null, TimeProvider? clock = null,
         IPolicyEngine? policy = null, ILogger<VaultService>? logger = null, Action<VaultKeyMaterial>? persistKey = null,
         VaultServiceOptions? options = null, IWorkspaceMembershipChecker? membership = null,
-        IVaultScopeOwnership? scopeOwnership = null)
+        IVaultScopeOwnership? scopeOwnership = null, FileVaultKeyRingStore? keyStore = null)
     {
         _keys = keys;
+        _keyStore = keyStore;
         _store = store ?? new InMemoryVaultStore();
         _clock = clock ?? TimeProvider.System;
         _policy = policy;
@@ -63,12 +65,36 @@ public sealed partial class VaultService : IVaultService, IDisposable
         }
         else
         {
+            if (_keyStore is { Initializing: false })
+                throw new CryptographicException("Vault snapshot is missing.");
             _state = new(EncryptionSentinel.Seal(keys), ImmutableDictionary<SecretId, VaultRecord>.Empty,
                 ImmutableDictionary<PeerId, long>.Empty);
             _persistKey?.Invoke(keys.Active);
             _store.Commit(_state);
+            if (_keyStore != null)
+                EncryptionSentinel.Verify(keys, _store.Load()?.Sentinel);
         }
+        _keyStore?.ConfirmOpen(keys);
         _timer = _clock.CreateTimer(_ => OnDeadline(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        if (_keyStore != null && keys.OverlapEndsAt != null)
+        {
+            _committedInventory = Inventory(_state);
+            _rotation = new KeyRotator(keys, keys.Active.KeyId, new(_committedInventory.Keys, StringComparer.Ordinal));
+            Sweep();
+        }
+    }
+
+    internal bool IsReady()
+    {
+        lock (_gate)
+        {
+            CheckOpen();
+            var snapshot = _store.Load();
+            if (snapshot is null || _keyStore?.IsCurrent(_keys.Active.KeyId) != true)
+                return false;
+            EncryptionSentinel.Verify(_keys, snapshot.Sentinel);
+            return snapshot.Sentinel.KeyId == _keys.Active.KeyId;
+        }
     }
 
     private void VerifyAndRegister(VaultSnapshot snapshot)

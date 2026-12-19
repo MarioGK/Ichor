@@ -1,7 +1,7 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Noe.Contracts.Policy;
 using Noe.Primitives;
+using Noe.Secrets;
 
 namespace Noe.Identity.Shares;
 
@@ -33,7 +33,7 @@ public sealed class FileShareSnapshotStore : IShareSnapshotStore
         {
             PersistedState state = await LoadCoreAsync(ct).ConfigureAwait(false);
             state.Snapshots[snapshot.Record.SnapshotId.Value] = snapshot;
-            await SaveCoreAsync(state, ct).ConfigureAwait(false);
+            SaveCore(state, ct);
         }
         finally
         {
@@ -63,7 +63,7 @@ public sealed class FileShareSnapshotStore : IShareSnapshotStore
         {
             PersistedState state = await LoadCoreAsync(ct).ConfigureAwait(false);
             state.Tokens[token.TokenDigest.Value] = token;
-            await SaveCoreAsync(state, ct).ConfigureAwait(false);
+            SaveCore(state, ct);
         }
         finally
         {
@@ -98,7 +98,7 @@ public sealed class FileShareSnapshotStore : IShareSnapshotStore
 
             ShareSnapshotRecord updated = stored.Record with { ViewCount = stored.Record.ViewCount + 1 };
             state.Snapshots[snapshotId.Value] = stored with { Record = updated };
-            await SaveCoreAsync(state, ct).ConfigureAwait(false);
+            SaveCore(state, ct);
             return updated;
         }
         finally
@@ -134,7 +134,7 @@ public sealed class FileShareSnapshotStore : IShareSnapshotStore
                 }
             }
 
-            await SaveCoreAsync(state, ct).ConfigureAwait(false);
+            SaveCore(state, ct);
             return updated;
         }
         finally
@@ -156,48 +156,10 @@ public sealed class FileShareSnapshotStore : IShareSnapshotStore
         return state ?? new PersistedState();
     }
 
-    private async ValueTask SaveCoreAsync(PersistedState state, CancellationToken ct)
+    private void SaveCore(PersistedState state, CancellationToken ct)
     {
-        string directory = Path.GetDirectoryName(_filePath) ?? ".";
-        Directory.CreateDirectory(directory);
-
-        string tempPath = Path.Combine(
-            directory,
-            $".{Path.GetFileName(_filePath)}.{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8))}.tmp");
-
-        try
-        {
-            await using (var stream = new FileStream(
-                tempPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 4096,
-                useAsync: true))
-            {
-                await JsonSerializer.SerializeAsync(stream, state, JsonOptions, ct).ConfigureAwait(false);
-                await stream.FlushAsync(ct).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(tempPath, _filePath, overwrite: true);
-        }
-        catch
-        {
-            try
-            {
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
-            }
-            catch
-            {
-                // Preserve the original failure.
-            }
-
-            throw;
-        }
+        ct.ThrowIfCancellationRequested();
+        PrivateFile.Publish(_filePath, stream => JsonSerializer.Serialize(stream, state, JsonOptions));
     }
 
     private sealed class PersistedState
