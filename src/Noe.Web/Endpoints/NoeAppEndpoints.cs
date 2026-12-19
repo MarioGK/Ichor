@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Hosting;
@@ -117,7 +118,8 @@ public static partial class NoeAppEndpoints
         foreach (string pattern in PagePatterns)
             endpoints.MapGet(pattern, static context => RenderPageAsync(context)).WithDisplayName("Noe page " + pattern);
 
-        endpoints.MapGet("/s/{token}", static context => RenderSharedSnapshotAsync(context)).WithDisplayName("Noe share snapshot");
+        endpoints.MapMethods("/favicon.ico", ["GET", "HEAD"], static () => Results.NoContent());
+        endpoints.MapMethods("/s/{token}", ["GET", "HEAD"], RenderSharedSnapshotAsync).WithDisplayName("Noe share snapshot");
 
         foreach (string pattern in MainFragmentPatterns)
             endpoints.MapGet(pattern, static context => RenderMainFragmentAsync(context)).WithDisplayName("Noe fragment " + pattern);
@@ -168,6 +170,20 @@ public static partial class NoeAppEndpoints
         if (composer.Reader is SqliteNoeProjectionReader live)
             page = page with { Main = await live.WithLiveDetailsAsync(page.Main, viewer, context.RequestAborted) };
 
+        // The diff component exposes a cancelable event. Let Datastar own the submission
+        // so the response can morph the summary outside the component's shadow root.
+        var overlays = page.Overlays;
+        page = page with { Overlays = builder =>
+        {
+            builder.AddContent(0, overlays);
+            builder.OpenElement(1, "span");
+            builder.AddAttribute(2, "hidden", true);
+            builder.AddAttribute(3, "data-on:noe-triage__window__prevent",
+                "@post('/cmd/findings/' + encodeURIComponent(evt.detail.findingId) + '/triage', " +
+                "{payload:{status:evt.detail.status,clientCommandId:evt.detail.clientCommandId}})");
+            builder.CloseElement();
+        } };
+
         // The tab's SSE connection (/sse/app?cid=) starts focused on what this page shows (scoped to this viewer).
         services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, page.Main.ProjectId, page.Main.ThreadId);
 
@@ -217,7 +233,21 @@ public static partial class NoeAppEndpoints
                     && content.ContentDigest == record.ContentDigest)
                 {
                     context.Response.ContentType = "text/html; charset=utf-8";
-                    await context.Response.WriteAsync(content.FrozenHtml, ct).ConfigureAwait(false);
+                    if (!HttpMethods.IsHead(context.Request.Method))
+                    {
+                        // Keep the verified, redacted content frozen. Only the presentation layer
+                        // adds the same local typefaces as the Razor snapshot.
+                        string html = content.FrozenHtml;
+                        int head = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+                        if (head >= 0 && services.GetService<IWebHostEnvironment>()?.WebRootFileProvider is { } files
+                            && await ReadInlineCssAsync(files, "/css/tokens.css", ct).ConfigureAwait(false) is { } tokens)
+                        {
+                            const string fonts = "body{font-family:var(--noe-font-sans)}pre,code{font-family:var(--noe-font-mono)}";
+                            if (Encoding.UTF8.GetByteCount(tokens) + fonts.Length < MaxInlineCssBytes)
+                                html = html.Insert(head, $"<style>{tokens}{fonts}</style>");
+                        }
+                        await context.Response.WriteAsync(html, ct).ConfigureAwait(false);
+                    }
                     return;
                 }
                 if (contentStore is null && service is not ShareSnapshotService && reader is not SeededNoeProjectionReader
@@ -233,6 +263,13 @@ public static partial class NoeAppEndpoints
             status = live ? StatusCodes.Status200OK : StatusCodes.Status410Gone;
             if (!live)
                 snapshot = null;
+        }
+
+        if (HttpMethods.IsHead(context.Request.Method))
+        {
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "text/html; charset=utf-8";
+            return;
         }
 
         string? projectSlug = null;
@@ -274,19 +311,54 @@ public static partial class NoeAppEndpoints
     {
         IFileProvider? files = services.GetService<IWebHostEnvironment>()?.WebRootFileProvider;
         string[] hrefs = ["/css/tokens.css", "/css/noe.css"];
-        var sheets = new SharedSnapshotPage.Stylesheet[hrefs.Length];
-        for (int i = 0; i < hrefs.Length; i++)
-            sheets[i] = new SharedSnapshotPage.Stylesheet(hrefs[i], files is null ? null : await ReadInlineCssAsync(files, hrefs[i], ct).ConfigureAwait(false));
-
+        var sheets = new List<SharedSnapshotPage.Stylesheet>();
+        int remaining = MaxInlineCssBytes;
+        foreach (string href in hrefs)
+        {
+            string css = files is null ? "" : await ReadInlineCssAsync(files, href, ct).ConfigureAwait(false) ?? "";
+            int bytes = Encoding.UTF8.GetByteCount(css);
+            if (bytes > remaining) continue;
+            remaining -= bytes;
+            // An empty style avoids falling back to a stylesheet link blocked by the sandbox.
+            sheets.Add(new(href, css));
+        }
         return sheets;
+    }
+
+    private static IFileInfo SnapshotAsset(IFileProvider files, string relative)
+    {
+        IFileInfo file = files.GetFileInfo(relative);
+        return file.Exists && !file.IsDirectory ? file : files.GetFileInfo("_content/Noe.Web/" + relative);
+    }
+
+    [GeneratedRegex(@"@font-face\s*\{[^{}]*\}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FontFaceRule();
+
+    private static async Task<string> EmbedFontsAsync(IFileProvider files, string css, CancellationToken ct)
+    {
+        var urls = new Dictionary<string, string>();
+        foreach (string family in new[] { "instrument-sans", "jetbrains-mono" })
+        {
+            string path = $"fonts/{family}/{family}-latin-wght-normal.woff2";
+            IFileInfo font = SnapshotAsset(files, path);
+            if (!font.Exists || font.IsDirectory || font.Length is <= 0 or > 128 * 1024) continue;
+            await using var stream = font.CreateReadStream();
+            byte[] bytes = new byte[font.Length];
+            await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+            urls.Add("/" + path, "data:font/woff2;base64," + Convert.ToBase64String(bytes));
+        }
+        return FontFaceRule().Replace(css, m =>
+        {
+            foreach (var (path, url) in urls)
+                if (m.Value.Contains(path, StringComparison.Ordinal))
+                    return m.Value.Replace(path, url, StringComparison.Ordinal);
+            return "";
+        });
     }
 
     private static async ValueTask<string?> ReadInlineCssAsync(IFileProvider files, string href, CancellationToken ct)
     {
-        string relative = href.TrimStart('/');
-        IFileInfo file = files.GetFileInfo(relative);
-        if (!file.Exists || file.IsDirectory)
-            file = files.GetFileInfo("_content/Noe.Web/" + relative);
+        IFileInfo file = SnapshotAsset(files, href.TrimStart('/'));
         if (!file.Exists || file.IsDirectory || file.Length is <= 0 or > MaxInlineCssBytes)
             return null;
 
@@ -297,7 +369,9 @@ public static partial class NoeAppEndpoints
             string css = await text.ReadToEndAsync(ct).ConfigureAwait(false);
 
             // Never let stylesheet text close the <style> element it is inlined into.
-            return css.Contains("</", StringComparison.Ordinal) ? null : css;
+            if (css.Contains("</", StringComparison.Ordinal)) return null;
+            return href == "/css/tokens.css" && css.Contains("@font-face", StringComparison.OrdinalIgnoreCase)
+                ? await EmbedFontsAsync(files, css, ct).ConfigureAwait(false) : css;
         }
     }
 
@@ -980,6 +1054,22 @@ public static partial class NoeAppEndpoints
         CancellationToken ct = command.Ct;
         DatastarFragmentResult result = DatastarFragmentResult.Create();
 
+        if (FindingId.TryParse(command.Route("findingId"), out var finding) && composer.Reader is INoeRichProjectionReader rich)
+        {
+            ThreadId? thread = command.Live is null ? SeededIds.ThreadNoeBot : (await LiveProjectAsync(command, finding))?.BotThreadId;
+            if (thread is { } id)
+            {
+                var totals = SidePaneFormatting.ComputeDiffTotals(rich.GetSidePaneDetail(id).DiffFiles);
+                result.PatchElements(FormattableString.Invariant($"""
+                    <span class="noe-badge noe-badge--waiting">Open {totals.OpenFindings}</span>
+                    <span class="noe-badge noe-badge--verified">Resolved {totals.ResolvedFindings}</span>
+                    <span class="noe-badge noe-badge--idle">Irrelevant {totals.IrrelevantFindings}</span>
+                    """), "[aria-label=\"Review findings summary\"]", PatchMode.Inner);
+                await result.ExecuteAsync(context).ConfigureAwait(false);
+                return;
+            }
+        }
+
         NoeAppRoute? target = reply.Navigate ?? (reply.Refresh ? RouteFromReferer(context.Request) : null);
         long? revision = composer.CurrentStreamHead();
         if (target is not null)
@@ -1149,6 +1239,8 @@ public static partial class NoeAppEndpoints
         }
 
         bool removed = c.Live?.Discard(c.Viewer, thread.Value, messageId) ?? c.Demo.CancelQueued(c.WorkspaceId, c.UserId, thread, messageId);
+        if (IsDatastarRequest(c.Http.Request))
+            return c.Commit(new(StatusCodes.Status204NoContent));
         return c.Commit(CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
         {
             w.WriteString("status", removed ? "discarded" : "absent");

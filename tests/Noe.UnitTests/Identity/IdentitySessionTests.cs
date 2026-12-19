@@ -1068,6 +1068,14 @@ public sealed class IdentitySessionTests
     public void Guard_PathExemptions_AreNarrow()
     {
         var guard = Guard();
+        foreach (string path in new[] { "/s/demo", "/s/share-token", "/favicon.ico" })
+        {
+            Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("GET", path)).Session);
+            Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("HEAD", path)).Session);
+            Assert.Equal(SessionRequirement.Required, guard.Evaluate(Req("POST", path, origin: "https://noe.mesh.example:8443", csrf: "1")).Session);
+            Assert.Equal(HostGuardVerdict.UnknownHost, guard.Evaluate(Req("GET", path, host: "evil.com")).Verdict);
+        }
+        Assert.Equal(SessionRequirement.Required, guard.Evaluate(Req("GET", "/s/../cmd/x")).Session);
         Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("GET", "/css/noe.css")).Session);
         Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("GET", "/sw.js")).Session);
         Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("HEAD", "/manifest.webmanifest")).Session);
@@ -1167,6 +1175,20 @@ public sealed class IdentitySessionTests
             await Middleware.InvokeAsync(context);
             return context;
         }
+    }
+
+    [Theory]
+    [InlineData("GET", "/s/demo")]
+    [InlineData("HEAD", "/s/token")]
+    [InlineData("GET", "/favicon.ico")]
+    [InlineData("HEAD", "/favicon.ico")]
+    public async Task Middleware_AnonymousSnapshotAndIconReachAppWithoutLogin(string method, string path)
+    {
+        var pipeline = new Pipeline(new Harness());
+        var context = await pipeline.SendAsync(method, path, accept: "text/html");
+        Assert.Same(context, pipeline.Reached);
+        Assert.Null(context.GetNoeSession());
+        Assert.False(context.Response.Headers.ContainsKey("Location"));
     }
 
     [Fact]

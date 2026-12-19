@@ -11,6 +11,8 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
     // Keep the initial row, deltas and final block ordered without an unbounded per-thread lock cache.
     private readonly SemaphoreSlim[] _gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
+    internal SemaphoreSlim Gate(string threadId) => _gates[(uint)threadId.GetHashCode() % _gates.Length];
+
     public Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default) =>
         RecordAsync(threadId, messageId, delta, "assistant", "Assistant", false, ct);
 
@@ -46,13 +48,15 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
         string block = "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
         string role = kind == "assistant" ? "assistant" : "system";
-        var gate = _gates[(uint)threadId.GetHashCode() % _gates.Length];
+        var gate = Gate(threadId);
         await gate.WaitAsync(ct);
         try
         {
             var result = store.Write(db =>
             {
                 LiveThread t = db.Thread(threadId) ?? throw new KeyNotFoundException();
+                // Check ownership inside the same BEGIN IMMEDIATE as the transcript write.
+                if (t.Holder is not null) return default;
                 long now = store.Now;
                 bool fresh = db.Execute("""
                     INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_name,markdown,kind,status,created_at_ms,updated_at_ms)

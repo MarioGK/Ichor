@@ -9,7 +9,7 @@ public static class ShareSnapshotSecurityHeaders
 {
     public const string ContentSecurityPolicyHeader = "Content-Security-Policy";
     public const string ContentSecurityPolicyValue =
-        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; sandbox";
+        "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; frame-ancestors 'none'; sandbox";
 
     public const string ContentTypeOptionsHeader = "X-Content-Type-Options";
     public const string ContentTypeOptionsValue = "nosniff";

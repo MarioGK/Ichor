@@ -226,12 +226,17 @@ public sealed class HostOriginCsrfGuard
                 return Deny(HostGuardVerdict.MissingCsrfHeader);
         }
 
+        bool demo = _demo && request.IsLoopbackConnection && IsLoopbackHost(host);
+        if (clean && !request.IsWebSocketUpgrade
+            && (request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) || request.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+            && (request.Path.StartsWith("/s/", StringComparison.OrdinalIgnoreCase) || request.Path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase)))
+            return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None, demo);
+
         if (clean && safe && StartsWithAny(request.Path, _static))
             return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None);
         if (clean && StartsWithAny(request.Path, _anonymous))
             return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.Optional);
 
-        bool demo = _demo && request.IsLoopbackConnection && IsLoopbackHost(host);
         return new HostGuardDecision(HostGuardVerdict.Allow, demo ? SessionRequirement.Optional : SessionRequirement.Required, demo);
     }
 

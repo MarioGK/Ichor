@@ -74,6 +74,7 @@ public sealed class AuthEndpointsTests
         Assert.Equal("/auth/setup", (await client.GetAsync("/")).Headers.Location?.OriginalString);
         Assert.Equal("font", await client.GetStringAsync("/fonts/test.woff2"));
         var page = await client.GetAsync("/auth/setup");
+        Assert.Equal("same-origin", Assert.Single(page.Headers.GetValues("Referrer-Policy")));
         var html = await page.Content.ReadAsStringAsync();
         Assert.Contains("Create owner account", html);
         var token = Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
@@ -110,9 +111,21 @@ public sealed class AuthEndpointsTests
         await using var app = await StartAsync();
         using var client = Client(app);
         var setup = await client.PostAsJsonAsync("/auth/setup", Owner);
-        var cookie = Cookie(setup, "__Host-noe_session");
+        Assert.Equal(HttpStatusCode.Redirect, setup.StatusCode);
+        using var login = Client(app, csrf: false);
+        var loginPage = await login.GetAsync("/auth/login");
+        Assert.Equal("same-origin", Assert.Single(loginPage.Headers.GetValues("Referrer-Policy")));
+        var loginToken = Regex.Match(await loginPage.Content.ReadAsStringAsync(), """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
+        login.DefaultRequestHeaders.Add("Cookie", Cookie(loginPage, ".AspNetCore.Antiforgery"));
+        var result = await login.PostAsync("/auth/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["handle"] = "alice", ["passphrase"] = Phrase, ["__RequestVerificationToken"] = loginToken,
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, result.StatusCode);
+        var cookie = Cookie(result, "__Host-noe_session");
         using var signed = Client(app, cookie, csrf: false);
         var page = await signed.GetAsync("/auth/step-up");
+        Assert.Equal("same-origin", Assert.Single(page.Headers.GetValues("Referrer-Policy")));
         var html = await page.Content.ReadAsStringAsync();
         var token = Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
         using var formClient = Client(app, cookie + "; " + Cookie(page, ".AspNetCore.Antiforgery"), csrf: false);
@@ -169,10 +182,32 @@ public sealed class AuthEndpointsTests
         using var bob = Client(app, Cookie(accepted, "__Host-noe_session"));
         Assert.Equal(second.Value, await bob.GetStringAsync("/"));
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.PostAsJsonAsync("/auth/workspace", new { workspaceId = "missing" })).StatusCode);
-        var selected = await signed.PostAsJsonAsync("/auth/workspace", new { workspaceId = second.Value });
-        Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
-        using var switched = Client(app, ownerCookie + "; " + Cookie(selected, "__Host-noe_workspace"));
+        signed.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        Assert.Equal("/auth/workspaces", (await signed.GetAsync("/")).Headers.Location?.OriginalString);
+        var chooser = await signed.GetAsync("/auth/workspaces");
+        Assert.Equal("same-origin", Assert.Single(chooser.Headers.GetValues("Referrer-Policy")));
+        string html = await chooser.Content.ReadAsStringAsync();
+        Assert.Contains("Studio", html);
+        Assert.Contains("Second", html);
+        Assert.DoesNotContain("passphrase", html);
+        var csrf = Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
+        using var form = Client(app, ownerCookie + "; " + Cookie(chooser, ".AspNetCore.Antiforgery"), csrf: false);
+        var selected = await form.PostAsync("/auth/workspace", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["workspaceId"] = second.Value, ["__RequestVerificationToken"] = csrf,
+        }));
+        Assert.Equal("/", selected.Headers.Location?.OriginalString);
+        var workspaceCookie = Cookie(selected, "__Host-noe_ws=");
+        using var switched = Client(app, ownerCookie + "; " + workspaceCookie);
         Assert.Equal(second.Value, await switched.GetStringAsync("/"));
+        var login = await switched.PostAsJsonAsync("/auth/login", Owner);
+        Assert.Equal(workspaceCookie, Cookie(login, "__Host-noe_ws="));
+        using var expiredSession = Client(app, "__Host-noe_session=expired; " + workspaceCookie);
+        var mustLogin = await expiredSession.GetAsync("/auth/login");
+        Assert.DoesNotContain(mustLogin.Headers.GetValues("Set-Cookie"), token => token.StartsWith("__Host-noe_ws=", StringComparison.Ordinal));
+        using var stale = Client(app, ownerCookie + "; __Host-noe_ws=ws-stale");
+        stale.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        Assert.Equal("/auth/workspaces", (await stale.GetAsync("/")).Headers.Location?.OriginalString);
     }
 
     [Fact]

@@ -18,6 +18,7 @@ using Noe.Abstractions.Queues;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Data.Writers;
+using Noe.Data.Journals;
 using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
@@ -42,7 +43,7 @@ public sealed class LiveWorkspaceTests : IDisposable
     private static readonly object PrincipalKey = typeof(NoeHostGuards)
         .GetField("PrincipalKey", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
 
-    private async Task<AppTestHost> StartAsync(Action<IServiceCollection>? configure = null)
+    private async Task<AppTestHost> StartAsync(Action<IServiceCollection>? configure = null, string? webRoot = null)
     {
         await using (var stream = new SqliteConnection($"Data Source={StreamDb};Pooling=False"))
         {
@@ -68,9 +69,10 @@ public sealed class LiveWorkspaceTests : IDisposable
         }, context =>
         {
             bool viewer = context.Request.Headers.ContainsKey("X-Test-Viewer");
-            context.Items[PrincipalKey] = new Principal(PrincipalKind.User, _user, viewer ? WorkspaceRole.Viewer : WorkspaceRole.Owner,
+            var user = context.Request.Headers.ContainsKey("X-Test-Other") ? new UserId("usr-other") : _user;
+            context.Items[PrincipalKey] = new Principal(PrincipalKind.User, user, viewer ? WorkspaceRole.Viewer : WorkspaceRole.Owner,
                 new SessionId("ses-integration"), context.Request.Headers.ContainsKey("X-No-StepUp") ? null : DateTimeOffset.UtcNow.AddMinutes(-1), WorkspaceId: _workspace, IsInstanceAdmin: !viewer);
-        }, demo: false, mapBrowserEndpoints: true);
+        }, demo: false, mapBrowserEndpoints: true, webRoot: webRoot);
         await host.Services.GetRequiredService<SqliteEventStream>().InitializeAsync();
         host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
         return host;
@@ -125,6 +127,152 @@ public sealed class LiveWorkspaceTests : IDisposable
         Assert.Contains("Persistent first", await reopened.Client.GetStringAsync("/api/search?q=persistent"));
         using var conflict = await reopened.PostJsonAsync($"/cmd/threads/{thread}/messages", """{"text":"other","clientCommandId":"send-1"}""");
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+    }
+
+    [Fact]
+    public async Task TakeoverWaitsForInterruptEvenBeforeFirstDeltaAndFencesLateOutput()
+    {
+        var dispatcher = Substitute.For<INoeLiveChatDispatcher>();
+        dispatcher.IsConfigured.Returns(true);
+        var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interrupt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        dispatcher.ControlThreadAsync(Arg.Any<string>(), Arg.Is("interrupt"), Arg.Is<string?>(x => x == null), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            called.TrySetResult();
+            return interrupt.Task;
+        });
+        await using var host = await StartAsync(s => s.AddSingleton(dispatcher));
+        var id = await Project(host);
+        var recorder = host.Services.GetRequiredService<INoeLiveTranscriptRecorder>();
+        var takeover = Post(host, $"/cmd/threads/{id}/takeover", new { });
+        await called.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(takeover.IsCompleted);
+        await recorder.AppendAssistantDeltaAsync(id, "superseded", "partial");
+        interrupt.SetResult(true);
+        await takeover;
+        await recorder.AppendAssistantDeltaAsync(id, "superseded", "late");
+        await recorder.CompleteAssistantMessageAsync(id, "superseded", "late final");
+        await recorder.CompleteAssistantMessageAsync(id, "other", "late output");
+        var reader = host.Services.GetRequiredService<INoeProjectionReader>();
+        var project = Assert.Single((await reader.GetSidebarAsync(_workspace)).Projects);
+        var chat = await reader.GetChatPageAsync(project.ProjectId, new(id));
+        var partial = Assert.Single(chat!.Blocks);
+        Assert.False(partial.IsStreaming);
+        Assert.Equal("partial", partial.ContentMarkdown);
+        Assert.Equal(ThreadStatus.Idle, chat.Status);
+        await Post(host, $"/cmd/threads/{id}/handback", new { });
+        await recorder.CompleteAssistantMessageAsync(id, "next", "new turn");
+        Assert.Equal("new turn", (await reader.GetChatPageAsync(project.ProjectId, new(id)))!.Blocks.Last().ContentMarkdown);
+    }
+
+    [Fact]
+    public async Task PendingDispatchRestartsWithOriginalIdsAndVerifiedAttachmentsExactlyOnceAfterAdmission()
+    {
+        var dispatcher = Substitute.For<INoeLiveChatDispatcher>();
+        dispatcher.IsConfigured.Returns(true);
+        dispatcher.DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new LiveChatDispatchResult(false), new LiveChatDispatchResult(true));
+        var cas = new AttachmentCasStore(new JournalStorageOptions { DataDirectory = _directory.FullName });
+        void Configure(IServiceCollection services)
+        {
+            services.AddSingleton(cas);
+            services.AddSingleton(dispatcher);
+        }
+        string thread, block;
+        await using (var host = await StartAsync(Configure))
+        {
+            thread = await Project(host);
+            using var form = new MultipartFormDataContent();
+            form.Add(new ByteArrayContent("uploaded bytes"u8.ToArray()), "file", "notes.txt");
+            form.Add(new StringContent(thread), "threadId");
+            using var response = await host.Client.PostAsync("/api/uploads", form);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var receipt = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
+            await Post(host, $"/cmd/threads/{thread}/queue", new { text = "with file", clientCommandId = "draft", attachments = new[] { receipt } });
+            var promoted = await Post(host, $"/cmd/threads/{thread}/queue/draft/promote", new { clientCommandId = "send-1" });
+            block = Str(promoted, "blockId");
+            await Post(host, $"/cmd/threads/{thread}/messages", new { text = "private", mode = "aside" });
+        }
+        await using (var recovered = await StartAsync(Configure))
+        {
+            var calls = dispatcher.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(dispatcher.DispatchUserMessageAsync)).ToArray();
+            Assert.Equal(2, calls.Length);
+            foreach (var call in calls)
+            {
+                var turn = Assert.IsType<LiveChatTurnRequest>(call.GetArguments()[0]);
+                Assert.Equal(thread, turn.ThreadId);
+                Assert.Equal("send-1", turn.ClientCommandId);
+                Assert.Equal(block, turn.MessageId);
+                var file = Assert.Single(turn.Attachments!);
+                Assert.Equal("notes.txt", file.Name);
+                Assert.Equal("uploaded bytes", await File.ReadAllTextAsync(file.Path));
+                Assert.Equal(Sha256Digest.Compute("uploaded bytes").Value, file.Digest);
+            }
+        }
+        await using var again = await StartAsync(Configure);
+        await dispatcher.Received(2).DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DraftsRehydrateOnlyForAuthorAndDiscardIsDurable()
+    {
+        string thread;
+        await using (var host = await StartAsync())
+        {
+            thread = await Project(host);
+            await Post(host, $"/cmd/threads/{thread}/messages", new { text = "private unsent draft", mode = "queue", clientCommandId = "q1" });
+        }
+        await using var reopened = await StartAsync();
+        var html = await reopened.Client.GetStringAsync("/p/solar-wind");
+        Assert.Contains("data-queued-drafts", html);
+        Assert.Contains("private unsent draft", html);
+        Assert.Contains("noe-queue-action", html);
+        using var other = new HttpRequestMessage(HttpMethod.Get, "/p/solar-wind");
+        other.Headers.Add("X-Test-Other", "1");
+        Assert.DoesNotContain("private unsent draft", await (await reopened.Client.SendAsync(other)).Content.ReadAsStringAsync());
+        string discard = $"/cmd/threads/{thread}/queue/q1/discard";
+        Assert.Equal("discarded", Str(await Post(reopened, discard, new { }), "status"));
+        Assert.Equal("absent", Str(await Post(reopened, discard, new { }), "status"));
+        Assert.DoesNotContain("private unsent draft", await reopened.Client.GetStringAsync("/p/solar-wind"));
+    }
+
+    [Fact]
+    public async Task TriagePatchesAllThreeSummaryCounts()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        Assert.Contains("data-on:noe-triage", await host.Client.GetStringAsync("/p/noe"));
+        using var response = await host.PostJsonAsync("/cmd/findings/fnd-sse-flush-timeout/triage", """{"status":"irrelevant"}""",
+            ("Datastar-Request", "true"));
+        string patch = await response.Content.ReadAsStringAsync();
+        Assert.Contains("[aria-label=\"Review findings summary\"]", patch);
+        Assert.Contains("Open 0", patch);
+        Assert.Contains("Resolved 1", patch);
+        Assert.Contains("Irrelevant 1", patch);
+    }
+
+    private static string WebRoot()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "src", "Noe.Web", "wwwroot"))) root = root.Parent;
+        Assert.NotNull(root);
+        return Path.Combine(root.FullName, "src", "Noe.Web", "wwwroot");
+    }
+
+    [Fact]
+    public async Task SandboxSnapshotsEmbedOnlyLatinFontsAndSupportHead()
+    {
+        await using var host = await AppTestHost.StartAsync(webRoot: WebRoot());
+        string html = await host.Client.GetStringAsync("/s/demo");
+        Assert.Equal(2, html.Split("data:font/woff2;base64,").Length - 1);
+        Assert.DoesNotContain("/fonts/", html);
+        Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
+        Assert.True(Encoding.UTF8.GetByteCount(html) < 1024 * 1024);
+        foreach (var path in new[] { "/s/demo", "/favicon.ico" })
+        {
+            using var response = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
+            Assert.True(response.IsSuccessStatusCode);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        }
     }
 
     [Fact]
@@ -219,7 +367,7 @@ public sealed class LiveWorkspaceTests : IDisposable
     [Fact]
     public async Task VaultMetadataAndImmutableRedactedShareAreReal()
     {
-        await using var host = await StartAsync();
+        await using var host = await StartAsync(webRoot: WebRoot());
         string id = await Project(host);
         await Post(host, "/cmd/secrets/set", new { name = "LIVE_KEY", value = "sensitive-123456789" });
         var vault = await host.Client.GetStringAsync("/settings/vault");
@@ -232,6 +380,11 @@ public sealed class LiveWorkspaceTests : IDisposable
         await Post(host, url, new { text = "later message" });
         string html = await host.Client.GetStringAsync(Str(share, "url"));
         Assert.Contains("public words", html);
+        Assert.Equal(2, html.Split("data:font/woff2;base64,").Length - 1);
+        Assert.DoesNotContain("/fonts/", html);
+        using var head = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, Str(share, "url")));
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync());
         Assert.DoesNotContain("internal draft", html);
         Assert.DoesNotContain("later message", html);
         Assert.DoesNotContain("sensitive-123456789", html);
@@ -444,9 +597,18 @@ public sealed class LiveWorkspaceTests : IDisposable
         });
         await Project(host);
         await Post(host, "/cmd/mcp/add", new { name = "solar-tools", transport = "http", endpoint = "https://example.org/mcp" });
-        await Post(host, "/cmd/skills/add", new { name = "solar-skill", digest = Sha256Digest.Compute("content").Value });
+        var installed = await Post(host, "/cmd/skills/add", new { name = "solar-skill", digest = Sha256Digest.Compute("content").Value });
         Assert.Contains("solar-tools", await host.Client.GetStringAsync("/settings/mcp"));
         Assert.Contains("solar-skill", await host.Client.GetStringAsync("/settings/skills"));
+        var mcp = host.Services.GetRequiredService<IMcpRegistry>();
+        var server = Assert.Single(await mcp.ListAsync(default));
+        var skill = new SkillId(Str(installed, "skillId"));
+        Assert.Equal(HttpStatusCode.NotImplemented, (await host.PostJsonAsync("/cmd/skills/sync", "{}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotImplemented, (await host.PostJsonAsync($"/cmd/mcp/{server.ServerId.Value}/sync", "{}")).StatusCode);
+        await Post(host, $"/cmd/mcp/{server.ServerId.Value}/remove", new { });
+        await Post(host, $"/cmd/skills/{skill.Value}/remove", new { });
+        Assert.Empty(await mcp.ListAsync(default));
+        Assert.Null(await host.Services.GetRequiredService<ISkillRegistry>().GetAsync(skill, default));
         await Post(host, "/cmd/events/dry-run", new { eventType = "custom.check" });
         await bus.DidNotReceive().PublishAsync(Arg.Any<NoeEventEnvelope>(), Arg.Any<CancellationToken>());
         await Post(host, "/cmd/events/emit", new { emitEventType = "custom.issued", emitPayload = "{}" });

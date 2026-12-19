@@ -2,9 +2,12 @@ using Noe.Web.Pages.Onboarding;
 
 namespace Noe.Web.Projections.Live;
 
+public sealed record LiveChatAttachment(string Name, string ContentType, long Size, string Digest, string Path);
+
 public sealed record LiveChatTurnRequest(
     string WorkspaceId, string ProjectId, string ProjectSlug, string ThreadId, string UserId,
-    string UserName, string Text, string MessageId, string? ClientCommandId, string? RepoPath, string Mode = "send");
+    string UserName, string Text, string MessageId, string? ClientCommandId, string? RepoPath, string Mode = "send",
+    IReadOnlyList<LiveChatAttachment>? Attachments = null);
 
 public sealed record LiveChatDispatchResult(bool Accepted, string? Error = null, string? TurnId = null);
 

@@ -50,48 +50,65 @@
     {
         <p>Enter your passphrase again to continue.</p>
     }
-    <form method="post" action="@($"/auth/{Action}")">
-        <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
-        <input type="hidden" name="next" value="@Next" />
-        @if (Action == "invite")
-        {
-            <label>Invitation token
-                <input type="password" name="token" value="@InviteToken" required autocomplete="off" />
-            </label>
-        }
-        @if (Action != "step-up")
-        {
-            <label>Handle
-                <input name="handle" value="@Handle" required autocomplete="username" autocapitalize="none"
-                       maxlength="32" minlength="2" spellcheck="false" />
-            </label>
-        }
-        @if (NewAccount)
-        {
-            <label>Display name
-                <input name="displayName" value="@DisplayName" required autocomplete="name" maxlength="64" />
-            </label>
-        }
-        @if (Action == "setup")
-        {
-            <label>Workspace name
-                <input name="workspace" value="@Workspace" required autocomplete="organization" maxlength="80" />
-            </label>
-        }
-        <label>Passphrase
-            <input type="password" name="passphrase" autocomplete="@(NewAccount ? "new-password" : "current-password")"
-                   required minlength="@(NewAccount ? 12 : 1)" maxlength="1024" />
+    @if (Action == "workspaces")
+    {
+        <form method="post" action="/auth/workspace">
+            <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
+            @foreach (var choice in Workspaces)
+            {
+                <button type="submit" name="workspaceId" value="@choice.WorkspaceId.Value">@choice.Name</button>
+            }
+            @if (Workspaces.Length == 0)
+            {
+                <p>You have no active workspace memberships.</p>
+            }
+        </form>
+    }
+    else
+    {
+        <form method="post" action="@($"/auth/{Action}")">
+            <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
+            <input type="hidden" name="next" value="@Next" />
+            @if (Action == "invite")
+            {
+                <label>Invitation token
+                    <input type="password" name="token" value="@InviteToken" required autocomplete="off" />
+                </label>
+            }
+            @if (Action != "step-up")
+            {
+                <label>Handle
+                    <input name="handle" value="@Handle" required autocomplete="username" autocapitalize="none"
+                           maxlength="32" minlength="2" spellcheck="false" />
+                </label>
+            }
             @if (NewAccount)
             {
-                <small>Use at least 12 characters.</small>
+                <label>Display name
+                    <input name="displayName" value="@DisplayName" required autocomplete="name" maxlength="64" />
+                </label>
             }
-        </label>
-        @if (Error is not null)
-        {
-            <p role="alert">@Error</p>
-        }
-        <button type="submit">@Submit</button>
-    </form>
+            @if (Action == "setup")
+            {
+                <label>Workspace name
+                    <input name="workspace" value="@Workspace" required autocomplete="organization" maxlength="80" />
+                </label>
+            }
+            <label>Passphrase
+                <input type="password" name="passphrase" autocomplete="@(NewAccount ? "new-password" : "current-password")"
+                       required minlength="@(NewAccount ? 12 : 1)" maxlength="1024" />
+                @if (NewAccount)
+                {
+                    <small>Use at least 12 characters.</small>
+                }
+            </label>
+            @if (Error is not null)
+            {
+                <p role="alert">@Error</p>
+            }
+            <button type="submit">@Submit</button>
+        </form>
+    }
     @if (Action == "login")
     {
         <a href="/auth/invite">Use an invitation</a>
@@ -105,6 +122,7 @@
 </html>
 
 @code {
+    [Parameter] public Noe.Contracts.Policy.WorkspaceDescriptor[] Workspaces { get; set; } = [];
     [Parameter] public string Action { get; set; } = "login";
     [Parameter] public string Next { get; set; } = "/";
     [Parameter] public string? Handle { get; set; }
@@ -117,6 +135,7 @@
     private bool NewAccount => Action is "setup" or "invite";
     private string Title => Action switch
     {
+        "workspaces" => "Choose a workspace",
         "setup" => "Set up Noe",
         "invite" => "Join a workspace",
         "step-up" => "Confirm your identity",

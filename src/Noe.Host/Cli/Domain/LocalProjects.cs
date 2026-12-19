@@ -5,6 +5,7 @@ using Noe.Data;
 using Noe.Data.Writers;
 using Noe.Identity.Sessions;
 using Noe.Primitives;
+using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Cli.Domain;
 
@@ -106,18 +107,10 @@ internal sealed partial class LocalCliStore
         // A project can be the first write before the host runs its migrations.
         SqlitePragmaConfigurator.InitializeDatabase(db);
         new SqlitePragmaConfigurator().ConfigureWriter(db);
+        SqliteLiveWorkspaceStore.EnsureSchema(db);
         using var transaction = db.BeginTransaction();
         using var cmd = db.CreateCommand();
         cmd.Transaction = transaction;
-        cmd.CommandText = """
-            CREATE TABLE IF NOT EXISTS app_projects (
-                project_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, slug TEXT NOT NULL,
-                name TEXT NOT NULL, repo_path TEXT NOT NULL, accent TEXT NOT NULL, status TEXT NOT NULL,
-                created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
-                UNIQUE(workspace_id, slug)
-            ) STRICT;
-            """;
-        cmd.ExecuteNonQuery();
         cmd.CommandText = """
             INSERT INTO app_projects(project_id,workspace_id,slug,name,repo_path,accent,status,created_at_ms,updated_at_ms)
             SELECT $id,$workspace,$slug,$name,$repo,$accent,'active',$now,$now
@@ -139,6 +132,7 @@ internal sealed partial class LocalCliStore
                 return DomainCliResult<ProjectSummary>.Invalid("project.duplicate", "Project slug already exists.");
             project = Project(reader);
         }
+        SqliteLiveWorkspaceStore.EnsureProjectBots(transaction);
         transaction.Commit();
         return DomainCliResult<ProjectSummary>.Ok(project);
     }

@@ -190,6 +190,8 @@ public sealed partial class SqliteNoeProjectionReader
     {
         var ws = viewer.WorkspaceId;
         var route = main.Route;
+        if (main.ThreadId is { } thread && route.Kind is NoeAppPageKind.Project or NoeAppPageKind.Thread)
+            return WithQueuedDrafts(main, thread, viewer);
         if (route.Kind is NoeAppPageKind.Events or NoeAppPageKind.EventDebugger)
         {
             var handlers = GetEventHandlerDetails();

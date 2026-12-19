@@ -44,8 +44,8 @@ services:
       # Userspace NetBird fallback (use this instead of cap_add/devices below
       # when running on hosts without /dev/net/tun or NET_ADMIN capability):
       # NB_USE_NETSTACK_MODE: "true"
-      # Optional vault unlock key (prefer a mounted 0600 key file in /data):
-      # NOE_VAULT_KEY: ${NOE_VAULT_KEY:-}
+      # Optional path inside the container to a mounted 0600 key file, e.g. /data/vault.key.
+      NOE_VAULT_KEY_FILE: "${NOE_VAULT_KEY_FILE:-}"
 
     # Optional kernel WireGuard support for in-container NetBird CLI.
     # Enable only on hosts that provide /dev/net/tun and allow NET_ADMIN.
