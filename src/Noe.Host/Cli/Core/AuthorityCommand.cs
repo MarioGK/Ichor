@@ -1,4 +1,5 @@
 using System.Globalization;
+using Noe.Host.Cli.Domain;
 using Noe.Primitives;
 using XenoAtom.CommandLine;
 
@@ -30,18 +31,40 @@ internal static class AuthorityCommandBuilder
 
     private static Command BuildStatus(CoreCliServices services, CancellationToken cancellationToken)
     {
+        string? directory = null;
         var json = false;
         return new Command("status", "Show current authority mode, epoch, leader, and quarantine state.")
         {
             new CommandUsage(),
             "",
             "Options:",
+            { "data-dir=", "Node data {DIR}.", v => directory = v },
             { "json", "Output result as JSON.", v => json = v is not null },
             new HelpOption(),
             async (runCtx, _) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var status = await services.AuthorityService.GetStatusAsync(cancellationToken);
+                AuthorityStatusSnapshot status;
+                if (services.AuthorityService is UnconfiguredAuthorityCliService)
+                {
+                    var result = await new NoeLocalCliBackendFactory(services.Context, directory).Run(store => store.Status());
+                    if (!result.IsSuccess)
+                    {
+                        var error = result.Error!;
+                        if (json)
+                            CoreCliOutput.WriteJson(runCtx.Error, new CoreCliErrorOutput(error.Code, error.Message, error.ExitCode),
+                                CoreCliJsonContext.Default.CoreCliErrorOutput);
+                        else
+                            runCtx.Error.WriteLine(error.Message);
+                        return error.ExitCode;
+                    }
+                    status = result.Value;
+                }
+                else
+                {
+                    status = await services.AuthorityService.GetStatusAsync(cancellationToken);
+                }
+
                 var dto = new AuthorityStatusOutput(
                     Mode: CoreCliValidation.FormatAuthorityMode(status.Mode),
                     Epoch: status.Term.Value,
@@ -62,7 +85,7 @@ internal static class AuthorityCommandBuilder
                 {
                     runCtx.Out.WriteLine($"Mode:        {dto.Mode}");
                     runCtx.Out.WriteLine($"Epoch:       {dto.Epoch.ToString(CultureInfo.InvariantCulture)}");
-                    runCtx.Out.WriteLine($"Local peer:  {dto.LocalPeerId ?? "unknown"}");
+                    runCtx.Out.WriteLine($"Local peer:  {dto.LocalPeerId ?? "not initialized"}");
                     runCtx.Out.WriteLine($"Leader:      {dto.LeaderPeerId ?? "none"}");
                     runCtx.Out.WriteLine($"Is authority:{(dto.IsAuthority ? " yes" : " no")}");
                     runCtx.Out.WriteLine($"Quarantined: {(dto.IsQuarantined ? $"yes ({dto.QuarantineReason ?? "unspecified"})" : "no")}");

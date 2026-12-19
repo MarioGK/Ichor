@@ -54,6 +54,7 @@ public static partial class DomainCliCommandGroup
         string? project = null;
         var json = false;
         var cmd = Leaf("handlers", "List registered reactive event handlers.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("project=", "Filter by project id or slug.", v => project = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
@@ -184,6 +185,7 @@ public static partial class DomainCliCommandGroup
         string? limitRaw = null;
         var json = false;
         var cmd = Leaf("runs", "List recent event handler runs.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("handler=", "Filter by handler id.", v => handler = v);
         cmd.Add("limit=", "Maximum number of runs to display (default 20).", v => limitRaw = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
@@ -232,6 +234,7 @@ public static partial class DomainCliCommandGroup
         string? limitRaw = null;
         var json = false;
         var cmd = Leaf("effects", "List ledger effects.");
+        cmd.Add("data-dir=", "Node data {DIR}.", v => context = context.ForDirectory(v));
         cmd.Add("status=", "Filter by effect state.", v => status = v);
         cmd.Add("limit=", "Maximum number of effects to display (default 20).", v => limitRaw = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);

@@ -89,7 +89,8 @@ public sealed record ProjectAddRequest(
     string Repo,
     string Slug,
     string? Name,
-    string? Accent);
+    string? Accent,
+    string? Workspace = null);
 
 public sealed record ProjectArchiveResult(
     string Slug,

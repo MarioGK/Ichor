@@ -1,4 +1,5 @@
 using System.Globalization;
+using Noe.Host.Cli.Domain;
 using Noe.Host.Config;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
@@ -33,6 +34,7 @@ internal static class PeerCommandBuilder
     private static Command BuildList(CoreCliServices services, CancellationToken cancellationToken)
     {
         string? roleArg = null;
+        string? directory = null;
         var json = false;
 
         return new Command("list", "List known mesh peers.")
@@ -41,6 +43,7 @@ internal static class PeerCommandBuilder
             "",
             "Options:",
             { "role=", "Filter by node {ROLE} (anchor|desktop|worker|sandbox|builder).", v => roleArg = v },
+            { "data-dir=", "Node data {DIR}.", v => directory = v },
             { "json", "Output result as JSON.", v => json = v is not null },
             new HelpOption(),
             async (runCtx, _) =>
@@ -58,7 +61,27 @@ internal static class PeerCommandBuilder
                     roleFilter = parsed;
                 }
 
-                var peers = await services.PeerService.ListPeersAsync(roleFilter, cancellationToken);
+                IReadOnlyList<PeerCliInfo> peers;
+                if (services.PeerService is UnconfiguredPeerCliService)
+                {
+                    var result = await new NoeLocalCliBackendFactory(services.Context, directory).Run(store => store.Peers(roleFilter));
+                    if (!result.IsSuccess)
+                    {
+                        var error = result.Error!;
+                        if (json)
+                            CoreCliOutput.WriteJson(runCtx.Error, new CoreCliErrorOutput(error.Code, error.Message, error.ExitCode),
+                                CoreCliJsonContext.Default.CoreCliErrorOutput);
+                        else
+                            runCtx.Error.WriteLine(error.Message);
+                        return error.ExitCode;
+                    }
+                    peers = result.Value;
+                }
+                else
+                {
+                    peers = await services.PeerService.ListPeersAsync(roleFilter, cancellationToken);
+                }
+
                 var items = peers.Select(ToOutput).ToList();
 
                 if (json)

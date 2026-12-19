@@ -1,7 +1,21 @@
 using Noe.Host.Config;
+using Noe.Host.Cli.Core;
 using XenoAtom.CommandLine;
 
 namespace Noe.Host.Cli.Domain;
+
+/// <summary>Default adapters may also serve a command against a specific local data directory.</summary>
+public abstract class DomainCliBackend
+{
+    internal NoeLocalCliBackendFactory? Local { get; set; }
+
+    internal DomainCliBackend ForDirectory(string directory)
+    {
+        var copy = (DomainCliBackend)MemberwiseClone();
+        copy.Local = new NoeLocalCliBackendFactory(Local?.Context ?? NoeCliContext.CreateDefault(), directory);
+        return copy;
+    }
+}
 
 public interface IProjectCliBackend
 {
@@ -109,7 +123,18 @@ public sealed record DomainCliBackends(
     IEventsCliBackend Events,
     ILedgerCliBackend Ledger,
     IWorkspaceCliBackend Workspaces,
-    IShareCliBackend Shares);
+    IShareCliBackend Shares)
+{
+    // CommandApp parses twice. Keep command options out of singleton backends and other invocations.
+    internal DomainCliBackends ForDirectory(string directory)
+    {
+        T Bind<T>(T backend) where T : class =>
+            backend is DomainCliBackend adapter ? (T)(object)adapter.ForDirectory(directory) : backend;
+
+        return new(Bind(Projects), Bind(Secrets), Bind(Mcp), Bind(Skills), Bind(Sandboxes),
+            Bind(Images), Bind(Events), Bind(Ledger), Bind(Workspaces), Bind(Shares));
+    }
+}
 
 /// <summary>Execution context carrying deterministic streams, config, clock, and injected backends.</summary>
 public sealed class DomainCliContext
@@ -147,6 +172,9 @@ public sealed class DomainCliContext
     internal TextWriter ResolveOut(CommandRunContext runContext) => _out ?? runContext.Out;
 
     internal TextWriter ResolveError(CommandRunContext runContext) => _error ?? runContext.Error;
+
+    internal DomainCliContext ForDirectory(string? directory) =>
+        new(Backends.ForDirectory(directory ?? ""), _in, _out, _error, Config, Clock, CancellationToken);
 
     public DomainCliContext WithCancellationToken(CancellationToken cancellationToken) =>
         new(Backends, _in, _out, _error, Config, Clock, cancellationToken);

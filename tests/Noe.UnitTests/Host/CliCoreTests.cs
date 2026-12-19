@@ -76,8 +76,9 @@ public sealed class CliCoreTests : IDisposable
         Assert.Equal("anchor", doc.RootElement.GetProperty("role").GetString());
         Assert.Equal("anchor", doc.RootElement.GetProperty("authorityMode").GetString());
         Assert.Equal("cloud-byop", doc.RootElement.GetProperty("meshDeployment").GetString());
-        Assert.True(doc.RootElement.GetProperty("singleUse").GetBoolean());
-        Assert.StartsWith("bs-", doc.RootElement.GetProperty("bootstrapId").GetString());
+        Assert.False(doc.RootElement.GetProperty("singleUse").GetBoolean());
+        Assert.Equal(string.Empty, doc.RootElement.GetProperty("bootstrapId").GetString());
+        Assert.Contains("noe auth create-owner", doc.RootElement.GetProperty("bootstrapHint").GetString());
         Assert.False(doc.RootElement.GetProperty("overwritten").GetBoolean());
     }
 
@@ -791,7 +792,7 @@ public sealed class CliCoreTests : IDisposable
         var customRoot = new CommandApp("custom-noe");
         CoreCliCommandGroup.RegisterAll(customRoot, harness.Services);
         var names = CommandOutputHelper.GetVisibleSubCommands(customRoot).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(["init", "join", "up", "down", "status", "authority", "peer"], names);
+        Assert.Equal(["auth", "init", "join", "up", "down", "status", "authority", "peer"], names);
     }
 
     [Fact]

@@ -21,19 +21,22 @@ public static class DomainCliServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.TryAddSingleton(sp => new NoeLocalCliBackendFactory(
+            sp.GetService<NoeCliContext>() ?? NoeCliContext.CreateDefault(sp.GetService<TimeProvider>())));
+
         services.TryAddSingleton<IProjectCliBackend>(sp =>
-            new DefaultProjectCliBackend(sp.GetService<IProjectBotService>()));
+            new DefaultProjectCliBackend(sp.GetService<IProjectBotService>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<ISecretCliBackend>(sp =>
-            new DefaultSecretCliBackend(sp.GetService<IVaultService>()));
+            new DefaultSecretCliBackend(sp.GetService<IVaultService>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<IMcpCliBackend>(sp =>
             new DefaultMcpCliBackend(
                 sp.GetService<IMcpRegistry>(),
-                sp.GetService<McpCompatibilityMatrix>()));
+                sp.GetService<McpCompatibilityMatrix>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<ISkillCliBackend>(sp =>
-            new DefaultSkillCliBackend(sp.GetService<ISkillRegistry>()));
+            new DefaultSkillCliBackend(sp.GetService<ISkillRegistry>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<ISandboxCliBackend>(sp =>
             new DefaultSandboxCliBackend(
@@ -43,27 +46,27 @@ public static class DomainCliServiceCollectionExtensions
                 sp.GetService<NoeConfig>(),
                 sp.GetService<ISandboxLifecycleArbiter>(),
                 sp.GetService<IAuthorityLog>(),
-                sp.GetService<INoeAuthorityCliService>()));
+                sp.GetService<INoeAuthorityCliService>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<IImageCliBackend>(sp =>
-            new DefaultImageCliBackend(sp.GetService<ISandboxSnapshotPipeline>()));
+            new DefaultImageCliBackend(sp.GetService<ISandboxSnapshotPipeline>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<IEventsCliBackend>(sp =>
             new DefaultEventsCliBackend(
                 sp.GetService<IEventBus>(),
-                sp.GetService<TimeProvider>()));
+                sp.GetService<TimeProvider>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<ILedgerCliBackend>(sp =>
-            new DefaultLedgerCliBackend(sp.GetService<IExecutionLedger>()));
+            new DefaultLedgerCliBackend(sp.GetService<IExecutionLedger>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<IWorkspaceCliBackend>(sp =>
-            new DefaultWorkspaceCliBackend(sp.GetService<IIdentitySessionService>()));
+            new DefaultWorkspaceCliBackend(sp.GetService<IIdentitySessionService>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton<IShareCliBackend>(sp =>
             new DefaultShareCliBackend(
                 sp.GetService<IShareSnapshotService>(),
                 sp.GetService<NoeConfig>(),
-                sp.GetService<TimeProvider>()));
+                sp.GetService<TimeProvider>()) { Local = sp.GetRequiredService<NoeLocalCliBackendFactory>() });
 
         services.TryAddSingleton(sp => new DomainCliBackends(
             sp.GetRequiredService<IProjectCliBackend>(),

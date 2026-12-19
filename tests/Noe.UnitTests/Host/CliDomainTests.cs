@@ -699,7 +699,7 @@ public sealed class CliDomainTests
     // DI registration & help parsing
     // -----------------------------------------------------------------------
     [Fact]
-    public async Task DiRegistration_RegistersAllGroupsAndReturnsNotConfiguredWithoutRuntimeServices()
+    public async Task DiRegistration_RegistersAllGroupsAndKeepsRuntimeOnlyCommandsGuarded()
     {
         var services = new ServiceCollection();
         services.AddNoeDomainCli();
@@ -723,7 +723,7 @@ public sealed class CliDomainTests
         // Unmounted runtime service returns exit code 2 (NotConfigured)
         var unmountedErr = new StringWriter();
         var unmountedRunner = new DomainCliRunner(new DomainCliContext(sp.GetRequiredService<DomainCliBackends>(), TextReader.Null, TextWriter.Null, unmountedErr));
-        Assert.Equal(2, await unmountedRunner.RunAsync(["project", "list", "--json"]));
+        Assert.Equal(2, await unmountedRunner.RunAsync(["project", "archive", "demo", "--json"]));
         Assert.Contains("service.not_configured", unmountedErr.ToString());
     }
 
