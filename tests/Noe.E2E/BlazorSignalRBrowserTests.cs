@@ -348,6 +348,8 @@ public sealed class BlazorSignalRBrowserTests
             "[data-team-switcher]",
             "[data-testid='team-switcher']",
             ".noe-team-switcher",
+            ".noe-team",
+            ".noe-team__current",
             "select[aria-label*='Team' i]",
             "button[aria-label*='Team' i]",
             "button[aria-label*='Switch team' i]",
@@ -366,6 +368,7 @@ public sealed class BlazorSignalRBrowserTests
             "[data-testid='voice-tier']",
             ".noe-voice-tier",
             ".noe-voice__tier",
+            ".noe-vcomposer__tier",
             "[aria-label*='Voice tier' i]",
             "text=/Tier\\s*[123]|Model\\s*Audio|Browser\\s*(STT|Speech)|HomeLab\\s*STT/i",
         ]);
@@ -514,6 +517,12 @@ public sealed class BlazorSignalRBrowserTests
                 return true;
         }
 
+        // Restore the project page if candidate sub-paths returned 404 so subsequent pane triggers stay on /p/noe.
+        await page.GotoAsync(target.Url(DefaultProjectPath), new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.Load,
+            Timeout = (float)NavigationTimeout.TotalMilliseconds,
+        });
         return await WaitForMonacoVisibleAsync(page, TimeSpan.FromSeconds(2));
     }
 
@@ -1076,9 +1085,25 @@ public sealed class BlazorSignalRBrowserTests
         }
     }
 
-    private sealed record ServiceWorkerProbeResult(bool Supported, string ScriptUrl, string State, string? Error);
+    private sealed class ServiceWorkerProbeResult
+    {
+        public bool Supported { get; set; }
+        public string ScriptUrl { get; set; } = string.Empty;
+        public string State { get; set; } = string.Empty;
+        public string? Error { get; set; }
+    }
 
-    private sealed record MonacoTokenReport(int SpanCount, int DistinctTokenClasses, string Language);
+    private sealed class MonacoTokenReport
+    {
+        public int SpanCount { get; set; }
+        public int DistinctTokenClasses { get; set; }
+        public string Language { get; set; } = string.Empty;
+    }
 
-    private sealed record OverflowMeasurement(int InnerWidth, int DocScrollWidth, int BodyScrollWidth);
+    private sealed class OverflowMeasurement
+    {
+        public int InnerWidth { get; set; }
+        public int DocScrollWidth { get; set; }
+        public int BodyScrollWidth { get; set; }
+    }
 }

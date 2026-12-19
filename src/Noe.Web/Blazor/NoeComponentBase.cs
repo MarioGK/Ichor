@@ -16,6 +16,7 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
     private NoeAppState? _ownedState;
     private readonly Dictionary<string, Task<IJSObjectReference?>> _modules = new(StringComparer.Ordinal);
     private bool _subscribed;
+    private bool _disposing;
 
     [Inject] protected IServiceProvider Services { get; set; } = default!;
 
@@ -27,7 +28,22 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
     protected NoeAppState State => AppState ?? CascadedState
         ?? (_state ??= Services.GetService<NoeAppState>() ?? (_ownedState = new NoeAppState(Services)));
 
-    protected IJSRuntime? Js => Services.GetService<IJSRuntime>();
+    protected IJSRuntime? Js
+    {
+        get
+        {
+            if (_disposing)
+                return null;
+            try
+            {
+                return Services.GetService<IJSRuntime>();
+            }
+            catch (ObjectDisposedException)
+            {
+                return null;
+            }
+        }
+    }
 
     protected NavigationManager? Nav => Services.GetService<NavigationManager>();
 
@@ -62,6 +78,13 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
 
     protected Task<IJSObjectReference?> ImportAsync(string path)
     {
+        if (_disposing)
+        {
+            return _modules.TryGetValue(path, out var existing)
+                ? existing
+                : Task.FromResult<IJSObjectReference?>(null);
+        }
+
         if (!_modules.TryGetValue(path, out var task))
         {
             task = LoadModuleAsync(path);
@@ -123,13 +146,20 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _disposing = true;
         if (_subscribed)
         {
             State.Changed -= HandleStateChanged;
             _subscribed = false;
         }
 
-        await DisposeCoreAsync();
+        try
+        {
+            await DisposeCoreAsync();
+        }
+        catch (Exception ex) when (IsInteropUnavailable(ex))
+        {
+        }
 
         foreach (var task in _modules.Values)
         {

@@ -1036,12 +1036,23 @@ public sealed class ClientResilienceTests
             configure?.Invoke(builder.Services);
 
             WebApplication app = builder.Build();
+            string runtimeManifest = Path.Combine(AppContext.BaseDirectory, "noe.staticwebassets.runtime.json");
+            if (File.Exists(runtimeManifest))
+            {
+                app.Configuration[WebHostDefaults.StaticWebAssetsKey] = runtimeManifest;
+                Microsoft.AspNetCore.Hosting.StaticWebAssets.StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
+            }
             if (serveStaticWebAssets && FindWebWwwroot() is { } wwwroot)
             {
                 app.UseStaticFiles(new StaticFileOptions
                 {
                     FileProvider = new PhysicalFileProvider(wwwroot),
                 });
+            }
+            string endpointsManifest = Path.Combine(AppContext.BaseDirectory, "noe.staticwebassets.endpoints.json");
+            if (File.Exists(endpointsManifest))
+            {
+                app.MapStaticAssets(endpointsManifest);
             }
 
             app.UseAntiforgery();

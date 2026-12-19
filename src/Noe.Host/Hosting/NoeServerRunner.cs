@@ -948,8 +948,12 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// </summary>
     private static void UseStaticAssets(WebApplication app)
     {
-        if (!app.Environment.IsDevelopment() && HasStaticWebAssetsRuntimeManifest(app))
+        if (!app.Environment.IsDevelopment() && ResolveStaticWebAssetsRuntimeManifest(app) is { } runtimeManifest)
         {
+            if (string.IsNullOrEmpty(app.Configuration[WebHostDefaults.StaticWebAssetsKey]))
+            {
+                app.Configuration[WebHostDefaults.StaticWebAssetsKey] = runtimeManifest;
+            }
             StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
         }
 
@@ -973,22 +977,41 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             return license.Exists ? Results.Stream(license.CreateReadStream(), "text/plain") : Results.NotFound();
         });
 
-        var manifest = Path.Combine(AppContext.BaseDirectory, $"{app.Environment.ApplicationName}.staticwebassets.endpoints.json");
-        if (File.Exists(manifest))
+        var manifest = ResolveStaticWebAssetsEndpointsManifest(app);
+        if (manifest is not null)
         {
             app.MapStaticAssets(manifest);
         }
     }
 
-    private static bool HasStaticWebAssetsRuntimeManifest(WebApplication app)
+    private static string? ResolveStaticWebAssetsRuntimeManifest(WebApplication app)
     {
         var configured = app.Configuration[WebHostDefaults.StaticWebAssetsKey];
-        if (!string.IsNullOrEmpty(configured))
+        if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
         {
-            return File.Exists(configured);
+            return configured;
         }
 
-        return File.Exists(Path.Combine(AppContext.BaseDirectory, $"{app.Environment.ApplicationName}.staticwebassets.runtime.json"));
+        string appManifest = Path.Combine(AppContext.BaseDirectory, $"{app.Environment.ApplicationName}.staticwebassets.runtime.json");
+        if (File.Exists(appManifest))
+        {
+            return appManifest;
+        }
+
+        string hostManifest = Path.Combine(AppContext.BaseDirectory, "noe.staticwebassets.runtime.json");
+        return File.Exists(hostManifest) ? hostManifest : null;
+    }
+
+    private static string? ResolveStaticWebAssetsEndpointsManifest(WebApplication app)
+    {
+        string appManifest = Path.Combine(AppContext.BaseDirectory, $"{app.Environment.ApplicationName}.staticwebassets.endpoints.json");
+        if (File.Exists(appManifest))
+        {
+            return appManifest;
+        }
+
+        string hostManifest = Path.Combine(AppContext.BaseDirectory, "noe.staticwebassets.endpoints.json");
+        return File.Exists(hostManifest) ? hostManifest : null;
     }
 
     private async Task<int> RunUntilShutdownAsync(WebApplication app, string label, bool openBrowser, NoePaths? pidPaths,

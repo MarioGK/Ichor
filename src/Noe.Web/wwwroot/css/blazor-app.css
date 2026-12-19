@@ -1946,10 +1946,12 @@ button.noe-mstep__box:not(:disabled):hover {
 .noe-monaco__host {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .noe-monaco__host:empty {
-  display: none;
+  pointer-events: none;
 }
 
 .noe-monaco__fallback {

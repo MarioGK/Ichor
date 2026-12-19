@@ -226,10 +226,22 @@
         if (SelectedWorkerThreadId is not null)
             _worker = SelectedWorkerThreadId;
         await LoadDetailAsync();
+        await EnsureInitialCodeFileAsync();
     }
 
-    protected override Task OnStateChangedAsync(NoeStateChange change) =>
-        change.Area == NoeStateArea.Navigation ? LoadDetailAsync() : Task.CompletedTask;
+    protected override async Task OnStateChangedAsync(NoeStateChange change)
+    {
+        if (change.Area == NoeStateArea.Navigation)
+            await LoadDetailAsync();
+        if (change.Area is NoeStateArea.Navigation or NoeStateArea.Editor)
+            await EnsureInitialCodeFileAsync();
+    }
+
+    private async Task EnsureInitialCodeFileAsync()
+    {
+        if (!_disposed && Tab == NoeSidePaneTab.Code && State.ActiveDocument is null && Files.Count > 0)
+            await OpenFileAsync(Files[0]);
+    }
 
     private async Task LoadDetailAsync()
     {

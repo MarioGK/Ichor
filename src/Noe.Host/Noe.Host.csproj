@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AssemblyName>noe</AssemblyName>
     <PublishReadyToRun>true</PublishReadyToRun>
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
