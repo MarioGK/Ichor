@@ -220,7 +220,7 @@ public sealed class GitHubPayloadStore
     internal async ValueTask<(string Ref, Sha256Digest Digest)> PersistAsync(ReadOnlyMemory<byte> payload, CancellationToken ct)
     {
         var digest = Sha256Digest.Compute(payload.Span);
-        await using var body = new SpooledWebhookBody(payload.ToArray(), payload.Length, null, payload.Length, digest, []);
+        await using var body = new SpooledWebhookBody(payload, digest, []);
         return (await PersistAsync(body, ct).ConfigureAwait(false), digest);
     }
 

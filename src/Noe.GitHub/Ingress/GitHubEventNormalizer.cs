@@ -36,7 +36,7 @@ public sealed record NormalizedGitHubEvent(
 /// </summary>
 public sealed class GitHubEventNormalizer
 {
-    private static readonly JsonFieldPlan Plan = new(
+    internal static readonly JsonFieldPlan Plan = new(
     [
         "action", "number", "ref", "before", "after", "created", "deleted", "forced", "sha", "state", "context", "target_url", "reason",
         "installation.id",
@@ -352,7 +352,7 @@ public sealed class GitHubEventNormalizer
     private static void WriteNumbers(Utf8JsonWriter w, string name, JsonFieldCapture c, string path)
     {
         w.WriteStartArray(name);
-        if (c.Arrays.TryGetValue(path, out var values))
+        if (c.TryGetArray(path, out var values) && values is not null)
         {
             foreach (var value in values)
             {
