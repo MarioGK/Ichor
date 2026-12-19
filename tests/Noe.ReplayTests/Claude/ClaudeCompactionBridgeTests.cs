@@ -794,5 +794,18 @@ public sealed class ClaudeCompactionBridgeTests
         var staged = await r2.Bridge().StageAsync(r2.Copy, r2.Cursor, Exited);
         Assert.False(staged.IsSuccess);
         Assert.Equal(FallbackReason.InvalidTranscript, staged.Reason);
+
+        // Live Preview tolerates an unfinished trailing JSON object cut mid-multi-byte UTF-8 char,
+        // while settled StageAsync rejects it with InvalidTranscript if it remains after exit.
+        using var r3 = new Replay();
+        r3.Ready();
+        var orig3 = File.ReadAllBytes(r3.SourcePath);
+        byte[] truncatedEmoji = [.. orig3, .. "{\"type\":\"assistant\",\"message\":{\"content\":\"hi "u8, 0xF0, 0x9F, 0x98];
+        File.WriteAllBytes(r3.SourcePath, truncatedEmoji);
+        var preview = r3.Bridge().Preview(r3.Copy);
+        Assert.True(preview.IsSuccess, $"Expected live preview to skip truncated UTF-8 tail, got {preview.Reason}.");
+        var settled = await r3.Bridge().StageAsync(r3.Copy, r3.Cursor, Exited);
+        Assert.False(settled.IsSuccess);
+        Assert.Equal(FallbackReason.InvalidTranscript, settled.Reason);
     }
 }

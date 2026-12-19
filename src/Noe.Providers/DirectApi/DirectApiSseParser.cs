@@ -172,6 +172,11 @@ public sealed class DirectApiSseParser
                     frameSizeError = ex.Message;
                     break;
                 }
+                catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+                {
+                    frameSizeError = $"Malformed JSON string in {wireProfile.Api} SSE frame.";
+                    break;
+                }
 
                 if (!hasNext)
                 {
@@ -1066,7 +1071,7 @@ public sealed class DirectApiSseParser
                     return (message, code);
                 }
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or (InvalidOperationException and not ObjectDisposedException))
             {
                 // Fall back to sanitized status description below.
             }

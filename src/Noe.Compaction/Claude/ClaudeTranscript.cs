@@ -1432,7 +1432,8 @@ internal sealed partial class ClaudeTranscript
     {
         _rawUtf8 = utf8Jsonl;
         var span = utf8Jsonl.Span;
-        Require(System.Text.Unicode.Utf8.IsValid(span), FallbackReason.InvalidTranscript);
+        var validatedSpan = live ? span[..(span.LastIndexOf((byte)'\n') + 1)] : span;
+        Require(System.Text.Unicode.Utf8.IsValid(validatedSpan), FallbackReason.InvalidTranscript);
         int initialCap = Math.Clamp(span.Length / 512, 16, 4096);
         Rows = new List<ClaudeRow>(initialCap);
         var byId = new Dictionary<Guid, ClaudeRow>(initialCap);
@@ -1451,6 +1452,12 @@ internal sealed partial class ClaudeTranscript
                 break;
 
             var lineMemory = utf8Jsonl.Slice(pos, lineLen);
+            if (live && isLast && !System.Text.Unicode.Utf8.IsValid(lineMemory.Span))
+            {
+                // Match partial-JSON tolerance below: skip an unfinished live trailing object cut mid-character.
+                Require(StartsWithBrace(lineMemory.Span), FallbackReason.InvalidTranscript);
+                break;
+            }
             var row = ClaudeRow.TryParseFast(lineMemory.Span, lineIndex, pos, lineLen,
                 sessionId, versions, ref cachedVersion);
             if (row is null)

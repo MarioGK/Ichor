@@ -23,7 +23,7 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
     [
         "-c", "core.fsmonitor=false",
         "-c", "core.splitIndex=false",
-        "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal",
+        "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=normal",
         "--ignore-submodules=none", "--no-renames"
     ];
 

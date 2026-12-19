@@ -1569,6 +1569,35 @@ public sealed class DirectApiAdapterTests
         Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
     }
 
+    [Theory]
+    [InlineData(WireApi.ChatCompletions, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\ud83d\"}}]}\n\n")]
+    [InlineData(WireApi.Responses, "event: response.output_text.delta\ndata: {\"delta\":\"\\ud83d\"}\n\n")]
+    [InlineData(WireApi.AnthropicMessages, "event: content_block_delta\ndata: {\"delta\":{\"type\":\"text_delta\",\"text\":\"\\ud83d\"}}\n\n")]
+    public async Task DirectApiSseParser_EscapedLoneSurrogateRoutesToProtocolTurnFailed(WireApi api, string raw)
+    {
+        var parser = new DirectApiSseParser();
+        var baseProfile = EndpointWireCatalog.CreateDefault()
+            .Resolve(KnownModels.DeepSeekFlash, "deepseek", new DateOnly(2026, 12, 18));
+        var profile = baseProfile with { Api = api };
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(raw));
+        var transcript = new DirectApiTurnTranscript();
+        var events = new List<ProviderEvent>();
+        await foreach (var ev in parser.ParseStreamAsync(
+            stream, profile, new("i"), new("t"), new(1), new("r"), transcript, 8192, CancellationToken.None))
+        {
+            events.Add(ev);
+        }
+
+        Assert.True(transcript.Failed);
+        Assert.False(transcript.Completed);
+        var failed = Assert.Single(events.OfType<ProviderEvent.TurnFailed>());
+        Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
+
+        var (errMsg, errCode) = DirectApiSseParser.ParseErrorBody("{\"error\":{\"message\":\"\\ud83d\"}}", 502);
+        Assert.Equal("Direct API returned HTTP 502.", errMsg);
+        Assert.Null(errCode);
+    }
+
     private sealed class OneByteReadStream(byte[] data) : Stream
     {
         private int _offset;
