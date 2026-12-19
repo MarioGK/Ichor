@@ -35,7 +35,6 @@
     <Project Path="src/Noe.GitHub/Noe.GitHub.csproj" />
     <Project Path="src/Noe.CodeAlta.Bridge/Noe.CodeAlta.Bridge.csproj" />
     <Project Path="src/Noe.Web/Noe.Web.csproj" />
-    <Project Path="src/Noe.Desktop/Noe.Desktop.csproj" />
     <Project Path="src/Noe.Host/Noe.Host.csproj" />
   </Folder>
   <Folder Name="/tests/">

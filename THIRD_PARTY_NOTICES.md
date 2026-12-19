@@ -35,13 +35,14 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `jetbrains-mono-latin-wght-italic.woff2` | `@fontsource-variable/jetbrains-mono` 5.3.1 | OFL-1.1 | Vendored (`src/Noe.Web/wwwroot/fonts/jetbrains-mono/jetbrains-mono-latin-wght-italic.woff2`, 42964 B, sha256 `a8afa085e9ca5e53434e2ee918ba6b65c7dd4dda56509976b36591478c99d62e`) | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | `https://github.com/JetBrains/JetBrainsMono` |
 | `jetbrains-mono-latin-wght-normal.woff2` | `@fontsource-variable/jetbrains-mono` 5.3.1 | OFL-1.1 | Vendored (`src/Noe.Web/wwwroot/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2`, 40404 B, sha256 `18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e`) | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | `https://github.com/JetBrains/JetBrainsMono` |
 | `lucide-icons` | `lucide-static` 1.94.0 | ISC | Planned (`src/Noe.Web/wwwroot/icons/sprite.svg`; not yet vendored) | Copyright (c) 2026 Lucide Icons and Contributors | `https://lucide.dev` |
+| `monaco-editor` | `monaco-editor` 0.58.0 | MIT | Vendored (`src/Noe.Web/wwwroot/vendor/monaco/vs/loader.js`, 39848 B, sha256 `35b59df80b41a8b73bf1ceb159b44f040567c2ab53f4e77a3d002d9dc39d55d1`) | Copyright (c) Microsoft Corporation | `https://microsoft.github.io/monaco-editor/` |
 | `xterm.js` | `@xterm/xterm` 6.0.0 | MIT | Planned (`src/Noe.Web/wwwroot/js/xterm.js`; not yet vendored) | Copyright (c) 2017-2019, The xterm.js authors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey | `https://github.com/xtermjs/xterm.js` |
 
 ## Native & Embedded Runtime Components
 
 - **SQLite** (bundled-via-Microsoft.Data.Sqlite) — Public Domain (SQLite authors disclaim copyright) — **Public-Domain** (`https://www.sqlite.org/`) — Embedded SQLite database engine supplied transitively via SQLitePCLRaw.bundle_e_sqlite3 (Apache-2.0 wrapper + Public Domain SQLite).
 
-## NuGet Packages — Redistributable Runtime (71)
+## NuGet Packages — Redistributable Runtime (70)
 
 | Package | Version | License | Attribution | Project |
 |---|---|---|---|---|
@@ -79,7 +80,6 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `ModelContextProtocol` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
 | `ModelContextProtocol.AspNetCore` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
 | `ModelContextProtocol.Core` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
-| `NeoAstra` | `1.15.1` | BSD-2-Clause | Authors: NeoAstra | `https://github.com/NeoAstra/NeoAstra` |
 | `Nerdbank.MessagePack` | `1.4.108` | MIT | © Andrew Arnott. All rights reserved. | `https://aarnott.github.io/Nerdbank.MessagePack/` |
 | `NJsonSchema` | `11.6.2` | MIT | Copyright © Rico Suter, 2025 | `http://njsonschema.org/` |
 | `NSec.Cryptography` | `26.4.0` | MIT | © 2026 Klaus Hartke | `https://nsec.rocks/` |

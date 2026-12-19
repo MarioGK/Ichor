@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Noe
-Comment=Noe Project Bot Workspace
-Exec=noe-desktop
-Icon=noe
-Terminal=false
-Categories=Development;Utility;
-StartupWMClass=Noe
