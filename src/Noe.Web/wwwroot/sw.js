@@ -1,64 +1,82 @@
-/* Noe Service Worker — minimal OLED app shell cache + Web Push.
- * Strictly bypasses real-time streams, commands, uploads, webhooks, APIs, auth, and all non-GET requests.
+/* Noe Service Worker — online-only installable PWA + Web Push.
+ * ZERO offline data cache: purges any legacy caches on activate and passes all network requests through.
  */
 
-const CACHE_VERSION = 'v3';
-const SHELL_CACHE = `noe-shell-${CACHE_VERSION}`;
-const OFFLINE_URL = '/offline.html';
-
-const SHELL_ASSETS = [
-  '/css/tokens.css',
-  '/css/noe.css',
-  '/fonts/instrument-sans/instrument-sans-latin-ext-wght-normal.woff2',
-  '/fonts/instrument-sans/instrument-sans-latin-wght-normal.woff2',
-  '/fonts/instrument-sans/instrument-sans-latin-ext-wght-italic.woff2',
-  '/fonts/instrument-sans/instrument-sans-latin-wght-italic.woff2',
-  '/fonts/jetbrains-mono/jetbrains-mono-latin-ext-wght-normal.woff2',
-  '/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2',
-  '/fonts/jetbrains-mono/jetbrains-mono-latin-ext-wght-italic.woff2',
-  '/fonts/jetbrains-mono/jetbrains-mono-latin-wght-italic.woff2',
-  '/js/datastar-1.0.5.js',
-  '/js/offline.js',
-  '/offline.html',
-  '/icons/icon.svg',
-  '/icons/icon-maskable.svg',
-];
-
 const BYPASS_PREFIXES = [
-  '/sse/',
+  '/_blazor',
+  '/hubs/',
   '/ws/',
-  '/cmd/',
-  '/hooks/',
+  '/sse/',
   '/api/',
   '/auth/',
+  '/_noe/',
+  '/cmd/',
+  '/hooks/',
   '/upload/',
   '/frag/',
   '/s/',
-  '/_noe/',
 ];
 
-const SHELL_PREFIXES = [
-  '/css/',
-  '/fonts/',
-  '/js/',
-  '/icons/',
-];
+const OFFLINE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#000000" />
+  <title>Noe — Connection Required</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #000000;
+      color: #ededed;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      max-width: 360px;
+      width: 100%;
+      padding: 24px;
+      border: 1px solid #1f1f1f;
+      border-radius: 12px;
+      background: #080808;
+      text-align: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.125rem; font-weight: 600; }
+    p { margin: 0 0 20px; color: #9a9a9a; font-size: 0.9375rem; line-height: 1.45; }
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 18px;
+      background: #3d9cff;
+      color: #000000;
+      font-weight: 600;
+      font-size: 0.9375rem;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Noe requires a connection</h1>
+    <p>Reconnect to the network and retry to load the latest version of Noe.</p>
+    <button type="button" onclick="location.reload()">Retry</button>
+  </main>
+</body>
+</html>`;
 
 function isBypassedPath(pathname) {
   for (const prefix of BYPASS_PREFIXES) {
-    if (pathname.startsWith(prefix) || pathname === prefix.slice(0, -1)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function isShellAssetPath(pathname) {
-  if (pathname === OFFLINE_URL || pathname === '/manifest.webmanifest') {
-    return true;
-  }
-  for (const prefix of SHELL_PREFIXES) {
-    if (pathname.startsWith(prefix)) {
+    if (prefix.endsWith('/')) {
+      if (pathname.startsWith(prefix) || pathname === prefix.slice(0, -1)) {
+        return true;
+      }
+    } else if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
       return true;
     }
   }
@@ -78,32 +96,14 @@ function resolveSameOriginUrl(rawUrl) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(SHELL_CACHE)
-      .then((cache) =>
-        Promise.all(
-          SHELL_ASSETS.map((asset) => {
-            const assetUrl = new URL(asset, self.location.origin).href;
-            return cache.add(new Request(assetUrl, { cache: 'reload' })).catch(() => {});
-          })
-        )
-      )
-      .then(() => self.skipWaiting())
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith('noe-shell-') && key !== SHELL_CACHE)
-            .map((key) => caches.delete(key))
-        )
-      )
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -135,46 +135,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strictly bypass dynamic, real-time, command, webhook, API, and auth routes.
+  // Strictly bypass real-time, Blazor, SignalR hubs, WebSockets, APIs, auth, and version/health routes.
   if (isBypassedPath(url.pathname)) {
     return;
   }
 
-  // Network-first for HTML navigations, falling back to the cached OLED offline page.
+  // Online-only: for top-level navigation requests, pass straight to network and only return
+  // a minimal inline HTML fallback if the network itself is completely unreachable.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(async () => {
-        const offlineUrl = new URL(OFFLINE_URL, self.location.origin).href;
-        const cached = await caches.match(offlineUrl);
-        if (cached) {
-          return cached;
-        }
-        return new Response('Offline', {
-          status: 503,
-          statusText: 'Service Unavailable',
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        });
-      })
+      fetch(request).catch(
+        () =>
+          new Response(OFFLINE_HTML, {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+            },
+          })
+      )
     );
     return;
   }
 
-  // Cache-first for static app shell assets.
-  if (isShellAssetPath(url.pathname)) {
-    event.respondWith(
-      caches.open(SHELL_CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
-        if (cached) {
-          return cached;
-        }
-        const response = await fetch(request);
-        if (response.ok && response.type === 'basic') {
-          cache.put(request, response.clone()).catch(() => {});
-        }
-        return response;
-      })
-    );
-  }
+  // Pure pass-through for all other requests (zero CacheStorage reads/writes).
+  return;
 });
 
 self.addEventListener('push', (event) => {
@@ -198,8 +184,8 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body,
-    icon: '/icons/icon.svg',
-    badge: '/icons/icon-maskable.svg',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-maskable-512.png',
     requireInteraction: urgent,
     data: { url, urgent },
   };
