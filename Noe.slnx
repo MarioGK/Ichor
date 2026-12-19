@@ -33,6 +33,7 @@
     <Project Path="src/Noe.Agents/Noe.Agents.csproj" />
     <Project Path="src/Noe.Events/Noe.Events.csproj" />
     <Project Path="src/Noe.GitHub/Noe.GitHub.csproj" />
+    <Project Path="src/Noe.CodeAlta.Bridge/Noe.CodeAlta.Bridge.csproj" />
     <Project Path="src/Noe.Web/Noe.Web.csproj" />
     <Project Path="src/Noe.Desktop/Noe.Desktop.csproj" />
     <Project Path="src/Noe.Host/Noe.Host.csproj" />
@@ -43,6 +44,7 @@
     <Project Path="tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj" />
     <Project Path="tests/Noe.LoadTests/Noe.LoadTests.csproj" />
     <Project Path="tests/Noe.Benchmarks/Noe.Benchmarks.csproj" />
+    <Project Path="tests/Noe.CodeAlta.Bridge.Tests/Noe.CodeAlta.Bridge.Tests.csproj" />
     <Project Path="tests/Noe.Web.Tests/Noe.Web.Tests.csproj" />
     <Project Path="tests/Noe.Events.Tests/Noe.Events.Tests.csproj" />
     <Project Path="tests/Noe.E2E/Noe.E2E.csproj" />
