@@ -40,33 +40,124 @@ public sealed class AimdConcurrencyGovernor
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstanceId);
 
         var state = GetOrCreate(providerInstanceId);
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
+        bool acquired = false;
+        DateTimeOffset acquiredAt = default;
+        long generation = 0;
+
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
-            if (TryAcquireCore(state, now, out var acquiredAt, out var generation, out retryAfter))
+            if (state.HasWaiters)
             {
-                lease = new PermitLease(this, providerInstanceId, acquiredAt, generation);
-                return true;
+                retryAfter = DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+            }
+            else
+            {
+                retryAfter = null;
             }
 
-            lease = null;
-            return false;
+            if (!state.HasWaiters
+                && TryAcquireCore(state, now, out acquiredAt, out generation, out retryAfter))
+            {
+                acquired = true;
+            }
         }
+
+        CompleteGrantedWaiters(firstGranted, extraGranted);
+
+        if (acquired)
+        {
+            lease = new PermitLease(this, providerInstanceId, acquiredAt, generation);
+            return true;
+        }
+
+        lease = null;
+        return false;
     }
 
     /// <summary>
     /// Acquires a concurrency permit for <paramref name="providerInstanceId"/>, awaiting backoff,
     /// pacing, or an active slot release via the injected <see cref="TimeProvider"/>.
     /// </summary>
-    public async ValueTask<PermitLease> AcquireAsync(
+    public ValueTask<PermitLease> AcquireAsync(
         string providerInstanceId,
+        CancellationToken ct = default) =>
+        AcquireAsync(providerInstanceId, TurnPriority.Background, ct);
+
+    /// <summary>
+    /// Acquires a concurrency permit for <paramref name="providerInstanceId"/> with explicit
+    /// <see cref="TurnPriority"/>. Foreground waiters wake ahead of background waiters; waiters
+    /// within the same priority class are served in FIFO order without thundering-herd wakeups.
+    /// </summary>
+    public ValueTask<PermitLease> AcquireAsync(
+        string providerInstanceId,
+        TurnPriority priority,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstanceId);
 
-        var (acquiredAt, generation) = await AcquireRawPermitAsync(providerInstanceId, ct)
-            .ConfigureAwait(false);
-        return new PermitLease(this, providerInstanceId, acquiredAt, generation);
+        if (ct.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<PermitLease>(ct);
+        }
+
+        var state = GetOrCreate(providerInstanceId);
+        Waiter? waiter = null;
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
+        bool acquired = false;
+        DateTimeOffset acquiredAt = default;
+        long generation = 0;
+
+        lock (state.Gate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            TimeSpan? waitDelay = null;
+            if (state.HasWaiters)
+            {
+                waitDelay = DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+            }
+
+            if (CanAcquireBypassingQueueLocked(state, priority))
+            {
+                if (TryAcquireCore(state, now, out acquiredAt, out generation, out waitDelay))
+                {
+                    acquired = true;
+                }
+                else
+                {
+                    waiter = EnqueueWaiterLocked(state, priority, ct);
+                    if (waitDelay is { } delay && delay > TimeSpan.Zero)
+                    {
+                        EnsureWakeTimerLocked(state, now, delay);
+                    }
+                }
+            }
+            else
+            {
+                waiter = EnqueueWaiterLocked(state, priority, ct);
+                if (waitDelay is { } delay && delay > TimeSpan.Zero)
+                {
+                    EnsureWakeTimerLocked(state, now, delay);
+                }
+            }
+        }
+
+        CompleteGrantedWaiters(firstGranted, extraGranted);
+
+        if (acquired)
+        {
+            return ValueTask.FromResult(new PermitLease(this, providerInstanceId, acquiredAt, generation, priority));
+        }
+
+        if (!ct.CanBeCanceled)
+        {
+            return new ValueTask<PermitLease>(waiter!.Task);
+        }
+
+        return AwaitWaiterWithCancellationAsync(waiter!, ct);
     }
 
     /// <summary>
@@ -146,24 +237,32 @@ public sealed class AimdConcurrencyGovernor
             return;
         }
 
-        TaskCompletionSource? toWake = null;
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
+
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
             if (state.Phase == AimdPressurePhase.Probing)
             {
                 TransitionToHealthy(state);
-                toWake = SwapWakeSignal(state);
+                if (state.HasWaiters)
+                {
+                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+                }
             }
             else if (state.Phase == AimdPressurePhase.Recovering)
             {
                 state.BlockedUntil = now;
                 state.NextAllowedAt = now;
-                toWake = SwapWakeSignal(state);
+                if (state.HasWaiters)
+                {
+                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+                }
             }
         }
 
-        toWake?.TrySetResult();
+        CompleteGrantedWaiters(firstGranted, extraGranted);
     }
 
     /// <summary>
@@ -177,17 +276,23 @@ public sealed class AimdConcurrencyGovernor
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstanceId);
 
         var state = GetOrCreate(providerInstanceId);
-        TaskCompletionSource? toWake;
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
+
         lock (state.Gate)
         {
             state.Generation++;
             state.ActivePermits = 0;
             state.RecentStartTimestamps.Clear();
             TransitionToHealthy(state);
-            toWake = SwapWakeSignal(state);
+            if (state.HasWaiters)
+            {
+                var now = _timeProvider.GetUtcNow();
+                DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+            }
         }
 
-        toWake?.TrySetResult();
+        CompleteGrantedWaiters(firstGranted, extraGranted);
     }
 
     /// <summary>
@@ -229,55 +334,6 @@ public sealed class AimdConcurrencyGovernor
         }
     }
 
-    internal async ValueTask<(DateTimeOffset AcquiredAt, long Generation)> AcquireRawPermitAsync(
-        string providerInstanceId,
-        CancellationToken ct)
-    {
-        var state = GetOrCreate(providerInstanceId);
-
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            Task wakeTask;
-            TimeSpan? waitDelay;
-            lock (state.Gate)
-            {
-                var now = _timeProvider.GetUtcNow();
-                if (TryAcquireCore(state, now, out var acquiredAt, out var generation, out waitDelay))
-                {
-                    return (acquiredAt, generation);
-                }
-
-                wakeTask = state.WakeSignal.Task;
-            }
-
-            if (waitDelay is { } delay && delay > TimeSpan.Zero)
-            {
-                var boundedDelay = delay > MaxSingleDelayChunk ? MaxSingleDelayChunk : delay;
-                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var delayTask = Task.Delay(boundedDelay, _timeProvider, delayCts.Token);
-                var completed = await Task.WhenAny(wakeTask, delayTask).ConfigureAwait(false);
-                if (completed == wakeTask)
-                {
-                    await delayCts.CancelAsync().ConfigureAwait(false);
-                    try
-                    {
-                        await delayTask.ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Expected when wakeTask won the race.
-                    }
-                }
-            }
-            else
-            {
-                await wakeTask.WaitAsync(ct).ConfigureAwait(false);
-            }
-        }
-    }
-
     internal void ReleasePermitInternal(string providerInstanceId, long leaseGeneration)
     {
         if (!_instances.TryGetValue(providerInstanceId, out var state))
@@ -285,7 +341,9 @@ public sealed class AimdConcurrencyGovernor
             return;
         }
 
-        TaskCompletionSource? toWake = null;
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
+
         lock (state.Gate)
         {
             if (state.Generation != leaseGeneration)
@@ -297,11 +355,15 @@ public sealed class AimdConcurrencyGovernor
             if (state.ActivePermits > 0)
             {
                 state.ActivePermits--;
-                toWake = SwapWakeSignal(state);
+                if (state.HasWaiters)
+                {
+                    var now = _timeProvider.GetUtcNow();
+                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+                }
             }
         }
 
-        toWake?.TrySetResult();
+        CompleteGrantedWaiters(firstGranted, extraGranted);
     }
 
     internal void RecordSignalForGeneration(
@@ -310,7 +372,8 @@ public sealed class AimdConcurrencyGovernor
         long? expectedGeneration)
     {
         var state = GetOrCreate(providerInstanceId);
-        TaskCompletionSource? toWake = null;
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
 
         lock (state.Gate)
         {
@@ -329,14 +392,14 @@ public sealed class AimdConcurrencyGovernor
             }
             else
             {
-                if (ApplySuccessSignal(state, now, signal.LaunchedAt))
+                if (ApplySuccessSignal(state, now, signal.LaunchedAt) && state.HasWaiters)
                 {
-                    toWake = SwapWakeSignal(state);
+                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
                 }
             }
         }
 
-        toWake?.TrySetResult();
+        CompleteGrantedWaiters(firstGranted, extraGranted);
     }
 
     private bool TryAcquireCore(
@@ -574,17 +637,334 @@ public sealed class AimdConcurrencyGovernor
     }
 
     private InstanceState GetOrCreate(string providerInstanceId) =>
-        _instances.GetOrAdd(providerInstanceId, _ => new InstanceState(_options.MaxRecoveryWindow));
+        _instances.GetOrAdd(
+            providerInstanceId,
+            static (id, arg) => new InstanceState(arg.Governor, id, arg.Limit),
+            (Governor: this, Limit: _options.MaxRecoveryWindow));
 
-    private static TaskCompletionSource SwapWakeSignal(InstanceState state)
+    private static bool CanAcquireBypassingQueueLocked(InstanceState state, TurnPriority priority) =>
+        priority == TurnPriority.Foreground
+            ? state.ForegroundWaiters.Count == 0
+            : state.ForegroundWaiters.Count == 0 && state.BackgroundWaiters.Count == 0;
+
+    private static Waiter EnqueueWaiterLocked(InstanceState state, TurnPriority priority, CancellationToken ct)
     {
-        var previous = state.WakeSignal;
-        state.WakeSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        return previous;
+        var waiter = new Waiter(state, priority, ct);
+        if (priority == TurnPriority.Foreground)
+        {
+            state.ForegroundWaiters.Enqueue(waiter);
+        }
+        else
+        {
+            state.BackgroundWaiters.Enqueue(waiter);
+        }
+
+        return waiter;
     }
 
-    private sealed class InstanceState(int initialLimit)
+    private TimeSpan? DrainWaitersLocked(
+        InstanceState state,
+        DateTimeOffset now,
+        ref GrantedWaiter firstGranted,
+        ref List<GrantedWaiter>? extraGranted)
     {
+        TimeSpan? nextDelay = null;
+
+        while (state.HasWaiters)
+        {
+            // Foreground waiters always wake ahead of background waiters; FIFO within each priority class.
+            ref WaiterQueue queue = ref (state.ForegroundWaiters.Count > 0
+                ? ref state.ForegroundWaiters
+                : ref state.BackgroundWaiters);
+
+            var candidate = queue.Peek()!;
+            if (candidate.Cancelled)
+            {
+                queue.Dequeue();
+                continue;
+            }
+
+            if (TryAcquireCore(state, now, out var acquiredAt, out var generation, out var retryAfter))
+            {
+                queue.Dequeue();
+                candidate.Dequeued = true;
+                var granted = new GrantedWaiter(candidate, new RawPermit(acquiredAt, generation));
+                if (firstGranted.Waiter is null)
+                {
+                    firstGranted = granted;
+                }
+                else
+                {
+                    extraGranted ??= [];
+                    extraGranted.Add(granted);
+                }
+
+                continue;
+            }
+
+            nextDelay = retryAfter;
+            break;
+        }
+
+        if (!state.HasWaiters)
+        {
+            DisposeWakeTimerLocked(state);
+        }
+        else if (nextDelay is { } delay && delay > TimeSpan.Zero)
+        {
+            EnsureWakeTimerLocked(state, now, delay);
+        }
+        else
+        {
+            DisarmWakeTimerLocked(state);
+        }
+
+        return nextDelay;
+    }
+
+    private void EnsureWakeTimerLocked(InstanceState state, DateTimeOffset now, TimeSpan delay)
+    {
+        var boundedDelay = delay > MaxSingleDelayChunk ? MaxSingleDelayChunk : delay;
+        var targetAt = now + boundedDelay;
+
+        if (state.WakeTimer is not null)
+        {
+            if (state.WakeTimerDueAt is { } existingDue && existingDue <= targetAt)
+            {
+                return;
+            }
+
+            state.WakeTimer.Change(boundedDelay, Timeout.InfiniteTimeSpan);
+            state.WakeTimerDueAt = targetAt;
+            return;
+        }
+
+        state.WakeTimerDueAt = targetAt;
+        state.WakeTimer = _timeProvider.CreateTimer(
+            static callbackState =>
+            {
+                var targetState = (InstanceState)callbackState!;
+                targetState.Governor.OnTimerTick(targetState);
+            },
+            state,
+            boundedDelay,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private static void DisarmWakeTimerLocked(InstanceState state)
+    {
+        if (state.WakeTimer is not null && state.WakeTimerDueAt is not null)
+        {
+            state.WakeTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            state.WakeTimerDueAt = null;
+        }
+    }
+
+    private static void DisposeWakeTimerLocked(InstanceState state)
+    {
+        if (state.WakeTimer is { } timer)
+        {
+            state.WakeTimer = null;
+            state.WakeTimerDueAt = null;
+            timer.Dispose();
+        }
+    }
+
+    private void OnTimerTick(InstanceState state)
+    {
+        GrantedWaiter firstGranted = default;
+        List<GrantedWaiter>? extraGranted = null;
+
+        lock (state.Gate)
+        {
+            state.WakeTimerDueAt = null;
+            if (!state.HasWaiters)
+            {
+                DisposeWakeTimerLocked(state);
+                return;
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+        }
+
+        CompleteGrantedWaiters(firstGranted, extraGranted);
+    }
+
+    private static void CancelWaiter(Waiter waiter)
+    {
+        var state = waiter.State;
+        bool shouldCancel;
+
+        lock (state.Gate)
+        {
+            if (waiter.Dequeued)
+            {
+                shouldCancel = false;
+            }
+            else
+            {
+                ref WaiterQueue queue = ref (waiter.Priority == TurnPriority.Foreground
+                    ? ref state.ForegroundWaiters
+                    : ref state.BackgroundWaiters);
+                queue.Remove(waiter);
+                waiter.Cancelled = true;
+                shouldCancel = true;
+
+                if (!state.HasWaiters)
+                {
+                    DisposeWakeTimerLocked(state);
+                }
+            }
+        }
+
+        if (shouldCancel)
+        {
+            waiter.TrySetCanceled(waiter.Token);
+        }
+    }
+
+    private static async ValueTask<PermitLease> AwaitWaiterWithCancellationAsync(
+        Waiter waiter,
+        CancellationToken ct)
+    {
+        var registration = ct.Register(
+            static callbackState => CancelWaiter((Waiter)callbackState!),
+            waiter);
+        try
+        {
+            return await waiter.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            registration.Unregister();
+        }
+    }
+
+    private void CompleteGrantedWaiters(
+        GrantedWaiter firstGranted,
+        List<GrantedWaiter>? extraGranted)
+    {
+        if (firstGranted.Waiter is not null)
+        {
+            var waiter = firstGranted.Waiter;
+            waiter.TrySetResult(new PermitLease(
+                this,
+                waiter.State.ProviderInstanceId,
+                firstGranted.Permit.AcquiredAt,
+                firstGranted.Permit.Generation,
+                waiter.Priority));
+        }
+
+        if (extraGranted is not null)
+        {
+            for (var i = 0; i < extraGranted.Count; i++)
+            {
+                var item = extraGranted[i];
+                var waiter = item.Waiter;
+                waiter.TrySetResult(new PermitLease(
+                    this,
+                    waiter.State.ProviderInstanceId,
+                    item.Permit.AcquiredAt,
+                    item.Permit.Generation,
+                    waiter.Priority));
+            }
+        }
+    }
+
+    private readonly record struct RawPermit(DateTimeOffset AcquiredAt, long Generation);
+
+    private readonly record struct GrantedWaiter(Waiter Waiter, RawPermit Permit);
+
+    private sealed class Waiter : TaskCompletionSource<PermitLease>
+    {
+        public Waiter(InstanceState state, TurnPriority priority, CancellationToken token)
+            : base(TaskCreationOptions.RunContinuationsAsynchronously)
+        {
+            State = state;
+            Priority = priority;
+            Token = token;
+        }
+
+        public InstanceState State { get; }
+        public TurnPriority Priority { get; }
+        public CancellationToken Token { get; }
+        public Waiter? Prev;
+        public Waiter? Next;
+        public bool InQueue;
+        public bool Dequeued;
+        public bool Cancelled;
+    }
+
+    private struct WaiterQueue
+    {
+        public Waiter? Head;
+        public Waiter? Tail;
+        public int Count;
+
+        public void Enqueue(Waiter waiter)
+        {
+            waiter.Prev = Tail;
+            waiter.Next = null;
+            waiter.InQueue = true;
+            if (Tail is not null)
+            {
+                Tail.Next = waiter;
+            }
+            else
+            {
+                Head = waiter;
+            }
+
+            Tail = waiter;
+            Count++;
+        }
+
+        public readonly Waiter? Peek() => Head;
+
+        public Waiter Dequeue()
+        {
+            var waiter = Head!;
+            Remove(waiter);
+            return waiter;
+        }
+
+        public void Remove(Waiter waiter)
+        {
+            if (!waiter.InQueue)
+            {
+                return;
+            }
+
+            if (waiter.Prev is not null)
+            {
+                waiter.Prev.Next = waiter.Next;
+            }
+            else
+            {
+                Head = waiter.Next;
+            }
+
+            if (waiter.Next is not null)
+            {
+                waiter.Next.Prev = waiter.Prev;
+            }
+            else
+            {
+                Tail = waiter.Prev;
+            }
+
+            waiter.Prev = null;
+            waiter.Next = null;
+            waiter.InQueue = false;
+            Count--;
+        }
+    }
+
+    private sealed class InstanceState(AimdConcurrencyGovernor governor, string providerInstanceId, int initialLimit)
+    {
+        public AimdConcurrencyGovernor Governor { get; } = governor;
+        public string ProviderInstanceId { get; } = providerInstanceId;
         public Lock Gate { get; } = new();
         public AimdPressurePhase Phase { get; set; } = AimdPressurePhase.Healthy;
         public int Limit { get; set; } = initialLimit;
@@ -594,7 +974,11 @@ public sealed class AimdConcurrencyGovernor
         public DateTimeOffset? ReducedAt { get; set; }
         public long Generation { get; set; }
         public Queue<DateTimeOffset> RecentStartTimestamps { get; } = new();
-        public TaskCompletionSource WakeSignal { get; set; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public WaiterQueue ForegroundWaiters;
+        public WaiterQueue BackgroundWaiters;
+        public ITimer? WakeTimer { get; set; }
+        public DateTimeOffset? WakeTimerDueAt { get; set; }
+
+        public bool HasWaiters => ForegroundWaiters.Count > 0 || BackgroundWaiters.Count > 0;
     }
 }

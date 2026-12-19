@@ -9,6 +9,7 @@ namespace Noe.Execution.Concurrency;
 public sealed class PermitLease : IAsyncDisposable, IDisposable
 {
     private readonly AimdConcurrencyGovernor _governor;
+    private readonly TurnPriority _priority;
     private readonly Lock _stateLock = new();
     private DateTimeOffset _acquiredAt;
     private long _generation;
@@ -20,9 +21,11 @@ public sealed class PermitLease : IAsyncDisposable, IDisposable
         AimdConcurrencyGovernor governor,
         string providerInstanceId,
         DateTimeOffset acquiredAt,
-        long generation)
+        long generation,
+        TurnPriority priority = TurnPriority.Background)
     {
         _governor = governor;
+        _priority = priority;
         ProviderInstanceId = providerInstanceId;
         _acquiredAt = acquiredAt;
         _generation = generation;
@@ -129,29 +132,25 @@ public sealed class PermitLease : IAsyncDisposable, IDisposable
             }
         }
 
-        var (acquiredAt, generation) = await _governor
-            .AcquireRawPermitAsync(ProviderInstanceId, ct)
+        using var reacquired = await _governor
+            .AcquireAsync(ProviderInstanceId, _priority, ct)
             .ConfigureAwait(false);
 
-        bool releaseImmediately = false;
+        bool keepOwnership = false;
         lock (_stateLock)
         {
-            if (_isDisposed || _isHeld)
-            {
-                releaseImmediately = true;
-            }
-            else
+            if (!_isDisposed && !_isHeld && reacquired.TryTransferOwnership(out var acquiredAt, out var generation))
             {
                 _acquiredAt = acquiredAt;
                 _generation = generation;
                 _isHeld = true;
                 _isWaitingForChildren = false;
+                keepOwnership = true;
             }
         }
 
-        if (releaseImmediately)
+        if (!keepOwnership)
         {
-            _governor.ReleasePermitInternal(ProviderInstanceId, generation);
             ObjectDisposedException.ThrowIf(IsDisposed, this);
         }
     }
@@ -226,5 +225,24 @@ public sealed class PermitLease : IAsyncDisposable, IDisposable
     {
         Dispose();
         return ValueTask.CompletedTask;
+    }
+
+    private bool TryTransferOwnership(out DateTimeOffset acquiredAt, out long generation)
+    {
+        lock (_stateLock)
+        {
+            if (_isDisposed || !_isHeld)
+            {
+                acquiredAt = default;
+                generation = 0;
+                return false;
+            }
+
+            acquiredAt = _acquiredAt;
+            generation = _generation;
+            _isHeld = false;
+            _isDisposed = true;
+            return true;
+        }
     }
 }

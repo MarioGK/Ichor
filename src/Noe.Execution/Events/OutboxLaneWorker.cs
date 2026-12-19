@@ -75,6 +75,8 @@ public sealed class OutboxLaneWorker
 
     private async Task ConsumeAsync(SemaphoreSlim intake, ConsumeOptions singleConsume, CancellationToken ct)
     {
+        int syncDispatches = 0;
+
         while (!ct.IsCancellationRequested)
         {
             await intake.WaitAsync(ct).ConfigureAwait(false);
@@ -103,7 +105,17 @@ public sealed class OutboxLaneWorker
                             reserved--;
                         else
                             await intake.WaitAsync(ct).ConfigureAwait(false);
-                        _ = DispatchAsync(batch[i], intake, ct);
+
+                        var dispatchTask = DispatchAsync(batch[i], intake, ct);
+                        if (dispatchTask.IsCompleted)
+                        {
+                            if ((++syncDispatches & 15) == 0)
+                                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                        }
+                        else
+                        {
+                            syncDispatches = 0;
+                        }
                     }
                     continue;
                 }
@@ -126,7 +138,16 @@ public sealed class OutboxLaneWorker
 
                 var lease = leases.Current;
                 reserved = 0;
-                _ = DispatchAsync(lease, intake, ct);
+                var singleDispatchTask = DispatchAsync(lease, intake, ct);
+                if (singleDispatchTask.IsCompleted)
+                {
+                    if ((++syncDispatches & 15) == 0)
+                        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                }
+                else
+                {
+                    syncDispatches = 0;
+                }
             }
             catch
             {
@@ -141,7 +162,6 @@ public sealed class OutboxLaneWorker
     {
         try
         {
-            await Task.Yield();
             await _outbox.ProcessLeaseAsync(lease, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
