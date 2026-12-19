@@ -56,6 +56,8 @@ public static class LiveServices
         });
         services.TryAddSingleton<INoeTeamSubscriptionService>(sp => sp.GetRequiredService<TeamSubscriptionService>());
         services.TryAddSingleton<FleetTelemetryService>();
+        services.TryAddSingleton<LocalToolCostCollectorService>();
+        services.AddHostedService(sp => sp.GetRequiredService<LocalToolCostCollectorService>());
         services.TryAddSingleton<LiveWorkspaceMutator>();
         services.TryAddSingleton<SqliteNoeProjectionReader>();
         services.AddSingleton<INoeProjectionReader>(sp => sp.GetRequiredService<SqliteNoeProjectionReader>());

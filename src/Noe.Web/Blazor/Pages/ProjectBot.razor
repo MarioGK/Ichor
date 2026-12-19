@@ -71,6 +71,8 @@ else
                         var active = PaneOpen && State.SidePaneTab == tab;
                         var badgeCount = tab == NoeSidePaneTab.Workers ? threads : 0;
                         <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch @(active ? "is-active" : null)"
+                                aria-label="@(badgeCount > 0 ? $"{label} ({badgeCount})" : label)"
+                                title="@label"
                                 aria-pressed="@(active ? "true" : "false")" @onclick="() => TogglePane(tab)">
                             <NoeIcon Name="@icon" Size="NoeSize.Xs" /><span class="noe-botpage__toollabel">@label</span>
                             @if (badgeCount > 0)
