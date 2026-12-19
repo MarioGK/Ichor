@@ -137,7 +137,7 @@
                     <Footer>
                         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);">
                             <button type="button"
-                                    class="noe-btn noe-btn--primary noe-btn--sm"
+                                    class="noe-btn noe-btn--secondary noe-btn--sm"
                                     disabled="@(IsViewer || !pr.MergeEligible ? true : null)"
                                     aria-label="@($"Request merge for PR #{pr.Number}")"
                                     data-on:click="@(IsViewer || !pr.MergeEligible ? null : mergeAction)">

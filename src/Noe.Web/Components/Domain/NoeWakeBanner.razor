@@ -13,18 +13,21 @@
             <span class="noe-muted"> · Waking sandbox</span>
         }
     </span>
-    @if (EtaSeconds is { } eta)
+    @if (IsWaking)
     {
-        <span class="noe-wake-banner__eta">@($"~{Math.Max(0, eta).ToString("0", CultureInfo.InvariantCulture)}s")</span>
+        @if (EtaSeconds is > 0 and { } eta)
+        {
+            <span class="noe-wake-banner__eta">@($"~{Math.Max(1, eta).ToString("0", CultureInfo.InvariantCulture)}s")</span>
+        }
+        <div class="noe-wake-banner__progress"
+             role="progressbar"
+             aria-valuemin="0"
+             aria-valuemax="100"
+             aria-valuenow="@ClampedProgress"
+             aria-label="@($"Waking {SandboxName}: {ClampedProgress.ToString(CultureInfo.InvariantCulture)}%")">
+            <div class="noe-wake-banner__bar" style="width:@ClampedProgress.ToString(CultureInfo.InvariantCulture)%;"></div>
+        </div>
     }
-    <div class="noe-wake-banner__progress"
-         role="progressbar"
-         aria-valuemin="0"
-         aria-valuemax="100"
-         aria-valuenow="@ClampedProgress"
-         aria-label="@($"Waking {SandboxName}: {ClampedProgress.ToString(CultureInfo.InvariantCulture)}%")">
-        <div class="noe-wake-banner__bar" style="width:@ClampedProgress.ToString(CultureInfo.InvariantCulture)%;"></div>
-    </div>
     @if (PostAction.Length > 0 && !string.IsNullOrWhiteSpace(ActionLabel))
     {
         <button type="button"
@@ -38,6 +41,7 @@
 @code {
     [Parameter, EditorRequired] public string SandboxName { get; set; } = string.Empty;
     [Parameter] public string? Stage { get; set; }
+    [Parameter] public bool IsWaking { get; set; } = true;
     [Parameter] public double? EtaSeconds { get; set; }
     [Parameter] public int ProgressPercent { get; set; } = 35;
     [Parameter] public string? ActionLabel { get; set; }

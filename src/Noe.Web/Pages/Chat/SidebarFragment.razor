@@ -17,7 +17,7 @@
            data-nav=""
            data-frag="/frag/home"
            data-on:click__prevent="@@get('/frag/home')">
-            <NoeIcon Name="sparkles" Size="NoeSize.Sm" />
+            <NoeIcon Name="layers" Size="NoeSize.Sm" />
             <span class="noe-truncate">Home overview</span>
         </a>
 
@@ -119,7 +119,7 @@
                 new("Events", "/events", "/frag/events", "zap", null, IsPathActive("/events")),
                 new("Analytics", "/analytics", "/frag/analytics", "activity", null, IsPathActive("/analytics")),
                 new("Settings", "/settings", "/frag/settings", "settings", null, IsPathActive("/settings")),
-                new("Onboarding", "/onboarding", "/frag/onboarding", "sparkles", null, IsPathActive("/onboarding"))
+                new("Onboarding", "/onboarding", "/frag/onboarding", "plus", null, IsPathActive("/onboarding"))
             };
 
             return mapped with

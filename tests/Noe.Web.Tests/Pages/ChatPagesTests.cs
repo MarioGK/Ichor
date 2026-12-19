@@ -19,10 +19,31 @@ public sealed partial class ChatPagesTests
 
     private static readonly ViewerContext KaiViewer = new(
         SeededIds.UserKai,
-        "Kai Tanaka",
+        "@ops",
         "kai",
         SeededIds.Workspace,
         WorkspaceRole.Collaborator);
+
+    [Fact]
+    public async Task HomeCreationForms_UseProjectSlugsAndRespectViewerAccess()
+    {
+        var reader = new SeededNoeProjectionReader();
+        var shell = await reader.GetShellAsync(SeededIds.Workspace);
+        var parameters = new Dictionary<string, object?>
+        {
+            ["Shell"] = shell with { Sidebar = shell.Sidebar with { Projects = [], NeedsYou = [] } },
+            ["Viewer"] = MarioViewer
+        };
+        var empty = await RazorTestHarness.RenderAsync<HomeView>(parameters);
+        Assert.Contains("method=\"post\" action=\"/cmd/projects\"", empty, StringComparison.Ordinal);
+        Assert.Contains("Create project", empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("/threads\"", empty, StringComparison.Ordinal);
+        parameters["Shell"] = shell;
+        var populated = await RazorTestHarness.RenderAsync<HomeView>(parameters);
+        Assert.Contains("method=\"post\" action=\"/cmd/projects/noe/threads\"", populated, StringComparison.Ordinal);
+        parameters["Viewer"] = MarioViewer with { Role = WorkspaceRole.Viewer };
+        Assert.DoesNotContain("data-create-form", await RazorTestHarness.RenderAsync<HomeView>(parameters), StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task SidebarFragment_RendersRailListNavLinksNeedsYouAndFooterControls()
@@ -127,12 +148,12 @@ public sealed partial class ChatPagesTests
 
         AssertCleanStaticSsr(html, decoded);
         AssertNoForbiddenSecretPrefixes(decoded);
-        Assert.Contains("Welcome back, Mario", decoded, StringComparison.Ordinal);
+        Assert.Contains("Workspace overview", decoded, StringComparison.Ordinal);
         Assert.Contains("Needs you triage strip", html, StringComparison.Ordinal);
         Assert.Contains("Flash swarm", decoded, StringComparison.Ordinal);
         Assert.Contains("$_swarm", decoded, StringComparison.Ordinal);
         Assert.Contains("href=\"/p/noe\"", html, StringComparison.Ordinal);
-        Assert.Contains("--noe-accent:#7c5cff", html, StringComparison.Ordinal);
+        Assert.Contains("--noe-accent:var(--noe-accent-blue, #3d9cff)", html, StringComparison.Ordinal);
         Assert.Contains("2/3", decoded, StringComparison.Ordinal);
         Assert.Contains("$0.041", decoded, StringComparison.Ordinal);
         Assert.Contains("href=\"/sandboxes\"", html, StringComparison.Ordinal);
@@ -171,7 +192,7 @@ public sealed partial class ChatPagesTests
 
         AssertCleanStaticSsr(html, decoded);
         AssertNoForbiddenSecretPrefixes(decoded);
-        Assert.Contains("--noe-accent:#7c5cff", html, StringComparison.Ordinal);
+        Assert.Contains("--noe-accent:var(--noe-accent-blue, #3d9cff)", html, StringComparison.Ordinal);
         Assert.Contains("MarioGK/Noe", decoded, StringComparison.Ordinal);
         Assert.Contains("2/3", decoded, StringComparison.Ordinal);
         Assert.Contains("noe-presence", html, StringComparison.Ordinal);
@@ -195,7 +216,7 @@ public sealed partial class ChatPagesTests
         Assert.Contains("noe-stream-tail", html, StringComparison.Ordinal);
         Assert.Contains("white-space: pre-wrap", html, StringComparison.Ordinal);
 
-        // Verify wake URL uses SandboxId.Value rather than display SandboxName.
+        // A waking sandbox exposes progress without another wake command.
         var customWakeEnrichment = enrichment with
         {
             Wake = new SeededWakeMeta("Display Sandbox Name", "ExecutionReady", MedianWakeSeconds: 4, ElapsedSeconds: 1, IsWaking: true, SandboxId: new SandboxId("sbx-real-id"))
@@ -210,7 +231,9 @@ public sealed partial class ChatPagesTests
             ["Viewer"] = MarioViewer,
             ["SandboxSleeping"] = true
         }));
-        Assert.Contains("/cmd/sandboxes/sbx-real-id/wake", wakeHtml, StringComparison.Ordinal);
+        Assert.Contains("noe-wake-banner__progress", wakeHtml, StringComparison.Ordinal);
+        Assert.Contains("~3s", wakeHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("/cmd/sandboxes/sbx-real-id/wake", wakeHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Display%20Sandbox%20Name/wake", wakeHtml, StringComparison.Ordinal);
 
         // Verify canonical command palette routes and dynamic theme toggle target.
@@ -221,7 +244,7 @@ public sealed partial class ChatPagesTests
         var paletteLight = await reader.SearchCommandPaletteAsync(SeededIds.Workspace, "Actions");
         Assert.Contains(paletteLight, p => p.Id == "act-toggle-theme" && p.CommandEndpoint == "/cmd/settings/theme?theme=oled");
         Assert.Contains("noe-typing", html, StringComparison.Ordinal);
-        Assert.Contains("Elena Vance is typing", decoded, StringComparison.Ordinal);
+        Assert.Contains("@reviewer is typing", decoded, StringComparison.Ordinal);
         Assert.Contains("<noe-composer", html, StringComparison.Ordinal);
         Assert.Contains("thread-id=\"thr-noe-bot\"", html, StringComparison.Ordinal);
         Assert.Contains("workspace-id=\"karaziaki-lab\"", html, StringComparison.Ordinal);
@@ -283,7 +306,7 @@ public sealed partial class ChatPagesTests
             ["Pow"] = powWithProtected,
             ["Detail"] = enrichment.PowDetail,
             ["ProjectSlug"] = "noe",
-            ["AccentHex"] = SeededNoeProjectionReader.NoeAccentViolet
+            ["AccentHex"] = SeededNoeProjectionReader.NoeAccentBlue
         });
         var powDecoded = RazorTestHarness.Decode(powHtml);
         AssertCleanStaticSsr(powHtml, powDecoded);
@@ -363,7 +386,7 @@ public sealed partial class ChatPagesTests
             "blk-aside-leak",
             999,
             "user",
-            "Elena Vance",
+            "@reviewer",
             asideSecretText,
             null,
             IsStreaming: false,
@@ -377,7 +400,7 @@ public sealed partial class ChatPagesTests
         {
             ["Snapshot"] = snapshotWithAside,
             ["ProjectSlug"] = "noe",
-            ["AccentHex"] = SeededNoeProjectionReader.NoeAccentViolet,
+            ["AccentHex"] = SeededNoeProjectionReader.NoeAccentBlue,
             ["Pow"] = chat.LatestPow,
             ["PowDetail"] = enrichment.PowDetail
         });

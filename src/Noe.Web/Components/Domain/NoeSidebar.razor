@@ -1,4 +1,4 @@
-<nav class="noe-rail" aria-label="Projects" data-project-rail data-nav-scope>
+<nav id="project-rail" class="noe-rail" aria-label="Projects" data-project-rail data-nav-scope>
     @{
         var brandHref = NoeDisplayHelpers.SanitizeUrl(Model.BrandHref) ?? "/";
         var brandGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.BrandFragUrl);
@@ -81,7 +81,7 @@
     }
 </nav>
 
-<aside class="@ListCssClass" aria-label="@Model.Title" data-nav-scope @attributes="AdditionalAttributes">
+<aside id="workspace-navigation" class="@ListCssClass" aria-label="@Model.Title" data-nav-scope @attributes="AdditionalAttributes">
     <div class="noe-list__header">
         <span class="noe-list__title">@Model.Title</span>
         <div style="display:flex;align-items:center;gap:var(--noe-space-1);">
@@ -90,6 +90,10 @@
                     aria-label="Open command palette"
                     data-on:click="window.noeKbd?.openPalette()">
                 <NoeIcon Name="search" Size="NoeSize.Sm" />
+            </button>
+            <button type="button" class="noe-mobile-menu-btn" style="align-items:center;justify-content:center;flex:none;width:44px;height:44px;"
+                    aria-label="Close navigation" data-mobile-nav-close>
+                <NoeIcon Name="x" Size="NoeSize.Md" />
             </button>
             <button type="button"
                     class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
@@ -207,6 +211,7 @@
         </footer>
     }
 </aside>
+<div class="noe-backdrop" data-mobile-nav-backdrop aria-hidden="true"></div>
 
 @code {
     [Parameter, EditorRequired] public NoeSidebarModel Model { get; set; } = new("Noe", []);

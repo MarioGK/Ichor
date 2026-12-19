@@ -65,7 +65,7 @@ public sealed class NoeAppViewComposer(
 {
     public const string DefaultTheme = "oled";
 
-    private SeededNoeProjectionReader? Seeded => reader as SeededNoeProjectionReader;
+    private INoeRichProjectionReader? Rich => reader as INoeRichProjectionReader;
 
     public INoeProjectionReader Reader => reader;
 
@@ -74,7 +74,7 @@ public sealed class NoeAppViewComposer(
     /// <summary>Display metadata only. Privileges require verified request access.</summary>
     public ViewerContext CreateViewer(WorkspaceId workspaceId, UserId userId, string theme = DefaultTheme)
     {
-        SeededWorkspaceMember? member = Seeded?.GetWorkspaceDetail().Members.FirstOrDefault(m => m.UserId == userId);
+        SeededWorkspaceMember? member = Rich?.GetWorkspaceDetail().Members.FirstOrDefault(m => m.UserId == userId);
         return new ViewerContext(
             userId,
             member?.DisplayName ?? userId.Value,
@@ -173,8 +173,8 @@ public sealed class NoeAppViewComposer(
                 IReadOnlyList<RecoverabilityTileProjection> tiles = await reader.GetRecoverabilityTilesAsync(ws, ct).ConfigureAwait(false);
                 return new NoeMainModel(route, "Machines & Mesh", NoeFragments.Component<SandboxesMeshView>(
                     (nameof(SandboxesMeshView.Projection), projection),
-                    (nameof(SandboxesMeshView.MeshPeers), Seeded?.GetMeshPeers()),
-                    (nameof(SandboxesMeshView.CostBreakdown), Seeded?.GetSandboxCostBreakdown()),
+                    (nameof(SandboxesMeshView.MeshPeers), Rich?.GetMeshPeers()),
+                    (nameof(SandboxesMeshView.CostBreakdown), Rich?.GetSandboxCostBreakdown()),
                     (nameof(SandboxesMeshView.RecoverabilityTiles), tiles),
                     (nameof(SandboxesMeshView.ActiveTab), route.Kind == NoeAppPageKind.Recoverability ? "recoverability" : route.Tab),
                     (nameof(SandboxesMeshView.ReferenceTime), (DateTimeOffset?)now)));
@@ -186,9 +186,9 @@ public sealed class NoeAppViewComposer(
                 EventsPageProjection projection = await reader.GetEventsPageAsync(ws, project?.ProjectId, ct).ConfigureAwait(false);
                 return new NoeMainModel(route, "Events & Webhooks", NoeFragments.Component<EventsWebhooksView>(
                     (nameof(EventsWebhooksView.Projection), projection),
-                    (nameof(EventsWebhooksView.HandlerDetails), Seeded?.GetEventHandlerDetails()),
-                    (nameof(EventsWebhooksView.Deliveries), Seeded?.GetWebhookDeliveries()),
-                    (nameof(EventsWebhooksView.ReplayTrace), Seeded?.GetEventReplayTrace()),
+                    (nameof(EventsWebhooksView.HandlerDetails), Rich?.GetEventHandlerDetails()),
+                    (nameof(EventsWebhooksView.Deliveries), Rich?.GetWebhookDeliveries()),
+                    (nameof(EventsWebhooksView.ReplayTrace), Rich?.GetEventReplayTrace()),
                     (nameof(EventsWebhooksView.ActiveTab), route.Tab),
                     (nameof(EventsWebhooksView.SelectedHandlerId), route.Get("handler")),
                     (nameof(EventsWebhooksView.SelectedDeliveryId), route.Get("deliveryId")),
@@ -201,10 +201,10 @@ public sealed class NoeAppViewComposer(
                 EventsPageProjection projection = await reader.GetEventsPageAsync(ws, null, ct).ConfigureAwait(false);
                 return new NoeMainModel(route, "Event debugger", NoeFragments.Component<EventDebuggerView>(
                     (nameof(EventDebuggerView.Handlers), projection.Handlers),
-                    (nameof(EventDebuggerView.HandlerDetails), Seeded?.GetEventHandlerDetails()),
-                    (nameof(EventDebuggerView.Deliveries), Seeded?.GetWebhookDeliveries()),
+                    (nameof(EventDebuggerView.HandlerDetails), Rich?.GetEventHandlerDetails()),
+                    (nameof(EventDebuggerView.Deliveries), Rich?.GetWebhookDeliveries()),
                     (nameof(EventDebuggerView.RecentEvents), projection.RecentEvents),
-                    (nameof(EventDebuggerView.Trace), Seeded?.GetEventReplayTrace()),
+                    (nameof(EventDebuggerView.Trace), Rich?.GetEventReplayTrace()),
                     (nameof(EventDebuggerView.SelectedHandlerId), route.Get("handler")),
                     (nameof(EventDebuggerView.SelectedDeliveryId), route.Get("deliveryId")),
                     (nameof(EventDebuggerView.SelectedRunId), route.Get("runId"))));
@@ -216,8 +216,8 @@ public sealed class NoeAppViewComposer(
                 return new NoeMainModel(route, "Settings", NoeFragments.Component<SettingsHubView>(
                     (nameof(SettingsHubView.ActiveTab), route.Tab),
                     (nameof(SettingsHubView.Settings), settings),
-                    (nameof(SettingsHubView.WorkspaceDetail), Seeded?.GetWorkspaceDetail()),
-                    (nameof(SettingsHubView.MeshPeers), Seeded?.GetMeshPeers()),
+                    (nameof(SettingsHubView.WorkspaceDetail), Rich?.GetWorkspaceDetail()),
+                    (nameof(SettingsHubView.MeshPeers), Rich?.GetMeshPeers()),
                     (nameof(SettingsHubView.Viewer), viewer)));
             }
 
@@ -227,7 +227,7 @@ public sealed class NoeAppViewComposer(
                 IReadOnlyList<AuditEntryProjection> audit = await reader.GetAuditEntriesAsync(ws, 200, ct).ConfigureAwait(false);
                 return new NoeMainModel(route, "Analytics", NoeFragments.Component<AnalyticsAuditView>(
                     (nameof(AnalyticsAuditView.Projection), projection),
-                    (nameof(AnalyticsAuditView.Detail), Seeded?.GetAnalyticsDetail()),
+                    (nameof(AnalyticsAuditView.Detail), Rich?.GetAnalyticsDetail()),
                     (nameof(AnalyticsAuditView.AuditEntries), audit),
                     (nameof(AnalyticsAuditView.ActiveTab), route.Tab),
                     (nameof(AnalyticsAuditView.ActorFilter), route.Get("actor")),
@@ -256,7 +256,10 @@ public sealed class NoeAppViewComposer(
                 return new NoeMainModel(route, "Onboarding", NoeFragments.Component<OnboardingWizardView>(
                     (nameof(OnboardingWizardView.Step), step),
                     (nameof(OnboardingWizardView.Theme), viewer.Theme),
-                    (nameof(OnboardingWizardView.CompletedSteps), Enumerable.Range(1, step - 1).ToArray())));
+                    (nameof(OnboardingWizardView.Readiness), Rich?.GetOnboardingReadiness() ?? new OnboardingReadiness()),
+                    (nameof(OnboardingWizardView.AvailableRepositories), reader is ISeededDemoMutator ? OnboardingCatalog.DefaultRepositories : Array.Empty<string>()),
+                    (nameof(OnboardingWizardView.SelectedProjectSlug), reader is ISeededDemoMutator ? "noe" : null),
+                    (nameof(OnboardingWizardView.SelectedRepository), reader is ISeededDemoMutator ? OnboardingCatalog.DefaultRepositories[0] : string.Empty)));
             }
 
             default:
@@ -270,7 +273,7 @@ public sealed class NoeAppViewComposer(
             (nameof(SidebarFragment.ActivePath), route.Path),
             (nameof(SidebarFragment.ActiveProjectSlug), route.ProjectSlug),
             (nameof(SidebarFragment.ActiveThreadId), route.ThreadId),
-            (nameof(SidebarFragment.Threads), Seeded?.GetThreadNavItems()),
+            (nameof(SidebarFragment.Threads), Rich?.GetThreadNavItems()),
             (nameof(SidebarFragment.Viewer), viewer),
             (nameof(SidebarFragment.ConnectionHealthy), (bool?)true));
 
@@ -279,11 +282,11 @@ public sealed class NoeAppViewComposer(
     {
         IReadOnlyList<NeedsYouSummary> items = shell.Sidebar.NeedsYou;
         Dictionary<RequestId, SeededNeedsYouMeta> meta = [];
-        if (Seeded is { } seeded)
+        if (Rich is { } rich)
         {
             foreach (NeedsYouSummary item in items)
             {
-                if (seeded.GetNeedsYouMeta(item.RequestId) is { } m)
+                if (rich.GetNeedsYouMeta(item.RequestId) is { } m)
                     meta[item.RequestId] = m;
             }
         }
@@ -399,6 +402,10 @@ public sealed class NoeAppViewComposer(
             Specialist: member is null ? null : ProjectionViewModelMapper.ToSpecialistRole(member.Role),
             IsTakenOver: demo.IsTakenOver(thread, out _),
             Messages: chat.Blocks.Select(static b => ProjectionViewModelMapper.ToMessageModel(b)).ToArray());
+        var detail = Rich?.GetSidePaneDetail(thread);
+        var terminalState = detail?.Terminal is { } terminal && SidePaneTabs.Normalize(tab) == SidePaneTabs.Terminal
+            ? (await FindSandboxAsync(viewer.WorkspaceId, terminal.SandboxId, ct).ConfigureAwait(false))?.State
+            : null;
         RenderFragment pane = NoeFragments.Component<SidePaneContainer>(
             (nameof(SidePaneContainer.ThreadContext), transcript),
             (nameof(SidePaneContainer.Swarm), chat.Swarms.FirstOrDefault()),
@@ -408,7 +415,8 @@ public sealed class NoeAppViewComposer(
             (nameof(SidePaneContainer.ActiveTab), SidePaneTabs.Normalize(tab)),
             (nameof(SidePaneContainer.Open), true),
             (nameof(SidePaneContainer.Projection), sidePane),
-            (nameof(SidePaneContainer.Detail), Seeded?.GetSidePaneDetail(thread)),
+            (nameof(SidePaneContainer.Detail), detail),
+            (nameof(SidePaneContainer.TerminalSandboxState), terminalState ?? SandboxState.Stopped),
             (nameof(SidePaneContainer.ViewerRole), viewer.Role),
             (nameof(SidePaneContainer.IsOwner), viewer.Role == WorkspaceRole.Owner),
             ("data-init", autoOpen ? "el.matches(':popover-open') || el.showPopover()" : null));
@@ -494,22 +502,23 @@ public sealed class NoeAppViewComposer(
                 }
             }
 
-            if (Seeded?.GetChatEnrichment(project.BotThreadId) is { StackTotal: > 1 } enrichment)
+            if (Rich?.GetChatEnrichment(project.BotThreadId) is { StackTotal: > 1 } enrichment)
                 stacks[project.ProjectId] = $"{enrichment.StackIndex}/{enrichment.StackTotal}";
         }
 
         Dictionary<RequestId, SeededNeedsYouMeta> meta = [];
-        if (Seeded is { } seeded)
+        if (Rich is { } rich)
         {
             foreach (NeedsYouSummary item in shell.Sidebar.NeedsYou)
             {
-                if (seeded.GetNeedsYouMeta(item.RequestId) is { } m)
+                if (rich.GetNeedsYouMeta(item.RequestId) is { } m)
                     meta[item.RequestId] = m;
             }
         }
 
         return new NoeMainModel(route, route.Kind == NoeAppPageKind.NeedsYou ? "Needs you" : "Home", NoeFragments.Component<HomeView>(
             (nameof(HomeView.Shell), shell),
+            (nameof(HomeView.CanCreate), reader is not ISeededDemoMutator && viewer.Role != WorkspaceRole.Viewer),
             (nameof(HomeView.Viewer), viewer),
             (nameof(HomeView.ActiveSwarms), swarms),
             (nameof(HomeView.CrewCountByProject), crew),
@@ -517,6 +526,12 @@ public sealed class NoeAppViewComposer(
             (nameof(HomeView.CostUsdByProject), cost),
             (nameof(HomeView.TokensByProject), tokens),
             (nameof(HomeView.NeedsYouMeta), meta)));
+    }
+
+    private async ValueTask<SandboxSummaryProjection?> FindSandboxAsync(WorkspaceId workspace, SandboxId id, CancellationToken ct)
+    {
+        var page = await reader.GetSandboxesPageAsync(workspace, ct).ConfigureAwait(false);
+        return page.Sandboxes.FirstOrDefault(s => s.SandboxId == id);
     }
 
     private async ValueTask<NoeMainModel> ComposeChatAsync(NoeAppRoute route, ViewerContext viewer, CancellationToken ct)
@@ -537,20 +552,35 @@ public sealed class NoeAppViewComposer(
         if (chat is null)
             return NotFound(route, "Thread not found", $"No thread '{thread.Value}' in {project.Name}.");
 
-        SeededChatEnrichment? enrichment = Seeded?.GetChatEnrichment(thread);
-        SeededSidePaneDetail? pane = Seeded?.GetSidePaneDetail(thread);
+        SeededChatEnrichment? enrichment = Rich?.GetChatEnrichment(thread);
+        SeededSidePaneDetail? pane = Rich?.GetSidePaneDetail(thread);
         IReadOnlyList<PresenceMember> presence = await reader.GetPresenceAsync(viewer.WorkspaceId, project.ProjectId, ct).ConfigureAwait(false);
         bool takenOver = demo.IsTakenOver(thread, out UserId holder) && holder == viewer.UserId;
-        bool sleeping = enrichment?.Wake is { IsWaking: false };
+        bool sleeping = false;
+        if (enrichment?.Wake is { SandboxId: { } sandboxId } wake)
+        {
+            var sandbox = await FindSandboxAsync(viewer.WorkspaceId, sandboxId, ct).ConfigureAwait(false);
+            sleeping = sandbox?.State == SandboxState.Sleeping;
+            bool waking = sandbox?.State is SandboxState.Waking or SandboxState.Starting or SandboxState.Provisioning;
+            enrichment = enrichment with
+            {
+                Wake = wake with
+                {
+                    IsWaking = waking,
+                    StageLabel = waking && !wake.IsWaking ? "Waking sandbox" : wake.StageLabel,
+                    ElapsedSeconds = waking && !wake.IsWaking ? 0 : wake.ElapsedSeconds
+                }
+            };
+        }
         bool specialist = thread != project.BotThreadId;
         string title = specialist ? chat.Title : project.Name;
         Dictionary<RequestId, SeededNeedsYouMeta>? needsYouMeta = null;
-        if (Seeded is { } seeded && enrichment?.NeedsYouItems is { Count: > 0 } nyItems)
+        if (Rich is { } rich && enrichment?.NeedsYouItems is { Count: > 0 } nyItems)
         {
             needsYouMeta = [];
             foreach (NeedsYouSummary item in nyItems)
             {
-                if (seeded.GetNeedsYouMeta(item.RequestId) is { } m)
+                if (rich.GetNeedsYouMeta(item.RequestId) is { } m)
                     needsYouMeta[item.RequestId] = m;
             }
         }

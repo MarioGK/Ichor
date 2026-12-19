@@ -4,6 +4,15 @@ public sealed record OnboardingStepMeta(int Number, string Title, string ShortTi
 
 public sealed record OnboardingAccentSwatch(string Key, string Label, string Hex, string CssToken);
 
+/// <summary>Positive results require a successful check. Unprobed services default to unconfigured.</summary>
+public sealed record OnboardingReadiness(
+    bool NetBird = false,
+    bool Vault = false,
+    bool Agent37 = false,
+    bool GitHub = false,
+    bool Sqlite = false,
+    bool GoldenImage = false);
+
 public sealed record OnboardingReadinessItem(
     string Id,
     string Label,
@@ -27,7 +36,7 @@ public static class OnboardingCatalog
         new(3, "Agent 37 & Vault", "Vault"),
         new(4, "GitHub App", "GitHub"),
         new(5, "First Project & Policy", "Policy"),
-        new(6, "Ready & Summary", "Ready")
+        new(6, "Setup status", "Status")
     ];
 
     /// <summary>
@@ -35,8 +44,8 @@ public static class OnboardingCatalog
     /// </summary>
     public static IReadOnlyList<OnboardingAccentSwatch> AccentSwatches { get; } =
     [
-        new("violet", "Violet", "#7c5cff", "var(--noe-accent-violet)"),
         new("blue", "Blue", "#3d9cff", "var(--noe-accent-blue)"),
+        new("cobalt", "Cobalt", "#588bff", "var(--noe-accent-cobalt, #588bff)"),
         new("cyan", "Cyan", "#22d3ee", "var(--noe-accent-cyan)"),
         new("mint", "Mint", "#2ee59d", "var(--noe-accent-mint)"),
         new("lime", "Lime", "#a3e635", "var(--noe-accent-lime)"),
@@ -44,7 +53,7 @@ public static class OnboardingCatalog
         new("orange", "Orange", "#ff8a3d", "var(--noe-accent-orange)"),
         new("red", "Red", "#ff4f5e", "var(--noe-accent-red)"),
         new("pink", "Pink", "#ff3ea5", "var(--noe-accent-pink)"),
-        new("fuchsia", "Fuchsia", "#e879f9", "var(--noe-accent-fuchsia)")
+        new("coral", "Coral", "#ff795f", "var(--noe-accent-coral, #ff795f)")
     ];
 
     public static IReadOnlyList<string> DefaultProtectedPaths { get; } =

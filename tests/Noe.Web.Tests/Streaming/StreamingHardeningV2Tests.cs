@@ -453,14 +453,14 @@ public sealed class StreamingHardeningV2Tests
 
         var context = new PaneThreadContext(thread, "title", NoeBotStatus.Idle, "model", OwnerEpoch.New(),
             Specialist: NoeSpecialistRole.Qa, SandboxName: "private-sandbox", CostUsd: 123.45m, Tokens: 3456,
-            Messages: [new NoeMessageModel("aside", "blk", NoeMessageKind.Aside, "Elena Vance", Markdown: "private-text")]);
+            Messages: [new NoeMessageModel("aside", "blk", NoeMessageKind.Aside, "@reviewer", Markdown: "private-text")]);
         var parameters = new Dictionary<string, object?>
         {
             ["ThreadId"] = thread, ["Context"] = context, ["IncludeAsides"] = true,
         };
         async Task<string> Render() => RazorTestHarness.Decode(await RazorTestHarness.RenderAsync<PaneThreadTab>(parameters));
         Assert.DoesNotContain("private-text", await Render(), StringComparison.Ordinal);
-        parameters["ViewerLabel"] = "Elena Vance";
+        parameters["ViewerLabel"] = "@reviewer";
         Assert.DoesNotContain("private-text", await Render(), StringComparison.Ordinal);
         parameters["ViewerRole"] = WorkspaceRole.Owner;
         parameters["ViewerLabel"] = " ";

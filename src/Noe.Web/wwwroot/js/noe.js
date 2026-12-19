@@ -10,6 +10,66 @@ import { postCommand, connectionId } from "./noe-nav.js";
 
 export { uuidv7 };
 
+// A ticket is consumed by one socket handshake. Never persist it in markup or logs.
+document.addEventListener("noe-pty-ticket-request", async (event) => {
+  if (event.target.localName !== "noe-terminal") return;
+  const { sandboxId, ptyId, threadId, mode, readOnly, signal, respond } = event.detail;
+  const request = {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-Noe-Csrf": readCsrfHeaderValue() },
+    body: JSON.stringify({ sandboxId, ptyId, threadId, mode, readOnly }),
+    signal,
+  };
+  try {
+    let response = await fetch("/api/pty/ticket", request);
+    // Hosts exposing only the original command route use the same ticket contract.
+    if (response.status === 404 || response.status === 405) {
+      response = await fetch("/cmd/pty/tickets", request);
+    }
+    const result = response.ok ? await response.json() : null;
+    respond(typeof result?.ticket === "string" ? result : null);
+  } catch {
+    if (!signal.aborted) respond(null);
+  }
+});
+
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!form.matches("form[data-create-form]")) return;
+  event.preventDefault();
+  if (form.hasAttribute("aria-busy")) return;
+  const status = form.querySelector('[role="status"]');
+  form.setAttribute("aria-busy", "true");
+  status.textContent = "Saving…";
+  try {
+    const data = Object.fromEntries(new FormData(form));
+    const response = await fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Noe-Csrf": readCsrfHeaderValue() },
+      body: JSON.stringify({ ...data, clientCommandId: uuidv7() }),
+    });
+    if (!response.ok) {
+      status.textContent = response.status === 409 ? "That name is already in use." :
+        response.status === 404 || response.status === 405 ? "Creation is unavailable on this server." :
+        "Could not save. Check your access and try again.";
+      return;
+    }
+    const destination = response.redirected ? response.url : response.headers.get("Location");
+    if (destination && new URL(destination, location.href).origin === location.origin) {
+      location.assign(destination);
+    } else {
+      location.reload();
+    }
+  } catch {
+    status.textContent = "Could not save. Check your connection and try again.";
+  } finally {
+    form.removeAttribute("aria-busy");
+  }
+});
+
 // --- Web Components: lazy-load each custom element only when its tag enters the DOM. -------------------------
 const WC_LOADERS = {
   "noe-composer": () => import("./wc/noe-composer.js"),

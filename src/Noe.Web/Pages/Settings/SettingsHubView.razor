@@ -1,10 +1,11 @@
 <div class="noe-page" data-view="settings" data-active-tab="@NormalizedTab" @attributes="AdditionalAttributes">
     <div class="noe-page__inner" style="max-width:1080px;gap:var(--noe-space-5);">
         <header class="noe-page__header" style="align-items:flex-end;padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
+            <NoeMobileMenuButton />
             <div style="display:flex;flex-direction:column;gap:var(--noe-space-1-5);">
                 <div style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);">
                     <NoeStatusDot Status="@(Settings?.AutoMergeFrozen == true ? NoeBotStatus.Waiting : NoeBotStatus.Working)" Size="NoeSize.Sm" Decorative="true" />
-                    <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);letter-spacing:0.04em;text-transform:uppercase;">@WorkspaceLabel</span>
+                    <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);">@WorkspaceLabel</span>
                     <NoeBadge Variant="NoeBadgeVariant.Outline" Mono="true" Text="@SettingsFormatting.AuthorityModeLabel(ResolvedAuthorityMode)" />
                     @if (IsStepUpActive)
                     {

@@ -283,6 +283,45 @@ public sealed class StreamingAndPagesEndpointTests
     }
 
     [Fact]
+    public async Task ProductionWorkspace_OffersCreationWithoutDemoReadinessOrProjects()
+    {
+        await using var host = await AppTestHost.StartAsync(
+            WithAuthority(more: s => s.AddSingleton<INoeProjectionReader>(new Noe.Host.Hosting.EmptyNoeProjectionReader())),
+            c => SignIn(c), demo: false);
+        string home = await host.Client.GetStringAsync("/");
+        Assert.Contains("action=\"/cmd/projects\"", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("MarioGK/Noe", home, StringComparison.Ordinal);
+        string summary = await host.Client.GetStringAsync("/onboarding?step=6");
+        Assert.Equal(6, CountOccurrences(summary, ">Not configured<"));
+        Assert.DoesNotContain("Launch Project Bot", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProjectPage_WakeBannerFollowsSandboxState()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        var reader = Assert.IsType<SeededNoeProjectionReader>(host.Services.GetRequiredService<INoeProjectionReader>());
+        string running = await host.Client.GetStringAsync("/p/noe");
+        Assert.DoesNotContain("noe-wake-banner", running, StringComparison.Ordinal);
+        Assert.Contains("aria-controls=\"project-rail workspace-navigation\"", running, StringComparison.Ordinal);
+        Assert.Contains("<details class=\"noe-header-overflow\"", running, StringComparison.Ordinal);
+        Assert.Contains("data-mobile-nav-backdrop", running, StringComparison.Ordinal);
+
+        Assert.True(reader.SetSandboxState(SeededIds.SandboxUs01, SandboxState.Sleeping));
+        string asleep = await host.Client.GetStringAsync("/p/noe");
+        Assert.Contains("Sandbox asleep", asleep, StringComparison.Ordinal);
+        Assert.Contains("/cmd/sandboxes/sbx-us-01/wake", asleep, StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-wake-banner__progress", asleep, StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-wake-banner__eta", asleep, StringComparison.Ordinal);
+
+        Assert.True(reader.SetSandboxState(SeededIds.SandboxUs01, SandboxState.Waking));
+        string waking = await host.Client.GetStringAsync("/p/noe");
+        Assert.Contains("noe-wake-banner__progress", waking, StringComparison.Ordinal);
+        Assert.DoesNotContain("~0s", waking, StringComparison.Ordinal);
+        Assert.DoesNotContain("/cmd/sandboxes/sbx-us-01/wake", waking, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ThemeQuery_RendersLightAndPersistsTheCookie()
     {
         await using var host = await AppTestHost.StartAsync();

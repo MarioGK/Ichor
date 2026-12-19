@@ -106,7 +106,7 @@ public sealed class UiCssHardeningTests
         {
             [nameof(SharedSnapshotPage.Snapshot)] = snapshot,
             [nameof(SharedSnapshotPage.ProjectSlug)] = "noe",
-            [nameof(SharedSnapshotPage.AccentHex)] = SeededNoeProjectionReader.NoeAccentViolet
+            [nameof(SharedSnapshotPage.AccentHex)] = SeededNoeProjectionReader.NoeAccentBlue
         });
 
         Assert.DoesNotContain("<?xml", html, StringComparison.OrdinalIgnoreCase);

@@ -19,11 +19,11 @@
             {
                 if (ActionPostAction.Length > 0)
                 {
-                    <button type="button" class="noe-btn noe-btn--primary" data-on:click="@ActionPostAction">@ActionLabel</button>
+                    <button type="button" class="noe-btn noe-btn--secondary" data-on:click="@ActionPostAction">@ActionLabel</button>
                 }
                 else if (SafeActionHref is not null)
                 {
-                    <a class="noe-btn noe-btn--primary"
+                    <a class="noe-btn noe-btn--secondary"
                        href="@SafeActionHref"
                        data-nav="@(ActionFragUrl is not null ? string.Empty : null)"
                        data-frag="@ActionFragUrl">
@@ -38,7 +38,7 @@
 @code {
     [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
     [Parameter] public string? Body { get; set; }
-    [Parameter] public string? Icon { get; set; } = "sparkles";
+    [Parameter] public string? Icon { get; set; } = "folder";
     [Parameter] public string? ActionLabel { get; set; }
     [Parameter] public string? ActionHref { get; set; }
     [Parameter] public string? ActionFragUrl { get; set; }

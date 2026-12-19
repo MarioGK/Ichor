@@ -13,7 +13,7 @@ public sealed class DomainSnapshotTests
             Projects:
             [
                 new("noe", "Noe", "NO", "#22d3ee", "/p/noe", "/frag/p/noe", NoeBotStatus.Working, NeedsYouCount: 2, IsActive: true),
-                new("docs", "Docs", "DO", "#7c5cff", "/p/docs", "/frag/p/docs", NoeBotStatus.Idle)
+                new("docs", "Docs", "DO", "#3d9cff", "/p/docs", "/frag/p/docs", NoeBotStatus.Idle)
             ],
             Bots:
             [

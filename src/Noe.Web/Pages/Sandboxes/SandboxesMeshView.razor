@@ -1,6 +1,7 @@
 <div id="sandboxes-mesh" class="noe-page">
     <div class="noe-page__inner">
         <header class="noe-page__header">
+            <NoeMobileMenuButton />
             <div>
                 <h1 class="noe-page__title">Machines &amp; Mesh</h1>
                 <p class="noe-page__subtitle">Shared Agent 37 sandboxes, BYO hosts, NetBird mesh peers, golden images, and recoverability gates.</p>
@@ -224,7 +225,7 @@
                                         @if (sbx.State == SandboxState.Sleeping)
                                         {
                                             <button type="button"
-                                                    class="noe-btn noe-btn--primary noe-btn--sm"
+                                                    class="noe-btn noe-btn--secondary noe-btn--sm"
                                                     data-on:click="@wakeAction">
                                                 <NoeIcon Name="play" Size="NoeSize.Xs" />
                                                 <span>Wake</span>

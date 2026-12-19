@@ -103,7 +103,7 @@
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private string WrapperStyle =>
-        $"{NoeDisplayHelpers.BuildAccentStyle(AccentHex ?? "#7c5cff")};display:flex;flex-direction:column;height:100%;min-height:100dvh;background:var(--noe-bg);color:var(--noe-text);";
+        $"{NoeDisplayHelpers.BuildAccentStyle(AccentHex ?? "#3d9cff")};display:flex;flex-direction:column;height:100%;min-height:100dvh;background:var(--noe-bg);color:var(--noe-text);";
 
     private string FrozenIso => Snapshot.CreatedAt.ToString("O", CultureInfo.InvariantCulture);
     private string FrozenDisplay => Snapshot.CreatedAt.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);

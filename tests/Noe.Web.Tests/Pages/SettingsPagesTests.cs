@@ -24,7 +24,7 @@ public sealed partial class SettingsPagesTests
 
     private static ViewerContext CollaboratorViewer => new(
         SeededIds.UserElena,
-        "Elena Vance",
+        "@reviewer",
         "elena",
         SeededIds.Workspace,
         WorkspaceRole.Collaborator,
@@ -301,8 +301,8 @@ public sealed partial class SettingsPagesTests
         var html = RazorTestHarness.Decode(await RazorTestHarness.RenderAsync<SettingsHubView>(parameters));
 
         Assert.Contains("Mario Karaziaki", html, StringComparison.Ordinal);
-        Assert.Contains("Elena Vance", html, StringComparison.Ordinal);
-        Assert.Contains("Kai Tanaka", html, StringComparison.Ordinal);
+        Assert.Contains("@reviewer", html, StringComparison.Ordinal);
+        Assert.Contains("@ops", html, StringComparison.Ordinal);
         Assert.Contains("100.88.1.10", html, StringComparison.Ordinal);
 
         // Last-owner guard on Mario (only owner in seeded workspace).

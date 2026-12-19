@@ -511,7 +511,7 @@ public sealed class StreamingHardeningTests
             SeededIds.ProjectNoe,
             "noe",
             SeededIds.ThreadNoeBot,
-            "Noe Project Bot",
+            "Noe · Bot",
             ThreadKind.Bot,
             ThreadStatus.Working,
             ThreadVisibility.Active,
@@ -582,14 +582,14 @@ public sealed class StreamingHardeningTests
         Assert.Contains("data: selector .noe-needs-you-pill__count\n", nyFrame, StringComparison.Ordinal);
         Assert.Contains("\"_needsYou\":{\"open\":3", nyFrame, StringComparison.Ordinal);
 
-        var typingPayload = new TypingPayload(SeededIds.ThreadNoeBot.Value, SeededIds.UserElena.Value, "Elena Vance", Typing: true);
+        var typingPayload = new TypingPayload(SeededIds.ThreadNoeBot.Value, SeededIds.UserElena.Value, "@reviewer", Typing: true);
         var typingEntry = new StreamEntry(301, NoeTopics.Thread(SeededIds.ThreadNoeBot), SeededIds.Workspace, NoeStreamKinds.Typing,
             JsonSerializer.Serialize(typingPayload, NoeStreamingJsonContext.Default.TypingPayload), DateTimeOffset.UnixEpoch);
         string typingFrame = await CaptureFrameAsync(writer, typingEntry, frameContext);
 
-        Assert.Contains("\"_typing\":{\"thr-noe-bot\":\"Elena Vance\"}", typingFrame, StringComparison.Ordinal);
+        Assert.Contains("\"_typing\":{\"thr-noe-bot\":\"@reviewer\"}", typingFrame, StringComparison.Ordinal);
         Assert.Contains("data: selector #typing-thr-noe-bot\n", typingFrame, StringComparison.Ordinal);
-        Assert.Contains("Elena Vance is typing", typingFrame, StringComparison.Ordinal);
+        Assert.Contains("@reviewer is typing", typingFrame, StringComparison.Ordinal);
     }
 
     // ---- H7, M5, M6, M16, M18: SeededNoeProjectionReader & PaneThreadTab ---------------------------------------
@@ -598,7 +598,7 @@ public sealed class StreamingHardeningTests
     public async Task H7_LogsAndTranscript_AreScopedByProjectAndThread_AndFilterUnauthorizedAsides()
     {
         var reader = new SeededNoeProjectionReader();
-        reader.AppendMessage(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, "user", "Elena Vance", "SECRET-ASIDE-NOTE", isAside: true);
+        reader.AppendMessage(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, "user", "@reviewer", "SECRET-ASIDE-NOTE", isAside: true);
         reader.AppendMessage(SeededIds.ProjectNoe, SeededIds.ThreadNoeSettled, "user", "Mario Karaziaki", "Settled thread note", isAside: false);
 
         // Aside must never leak into thread execution logs; settled thread must never see bot thread's logs.
@@ -617,7 +617,7 @@ public sealed class StreamingHardeningTests
         Assert.DoesNotContain(viewerTranscript, b => b.IsAside);
 
         // PaneThreadTab ignores mismatched thread Context and hides unauthorized asides.
-        var asideMsg = new NoeMessageModel("a1", "blk-a1", NoeMessageKind.Aside, "Elena Vance", BodyText: "PRIVATE-ASIDE");
+        var asideMsg = new NoeMessageModel("a1", "blk-a1", NoeMessageKind.Aside, "@reviewer", BodyText: "PRIVATE-ASIDE");
         var botMsg = new NoeMessageModel("b1", "blk-b1", NoeMessageKind.Bot, "Noe", Markdown: "Public answer");
         var ctx = new PaneThreadContext(
             SeededIds.ThreadNoeBot,

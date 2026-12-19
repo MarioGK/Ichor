@@ -1,44 +1,26 @@
 <div class="noe-pane-terminal" style="display:flex;flex-direction:column;gap:var(--noe-space-2);min-height:0;flex:1 1 auto;" @attributes="AdditionalAttributes">
-    <div class="noe-terminal-header" style="border:1px solid var(--noe-border);border-radius:var(--noe-radius-md);">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);min-width:0;">
-            <NoeStatusDot Status="@ConnectionDotStatus" Size="NoeSize.Sm" Label="@SandboxStateLabel" />
-            <span class="noe-mono" style="color:var(--noe-text);font-weight:600;">@(Terminal?.SandboxName ?? "sandbox")</span>
-            <NoeBadge Variant="@ConnectionBadgeVariant" Text="@SandboxStateLabel" />
-            @if (EffectiveReadOnly)
-            {
-                <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Read-only" Title="Output only — input requires worktree lease" />
-            }
-            else
-            {
-                <NoeBadge Variant="NoeBadgeVariant.Verified" Icon="unlock" Text="Interactive" Title="Lease holder may send input" />
-            }
-            @if (!string.IsNullOrWhiteSpace(Terminal?.LeaseHolder))
-            {
-                <span class="noe-faint noe-mono">lease @Terminal.LeaseHolder</span>
-            }
+    @if (Terminal is not null)
+    {
+        <div class="noe-terminal-header" style="border:1px solid var(--noe-border);border-radius:var(--noe-radius-md);">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);min-width:0;">
+                <NoeStatusDot Status="@ConnectionDotStatus" Size="NoeSize.Sm" Label="@SandboxStateLabel" />
+                <span class="noe-mono" style="color:var(--noe-text);font-weight:600;">@Terminal.SandboxName</span>
+                <NoeBadge Variant="@ConnectionBadgeVariant" Text="@SandboxStateLabel" />
+                @if (EffectiveReadOnly)
+                {
+                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Read-only" Title="Output only — input requires worktree lease" />
+                }
+                else
+                {
+                    <NoeBadge Variant="NoeBadgeVariant.Verified" Icon="unlock" Text="Interactive" Title="Lease holder may send input" />
+                }
+                @if (!string.IsNullOrWhiteSpace(Terminal.LeaseHolder))
+                {
+                    <span class="noe-faint noe-mono">lease @Terminal.LeaseHolder</span>
+                }
+            </div>
         </div>
-
-        <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);flex-shrink:0;">
-            @if (Terminal is not null && !IsAsleep && !IsWaking)
-            {
-                <button type="button"
-                        class="noe-btn noe-btn--secondary noe-btn--sm"
-                        aria-label="Reconnect terminal session"
-                        data-on:click="@ReconnectAction">
-                    <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
-                    <span>Reconnect</span>
-                </button>
-                <button type="button"
-                        class="noe-btn noe-btn--ghost noe-btn--sm"
-                        disabled="@(IsViewer ? true : null)"
-                        aria-label="Open new shell session"
-                        data-on:click="@(IsViewer ? null : NewShellAction)">
-                    <NoeIcon Name="plus" Size="NoeSize.Xs" />
-                    <span>New shell</span>
-                </button>
-            }
-        </div>
-    </div>
+    }
 
     @if (Terminal is null)
     {
@@ -46,7 +28,7 @@
                        Body="Select a thread with an assigned sandbox worktree to attach a PTY."
                        Icon="terminal" />
     }
-    else if (IsAsleep)
+    else if (SandboxState == SandboxState.Sleeping)
     {
         <NoeEmptyState Title="Sandbox is asleep"
                        Body="@($"{Terminal.SandboxName} is sleeping to save compute. Terminal attach will not wake it automatically.")"
@@ -64,6 +46,14 @@
                        Body="Waiting for authenticated guest readiness before issuing a one-use 30s PTY attach ticket."
                        Icon="terminal" />
     }
+    else if (SandboxState == SandboxState.Stopped)
+    {
+        <NoeEmptyState Title="Sandbox stopped" Icon="server" />
+    }
+    else if (SandboxState != SandboxState.Running)
+    {
+        <NoeEmptyState Title="Terminal unavailable" Body="@SandboxStateLabel" Icon="terminal" />
+    }
     else
     {
         <div class="noe-terminal-wrap" style="min-height:360px;flex:1 1 auto;">
@@ -80,7 +70,6 @@
 
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--noe-space-2);font-size:var(--noe-text-2xs);color:var(--noe-text-faint);" class="noe-mono">
             <span>@Terminal.Shell · @Terminal.WorkingDirectory</span>
-            <span>@(SafeTicket is null ? "Awaiting 30s single-use attach ticket" : "Single-use attach ticket issued")</span>
         </div>
     }
 </div>
@@ -100,7 +89,6 @@
 
     private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
     private bool EffectiveReadOnly => IsViewer || (Terminal?.ReadOnly ?? true);
-    private bool IsAsleep => SandboxState is SandboxState.Sleeping or SandboxState.Stopped;
     private bool IsWaking => SandboxState is SandboxState.Waking or SandboxState.Starting or SandboxState.Provisioning;
     private string SafePtyDomId => SidePaneFormatting.SafeDomId(Terminal?.PtyId, "pty");
     private string? SafeTicket => string.IsNullOrWhiteSpace(Ticket) ? null : Ticket.Trim();
@@ -124,7 +112,7 @@
 
     private string SandboxStateLabel => SandboxState switch
     {
-        SandboxState.Running => "Connected",
+        SandboxState.Running => "Running",
         SandboxState.Sleeping => "Sleeping",
         SandboxState.Stopped => "Stopped",
         SandboxState.Waking => "Waking",
@@ -134,16 +122,4 @@
         SandboxState.Failed => "Failed",
         _ => SandboxState.ToString()
     };
-
-    private string ReconnectAction => Terminal is null
-        ? string.Empty
-        : NoeDisplayHelpers.BuildDatastarAction(
-            "post",
-            $"/cmd/pty/attach?sandboxId={SidePaneFormatting.EscapeSegment(Terminal.SandboxId.Value)}&ptyId={SidePaneFormatting.EscapeSegment(Terminal.PtyId)}&threadId={SidePaneFormatting.EscapeSegment(ThreadId.Value)}");
-
-    private string NewShellAction => Terminal is null
-        ? string.Empty
-        : NoeDisplayHelpers.BuildDatastarAction(
-            "post",
-            $"/cmd/pty/new?sandboxId={SidePaneFormatting.EscapeSegment(Terminal.SandboxId.Value)}&threadId={SidePaneFormatting.EscapeSegment(ThreadId.Value)}");
 }

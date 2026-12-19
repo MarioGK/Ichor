@@ -131,7 +131,7 @@ public sealed class ProjectionReaderTests
         var shell = await reader.GetShellAsync(SeededIds.Workspace);
         Assert.Equal(3, shell.Sidebar.Projects.Count);
         Assert.Equal(3, shell.OpenNeedsYouCount);
-        Assert.Equal(SeededNoeProjectionReader.NoeAccentViolet, shell.Sidebar.Projects[0].AccentColor);
+        Assert.Equal(SeededNoeProjectionReader.NoeAccentBlue, shell.Sidebar.Projects[0].AccentColor);
         Assert.Equal(SeededNoeProjectionReader.TerrascaleAccentCyan, shell.Sidebar.Projects[1].AccentColor);
         Assert.Equal(SeededNoeProjectionReader.EdgeProxyAccentMint, shell.Sidebar.Projects[2].AccentColor);
 
@@ -236,7 +236,7 @@ public sealed class ProjectionReaderTests
         var initialRev = reader.CurrentRevision;
 
         // Append message + aside
-        var msg = reader.AppendMessage(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, "user", "Kai Tanaka", "Looks clean from my end.", isAside: true);
+        var msg = reader.AppendMessage(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, "user", "@ops", "Looks clean from my end.", isAside: true);
         Assert.True(msg.IsAside);
         Assert.True(reader.CurrentRevision > initialRev);
 

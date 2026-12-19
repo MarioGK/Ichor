@@ -42,19 +42,19 @@
         </header>
         <div class="noe-card__body">
             <div class="noe-grid noe-grid--cols-3" style="font-size:var(--noe-text-xs);">
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint" style="text-transform:uppercase;letter-spacing:0.04em;font-size:var(--noe-text-2xs);">PolicyDigest</span>
                     <div style="margin-top:4px;">
                         <code class="noe-mono" style="color:var(--noe-text);" title="@ResolvedPolicy.PolicyDigest">@SettingsFormatting.ShortDigest(ResolvedPolicy.PolicyDigest, 16)</code>
                     </div>
                 </div>
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint" style="text-transform:uppercase;letter-spacing:0.04em;font-size:var(--noe-text-2xs);">Trusted Base SHA</span>
                     <div style="margin-top:4px;">
                         <code class="noe-mono" style="color:var(--noe-text);" title="@ResolvedPolicy.TrustedBaseSha">@SettingsFormatting.ShortDigest(ResolvedPolicy.TrustedBaseSha, 12)</code>
                     </div>
                 </div>
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint" style="text-transform:uppercase;letter-spacing:0.04em;font-size:var(--noe-text-2xs);">Auto-Merge Guard</span>
                     <div style="margin-top:4px;display:flex;align-items:center;gap:var(--noe-space-2);">
                         @if (ResolvedPolicy.AutoMergeFrozen)
@@ -108,7 +108,7 @@
         </header>
         <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-4);">
             <div class="noe-grid noe-grid--cols-2" style="font-size:var(--noe-text-xs);">
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);display:flex;flex-direction:column;gap:6px;">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);display:flex;flex-direction:column;gap:6px;">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
                         <strong style="color:var(--noe-text);">Merge Queue</strong>
                         <NoeBadge Variant="@(ResolvedPolicy.PreferMergeQueue ? NoeBadgeVariant.Verified : NoeBadgeVariant.Outline)"
@@ -116,7 +116,7 @@
                     </div>
                     <p class="noe-muted">Batch-tested merges against target branch tip when repository enables GitHub Merge Queue.</p>
                 </div>
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);display:flex;flex-direction:column;gap:6px;">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);display:flex;flex-direction:column;gap:6px;">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
                         <strong style="color:var(--noe-text);">Strict Up-to-Date Checks</strong>
                         <NoeBadge Variant="@(ResolvedPolicy.RequireStrictUpToDate ? NoeBadgeVariant.Verified : NoeBadgeVariant.Outline)"
@@ -242,7 +242,7 @@
             <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
                 @foreach (var grant in ResolvedPolicy.HandlerGrants)
                 {
-                    <div style="display:flex;flex-direction:column;gap:6px;padding:var(--noe-space-2) var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                    <div style="display:flex;flex-direction:column;gap:6px;padding:var(--noe-space-2) var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                         <code class="noe-mono" style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">@grant.HandlerName</code>
                         <div style="display:flex;flex-wrap:wrap;gap:4px;">
                             @foreach (var cap in grant.Capabilities)

@@ -69,7 +69,7 @@ public sealed partial class OnboardingPagesTests
         Assert.Contains("public_listen", decoded, StringComparison.Ordinal);
         Assert.Contains("Validate deployment", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/onboarding/netbird/validate')", decoded, StringComparison.Ordinal);
-        Assert.Contains("Private: ready", decoded, StringComparison.Ordinal);
+        Assert.Contains("Private check pending", decoded, StringComparison.Ordinal);
         Assert.Contains("noe doctor --check netbird", decoded, StringComparison.Ordinal);
         Assert.Contains("@get('/frag/onboarding?step=1')", decoded, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/onboarding/step-2')", decoded, StringComparison.Ordinal);
@@ -210,20 +210,36 @@ public sealed partial class OnboardingPagesTests
         AssertNoForbiddenSecretPrefixes(decoded);
         AssertNoStaleDiskPrice(decoded);
 
-        Assert.Contains("Ready &amp; Summary", html, StringComparison.Ordinal);
+        Assert.Contains("Setup status", html, StringComparison.Ordinal);
         Assert.Contains("data-readiness-item=\"netbird\"", html, StringComparison.Ordinal);
         Assert.Contains("data-readiness-item=\"vault\"", html, StringComparison.Ordinal);
         Assert.Contains("data-readiness-item=\"agent37\"", html, StringComparison.Ordinal);
         Assert.Contains("data-readiness-item=\"github-app\"", html, StringComparison.Ordinal);
         Assert.Contains("data-readiness-item=\"sqlite-wal\"", html, StringComparison.Ordinal);
         Assert.Contains("data-readiness-item=\"golden-image\"", html, StringComparison.Ordinal);
-        Assert.Contains("SQLite WAL FULL", decoded, StringComparison.Ordinal);
+        Assert.Contains("SQLite", decoded, StringComparison.Ordinal);
         Assert.Contains("Golden Image", decoded, StringComparison.Ordinal);
-        Assert.Contains("$0.08/GB-mo", decoded, StringComparison.Ordinal);
+        Assert.Equal(6, Regex.Matches(decoded, ">Not configured<").Count);
+        Assert.DoesNotContain(">Ready<", decoded, StringComparison.Ordinal);
         Assert.Contains("noe doctor --all --project noe", decoded, StringComparison.Ordinal);
         Assert.Contains("Launch Project Bot", decoded, StringComparison.Ordinal);
         Assert.Contains($"href=\"/p/{project.Slug}\"", html, StringComparison.Ordinal);
         Assert.Contains($"@get('/frag/p/{project.Slug}')", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnboardingSummary_OnlyMarksSuccessfulChecksReady()
+    {
+        INoeRichProjectionReader reader = new SeededNoeProjectionReader();
+        var html = await RazorTestHarness.RenderAsync<OnboardingWizardView>(new Dictionary<string, object?>
+        {
+            ["Step"] = 6,
+            ["Readiness"] = reader.GetOnboardingReadiness() with { Vault = false }
+        });
+        Assert.Equal(5, Regex.Matches(html, ">Ready<").Count);
+        Assert.Single(Regex.Matches(html, ">Not configured<"));
+        Assert.DoesNotContain("/p/noe", html, StringComparison.Ordinal);
+        Assert.Contains("Open workspace", html, StringComparison.Ordinal);
     }
 
     [Fact]

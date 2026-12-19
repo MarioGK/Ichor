@@ -13,7 +13,7 @@ const ANSI_16_FG = {
   32: "#2ee59d",
   33: "#ffe14d",
   34: "#3d9cff",
-  35: "#b18cff",
+  35: "var(--noe-action, #3d9cff)",
   36: "#22d3ee",
   37: "#ededed",
   90: "#6e7681",
@@ -21,7 +21,7 @@ const ANSI_16_FG = {
   92: "#5ef0b6",
   93: "#ffeb85",
   94: "#70b8ff",
-  95: "#d1b3ff",
+  95: "var(--noe-action, #3d9cff)",
   96: "#5de6fa",
   97: "#ffffff",
 };
@@ -32,7 +32,7 @@ const ANSI_16_BG = {
   42: "rgb(46 229 157 / 0.24)",
   43: "rgb(255 225 77 / 0.24)",
   44: "rgb(61 156 255 / 0.28)",
-  45: "rgb(177 140 255 / 0.28)",
+  45: "color-mix(in srgb, var(--noe-action, #3d9cff) 28%, transparent)",
   46: "rgb(34 211 238 / 0.24)",
   47: "rgb(237 237 237 / 0.24)",
   100: "#1f1f1f",
@@ -40,7 +40,7 @@ const ANSI_16_BG = {
   102: "rgb(46 229 157 / 0.36)",
   103: "rgb(255 225 77 / 0.36)",
   104: "rgb(61 156 255 / 0.42)",
-  105: "rgb(177 140 255 / 0.42)",
+  105: "color-mix(in srgb, var(--noe-action, #3d9cff) 42%, transparent)",
   106: "rgb(34 211 238 / 0.36)",
   107: "rgb(237 237 237 / 0.36)",
 };
@@ -49,8 +49,8 @@ function ansi256ToCss(n) {
   const idx = Math.max(0, Math.min(255, Math.floor(n)));
   if (idx < 16) {
     const map = [
-      "#000000", "#ff4f5e", "#2ee59d", "#ffe14d", "#3d9cff", "#b18cff", "#22d3ee", "#ededed",
-      "#6e7681", "#ff7280", "#5ef0b6", "#ffeb85", "#70b8ff", "#d1b3ff", "#5de6fa", "#ffffff",
+      "#000000", "#ff4f5e", "#2ee59d", "#ffe14d", "#3d9cff", "var(--noe-action, #3d9cff)", "#22d3ee", "#ededed",
+      "#6e7681", "#ff7280", "#5ef0b6", "#ffeb85", "#70b8ff", "var(--noe-action, #3d9cff)", "#5de6fa", "#ffffff",
     ];
     return map[idx];
   }
@@ -186,7 +186,7 @@ const STYLES = `
   border-radius: var(--noe-radius-md, 10px);
   overflow: hidden;
   color: var(--noe-text, #ededed);
-  font-family: var(--noe-font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-family: var(--noe-font-sans, "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
   box-sizing: border-box;
 }
 
@@ -240,7 +240,8 @@ const STYLES = `
 }
 
 .title {
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   color: var(--noe-text, #ededed);
   white-space: nowrap;
   overflow: hidden;
@@ -316,7 +317,8 @@ pre.fallback-screen {
   overflow: auto;
   background: var(--noe-bg, #000000);
   color: var(--noe-text, #ededed);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: var(--noe-text-xs, 0.75rem);
   line-height: 1.45;
   white-space: pre-wrap;
@@ -339,8 +341,9 @@ pre.fallback-screen {
 }
 
 .prompt-sigil {
-  color: var(--noe-accent, #7c5cff);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  color: var(--noe-action, #3d9cff);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: var(--noe-text-xs, 0.75rem);
   font-weight: 700;
   user-select: none;
@@ -355,12 +358,13 @@ pre.fallback-screen {
   border: 1px solid var(--noe-border, #1f1f1f);
   background: var(--noe-surface-2, #101010);
   color: var(--noe-text, #ededed);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: var(--noe-text-xs, 0.75rem);
 }
 
 .stdin-input:focus-visible {
-  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
+  outline: var(--noe-focus-width, 2px) solid var(--noe-action, #3d9cff);
   outline-offset: 1px;
 }
 
@@ -369,7 +373,8 @@ pre.fallback-screen {
   visibility: hidden;
   pointer-events: none;
   white-space: pre;
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: var(--noe-text-xs, 0.75rem);
   line-height: 1.45;
   top: -9999px;
@@ -377,7 +382,7 @@ pre.fallback-screen {
 }
 
 :focus-visible {
-  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
+  outline: var(--noe-focus-width, 2px) solid var(--noe-action, #3d9cff);
   outline-offset: 2px;
 }
 `;
@@ -431,6 +436,9 @@ export class NoeTerminalElement extends HTMLElement {
     this._lastCols = 0;
     this._lastRows = 0;
     this._connected = false;
+    this._onTheme = () => {
+      if (this._xterm) this._xterm.options.theme = this._terminalTheme();
+    };
     this._sgr = defaultSgrState();
     this._escBuffer = "";
     this._lineNodes = [];
@@ -481,23 +489,7 @@ export class NoeTerminalElement extends HTMLElement {
     reconnectBtn.type = "button";
     reconnectBtn.className = "btn";
     reconnectBtn.textContent = "Reconnect";
-    reconnectBtn.addEventListener("click", () => {
-      if (!this._hasRequiredSocketParams()) {
-        this.dispatchEvent(
-          new CustomEvent("noe-pty-ticket-request", {
-            bubbles: true,
-            composed: true,
-            detail: {
-              sandboxId: this.sandboxId,
-              ptyId: this.ptyId,
-              threadId: this.threadId,
-            },
-          }),
-        );
-        return;
-      }
-      this.connect(true);
-    });
+    reconnectBtn.addEventListener("click", () => this.connect(true));
     hRight.append(roBadge, clearBtn, reconnectBtn);
     header.append(hLeft, hRight);
 
@@ -653,15 +645,18 @@ export class NoeTerminalElement extends HTMLElement {
     this._updateTitle();
     this._initRenderer();
     this._attachResizeObserver();
-    if (this._hasRequiredSocketParams()) {
-      this.connect(true);
-    } else {
-      this._setStatus("idle", "awaiting ticket");
-    }
+    window.addEventListener("noe-theme", this._onTheme);
+    document.fonts?.ready.then(() => {
+      if (!this._connected) return;
+      this._xterm?.refresh(0, this._xterm.rows - 1);
+      this.resize(true);
+    });
+    this.connect(true);
   }
 
   disconnectedCallback() {
     this._connected = false;
+    window.removeEventListener("noe-theme", this._onTheme);
     this.disconnect();
     this._detachResizeObserver();
     if (this._resizeRaf) {
@@ -672,7 +667,7 @@ export class NoeTerminalElement extends HTMLElement {
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
-    if (oldValue === newValue) return;
+    if (oldValue === newValue || this._consumingTicket) return;
     if (name === "readonly") {
       this._applyReadonly();
       if (this._xterm && this._xterm.options) {
@@ -688,8 +683,33 @@ export class NoeTerminalElement extends HTMLElement {
     }
   }
 
-  _hasRequiredSocketParams() {
-    return Boolean(this.sandboxId && this.ptyId && this.ticket);
+  _requestTicket() {
+    const controller = new AbortController();
+    this._ticketRequest = controller;
+    this._setStatus("connecting", "requesting ticket");
+    const readOnly = this.hasAttribute("readonly");
+    this.dispatchEvent(new CustomEvent("noe-pty-ticket-request", {
+      bubbles: true,
+      composed: true,
+      detail: {
+        sandboxId: this.sandboxId,
+        ptyId: this.ptyId,
+        threadId: this.threadId,
+        mode: readOnly ? "readonly" : "interactive",
+        readOnly,
+        signal: controller.signal,
+        respond: (result) => {
+          if (controller.signal.aborted || !this._connected) return;
+          this._ticketRequest = null;
+          if (!result?.ticket) {
+            this._setStatus("error", "ticket unavailable");
+            return;
+          }
+          if (result.readOnly) this.setAttribute("readonly", "");
+          this._openSocket(result.ticket);
+        },
+      },
+    }));
   }
 
   _applyReadonly() {
@@ -729,6 +749,34 @@ export class NoeTerminalElement extends HTMLElement {
     );
   }
 
+  _terminalTheme() {
+    const style = getComputedStyle(this);
+    const token = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+    const action = token("--noe-action", "#3d9cff");
+    return {
+      background: token("--noe-bg", "#000000"),
+      foreground: token("--noe-text", "#ededed"),
+      cursor: action,
+      selectionBackground: /^#[a-f0-9]{6}$/i.test(action) ? action + "59" : action,
+      black: "#000000",
+      red: "#ff4f5e",
+      green: "#2ee59d",
+      yellow: "#ffe14d",
+      blue: "#3d9cff",
+      magenta: action,
+      cyan: "#22d3ee",
+      white: "#ededed",
+      brightBlack: "#6e7681",
+      brightRed: "#ff7280",
+      brightGreen: "#5ef0b6",
+      brightYellow: "#ffeb85",
+      brightBlue: "#70b8ff",
+      brightMagenta: action,
+      brightCyan: "#5de6fa",
+      brightWhite: "#ffffff",
+    };
+  }
+
   _initRenderer() {
     if (this._xterm) return;
     const TerminalCtor = globalThis.Terminal;
@@ -741,30 +789,9 @@ export class NoeTerminalElement extends HTMLElement {
           scrollback: 2000,
           fontFamily:
             getComputedStyle(this).getPropertyValue("--noe-font-mono").trim() ||
-            'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
+            '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace',
           fontSize: 12,
-          theme: {
-            background: "#000000",
-            foreground: "#ededed",
-            cursor: "#7c5cff",
-            selectionBackground: "rgb(124 92 255 / 0.35)",
-            black: "#000000",
-            red: "#ff4f5e",
-            green: "#2ee59d",
-            yellow: "#ffe14d",
-            blue: "#3d9cff",
-            magenta: "#b18cff",
-            cyan: "#22d3ee",
-            white: "#ededed",
-            brightBlack: "#6e7681",
-            brightRed: "#ff7280",
-            brightGreen: "#5ef0b6",
-            brightYellow: "#ffeb85",
-            brightBlue: "#70b8ff",
-            brightMagenta: "#d1b3ff",
-            brightCyan: "#5de6fa",
-            brightWhite: "#ffffff",
-          },
+          theme: this._terminalTheme(),
         });
 
         const FitCtor = globalThis.FitAddon?.FitAddon;
@@ -824,7 +851,7 @@ export class NoeTerminalElement extends HTMLElement {
     this._els.xtermHost.replaceChildren();
   }
 
-  _buildWsUrl() {
+  _buildWsUrl(value) {
     let base = this.getAttribute("ws-base") || "";
     if (!base) {
       const loc = globalThis.location;
@@ -841,7 +868,7 @@ export class NoeTerminalElement extends HTMLElement {
     }
     const sandbox = encodeURIComponent(this.sandboxId);
     const pty = encodeURIComponent(this.ptyId);
-    const ticket = encodeURIComponent(this.ticket);
+    const ticket = encodeURIComponent(value);
     return `${base}/ws/pty/${sandbox}/${pty}?ticket=${ticket}`;
   }
 
@@ -853,35 +880,42 @@ export class NoeTerminalElement extends HTMLElement {
     this._lastRows = 0;
     this._reconnectAttempts = 0;
     this.clear();
-    if (this._hasRequiredSocketParams()) {
-      this.connect(true);
-    } else {
-      this._setStatus("idle", "awaiting ticket");
-    }
+    this.connect(true);
   }
 
   connect(resetAttempts = false) {
     if (!this._connected) return;
-    if (!this._hasRequiredSocketParams()) {
-      this._setStatus("idle", "awaiting ticket");
-      return;
-    }
-    if (resetAttempts) {
-      this._reconnectAttempts = 0;
-    }
-
+    if (resetAttempts) this._reconnectAttempts = 0;
+    this._ticketRequest?.abort();
     this._clearReconnectTimer();
     this._closeSocketOnly(1000, "reconnect");
     this._intentionalClose = false;
+    if (!this.sandboxId || !this.ptyId) {
+      this._setStatus("idle", "awaiting session");
+      return;
+    }
 
-    const url = this._buildWsUrl();
-    this._setStatus("connecting", resetAttempts ? "connecting" : "reconnecting");
+    // Tickets are single-use. Consume an SSR ticket once, then request a fresh one per attempt.
+    const ticket = this.ticket;
+    if (!ticket) {
+      this._requestTicket();
+      return;
+    }
+    this._consumingTicket = true;
+    this.removeAttribute("ticket");
+    this._consumingTicket = false;
+    this._openSocket(ticket);
+  }
+
+  _openSocket(ticket) {
+    const url = this._buildWsUrl(ticket);
+    this._setStatus("connecting", this._reconnectAttempts ? "reconnecting" : "connecting");
 
     let ws;
     try {
       ws = new WebSocket(url);
-    } catch (err) {
-      this._setStatus("error", "connect failed", { error: err instanceof Error ? err.message : String(err) });
+    } catch {
+      this._setStatus("error", "connect failed");
       return;
     }
 
@@ -920,18 +954,7 @@ export class NoeTerminalElement extends HTMLElement {
       const preOpenAuthReject = !opened && event.code === 1006;
       if (AUTH_CLOSE_CODES.has(event.code) || preOpenAuthReject) {
         this._setStatus("error", "auth rejected", { code: event.code, reason: event.reason });
-        this.dispatchEvent(
-          new CustomEvent("noe-pty-ticket-request", {
-            bubbles: true,
-            composed: true,
-            detail: {
-              sandboxId: this.sandboxId,
-              ptyId: this.ptyId,
-              threadId: this.threadId,
-              code: event.code,
-            },
-          }),
-        );
+        if (this._reconnectAttempts < this._maxReconnect) this._scheduleReconnect(event.code, event.reason);
         return;
       }
 
@@ -949,6 +972,8 @@ export class NoeTerminalElement extends HTMLElement {
   }
 
   disconnect() {
+    this._ticketRequest?.abort();
+    this._ticketRequest = null;
     this._intentionalClose = true;
     this._clearReconnectTimer();
     this._closeSocketOnly(1000, "teardown");
