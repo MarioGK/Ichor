@@ -482,6 +482,10 @@ public sealed class BlazorSignalRBrowserTests
 
             await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
             await AssertPageFitsAsync(page);
+            var approval = page.Locator(".noe-needscard[data-kind=policy]");
+            await Assertions.Expect(approval.GetByRole(AriaRole.Button, new() { Name = "Approve" })).ToBeEnabledAsync();
+            await Assertions.Expect(approval.GetByRole(AriaRole.Button, new() { Name = "Deny" })).ToBeEnabledAsync();
+            await Assertions.Expect(approval).ToHaveCSSAsync("opacity", "1");
             await CaptureScreenshotIfEnabledAsync(page, $"inbox-{width}x{height}.png");
             if (width == 390)
                 await page.GetByRole(AriaRole.Button, new() { Name = "Open navigation", Exact = true }).ClickAsync();
@@ -519,6 +523,8 @@ public sealed class BlazorSignalRBrowserTests
                     await page.EvaluateAsync("() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})))");
                     await CaptureScreenshotIfEnabledAsync(page, $"settings-{section}-{width}x{height}.png");
                 }
+                if (section == "events")
+                    await Assertions.Expect(page.Locator(".noe-ops tbody")).ToContainTextAsync("Inactive · needs approval");
                 if (width == 390 && section is "events" or "audit")
                     Assert.True(await page.Locator(".noe-ops .noe-table-wrap").EvaluateAsync<bool>("e => e.scrollWidth <= e.clientWidth + 1"));
                 if (section == "team")
@@ -1004,6 +1010,7 @@ public sealed class BlazorSignalRBrowserTests
         await page.ScreenshotAsync(new PageScreenshotOptions
         {
             Path = destination,
+            Animations = ScreenshotAnimations.Disabled,
             FullPage = false,
             Type = ScreenshotType.Png,
         });

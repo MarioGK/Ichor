@@ -8,6 +8,7 @@
 @using Noe.Web.Projections
 @using Noe.Web.Projections.Live
 @using Noe.Web.Pages.Onboarding
+@using Noe.Web.Pages.Events
 @* Operational pages (Blazor): Sandboxes, Recoverability, Events, Analytics, Audit, Onboarding. *@
 @if (Section is null)
 {
@@ -105,11 +106,11 @@
                 }
                 <div class="noe-table-wrap">
                     <table class="noe-table noe-table--compact">
-                        <thead><tr><th scope="col">Handler</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
+                        <thead><tr><th scope="col">Handler</th><th scope="col" class="is-num">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
                         <tbody>
                             @foreach (var h in ev.Handlers)
                             {
-                                <tr><td data-label="Handler" class="is-mono">@h.Name</td><td data-label="Version" class="is-num">v@(h.Version)</td><td data-label="Status">@h.Status</td><td data-label="Runs / h" class="is-num">@h.RunsLastHour</td><td data-label="Failures" class="is-num">@h.ConsecutiveFailures</td></tr>
+                                <tr><td data-label="Handler" class="is-mono">@h.Name</td><td data-label="Version" class="is-num">v@(h.Version)</td><td data-label="Status">@EventsDisplayHelpers.HandlerStatusLabel(h.Status)</td><td data-label="Runs / h" class="is-num">@h.RunsLastHour</td><td data-label="Failures" class="is-num">@h.ConsecutiveFailures</td></tr>
                             }
                         </tbody>
                     </table>

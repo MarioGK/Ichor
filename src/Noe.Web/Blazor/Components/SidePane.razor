@@ -53,7 +53,7 @@
                     <div class="noe-drive__editor">
                         @if (State.ActiveDocument is { } doc)
                         {
-                            <NoeMonacoEditor @key="doc.Path" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" Height="calc(100dvh - 220px)" OnSave="SaveFileAsync" />
+                            <NoeMonacoEditor @key="doc.Path" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" WordWrap="true" Height="calc(100dvh - 220px)" OnSave="SaveFileAsync" />
                         }
                         else
                         {

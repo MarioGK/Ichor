@@ -187,6 +187,7 @@
 .noe-botpage .noe-chat-tools::before { content: ""; width: 1px; height: 18px; background: var(--noe-border); }
 .noe-needscard button:disabled { opacity: .45; cursor: default; }
 .noe-audit-actor { display: block; margin-top: 2px; }
+.noe-ops .noe-table-wrap + .noe-home__label { margin-top: 24px; }
 .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table { table-layout: auto; }
 .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table :is(th,td) {
   white-space: nowrap; overflow-wrap: normal; word-break: normal; padding-inline: 10px;
@@ -198,11 +199,11 @@
   .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table :is(tbody,tr) { display: block; }
   .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table tr { padding-block: 8px; border-bottom: 1px solid var(--noe-border); }
   .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table td[data-label] {
-    display: block; position: relative; padding: 4px 4px 4px 108px; border: 0; text-align: left;
+    display: block; position: relative; padding: 4px 12px 4px 116px; border: 0; text-align: left;
     white-space: normal; overflow-wrap: anywhere; max-width: none; min-height: 28px;
   }
   .noe-ops .noe-table td[data-label]::before {
-    content: attr(data-label); position: absolute; left: 4px; width: 98px; color: var(--noe-text-muted);
+    content: attr(data-label); position: absolute; left: 12px; width: 98px; color: var(--noe-text-muted);
     font-family: var(--noe-font-sans, sans-serif); font-size: 12px;
   }
 }
