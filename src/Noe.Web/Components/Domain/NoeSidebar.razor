@@ -1,21 +1,20 @@
 <nav id="project-rail" class="noe-rail" aria-label="Projects" data-project-rail data-nav-scope>
     @{
         var brandHref = NoeDisplayHelpers.SanitizeUrl(Model.BrandHref) ?? "/";
-        var brandGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.BrandFragUrl);
     }
     <a class="noe-rail__brand"
        href="@brandHref"
        aria-label="Noe home"
        data-nav="@(Model.BrandFragUrl is not null ? string.Empty : null)"
        data-frag="@Model.BrandFragUrl"
-       data-on:click__prevent="@(brandGet.Length > 0 ? brandGet : null)">N</a>
+       @onclick="() => HandleNavigateAsync(brandHref)"
+       @onclick:preventDefault="@OnNavigate.HasDelegate">N</a>
 
     <div class="noe-rail__divider" role="separator" aria-hidden="true"></div>
 
     @foreach (var project in Model.Projects)
     {
         var projHref = NoeDisplayHelpers.SanitizeUrl(project.Href) ?? "/";
-        var projGet = NoeDisplayHelpers.BuildDatastarAction("get", project.FragUrl);
         var isCurrent = project.IsActive || string.Equals(project.Slug, Model.ActiveProjectSlug, StringComparison.Ordinal);
         var projLabel = project.NeedsYouCount > 0
             ? $"{project.Name} ({NoeDisplayHelpers.StatusLabel(project.Status)}, {project.NeedsYouCount.ToString(CultureInfo.InvariantCulture)} needs you)"
@@ -28,7 +27,8 @@
            title="@project.Name"
            data-nav="@(project.FragUrl is not null ? string.Empty : null)"
            data-frag="@project.FragUrl"
-           data-on:click__prevent="@(projGet.Length > 0 ? projGet : null)">
+           @onclick="() => HandleNavigateAsync(projHref)"
+           @onclick:preventDefault="@OnNavigate.HasDelegate">
             <span class="noe-rail__monogram" aria-hidden="true">@project.Monogram</span>
             <span class="noe-rail__status">
                 <NoeStatusDot Status="@project.Status" Size="NoeSize.Sm" Cutout="true" Decorative="true" />
@@ -43,14 +43,14 @@
     @if (!string.IsNullOrWhiteSpace(Model.AddProjectHref))
     {
         var addHref = NoeDisplayHelpers.SanitizeUrl(Model.AddProjectHref) ?? "/onboarding";
-        var addGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.AddProjectFragUrl);
         <a class="noe-rail__add"
            href="@addHref"
            aria-label="Add project"
            title="Add project"
            data-nav="@(Model.AddProjectFragUrl is not null ? string.Empty : null)"
            data-frag="@Model.AddProjectFragUrl"
-           data-on:click__prevent="@(addGet.Length > 0 ? addGet : null)">
+           @onclick="() => HandleNavigateAsync(addHref)"
+           @onclick:preventDefault="@OnNavigate.HasDelegate">
             <NoeIcon Name="plus" Size="NoeSize.Sm" />
         </a>
     }
@@ -61,21 +61,21 @@
             class="noe-rail__item"
             aria-label="Open command palette"
             title="Command palette (Ctrl+K)"
-            data-on:click="window.noeKbd?.openPalette()">
+            @onclick="OnOpenPalette">
         <NoeIcon Name="search" Size="NoeSize.Md" />
     </button>
 
     @if (!string.IsNullOrWhiteSpace(Model.SettingsHref))
     {
         var settingsHref = NoeDisplayHelpers.SanitizeUrl(Model.SettingsHref) ?? "/settings";
-        var settingsGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.SettingsFragUrl);
         <a class="noe-rail__item"
            href="@settingsHref"
            aria-label="Settings"
            title="Settings"
            data-nav="@(Model.SettingsFragUrl is not null ? string.Empty : null)"
            data-frag="@Model.SettingsFragUrl"
-           data-on:click__prevent="@(settingsGet.Length > 0 ? settingsGet : null)">
+           @onclick="() => HandleNavigateAsync(settingsHref)"
+           @onclick:preventDefault="@OnNavigate.HasDelegate">
             <NoeIcon Name="settings" Size="NoeSize.Md" />
         </a>
     }
@@ -88,17 +88,17 @@
             <button type="button"
                     class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
                     aria-label="Open command palette"
-                    data-on:click="window.noeKbd?.openPalette()">
+                    @onclick="OnOpenPalette">
                 <NoeIcon Name="search" Size="NoeSize.Sm" />
             </button>
             <button type="button" class="noe-mobile-menu-btn" style="align-items:center;justify-content:center;flex:none;width:44px;height:44px;"
-                    aria-label="Close navigation" data-mobile-nav-close>
+                    aria-label="Close navigation" data-mobile-nav-close @onclick="OnCloseMobileNav">
                 <NoeIcon Name="x" Size="NoeSize.Md" />
             </button>
             <button type="button"
                     class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
                     aria-label="Toggle sidebar"
-                    data-on:click="window.noeKbd?.toggleSidebar()">
+                    @onclick="OnToggleSidebar">
                 <NoeIcon Name="panel-left" Size="NoeSize.Sm" />
             </button>
         </div>
@@ -107,14 +107,14 @@
     <div class="noe-list__scroll">
         @{
             var nyHref = NoeDisplayHelpers.SanitizeUrl(Model.NeedsYouHref) ?? "/needs-you";
-            var nyGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.NeedsYouFragUrl);
         }
         <a class="noe-needs-you-pill"
            href="@nyHref"
            aria-label="@($"Needs you ({Model.GlobalNeedsYouCount.ToString(CultureInfo.InvariantCulture)})")"
            data-nav="@(Model.NeedsYouFragUrl is not null ? string.Empty : null)"
            data-frag="@Model.NeedsYouFragUrl"
-           data-on:click__prevent="@(nyGet.Length > 0 ? nyGet : null)">
+           @onclick="() => HandleNavigateAsync(nyHref)"
+           @onclick:preventDefault="@OnNavigate.HasDelegate">
             <NoeStatusDot NeedsYou="true" Size="NoeSize.Sm" Decorative="true" />
             <span>Needs you</span>
             <span class="noe-needs-you-pill__count">@Model.GlobalNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
@@ -148,14 +148,14 @@
                 @foreach (var thread in Model.Threads)
                 {
                     var threadHref = NoeDisplayHelpers.SanitizeUrl(thread.Href) ?? "/";
-                    var threadGet = NoeDisplayHelpers.BuildDatastarAction("get", thread.FragUrl);
                     <a class="@NoeDisplayHelpers.JoinClasses("noe-sidebar__item", thread.IsActive ? "is-active" : null)"
                        href="@threadHref"
                        aria-current="@(thread.IsActive ? "page" : null)"
                        data-kbd-item
                        data-nav="@(thread.FragUrl is not null ? string.Empty : null)"
                        data-frag="@thread.FragUrl"
-                       data-on:click__prevent="@(threadGet.Length > 0 ? threadGet : null)">
+                       @onclick="() => HandleNavigateAsync(threadHref)"
+                       @onclick:preventDefault="@OnNavigate.HasDelegate">
                         <NoeStatusDot Status="@thread.Status" NeedsYou="@thread.NeedsYou" Size="NoeSize.Sm" />
                         <span class="noe-truncate">@thread.Title</span>
                         @if (thread.UnreadCount > 0)
@@ -178,13 +178,13 @@
                 @foreach (var link in Model.OperationsLinks)
                 {
                     var linkHref = NoeDisplayHelpers.SanitizeUrl(link.Href) ?? "/";
-                    var linkGet = NoeDisplayHelpers.BuildDatastarAction("get", link.FragUrl);
                     <a class="@NoeDisplayHelpers.JoinClasses("noe-sidebar__item", link.IsActive ? "is-active" : null)"
                        href="@linkHref"
                        aria-current="@(link.IsActive ? "page" : null)"
                        data-nav="@(link.FragUrl is not null ? string.Empty : null)"
                        data-frag="@link.FragUrl"
-                       data-on:click__prevent="@(linkGet.Length > 0 ? linkGet : null)">
+                       @onclick="() => HandleNavigateAsync(linkHref)"
+                       @onclick:preventDefault="@OnNavigate.HasDelegate">
                         @if (!string.IsNullOrWhiteSpace(link.Icon))
                         {
                             <NoeIcon Name="@link.Icon" Size="NoeSize.Sm" />
@@ -222,9 +222,16 @@
 @code {
     [Parameter, EditorRequired] public NoeSidebarModel Model { get; set; } = new("Noe", []);
     [Parameter] public bool ShowSignOut { get; set; } = true;
+    [Parameter] public EventCallback OnOpenPalette { get; set; }
+    [Parameter] public EventCallback OnToggleSidebar { get; set; }
+    [Parameter] public EventCallback OnCloseMobileNav { get; set; }
+    [Parameter] public EventCallback<string> OnNavigate { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private string ListCssClass => NoeDisplayHelpers.JoinClasses("noe-list", Class) ?? "noe-list";
+
+    private Task HandleNavigateAsync(string href) =>
+        OnNavigate.HasDelegate ? OnNavigate.InvokeAsync(href) : Task.CompletedTask;
 }

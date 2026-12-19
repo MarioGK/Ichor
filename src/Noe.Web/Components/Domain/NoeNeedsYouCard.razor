@@ -54,12 +54,11 @@
 
     @if (Model.State != NoeNeedsYouState.Resolved && Model.Kind == NoeNeedsYouKind.SecretRequest)
     {
-        var secretAction = NoeDisplayHelpers.SanitizeActionPath(Model.AnswerActionUrl);
-        var secretSubmit = NoeDisplayHelpers.BuildDatastarAction("post", Model.AnswerActionUrl, "{contentType: 'form'}");
         <form method="post"
-              action="@secretAction"
+              action="@SafeAnswerPath"
               autocomplete="off"
-              data-on:submit__prevent="@(secretSubmit.Length > 0 ? secretSubmit : null)"
+              @onsubmit="HandleSecretSubmitAsync"
+              @onsubmit:preventDefault="@OnAnswer.HasDelegate"
               style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
             <div class="noe-field">
                 <label class="noe-label" for="@($"{EffectiveDomIdPrefix}secret-{Model.Id}")">
@@ -73,6 +72,7 @@
                        autocomplete="off"
                        data-1p-ignore="true"
                        placeholder="Enter secret (never stored in browser)"
+                       @oninput="HandleSecretInput"
                        required />
             </div>
             <div>
@@ -83,11 +83,12 @@
             </div>
         </form>
     }
-    else if (Model.State != NoeNeedsYouState.Resolved && AnswerFormSubmit.Length > 0 && Model.Kind == NoeNeedsYouKind.Decision)
+    else if (Model.State != NoeNeedsYouState.Resolved && HasAnswerAction && Model.Kind == NoeNeedsYouKind.Decision)
     {
         <form method="post"
               action="@SafeAnswerPath"
-              data-on:submit__prevent="@AnswerFormSubmit"
+              @onsubmit="HandleDecisionSubmitAsync"
+              @onsubmit:preventDefault="@OnAnswer.HasDelegate"
               style="display:flex;align-items:center;gap:var(--noe-space-2);">
             <label class="noe-sr-only" for="@($"{EffectiveDomIdPrefix}answer-{Model.Id}")">Answer for @Model.Title</label>
             <input id="@($"{EffectiveDomIdPrefix}answer-{Model.Id}")"
@@ -95,38 +96,39 @@
                    type="text"
                    class="noe-input"
                    placeholder="@(Model.AnswerPlaceholder ?? "Write your decision…")"
+                   @oninput="HandleAnswerInput"
                    required />
             <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm">Answer</button>
         </form>
     }
 
     <div class="noe-needs-you-card__actions">
-        @if (Model.State == NoeNeedsYouState.Open && ClaimAction.Length > 0)
+        @if (Model.State == NoeNeedsYouState.Open && HasClaimAction)
         {
             <button type="button"
                     class="noe-btn noe-btn--secondary noe-btn--sm"
                     aria-label="@($"Claim {Model.Title}")"
-                    data-on:click="@ClaimAction">
+                    @onclick="HandleClaimAsync">
                 <NoeIcon Name="lock" Size="NoeSize.Xs" />
                 <span>Claim</span>
             </button>
         }
-        @if (Model.State == NoeNeedsYouState.Claimed && ReleaseAction.Length > 0)
+        @if (Model.State == NoeNeedsYouState.Claimed && HasReleaseAction)
         {
             <button type="button"
                     class="noe-btn noe-btn--secondary noe-btn--sm"
                     aria-label="@($"Release {Model.Title}")"
-                    data-on:click="@ReleaseAction">
+                    @onclick="HandleReleaseAsync">
                 <NoeIcon Name="unlock" Size="NoeSize.Xs" />
                 <span>Release</span>
             </button>
         }
-        @if (Model.State != NoeNeedsYouState.Resolved && AnswerPostAction.Length > 0 && Model.Kind is NoeNeedsYouKind.Approval or NoeNeedsYouKind.Review or NoeNeedsYouKind.Escalation)
+        @if (Model.State != NoeNeedsYouState.Resolved && HasApproveAction && Model.Kind is NoeNeedsYouKind.Approval or NoeNeedsYouKind.Review or NoeNeedsYouKind.Escalation)
         {
             <button type="button"
                     class="noe-btn noe-btn--secondary noe-btn--sm"
                     aria-label="@($"Answer {Model.Title}")"
-                    data-on:click="@AnswerPostAction">
+                    @onclick="HandleApproveAsync">
                 <NoeIcon Name="check" Size="NoeSize.Xs" />
                 <span>@(Model.Kind == NoeNeedsYouKind.Approval ? "Approve" : "Respond")</span>
             </button>
@@ -134,21 +136,21 @@
         @if (!string.IsNullOrWhiteSpace(Model.ContextHref))
         {
             var ctxHref = NoeDisplayHelpers.SanitizeUrl(Model.ContextHref) ?? "#";
-            var ctxGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.ContextFragUrl);
             <a class="noe-btn noe-btn--ghost noe-btn--sm"
                href="@ctxHref"
                data-nav="@(Model.ContextFragUrl is not null ? string.Empty : null)"
                data-frag="@Model.ContextFragUrl"
-               data-on:click__prevent="@(ctxGet.Length > 0 ? ctxGet : null)">
+               @onclick="HandleOpenContextAsync"
+               @onclick:preventDefault="@OnOpenContext.HasDelegate">
                 Open context
             </a>
         }
-        @if (DismissAction.Length > 0 && Model.State != NoeNeedsYouState.Resolved)
+        @if (HasDismissAction && Model.State != NoeNeedsYouState.Resolved)
         {
             <button type="button"
                     class="noe-btn noe-btn--ghost noe-btn--sm"
                     aria-label="@($"Dismiss {Model.Title}")"
-                    data-on:click="@DismissAction">
+                    @onclick="HandleDismissAsync">
                 Dismiss
             </button>
         }
@@ -168,22 +170,22 @@
                 }
             </span>
             <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
-                @if (TriagePrevAction.Length > 0)
+                @if (HasTriagePrev)
                 {
                     <button type="button"
                             class="noe-btn noe-btn--ghost noe-btn--sm"
                             aria-label="Previous item"
-                            data-on:click="@TriagePrevAction">
+                            @onclick="OnTriagePrev">
                         <NoeKbd Key="k" />
                         <span>Prev</span>
                     </button>
                 }
-                @if (TriageNextAction.Length > 0)
+                @if (HasTriageNext)
                 {
                     <button type="button"
                             class="noe-btn noe-btn--ghost noe-btn--sm"
                             aria-label="Next item"
-                            data-on:click="@TriageNextAction">
+                            @onclick="OnTriageNext">
                         <NoeKbd Key="j" />
                         <span>Next</span>
                     </button>
@@ -194,9 +196,20 @@
 </article>
 
 @code {
+    private string _answerText = string.Empty;
+    private string _secretText = string.Empty;
+
     [Parameter, EditorRequired] public NoeNeedsYouModel Model { get; set; } = new("0", NoeNeedsYouKind.Decision, NoeNeedsYouState.Open, "Decision needed", "");
     [Parameter] public string DomIdPrefix { get; set; } = string.Empty;
     [CascadingParameter(Name = "NoeNeedsYouDomIdPrefix")] private string? CascadedDomIdPrefix { get; set; }
+    [Parameter] public EventCallback<NoeNeedsYouModel> OnClaim { get; set; }
+    [Parameter] public EventCallback<NoeNeedsYouModel> OnRelease { get; set; }
+    [Parameter] public EventCallback<string> OnAnswer { get; set; }
+    [Parameter] public EventCallback<NoeNeedsYouModel> OnApprove { get; set; }
+    [Parameter] public EventCallback<NoeNeedsYouModel> OnDismiss { get; set; }
+    [Parameter] public EventCallback<NoeNeedsYouModel> OnOpenContext { get; set; }
+    [Parameter] public EventCallback OnTriagePrev { get; set; }
+    [Parameter] public EventCallback OnTriageNext { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
@@ -236,13 +249,63 @@
 
     private string SecretFieldName => string.IsNullOrWhiteSpace(Model.SecretInputName) ? "secret" : Model.SecretInputName;
     private string? SafeAnswerPath => NoeDisplayHelpers.SanitizeActionPath(Model.AnswerActionUrl);
-    private string ClaimAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ClaimActionUrl);
-    private string ReleaseAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ReleaseActionUrl);
-    private string AnswerPostAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.AnswerActionUrl);
-    private string AnswerFormSubmit => NoeDisplayHelpers.BuildDatastarAction("post", Model.AnswerActionUrl, "{contentType: 'form'}");
-    private string DismissAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.DismissActionUrl);
-    private string TriagePrevAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.TriagePrevFragUrl);
-    private string TriageNextAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.TriageNextFragUrl);
+    private bool HasClaimAction => OnClaim.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.ClaimActionUrl) is not null;
+    private bool HasReleaseAction => OnRelease.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.ReleaseActionUrl) is not null;
+    private bool HasAnswerAction => OnAnswer.HasDelegate || SafeAnswerPath is not null;
+    private bool HasApproveAction => OnApprove.HasDelegate || OnAnswer.HasDelegate || SafeAnswerPath is not null;
+    private bool HasDismissAction => OnDismiss.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.DismissActionUrl) is not null;
+    private bool HasTriagePrev => OnTriagePrev.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.TriagePrevFragUrl) is not null;
+    private bool HasTriageNext => OnTriageNext.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.TriageNextFragUrl) is not null;
 
     private string CssClass => NoeDisplayHelpers.JoinClasses("noe-needs-you-card", StateClass, Class) ?? "noe-needs-you-card";
+
+    private void HandleAnswerInput(ChangeEventArgs e) => _answerText = e.Value?.ToString() ?? string.Empty;
+
+    private void HandleSecretInput(ChangeEventArgs e) => _secretText = e.Value?.ToString() ?? string.Empty;
+
+    private async Task HandleSecretSubmitAsync()
+    {
+        if (!OnAnswer.HasDelegate)
+        {
+            return;
+        }
+
+        var value = _secretText;
+        _secretText = string.Empty;
+        await OnAnswer.InvokeAsync(value);
+    }
+
+    private async Task HandleDecisionSubmitAsync()
+    {
+        if (!OnAnswer.HasDelegate)
+        {
+            return;
+        }
+
+        var value = _answerText;
+        _answerText = string.Empty;
+        await OnAnswer.InvokeAsync(value);
+    }
+
+    private Task HandleClaimAsync() =>
+        OnClaim.HasDelegate ? OnClaim.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleReleaseAsync() =>
+        OnRelease.HasDelegate ? OnRelease.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleApproveAsync()
+    {
+        if (OnApprove.HasDelegate)
+        {
+            return OnApprove.InvokeAsync(Model);
+        }
+
+        return OnAnswer.HasDelegate ? OnAnswer.InvokeAsync(string.Empty) : Task.CompletedTask;
+    }
+
+    private Task HandleDismissAsync() =>
+        OnDismiss.HasDelegate ? OnDismiss.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleOpenContextAsync() =>
+        OnOpenContext.HasDelegate ? OnOpenContext.InvokeAsync(Model) : Task.CompletedTask;
 }

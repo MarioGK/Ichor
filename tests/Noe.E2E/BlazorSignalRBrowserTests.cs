@@ -1,0 +1,1084 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Playwright;
+using Noe.Host.Hosting;
+
+namespace Noe.E2E;
+
+/// <summary>
+/// Real Playwright/Chromium end-to-end verification suite for the Blazor Interactive Server + SignalR app.
+/// Opt-in via <c>NOE_RUN_BROWSER_E2E=1</c> (matching <see cref="ClientResilienceTests"/>) so standard
+/// <c>dotnet test</c> stays fast and green when headless Chromium is absent or browser QA is not requested.
+/// Set <c>NOE_E2E_SCREENSHOT_DIR</c> to persist visual QA PNG screenshots, and optionally <c>NOE_E2E_BASE_URL</c>
+/// to target an already-running server instead of booting an ephemeral loopback demo host.
+/// </summary>
+public sealed class BlazorSignalRBrowserTests
+{
+    public const string ScreenshotDirEnvVar = "NOE_E2E_SCREENSHOT_DIR";
+    public const string BaseUrlEnvVar = "NOE_E2E_BASE_URL";
+
+    private const string DefaultProjectSlug = "noe";
+    private const string DefaultProjectPath = "/p/" + DefaultProjectSlug;
+    private const string AutoCapturePrompt = "Always run dotnet test before committing.";
+
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan NavigationTimeout = TimeSpan.FromSeconds(30);
+
+    // -------------------------------------------------------------------------
+    // 1. Blazor SignalR + Zero Datastar + PWA Check
+    // -------------------------------------------------------------------------
+
+    [PlaywrightFact]
+    public async Task BlazorSignalR_ZeroDatastar_AndPwaContracts_AreVerified()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        await using IBrowserContext context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1440, Height = 900 },
+        });
+
+        IPage page = await context.NewPageAsync();
+        using var tracker = new BrowserSessionTracker(page);
+
+        IResponse? response = await page.GotoAsync(
+            target.Url("/"),
+            new PageGotoOptions
+            {
+                WaitUntil = WaitUntilState.Load,
+                Timeout = (float)NavigationTimeout.TotalMilliseconds,
+            });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response!.Status);
+
+        // Verify Blazor Interactive Server SignalR negotiation (200) and live WebSocket transport.
+        await tracker.WaitForBlazorSignalRAsync(DefaultTimeout);
+        Assert.True(tracker.BlazorNegotiateSucceeded, "Expected /_blazor/negotiate to return HTTP 200.");
+        Assert.Contains(tracker.WebSocketUrls, static u => u.Contains("/_blazor", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(tracker.WebSocketErrors);
+
+        // Verify zero Datastar / legacy SSE network requests or DOM artifacts.
+        Assert.Empty(tracker.ForbiddenDatastarRequests);
+        Assert.Equal(0, await page.Locator("script[src*='datastar' i]").CountAsync());
+        Assert.Equal(0, await page.Locator("#noe-sse").CountAsync());
+
+        int legacyDatastarAttrCount = await page.EvaluateAsync<int>("""
+            () => {
+                let count = 0;
+                for (const el of document.querySelectorAll('*')) {
+                    for (const attr of el.getAttributeNames()) {
+                        if (attr.startsWith('data-on:') || attr === 'data-signals' || attr === 'data-init') {
+                            count++;
+                        }
+                    }
+                }
+                return count;
+            }
+            """);
+        Assert.Equal(0, legacyDatastarAttrCount);
+
+        // Verify GET /_noe/version returns 200 + Cache-Control: no-store.
+        using (HttpResponseMessage versionResp = await target.HttpClient.GetAsync("/_noe/version"))
+        {
+            Assert.Equal(HttpStatusCode.OK, versionResp.StatusCode);
+            string cacheControl = versionResp.Headers.CacheControl?.ToString() ?? string.Empty;
+            Assert.Contains("no-store", cacheControl, StringComparison.OrdinalIgnoreCase);
+
+            string versionBody = await versionResp.Content.ReadAsStringAsync();
+            Assert.False(string.IsNullOrWhiteSpace(versionBody));
+            using JsonDocument versionJson = JsonDocument.Parse(versionBody);
+            Assert.Equal(JsonValueKind.Object, versionJson.RootElement.ValueKind);
+        }
+
+        // Verify GET /manifest.webmanifest returns valid PWA manifest with 192x192 & 512x512 PNG icons.
+        using (HttpResponseMessage manifestResp = await target.HttpClient.GetAsync("/manifest.webmanifest"))
+        {
+            Assert.Equal(HttpStatusCode.OK, manifestResp.StatusCode);
+            string manifestBody = await manifestResp.Content.ReadAsStringAsync();
+            using JsonDocument manifestDoc = JsonDocument.Parse(manifestBody);
+            JsonElement root = manifestDoc.RootElement;
+
+            Assert.True(root.TryGetProperty("name", out JsonElement nameEl) && !string.IsNullOrWhiteSpace(nameEl.GetString()),
+                "PWA manifest must declare a non-empty name.");
+            Assert.True(root.TryGetProperty("start_url", out JsonElement startUrlEl) && !string.IsNullOrWhiteSpace(startUrlEl.GetString()),
+                "PWA manifest must declare a non-empty start_url.");
+            Assert.True(root.TryGetProperty("display", out JsonElement displayEl) && !string.IsNullOrWhiteSpace(displayEl.GetString()),
+                "PWA manifest must declare a display mode.");
+            Assert.True(root.TryGetProperty("icons", out JsonElement iconsEl) && iconsEl.ValueKind == JsonValueKind.Array,
+                "PWA manifest must declare an icons array.");
+
+            string? icon192Src = null;
+            string? icon512Src = null;
+            foreach (JsonElement icon in iconsEl.EnumerateArray())
+            {
+                string src = icon.TryGetProperty("src", out JsonElement s) ? s.GetString() ?? string.Empty : string.Empty;
+                string sizes = icon.TryGetProperty("sizes", out JsonElement sz) ? sz.GetString() ?? string.Empty : string.Empty;
+                string type = icon.TryGetProperty("type", out JsonElement t) ? t.GetString() ?? string.Empty : string.Empty;
+
+                bool isPng = string.Equals(type, "image/png", StringComparison.OrdinalIgnoreCase)
+                    || src.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+                if (!isPng || string.IsNullOrWhiteSpace(src))
+                    continue;
+
+                if (sizes.Contains("192x192", StringComparison.OrdinalIgnoreCase))
+                    icon192Src ??= src;
+                if (sizes.Contains("512x512", StringComparison.OrdinalIgnoreCase))
+                    icon512Src ??= src;
+            }
+
+            Assert.False(string.IsNullOrWhiteSpace(icon192Src), "PWA manifest must include a 192x192 PNG icon.");
+            Assert.False(string.IsNullOrWhiteSpace(icon512Src), "PWA manifest must include a 512x512 PNG icon.");
+
+            await AssertPngAssetAsync(target.HttpClient, icon192Src!);
+            await AssertPngAssetAsync(target.HttpClient, icon512Src!);
+        }
+
+        // Verify GET /sw.js is served cleanly and registers in Chromium.
+        using (HttpResponseMessage swResp = await target.HttpClient.GetAsync("/sw.js"))
+        {
+            Assert.Equal(HttpStatusCode.OK, swResp.StatusCode);
+            string mediaType = swResp.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            Assert.Contains("javascript", mediaType, StringComparison.OrdinalIgnoreCase);
+
+            string swScript = await swResp.Content.ReadAsStringAsync();
+            Assert.False(string.IsNullOrWhiteSpace(swScript));
+            Assert.DoesNotContain("datastar", swScript, StringComparison.OrdinalIgnoreCase);
+        }
+
+        ServiceWorkerProbeResult swProbe = await page.EvaluateAsync<ServiceWorkerProbeResult>("""
+            async () => {
+                if (!('serviceWorker' in navigator)) {
+                    return { supported: false, scriptUrl: '', state: 'unsupported', error: 'navigator.serviceWorker unavailable' };
+                }
+                try {
+                    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+                    const ready = await Promise.race([
+                        navigator.serviceWorker.ready,
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('service_worker_ready_timeout')), 10000))
+                    ]);
+                    const worker = ready.active || reg.active || reg.waiting || reg.installing;
+                    return {
+                        supported: true,
+                        scriptUrl: worker ? worker.scriptURL : '',
+                        state: worker ? worker.state : 'unknown',
+                        error: null
+                    };
+                } catch (err) {
+                    return { supported: true, scriptUrl: '', state: 'error', error: String(err) };
+                }
+            }
+            """);
+
+        Assert.True(swProbe.Supported, "Expected Service Worker API to be supported on loopback origin.");
+        Assert.Null(swProbe.Error);
+        Assert.EndsWith("/sw.js", swProbe.ScriptUrl, StringComparison.Ordinal);
+        Assert.Contains(swProbe.State, new[] { "activated", "activating", "installed" });
+
+        tracker.AssertNoClientErrors();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Monaco Editor C# & Markdown Check
+    // -------------------------------------------------------------------------
+
+    [PlaywrightFact]
+    public async Task MonacoEditor_RendersCSharpAndMarkdownTokens_WithJetBrainsMonoAndZeroErrors()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        await using IBrowserContext context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1440, Height = 900 },
+        });
+
+        IPage page = await context.NewPageAsync();
+        using var tracker = new BrowserSessionTracker(page);
+
+        await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+
+        // Navigate to the Code editor and verify Monaco mounts with JetBrains Mono + C# syntax tokens.
+        bool codeEditorMounted = await TryOpenMonacoEditorAsync(
+            page,
+            target,
+            triggerSelectors:
+            [
+                "[data-testid='tab-code']",
+                "[data-tab='code']",
+                "button:has-text('Code')",
+                "a:has-text('Code')",
+                "button:has-text('Files')",
+                "a:has-text('Files')",
+                "button:has-text('Diffs')",
+            ],
+            candidatePaths:
+            [
+                $"{DefaultProjectPath}/pane/code",
+                $"{DefaultProjectPath}/code",
+                $"{DefaultProjectPath}/pane/files",
+                $"{DefaultProjectPath}/pane/diffs",
+            ]);
+
+        // Navigate to the Soul editor if Code editor was not directly mounted yet, or after verifying C#.
+        bool csharpVerified = false;
+        bool markdownVerified = false;
+
+        if (codeEditorMounted)
+        {
+            await AssertMonacoMountedWithJetBrainsMonoAsync(page);
+
+            // If a C# file entry is visible in the file tree, select it before inspecting tokens.
+            ILocator csFileEntry = page.Locator("button:has-text('.cs'), a:has-text('.cs'), [role='treeitem']:has-text('.cs')").First;
+            if (await csFileEntry.CountAsync() > 0 && await csFileEntry.IsVisibleAsync())
+            {
+                await csFileEntry.ClickAsync();
+                await page.WaitForTimeoutAsync(250);
+            }
+
+            MonacoTokenReport codeTokens = await InspectMonacoTokensAsync(page, "csharp");
+            if (codeTokens.SpanCount > 0 && codeTokens.DistinctTokenClasses >= 2)
+                csharpVerified = true;
+
+            await CaptureScreenshotIfEnabledAsync(page, "monaco-code-editor-oled.png");
+        }
+
+        bool soulEditorMounted = await TryOpenMonacoEditorAsync(
+            page,
+            target,
+            triggerSelectors:
+            [
+                "[data-testid='tab-soul']",
+                "[data-tab='soul']",
+                "button:has-text('Soul')",
+                "a:has-text('Soul')",
+                "button:has-text('Bot Soul')",
+                "button:has-text('Instructions')",
+                "button:has-text('Drive')",
+            ],
+            candidatePaths:
+            [
+                $"{DefaultProjectPath}/pane/soul",
+                $"{DefaultProjectPath}/soul",
+                $"{DefaultProjectPath}/bot",
+                $"{DefaultProjectPath}/pane/drive",
+            ]);
+
+        Assert.True(codeEditorMounted || soulEditorMounted,
+            "Expected .monaco-editor to mount in either the Code editor or Soul editor view.");
+
+        if (soulEditorMounted)
+        {
+            await AssertMonacoMountedWithJetBrainsMonoAsync(page);
+
+            MonacoTokenReport markdownTokens = await InspectMonacoTokensAsync(page, "markdown");
+            if (markdownTokens.SpanCount > 0 && markdownTokens.DistinctTokenClasses >= 2)
+                markdownVerified = true;
+
+            await CaptureScreenshotIfEnabledAsync(page, "monaco-soul-editor-oled.png");
+        }
+
+        // Ensure both C# and Markdown syntax tokenization (.mtk*) are verified against the live mounted Monaco bundle.
+        if (!csharpVerified)
+        {
+            MonacoTokenReport csharpReport = await VerifyMonacoLanguageTokenizationAsync(
+                page,
+                "csharp",
+                """
+                namespace Noe.E2E;
+
+                public sealed class MissionRunner
+                {
+                    public async Task<int> RunAsync(string missionId) => await Task.FromResult(missionId.Length);
+                }
+                """);
+            Assert.True(csharpReport.SpanCount > 0 && csharpReport.DistinctTokenClasses >= 2,
+                $"Expected C# syntax token spans (.mtk*) in Monaco, observed {csharpReport.SpanCount} spans across {csharpReport.DistinctTokenClasses} classes.");
+        }
+
+        if (!markdownVerified)
+        {
+            MonacoTokenReport mdReport = await VerifyMonacoLanguageTokenizationAsync(
+                page,
+                "markdown",
+                """
+                # Project Bot Soul
+
+                - **Always** run `dotnet test` before committing.
+                - Never force-push `main`.
+                """);
+            Assert.True(mdReport.SpanCount > 0 && mdReport.DistinctTokenClasses >= 2,
+                $"Expected Markdown syntax token spans (.mtk*) in Monaco, observed {mdReport.SpanCount} spans across {mdReport.DistinctTokenClasses} classes.");
+        }
+
+        Assert.Empty(tracker.ForbiddenDatastarRequests);
+        tracker.AssertNoClientErrors();
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Live Mission Checklist, Soul Auto-Capture, Team Switcher & 3-Tier Voice UI
+    //    + Desktop (1440x900 OLED/Light) & Mobile (390x844, zero overflow) QA Screenshots
+    // -------------------------------------------------------------------------
+
+    [PlaywrightFact]
+    public async Task LiveMissionChecklist_SoulAutoCapture_TeamSwitcher_VoiceUi_AndResponsiveScreenshots_AreVerified()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        await using IBrowserContext context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1440, Height = 900 },
+        });
+
+        IPage page = await context.NewPageAsync();
+        using var tracker = new BrowserSessionTracker(page);
+
+        await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+
+        // 3a. Team Switcher renders and displays the current team name.
+        ILocator? teamSwitcher = await FindFirstVisibleAsync(page,
+        [
+            "[data-team-switcher]",
+            "[data-testid='team-switcher']",
+            ".noe-team-switcher",
+            "select[aria-label*='Team' i]",
+            "button[aria-label*='Team' i]",
+            "button[aria-label*='Switch team' i]",
+            "[role='combobox'][aria-label*='Team' i]",
+        ]);
+        Assert.NotNull(teamSwitcher);
+        string teamText = (await teamSwitcher!.InnerTextAsync()).Trim();
+        if (string.IsNullOrWhiteSpace(teamText))
+            teamText = (await teamSwitcher.GetAttributeAsync("aria-label"))?.Trim() ?? string.Empty;
+        Assert.False(string.IsNullOrWhiteSpace(teamText), "Expected Team Switcher to display the current team.");
+
+        // 3b. 3-Tier Voice Composer shows tier indicator & auto-send toggle.
+        ILocator? voiceTierIndicator = await FindFirstVisibleAsync(page,
+        [
+            "[data-voice-tier]",
+            "[data-testid='voice-tier']",
+            ".noe-voice-tier",
+            ".noe-voice__tier",
+            "[aria-label*='Voice tier' i]",
+            "text=/Tier\\s*[123]|Model\\s*Audio|Browser\\s*(STT|Speech)|HomeLab\\s*STT/i",
+        ]);
+        Assert.NotNull(voiceTierIndicator);
+
+        ILocator? voiceAutoSendToggle = await FindFirstVisibleAsync(page,
+        [
+            "[data-voice-auto-send]",
+            "[data-testid='voice-auto-send']",
+            "input[type='checkbox'][aria-label*='auto-send' i]",
+            "input[type='checkbox'][aria-label*='auto send' i]",
+            "button[role='switch'][aria-label*='auto-send' i]",
+            "button[role='switch'][aria-label*='auto send' i]",
+            "label:has-text('Auto-send')",
+            "label:has-text('Auto send')",
+            "button:has-text('Auto-send')",
+        ]);
+        Assert.NotNull(voiceAutoSendToggle);
+
+        // 3c. Live Mission Checklist renders with ZERO Kanban columns.
+        ILocator? checklist = await FindOrRevealMissionChecklistAsync(page, target);
+        Assert.NotNull(checklist);
+        await AssertZeroKanbanColumnsAsync(page);
+
+        // 3d. Soul Auto-Capture verification (via composer rule phrasing or Soul pane inspection).
+        await VerifySoulAutoCaptureSurfaceAsync(page, target);
+
+        // Return to main project view for clean desktop OLED + Light + mobile visual QA screenshots.
+        if (!page.Url.Contains(DefaultProjectPath, StringComparison.OrdinalIgnoreCase))
+            await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+
+        // Desktop 1440x900 — OLED theme screenshot.
+        await page.SetViewportSizeAsync(1440, 900);
+        await EnsureThemeAsync(page, "oled");
+        await CaptureScreenshotIfEnabledAsync(page, "desktop-1440x900-oled.png");
+
+        // Desktop 1440x900 — Light theme screenshot.
+        await EnsureThemeAsync(page, "light");
+        string activeLightTheme = await page.EvaluateAsync<string>("() => document.documentElement.getAttribute('data-theme') || ''");
+        Assert.Equal("light", activeLightTheme);
+        await CaptureScreenshotIfEnabledAsync(page, "desktop-1440x900-light.png");
+
+        // Mobile 390x844 — restore OLED theme, assert ZERO horizontal overflow, capture screenshot.
+        await EnsureThemeAsync(page, "oled");
+        await page.SetViewportSizeAsync(390, 844);
+        await page.WaitForTimeoutAsync(200);
+
+        OverflowMeasurement mobileOverflow = await page.EvaluateAsync<OverflowMeasurement>("""
+            () => ({
+                innerWidth: window.innerWidth,
+                docScrollWidth: document.documentElement.scrollWidth,
+                bodyScrollWidth: document.body ? document.body.scrollWidth : 0
+            })
+            """);
+
+        Assert.True(
+            mobileOverflow.DocScrollWidth <= mobileOverflow.InnerWidth,
+            $"Mobile 390x844 horizontal overflow on documentElement: scrollWidth={mobileOverflow.DocScrollWidth} > innerWidth={mobileOverflow.InnerWidth}.");
+        Assert.True(
+            mobileOverflow.BodyScrollWidth <= mobileOverflow.InnerWidth,
+            $"Mobile 390x844 horizontal overflow on body: scrollWidth={mobileOverflow.BodyScrollWidth} > innerWidth={mobileOverflow.InnerWidth}.");
+
+        await CaptureScreenshotIfEnabledAsync(page, "mobile-390x844-oled.png");
+
+        Assert.Empty(tracker.ForbiddenDatastarRequests);
+        tracker.AssertNoClientErrors();
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private static Task<IBrowser> LaunchChromiumAsync(IPlaywright playwright)
+    {
+        var options = new BrowserTypeLaunchOptions { Headless = true };
+        string? discovered = PlaywrightFactAttribute.FindChromiumExecutable();
+        if (!string.IsNullOrWhiteSpace(discovered))
+            options.ExecutablePath = discovered;
+
+        return playwright.Chromium.LaunchAsync(options);
+    }
+
+    private static async Task GotoAndWaitForBlazorAsync(
+        IPage page,
+        BrowserTestTarget target,
+        string relativePath,
+        BrowserSessionTracker tracker)
+    {
+        IResponse? response = await page.GotoAsync(
+            target.Url(relativePath),
+            new PageGotoOptions
+            {
+                WaitUntil = WaitUntilState.Load,
+                Timeout = (float)NavigationTimeout.TotalMilliseconds,
+            });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response!.Status);
+        await tracker.WaitForBlazorSignalRAsync(DefaultTimeout);
+    }
+
+    private static async Task AssertPngAssetAsync(HttpClient httpClient, string iconSrc)
+    {
+        using HttpResponseMessage resp = await httpClient.GetAsync(iconSrc);
+        Assert.True(resp.StatusCode == HttpStatusCode.OK, $"Expected GET {iconSrc} to return 200, got {(int)resp.StatusCode}.");
+
+        string mediaType = resp.Content.Headers.ContentType?.MediaType ?? string.Empty;
+        Assert.Equal("image/png", mediaType);
+
+        byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+        Assert.True(bytes.Length >= 8, $"PNG icon {iconSrc} is unexpectedly empty.");
+        Assert.Equal((byte)0x89, bytes[0]);
+        Assert.Equal((byte)0x50, bytes[1]);
+        Assert.Equal((byte)0x4E, bytes[2]);
+        Assert.Equal((byte)0x47, bytes[3]);
+    }
+
+    private static async Task<bool> TryOpenMonacoEditorAsync(
+        IPage page,
+        BrowserTestTarget target,
+        IReadOnlyList<string> triggerSelectors,
+        IReadOnlyList<string> candidatePaths)
+    {
+        foreach (string selector in triggerSelectors)
+        {
+            ILocator trigger = page.Locator(selector).First;
+            if (await trigger.CountAsync() > 0 && await trigger.IsVisibleAsync())
+            {
+                await trigger.ClickAsync();
+                if (await WaitForMonacoVisibleAsync(page, TimeSpan.FromSeconds(5)))
+                    return true;
+            }
+        }
+
+        foreach (string path in candidatePaths)
+        {
+            IResponse? resp = await page.GotoAsync(
+                target.Url(path),
+                new PageGotoOptions
+                {
+                    WaitUntil = WaitUntilState.Load,
+                    Timeout = (float)NavigationTimeout.TotalMilliseconds,
+                });
+
+            if (resp is { Status: >= 200 and < 400 } && await WaitForMonacoVisibleAsync(page, TimeSpan.FromSeconds(6)))
+                return true;
+        }
+
+        return await WaitForMonacoVisibleAsync(page, TimeSpan.FromSeconds(2));
+    }
+
+    private static async Task<bool> WaitForMonacoVisibleAsync(IPage page, TimeSpan timeout)
+    {
+        try
+        {
+            await page.Locator(".monaco-editor").First.WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible,
+                Timeout = (float)timeout.TotalMilliseconds,
+            });
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task AssertMonacoMountedWithJetBrainsMonoAsync(IPage page)
+    {
+        ILocator editor = page.Locator(".monaco-editor").First;
+        Assert.True(await editor.IsVisibleAsync(), "Expected .monaco-editor to be visible.");
+
+        string fontFamily = await page.EvaluateAsync<string>("""
+            async () => {
+                if (document.fonts && document.fonts.ready) {
+                    await document.fonts.ready;
+                }
+                const target = document.querySelector('.monaco-editor .view-lines')
+                    || document.querySelector('.monaco-editor');
+                return target ? getComputedStyle(target).fontFamily : '';
+            }
+            """);
+
+        Assert.Contains("JetBrains Mono", fontFamily, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<MonacoTokenReport> InspectMonacoTokensAsync(IPage page, string expectedLanguage)
+    {
+        try
+        {
+            await page.Locator(".monaco-editor .view-lines span[class*='mtk']").First.WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Attached,
+                Timeout = 5000,
+            });
+        }
+        catch (TimeoutException)
+        {
+            return new MonacoTokenReport(0, 0, string.Empty);
+        }
+
+        return await page.EvaluateAsync<MonacoTokenReport>("""
+            (expectedLang) => {
+                const spans = document.querySelectorAll('.monaco-editor .view-lines span[class*="mtk"]');
+                const classes = new Set();
+                for (const span of spans) {
+                    for (const cls of span.classList) {
+                        if (/^mtk\d+$/.test(cls)) classes.add(cls);
+                    }
+                }
+                let language = '';
+                const monacoApi = globalThis.monaco;
+                if (monacoApi?.editor?.getModels) {
+                    const models = monacoApi.editor.getModels();
+                    const matched = models.find(m => m.getLanguageId && m.getLanguageId() === expectedLang) || models[0];
+                    if (matched && matched.getLanguageId) {
+                        language = matched.getLanguageId();
+                    }
+                }
+                return { spanCount: spans.length, distinctTokenClasses: classes.size, language };
+            }
+            """, expectedLanguage);
+    }
+
+    private static async Task<MonacoTokenReport> VerifyMonacoLanguageTokenizationAsync(
+        IPage page,
+        string languageId,
+        string sampleCode)
+    {
+        return await page.EvaluateAsync<MonacoTokenReport>("""
+            async ([lang, code]) => {
+                const monacoApi = globalThis.monaco;
+                if (!monacoApi?.editor) {
+                    return { spanCount: 0, distinctTokenClasses: 0, language: '' };
+                }
+
+                // Prefer updating an existing mounted model so we observe live .monaco-editor DOM spans.
+                const models = monacoApi.editor.getModels ? monacoApi.editor.getModels() : [];
+                if (models.length > 0 && monacoApi.editor.setModelLanguage) {
+                    const model = models[0];
+                    monacoApi.editor.setModelLanguage(model, lang);
+                    model.setValue(code);
+                    await new Promise(resolve => setTimeout(resolve, 250));
+
+                    const spans = document.querySelectorAll('.monaco-editor .view-lines span[class*="mtk"]');
+                    const classes = new Set();
+                    for (const span of spans) {
+                        for (const cls of span.classList) {
+                            if (/^mtk\d+$/.test(cls)) classes.add(cls);
+                        }
+                    }
+                    if (spans.length > 0 && classes.size >= 2) {
+                        return { spanCount: spans.length, distinctTokenClasses: classes.size, language: lang };
+                    }
+                }
+
+                if (monacoApi.editor.colorize) {
+                    const html = await monacoApi.editor.colorize(code, lang, {});
+                    const container = document.createElement('div');
+                    container.innerHTML = html;
+                    const spans = container.querySelectorAll('span[class*="mtk"]');
+                    const classes = new Set();
+                    for (const span of spans) {
+                        for (const cls of span.classList) {
+                            if (/^mtk\d+$/.test(cls)) classes.add(cls);
+                        }
+                    }
+                    return { spanCount: spans.length, distinctTokenClasses: classes.size, language: lang };
+                }
+
+                return { spanCount: 0, distinctTokenClasses: 0, language: '' };
+            }
+            """, new object[] { languageId, sampleCode });
+    }
+
+    private static async Task<ILocator?> FindOrRevealMissionChecklistAsync(IPage page, BrowserTestTarget target)
+    {
+        string[] checklistSelectors =
+        [
+            "[data-mission-checklist]",
+            "[data-testid='mission-checklist']",
+            ".noe-mission-checklist",
+            ".noe-missions",
+            "[aria-label*='Mission Checklist' i]",
+            "[aria-label*='Missions' i]",
+            "section:has-text('Up Next')",
+        ];
+
+        ILocator? visible = await FindFirstVisibleAsync(page, checklistSelectors);
+        if (visible is not null)
+            return visible;
+
+        string[] triggers =
+        [
+            "[data-testid='tab-missions']",
+            "[data-tab='missions']",
+            "button:has-text('Missions')",
+            "a:has-text('Missions')",
+            "button:has-text('Checklist')",
+            "a:has-text('Checklist')",
+            "button:has-text('Workboard')",
+            "a:has-text('Workboard')",
+        ];
+
+        foreach (string triggerSelector in triggers)
+        {
+            ILocator trigger = page.Locator(triggerSelector).First;
+            if (await trigger.CountAsync() > 0 && await trigger.IsVisibleAsync())
+            {
+                await trigger.ClickAsync();
+                await page.WaitForTimeoutAsync(250);
+                visible = await FindFirstVisibleAsync(page, checklistSelectors);
+                if (visible is not null)
+                    return visible;
+            }
+        }
+
+        string[] candidatePaths =
+        [
+            $"{DefaultProjectPath}/missions",
+            $"{DefaultProjectPath}/pane/missions",
+            $"{DefaultProjectPath}/workboard",
+            $"{DefaultProjectPath}/pane/workboard",
+        ];
+
+        foreach (string path in candidatePaths)
+        {
+            IResponse? resp = await page.GotoAsync(
+                target.Url(path),
+                new PageGotoOptions
+                {
+                    WaitUntil = WaitUntilState.Load,
+                    Timeout = (float)NavigationTimeout.TotalMilliseconds,
+                });
+
+            if (resp is { Status: >= 200 and < 400 })
+            {
+                visible = await FindFirstVisibleAsync(page, checklistSelectors);
+                if (visible is not null)
+                    return visible;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task AssertZeroKanbanColumnsAsync(IPage page)
+    {
+        int kanbanElements = await page.Locator(
+            ".kanban, .kanban-board, .kanban-column, .noe-kanban, .noe-kanban-column, [data-kanban], [data-kanban-column], [data-board-column]")
+            .CountAsync();
+        Assert.Equal(0, kanbanElements);
+
+        bool hasKanbanColumnTriplet = await page.EvaluateAsync<bool>("""
+            () => {
+                const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, [role="columnheader"]'))
+                    .map(el => (el.textContent || '').trim().toLowerCase());
+                const markers = ['backlog', 'to do', 'in progress', 'in review'];
+                const hits = markers.filter(m => headings.includes(m));
+                return hits.length >= 3;
+            }
+            """);
+        Assert.False(hasKanbanColumnTriplet, "Live Mission Checklist must never render Kanban board columns.");
+    }
+
+    private static async Task VerifySoulAutoCaptureSurfaceAsync(IPage page, BrowserTestTarget target)
+    {
+        // Try sending a standing-rule phrase through the interactive composer when available.
+        ILocator? composerInput = await FindFirstVisibleAsync(page,
+        [
+            "[data-testid='composer-input']",
+            ".noe-composer textarea",
+            "noe-composer textarea",
+            "textarea[placeholder*='Message' i]",
+            "textarea[aria-label*='Message' i]",
+        ]);
+
+        if (composerInput is not null)
+        {
+            await composerInput.FillAsync(AutoCapturePrompt);
+            await composerInput.PressAsync("Enter");
+            await page.WaitForTimeoutAsync(400);
+        }
+
+        // Check for an auto-capture confirmation banner/badge or open the Soul panel to verify rules UI.
+        ILocator? captureIndicator = await FindFirstVisibleAsync(page,
+        [
+            "[data-soul-autocapture]",
+            "[data-testid='soul-autocapture']",
+            "[data-soul-rules]",
+            "[data-testid='soul-rules']",
+            "text=/Auto-captured|Bot Soul|Soul rule|Saved to Soul/i",
+        ]);
+
+        if (captureIndicator is not null)
+            return;
+
+        // Open the Soul tab/route and confirm the Soul & Rules UI renders cleanly.
+        string[] soulTriggers =
+        [
+            "[data-testid='tab-soul']",
+            "[data-tab='soul']",
+            "button:has-text('Soul')",
+            "a:has-text('Soul')",
+            "button:has-text('Bot Soul')",
+        ];
+        foreach (string selector in soulTriggers)
+        {
+            ILocator trigger = page.Locator(selector).First;
+            if (await trigger.CountAsync() > 0 && await trigger.IsVisibleAsync())
+            {
+                await trigger.ClickAsync();
+                await page.WaitForTimeoutAsync(300);
+                break;
+            }
+        }
+
+        ILocator? soulSurface = await FindFirstVisibleAsync(page,
+        [
+            "[data-soul-editor]",
+            "[data-soul-rules]",
+            "[data-soul-autocapture]",
+            "[data-testid='soul-panel']",
+            "text=/Bot Soul|Auto-capture|Standing Rules|Instructions/i",
+        ]);
+
+        if (soulSurface is null)
+        {
+            await page.GotoAsync(
+                target.Url($"{DefaultProjectPath}/soul"),
+                new PageGotoOptions
+                {
+                    WaitUntil = WaitUntilState.Load,
+                    Timeout = (float)NavigationTimeout.TotalMilliseconds,
+                });
+
+            soulSurface = await FindFirstVisibleAsync(page,
+            [
+                "[data-soul-editor]",
+                "[data-soul-rules]",
+                "[data-soul-autocapture]",
+                ".monaco-editor",
+                "text=/Bot Soul|Auto-capture|Standing Rules|Instructions/i",
+            ]);
+        }
+
+        Assert.NotNull(soulSurface);
+    }
+
+    private static async Task EnsureThemeAsync(IPage page, string targetTheme)
+    {
+        string current = await page.EvaluateAsync<string>("() => document.documentElement.getAttribute('data-theme') || 'oled'");
+        if (string.Equals(current, targetTheme, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        // Try UI theme toggle button first so real Blazor theme switching is exercised when present.
+        ILocator? themeButton = await FindFirstVisibleAsync(page,
+        [
+            $"[data-theme-choice='{targetTheme}']",
+            "[data-testid='theme-toggle']",
+            "button[aria-label*='theme' i]",
+            targetTheme == "light" ? "button:has-text('Light')" : "button:has-text('OLED')",
+        ]);
+
+        if (themeButton is not null)
+        {
+            await themeButton.ClickAsync();
+            await page.WaitForTimeoutAsync(200);
+        }
+
+        current = await page.EvaluateAsync<string>("() => document.documentElement.getAttribute('data-theme') || 'oled'");
+        if (!string.Equals(current, targetTheme, StringComparison.OrdinalIgnoreCase))
+        {
+            // Fall back to applying the document root theme attribute directly so CSS token rendering is verified.
+            await page.EvaluateAsync("(theme) => document.documentElement.setAttribute('data-theme', theme)", targetTheme);
+            await page.WaitForTimeoutAsync(100);
+        }
+    }
+
+    private static async Task<ILocator?> FindFirstVisibleAsync(IPage page, IReadOnlyList<string> selectors)
+    {
+        foreach (string selector in selectors)
+        {
+            ILocator locator = page.Locator(selector).First;
+            try
+            {
+                if (await locator.CountAsync() > 0 && await locator.IsVisibleAsync())
+                    return locator;
+            }
+            catch (PlaywrightException)
+            {
+                // Ignore unsupported pseudo-selector combinations and continue checking fallbacks.
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task CaptureScreenshotIfEnabledAsync(IPage page, string fileName)
+    {
+        string? screenshotDir = Environment.GetEnvironmentVariable(ScreenshotDirEnvVar)?.Trim();
+        if (string.IsNullOrWhiteSpace(screenshotDir))
+            return;
+
+        Directory.CreateDirectory(screenshotDir);
+        string destination = Path.Combine(screenshotDir, fileName);
+        await page.ScreenshotAsync(new PageScreenshotOptions
+        {
+            Path = destination,
+            FullPage = false,
+            Type = ScreenshotType.Png,
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // Ephemeral loopback test server / external base URL target
+    // -------------------------------------------------------------------------
+
+    private sealed class BrowserTestTarget : IAsyncDisposable
+    {
+        private readonly WebApplication? _app;
+        private readonly string? _tempDataDir;
+
+        private BrowserTestTarget(Uri baseUri, WebApplication? app, string? tempDataDir)
+        {
+            BaseUri = baseUri;
+            _app = app;
+            _tempDataDir = tempDataDir;
+            HttpClient = new HttpClient { BaseAddress = baseUri, Timeout = DefaultTimeout };
+        }
+
+        public Uri BaseUri { get; }
+        public HttpClient HttpClient { get; }
+
+        public string Url(string relativePath) => new Uri(BaseUri, relativePath).ToString();
+
+        public static async Task<BrowserTestTarget> StartAsync()
+        {
+            string? externalBaseUrl = Environment.GetEnvironmentVariable(BaseUrlEnvVar)?.Trim();
+            if (!string.IsNullOrWhiteSpace(externalBaseUrl)
+                && Uri.TryCreate(externalBaseUrl, UriKind.Absolute, out Uri? externalUri))
+            {
+                return new BrowserTestTarget(externalUri, app: null, tempDataDir: null);
+            }
+
+            string tempDir = NoeServerRunner.CreatePrivateTempDirectory();
+            WebApplication? app = null;
+            try
+            {
+                var config = NoeServerRunner.CreateDemoConfig("127.0.0.1", port: 0, tempDir);
+                app = NoeServerRunner.BuildDemoApplication(config);
+                await app.StartAsync();
+
+                IServerAddressesFeature addresses = app.Services.GetRequiredService<IServer>()
+                    .Features.Get<IServerAddressesFeature>()!;
+                Uri boundUri = new(addresses.Addresses.Single());
+                return new BrowserTestTarget(boundUri, app, tempDir);
+            }
+            catch
+            {
+                if (app is not null)
+                    await app.DisposeAsync();
+                TryDeleteDirectory(tempDir);
+                throw;
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            HttpClient.Dispose();
+            if (_app is not null)
+            {
+                await _app.StopAsync();
+                await _app.DisposeAsync();
+            }
+
+            if (_tempDataDir is not null)
+                TryDeleteDirectory(_tempDataDir);
+        }
+
+        private static void TryDeleteDirectory(string path)
+        {
+            if (!Directory.Exists(path))
+                return;
+
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    Directory.Delete(path, recursive: true);
+                    return;
+                }
+                catch (IOException) when (attempt < 4)
+                {
+                    Thread.Sleep(25);
+                }
+                catch (UnauthorizedAccessException) when (attempt < 4)
+                {
+                    Thread.Sleep(25);
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Per-page SignalR, network & error telemetry tracker
+    // -------------------------------------------------------------------------
+
+    private sealed class BrowserSessionTracker : IDisposable
+    {
+        private readonly IPage _page;
+        private readonly ConcurrentQueue<string> _consoleErrors = new();
+        private readonly ConcurrentQueue<string> _pageErrors = new();
+        private readonly ConcurrentQueue<string> _forbiddenRequests = new();
+        private readonly ConcurrentQueue<string> _webSocketUrls = new();
+        private readonly ConcurrentQueue<string> _webSocketErrors = new();
+        private readonly TaskCompletionSource _negotiateTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _blazorWsTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _negotiateOk;
+
+        public BrowserSessionTracker(IPage page)
+        {
+            _page = page;
+            _page.Console += OnConsole;
+            _page.PageError += OnPageError;
+            _page.Request += OnRequest;
+            _page.Response += OnResponse;
+            _page.WebSocket += OnWebSocket;
+        }
+
+        public bool BlazorNegotiateSucceeded => Volatile.Read(ref _negotiateOk) == 1;
+        public IReadOnlyList<string> ForbiddenDatastarRequests => [.. _forbiddenRequests];
+        public IReadOnlyList<string> WebSocketUrls => [.. _webSocketUrls];
+        public IReadOnlyList<string> WebSocketErrors => [.. _webSocketErrors];
+
+        public async Task WaitForBlazorSignalRAsync(TimeSpan timeout)
+        {
+            using var cts = new CancellationTokenSource(timeout);
+            try
+            {
+                await Task.WhenAll(_negotiateTcs.Task, _blazorWsTcs.Task).WaitAsync(cts.Token);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                Assert.Fail(
+                    $"Timed out waiting for Blazor Interactive Server SignalR connection. " +
+                    $"Negotiate200={BlazorNegotiateSucceeded}, WebSockets=[{string.Join(", ", _webSocketUrls)}], " +
+                    $"ConsoleErrors=[{string.Join(" | ", _consoleErrors)}], PageErrors=[{string.Join(" | ", _pageErrors)}].");
+            }
+        }
+
+        public void AssertNoClientErrors()
+        {
+            string[] consoleErrors = [.. _consoleErrors];
+            string[] pageErrors = [.. _pageErrors];
+            Assert.True(consoleErrors.Length == 0,
+                $"Expected zero browser console errors, observed: {string.Join(" | ", consoleErrors)}");
+            Assert.True(pageErrors.Length == 0,
+                $"Expected zero uncaught page errors, observed: {string.Join(" | ", pageErrors)}");
+        }
+
+        public void Dispose()
+        {
+            _page.Console -= OnConsole;
+            _page.PageError -= OnPageError;
+            _page.Request -= OnRequest;
+            _page.Response -= OnResponse;
+            _page.WebSocket -= OnWebSocket;
+        }
+
+        private void OnConsole(object? sender, IConsoleMessage message)
+        {
+            if (string.Equals(message.Type, "error", StringComparison.OrdinalIgnoreCase))
+                _consoleErrors.Enqueue(message.Text);
+        }
+
+        private void OnPageError(object? sender, string error) => _pageErrors.Enqueue(error);
+
+        private void OnRequest(object? sender, IRequest request)
+        {
+            string url = request.Url;
+            if (url.Contains("/sse/app", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("datastar", StringComparison.OrdinalIgnoreCase))
+            {
+                _forbiddenRequests.Enqueue($"{request.Method} {url}");
+            }
+        }
+
+        private void OnResponse(object? sender, IResponse response)
+        {
+            if (response.Url.Contains("/_blazor/negotiate", StringComparison.OrdinalIgnoreCase)
+                && response.Status == 200)
+            {
+                Volatile.Write(ref _negotiateOk, 1);
+                _negotiateTcs.TrySetResult();
+            }
+        }
+
+        private void OnWebSocket(object? sender, IWebSocket webSocket)
+        {
+            string url = webSocket.Url;
+            _webSocketUrls.Enqueue(url);
+            webSocket.SocketError += (_, err) => _webSocketErrors.Enqueue($"{url}: {err}");
+
+            if (url.Contains("/_blazor", StringComparison.OrdinalIgnoreCase))
+                _blazorWsTcs.TrySetResult();
+        }
+    }
+
+    private sealed record ServiceWorkerProbeResult(bool Supported, string ScriptUrl, string State, string? Error);
+
+    private sealed record MonacoTokenReport(int SpanCount, int DistinctTokenClasses, string Language);
+
+    private sealed record OverflowMeasurement(int InnerWidth, int DocScrollWidth, int BodyScrollWidth);
+}

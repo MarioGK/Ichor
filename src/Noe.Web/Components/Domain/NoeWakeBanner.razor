@@ -28,11 +28,11 @@
             <div class="noe-wake-banner__bar" style="width:@ClampedProgress.ToString(CultureInfo.InvariantCulture)%;"></div>
         </div>
     }
-    @if (PostAction.Length > 0 && !string.IsNullOrWhiteSpace(ActionLabel))
+    @if (HasAction && !string.IsNullOrWhiteSpace(ActionLabel))
     {
         <button type="button"
                 class="noe-btn noe-btn--secondary noe-btn--sm"
-                data-on:click="@PostAction">
+                @onclick="OnAction">
             @ActionLabel
         </button>
     }
@@ -46,10 +46,12 @@
     [Parameter] public int ProgressPercent { get; set; } = 35;
     [Parameter] public string? ActionLabel { get; set; }
     [Parameter] public string? ActionUrl { get; set; }
+    [Parameter] public EventCallback OnAction { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private int ClampedProgress => Math.Clamp(ProgressPercent, 0, 100);
-    private string PostAction => NoeDisplayHelpers.BuildDatastarAction("post", ActionUrl);
+    private string? SafeActionUrl => NoeDisplayHelpers.SanitizeActionPath(ActionUrl);
+    private bool HasAction => OnAction.HasDelegate || SafeActionUrl is not null;
     private string CssClass => NoeDisplayHelpers.JoinClasses("noe-wake-banner", Class) ?? "noe-wake-banner";
 }

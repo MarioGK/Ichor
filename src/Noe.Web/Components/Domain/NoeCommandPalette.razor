@@ -3,6 +3,7 @@
         open="@Open"
         aria-modal="true"
         aria-label="@AriaLabel"
+        @onkeydown="HandleKeyDownAsync"
         @attributes="AdditionalAttributes">
     <div class="noe-palette__input-wrap">
         <NoeIcon Name="search" Size="NoeSize.Md" Class="noe-faint" />
@@ -14,8 +15,7 @@
                autocomplete="off"
                value="@Query"
                aria-controls="@($"{Id}-list")"
-               data-bind="_paletteQuery"
-               data-on:input__debounce.80ms="@SearchAction" />
+               @oninput="HandleQueryInputAsync" />
         <NoeKbd Key="Esc" AriaLabel="Press Escape to close" />
     </div>
 
@@ -35,12 +35,12 @@
                     <div class="noe-palette__group-title">@group.Title</div>
                     @foreach (var item in group.Items)
                     {
+                        var currentItem = item;
                         var safeHref = NoeDisplayHelpers.SanitizeUrl(item.Href);
-                        var getAction = NoeDisplayHelpers.BuildDatastarAction("get", item.FragUrl);
-                        var postAction = NoeDisplayHelpers.BuildDatastarAction("post", item.ActionUrl);
+                        var safeActionUrl = NoeDisplayHelpers.SanitizeActionPath(item.ActionUrl);
                         var itemClass = NoeDisplayHelpers.JoinClasses("noe-palette__item", item.IsActive ? "is-active" : null);
 
-                        if (postAction.Length > 0)
+                        if (safeActionUrl is not null)
                         {
                             <button id="pal-@item.Id"
                                     type="button"
@@ -49,7 +49,7 @@
                                     aria-selected="@(item.IsActive ? "true" : "false")"
                                     data-kbd-item
                                     data-kbd-active="@(item.IsActive ? string.Empty : null)"
-                                    data-on:click="@postAction">
+                                    @onclick="() => HandleSelectAsync(currentItem)">
                                 @if (!string.IsNullOrWhiteSpace(item.Icon))
                                 {
                                     <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
@@ -76,7 +76,8 @@
                                data-kbd-active="@(item.IsActive ? string.Empty : null)"
                                data-nav="@(item.FragUrl is not null ? string.Empty : null)"
                                data-frag="@item.FragUrl"
-                               data-on:click__prevent="@(getAction.Length > 0 ? getAction : null)">
+                               @onclick="() => HandleSelectAsync(currentItem)"
+                               @onclick:preventDefault="@OnSelect.HasDelegate">
                                 @if (!string.IsNullOrWhiteSpace(item.Icon))
                                 {
                                     <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
@@ -101,7 +102,7 @@
                                     aria-selected="@(item.IsActive ? "true" : "false")"
                                     data-kbd-item
                                     data-kbd-active="@(item.IsActive ? string.Empty : null)"
-                                    data-on:click="@(getAction.Length > 0 ? getAction : null)">
+                                    @onclick="() => HandleSelectAsync(currentItem)">
                                 @if (!string.IsNullOrWhiteSpace(item.Icon))
                                 {
                                     <NoeIcon Name="@item.Icon" Size="NoeSize.Sm" />
@@ -149,6 +150,9 @@
     [Parameter] public string? Query { get; set; }
     [Parameter] public bool Open { get; set; }
     [Parameter] public IReadOnlyList<NoePaletteGroup> Groups { get; set; } = [];
+    [Parameter] public EventCallback<string> QueryChanged { get; set; }
+    [Parameter] public EventCallback<NoePaletteItem> OnSelect { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
@@ -161,16 +165,20 @@
         .Where(static group => group.Items.Count > 0)
         .ToArray();
 
-    private string SearchAction
+    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-palette", Class) ?? "noe-palette";
+
+    private Task HandleQueryInputAsync(ChangeEventArgs e)
     {
-        get
-        {
-            var safe = NoeDisplayHelpers.SanitizeActionPath(SearchUrl) ?? "/frag/palette";
-            var sep = safe.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-            var escaped = NoeDisplayHelpers.EscapeJsSingleQuoted($"{safe}{sep}q=");
-            return $"@get('{escaped}' + encodeURIComponent($_paletteQuery || ''))";
-        }
+        var value = e.Value?.ToString() ?? string.Empty;
+        Query = value;
+        return QueryChanged.HasDelegate ? QueryChanged.InvokeAsync(value) : Task.CompletedTask;
     }
 
-    private string CssClass => NoeDisplayHelpers.JoinClasses("noe-palette", Class) ?? "noe-palette";
+    private Task HandleSelectAsync(NoePaletteItem item) =>
+        OnSelect.HasDelegate ? OnSelect.InvokeAsync(item) : Task.CompletedTask;
+
+    private Task HandleKeyDownAsync(KeyboardEventArgs e) =>
+        string.Equals(e.Key, "Escape", StringComparison.Ordinal) && OnClose.HasDelegate
+            ? OnClose.InvokeAsync()
+            : Task.CompletedTask;
 }

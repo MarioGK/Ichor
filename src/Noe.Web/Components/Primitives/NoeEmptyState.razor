@@ -10,16 +10,16 @@
     {
         <p class="noe-empty__body">@Body</p>
     }
-    @if (Actions is not null || ChildContent is not null || (!string.IsNullOrWhiteSpace(ActionLabel) && (SafeActionHref is not null || ActionPostAction.Length > 0)))
+    @if (Actions is not null || ChildContent is not null || (!string.IsNullOrWhiteSpace(ActionLabel) && (SafeActionHref is not null || HasActionButton)))
     {
         <div class="noe-empty__actions">
             @Actions
             @ChildContent
             @if (!string.IsNullOrWhiteSpace(ActionLabel))
             {
-                if (ActionPostAction.Length > 0)
+                if (HasActionButton)
                 {
-                    <button type="button" class="noe-btn noe-btn--secondary" data-on:click="@ActionPostAction">@ActionLabel</button>
+                    <button type="button" class="noe-btn noe-btn--secondary" @onclick="OnAction">@ActionLabel</button>
                 }
                 else if (SafeActionHref is not null)
                 {
@@ -43,12 +43,14 @@
     [Parameter] public string? ActionHref { get; set; }
     [Parameter] public string? ActionFragUrl { get; set; }
     [Parameter] public string? ActionPostUrl { get; set; }
+    [Parameter] public EventCallback OnAction { get; set; }
     [Parameter] public RenderFragment? Actions { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private string? SafeActionHref => NoeDisplayHelpers.SanitizeUrl(ActionHref);
-    private string ActionPostAction => NoeDisplayHelpers.BuildDatastarAction("post", ActionPostUrl);
+    private string? SafeActionPostUrl => NoeDisplayHelpers.SanitizeActionPath(ActionPostUrl);
+    private bool HasActionButton => OnAction.HasDelegate || SafeActionPostUrl is not null;
     private string CssClass => NoeDisplayHelpers.JoinClasses("noe-empty", Class) ?? "noe-empty";
 }

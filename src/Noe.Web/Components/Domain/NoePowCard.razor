@@ -89,14 +89,14 @@
         </div>
     }
 
-    @if (DiffAction.Length > 0 || SafePrUrl is not null || MergeAction.Length > 0)
+    @if (HasDiff || SafePrUrl is not null || HasMerge)
     {
         <div class="noe-pow-card__actions">
-            @if (DiffAction.Length > 0)
+            @if (HasDiff)
             {
                 <button type="button"
                         class="noe-btn noe-btn--secondary noe-btn--sm"
-                        data-on:click="@DiffAction">
+                        @onclick="HandleViewDiffAsync">
                     View diff
                 </button>
             }
@@ -110,11 +110,11 @@
                     <span>Open PR</span>
                 </a>
             }
-            @if (MergeAction.Length > 0 && Model.State == NoeVerificationState.Verified)
+            @if (HasMerge && Model.State == NoeVerificationState.Verified)
             {
                 <button type="button"
                         class="noe-btn noe-btn--secondary noe-btn--sm"
-                        data-on:click="@MergeAction">
+                        @onclick="HandleMergeAsync">
                     <NoeIcon Name="git-merge" Size="NoeSize.Xs" />
                     <span>Merge</span>
                 </button>
@@ -125,6 +125,8 @@
 
 @code {
     [Parameter, EditorRequired] public NoePowModel Model { get; set; } = new("0", "Verification", NoeVerificationState.Pending, "", "", []);
+    [Parameter] public EventCallback<NoePowModel> OnViewDiff { get; set; }
+    [Parameter] public EventCallback<NoePowModel> OnMerge { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
@@ -136,11 +138,17 @@
         _ => string.Empty
     };
 
-    private string DiffAction => NoeDisplayHelpers.BuildDatastarAction("get", Model.DiffFragUrl);
-    private string MergeAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.MergeActionUrl);
+    private bool HasDiff => OnViewDiff.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.DiffFragUrl) is not null;
+    private bool HasMerge => OnMerge.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.MergeActionUrl) is not null;
     private string? SafePrUrl => NoeDisplayHelpers.SanitizeUrl(Model.PrUrl);
 
     private string CssClass => NoeDisplayHelpers.JoinClasses("noe-pow-card", StateClass, Class) ?? "noe-pow-card";
+
+    private Task HandleViewDiffAsync() =>
+        OnViewDiff.HasDelegate ? OnViewDiff.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleMergeAsync() =>
+        OnMerge.HasDelegate ? OnMerge.InvokeAsync(Model) : Task.CompletedTask;
 
     private static string OutcomeKey(NoeCheckOutcome outcome) => outcome switch
     {

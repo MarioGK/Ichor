@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using Noe.Web.Voice;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Pages.Onboarding;
@@ -7,8 +9,75 @@ using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
 
 namespace Noe.Web.Projections.Live;
 
-public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
+internal sealed record LiveTurnOptions(string? ProviderId = null, string? ModelId = null,
+    string[]? VoiceSnippetIds = null, bool? AutoTriage = null, string? PreparedPrompt = null)
 {
+    internal string[] ResolveAudio(VoiceSnippetStore? snippets, WorkspaceId workspace)
+    {
+        if (VoiceSnippetIds is not { Length: > 0 } ids) return [];
+        var paths = new string[ids.Length];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            if (snippets is null || !snippets.TryResolvePath(workspace, ids[i], out paths[i], out _))
+                throw new LiveCommandException("invalid_voice_snippet");
+        }
+        return paths;
+    }
+}
+
+public sealed partial class LiveWorkspaceMutator
+{
+    private readonly SqliteLiveWorkspaceStore store;
+    private readonly VoiceSnippetStore? _snippets;
+
+    public LiveWorkspaceMutator(SqliteLiveWorkspaceStore store, VoiceSnippetStore? snippets = null)
+    {
+        this.store = store;
+        _snippets = snippets;
+        store.Write(db => db.Execute("""
+            CREATE TABLE IF NOT EXISTS app_live_turns(
+              message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE,
+              options_json TEXT, captures_json TEXT
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS app_live_completions(
+              message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE
+            ) STRICT;
+            """));
+    }
+
+    internal LiveTurnOptions TurnOptions(Unit db, string block) =>
+        db.Text("SELECT options_json FROM app_live_turns WHERE message_id=$0", block) is { } json
+            ? JsonSerializer.Deserialize<LiveTurnOptions>(json)! : new();
+
+    internal static void SaveOptions(Unit db, string block, LiveTurnOptions options) =>
+        db.Execute("""
+            INSERT INTO app_live_turns(message_id,options_json) VALUES($0,$1)
+            ON CONFLICT(message_id) DO UPDATE SET options_json=excluded.options_json
+            """, block, JsonSerializer.Serialize(options));
+
+    internal void SaveCaptures(string block, string json) => store.Write(db => db.Execute("""
+        INSERT INTO app_live_turns(message_id,captures_json) VALUES($0,$1)
+        ON CONFLICT(message_id) DO UPDATE SET captures_json=excluded.captures_json
+        """, block, json));
+
+
+    internal (LiveThread Thread, string Outcome, int Count)? ClaimCompletion(string threadId, string messageId) =>
+        store.Write<(LiveThread, string, int)?>(db =>
+        {
+            if (db.Thread(threadId) is not { Holder: null, Kind: ThreadKind.Bot or ThreadKind.Subagent or ThreadKind.Specialist } thread)
+                return null;
+            // Match LiveTranscriptRecorder's stable per-provider message key, including streamed finals.
+            string block = "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
+            if (db.Text("""
+                SELECT markdown FROM app_messages WHERE message_id=$0 AND thread_id=$1 AND role='assistant' AND status='complete'
+                """, block, threadId) is not { } outcome ||
+                db.Execute("INSERT OR IGNORE INTO app_live_completions VALUES($0)", block) == 0) return null;
+            int count = thread.Kind == ThreadKind.Bot ? (int)db.Number("""
+                SELECT count(*) FROM app_messages WHERE thread_id=$0 AND status='complete' AND role IN ('user','assistant') AND kind!='aside'
+                """, threadId) : 0;
+            return (thread, outcome, count);
+        });
+
     internal static string Id(string prefix) => prefix + "-" + Guid.CreateVersion7().ToString("N");
     internal static string Required(string? value, string field, int max = 200) =>
         value?.Trim() is { Length: > 0 } text && text.Length <= max && !text.Any(char.IsControl)
@@ -94,17 +163,21 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
         return RequireThread(db, actor, id);
     }
 
-    internal sealed record Posted(LiveThread Thread, string BlockId, long Seq, string Text, bool Aside, bool Fresh, DateTimeOffset At);
+    internal sealed record Posted(LiveThread Thread, string BlockId, long Seq, string Text, bool Aside, bool Fresh, DateTimeOffset At,
+        string Prompt, bool? AutoTriage, string? Captures = null);
 
     internal Posted Post(ViewerContext actor, string threadId, string? command, string fingerprint, string mode, string text,
-        bool aside, string? promote, IReadOnlyList<NoeDemoState.Attachment> attachments, bool configured) => store.Write(db =>
+        bool aside, string? promote, IReadOnlyList<NoeDemoState.Attachment> attachments, bool configured, LiveTurnOptions options) => store.Write(db =>
     {
         var t = RequireThread(db, actor, threadId);
         bool queue = mode is "queue" or "queued";
         string op = (queue ? "queue/" : "post/") + threadId;
         if (Receipt(db, actor, op, command, fingerprint) is { } prior)
-            return db.Query("SELECT seq,markdown,kind,created_at_ms FROM app_messages WHERE thread_id=$0 AND message_id=$1",
-                r => new Posted(t, prior, r.GetInt64(0), r.GetString(1), r.GetString(2) == "aside", false, r.Date(3)), threadId, prior).Single();
+            return db.Query("""
+                SELECT seq,markdown,kind,created_at_ms,captures_json FROM app_messages LEFT JOIN app_live_turns USING(message_id)
+                WHERE thread_id=$0 AND message_id=$1
+                """,
+                r => new Posted(t, prior, r.GetInt64(0), r.GetString(1), r.GetString(2) == "aside", false, r.Date(3), "", null, r.Optional(4)), threadId, prior).Single();
         if (!queue && t.Holder is not null && t.Holder != actor.UserId.Value && !aside)
             throw new LiveCommandException("taken_over", 409);
         if (!queue && (promote ?? command) is { } from)
@@ -116,6 +189,15 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
             if (draft is null && promote is not null) throw new LiveCommandException("not_queued", 409);
             if (draft is not null)
             {
+                var saved = TurnOptions(db, draft.Id);
+                options = options with
+                {
+                    VoiceSnippetIds = options.VoiceSnippetIds ?? saved.VoiceSnippetIds,
+                    ProviderId = options.ProviderId ?? saved.ProviderId,
+                    ModelId = options.ModelId ?? saved.ModelId,
+                    AutoTriage = options.AutoTriage ?? saved.AutoTriage
+                };
+                db.Execute("DELETE FROM app_live_turns WHERE message_id=$0", draft.Id);
                 if (text.Length == 0) text = draft.Text;
                 aside |= draft.Aside;
                 if (attachments.Count == 0) attachments = db.Attachments(draft.Id);
@@ -123,7 +205,9 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
                 db.Execute("UPDATE app_messages SET status='promoted',client_command_id=NULL WHERE message_id=$0", draft.Id);
             }
         }
-        if (text.Length == 0 && attachments.Count == 0) throw new LiveCommandException("empty_message");
+        var audio = options.ResolveAudio(_snippets, actor.WorkspaceId);
+        if (text.Length == 0 && attachments.Count == 0 && audio.Length == 0) throw new LiveCommandException("empty_message");
+        string prompt = text;
         if (!queue)
             foreach (var a in attachments) text += $"\n\nAttachment: {WebUtility.HtmlEncode(a.Name)} (sha256:{a.Digest})";
         if (db.Text("SELECT message_id FROM app_messages WHERE thread_id=$0 AND client_command_id=$1", threadId, command) is not null)
@@ -142,6 +226,7 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
                 INSERT INTO app_message_attachments(message_id,position,digest,name,size,content_type) VALUES($0,$1,$2,$3,$4,$5)
                 """, block, i, a.Digest, a.Name, a.Size, a.ContentType);
         }
+        if (options != new LiveTurnOptions()) SaveOptions(db, block, options);
         bool pending = !queue && !aside && t.Holder is null && configured;
         if (pending)
             db.Execute("INSERT INTO app_pending_dispatches(message_id) VALUES($0)", block);
@@ -155,7 +240,7 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
         }
         SaveReceipt(db, actor, op, command, fingerprint, block);
         db.Audit(actor, queue ? "message.queued" : "message.sent", threadId, now);
-        return new Posted(t, block, seq, text, aside, true, DateTimeOffset.FromUnixTimeMilliseconds(now));
+        return new Posted(t, block, seq, text, aside, true, DateTimeOffset.FromUnixTimeMilliseconds(now), prompt, options.AutoTriage);
     });
 
     internal bool Discard(ViewerContext actor, string threadId, string message) => store.Write(db =>
@@ -169,6 +254,11 @@ public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
         {
             db.Execute("""
                 DELETE FROM app_message_attachments WHERE message_id IN (
+                  SELECT message_id FROM app_messages WHERE thread_id=$0 AND author_id=$1 AND status='discarded'
+                  AND (client_command_id=$2 OR message_id=$2))
+                """, threadId, actor.UserId.Value, message);
+            db.Execute("""
+                DELETE FROM app_live_turns WHERE message_id IN (
                   SELECT message_id FROM app_messages WHERE thread_id=$0 AND author_id=$1 AND status='discarded'
                   AND (client_command_id=$2 OR message_id=$2))
                 """, threadId, actor.UserId.Value, message);

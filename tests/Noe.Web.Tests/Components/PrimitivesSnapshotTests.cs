@@ -153,7 +153,7 @@ public sealed class PrimitivesSnapshotTests
     }
 
     [Fact]
-    public async Task NoeToast_RendersPoliteAndAssertiveRolesWithDatastarActions()
+    public async Task NoeToast_RendersPoliteAndAssertiveRolesWithBlazorActions()
     {
         var err = await RazorTestHarness.RenderAsync<NoeToast>(new Dictionary<string, object?>
         {
@@ -168,9 +168,10 @@ public sealed class PrimitivesSnapshotTests
         Assert.Contains("noe-toast noe-toast--error", err, StringComparison.Ordinal);
         Assert.Contains("role=\"alert\"", err, StringComparison.Ordinal);
         Assert.Contains("aria-live=\"assertive\"", err, StringComparison.Ordinal);
-        var decodedErr = RazorTestHarness.Decode(err);
-        Assert.Contains("data-on:click=\"@post('/cmd/merge/retry')\"", decodedErr, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/toasts/1/dismiss')\"", decodedErr, StringComparison.Ordinal);
+        Assert.Contains("noe-toast__action", err, StringComparison.Ordinal);
+        Assert.Contains("Retry", err, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Dismiss notification\"", err, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(err);
 
         var ok = await RazorTestHarness.RenderAsync<NoeToast>(new Dictionary<string, object?>
         {
@@ -180,10 +181,11 @@ public sealed class PrimitivesSnapshotTests
 
         Assert.Contains("role=\"status\"", ok, StringComparison.Ordinal);
         Assert.Contains("aria-live=\"polite\"", ok, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(ok);
     }
 
     [Fact]
-    public async Task NoeTabs_RendersAccessibleTablistLinksAndDatastarGet()
+    public async Task NoeTabs_RendersAccessibleTablistLinksWithPureBlazorMarkup()
     {
         IReadOnlyList<NoeTabItem> items =
         [
@@ -201,7 +203,6 @@ public sealed class PrimitivesSnapshotTests
             ["ChildContent"] = RazorTestHarness.TextFragment("Chat content")
         });
 
-        var decoded = RazorTestHarness.Decode(html);
         Assert.Contains("noe-tabs noe-tabs--pill", html, StringComparison.Ordinal);
         Assert.Contains("role=\"tablist\"", html, StringComparison.Ordinal);
         Assert.Contains("aria-selected=\"true\"", html, StringComparison.Ordinal);
@@ -209,11 +210,9 @@ public sealed class PrimitivesSnapshotTests
         Assert.Contains("tabindex=\"0\"", html, StringComparison.Ordinal);
         Assert.Contains("tabindex=\"-1\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/p/noe\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-nav", html, StringComparison.Ordinal);
-        Assert.Contains("data-frag=\"/frag/p/noe\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/p/noe')\"", decoded, StringComparison.Ordinal);
         Assert.Contains("role=\"tabpanel\"", html, StringComparison.Ordinal);
         Assert.Contains("disabled", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -279,7 +278,7 @@ public sealed class PrimitivesSnapshotTests
     }
 
     [Fact]
-    public async Task NoeEmptyState_RendersIconCopyAndPostAction()
+    public async Task NoeEmptyState_RendersIconCopyAndActionButton()
     {
         var html = await RazorTestHarness.RenderAsync<NoeEmptyState>(new Dictionary<string, object?>
         {
@@ -290,11 +289,11 @@ public sealed class PrimitivesSnapshotTests
             ["ActionPostUrl"] = "/cmd/threads/new"
         });
 
-        var decoded = RazorTestHarness.Decode(html);
         Assert.Contains("noe-empty", html, StringComparison.Ordinal);
         Assert.Contains("role=\"status\"", html, StringComparison.Ordinal);
         Assert.Contains("#icon-bot", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/threads/new')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("<button type=\"button\" class=\"noe-btn noe-btn--secondary\">New thread</button>", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -377,5 +376,20 @@ public sealed class PrimitivesSnapshotTests
         Assert.Contains("position-anchor:--rail-btn;", anchored, StringComparison.Ordinal);
         Assert.Contains("data-anchored", anchored, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-tooltip\"", anchored, StringComparison.Ordinal);
+    }
+
+    private static void AssertNoDatastarAttributes(string html)
+    {
+        var decoded = RazorTestHarness.Decode(html);
+        Assert.DoesNotContain("data-on:", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-bind", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-signals", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-text", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-class", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-show", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-effect", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-ignore-morph", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("@get(", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("@post(", decoded, StringComparison.OrdinalIgnoreCase);
     }
 }

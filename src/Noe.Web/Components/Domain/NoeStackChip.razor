@@ -7,7 +7,8 @@
        title="@AriaLabel"
        data-nav="@(FragUrl is not null ? string.Empty : null)"
        data-frag="@FragUrl"
-       data-on:click__prevent="@(GetAction.Length > 0 ? GetAction : null)"
+       @onclick="OnClick"
+       @onclick:preventDefault="@OnClick.HasDelegate"
        @attributes="AdditionalAttributes">
         <span class="noe-stack-chip__bars" aria-hidden="true">
             @for (var i = 1; i <= SafeTotal; i++)
@@ -42,13 +43,13 @@ else
     [Parameter] public string? Href { get; set; }
     [Parameter] public string? FragUrl { get; set; }
     [Parameter] public string? AccentHex { get; set; }
+    [Parameter] public EventCallback OnClick { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private int SafeTotal => Math.Max(1, Total);
     private int SafePosition => Math.Clamp(Position, 0, SafeTotal);
     private string? SafeHref => NoeDisplayHelpers.SanitizeUrl(Href);
-    private string GetAction => NoeDisplayHelpers.BuildDatastarAction("get", FragUrl);
     private string AriaLabel => $"Stacked PR {SafePosition.ToString(CultureInfo.InvariantCulture)} of {SafeTotal.ToString(CultureInfo.InvariantCulture)}";
     private string CssClass => NoeDisplayHelpers.JoinClasses("noe-stack-chip", Class) ?? "noe-stack-chip";
 }

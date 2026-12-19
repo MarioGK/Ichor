@@ -33,35 +33,35 @@
         </ul>
     }
 
-    @if (ReconcileAction.Length > 0 || ResolveAction.Length > 0 || SafeDetailsHref is not null)
+    @if (HasReconcile || HasResolve || SafeDetailsHref is not null)
     {
         <div class="noe-rec-tile__actions">
-            @if (ReconcileAction.Length > 0)
+            @if (HasReconcile)
             {
                 <button type="button"
                         class="noe-btn noe-btn--secondary noe-btn--sm"
-                        data-on:click="@ReconcileAction">
+                        @onclick="HandleReconcileAsync">
                     <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
                     <span>@(Model.ReconcileLabel ?? "Reconcile")</span>
                 </button>
             }
-            @if (ResolveAction.Length > 0)
+            @if (HasResolve)
             {
                 <button type="button"
                         class="@(Model.State == NoeRecoverabilityState.Critical ? "noe-btn noe-btn--danger noe-btn--sm" : "noe-btn noe-btn--secondary noe-btn--sm")"
-                        data-on:click="@ResolveAction">
+                        @onclick="HandleResolveAsync">
                     <NoeIcon Name="check" Size="NoeSize.Xs" />
                     <span>@(Model.ResolveLabel ?? "Mark resolved")</span>
                 </button>
             }
             @if (SafeDetailsHref is not null)
             {
-                var detailsGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.DetailsFragUrl);
                 <a class="noe-btn noe-btn--ghost noe-btn--sm"
                    href="@SafeDetailsHref"
                    data-nav="@(Model.DetailsFragUrl is not null ? string.Empty : null)"
                    data-frag="@Model.DetailsFragUrl"
-                   data-on:click__prevent="@(detailsGet.Length > 0 ? detailsGet : null)">
+                   @onclick="HandleDetailsAsync"
+                   @onclick:preventDefault="@OnDetails.HasDelegate">
                     Details
                 </a>
             }
@@ -71,6 +71,9 @@
 
 @code {
     [Parameter, EditorRequired] public NoeRecoverabilityTileModel Model { get; set; } = new("0", "Tile", "0", NoeRecoverabilityState.Ok);
+    [Parameter] public EventCallback<NoeRecoverabilityTileModel> OnReconcile { get; set; }
+    [Parameter] public EventCallback<NoeRecoverabilityTileModel> OnResolve { get; set; }
+    [Parameter] public EventCallback<NoeRecoverabilityTileModel> OnDetails { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
@@ -114,8 +117,17 @@
         _ => "var(--noe-verified)"
     };
 
-    private string ReconcileAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ReconcileActionUrl);
-    private string ResolveAction => NoeDisplayHelpers.BuildDatastarAction("post", Model.ResolveActionUrl);
+    private bool HasReconcile => OnReconcile.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.ReconcileActionUrl) is not null;
+    private bool HasResolve => OnResolve.HasDelegate || NoeDisplayHelpers.SanitizeActionPath(Model.ResolveActionUrl) is not null;
     private string? SafeDetailsHref => NoeDisplayHelpers.SanitizeUrl(Model.DetailsHref);
     private string CssClass => NoeDisplayHelpers.JoinClasses("noe-rec-tile", $"noe-rec-tile--{StateKey}", Class) ?? "noe-rec-tile";
+
+    private Task HandleReconcileAsync() =>
+        OnReconcile.HasDelegate ? OnReconcile.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleResolveAsync() =>
+        OnResolve.HasDelegate ? OnResolve.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleDetailsAsync() =>
+        OnDetails.HasDelegate ? OnDetails.InvokeAsync(Model) : Task.CompletedTask;
 }

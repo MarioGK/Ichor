@@ -1,6 +1,5 @@
 @{
     var href = NoeDisplayHelpers.SanitizeUrl(Model.Href) ?? "/";
-    var getAction = NoeDisplayHelpers.BuildDatastarAction("get", Model.FragUrl);
     var statusLabel = NoeDisplayHelpers.StatusLabel(Model.Status);
 }
 <a class="@CssClass"
@@ -11,7 +10,8 @@
    data-kbd-item
    data-nav="@(Model.FragUrl is not null ? string.Empty : null)"
    data-frag="@Model.FragUrl"
-   data-on:click__prevent="@(getAction.Length > 0 ? getAction : null)"
+   @onclick="HandleSelectAsync"
+   @onclick:preventDefault="@OnSelect.HasDelegate"
    @attributes="AdditionalAttributes">
     <span class="noe-bot-row__monogram" aria-hidden="true">
         @Model.Monogram
@@ -54,6 +54,7 @@
 
 @code {
     [Parameter, EditorRequired] public NoeProjectBotRowModel Model { get; set; } = new("project", "Project", "P", "#3d9cff", "/");
+    [Parameter] public EventCallback<NoeProjectBotRowModel> OnSelect { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
@@ -62,4 +63,7 @@
     private string AriaLabel => Model.NeedsYouCount > 0
         ? $"{Model.Name}, {NoeDisplayHelpers.StatusLabel(Model.Status)}, {Model.NeedsYouCount.ToString(CultureInfo.InvariantCulture)} needs you"
         : $"{Model.Name}, {NoeDisplayHelpers.StatusLabel(Model.Status)}";
+
+    private Task HandleSelectAsync() =>
+        OnSelect.HasDelegate ? OnSelect.InvokeAsync(Model) : Task.CompletedTask;
 }

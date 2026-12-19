@@ -86,12 +86,12 @@
                     @if (!string.IsNullOrWhiteSpace(Model.ReplyHref))
                     {
                         var replyHref = NoeDisplayHelpers.SanitizeUrl(Model.ReplyHref) ?? "#";
-                        var replyGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.ReplyFragUrl);
                         <a class="noe-muted"
                            href="@replyHref"
                            data-nav="@(Model.ReplyFragUrl is not null ? string.Empty : null)"
                            data-frag="@Model.ReplyFragUrl"
-                           data-on:click__prevent="@(replyGet.Length > 0 ? replyGet : null)">
+                           @onclick="HandleReplyAsync"
+                           @onclick:preventDefault="@OnReply.HasDelegate">
                             @(Model.ReplyCount > 0
                                 ? $"{Model.ReplyCount.ToString(CultureInfo.InvariantCulture)} {(Model.ReplyCount == 1 ? "reply" : "replies")}"
                                 : "Reply in thread")
@@ -107,20 +107,20 @@
                 @if (!string.IsNullOrWhiteSpace(Model.ReplyHref))
                 {
                     var replyHref = NoeDisplayHelpers.SanitizeUrl(Model.ReplyHref) ?? "#";
-                    var replyGet = NoeDisplayHelpers.BuildDatastarAction("get", Model.ReplyFragUrl);
                     <a class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
                        href="@replyHref"
                        aria-label="Reply in thread"
                        data-nav="@(Model.ReplyFragUrl is not null ? string.Empty : null)"
                        data-frag="@Model.ReplyFragUrl"
-                       data-on:click__prevent="@(replyGet.Length > 0 ? replyGet : null)">
+                       @onclick="HandleReplyAsync"
+                       @onclick:preventDefault="@OnReply.HasDelegate">
                         <NoeIcon Name="external-link" Size="NoeSize.Xs" />
                     </a>
                 }
                 <button type="button"
                         class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm"
                         aria-label="Copy message link"
-                        data-on:click="@($"navigator.clipboard?.writeText(location.origin + location.pathname + '#msg-{NoeDisplayHelpers.EscapeJsSingleQuoted(Model.Id)}')")">
+                        @onclick="HandleCopyLinkAsync">
                     <NoeIcon Name="copy" Size="NoeSize.Xs" />
                 </button>
             </div>
@@ -131,6 +131,8 @@
 @code {
     [Parameter, EditorRequired] public NoeMessageModel Model { get; set; } = new("0", "blk-0", NoeMessageKind.Bot, "Bot");
     [Parameter] public string IdPrefix { get; set; } = string.Empty;
+    [Parameter] public EventCallback<NoeMessageModel> OnReply { get; set; }
+    [Parameter] public EventCallback<NoeMessageModel> OnCopyLink { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
@@ -161,4 +163,10 @@
         $"noe-msg--{KindKey}",
         Model.IsStreaming ? "noe-msg--streaming" : null,
         Class) ?? "noe-msg";
+
+    private Task HandleReplyAsync() =>
+        OnReply.HasDelegate ? OnReply.InvokeAsync(Model) : Task.CompletedTask;
+
+    private Task HandleCopyLinkAsync() =>
+        OnCopyLink.HasDelegate ? OnCopyLink.InvokeAsync(Model) : Task.CompletedTask;
 }

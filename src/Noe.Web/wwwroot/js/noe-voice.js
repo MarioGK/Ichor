@@ -1,4 +1,8 @@
-// Tier numbers match VoiceInputTier. Pass the server capabilities and useBrowserStt in options.
+// Keep the composer's indicators, draft handling and result normalization in the UI bridge.
+import { bindComposer, unbindComposer, clearDraft, voiceProbe, voiceStart, voiceStop, voiceCancel } from "./noe-ui.js";
+export { bindComposer, unbindComposer, clearDraft, voiceProbe, voiceStart, voiceStop, voiceCancel };
+
+// Tier numbers match VoiceInputTier.
 const native = 1, browser = 2, proxy = 3;
 const formats = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
 const extensions = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/wav": "wav", "audio/mpeg": "mp3" };
@@ -11,6 +15,7 @@ export function getBrowserCapabilities() {
     return {
         mediaRecorder: !!(recorder && globalThis.navigator?.mediaDevices?.getUserMedia),
         speechRecognition: !!speechApi(),
+        secureContext: !!globalThis.isSecureContext,
         preferredMimeType
     };
 }
@@ -32,7 +37,9 @@ function meter(s) {
             analyser.getFloatTimeDomainData(samples);
             let power = 0;
             for (const sample of samples) power += sample * sample;
-            notify(s, "OnVoiceLevel", Math.min(1, Math.sqrt(power / samples.length)));
+            const level = Math.min(1, Math.sqrt(power / samples.length));
+            if (s.options.onLevel) s.options.onLevel(level);
+            else notify(s, "OnVoiceLevel", level);
         }, 50);
     } catch { /* Metering is optional. Keep recording if Web Audio is blocked. */ }
 }
@@ -72,38 +79,53 @@ function abortSpeech(s) {
     s.recognition = null;
 }
 
-export async function startRecording(dotNetRef, options = {}) {
+// noe-ui passes a single options object. Also support the original (dotNetRef, options) API.
+export async function startRecording(refOrOptions, options) {
     if (current) throw new Error("recording_in_progress");
     const capabilities = getBrowserCapabilities();
     if (!capabilities.mediaRecorder) throw new Error("recording_unavailable");
-    const s = current = { ref: dotNetRef, options, chunks: [], size: 0, controller: new AbortController() };
+    const ref = refOrOptions?.invokeMethodAsync ? refOrOptions : null;
+    options ??= ref ? {} : refOrOptions ?? {};
+    const maxBytes = options.maxBytes ?? options.maxAudioBytes ?? 25 * 1024 * 1024;
+    const s = current = { ref, options, maxBytes, chunks: [], size: 0, controller: new AbortController() };
     const tier = options.tier ?? options.recommendedTier;
     s.native = options.modelSupportsAudio || [native, "ModelAudio", "modelAudio"].includes(tier);
     s.language = options.languageHint || options.language;
     try {
         s.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (s.cancelled) { release(s); return; }
+        if (s.cancelled) { release(s); return false; }
         const mimeType = capabilities.preferredMimeType;
         const recorder = s.recorder = new MediaRecorder(s.stream, mimeType ? { mimeType } : {});
         s.stopped = new Promise(resolve => {
+            const ended = () => {
+                release(s);
+                resolve();
+                // Only spontaneous stops (including size limits and errors) need a callback.
+                if (current === s && !s.stopping && options.onEnd) {
+                    stopRecording().then(result => {
+                        if (!s.cancelled) options.onEnd(result);
+                    });
+                }
+            };
             recorder.ondataavailable = event => {
                 if (!event.data.size || s.cancelled) return;
                 s.size += event.data.size;
-                if (s.size > (options.maxAudioBytes ?? 25 * 1024 * 1024)) {
+                if (s.size > maxBytes) {
                     s.error = "audio_too_large";
                     if (recorder.state !== "inactive") recorder.stop();
                     release(s);
                     abortSpeech(s);
                 } else s.chunks.push(event.data);
             };
-            recorder.onerror = () => { s.error = "recording_failed"; release(s); abortSpeech(s); resolve(); };
-            recorder.onstop = () => { release(s); resolve(); };
+            recorder.onerror = () => { s.error = "recording_failed"; abortSpeech(s); ended(); };
+            recorder.onstop = ended;
         });
         s.started = performance.now();
         recorder.start(1000);
         meter(s);
         if (!s.native && (options.useBrowserStt ?? ![proxy, "HomeLabSttProxy", "homeLabSttProxy"].includes(tier)))
             recognize(s);
+        return true;
     } catch (error) {
         if (current === s) cancelRecording();
         throw error;
@@ -133,18 +155,23 @@ async function smallWav(blob, limit) {
     } catch { return blob; }
 }
 
-export async function stopRecording() {
+export function stopRecording() {
     const s = current;
+    if (!s?.recorder) return Promise.resolve({ tier: 0, snippet: null, text: null, error: "not_recording" });
+    return s.completion ??= finishRecording(s);
+}
+
+async function finishRecording(s) {
     const result = { tier: 0, snippet: null, text: null, error: null };
-    if (!s?.recorder || s.stopping) return { ...result, error: "not_recording" };
     s.stopping = true;
     const durationMs = performance.now() - s.started;
+    result.durationSeconds = durationMs / 1000;
     try {
         if (s.recorder.state !== "inactive") s.recorder.stop();
         try { s.recognition?.stop(); } catch { s.failed = true; }
         release(s);
         await s.stopped;
-        if (s.ended && !s.failed) {
+        if (s.ended && !s.failed && !s.error) {
             let timeout;
             await Promise.race([s.ended, new Promise(resolve => {
                 timeout = setTimeout(() => { s.failed = true; resolve(); }, 1500);
@@ -153,24 +180,29 @@ export async function stopRecording() {
         }
         abortSpeech(s);
         if (s.cancelled) return { ...result, error: "cancelled" };
+        if (s.error) return { ...result, error: s.error };
         if (!s.failed && s.text) return { ...result, tier: browser, text: s.text };
-        if (s.error || !s.chunks.length) return { ...result, error: s.error || "empty_recording" };
+        if (!s.chunks.length) return { ...result, error: "empty_recording" };
         result.tier = s.native ? native : proxy;
         if (!s.native && s.options.homeLabProxyConfigured === false) return { ...result, error: "proxy_unconfigured" };
         const type = (s.recorder.mimeType || s.chunks[0].type).split(";")[0].toLowerCase();
         let blob = new Blob(s.chunks, { type });
         if (!s.native && durationMs <= 24575 && s.options.preferWav !== false)
-            blob = await smallWav(blob, Math.min(768 * 1024, s.options.maxAudioBytes ?? Infinity));
+            blob = await smallWav(blob, Math.min(768 * 1024, s.maxBytes));
         if (!extensions[blob.type]) return { ...result, error: "unsupported_format" };
         const body = new FormData();
         body.append("file", blob, "voice." + extensions[blob.type]);
+        if (s.options.threadId) body.append("threadId", s.options.threadId);
         if (!s.native && s.language) body.append("language", s.language);
         const response = await fetch(s.native ? "/api/voice/snippets" : "/api/voice/transcribe", {
             method: "POST", headers: { "X-Noe-Csrf": "1" }, body, signal: s.controller.signal
         });
         if (!response.ok) return { ...result, error: "voice_http_" + response.status };
         const data = await response.json();
-        if (s.native) result.snippet = data;
+        if (s.native) {
+            result.snippet = data;
+            result.durationSeconds = data.durationSeconds ?? result.durationSeconds;
+        }
         else result.text = data.text;
         return result;
     } catch {
@@ -191,4 +223,11 @@ export function cancelRecording() {
     abortSpeech(s);
     try { if (s.recorder && s.recorder.state !== "inactive") s.recorder.stop(); }
     finally { release(s); }
+}
+
+if (typeof window !== "undefined") {
+    window.noeVoice = {
+        getBrowserCapabilities, startRecording, stopRecording, cancelRecording,
+        bindComposer, unbindComposer, clearDraft, voiceProbe, voiceStart, voiceStop, voiceCancel
+    };
 }

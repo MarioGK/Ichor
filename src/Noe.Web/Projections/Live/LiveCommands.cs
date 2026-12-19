@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Noe.Abstractions.Ui;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -147,6 +150,81 @@ public static partial class NoeAppEndpoints
         : action is "cancel" or "interrupt" ? LiveControlAsync(c, action)
         : LiveMessageAsync(c, thread, action == "promote" ? "send" : action);
 
+    private static LiveTurnOptions ReadTurnOptions(CommandInput input)
+    {
+        string[]? ids = null;
+        if (input.TryGetProperty("voiceSnippetIds", out var snippets))
+        {
+            if (snippets.ValueKind != JsonValueKind.Array) throw new LiveCommandException("invalid_voice_snippet");
+            ids = snippets.EnumerateArray().Select(id => id.ValueKind == JsonValueKind.String
+                ? id.GetString()! : throw new LiveCommandException("invalid_voice_snippet")).ToArray();
+        }
+        string? Selection(string name) => string.IsNullOrWhiteSpace(input.Get(name)) ? null :
+            LiveWorkspaceMutator.Required(input.Get(name), name, 512);
+        return new(Selection("providerId"), Selection("modelId"), ids, input.GetBool("autoTriage"));
+    }
+
+    [GeneratedRegex(@"^(?:[-*+•]|\d+[.)])\s+")]
+    private static partial Regex StepMarker();
+
+    [GeneratedRegex(@"^(?:please\s+)?(?:add|build|change|check|create|debug|delete|deploy|document|drop|fix|implement|investigate|merge|migrate|push|refactor|release|remove|research|review|rotate|run|test|update|verify|write|corrija|crie|adicione|implemente|revise|teste|atualize)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TaskVerb();
+
+    // Keep conversation, standing instructions and already checked items out of worker assignments.
+    private static string? MissionPrompt(string prompt, bool? autoTriage)
+    {
+        if (autoTriage == false || prompt.Length == 0) return null;
+        if (autoTriage == true) return prompt;
+        List<string> steps = [];
+        string? heading = null;
+        bool fenced = false;
+        foreach (var line in prompt.Split(['\r', '\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line.StartsWith("~~~") || line.StartsWith("```")) { fenced = !fenced; continue; }
+            if (fenced || line.StartsWith('>') || line.EndsWith('?')) continue;
+            var marker = StepMarker().Match(line);
+            string task = line[marker.Length..].Trim();
+            if (task.StartsWith("[x]", StringComparison.OrdinalIgnoreCase)) continue;
+            bool checkbox = task.StartsWith("[ ]", StringComparison.Ordinal);
+            if (checkbox) task = task[3..].Trim();
+            if (task.Length == 0 || !RuleIntentDetector.Scan(task).IsEmpty) continue;
+            if (steps.Count == 0 && line.EndsWith(':')) { heading = line; continue; }
+            if (marker.Success || checkbox || TaskVerb().IsMatch(task)) steps.Add(task);
+        }
+        if (steps.Count == 0) return null;
+        if (heading is not null) steps.Insert(0, heading);
+        return string.Join('\n', steps);
+    }
+
+    private static async Task<string?> CaptureAsync(CommandContext c, LiveWorkspaceMutator.Posted posted, CancellationToken ct)
+    {
+        var t = posted.Thread;
+        string? json = null;
+        try
+        {
+            var capture = await c.Services.GetRequiredService<INoeBotIntelligenceService>()
+                .InspectAndCaptureFromMessageAsync(c.Viewer, t.Project, posted.Prompt, ct);
+            if (!capture.HasCaptures) return null;
+            json = JsonSerializer.Serialize(new
+            {
+                projectId = t.Project.Value, threadId = t.Id.Value, blockId = posted.BlockId,
+                capturedRules = capture.CapturedRules.Select(r => new { ruleId = r.RuleId, ruleText = r.RuleText, triggerPhrase = r.TriggerPhrase }),
+                createdRoutines = capture.CreatedRoutines.Select(r => new { routineId = r.RoutineId, name = r.Name }),
+                createdSkills = capture.CreatedSkills.Select(s => new { skillId = s.SkillId, name = s.Name, slug = s.Slug })
+            });
+            c.Live!.SaveCaptures(posted.BlockId, json);
+            if (c.Services.GetService<INoeRealtimeBroker>() is { } broker)
+                await broker.PublishLocalAsync(new(0, "bot.soul.captured", t.Workspace, t.Project, t.Id, json, posted.At), ct);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
+        {
+            c.Services.GetRequiredService<ILogger<LiveWorkspaceMutator>>().LogWarning(ex,
+                "Bot capture or notification failed for block {Block}", posted.BlockId);
+        }
+        return json;
+    }
+
     private static async ValueTask<CommandReply> LiveMessageAsync(CommandContext c, ThreadId thread, string mode)
     {
         var live = c.Live ?? throw new KeyNotFoundException();
@@ -155,15 +233,19 @@ public static partial class NoeAppEndpoints
         if (await ResolveAttachmentsAsync(c, thread) is not { } attachments) return CommandReply.Error(400, "invalid_attachment");
         bool queue = mode is "queue" or "queued";
         bool aside = mode == "aside" || c.Input.GetBool("aside") == true;
-        if (mode == "interrupt" && text.Length == 0 && attachments.Count == 0) return await LiveControlAsync(c, mode);
+        var options = ReadTurnOptions(c.Input);
+        if (mode == "interrupt" && text.Length == 0 && attachments.Count == 0 && options.VoiceSnippetIds is not { Length: > 0 }) return await LiveControlAsync(c, mode);
         string? promote = c.Route("messageId") ?? c.Input.Get("promoteFromCommandId") ?? c.Input.Get("queuedId") ?? c.Input.Get("messageId");
         string? command = c.ClientCommandId ?? (queue ? promote ?? NoeConnectionIds.New() : null);
         if (command is { Length: > MaxClientCommandIdLength }) return CommandReply.Error(400, "bad_message_id");
         var dispatch = c.Services.GetRequiredService<LiveDispatch>();
         bool configured = dispatch.Configured;
         var posted = live.Post(c.Viewer, thread.Value, command, RequestFingerprint(c.Http.Request, c.Input), mode, text, aside,
-            queue ? null : promote, attachments, configured);
+            queue ? null : promote, attachments, configured, options);
         var t = posted.Thread;
+        var shutdown = c.Publisher.ShutdownToken;
+        bool botTurn = posted.Fresh && !queue && !posted.Aside && t.Holder is null && t.Kind == ThreadKind.Bot;
+        string? captures = botTurn ? await CaptureAsync(c, posted, shutdown) : posted.Captures;
         var reply = c.Commit(new(202, Json(w =>
         {
             w.WriteBoolean("ok", true);
@@ -171,13 +253,31 @@ public static partial class NoeAppEndpoints
             w.WriteNumber("seq", posted.Seq);
             if (command is not null) w.WriteString("clientCommandId", command);
             w.WriteString("status", queue ? "queued" : "sent");
+            if (captures is not null)
+            {
+                using var doc = JsonDocument.Parse(captures);
+                foreach (var field in doc.RootElement.EnumerateObject())
+                    if (field.Value.ValueKind == JsonValueKind.Array) field.WriteTo(w);
+            }
+            else if (t.Kind == ThreadKind.Bot) { w.WriteStartArray("capturedRules"); w.WriteEndArray(); }
         })));
         if (queue || !posted.Fresh) return reply;
         await c.PublishCommittedAsync(reply, ct => LiveTranscriptRecorder.PublishMessageAsync(c.Publisher, t,
             new(thread.Value, posted.BlockId, posted.Seq, "user", c.Viewer.DisplayName, posted.Text, posted.At, t.Slug,
                 IsAside: posted.Aside, ClientCommandId: command), ct, posted.Aside ? c.UserId : null));
         if (posted.Aside || t.Holder is not null) return reply;
-        var shutdown = c.Publisher.ShutdownToken;
+        if (botTurn && MissionPrompt(posted.Prompt, posted.AutoTriage) is { } mission)
+        {
+            try
+            {
+                await c.Services.GetRequiredService<INoeWorkboardService>().TriageBrainDumpAsync(c.Viewer, t.Project, mission, shutdown);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException && !shutdown.IsCancellationRequested)
+            {
+                c.Services.GetRequiredService<ILogger<LiveWorkspaceMutator>>().LogWarning(ex,
+                    "Triage failed for block {Block}", posted.BlockId);
+            }
+        }
         if (configured)
             await dispatch.SubmitAsync(thread.Value, posted.BlockId, shutdown);
         else

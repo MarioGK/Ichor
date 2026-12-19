@@ -2,9 +2,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Events;
 using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Policy;
+using Noe.Abstractions.Providers;
 using Noe.Abstractions.Sandboxes;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
+using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Secrets.Service;
@@ -27,6 +30,28 @@ public static class LiveServices
         });
         services.TryAddSingleton(sp => new SqliteLiveWorkspaceStore(databasePath, sp.GetRequiredService<TimeProvider>()));
         LivePolicy.Register(services);
+        services.TryAddSingleton<LiveProjectRepoStore>();
+        services.TryAddSingleton<LiveWorkboardStore>();
+        services.TryAddSingleton<WorkboardOrchestrationService>();
+        services.TryAddSingleton<INoeWorkboardService>(sp => sp.GetRequiredService<WorkboardOrchestrationService>());
+        services.TryAddSingleton<LiveBotSoulStore>();
+        services.TryAddSingleton<LiveRoutineStore>();
+        services.TryAddSingleton<LiveLearnedSkillStore>();
+        services.TryAddSingleton<BotIntelligenceService>();
+        services.TryAddSingleton<INoeBotIntelligenceService>(sp => sp.GetRequiredService<BotIntelligenceService>());
+        services.AddHostedService<BotRoutineRunnerService>();
+        services.TryAddSingleton<LiveTeamSubscriptionStore>();
+        // Projection-only hosts may omit identity. Keep their empty catalog isolated from host authentication.
+        services.TryAddSingleton(sp =>
+        {
+            var identity = sp.GetService<IIdentityStore>() ?? new InMemoryIdentityStore();
+            var sessions = sp.GetService<IIdentitySessionService>() ??
+                ActivatorUtilities.CreateInstance<IdentitySessionService>(sp, identity);
+            return new TeamSubscriptionService(sp.GetRequiredService<LiveTeamSubscriptionStore>(), identity, sessions,
+                sp.GetService<IVaultService>(), sp.GetService<Func<WorkspaceId, Task>>(),
+                sp.GetService<Func<WorkspaceId, string, string, bool?>>());
+        });
+        services.TryAddSingleton<INoeTeamSubscriptionService>(sp => sp.GetRequiredService<TeamSubscriptionService>());
         services.TryAddSingleton<LiveWorkspaceMutator>();
         services.TryAddSingleton<SqliteNoeProjectionReader>();
         services.AddSingleton<INoeProjectionReader>(sp => sp.GetRequiredService<SqliteNoeProjectionReader>());
@@ -34,11 +59,28 @@ public static class LiveServices
         services.TryAddSingleton<LiveTranscriptRecorder>();
         services.TryAddSingleton<LiveDispatch>();
         services.AddHostedService<LivePendingDispatchRecoveryHostedService>();
-        services.TryAddSingleton<INoeLiveTranscriptRecorder>(sp => sp.GetRequiredService<LiveTranscriptRecorder>());
+        services.TryAddSingleton<INoeLiveTranscriptRecorder, LiveTurnRecorder>();
+        BindBridgeAdmission(services);
         services.TryAddSingleton<INoeRuntimeReadinessProvider, RuntimeReadinessProvider>();
         services.TryAddSingleton<LiveShareSnapshotSourceProvider>();
         services.AddSingleton<IShareSnapshotSourceProvider>(sp => sp.GetRequiredService<LiveShareSnapshotSourceProvider>());
         return services;
+    }
+
+    // Web has no assembly reference to CodeAlta. Bind only the bridge's stock self-registration.
+    // The host adapter still checks the repository and bootstraps ownership before RunPromptAsync.
+    private static void BindBridgeAdmission(IServiceCollection services)
+    {
+        var descriptor = services.LastOrDefault(d => !d.IsKeyedService &&
+            d.ServiceType.FullName == "Noe.CodeAlta.Bridge.CodeAltaSessionDispatcher");
+        if (descriptor is null || descriptor.ImplementationType != descriptor.ServiceType) return;
+        services[services.IndexOf(descriptor)] = ServiceDescriptor.Describe(descriptor.ServiceType, sp =>
+        {
+            if (sp.GetService<ICommandAdmissionService>() is not { } admission)
+                return ActivatorUtilities.CreateInstance(sp, descriptor.ServiceType);
+            return ActivatorUtilities.CreateInstance(sp, descriptor.ServiceType,
+                new LiveTurnAdmission(admission, sp.GetRequiredService<LiveDispatch>()));
+        }, descriptor.Lifetime);
     }
 }
 

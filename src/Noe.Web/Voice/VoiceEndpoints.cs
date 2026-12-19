@@ -90,7 +90,8 @@ public static class VoiceEndpoints
         {
             MultipartBodyLengthLimit = options.MaxAudioBytes + 65536, ValueLengthLimit = 256, ValueCountLimit = 4
         }, ct);
-        if (form.Files.Count != 1 || form.Files["file"] is not { } file) throw new InvalidDataException();
+        if (form.Files.Count != 1 || (form.Files["file"] ?? form.Files["audio"]) is not { } file)
+            throw new InvalidDataException();
         if (file.Length > options.MaxAudioBytes) throw new VoiceTooLargeException();
         return (file, form["language"].FirstOrDefault());
     }

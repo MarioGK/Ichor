@@ -256,6 +256,8 @@ public sealed partial class NoeHostGuardsMiddleware
             && request.Headers[DatastarRequestHeader].Count == 0
             && !request.Path.StartsWithSegments("/cmd") && !request.Path.StartsWithSegments("/api")
             && !request.Path.StartsWithSegments("/stream") && !request.Path.StartsWithSegments("/frag")
+            && !request.Path.StartsWithSegments("/_blazor") && !request.Path.StartsWithSegments("/hubs")
+            && !request.Path.StartsWithSegments("/ws")
             && !request.HttpContext.WebSockets.IsWebSocketRequest
             && request.GetTypedHeaders().Accept?.Any(a => a.Quality != 0 && a.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)) == true;
 

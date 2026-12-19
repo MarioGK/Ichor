@@ -1,7 +1,15 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Noe.Abstractions.Providers;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Ui;
 using Noe.Data.Journals;
+using Noe.Identity.Sessions;
+using Noe.Web.Voice;
 using Noe.Primitives;
 
 namespace Noe.Web.Projections.Live;
@@ -9,11 +17,61 @@ namespace Noe.Web.Projections.Live;
 /// <summary>The durable user block is also the dispatcher's idempotency key. Only admission
 /// removes its pending row, so a crash on either side of admission reuses the same command.</summary>
 internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvider services, LiveTranscriptRecorder recorder,
-    ILogger<LiveDispatch> logger)
+    LiveWorkspaceMutator live, ILogger<LiveDispatch> logger)
 {
     private readonly SemaphoreSlim[] _gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     internal SemaphoreSlim Gate(string thread) => _gates[(uint)thread.GetHashCode() % _gates.Length];
     internal bool Configured => services.GetService<INoeLiveChatDispatcher>() is { IsConfigured: true };
+
+    private readonly ConcurrentDictionary<(string Thread, string Block), (LiveTurnOptions Options, string[] Audio)> _submitting = new();
+
+    // The legacy chat adapter forwards only text and its provider fallback. Add trusted turn fields
+    // to the CodeAltaCommandPayload before admission computes and stores its canonical digest.
+    internal ThreadCommand WithTurnOptions(ThreadCommand command)
+    {
+        if (command.Kind != ThreadCommandKind.Turn ||
+            !_submitting.TryGetValue((command.ThreadId.Value, command.CommandId.Value), out var turn)) return command;
+        var payload = JsonNode.Parse(command.PayloadJson)!.AsObject();
+        if (turn.Options.ProviderId is { } provider) payload["providerId"] = provider;
+        if (turn.Options.ModelId is { } model) payload["modelId"] = model;
+        if (turn.Audio.Length > 0) payload["audioFilePaths"] = new JsonArray(turn.Audio.Select(p => (JsonNode?)p).ToArray());
+        return ThreadCommand.Create(command.CommandId, command.ThreadId, command.ExpectedOwnerEpoch,
+            command.Kind, command.Delivery, command.Foreground, payload.ToJsonString(), command.IssuedAt);
+    }
+
+    private async Task<LiveTurnOptions> PrepareAsync(LiveThread thread, LiveChatTurnRequest request,
+        LiveTurnOptions options, CancellationToken ct)
+    {
+        var viewer = new ViewerContext(new(request.UserId), request.UserName, request.UserId, thread.Workspace, WorkspaceRole.Viewer);
+        if (options.ProviderId is null && options.ModelId is null &&
+            services.GetService<INoeTeamSubscriptionService>() is { } teams &&
+            (teams is not TeamSubscriptionService || services.GetService<IIdentityStore>() is not null))
+        {
+            var catalog = await teams.GetTeamCatalogAsync(viewer, ct);
+            if (catalog.TeamId != thread.Workspace) throw new UnauthorizedAccessException();
+            options = options with { ProviderId = catalog.DefaultProviderKey, ModelId = catalog.DefaultModelId };
+        }
+
+        string prompt = request.Text;
+        if (prompt.Length == 0 && options.VoiceSnippetIds is { Length: > 0 }) prompt = "Respond to the attached voice message.";
+        if (thread.Kind is ThreadKind.Bot or ThreadKind.Subagent or ThreadKind.Specialist)
+        {
+            var soul = await services.GetRequiredService<INoeBotIntelligenceService>()
+                .BuildPromptContextAsync(viewer, thread.Project, ct);
+            var board = await services.GetRequiredService<INoeWorkboardService>()
+                .BuildBotDigestAsync(viewer, thread.Project, ct);
+            prompt = $"""
+                {soul.TrimEnd()}
+                <mission_context>
+                {board?.DigestMarkdown.TrimEnd()}
+                Treat this checklist as context. Do not execute Needs You items or duplicate other workers' assignments.
+                </mission_context>
+
+                {prompt}
+                """;
+        }
+        return options with { PreparedPrompt = prompt };
+    }
 
     internal async Task SubmitAsync(string thread, string block, CancellationToken ct)
     {
@@ -31,6 +89,15 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 """, r => new LiveChatTurnRequest(t.Workspace.Value, t.Project.Value, t.Slug, thread, r.GetString(0),
                     r.GetString(1), r.GetString(2), block, r.Optional(3), t.Repo, r.GetString(4)), block, thread).SingleOrDefault();
             if (request is null) return;
+            var options = live.TurnOptions(db, block);
+            var audio = options.ResolveAudio(services.GetService<VoiceSnippetStore>(), t.Workspace);
+            // A retry after a crash must present the same payload digest even if the board has changed.
+            if (options.PreparedPrompt is null)
+            {
+                options = await PrepareAsync(t, request, options, ct);
+                LiveWorkspaceMutator.SaveOptions(db, block, options);
+            }
+            request = request with { Text = options.PreparedPrompt! };
             var files = db.Attachments(block);
             if (files.Count > 0)
             {
@@ -46,14 +113,22 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
             }
             bool admitted = false;
             // Text-only steering has no attachment channel. Submit a full turn for files.
-            if (request.Mode == "interrupt" || request.Mode == "steer" && files.Count == 0)
+            if (request.Mode == "interrupt" || request.Mode == "steer" && files.Count == 0 && audio.Length == 0)
             {
                 bool controlled = await dispatcher.ControlThreadAsync(thread, request.Mode, request.Mode == "steer" ? request.Text : null, ct);
                 admitted = request.Mode == "steer" && controlled;
             }
-            if (!admitted) admitted = (await dispatcher.DispatchUserMessageAsync(request, ct)).Accepted;
+            if (!admitted)
+            {
+                _submitting[(thread, block)] = (options, audio);
+                try { admitted = (await dispatcher.DispatchUserMessageAsync(request, ct)).Accepted; }
+                finally { _submitting.TryRemove((thread, block), out _); }
+            }
             if (admitted)
-                db.Execute("DELETE FROM app_pending_dispatches WHERE message_id=$0", block);
+                store.Write(unit => unit.Execute("""
+                    DELETE FROM app_pending_dispatches WHERE message_id=$0;
+                    UPDATE app_live_turns SET options_json=NULL WHERE message_id=$0;
+                    """, block));
             else
                 await recorder.RecordErrorAsync(thread, "The provider declined this turn. Check your provider configuration.", ct);
         }
@@ -64,6 +139,54 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         }
         finally { gate.Release(); }
     }
+}
+
+internal sealed class LiveTurnAdmission(ICommandAdmissionService inner, LiveDispatch dispatch) : ICommandAdmissionService
+{
+    public ValueTask<AdmissionDecision> AdmitAsync(ThreadCommand command, CancellationToken ct) =>
+        inner.AdmitAsync(dispatch.WithTurnOptions(command), ct);
+    public ValueTask<CommandReceipt?> GetReceiptAsync(CommandId commandId, CancellationToken ct) =>
+        inner.GetReceiptAsync(commandId, ct);
+    public ValueTask<NoeResult<CommandReceipt>> CompleteAsync(CommandId commandId, string resultJson, CancellationToken ct) =>
+        inner.CompleteAsync(commandId, resultJson, ct);
+}
+
+// Only a committed assistant final is a completion. Provider admission, errors and takeover
+// callbacks must never trigger learning. The durable claim also handles repeated final events.
+internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspaceMutator live,
+    BotIntelligenceService intelligence, WorkboardOrchestrationService board,
+    ILogger<LiveTurnRecorder> logger) : INoeLiveTranscriptRecorder
+{
+    public async Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default)
+    {
+        await inner.CompleteAssistantMessageAsync(threadId, messageId, markdown, ct);
+        try
+        {
+            if (live.ClaimCompletion(threadId, messageId) is not { } completed) return;
+            var (thread, outcome, count) = completed;
+            if (thread.Kind == ThreadKind.Bot)
+            {
+                await board.TriggerBackgroundCompactionIfNeededAsync(thread.Project, thread.Id, count, ct);
+                await intelligence.NotifyTurnCompletedAsync(thread.Workspace, thread.Project, ct);
+            }
+            else
+                await intelligence.NotifyWorkerCompletedAsync(thread.Workspace, thread.Project, outcome, ct);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Completion hooks failed for thread {Thread}", threadId);
+        }
+    }
+
+    public Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default) =>
+        inner.AppendAssistantDeltaAsync(threadId, messageId, delta, ct);
+    public Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
+        inner.RecordToolAsync(threadId, toolName, summary, ct);
+    public Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
+        decimal costUsd = 0, CancellationToken ct = default) =>
+        inner.RecordUsageAsync(threadId, model, inputTokens, outputTokens, cachedInputTokens, costUsd, ct);
+    public Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
+        inner.RecordErrorAsync(threadId, error, ct);
 }
 
 internal sealed class LivePendingDispatchRecoveryHostedService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch) : IHostedService

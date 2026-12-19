@@ -6,7 +6,7 @@ namespace Noe.Web.Tests.Components;
 public sealed class DomainSnapshotTests
 {
     [Fact]
-    public async Task NoeSidebar_RendersRailKeyboardAttributesAndDatastarNav()
+    public async Task NoeSidebar_RendersRailKeyboardAttributesAndBlazorNavigation()
     {
         var model = new NoeSidebarModel(
             Title: "Noe Workspace",
@@ -37,20 +37,19 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = model
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("data-project-rail", html, StringComparison.Ordinal);
         Assert.Contains("data-kbd-list", html, StringComparison.Ordinal);
         Assert.Contains("data-kbd-item", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/p/noe\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-nav", html, StringComparison.Ordinal);
-        Assert.Contains("data-frag=\"/frag/p/noe\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/p/noe')\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/needs-you')\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/p/noe/t/t42')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("href=\"/needs-you\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/p/noe/t/t42\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Open command palette\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Toggle sidebar\"", html, StringComparison.Ordinal);
         Assert.Contains("aria-current=\"page\"", html, StringComparison.Ordinal);
         Assert.Contains("noe-needs-you-pill__count", html, StringComparison.Ordinal);
         Assert.Contains("Anchor online", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -73,15 +72,15 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = model
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("noe-bot-row is-active", html, StringComparison.Ordinal);
         Assert.Contains("data-kbd-item", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/p/core')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("href=\"/p/core\"", html, StringComparison.Ordinal);
         Assert.Contains("Sandbox wake", html, StringComparison.Ordinal);
         Assert.Contains("noe-bot-row__needs-you", html, StringComparison.Ordinal);
         Assert.Contains("1 needs you", html, StringComparison.Ordinal);
         Assert.Contains("6 active swarm agents", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -114,6 +113,9 @@ public sealed class DomainSnapshotTests
         Assert.Contains("aside", asideHtml, StringComparison.Ordinal);
         Assert.Contains("2 replies", asideHtml, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Aside from Alice\"", asideHtml, StringComparison.Ordinal);
+        Assert.Contains("href=\"/p/noe/t/t42?reply=m12\"", asideHtml, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Copy message link\"", asideHtml, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(asideHtml);
 
         var streaming = new NoeMessageModel(
             Id: "m13",
@@ -135,6 +137,7 @@ public sealed class DomainSnapshotTests
         Assert.Contains("aria-live=\"polite\"", streamHtml, StringComparison.Ordinal);
         Assert.Contains("noe-specialist--coding", streamHtml, StringComparison.Ordinal);
         Assert.Contains("<strong>plan</strong>", streamHtml, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(streamHtml);
     }
 
     [Fact]
@@ -212,7 +215,7 @@ public sealed class DomainSnapshotTests
     }
 
     [Fact]
-    public async Task NoeSwarmCard_RendersLiveDatastarBindingsAndSsrFallbackNumbers()
+    public async Task NoeSwarmCard_RendersProgressMetricsAndInspectButton()
     {
         var model = new NoeSwarmModel(
             Id: "sw1",
@@ -236,19 +239,18 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = model
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("noe-swarm-card", html, StringComparison.Ordinal);
         Assert.Contains("data-swarm-key=\"t42\"", html, StringComparison.Ordinal);
         Assert.Contains("role=\"progressbar\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-text=\"$_swarm?.['t42']?.done ?? 14\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-text=\"$_swarm?.['t42']?.running ?? 6\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-text=\"$_swarm?.['t42']?.failed ?? 0\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-text=\"$_swarm?.['t42']?.usd != null", decoded, StringComparison.Ordinal);
+        Assert.Contains("<strong class=\"noe-num\">14</strong> done", html, StringComparison.Ordinal);
+        Assert.Contains("<strong class=\"noe-num\">6</strong> running", html, StringComparison.Ordinal);
+        Assert.Contains("<strong class=\"noe-num\">0</strong> failed", html, StringComparison.Ordinal);
         Assert.Contains("183.4k", html, StringComparison.Ordinal);
         Assert.Contains("$0.041", html, StringComparison.Ordinal);
         Assert.Contains("popovertarget=\"pane\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@get('/frag/swarm/sw1')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Inspect Refactor tests swarm\"", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -282,7 +284,6 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = model
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         var factsIdx = html.IndexOf("data-section=\"facts\"", StringComparison.Ordinal);
         var claimsIdx = html.IndexOf("data-section=\"claims\"", StringComparison.Ordinal);
@@ -295,8 +296,9 @@ public sealed class DomainSnapshotTests
         Assert.Contains("abcdef1", html, StringComparison.Ordinal);
         Assert.Contains("4.2s", html, StringComparison.Ordinal);
         Assert.Contains("rel=\"noopener noreferrer\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@get('/frag/diff/r7')\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/merge/r7')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("View diff", html, StringComparison.Ordinal);
+        Assert.Contains("<span>Merge</span>", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Theory]
@@ -339,15 +341,15 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = openCard
         });
-        var decodedOpen = RazorTestHarness.Decode(openHtml);
 
         Assert.Contains("data-urgent=\"true\"", openHtml, StringComparison.Ordinal);
         Assert.Contains("Urgent", openHtml, StringComparison.Ordinal);
         Assert.Contains("Unclaimed", openHtml, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/ny/ny1/claim')\"", decodedOpen, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/ny/ny1/approve')\"", decodedOpen, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@get('/frag/ny/next')\"", decodedOpen, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Claim Allow protected path change\"", openHtml, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Answer Allow protected path change\"", openHtml, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Next item\"", openHtml, StringComparison.Ordinal);
         Assert.Contains("1 / 3", openHtml, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(openHtml);
 
         var claimedCard = openCard with
         {
@@ -359,11 +361,11 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = claimedCard
         });
-        var decodedClaimed = RazorTestHarness.Decode(claimedHtml);
 
         Assert.Contains("noe-needs-you-card--claimed", claimedHtml, StringComparison.Ordinal);
         Assert.Contains("Claimed by <strong>Mario</strong>", claimedHtml, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/ny/ny1/release')\"", decodedClaimed, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Release Allow protected path change\"", claimedHtml, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(claimedHtml);
 
         var secretCard = new NoeNeedsYouModel(
             Id: "ny2",
@@ -378,12 +380,12 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = secretCard
         });
-        var decodedSecret = RazorTestHarness.Decode(secretHtml);
 
         Assert.Contains("type=\"password\"", secretHtml, StringComparison.Ordinal);
         Assert.Contains("autocomplete=\"off\"", secretHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("value=\"", secretHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("data-on:submit__prevent=\"@post('/cmd/secrets/ny2', {contentType: 'form'})\"", decodedSecret, StringComparison.Ordinal);
+        Assert.Contains("action=\"/cmd/secrets/ny2\"", secretHtml, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(secretHtml);
     }
 
     [Theory]
@@ -412,12 +414,12 @@ public sealed class DomainSnapshotTests
             ["Href"] = "/p/noe/stack/s1",
             ["FragUrl"] = "/frag/stack/s1"
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("2/3", html, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Stacked PR 2 of 3\"", html, StringComparison.Ordinal);
         Assert.Equal(2, CountOccurrences(html, "class=\"is-filled\""));
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/stack/s1')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("href=\"/p/noe/stack/s1\"", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -432,13 +434,13 @@ public sealed class DomainSnapshotTests
             ["ActionLabel"] = "Cancel",
             ["ActionUrl"] = "/cmd/sandbox/a/cancel"
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("noe-wake-banner", html, StringComparison.Ordinal);
         Assert.Contains("Restoring mesh", html, StringComparison.Ordinal);
         Assert.Contains("~14s", html, StringComparison.Ordinal);
         Assert.Contains("aria-valuenow=\"62\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/sandbox/a/cancel')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("Cancel", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -512,17 +514,17 @@ public sealed class DomainSnapshotTests
             ["Groups"] = groups,
             ["Open"] = true
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("<dialog id=\"noe-palette\"", html, StringComparison.Ordinal);
         Assert.Contains("aria-modal=\"true\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-bind=\"_paletteQuery\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:input__debounce.80ms=\"@get('/frag/palette?q=' + encodeURIComponent($_paletteQuery || ''))\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("type=\"search\"", html, StringComparison.Ordinal);
         Assert.Contains("data-kbd-list", html, StringComparison.Ordinal);
         Assert.Contains("data-kbd-item", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/needs-you')\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/sandbox/a/wake')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("href=\"/needs-you\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"pal-wake\"", html, StringComparison.Ordinal);
+        Assert.Contains("Wake sandbox-a", html, StringComparison.Ordinal);
         Assert.Contains("noe-kbd-group", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Fact]
@@ -545,16 +547,16 @@ public sealed class DomainSnapshotTests
         {
             ["Model"] = model
         });
-        var decoded = RazorTestHarness.Decode(html);
 
         Assert.Contains("noe-rec-tile noe-rec-tile--critical", html, StringComparison.Ordinal);
         Assert.Contains("Critical", html, StringComparison.Ordinal);
         Assert.Contains("noe-rec-tile__reasons", html, StringComparison.Ordinal);
         Assert.Contains("GitHub merge #41 outcome unknown", html, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/ledger/reconcile')\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-on:click=\"@post('/cmd/ledger/resolve')\"", decoded, StringComparison.Ordinal);
-        Assert.Contains("data-on:click__prevent=\"@get('/frag/ops/recoverability/effects')\"", decoded, StringComparison.Ordinal);
+        Assert.Contains("<span>Reconcile</span>", html, StringComparison.Ordinal);
+        Assert.Contains("<span>Mark resolved</span>", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/ops/recoverability/effects\"", html, StringComparison.Ordinal);
         Assert.Contains("noe-sparkline", html, StringComparison.Ordinal);
+        AssertNoDatastarAttributes(html);
     }
 
     [Theory]
@@ -623,5 +625,20 @@ public sealed class DomainSnapshotTests
         }
 
         return count;
+    }
+
+    private static void AssertNoDatastarAttributes(string html)
+    {
+        var decoded = RazorTestHarness.Decode(html);
+        Assert.DoesNotContain("data-on:", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-bind", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-signals", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-text", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-class", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-show", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-effect", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-ignore-morph", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("@get(", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("@post(", decoded, StringComparison.OrdinalIgnoreCase);
     }
 }

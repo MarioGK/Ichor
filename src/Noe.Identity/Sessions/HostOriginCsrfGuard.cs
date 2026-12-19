@@ -46,7 +46,7 @@ public sealed class NoeHostGuardOptions
 
     /// <summary>Static assets reachable without a session by <c>GET</c>/<c>HEAD</c>.</summary>
     public IList<string> StaticPathPrefixes { get; } =
-        ["/fonts", "/css", "/js", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html"];
+        ["/fonts", "/css", "/js", "/icons", "/vendor/monaco", "/_framework", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
     /// <summary>Health endpoints: <c>GET</c>/<c>HEAD</c> bypass every check, so probes work with any <c>Host</c>.</summary>
     public IList<string> HealthPaths { get; } = ["/_noe/livez", "/_noe/readyz"];
@@ -220,22 +220,28 @@ public sealed class HostOriginCsrfGuard
 
         if (!safe || request.IsWebSocketUpgrade)
         {
-            if (!OriginAllowed(request, host, effectivePort))
+            // SignalR clients omit the CSRF header during negotiation and WebSocket handshakes.
+            // Require an explicit Origin even if ordinary unsafe requests allow it to be absent.
+            bool negotiate = request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase)
+                && request.Path is "/_blazor/negotiate" or "/hubs/noe/negotiate";
+            if (!OriginAllowed(request, host, effectivePort, negotiate || request.IsWebSocketUpgrade))
                 return Deny(HostGuardVerdict.CrossOrigin);
             bool websocketConnect = request.IsWebSocketUpgrade
                 && string.Equals(request.Method, "CONNECT", StringComparison.OrdinalIgnoreCase);
-            if (!safe && !websocketConnect && !request.ValidatesFormToken && !HasCsrfHeader(request))
+            if (!safe && !websocketConnect && !negotiate && !request.ValidatesFormToken && !HasCsrfHeader(request))
                 return Deny(HostGuardVerdict.MissingCsrfHeader);
         }
 
         bool demo = _demo && request.IsLoopbackConnection && IsLoopbackHost(host);
         if (clean && !request.IsWebSocketUpgrade
-            && (request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) || request.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
-            && (request.Path.StartsWith("/s/", StringComparison.OrdinalIgnoreCase) || request.Path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase)))
-            return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None, demo);
+            && (request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) || request.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (request.Path.StartsWith("/s/", StringComparison.OrdinalIgnoreCase) || request.Path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase))
+                return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None, demo);
+            if (request.Path == "/_noe/version" || StartsWithAny(request.Path, _static))
+                return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None);
+        }
 
-        if (clean && safe && StartsWithAny(request.Path, _static))
-            return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None);
         if (clean && StartsWithAny(request.Path, _anonymous))
             return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.Optional);
 
@@ -339,11 +345,11 @@ public sealed class HostOriginCsrfGuard
         return false;
     }
 
-    private bool OriginAllowed(HostGuardRequest request, string host, int port)
+    private bool OriginAllowed(HostGuardRequest request, string host, int port, bool requireExplicitOrigin)
     {
         if (string.IsNullOrEmpty(request.Origin))
         {
-            if (_requireOrigin)
+            if (_requireOrigin || requireExplicitOrigin)
                 return false;
             return request.SecFetchSite is null
                 || string.Equals(request.SecFetchSite, "same-origin", StringComparison.OrdinalIgnoreCase);
