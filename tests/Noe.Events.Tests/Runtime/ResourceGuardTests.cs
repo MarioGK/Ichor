@@ -856,6 +856,9 @@ const digits = " " + "0".repeat(200_000) + "65 ";
         "(() => { const arr = Array(3_000).fill(0); return new Float64Array(3_000).set(arr, { valueOf() { arr.fill(digits); return 0; } }); })()",
         "('a'.repeat(200) + 'b'.repeat(2_000_000)).match(/a(?:(?:a|b|ab)*?d)?/g)",
         "('a'.repeat(200) + 'b'.repeat(2_000_000)).split(/a(?:(?:a|b|ab)*?d)?/)",
+        // R-REEVSEC7 H-1: 64 cheap matches followed by 191 slow matches must still trip the per-match deadline.
+        "('x'.repeat(64) + 'a'.repeat(191) + 'b'.repeat(2_000_000)).match(/a(?:(?:a|b|ab)*?d)?|x/g)",
+        "('x'.repeat(64) + 'a'.repeat(191) + 'b'.repeat(2_000_000)).split(/a(?:(?:a|b|ab)*?d)?|x/)",
     };
 
     [Theory]

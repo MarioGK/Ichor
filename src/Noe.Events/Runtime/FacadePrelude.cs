@@ -1311,17 +1311,10 @@ internal static class FacadePrelude
 
   const TypedArray = getPrototypeOf(Int8Array), typedArrayProto = TypedArray.prototype;
   const typedLengthOf = getOwnPropertyDescriptor(typedArrayProto, 'length').get;
-  const typedBufferOf = getOwnPropertyDescriptor(typedArrayProto, 'buffer').get;
   const typedTagOf = getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag).get;
   const nativeTypedFill = typedArrayProto.fill;
-  const bufferDetachedDesc = getOwnPropertyDescriptor(arrayBufferProto, 'detached');
-  const bufferDetachedOf = bufferDetachedDesc !== undefined ? bufferDetachedDesc.get : undefined;
   const isTypedArray = (v) => {
     try { apply(typedLengthOf, v, []); return true; } catch (e) { return false; }
-  };
-  const isDetachedTypedArray = (ta) => {
-    if (typeof bufferDetachedOf !== 'function') return false;
-    try { return !!apply(bufferDetachedOf, apply(typedBufferOf, ta, noArgs), noArgs); } catch (e) { return false; }
   };
 
   // An array-like read through its prototype chain with its length read once and pinned, and no @@iterator.
@@ -1391,11 +1384,11 @@ internal static class FacadePrelude
               refuse(what, length * bytesPerElement);
               if (new.target === Guarded && plainElements(source)) {
                 args[0] = pinnedArrayLike(source, length);
-              } else if (isEmptyArrayLike(source)) {
-                return initEmptyTypedArray(construct(Native, [length], new.target), length);
               } else {
-                // Allocate the target directly (no scratch list) and assign element-by-element in metered script.
+                // Allocate the target directly (no scratch list); check isEmptyArrayLike after construction so a
+                // custom new.target.prototype getter cannot populate source between check and fill.
                 const target = construct(Native, [length], new.target);
+                if (isEmptyArrayLike(source)) return initEmptyTypedArray(target, length);
                 for (let k = 0; k < length; k++) target[k] = source[k];
                 return target;
               }
@@ -1423,6 +1416,7 @@ internal static class FacadePrelude
   // data, an identity map function makes each conversion follow a metered statement. %TypedArray%.of past two
   // values, and %TypedArray%.prototype.set from anything but a typed array or such an array, set each element here.
   const nativeTypedFrom = TypedArray.from, nativeTypedOf = TypedArray.of, nativeTypedSet = typedArrayProto.set;
+  const emptyFrozenArray = freeze(newList());
   const typedValues = typedArrayProto[iteratorKey];
   const identity = function (value) { return value; };
   const typedStatics = {
@@ -1440,18 +1434,16 @@ internal static class FacadePrelude
 
       const obj = toObjectOf(source);
       const len = toLength(obj.length);
-      if (mapFn === undefined && len <= allocLimit && isEmptyArrayLike(obj)) {
-        if (!isConstructor(this)) throw new TypeErr(what + ': this is not a constructor');
-        const target = construct(this, [len]);
-        if (apply(typedLengthOf, target, noArgs) < len) throw new TypeErr(what + ': the constructor made a typed array shorter than ' + len);
-        return initEmptyTypedArray(target, len);
-      }
       if (!isConstructor(this)) throw new TypeErr(what + ': this is not a constructor');
       const target = construct(this, [len]);
+      // Validate non-detached / in-bounds target (including len === 0 and resized buffers) in O(1) with no user code.
+      if (typeof nativeTypedSet === 'function') apply(nativeTypedSet, target, [emptyFrozenArray, 0]);
       if (apply(typedLengthOf, target, noArgs) < len) throw new TypeErr(what + ': the constructor made a typed array shorter than ' + len);
       if (mapFn !== undefined) {
         const mapping = stepped(mapFn, 2);
         for (let k = 0; k < len; k++) target[k] = apply(mapping, thisArg, [obj[k], k]);
+      } else if (isEmptyArrayLike(obj)) {
+        return initEmptyTypedArray(target, len);
       } else {
         for (let k = 0; k < len; k++) target[k] = obj[k];
       }
@@ -1479,7 +1471,7 @@ internal static class FacadePrelude
       if (!isObject(source) || isTypedArray(source) || plainElements(source)) {
         return apply(nativeTypedSet, this, [source, targetOffset]);
       }
-      if (isDetachedTypedArray(this)) throw new TypeErr(what + ': attempting to access detached ArrayBuffer');
+      apply(nativeTypedSet, this, [emptyFrozenArray, 0]);
       const targetLength = apply(typedLengthOf, this, noArgs);
       const srcLength = toLength(source.length);
       if (targetOffset === Infinity || srcLength + targetOffset > targetLength) throw new RangeErr(what + ': offset is out of bounds');
@@ -2439,26 +2431,27 @@ internal static class FacadePrelude
 
             const long maxCountMs = 150;
             var max = arguments[2].IsNumber() ? arguments[2].AsNumber() : 0;
+            if (double.IsNaN(max) || max < 0)
+            {
+                return -1;
+            }
+
             var deadline = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * maxCountMs / 1000);
             long count = 0;
             foreach (var _ in regex.Value.EnumerateMatches(arguments[1].AsString()))
             {
-                if (++count > max)
+                if (++count > max || Stopwatch.GetTimestamp() >= deadline)
                 {
-                    return count;
+                    return max + 1;
                 }
 
                 if (count <= 64 || (count & 255) == 0)
                 {
                     _engine.Constraints.Check();
-                    if (Stopwatch.GetTimestamp() >= deadline)
-                    {
-                        return max + 1;
-                    }
                 }
             }
 
-            return count;
+            return Stopwatch.GetTimestamp() >= deadline ? max + 1 : count;
         }
 
         private static bool HasLookaround(string source) =>
@@ -2731,17 +2724,17 @@ internal static class FacadePrelude
                     return false;
                 }
 
-                var protoKeys = _objectPrototype.GetOwnPropertyKeys();
-                if (protoKeys.Count > 64)
+                var protoCount = 0;
+                foreach (var (key, _) in _objectPrototype.GetOwnProperties())
                 {
-                    return false;
-                }
-
-                for (var i = 0; i < protoKeys.Count; i++)
-                {
-                    if (protoKeys[i].IsString())
+                    if (++protoCount > 64)
                     {
-                        var keyText = protoKeys[i].AsString();
+                        return false;
+                    }
+
+                    if (key.IsString())
+                    {
+                        var keyText = key.AsString();
                         if (keyText.Length > 0 && char.IsAsciiDigit(keyText[0]))
                         {
                             return false;
@@ -2750,13 +2743,16 @@ internal static class FacadePrelude
                 }
             }
 
-            var keys = obj.GetOwnPropertyKeys();
-            if (keys.Count == 0)
+            var ownCount = 0;
+            foreach (var (key, desc) in obj.GetOwnProperties())
             {
-                return true;
+                if (++ownCount > 1 || key != LengthKey || !desc.IsDataDescriptor())
+                {
+                    return false;
+                }
             }
 
-            return keys.Count == 1 && keys[0] == LengthKey && obj.GetOwnProperty(LengthKey).IsDataDescriptor();
+            return true;
         }
 
         // ArraySpeciesCreate(array, n) is new Array(n), reading only data properties.
