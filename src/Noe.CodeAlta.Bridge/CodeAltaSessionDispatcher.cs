@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using CodeAlta.Agent;
 using CodeAlta.CodexAppServer;
 using CodeAlta.Orchestration.Hosting;
 using CodeAlta.Orchestration.NoeBridge;
+using CodeAlta.Orchestration.Runtime;
 using Noe.Abstractions.Providers;
 using Noe.Contracts.Providers;
 using Noe.Execution.Admission;
@@ -13,13 +16,15 @@ using static CodeAlta.Orchestration.NoeBridge.NoeSessionCommandStatus;
 namespace Noe.CodeAlta.Bridge;
 
 public sealed record CodeAltaPromptRequest(ThreadId ThreadId, OwnerEpoch OwnerEpoch, string Prompt,
-    string? ProviderId = null, string? ModelId = null, CommandId? CommandId = null, bool Foreground = true);
+    string? ProviderId = null, string? ModelId = null, CommandId? CommandId = null, bool Foreground = true,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AudioFilePaths = null);
 
 /// <summary>Wire payload for admitted commands. Controls carry the target returned by GetStateAsync.</summary>
 public sealed record CodeAltaCommandPayload(string? Text = null, string? Prompt = null, string? Message = null,
-    string? ProviderId = null, string? ModelId = null, NoeSessionTarget? Target = null);
+    string? ProviderId = null, string? ModelId = null, NoeSessionTarget? Target = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AudioFilePaths = null);
 
-/// <summary>Resolve the host-owned workspace at dispatch, without accepting paths in command payloads.</summary>
+/// <summary>Resolve the host-owned working directory at dispatch. Audio paths must come from trusted server-side resolution.</summary>
 public interface ICodeAltaWorkspaceResolver
 {
     string? GetWorkingDirectory(ThreadId thread);
@@ -36,8 +41,9 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
     public async Task<AdmissionDecision> RunPromptAsync(CodeAltaPromptRequest request, CancellationToken ct = default)
     {
         if (admission is null) throw new InvalidOperationException("Register Noe command admission to submit prompts.");
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Prompt);
-        var payload = new CodeAltaCommandPayload(Prompt: request.Prompt, ProviderId: request.ProviderId, ModelId: request.ModelId);
+        if (request.AudioFilePaths is not { Count: > 0 }) ArgumentException.ThrowIfNullOrWhiteSpace(request.Prompt);
+        var payload = new CodeAltaCommandPayload(Prompt: request.Prompt, ProviderId: request.ProviderId, ModelId: request.ModelId,
+            AudioFilePaths: request.AudioFilePaths is { Count: > 0 } ? request.AudioFilePaths : null);
         var command = ThreadCommand.Create(request.CommandId ?? CommandId.New(), request.ThreadId, request.OwnerEpoch,
             ThreadCommandKind.Turn, DeliveryMode.Queue, request.Foreground,
             JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
@@ -84,6 +90,11 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             _ => input.Kind
         } : input.Kind;
         var text = payload.Text ?? payload.Prompt ?? payload.Message;
+        if (payload.AudioFilePaths is { Count: > 0 })
+        {
+            if (kind != ThreadCommandKind.Turn) return Reject("audio_requires_turn");
+            if (string.IsNullOrWhiteSpace(text)) text = "Respond to the attached voice message.";
+        }
         if (kind == ThreadCommandKind.Turn && string.IsNullOrWhiteSpace(text))
         {
             UpstreamResumeRecord? resume;
@@ -103,7 +114,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         if (kind == ThreadCommandKind.Turn)
         {
             var result = await SendAsync(new(input.ThreadId, command.OwnerEpoch, text!, payload.ProviderId, payload.ModelId,
-                input.CommandId, input.Foreground), command.AuthorityTerm, null, ct);
+                input.CommandId, input.Foreground, payload.AudioFilePaths), command.AuthorityTerm, null, ct);
             return Convert(result.Receipt);
         }
 
@@ -181,6 +192,17 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             var model = request.ModelId?.Trim() is { Length: > 0 } requested ? requested :
                 stored?.ModelId ?? await runtime.ResolveModelAsync(host, provider, ct);
             if (string.IsNullOrWhiteSpace(model)) return await FailAsync("Configure a default model or supply modelId.");
+            AgentInputItem[]? attachments = null;
+            if (request.AudioFilePaths is { Count: > 0 } paths)
+            {
+                attachments = new AgentInputItem[paths.Count];
+                for (var i = 0; i < paths.Count; i++)
+                {
+                    var path = paths[i];
+                    if (!await ValidAudioAsync(path, ct)) return await FailAsync("invalid_audio_attachment");
+                    attachments[i] = new AgentInputItem.File(Path.GetFullPath(path));
+                }
+            }
             var directory = branchFolder ?? workspaces?.GetWorkingDirectory(thread) ?? stored?.WorkingDirectory ?? options.Workspace;
             if (stored is not null && stored.WorkingDirectory != directory) return await FailAsync("thread_workspace_mismatch");
             if (!Directory.Exists(directory)) return await FailAsync("workspace_missing");
@@ -225,7 +247,9 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                 }
                 compaction.Attach(session, state.Target, term);
                 operation.ThrowIfCancellationRequested();
-                var send = bridge.SubmitAsync(new(id.Value, sessionId, epoch, new NoeSessionCommand.Send(request.Prompt)));
+                var send = attachments is null
+                    ? bridge.SubmitAsync(new(id.Value, sessionId, epoch, new NoeSessionCommand.Send(request.Prompt)))
+                    : SendAudioAsync(host, new(id.Value, sessionId, request.Prompt) { Attachments = attachments }, epoch, operation);
                 try
                 {
                     var result = await send.WaitAsync(operation);
@@ -270,6 +294,50 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             }
             finally { _inFlight.TryRemove(thread, out _); }
         }
+    }
+
+    private static async Task<bool> ValidAudioAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            if (!File.Exists(path) || new FileInfo(path) is not { Length: > 0 and <= 25 * 1024 * 1024, LinkTarget: null })
+                return false;
+            var bytes = await File.ReadAllBytesAsync(path, ct);
+            var type = AgentAudioMediaTypes.TryDetect(bytes, Path.GetFileName(path));
+            return type is not null && Path.GetExtension(path).Equals(AgentAudioMediaTypes.Extension(type), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // The upstream bridge Send envelope only carries text. Keep its receipt mapping for owned file sends.
+    private static async Task<NoeSessionCommandResult> SendAudioAsync(CodeAltaHost host, OwnedTextSendRequest request,
+        long epoch, CancellationToken ct)
+    {
+        NoeSessionCommandResult Result(NoeSessionCommandStatus status, string? code, string? run = null) =>
+            new(request.ClientRequestId, request.SessionId, epoch, status, code, run);
+        if (epoch < 0 || request.ClientRequestId.Length is 0 or > 256) return Result(Failed, "invalid_command");
+        try
+        {
+            var admission = host.Commands.AdmitSend(request, ct);
+            if (admission.Receipt is not { } receipt)
+                return Result(admission.Kind switch
+                {
+                    OwnedSessionCommandAdmissionKind.Busy or OwnedSessionCommandAdmissionKind.Capacity => Busy,
+                    OwnedSessionCommandAdmissionKind.UnknownTarget => NotFound,
+                    _ => Failed
+                }, admission.Kind.ToString());
+            // The outer wait owns cancellation, aborts the tree and then drains the actual receipt.
+            var result = await receipt.Completion;
+            var status = result.Outcome == OwnedSessionCommandOutcome.Completed ? Accepted : result.Code switch
+            {
+                "compact_busy" or SessionRuntimeService.SessionInUseCode => Busy,
+                "abort_run_not_active" or "abort_run_target_unavailable" => NotFound,
+                _ => Failed
+            };
+            return Result(status, result.Code, result.RunId?.Value);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e) when (e is not OutOfMemoryException) { return Result(Failed, "command_failed"); }
     }
 
     private static ProviderSession Session(ThreadId thread, string provider, string sessionId, OwnerEpoch epoch)
