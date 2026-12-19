@@ -61,9 +61,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       tar \
       unzip \
       xz-utils \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
-RUN cat <<'EOF' > /usr/local/bin/fetch-verified
+RUN <<'SCRIPT'
+set -eu
+cat <<'EOF' > /usr/local/bin/fetch-verified
 #!/usr/bin/env bash
 set -euo pipefail
 url="$1"
@@ -83,6 +86,7 @@ if [[ -n "${expected_sha}" ]]; then
 fi
 EOF
 chmod 0755 /usr/local/bin/fetch-verified
+SCRIPT
 
 # ------------------------------------------------------------------------------
 # Stage 2: .NET 11 SDK (11.0.100) -> /opt/dotnet
@@ -100,7 +104,13 @@ RUN mkdir -p /opt/dotnet \
       "${DOTNET_SDK_SHA256}" \
       "${REQUIRE_PINNED_DIGESTS}" \
     && tar -xzf /tmp/dotnet-sdk.tar.gz -C /opt/dotnet \
-    && rm -f /tmp/dotnet-sdk.tar.gz
+    && rm -f /tmp/dotnet-sdk.tar.gz \
+    && find /opt/dotnet -type f -name '*.pdb' -delete \
+    && find /opt/dotnet/packs -path '*/ref/*/*.xml' -type f -delete \
+    && find /opt/dotnet/sdk -type f -name '*.xml' ! -path '*/SdkResolvers/*' \
+         -exec sh -c 'for f do if grep -q "<doc>" "$f"; then rm -f "$f"; fi; done' _ {} + \
+    && find /opt/dotnet -type f -name '*.resources.dll' -delete \
+    && find /opt/dotnet/sdk -type d -empty -delete
 
 # ------------------------------------------------------------------------------
 # Stage 3: Go -> /opt/go
@@ -117,15 +127,16 @@ RUN /usr/local/bin/fetch-verified \
       "${GO_SHA256}" \
       "${REQUIRE_PINNED_DIGESTS}" \
     && tar -xzf /tmp/go.tar.gz -C /opt \
-    && rm -f /tmp/go.tar.gz
+    && rm -rf /tmp/go.tar.gz /opt/go/doc /opt/go/test /opt/go/misc
 
 # ------------------------------------------------------------------------------
-# Stage 4: Node 24 -> /opt/node
+# Stage 4: Node 24 + pnpm -> /opt/node
 # ------------------------------------------------------------------------------
 FROM downloader AS toolchain-node
 
 ARG NODE_VERSION
 ARG NODE_SHA256
+ARG PNPM_VERSION
 ARG REQUIRE_PINNED_DIGESTS
 
 RUN mkdir -p /opt/node \
@@ -135,7 +146,20 @@ RUN mkdir -p /opt/node \
       "${NODE_SHA256}" \
       "${REQUIRE_PINNED_DIGESTS}" \
     && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 \
-    && rm -f /tmp/node.tar.xz
+    && rm -f /tmp/node.tar.xz \
+    && PATH="/opt/node/bin:${PATH}" HOME=/tmp/pnpm-build npm_config_cache=/tmp/pnpm-cache \
+         /opt/node/bin/npm install -g --prefix /opt/node --no-audit --no-fund "pnpm@${PNPM_VERSION}" \
+    && rm -rf \
+         /tmp/pnpm-build \
+         /tmp/pnpm-cache \
+         /opt/node/share/doc \
+         /opt/node/share/man \
+         /opt/node/lib/node_modules/npm/man \
+         /opt/node/lib/node_modules/npm/docs/content \
+         /opt/node/lib/node_modules/npm/docs/output \
+         /opt/node/CHANGELOG.md \
+         /opt/node/README.md \
+    && find /opt/node/lib/node_modules -type f -name '*.map' -delete
 
 # ------------------------------------------------------------------------------
 # Stage 5: Bun, uv, gh, ttyd, netbird (BSD-3 client) -> /opt & /usr/local/bin
@@ -229,7 +253,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
       tar \
-    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
     && mkdir -p /opt/vendor-clis/bin
 
 # Never write build caches or credentials under /home/node.
@@ -261,6 +286,14 @@ RUN set -euo pipefail; \
         exit 1; \
       fi; \
     fi; \
+    if [[ -d /opt/vendor-clis/lib/node_modules ]]; then \
+      find /opt/vendor-clis/lib/node_modules -type f -name '*.map' -delete; \
+      find /opt/vendor-clis/lib/node_modules -type d \
+        \( -name 'test' -o -name 'tests' -o -name '__tests__' -o -name 'docs' \) \
+        ! -path '*/dist/*' ! -path '*/build/*' ! -path '*/lib/*' \
+        ! -path '*/@types/*' ! -path '*/@mariozechner/pi-coding-agent/docs' \
+        -prune -exec rm -rf {} +; \
+    fi; \
     rm -rf "${HOME}" "${npm_config_cache}"
 
 # ------------------------------------------------------------------------------
@@ -278,11 +311,10 @@ ARG REQUIRE_PINNED_DIGESTS
 COPY --from=toolchain-dotnet /opt/dotnet /opt/dotnet
 WORKDIR /src
 
-RUN mkdir -p /opt/noe/bin
-
 # Build context copy is optional in prebuilt tarball flows; mount source read-only when enabled.
 RUN --mount=type=bind,source=.,target=/repo,ro \
     set -euo pipefail; \
+    mkdir -p /opt/noe/bin; \
     if [[ "${BUILD_NOE_FROM_SOURCE}" == "true" ]]; then \
       export HOME=/tmp/noe-build-home; \
       export DOTNET_CLI_HOME=/tmp/noe-build-home/.dotnet; \
@@ -300,7 +332,10 @@ RUN --mount=type=bind,source=.,target=/repo,ro \
         --no-self-contained \
         -p:ArtifactsPath=/tmp/noe-artifacts \
         -p:PublishReadyToRun=true \
+        -p:DebugType=None \
+        -p:DebugSymbols=false \
         -o /opt/noe/bin; \
+      rm -f /opt/noe/bin/*.pdb; \
       chmod 0755 /opt/noe/bin/noe; \
       rm -rf "${HOME}" /tmp/noe-artifacts; \
     elif [[ -n "${NOE_BIN_URL}" ]]; then \
@@ -339,7 +374,9 @@ LABEL org.opencontainers.image.title="Noe Sandbox (default / gVisor)" \
       dev.noe.runtime="default" \
       dev.noe.home-schema-version="${NOE_HOME_SCHEMA_VERSION}"
 
-# OS baseline packages + build-essential + Python 3 + git + search/JSON utilities
+# OS baseline packages + build-essential + Python 3 + git + search/JSON utilities,
+# strip docs/manpages/non-English locales, and create UID/GID 1000 `node` user
+# WITHOUT populating /home/node (Agent 37 mounts over /home/node).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bash \
       build-essential \
@@ -362,15 +399,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       unzip \
       xz-utils \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
-    && rm -rf /var/lib/apt/lists/*
-
-# Create UID/GID 1000 `node` user WITHOUT populating /home/node (Agent 37 mounts over /home/node).
-RUN groupadd --gid 1000 node \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/man/* /usr/share/info/* \
+    && find /usr/share/doc -depth -type f ! -name copyright -delete \
+    && find /usr/share/doc -empty -delete \
+    && find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' ! -name 'C*' ! -name 'locale.alias' -exec rm -rf {} + \
+    && groupadd --gid 1000 node \
     && useradd --no-create-home --uid 1000 --gid 1000 --home-dir /home/node --shell /bin/bash node \
     && mkdir -p /home/node \
     && chown 1000:1000 /home/node
 
-# Copy toolchains strictly under /opt and /usr/local
+# Copy toolchains strictly under /opt and /usr/local (Node stage already includes pnpm)
 COPY --from=toolchain-dotnet /opt/dotnet /opt/dotnet
 COPY --from=toolchain-go /opt/go /opt/go
 COPY --from=toolchain-node /opt/node /opt/node
@@ -378,79 +417,6 @@ COPY --from=toolchain-tools /opt/bun /opt/bun
 COPY --from=toolchain-tools /opt/tools /usr/local
 COPY --from=vendor-clis /opt/vendor-clis /opt/vendor-clis
 COPY --from=noe-dist /opt/noe/bin /opt/noe/bin
-
-# Install pnpm globally under /opt/node (credential-free, cache redirected to /tmp)
-RUN HOME=/tmp/pnpm-build npm_config_cache=/tmp/pnpm-cache \
-      /opt/node/bin/npm install -g --prefix /opt/node --no-audit --no-fund "pnpm@${PNPM_VERSION}" \
-    && rm -rf /tmp/pnpm-build /tmp/pnpm-cache
-
-# Prepare baked defaults under /opt/noe/defaults and versioned home migrations
-RUN mkdir -p \
-      /opt/noe/bin \
-      /opt/noe/defaults/project-skeleton \
-      /opt/noe/home-migrations \
-    && printf '%s\n' "${NOE_HOME_SCHEMA_VERSION}" > /opt/noe/defaults/VERSION
-
-RUN cat <<'EOF' > /opt/noe/defaults/.gitconfig.template
-[core]
-  autocrlf = input
-  fileMode = true
-[init]
-  defaultBranch = main
-[pull]
-  ff = only
-[safe]
-  directory = /home/node/repos/*
-  directory = /home/node/worktrees/*
-EOF
-
-RUN cat <<'EOF' > /opt/noe/defaults/.bashrc.noe
-export DOTNET_ROOT="/opt/dotnet"
-export DOTNET_CLI_HOME="${HOME}/.caches/dotnet"
-export NUGET_PACKAGES="${HOME}/.caches/nuget"
-export DOTNET_CLI_TELEMETRY_OPTOUT="1"
-export DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1"
-export GOROOT="/opt/go"
-export GOPATH="${HOME}/.caches/go"
-export GOMODCACHE="${HOME}/.caches/go/pkg/mod"
-export GOCACHE="${HOME}/.caches/go-build"
-export BUN_INSTALL="/opt/bun"
-export PNPM_HOME="${HOME}/.caches/pnpm"
-export npm_config_cache="${HOME}/.caches/npm"
-export UV_CACHE_DIR="${HOME}/.caches/uv"
-export PIP_CACHE_DIR="${HOME}/.caches/pip"
-export XDG_CACHE_HOME="${HOME}/.caches"
-export PATH="/opt/noe/bin:/opt/vendor-clis/bin:/opt/dotnet:/opt/go/bin:/opt/node/bin:/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-EOF
-
-RUN cat <<'EOF' > /opt/noe/home-migrations/0001-base-layout.sh
-#!/usr/bin/env bash
-set -euo pipefail
-mkdir -p \
-  "${NOE_HOME}/repos" \
-  "${NOE_HOME}/worktrees" \
-  "${NOE_HOME}/.caches" \
-  "${NOE_HOME}/.noe/state" \
-  "${NOE_HOME}/.noe/netbird" \
-  "${NOE_HOME}/.noe/projects"
-chmod 0700 "${NOE_HOME}/.noe/netbird" "${NOE_HOME}/.noe/projects"
-EOF
-chmod 0755 /opt/noe/home-migrations/0001-base-layout.sh
-
-RUN printf '{"runtimeType":"default","arch":"linux/amd64","homeSchemaVersion":"%s","vendorClisIncluded":%s,"toolchains":{"dotnet":"%s","go":"%s","node":"%s","pnpm":"%s","bun":"%s","uv":"%s","gh":"%s","ttyd":"%s","netbird":"%s"}}\n' \
-      "${NOE_HOME_SCHEMA_VERSION}" \
-      "${INSTALL_VENDOR_CLIS}" \
-      "${DOTNET_SDK_VERSION}" \
-      "${GO_VERSION}" \
-      "${NODE_VERSION}" \
-      "${PNPM_VERSION}" \
-      "${BUN_VERSION}" \
-      "${UV_VERSION}" \
-      "${GH_VERSION}" \
-      "${TTYD_VERSION}" \
-      "${NETBIRD_VERSION}" \
-    > /opt/noe/image-meta.json
-
 COPY --chmod=0755 docker/entrypoint.sh /opt/noe/bin/entrypoint.sh
 
 # Runtime environment: caches and state directed to persistent disk (/home/node)
@@ -480,9 +446,79 @@ ENV DOTNET_ROOT=/opt/dotnet \
     NOE_RUN_AS_USER=node \
     PATH="/opt/noe/bin:/opt/vendor-clis/bin:/opt/dotnet:/opt/go/bin:/opt/node/bin:/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# Verify /home/node was not polluted during build (Agent 37 mounts persistent disk here).
-RUN test -z "$(ls -A /home/node 2>/dev/null || true)" \
-    || { echo "ERROR: /home/node must stay empty in the golden image (Astra H10)" >&2; exit 1; }
+# Prepare baked defaults under /opt/noe/defaults, versioned home migrations, image metadata,
+# and verify /home/node was not polluted during build (Agent 37 mounts persistent disk here).
+RUN <<'SCRIPT'
+set -eu
+mkdir -p \
+  /opt/noe/bin \
+  /opt/noe/defaults/project-skeleton \
+  /opt/noe/home-migrations
+printf '%s\n' "${NOE_HOME_SCHEMA_VERSION}" > /opt/noe/defaults/VERSION
+
+cat <<'EOF' > /opt/noe/defaults/.gitconfig.template
+[core]
+  autocrlf = input
+  fileMode = true
+[init]
+  defaultBranch = main
+[pull]
+  ff = only
+[safe]
+  directory = /home/node/repos/*
+  directory = /home/node/worktrees/*
+EOF
+
+cat <<'EOF' > /opt/noe/defaults/.bashrc.noe
+export DOTNET_ROOT="/opt/dotnet"
+export DOTNET_CLI_HOME="${HOME}/.caches/dotnet"
+export NUGET_PACKAGES="${HOME}/.caches/nuget"
+export DOTNET_CLI_TELEMETRY_OPTOUT="1"
+export DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1"
+export GOROOT="/opt/go"
+export GOPATH="${HOME}/.caches/go"
+export GOMODCACHE="${HOME}/.caches/go/pkg/mod"
+export GOCACHE="${HOME}/.caches/go-build"
+export BUN_INSTALL="/opt/bun"
+export PNPM_HOME="${HOME}/.caches/pnpm"
+export npm_config_cache="${HOME}/.caches/npm"
+export UV_CACHE_DIR="${HOME}/.caches/uv"
+export PIP_CACHE_DIR="${HOME}/.caches/pip"
+export XDG_CACHE_HOME="${HOME}/.caches"
+export PATH="/opt/noe/bin:/opt/vendor-clis/bin:/opt/dotnet:/opt/go/bin:/opt/node/bin:/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+EOF
+
+cat <<'EOF' > /opt/noe/home-migrations/0001-base-layout.sh
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p \
+  "${NOE_HOME}/repos" \
+  "${NOE_HOME}/worktrees" \
+  "${NOE_HOME}/.caches" \
+  "${NOE_HOME}/.noe/state" \
+  "${NOE_HOME}/.noe/netbird" \
+  "${NOE_HOME}/.noe/projects"
+chmod 0700 "${NOE_HOME}/.noe/netbird" "${NOE_HOME}/.noe/projects"
+EOF
+chmod 0755 /opt/noe/home-migrations/0001-base-layout.sh
+
+printf '{"runtimeType":"default","arch":"linux/amd64","homeSchemaVersion":"%s","vendorClisIncluded":%s,"toolchains":{"dotnet":"%s","go":"%s","node":"%s","pnpm":"%s","bun":"%s","uv":"%s","gh":"%s","ttyd":"%s","netbird":"%s"}}\n' \
+  "${NOE_HOME_SCHEMA_VERSION}" \
+  "${INSTALL_VENDOR_CLIS}" \
+  "${DOTNET_SDK_VERSION}" \
+  "${GO_VERSION}" \
+  "${NODE_VERSION}" \
+  "${PNPM_VERSION}" \
+  "${BUN_VERSION}" \
+  "${UV_VERSION}" \
+  "${GH_VERSION}" \
+  "${TTYD_VERSION}" \
+  "${NETBIRD_VERSION}" \
+  > /opt/noe/image-meta.json
+
+test -z "$(ls -A /home/node 2>/dev/null || true)" \
+  || { echo "ERROR: /home/node must stay empty in the golden image (Astra H10)" >&2; exit 1; }
+SCRIPT
 
 # Keep WORKDIR outside /home/node so child builds never accidentally pollute the mount path.
 WORKDIR /opt/noe

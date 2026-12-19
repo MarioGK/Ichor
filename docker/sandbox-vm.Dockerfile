@@ -53,18 +53,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       docker-ce \
       docker-ce-cli \
       docker-compose-plugin \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/man/* /usr/share/info/* \
+    && find /usr/share/doc -depth -type f ! -name copyright -delete \
+    && find /usr/share/doc -empty -delete \
+    && find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' ! -name 'C*' ! -name 'locale.alias' -exec rm -rf {} +
 
 # Configure Docker daemon to store images, layers, containers, and volumes on persistent disk.
 COPY docker/docker-daemon.json /etc/docker/daemon.json
-
-# Configure standalone containerd root on persistent disk as well (never writable overlay).
-RUN mkdir -p /etc/containerd \
-    && cat <<EOF > /etc/containerd/config.toml
-version = 2
-root = "${DOCKER_DATA_ROOT}/containerd"
-state = "/run/containerd"
-EOF
 
 # Install Playwright under /opt/playwright and bake headless Chromium under /opt/noe/defaults/ms-playwright
 # (NEVER inside /home/node; entrypoint.sh seeds /home/node/.caches/ms-playwright on first boot).
@@ -79,25 +75,41 @@ RUN set -euo pipefail; \
       /opt/playwright/node_modules/.bin/playwright install chromium; \
     fi; \
     ln -sf /opt/playwright/node_modules/.bin/playwright /usr/local/bin/playwright; \
-    rm -rf "${HOME}" "${npm_config_cache}" /var/lib/apt/lists/*
+    find /opt/playwright/node_modules -type f -name '*.map' -delete; \
+    apt-get clean; \
+    rm -rf "${HOME}" "${npm_config_cache}" /var/lib/apt/lists/* /var/cache/apt/* /usr/share/man/* /usr/share/info/*; \
+    find /usr/share/doc -depth -type f ! -name copyright -delete; \
+    find /usr/share/doc -empty -delete; \
+    find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' ! -name 'C*' ! -name 'locale.alias' -exec rm -rf {} +
 
-# Record VM layer metadata under /opt/noe (preserving base image-meta.json).
-RUN printf '{"runtimeType":"vm","arch":"linux/amd64","dockerDataRoot":"%s","playwrightVersion":"%s","chromiumBaked":%s,"playwrightBrowsersPath":"/home/node/.caches/ms-playwright","playwrightDefaultsDir":"/opt/noe/defaults/ms-playwright"}\n' \
-      "${DOCKER_DATA_ROOT}" \
-      "${PLAYWRIGHT_VERSION}" \
-      "${BAKE_CHROMIUM}" \
-    > /opt/noe/image-meta-vm.json
-
-# Runtime environment for persistent-disk Docker & Playwright storage
+# Runtime environment for persistent-disk Docker & Playwright storage (preserves NOE_RUN_AS_USER=node)
 ENV NOE_RUNTIME_TYPE=vm \
     NOE_ENABLE_DOCKERD=auto \
-    DOCKER_DATA_ROOT=/home/node/.docker-data \
+    NOE_RUN_AS_USER=node \
+    DOCKER_DATA_ROOT=${DOCKER_DATA_ROOT} \
     PLAYWRIGHT_BROWSERS_PATH=/home/node/.caches/ms-playwright \
     NOE_PLAYWRIGHT_DEFAULTS_DIR=/opt/noe/defaults/ms-playwright
 
-# Verify /home/node was not polluted during build.
-RUN test -z "$(ls -A /home/node 2>/dev/null || true)" \
-    || { echo "ERROR: /home/node must stay empty in the golden image (Astra H10)" >&2; exit 1; }
+# Configure standalone containerd root on persistent disk, record VM metadata under /opt/noe,
+# and verify /home/node was not polluted during build (Astra H10).
+RUN <<'SCRIPT'
+set -euo pipefail
+mkdir -p /etc/containerd
+cat <<EOF > /etc/containerd/config.toml
+version = 2
+root = "${DOCKER_DATA_ROOT}/containerd"
+state = "/run/containerd"
+EOF
+
+printf '{"runtimeType":"vm","arch":"linux/amd64","dockerDataRoot":"%s","playwrightVersion":"%s","chromiumBaked":%s,"playwrightBrowsersPath":"/home/node/.caches/ms-playwright","playwrightDefaultsDir":"/opt/noe/defaults/ms-playwright"}\n' \
+  "${DOCKER_DATA_ROOT}" \
+  "${PLAYWRIGHT_VERSION}" \
+  "${BAKE_CHROMIUM}" \
+  > /opt/noe/image-meta-vm.json
+
+test -z "$(ls -A /home/node 2>/dev/null || true)" \
+  || { echo "ERROR: /home/node must stay empty in the golden image (Astra H10)" >&2; exit 1; }
+SCRIPT
 
 WORKDIR /opt/noe
 EXPOSE 18420

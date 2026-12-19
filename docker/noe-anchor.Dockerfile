@@ -36,7 +36,11 @@ RUN set -eux; \
         -c Release \
         -r "${rid}" \
         --no-self-contained \
-        -o /app/publish
+        -p:PublishReadyToRun=true \
+        -p:DebugType=None \
+        -p:DebugSymbols=false \
+        -o /app/publish; \
+    rm -f /app/publish/*.pdb
 
 # ---------------------------------------------------------------------------
 # Stage 2: Minimal runtime image with non-root `noe` user and NetBird CLI
@@ -53,7 +57,8 @@ LABEL org.opencontainers.image.title="noe-anchor" \
       org.opencontainers.image.source="https://github.com/MarioGK/Noe" \
       org.opencontainers.image.licenses="MIT"
 
-# Install runtime utilities and the unmodified BSD-3 NetBird client CLI only.
+# Install runtime utilities and the unmodified BSD-3 NetBird client CLI only,
+# strip docs/manpages, and create non-root `noe` user (fixed UID/GID 10001).
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
@@ -73,10 +78,10 @@ RUN set -eux; \
         apt-get install -y --no-install-recommends netbird; \
     fi; \
     apt-get purge -y --auto-remove gnupg; \
-    rm -rf /var/lib/apt/lists/*
-
-# Create non-root `noe` user (fixed UID/GID 10001 avoids colliding with distro defaults).
-RUN set -eux; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/man/* /usr/share/info/*; \
+    find /usr/share/doc -depth -type f ! -name copyright -delete; \
+    find /usr/share/doc -empty -delete; \
     groupadd --system --gid 10001 noe; \
     useradd --system --uid 10001 --gid noe --home-dir /data --shell /usr/sbin/nologin noe; \
     mkdir -p /data /app; \
