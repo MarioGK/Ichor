@@ -28,11 +28,13 @@ public sealed record CodeAltaCommandPayload(string? Text = null, string? Prompt 
 public interface ICodeAltaWorkspaceResolver
 {
     string? GetWorkingDirectory(ThreadId thread);
+    WorkspaceId? GetWorkspaceId(ThreadId thread) => null;
 }
 
 public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, CodeAltaRuntimeHostedService runtime,
     CodeAltaThreadSessionStore store, CodeAltaSessionEventPump pump, CodeAltaCompactionSessionSource compaction,
-    ICommandAdmissionService? admission = null, ICodeAltaWorkspaceResolver? workspaces = null) : ISessionBridgeDispatcher
+    ICommandAdmissionService? admission = null, ICodeAltaWorkspaceResolver? workspaces = null,
+    CodeAltaTeamRuntimePool? teams = null) : ISessionBridgeDispatcher
 {
     private readonly ConcurrentDictionary<ThreadId, CommandId> _inFlight = new();
     private readonly SemaphoreSlim _projects = new(1);
@@ -50,9 +52,16 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         return await admission.AdmitAsync(command, ct);
     }
 
+    private Task<CodeAltaTeamRuntimePool.TeamHostLease?> AcquireTeamAsync(ThreadId thread, CancellationToken ct) =>
+        teams is not null && workspaces?.GetWorkspaceId(thread) is { } workspace
+            ? teams.TryGetConfiguredHostAsync(workspace, ct)
+            : Task.FromResult<CodeAltaTeamRuntimePool.TeamHostLease?>(null);
+
     public async Task<NoeSessionState?> GetStateAsync(ThreadId threadId, CancellationToken ct = default)
     {
-        if (runtime.Current?.NoeBridge is not { } bridge || await store.GetAsync(threadId, ct) is not { } row) return null;
+        if (await store.GetAsync(threadId, ct) is not { } row) return null;
+        using var lease = await AcquireTeamAsync(threadId, ct);
+        if ((lease?.Host ?? runtime.Current)?.NoeBridge is not { } bridge) return null;
         return await bridge.GetStateAsync(row.SessionId, ct);
     }
 
@@ -124,7 +133,8 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         if (target is null && kind != ThreadCommandKind.Detach) return Reject("exact_target_required");
         var row = await store.GetAsync(input.ThreadId, ct);
         if (row is null) return Reject("session_missing") with { Status = SessionBridgeStatus.NotFound };
-        var host = await runtime.GetHostAsync(ct);
+        using var lease = await AcquireTeamAsync(input.ThreadId, ct);
+        var host = lease?.Host ?? await runtime.GetHostAsync(ct);
         var bridge = host.NoeBridge!;
         NoeSessionCommand action = kind switch
         {
@@ -151,7 +161,11 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                 return new(input.CommandId.Value, row.SessionId, command.OwnerEpoch.Value, SessionBridgeStatus.NotFound, "target_unavailable");
             var session = Session(row.ThreadId, row.ProviderId!, row.SessionId, command.OwnerEpoch);
             var result = await pump.RunAsync(bridge, session, input.CommandId, token => bridge.SubmitAsync(envelope, token), ct);
-            if (result.Receipt.Status == Accepted && action is NoeSessionCommand.Close) compaction.Detach(input.ThreadId);
+            if (result.Receipt.Status == Accepted && action is NoeSessionCommand.Close)
+            {
+                if (lease is null) compaction.Detach(input.ThreadId);
+                else teams!.Detach(lease, input.ThreadId);
+            }
             return Convert(result.Receipt);
         }
         finally { _inFlight.TryRemove(input.ThreadId, out _); }
@@ -169,15 +183,19 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             new(new(id.Value, sessionId, epoch, status, code), "", default);
 
         CodeAltaHost? branchHost = null;
+        CodeAltaTeamRuntimePool.TeamHostLease? lease = null;
         if (!_inFlight.TryAdd(thread, id)) return Reject("session_busy", Busy);
         try
         {
-            var host = await runtime.GetHostAsync(ct);
+            lease = await AcquireTeamAsync(thread, ct);
+            var host = lease?.Host ?? await runtime.GetHostAsync(ct);
             var bridge = host.NoeBridge!;
             var stored = await store.GetAsync(thread, ct);
             sessionId = stored?.SessionId ?? Guid.CreateVersion7().ToString("D");
-            var key = CodeAltaProviderConfiguration.Canonical(request.ProviderId) ?? stored?.ProviderId ??
-                options.DefaultProvider ?? runtime.GetReadiness().DefaultProvider;
+            var key = lease is null
+                ? CodeAltaProviderConfiguration.Canonical(request.ProviderId) ?? stored?.ProviderId ??
+                    options.DefaultProvider ?? runtime.GetReadiness().DefaultProvider
+                : request.ProviderId?.Trim().ToLowerInvariant() ?? stored?.ProviderId ?? lease.Readiness.DefaultProvider;
             var session = Session(thread, key ?? "unconfigured", sessionId, request.OwnerEpoch);
             async Task<PumpResult> FailAsync(string code)
             {
@@ -187,10 +205,13 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             if (key is null || !host.ModelProviderRegistry.TryGetProvider(new(key), out var provider) || !provider.IsEnabled)
                 return await FailAsync(CodeAltaProviderConfiguration.Missing(key));
             if (stored is not null && stored.ProviderId != key) return await FailAsync("thread_provider_mismatch");
-            if (runtime.NeedsCodexLogin(key))
+            if (lease is null && runtime.NeedsCodexLogin(key))
                 return await FailAsync("Sign in to Codex CLI using the Noe-managed codealta/codex home.");
             var model = request.ModelId?.Trim() is { Length: > 0 } requested ? requested :
-                stored?.ModelId ?? await runtime.ResolveModelAsync(host, provider, ct);
+                stored?.ModelId ?? (lease is null ? await runtime.ResolveModelAsync(host, provider, ct) :
+                    key == lease.Readiness.DefaultProvider ? lease.Readiness.DefaultModel : provider.DefaultModelId);
+            if (lease is not null && (model is null || !provider.ModelVisibility.Shows(model)))
+                return await FailAsync("Model unavailable for this team.");
             if (string.IsNullOrWhiteSpace(model)) return await FailAsync("Configure a default model or supply modelId.");
             AgentInputItem[]? attachments = null;
             if (request.AudioFilePaths is { Count: > 0 } paths)
@@ -203,10 +224,17 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                     attachments[i] = new AgentInputItem.File(Path.GetFullPath(path));
                 }
             }
-            var directory = branchFolder ?? workspaces?.GetWorkingDirectory(thread) ?? stored?.WorkingDirectory ?? options.Workspace;
+            var directory = branchFolder ?? workspaces?.GetWorkingDirectory(thread) ?? stored?.WorkingDirectory ??
+                (lease is null ? options.Workspace : Path.Combine(host.CatalogOptions.GlobalRoot, "workspace"));
             if (stored is not null && stored.WorkingDirectory != directory) return await FailAsync("thread_workspace_mismatch");
             if (!Directory.Exists(directory)) return await FailAsync("workspace_missing");
             var row = new CodeAltaThreadSession(thread, sessionId, directory, key, model, stored?.LastRunId, DateTimeOffset.UtcNow);
+
+            void Attach(NoeSessionTarget target)
+            {
+                if (lease is null) compaction.Attach(session, target, term);
+                else teams!.Attach(lease, session, target, term);
+            }
 
             async Task<NoeSessionCommandResult> ExecuteAsync(CancellationToken operation)
             {
@@ -245,7 +273,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                     descriptor.ModelId = model;
                     await host.RuntimeService.PersistSessionLocalStateAsync(descriptor, ct);
                 }
-                compaction.Attach(session, state.Target, term);
+                Attach(state.Target);
                 operation.ThrowIfCancellationRequested();
                 var send = attachments is null
                     ? bridge.SubmitAsync(new(id.Value, sessionId, epoch, new NoeSessionCommand.Send(request.Prompt)))
@@ -258,7 +286,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                         await host.RuntimeService.WhenSettledAsync(sessionId, operation);
                         // A model change can reattach the session during send.
                         var settled = await bridge.GetStateAsync(sessionId, ct);
-                        if (settled.Target is { } target) compaction.Attach(session, target, term);
+                        if (settled.Target is { } target) Attach(target);
                     }
                     return result;
                 }
@@ -275,6 +303,13 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             var pumped = await pump.RunAsync(bridge, session, id, ExecuteAsync, ct, model, request.Foreground, budget);
             if (pumped.Receipt.RunId is { } run)
                 await store.SaveAsync(row with { LastRunId = run, UpdatedAt = DateTimeOffset.UtcNow });
+            // Completion can start another worker on this team. Drain the reader and release the
+            // lease first so a concurrent credential rotation can finish before that worker starts.
+            if (!isolated && pumped.Receipt.Status == Accepted)
+            {
+                lease?.Dispose();
+                await pump.ReportSettledAsync(session, id, ct);
+            }
             return pumped;
         }
         finally
@@ -284,7 +319,8 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                 // Release the isolated attachment before another command can claim the thread. Keep its journal mapping.
                 if (branchHost is not null)
                 {
-                    compaction.Detach(thread);
+                    if (lease is null) compaction.Detach(thread);
+                    else teams!.Detach(lease, thread);
                     await branchHost.RuntimeService.WhenSettledAsync(sessionId, CancellationToken.None);
                     var closed = await branchHost.NoeBridge!.SubmitAsync(new(Guid.NewGuid().ToString("D"), sessionId,
                         epoch, new NoeSessionCommand.Close()));
@@ -292,7 +328,11 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                         throw new InvalidOperationException($"Could not close isolated CodeAlta session ({closed.Status}).");
                 }
             }
-            finally { _inFlight.TryRemove(thread, out _); }
+            finally
+            {
+                lease?.Dispose();
+                _inFlight.TryRemove(thread, out _);
+            }
         }
     }
 

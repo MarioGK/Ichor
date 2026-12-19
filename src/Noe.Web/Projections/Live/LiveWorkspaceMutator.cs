@@ -10,7 +10,7 @@ using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
 namespace Noe.Web.Projections.Live;
 
 internal sealed record LiveTurnOptions(string? ProviderId = null, string? ModelId = null,
-    string[]? VoiceSnippetIds = null, bool? AutoTriage = null, string? PreparedPrompt = null)
+    string[]? VoiceSnippetIds = null, bool? AutoTriage = null, string? PreparedPrompt = null, string? VoiceTier = null)
 {
     internal string[] ResolveAudio(VoiceSnippetStore? snippets, WorkspaceId workspace)
     {
@@ -45,6 +45,16 @@ public sealed partial class LiveWorkspaceMutator
             """));
     }
 
+    public WorkspaceId? ThreadWorkspace(ThreadId thread) =>
+        store.Read(db => db.Thread(thread.Value)?.Workspace);
+
+    public bool HasTeamProviders(WorkspaceId? workspace) => store.Read(db => db.Number("""
+        SELECT EXISTS(SELECT 1 FROM app_team_subscriptions WHERE enabled=1 AND ($0 IS NULL OR workspace_id=$0))
+        """, workspace?.Value) != 0);
+
+    internal LiveThread? FailedWorker(string threadId) => store.Read(db =>
+        db.Thread(threadId) is { Holder: null, Kind: not ThreadKind.Bot, Status: ThreadStatus.Failed } worker ? worker : null);
+
     internal LiveTurnOptions TurnOptions(Unit db, string block) =>
         db.Text("SELECT options_json FROM app_live_turns WHERE message_id=$0", block) is { } json
             ? JsonSerializer.Deserialize<LiveTurnOptions>(json)! : new();
@@ -74,7 +84,9 @@ public sealed partial class LiveWorkspaceMutator
                 db.Execute("INSERT OR IGNORE INTO app_live_completions VALUES($0)", block) == 0) return null;
             int count = thread.Kind == ThreadKind.Bot ? (int)db.Number("""
                 SELECT count(*) FROM app_messages WHERE thread_id=$0 AND status='complete' AND role IN ('user','assistant') AND kind!='aside'
-                """, threadId) : 0;
+                  AND created_at_ms > coalesce((SELECT max(created_at_ms) FROM app_audit_log
+                    WHERE workspace_id=$1 AND target=$0 AND action='bot.compacted'),-1)
+                """, threadId, thread.Workspace.Value) : 0;
             return (thread, outcome, count);
         });
 
@@ -193,6 +205,7 @@ public sealed partial class LiveWorkspaceMutator
                 options = options with
                 {
                     VoiceSnippetIds = options.VoiceSnippetIds ?? saved.VoiceSnippetIds,
+                    VoiceTier = options.VoiceTier ?? saved.VoiceTier,
                     ProviderId = options.ProviderId ?? saved.ProviderId,
                     ModelId = options.ModelId ?? saved.ModelId,
                     AutoTriage = options.AutoTriage ?? saved.AutoTriage
@@ -215,9 +228,11 @@ public sealed partial class LiveWorkspaceMutator
         string block = Id("blk");
         long now = store.Now;
         db.Execute("""
-            INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,client_command_id,created_at_ms,updated_at_ms)
-            VALUES($0,$1,$2,'user',$3,$4,$5,$6,$7,$8,$9,$9)
-            """, block, threadId, t.Workspace.Value, actor.UserId.Value, actor.DisplayName, text, aside ? "aside" : mode, queue ? "queued" : "complete", command, now);
+            INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,client_command_id,created_at_ms,updated_at_ms,audio_url,voice_tier)
+            VALUES($0,$1,$2,'user',$3,$4,$5,$6,$7,$8,$9,$9,$10,$11)
+            """, block, threadId, t.Workspace.Value, actor.UserId.Value, actor.DisplayName, text, aside ? "aside" : mode, queue ? "queued" : "complete", command, now,
+            audio.Length > 0 ? "/api/voice/snippets/" + options.VoiceSnippetIds![0] : null,
+            options.VoiceTier ?? (audio.Length > 0 ? "Model Audio" : null));
         long seq = db.Number("SELECT last_insert_rowid()");
         for (int i = 0; i < attachments.Count; i++)
         {
@@ -247,7 +262,7 @@ public sealed partial class LiveWorkspaceMutator
     {
         RequireThread(db, actor, threadId);
         int changed = db.Execute("""
-            UPDATE app_messages SET status='discarded',markdown='',updated_at_ms=$3
+            UPDATE app_messages SET status='discarded',markdown='',audio_url=NULL,voice_tier=NULL,updated_at_ms=$3
             WHERE thread_id=$0 AND author_id=$1 AND (client_command_id=$2 OR message_id=$2) AND status='queued'
             """, threadId, actor.UserId.Value, message, store.Now);
         if (changed > 0)

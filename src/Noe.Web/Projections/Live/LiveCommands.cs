@@ -161,7 +161,7 @@ public static partial class NoeAppEndpoints
         }
         string? Selection(string name) => string.IsNullOrWhiteSpace(input.Get(name)) ? null :
             LiveWorkspaceMutator.Required(input.Get(name), name, 512);
-        return new(Selection("providerId"), Selection("modelId"), ids, input.GetBool("autoTriage"));
+        return new(Selection("providerId"), Selection("modelId"), ids, input.GetBool("autoTriage"), VoiceTier: Selection("voiceTier"));
     }
 
     [GeneratedRegex(@"^(?:[-*+•]|\d+[.)])\s+")]
@@ -239,7 +239,7 @@ public static partial class NoeAppEndpoints
         string? command = c.ClientCommandId ?? (queue ? promote ?? NoeConnectionIds.New() : null);
         if (command is { Length: > MaxClientCommandIdLength }) return CommandReply.Error(400, "bad_message_id");
         var dispatch = c.Services.GetRequiredService<LiveDispatch>();
-        bool configured = dispatch.Configured;
+        bool configured = !queue && !aside && await dispatch.ConfiguredAsync(c.Viewer.WorkspaceId, c.Ct);
         var posted = live.Post(c.Viewer, thread.Value, command, RequestFingerprint(c.Http.Request, c.Input), mode, text, aside,
             queue ? null : promote, attachments, configured, options);
         var t = posted.Thread;
@@ -308,7 +308,7 @@ public static partial class NoeAppEndpoints
         {
             // A provider may be running before its first delta changes the projected status.
             var dispatcher = c.Services.GetService<INoeLiveChatDispatcher>();
-            if (dispatcher is { IsConfigured: true })
+            if (dispatcher is not null && await LiveDispatch.ReadyAsync(dispatcher, t.Workspace, c.Ct))
             {
                 if (!await dispatcher.ControlThreadAsync(id, "interrupt", null, c.Ct)
                     && LiveWorkspaceMutator.RequireThread(db, c.Viewer, id).Status == ThreadStatus.Working)
@@ -319,7 +319,8 @@ public static partial class NoeAppEndpoints
         }
         else if (action is "interrupt" or "cancel" or "compact")
         {
-            if (c.Services.GetService<INoeLiveChatDispatcher>() is not { IsConfigured: true } dispatcher)
+            if (c.Services.GetService<INoeLiveChatDispatcher>() is not { } dispatcher ||
+                !await LiveDispatch.ReadyAsync(dispatcher, t.Workspace, c.Ct))
                 return CommandReply.Error(409, "provider_unconfigured");
             if (!await dispatcher.ControlThreadAsync(id, action, null, c.Ct))
                 return CommandReply.Error(409, "control_unavailable");

@@ -13,7 +13,11 @@ using CodeAlta.Plugin.Mcp;
 using CodeAlta.Plugins;
 using CodeAlta.Plugins.Abstractions;
 using Noe.Abstractions.Ui;
+using Noe.Compaction.Background;
+using Noe.Contracts.Providers;
 using Noe.Contracts.Ui;
+using AuthorityTerm = Noe.Primitives.AuthorityTerm;
+using ThreadId = Noe.Primitives.ThreadId;
 using WorkspaceId = Noe.Primitives.WorkspaceId;
 
 namespace Noe.CodeAlta.Bridge;
@@ -32,8 +36,11 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
     private readonly Lock _lifetime = new();
     private Task? _shutdown;
 
+    private sealed record Attachment(ProviderSession Session, NoeSessionTarget Target, AuthorityTerm Term);
+
     private sealed class TeamHostEntry
     {
+        internal readonly ConcurrentDictionary<ThreadId, Attachment> Attachments = new();
         internal readonly SemaphoreSlim Gate = new(1);
         internal CodeAltaHost? Host;
         internal LoopbackHarnessToolEndpoints? Endpoints;
@@ -45,7 +52,9 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
     public sealed class TeamHostLease : IDisposable
     {
         private Action? _release;
-        internal TeamHostLease(CodeAltaHost host, Action release) => (Host, _release) = (host, release);
+        internal TeamHostLease(CodeAltaHost host, CodeAltaTeamReadiness readiness, Action release) =>
+            (Host, Readiness, _release) = (host, readiness, release);
+        public CodeAltaTeamReadiness Readiness { get; }
         public CodeAltaHost Host { get; }
         public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
     }
@@ -60,7 +69,13 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
         return Path.Combine(baseOptions.Root, "teams", folder);
     }
 
-    public async Task<TeamHostLease> GetHostAsync(WorkspaceId teamId, CancellationToken ct = default)
+    public async Task<TeamHostLease> GetHostAsync(WorkspaceId teamId, CancellationToken ct = default) =>
+        (await AcquireAsync(teamId, false, ct))!;
+
+    public Task<TeamHostLease?> TryGetConfiguredHostAsync(WorkspaceId teamId, CancellationToken ct = default) =>
+        AcquireAsync(teamId, true, ct);
+
+    private async Task<TeamHostLease?> AcquireAsync(WorkspaceId teamId, bool configuredOnly, CancellationToken ct)
     {
         TeamHostEntry entry;
         lock (_lifetime)
@@ -72,18 +87,50 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
         try
         {
             lock (_lifetime) ObjectDisposedException.ThrowIf(_shutdown is not null, this);
-            if (entry.Host is null) await StartAsync(entry, teamId, ct);
+            if (entry.Host is null)
+            {
+                var providers = await subscriptions.ResolveTeamProvidersAsync(teamId, ct);
+                if (configuredOnly && providers.Count == 0) return null;
+                await StartAsync(entry, teamId, providers, ct);
+            }
+            if (configuredOnly && entry.ProviderOrder.Length == 0) return null;
+            var ready = Readiness(teamId, entry);
             lock (entry)
             {
                 if (++entry.Users == 1) entry.Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
             }
-            return new(entry.Host!, () =>
+            return new(entry.Host!, ready, () =>
             {
                 lock (entry)
                 {
                     if (--entry.Users == 0) entry.Drained!.TrySetResult();
                 }
             });
+        }
+        finally { entry.Gate.Release(); }
+    }
+
+    internal void Attach(TeamHostLease lease, ProviderSession session, NoeSessionTarget target, AuthorityTerm term) =>
+        _entries[lease.Readiness.TeamId].Attachments[session.ThreadId] = new(session, target, term);
+
+    internal void Detach(TeamHostLease lease, ThreadId thread) =>
+        _entries[lease.Readiness.TeamId].Attachments.TryRemove(thread, out _);
+
+    // A background lookup cannot start a host or follow a stale attachment through rotation.
+    internal async ValueTask<CompactionContext?> GetCurrentAsync(WorkspaceId team, ThreadId thread, CancellationToken ct)
+    {
+        if (!_entries.TryGetValue(team, out var entry) || !entry.Attachments.ContainsKey(thread)) return null;
+        await entry.Gate.WaitAsync(ct);
+        try
+        {
+            if (entry.Host is not { } host || !entry.Attachments.TryGetValue(thread, out var live)) return null;
+            var usage = await host.RuntimeService.GetUsageStateAsync(live.Session.NativeSessionId.Value, ct);
+            if (usage.CoordinatorTransitionInProgress || usage.IsRetiring || usage.IsTerminated ||
+                usage.RuntimeInstanceId != live.Target.RuntimeInstanceId || usage.AttachmentGeneration != live.Target.AttachmentGeneration ||
+                !entry.Attachments.TryGetValue(thread, out var current) || live != current) return null;
+            var observation = usage.Observation;
+            return new(live.Session, observation?.Sequence ?? 0, observation?.Window?.CurrentTokens,
+                observation?.Window?.TokenLimit, AuthorityTerm: live.Term);
         }
         finally { entry.Gate.Release(); }
     }
@@ -101,6 +148,7 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
             Task? drained;
             lock (entry) drained = entry.Drained?.Task;
             if (drained is not null) await drained;
+            entry.Attachments.Clear();
             entry.Host = null;
             var endpoints = entry.Endpoints!;
             entry.Endpoints = null;
@@ -115,13 +163,13 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
         lock (_lifetime) return new(_shutdown ??= Task.WhenAll(_entries.Values.Select(StopAsync)));
     }
 
-    private async Task StartAsync(TeamHostEntry entry, WorkspaceId team, CancellationToken ct)
+    private async Task StartAsync(TeamHostEntry entry, WorkspaceId team,
+        IReadOnlyList<ResolvedTeamProviderConfig> providers, CancellationToken ct)
     {
         var root = TeamRoot(team);
         var workspace = Path.Combine(root, "workspace");
         var codexHome = Path.Combine(root, "codex");
         var claude = Path.Combine(root, "claude");
-        var providers = await subscriptions.ResolveTeamProvidersAsync(team, ct);
         if (providers.Any(p => p.TeamId != team || p.DecryptedSecret?.Contains("${", StringComparison.Ordinal) == true))
             throw new InvalidOperationException("Invalid team provider binding.");
         var codex = providers.Where(p => p.Kind == TeamSubscriptionKind.CodexCli).ToArray();
@@ -278,8 +326,20 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
     public async Task<CodeAltaTeamReadiness> GetTeamReadinessAsync(WorkspaceId teamId, CancellationToken ct = default)
     {
         using var lease = await GetHostAsync(teamId, ct);
-        var states = lease.Host.ModelProviderInitializationService.CurrentStates;
-        var keys = _entries[teamId].ProviderOrder;
+        return lease.Readiness;
+    }
+
+    public CodeAltaTeamReadiness? CurrentReadiness(WorkspaceId team)
+    {
+        if (!_entries.TryGetValue(team, out var entry) || !entry.Gate.Wait(0)) return null;
+        try { return entry.Host is null ? null : Readiness(team, entry); }
+        finally { entry.Gate.Release(); }
+    }
+
+    private CodeAltaTeamReadiness Readiness(WorkspaceId teamId, TeamHostEntry entry)
+    {
+        var states = entry.Host!.ModelProviderInitializationService.CurrentStates;
+        var keys = entry.ProviderOrder;
         foreach (var key in keys)
         {
             var state = states.FirstOrDefault(s => s.ProviderId.Value == key);
@@ -294,4 +354,19 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
         }
         return new(teamId, keys.ToArray(), null, null, false);
     }
+}
+
+/// <summary>Read the same live attachment for both the bot trigger and the background adoption check.</summary>
+public sealed class CodeAltaLiveCompactionSessions(CodeAltaCompactionSessionSource global,
+    CodeAltaTeamRuntimePool teams, ICodeAltaWorkspaceResolver workspaces) : ICompactionSessionSource
+{
+    public async ValueTask<CompactionContext?> GetCurrentAsync(ThreadId threadId, CancellationToken ct)
+    {
+        if (workspaces.GetWorkspaceId(threadId) is { } team &&
+            await teams.GetCurrentAsync(team, threadId, ct) is { } context) return context;
+        return await global.GetCurrentAsync(threadId, ct);
+    }
+
+    public ValueTask<bool> IsUnusedAsync(PreparedCompactionHandle copy, CancellationToken ct) =>
+        global.IsUnusedAsync(copy, ct);
 }

@@ -90,11 +90,11 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
         int count = Math.Clamp(limit, 1, 500);
         long revision = db.Revision(t.Workspace);
         var rows = db.Query("""
-            SELECT message_id,seq,role,author_name,markdown,status,kind,created_at_ms FROM app_messages
+            SELECT message_id,seq,role,author_name,markdown,status,kind,created_at_ms,audio_url,voice_tier FROM app_messages
             WHERE thread_id=$0 AND seq<$1 AND status IN ('complete','streaming','failed')
             AND (kind!='aside' OR $3 OR author_id=$4) ORDER BY seq DESC LIMIT $2
             """, r => new MessageBlockProjection(r.GetString(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), null,
-                r.GetString(5) == "streaming", r.GetString(6) == "aside", r.GetString(5) != "streaming", r.Date(7), revision),
+                r.GetString(5) == "streaming", r.GetString(6) == "aside", r.GetString(5) != "streaming", r.Date(7), revision, r.Optional(8), r.Optional(9)),
             threadId.Value, beforeSeq ?? long.MaxValue, count + 1, Actor?.WorkspaceRole == WorkspaceRole.Owner, Actor?.UserId?.Value);
         bool more = rows.Count > count;
         if (more) rows.RemoveAt(count);

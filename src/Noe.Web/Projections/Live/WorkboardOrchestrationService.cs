@@ -93,7 +93,7 @@ public sealed partial class WorkboardOrchestrationService(
         if (string.IsNullOrWhiteSpace(promptText) || promptText.Length > 32000)
             throw new LiveCommandException("invalid_prompt");
         var changes = board.Create(viewer, projectId, repos => Parse(promptText, repos));
-        await NotifyAsync(viewer, changes, ct);
+        await NotifyAsync(viewer.WorkspaceId, changes, ct);
         return changes.Select(c => c.Item).ToArray();
     }
 
@@ -102,7 +102,7 @@ public sealed partial class WorkboardOrchestrationService(
     {
         ct.ThrowIfCancellationRequested();
         var changes = board.Create(viewer, projectId, _ => [request]);
-        await NotifyAsync(viewer, changes, ct);
+        await NotifyAsync(viewer.WorkspaceId, changes, ct);
         return changes.Single().Item;
     }
 
@@ -111,7 +111,7 @@ public sealed partial class WorkboardOrchestrationService(
     {
         ct.ThrowIfCancellationRequested();
         var changes = board.Update(viewer, workItemId, request);
-        await NotifyAsync(viewer, changes, ct);
+        await NotifyAsync(viewer.WorkspaceId, changes, ct);
         return changes.FirstOrDefault()?.Item;
     }
 
@@ -120,7 +120,7 @@ public sealed partial class WorkboardOrchestrationService(
     {
         ct.ThrowIfCancellationRequested();
         var change = board.Spawn(viewer, workItemId);
-        if (change?.Block is not null) await NotifyAsync(viewer, [change], ct);
+        if (change?.Block is not null) await NotifyAsync(viewer.WorkspaceId, [change], ct);
         return change?.Item;
     }
 
@@ -128,22 +128,26 @@ public sealed partial class WorkboardOrchestrationService(
         string statusLine, CancellationToken ct = default)
     {
         var item = await board.UpdateHeartbeatAsync(viewer, workItemId, statusLine, ct);
-        if (item is not null) await NotifyAsync(viewer, [new(item)], ct);
+        if (item is not null) await NotifyAsync(viewer.WorkspaceId, [new(item)], ct);
         return item;
     }
 
-    private async Task NotifyAsync(ViewerContext viewer, List<Change> changes, CancellationToken ct)
+    public async Task CompleteWorkerThreadAsync(WorkspaceId workspace, ProjectId project, ThreadId workerThreadId,
+        bool failed, string? summary, CancellationToken ct = default)
+    {
+        var changes = await board.CompleteWorkerThreadAsync(workspace, project, workerThreadId, failed, summary, ct);
+        await NotifyAsync(workspace, changes, ct);
+    }
+
+    private async Task NotifyAsync(WorkspaceId workspace, List<Change> changes, CancellationToken ct)
     {
         var broker = services.GetService<INoeRealtimeBroker>();
         foreach (var (item, block) in changes)
         {
-            // The live host bootstraps ownership and submits through command admission to ISessionBridgeDispatcher.
-            if (block is not null && services.GetService<LiveDispatch>() is { } dispatch)
-                await dispatch.SubmitAsync(item.WorkerThreadId!.Value.Value, block, ct);
-            if (broker is null) continue;
+            // Publish Running before submission, which can synchronously record and publish a failure.
             try
             {
-                await broker.PublishLocalAsync(new(0, "work_item.updated", viewer.WorkspaceId, item.ProjectId,
+                if (broker is not null) await broker.PublishLocalAsync(new(0, "work_item.updated", workspace, item.ProjectId,
                     item.WorkerThreadId, JsonSerializer.Serialize(item, NoeJsonConventions.Options), item.UpdatedAt), ct);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
@@ -151,6 +155,8 @@ public sealed partial class WorkboardOrchestrationService(
                 services.GetService<ILogger<WorkboardOrchestrationService>>()?.LogWarning(ex,
                     "Failed to publish work item {Id} revision {Revision}", item.WorkItemId, item.Revision);
             }
+            if (block is not null && services.GetService<LiveDispatch>() is { } dispatch)
+                await dispatch.SubmitAsync(item.WorkerThreadId!.Value.Value, block, ct);
         }
     }
 
@@ -195,6 +201,10 @@ public sealed partial class WorkboardOrchestrationService(
                 text.AppendLine();
             }
         }
+        // Give the bot recent context without adding completed work back to the active checklist.
+        foreach (var item in snapshot.Items.Where(i => i.Status == WorkItemStatus.Done && i.WorkerThreadId != null)
+                     .OrderByDescending(i => i.UpdatedAt).Take(3))
+            text.AppendLine($"- [x] {item.Title}");
         return new(snapshot.ProjectId, text.ToString(), snapshot.Repositories.Count, active, running, needsYou, snapshot.Revision);
     }
 

@@ -602,11 +602,26 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         // Compaction (adapters before the providers that consume them) and providers.
         services.TryAddSingleton<ICompactionSessionSource, HostCompactionSessionSource>();
         services.AddNoeCompactionAdapters();
+        services.AddSingleton<CodeAltaLiveCompactionSessions>();
+        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<BackgroundCompactionService>(sp,
+            sp.GetRequiredService<CodeAltaLiveCompactionSessions>()));
         services.AddNoeBackgroundCompaction();
         services.AddSingleton<ProjectBotMemoryProvider>();
         services.AddSingleton<Func<WorkspaceId, ProjectId, CancellationToken, Task<string>>>(sp =>
             sp.GetRequiredService<ProjectBotMemoryProvider>().ReadAsync);
         services.AddSingleton<ProjectBotCompactionCoordinator>();
+        services.AddSingleton<WorkboardCompactionHook>(sp => async (project, bot, count, afterAdoption, ct) =>
+        {
+            if (sp.GetRequiredService<LiveWorkboardStore>().BotWorkspace(project, bot) is not { } workspace ||
+                await sp.GetRequiredService<CodeAltaLiveCompactionSessions>().GetCurrentAsync(bot, ct) is not { } context)
+                return;
+            // ProjectBotMemoryProvider reads the soul, checklist and repository map before and
+            // after compaction. Only mark the board compacted when the coordinator adopted it.
+            var coordinator = sp.GetRequiredService<ProjectBotCompactionCoordinator>();
+            if (coordinator.TryTrigger(workspace, project, context, count, out var completion, ct) &&
+                await completion is not null)
+                afterAdoption();
+        });
         services.AddNoePiProvider();
         services.AddNoeCodexProvider();
         services.AddNoeAntigravityProvider();
@@ -882,7 +897,10 @@ public sealed partial class NoeServerRunner : INoeServerRunner
 
     private static void AddInteractiveWeb(IServiceCollection services, string dataDir, bool isDemo)
     {
-        services.AddRazorComponents().AddInteractiveServerComponents();
+        const int maximumReceiveMessageSize = 4 * 1024 * 1024;
+        services.AddRazorComponents().AddInteractiveServerComponents()
+            .AddHubOptions(o => o.MaximumReceiveMessageSize = maximumReceiveMessageSize);
+        services.AddSignalR(o => o.MaximumReceiveMessageSize = maximumReceiveMessageSize);
         services.AddAntiforgery();
         services.AddNoeWebCore(o =>
         {

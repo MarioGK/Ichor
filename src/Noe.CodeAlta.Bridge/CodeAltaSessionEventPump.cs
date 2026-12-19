@@ -17,12 +17,20 @@ public sealed record LiveSessionEvent(ProviderSession Session, CommandId Command
 public interface ILiveSessionEventObserver
 {
     ValueTask OnEventAsync(LiveSessionEvent item, CancellationToken ct);
+    ValueTask OnTurnSettledAsync(ProviderSession session, CommandId commandId, CancellationToken ct) =>
+        ValueTask.CompletedTask;
 }
 
 internal sealed record PumpResult(NoeSessionCommandResult Receipt, string Output, TokenUsage Usage);
 
 public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerable<ILiveSessionEventObserver> observers)
 {
+    internal async ValueTask ReportSettledAsync(ProviderSession session, CommandId commandId, CancellationToken ct)
+    {
+        foreach (var observer in observers)
+            await observer.OnTurnSettledAsync(session, commandId, ct);
+    }
+
     // Some command failures precede the first run. Deliver those to the live transcript only.
     internal async ValueTask ReportFailureAsync(ProviderSession session, CommandId commandId, string? code, CancellationToken ct)
     {

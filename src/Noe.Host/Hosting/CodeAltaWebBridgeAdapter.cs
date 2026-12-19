@@ -13,6 +13,7 @@ using Noe.Primitives;
 using Noe.Primitives.Serialization;
 using Noe.Sandboxes.Agent37;
 using Noe.Secrets.Service;
+using Noe.Web.Middleware;
 using Noe.Web.Pages.Onboarding;
 using Noe.Web.Projections.Live;
 
@@ -22,6 +23,8 @@ namespace Noe.Host.Hosting;
 public sealed class CodeAltaWebBridgeAdapter(
     CodeAltaRuntimeHostedService runtime,
     SqliteLiveWorkspaceStore store,
+    LiveWorkspaceMutator live,
+    CodeAltaTeamRuntimePool teams,
     INoeLiveTranscriptRecorder transcript,
     IVaultHealthProbe vault,
     IMeshProvider mesh,
@@ -30,7 +33,7 @@ public sealed class CodeAltaWebBridgeAdapter(
     ITransferStore transfers,
     IThreadOwnershipProvider ownership,
     IServiceProvider services)
-    : INoeLiveChatDispatcher, ILiveSessionEventObserver, INoeRuntimeReadinessProvider, ICodeAltaWorkspaceResolver
+    : INoeLiveChatDispatcher, IWorkspaceChatReadiness, ILiveSessionEventObserver, INoeRuntimeReadinessProvider, ICodeAltaWorkspaceResolver
 {
     internal static void Register(IServiceCollection services)
     {
@@ -44,9 +47,33 @@ public sealed class CodeAltaWebBridgeAdapter(
     // The dispatcher owns the pump which subscribes this observer. Resolve it only on submission.
     private CodeAltaSessionDispatcher Dispatcher => services.GetRequiredService<CodeAltaSessionDispatcher>();
 
-    public bool IsConfigured => runtime.GetReadiness().ChatReady;
+    // Synchronous UI checks must not start a host. The async command path always checks the
+    // persisted thread's workspace, including when there is no HTTP context (outbox, Blazor).
+    private (bool Configured, string Summary) Status()
+    {
+        var workspace = services.GetService<IHttpContextAccessor>()?.HttpContext?.GetNoePrincipal()?.WorkspaceId;
+        if (workspace is { } team && teams.CurrentReadiness(team) is { ConfiguredProviders.Count: > 0 } current)
+            return (current.ChatReady, TeamSummary(current));
+        var global = runtime.GetReadiness();
+        if ((workspace is not null || !global.ChatReady) && live.HasTeamProviders(workspace))
+            return (true, "CodeAlta has team providers configured. Readiness is checked for each workspace.");
+        return (global.ChatReady, GlobalSummary(global));
+    }
 
-    public string StatusSummary => runtime.GetReadiness() switch
+    public bool IsConfigured => Status().Configured;
+    public string StatusSummary => Status().Summary;
+
+    public async Task<bool> IsConfiguredAsync(WorkspaceId workspace, CancellationToken ct)
+    {
+        using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct);
+        return lease?.Readiness.ChatReady ?? runtime.GetReadiness().ChatReady;
+    }
+
+    private static string TeamSummary(CodeAltaTeamReadiness ready) => ready.ChatReady
+        ? $"CodeAlta configured for team provider {ready.DefaultProvider} ({ready.DefaultModel})."
+        : "CodeAlta has no usable team model. Check team provider settings and sign-in.";
+
+    private static string GlobalSummary(CodeAltaReadiness readiness) => readiness switch
     {
         { Started: false } => "CodeAlta is not running.",
         { ConfiguredProviders.Count: 0 } => "No CodeAlta provider configured. Add a provider key in the vault or environment and restart.",
@@ -54,19 +81,25 @@ public sealed class CodeAltaWebBridgeAdapter(
         var ready => $"CodeAlta configured for {ready.DefaultProvider} ({ready.DefaultModel}).",
     };
 
+    public WorkspaceId? GetWorkspaceId(ThreadId thread) => live.ThreadWorkspace(thread);
+
     public string? GetWorkingDirectory(ThreadId thread) =>
         store.TryGetThreadRepository(thread, out var path) ? path : null;
 
     public async Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct)
     {
-        var ready = runtime.GetReadiness();
-        if (!ready.ChatReady) return new(false, StatusSummary);
         var thread = new ThreadId(request.ThreadId);
-        if (!store.TryGetThreadRepository(thread, out var repo) || repo != request.RepoPath
+        if (GetWorkspaceId(thread) is not { } workspace || workspace.Value != request.WorkspaceId ||
+            !store.TryGetThreadRepository(thread, out var repo) || repo != request.RepoPath
             || repo is not null && !Directory.Exists(repo))
             return new(false, "Thread workspace unavailable.");
+        using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct);
+        var team = lease?.Readiness;
+        if (team is { ChatReady: false }) return new(false, TeamSummary(team));
+        var global = team is null ? runtime.GetReadiness() : null;
+        if (global is { ChatReady: false }) return new(false, GlobalSummary(global));
         var session = await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(thread, ct);
-        if (session is not null && !ready.ConfiguredProviders.Contains(session.ProviderId))
+        if (session is not null && !(team?.ConfiguredProviders ?? global!.ConfiguredProviders).Contains(session.ProviderId))
             return new(false, "The CodeAlta provider for this thread is no longer configured.");
 
         // Only bootstrap a persisted local UI thread. The transfer store never replaces ownership history.
@@ -74,7 +107,7 @@ public sealed class CodeAltaWebBridgeAdapter(
             DateTimeOffset.UtcNow, ct);
         var epoch = await CurrentEpochAsync(thread, ct);
         var decision = await Dispatcher.RunPromptAsync(new(thread, epoch, request.Text,
-            ProviderId: session?.ProviderId ?? ready.DefaultProvider, CommandId: new(request.MessageId)), ct);
+            ProviderId: session?.ProviderId ?? team?.DefaultProvider ?? global!.DefaultProvider, CommandId: new(request.MessageId)), ct);
         return new(decision.Accepted, decision.Reason, decision.CommandId.Value);
     }
 
@@ -92,7 +125,7 @@ public sealed class CodeAltaWebBridgeAdapter(
             "compact" => ThreadCommandKind.Compact,
             _ => (ThreadCommandKind?)null,
         };
-        if (kind is null || !IsConfigured || (await Dispatcher.GetStateAsync(thread, ct))?.Target is not { } target)
+        if (kind is null || GetWorkspaceId(thread) is null || (await Dispatcher.GetStateAsync(thread, ct))?.Target is not { } target)
             return false;
         if ((kind == ThreadCommandKind.Compact) != (target.RunId is null)) return false;
 
@@ -134,7 +167,6 @@ public sealed class CodeAltaWebBridgeAdapter(
     {
         public bool Live => live;
         public bool Thinking;
-        public bool Started;
         public bool Finished;
         public ProviderEvent.UsageUpdated? LastUsage;
     }
@@ -151,7 +183,6 @@ public sealed class CodeAltaWebBridgeAdapter(
         switch (item.ProviderEvent)
         {
             case ProviderEvent.TextDelta delta:
-                turn.Started = true;
                 await transcript.AppendAssistantDeltaAsync(thread, message, delta.Text, ct);
                 break;
             case ProviderEvent.ReasoningDelta when !turn.Thinking:
@@ -173,10 +204,6 @@ public sealed class CodeAltaWebBridgeAdapter(
                     used.Output - prior.Output, used.CacheRead - prior.CacheRead, used.CostUsd - prior.CostUsd, ct);
                 turn.LastUsage = update;
                 break;
-            case ProviderEvent.TurnCompleted when turn.Started && !turn.Finished:
-                await transcript.CompleteAssistantMessageAsync(thread, message, ct: ct);
-                turn.Finished = true;
-                break;
             case ProviderEvent.TurnFailed when !turn.Finished:
             case null when item.Event.Kind == "error" && !turn.Finished:
                 var failure = item.Event.Detail switch
@@ -190,6 +217,13 @@ public sealed class CodeAltaWebBridgeAdapter(
                 turn.Finished = true;
                 break;
         }
+    }
+
+    public async ValueTask OnTurnSettledAsync(ProviderSession session, CommandId commandId, CancellationToken ct)
+    {
+        if (!_turns.TryGetValue(session, out var turn) || !turn.Live || turn.Finished) return;
+        await transcript.CompleteAssistantMessageAsync(session.ThreadId.Value, commandId.Value, ct: ct);
+        turn.Finished = true;
     }
 
     public async Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct = default)

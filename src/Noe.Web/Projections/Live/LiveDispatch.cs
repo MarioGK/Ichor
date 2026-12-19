@@ -14,14 +14,24 @@ using Noe.Primitives;
 
 namespace Noe.Web.Projections.Live;
 
+public interface IWorkspaceChatReadiness
+{
+    Task<bool> IsConfiguredAsync(WorkspaceId workspace, CancellationToken ct);
+}
+
 /// <summary>The durable user block is also the dispatcher's idempotency key. Only admission
 /// removes its pending row, so a crash on either side of admission reuses the same command.</summary>
-internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvider services, LiveTranscriptRecorder recorder,
+internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvider services, INoeLiveTranscriptRecorder recorder,
     LiveWorkspaceMutator live, ILogger<LiveDispatch> logger)
 {
     private readonly SemaphoreSlim[] _gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     internal SemaphoreSlim Gate(string thread) => _gates[(uint)thread.GetHashCode() % _gates.Length];
-    internal bool Configured => services.GetService<INoeLiveChatDispatcher>() is { IsConfigured: true };
+    internal static Task<bool> ReadyAsync(INoeLiveChatDispatcher? dispatcher, WorkspaceId workspace, CancellationToken ct) =>
+        dispatcher is IWorkspaceChatReadiness scoped ? scoped.IsConfiguredAsync(workspace, ct)
+            : Task.FromResult(dispatcher?.IsConfigured == true);
+
+    internal Task<bool> ConfiguredAsync(WorkspaceId workspace, CancellationToken ct) =>
+        ReadyAsync(services.GetService<INoeLiveChatDispatcher>(), workspace, ct);
 
     private readonly ConcurrentDictionary<(string Thread, string Block), (LiveTurnOptions Options, string[] Audio)> _submitting = new();
 
@@ -79,9 +89,9 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         await gate.WaitAsync(ct);
         try
         {
-            if (services.GetService<INoeLiveChatDispatcher>() is not { IsConfigured: true } dispatcher) return;
+            if (services.GetService<INoeLiveChatDispatcher>() is not { } dispatcher) return;
             using var db = store.Open();
-            if (db.Thread(thread) is not { Holder: null } t) return;
+            if (db.Thread(thread) is not { Holder: null } t || !await ReadyAsync(dispatcher, t.Workspace, ct)) return;
             var request = db.Query("""
                 SELECT author_id,author_name,markdown,client_command_id,kind FROM app_messages m
                 JOIN app_pending_dispatches d USING(message_id) WHERE m.message_id=$0 AND thread_id=$1
@@ -170,7 +180,10 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
                 await intelligence.NotifyTurnCompletedAsync(thread.Workspace, thread.Project, ct);
             }
             else
+            {
+                await board.CompleteWorkerThreadAsync(thread.Workspace, thread.Project, thread.Id, false, outcome, ct);
                 await intelligence.NotifyWorkerCompletedAsync(thread.Workspace, thread.Project, outcome, ct);
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
@@ -185,8 +198,12 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
     public Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default) =>
         inner.RecordUsageAsync(threadId, model, inputTokens, outputTokens, cachedInputTokens, costUsd, ct);
-    public Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
-        inner.RecordErrorAsync(threadId, error, ct);
+    public async Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default)
+    {
+        await inner.RecordErrorAsync(threadId, error, ct);
+        if (live.FailedWorker(threadId) is { } thread)
+            await board.CompleteWorkerThreadAsync(thread.Workspace, thread.Project, thread.Id, true, error, ct);
+    }
 }
 
 internal sealed class LivePendingDispatchRecoveryHostedService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch) : IHostedService

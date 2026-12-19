@@ -84,7 +84,7 @@ public sealed class LiveWorkboardStore
             compacted == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(compacted));
     }
 
-    internal WorkspaceId? BotWorkspace(ProjectId project, ThreadId thread)
+    public WorkspaceId? BotWorkspace(ProjectId project, ThreadId thread)
     {
         using var db = _store.Open();
         return db.Thread(thread.Value) is { Kind: ThreadKind.Bot } bot && bot.Project == project ? bot.Workspace : null;
@@ -225,8 +225,8 @@ public sealed class LiveWorkboardStore
             {item.Goal}
             """;
         db.Execute("""
-            INSERT INTO app_threads(thread_id,workspace_id,project_id,slug,title,kind,status,created_at_ms,updated_at_ms)
-            VALUES($0,$1,$2,$0,$3,'Subagent','Working',$4,$4);
+            INSERT INTO app_threads(thread_id,workspace_id,project_id,slug,title,kind,status,created_at_ms,updated_at_ms,parent_thread_id)
+            VALUES($0,$1,$2,$0,$3,'Subagent','Working',$4,$4,$11);
             INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,client_command_id,created_at_ms,updated_at_ms)
             VALUES($5,$0,$1,'user',$6,$7,$8,'send','complete',$9,$4,$4);
             INSERT INTO app_pending_dispatches(message_id) VALUES($5);
@@ -234,15 +234,42 @@ public sealed class LiveWorkboardStore
               last_heartbeat_at_utc=$4,revision=revision+1,updated_at_utc=$4
             WHERE workspace_id=$1 AND project_id=$2 AND work_item_id=$9
             """, thread, bot.Workspace.Value, bot.Project.Value, item.Title, now, block, viewer.UserId.Value,
-            viewer.DisplayName, prompt, item.WorkItemId, folder);
+            viewer.DisplayName, prompt, item.WorkItemId, folder, bot.Id.Value);
         db.Audit(viewer, "thread.created", thread, now);
         db.Audit(viewer, "work_item.started", item.WorkItemId, now);
         return new(Find(db, viewer, item.WorkItemId)!, block);
     }
 
-    internal List<Change> Update(ViewerContext viewer, string id, UpdateWorkItemRequest patch) => _store.Write(db =>
+    internal Task<List<Change>> CompleteWorkerThreadAsync(WorkspaceId workspace, ProjectId project,
+        ThreadId workerThreadId, bool failed, string? summary, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.Write<List<Change>>(db =>
+        {
+            // Keep the original assignment's identity for any dependent turns. Check the running
+            // binding and wake its dependents under the same writer lock, including on replay.
+            var assignment = db.Query("""
+                SELECT w.work_item_id,m.author_id,m.author_name FROM app_work_items w
+                JOIN app_messages m ON m.thread_id=w.worker_thread_id AND m.client_command_id=w.work_item_id
+                WHERE w.workspace_id=$0 AND w.project_id=$1 AND w.worker_thread_id=$2 AND w.status='Running'
+                  AND m.role='user' AND m.workspace_id=w.workspace_id
+                """, r => new { Id = r.GetString(0), User = r.GetString(1), Name = r.GetString(2) },
+                workspace.Value, project.Value, workerThreadId.Value).SingleOrDefault();
+            if (assignment is null) return [];
+            var actor = new ViewerContext(new(assignment.User), assignment.Name, assignment.User, workspace, WorkspaceRole.Viewer);
+            var status = failed ? WorkItemStatus.Failed : WorkItemStatus.Done;
+            return Update(db, actor, assignment.Id, new(status, ProofSummary: summary, LiveStatusLine: status.ToString()));
+        }));
+    }
+
+    internal List<Change> Update(ViewerContext viewer, string id, UpdateWorkItemRequest patch)
     {
         RequireEditor(viewer);
+        return _store.Write(db => Update(db, viewer, id, patch));
+    }
+
+    private List<Change> Update(Unit db, ViewerContext viewer, string id, UpdateWorkItemRequest patch)
+    {
         List<Change> changes = [];
         if (Find(db, viewer, id) is not { } item) return changes;
         if (patch.ExpectedRevision is { } expected && expected != item.Revision)
@@ -323,7 +350,7 @@ public sealed class LiveWorkboardStore
                     changes.Add(Start(db, viewer, bot, next, repos));
         }
         return changes;
-    });
+    }
 
     public Task<WorkItemSummary?> UpdateHeartbeatAsync(ViewerContext viewer, string workItemId, string statusLine,
         CancellationToken ct = default)
