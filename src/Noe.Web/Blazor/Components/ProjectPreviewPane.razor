@@ -1,0 +1,129 @@
+@* Project preview: published sandbox previews or a viewer-typed https URL, framed by the viewer's browser only after an
+   explicit click. Noe never fetches the page server-side; NoePreviewUrlPolicy gates every URL. terminal-tabs.css *@
+@using Noe.Web.Projections
+
+<section class="noe-preview" aria-label="Project preview" data-state="@(_activeUrl is null ? "idle" : "framed")">
+    @if (_activeUrl is { } url)
+    {
+        <div class="noe-preview__bar">
+            <span class="noe-preview__url noe-blz-mono" title="@url">@url</span>
+            <span class="noe-monaco__spacer"></span>
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="Reload" aria-label="Reload preview">
+                <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Reload
+            </button>
+            <a class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" href="@url" target="_blank" rel="noopener noreferrer"
+               referrerpolicy="no-referrer"><NoeIcon Name="external-link" Size="NoeSize.Xs" />Open in new tab</a>
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="ClosePreview" aria-label="Close preview">
+                <NoeIcon Name="x" Size="NoeSize.Xs" />Close
+            </button>
+        </div>
+        <iframe @key="_frameKey" class="noe-preview__frame" src="@url" title="@($"Preview of {_activeLabel}")"
+                sandbox="@NoePreviewUrlPolicy.IframeSandbox" referrerpolicy="no-referrer" allow="" loading="lazy"></iframe>
+        <p class="noe-preview__note">Loaded by your browser, not by Noe. Sites that refuse framing stay blank: use Open in new tab.</p>
+    }
+    else
+    {
+        <h3 class="noe-preview__heading">Sandbox previews</h3>
+        @if (Previews is { Count: > 0 })
+        {
+            <ul class="noe-preview__list">
+                @foreach (var preview in Previews)
+                {
+                    var check = NoePreviewUrlPolicy.Check(preview.Url, AppBaseUri);
+                    <li class="noe-preview__item" data-preview-id="@preview.PreviewId">
+                        <span class="noe-preview__label">@preview.Label</span>
+                        <span class="noe-preview__meta noe-blz-mono">@preview.Status · @preview.CommitShortSha</span>
+                        @if (check.Allowed)
+                        {
+                            <button type="button" class="noe-btn noe-btn--secondary noe-btn--sm noe-blz-touch"
+                                    @onclick="() => Open(check.Url!, preview.Label)">Load preview</button>
+                        }
+                        else
+                        {
+                            <span class="noe-preview__blocked">Unavailable: @check.Reason</span>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        else
+        {
+            <p class="noe-soulpanel__empty">No sandbox previews are published for this project yet.</p>
+        }
+
+        <form class="noe-preview__custom" @onsubmit="OpenCustom" @onsubmit:preventDefault>
+            <label class="noe-preview__heading" for="@_inputId">Open an https URL</label>
+            <div class="noe-preview__row">
+                <input id="@_inputId" class="noe-input noe-blz-mono" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                       placeholder="https://preview.example.com" maxlength="@NoePreviewUrlPolicy.MaxLength"
+                       @bind="_customUrl" @bind:event="oninput" />
+                <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm noe-blz-touch">Open</button>
+            </div>
+            @if (_error is not null)
+            {
+                <p class="noe-preview__error" role="alert">@_error</p>
+            }
+            <p class="noe-preview__note">Only https sites outside Noe and your local network. Nothing loads until you click.</p>
+        </form>
+    }
+</section>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private readonly string _inputId = $"noe-preview-url-{Guid.NewGuid():N}";
+    private string? _activeUrl;
+    private string _activeLabel = string.Empty;
+    private string _customUrl = string.Empty;
+    private string? _error;
+    private int _frameKey;
+
+    /// <summary>Previews the server already published for this project's sandboxes.</summary>
+    [Parameter] public IReadOnlyList<SeededPreviewEnvironment>? Previews { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private string? AppBaseUri
+    {
+        get
+        {
+            try { return Nav?.BaseUri; }
+            catch (InvalidOperationException) { return null; }
+        }
+    }
+
+    private void Open(string url, string label)
+    {
+        // Re-check at click time: the policy is the only gate between a URL and the iframe.
+        var check = NoePreviewUrlPolicy.Check(url, AppBaseUri);
+        if (!check.Allowed)
+        {
+            _error = check.Reason;
+            return;
+        }
+
+        _error = null;
+        _activeUrl = check.Url;
+        _activeLabel = label;
+        _frameKey++;
+    }
+
+    private void OpenCustom()
+    {
+        var check = NoePreviewUrlPolicy.Check(_customUrl, AppBaseUri);
+        if (!check.Allowed)
+        {
+            _error = check.Reason;
+            return;
+        }
+
+        Open(check.Url!, check.Url!);
+    }
+
+    private void Reload() => _frameKey++;
+
+    private void ClosePreview()
+    {
+        _activeUrl = null;
+        _activeLabel = string.Empty;
+    }
+}

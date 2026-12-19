@@ -1,0 +1,290 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Noe.Policy.Engine;
+using Noe.Identity.Shares;
+using XenoAtom.Glob;
+
+namespace Noe.Host.Agents;
+
+/// <summary>
+/// Authority for one run. <see cref="RequireWriteAsync"/> runs before every mutation: chat runs re-check the
+/// admitted owner epoch, branch runs renew the fenced worktree mutation lease. Throw to refuse the write.
+/// </summary>
+public sealed record NoeToolAuthority(
+    string Root,
+    bool AllowWrites,
+    Func<CancellationToken, Task> RequireWriteAsync,
+    IReadOnlyCollection<string> Secrets,
+    IReadOnlyList<string>? WriteScope = null)
+{
+    public static NoeToolAuthority ReadOnly(string root) =>
+        new(root, false, static _ => Task.CompletedTask, []);
+}
+
+public sealed record NoeToolResult(string Content, bool IsError);
+
+/// <summary>
+/// The native tool set. Every path resolves inside the run root, symlinks and traversal are refused,
+/// writes pass the protected-path policy and the run's authority fence, and output is size capped and
+/// redacted before the model or transcript sees it. There is deliberately no shell: commands need a sandbox.
+/// </summary>
+public sealed class NoeAgentTools(ISecretRedactor redactor)
+{
+    public const int MaxReadBytes = 256 * 1024;
+    public const int MaxWriteBytes = 1024 * 1024;
+    public const int MaxListEntries = 500;
+    public const int MaxSearchMatches = 200;
+    public const int MaxOutputChars = 64 * 1024;
+    private static readonly string[] SkippedDirectories = [".git", "node_modules", "bin", "obj", "artifacts", ".vs"];
+
+    public static IReadOnlyList<NoeToolSpec> Specs { get; } =
+    [
+        Spec("read_file", "Read a UTF-8 text file in the working directory. Returns numbered lines.",
+            """{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}},"required":["path"]}"""),
+        Spec("list_files", "List files and folders under a directory of the working directory (recursive, bounded).",
+            """{"type":"object","properties":{"path":{"type":"string"},"recursive":{"type":"boolean"}}}"""),
+        Spec("search", "Search text files under a directory with a .NET regular expression. Returns path:line: text.",
+            """{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}"""),
+        Spec("write_file", "Create or overwrite a UTF-8 text file in the working directory.",
+            """{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}"""),
+        Spec("edit_file", "Replace exactly one occurrence of old_text with new_text in a file.",
+            """{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}"""),
+    ];
+
+    public static IReadOnlyList<NoeToolSpec> ReadOnlySpecs { get; } =
+        Specs.Where(s => s.Name is "read_file" or "list_files" or "search").ToArray();
+
+    private static NoeToolSpec Spec(string name, string description, string schema) =>
+        new(name, description, JsonDocument.Parse(schema).RootElement.Clone());
+
+    public async Task<NoeToolResult> ExecuteAsync(NoeToolAuthority authority, string name, string argumentsJson,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        NoeToolResult result;
+        try
+        {
+            using var args = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
+            var a = args.RootElement;
+            if (a.ValueKind != JsonValueKind.Object) throw new ToolRefused("Arguments must be a JSON object.");
+            result = name switch
+            {
+                "read_file" => Read(authority, Str(a, "path"), Int(a, "offset"), Int(a, "limit")),
+                "list_files" => List(authority, Opt(a, "path") ?? ".", Bool(a, "recursive") ?? true, ct),
+                "search" => Search(authority, Str(a, "pattern"), Opt(a, "path") ?? ".", ct),
+                "write_file" => await WriteAsync(authority, Str(a, "path"), Str(a, "content"), ct),
+                "edit_file" => await EditAsync(authority, Str(a, "path"), Str(a, "old_text"), Str(a, "new_text"), ct),
+                _ => new($"Unknown tool '{name}'.", true),
+            };
+        }
+        catch (ToolRefused refused) { result = new(refused.Message, true); }
+        catch (JsonException) { result = new("Arguments are not valid JSON.", true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        {
+            result = new("The file system refused the operation.", true);
+        }
+        catch (RegexParseException) { result = new("The search pattern is not a valid regular expression.", true); }
+        catch (RegexMatchTimeoutException) { result = new("The search pattern took too long.", true); }
+        return result with { Content = await RedactAsync(authority, Cap(result.Content), ct) };
+    }
+
+    private async Task<string> RedactAsync(NoeToolAuthority authority, string text, CancellationToken ct)
+    {
+        foreach (var secret in authority.Secrets)
+            if (secret.Length >= 6) text = text.Replace(secret, "[redacted]", StringComparison.Ordinal);
+        return redactor.IsConfigured ? await redactor.RedactAsync(text, ct) : text;
+    }
+
+    private static string Cap(string text) =>
+        text.Length <= MaxOutputChars ? text : text[..MaxOutputChars] + "\n[output truncated]";
+
+    private static NoeToolResult Read(NoeToolAuthority authority, string path, int? offset, int? limit)
+    {
+        var full = Resolve(authority, path, mustExist: true);
+        if (!File.Exists(full)) throw new ToolRefused("Not a file.");
+        var info = new FileInfo(full);
+        if (info.Length > MaxReadBytes * 16) throw new ToolRefused("File is too large to read.");
+        var start = Math.Max(1, offset ?? 1);
+        var take = Math.Clamp(limit ?? 2000, 1, 5000);
+        var text = new StringBuilder();
+        var number = 0;
+        foreach (var line in File.ReadLines(full, new UTF8Encoding(false, true)))
+        {
+            if (++number < start) continue;
+            if (number >= start + take || text.Length > MaxReadBytes)
+            {
+                text.Append("[more lines not shown; use offset]\n");
+                break;
+            }
+            if (line.Contains('\0')) throw new ToolRefused("Binary files cannot be read.");
+            text.Append(number).Append('\t').Append(line).Append('\n');
+        }
+        return new(text.Length == 0 ? "(empty)" : text.ToString(), false);
+    }
+
+    private static NoeToolResult List(NoeToolAuthority authority, string path, bool recursive, CancellationToken ct)
+    {
+        var full = Resolve(authority, path, mustExist: true);
+        if (!Directory.Exists(full)) throw new ToolRefused("Not a directory.");
+        var output = new StringBuilder();
+        var count = 0;
+        foreach (var entry in Walk(full, recursive, ct))
+        {
+            if (++count > MaxListEntries)
+            {
+                output.Append("[listing truncated]\n");
+                break;
+            }
+            output.Append(Relative(authority, entry.Path)).Append(entry.IsDirectory ? "/\n" : "\n");
+        }
+        return new(count == 0 ? "(empty)" : output.ToString(), false);
+    }
+
+    private static NoeToolResult Search(NoeToolAuthority authority, string pattern, string path, CancellationToken ct)
+    {
+        var regex = new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        var full = Resolve(authority, path, mustExist: true);
+        IEnumerable<(string Path, bool IsDirectory)> files = File.Exists(full)
+            ? [(full, false)] : Walk(full, true, ct).Where(e => !e.IsDirectory);
+        var output = new StringBuilder();
+        var matches = 0;
+        foreach (var (file, _) in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (new FileInfo(file).Length > MaxReadBytes * 4) continue;
+            var number = 0;
+            try
+            {
+                foreach (var line in File.ReadLines(file, new UTF8Encoding(false, true)))
+                {
+                    number++;
+                    if (line.Contains('\0')) break;
+                    if (!regex.IsMatch(line)) continue;
+                    output.Append(Relative(authority, file)).Append(':').Append(number).Append(": ")
+                        .Append(line.Length > 300 ? line[..300] + "…" : line).Append('\n');
+                    if (++matches >= MaxSearchMatches) return new(output + "[search truncated]\n", false);
+                }
+            }
+            catch (DecoderFallbackException) { }
+        }
+        return new(matches == 0 ? "No matches." : output.ToString(), false);
+    }
+
+    private static async Task<NoeToolResult> WriteAsync(NoeToolAuthority authority, string path, string content, CancellationToken ct)
+    {
+        var full = await AuthorizeWriteAsync(authority, path, ct);
+        if (Encoding.UTF8.GetByteCount(content) > MaxWriteBytes) throw new ToolRefused("Content is too large.");
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        // Recheck the parent after creating it: a concurrent writer could have swapped in a link.
+        Resolve(authority, Relative(authority, full), mustExist: false);
+        var existed = File.Exists(full);
+        await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
+        return new($"{(existed ? "Updated" : "Created")} {Relative(authority, full)}.", false);
+    }
+
+    private static async Task<NoeToolResult> EditAsync(NoeToolAuthority authority, string path, string oldText, string newText,
+        CancellationToken ct)
+    {
+        if (oldText.Length == 0) throw new ToolRefused("old_text must not be empty.");
+        var full = await AuthorizeWriteAsync(authority, path, ct);
+        if (!File.Exists(full)) throw new ToolRefused("Not a file.");
+        if (new FileInfo(full).Length > MaxWriteBytes) throw new ToolRefused("File is too large to edit.");
+        var text = await File.ReadAllTextAsync(full, new UTF8Encoding(false, true), ct);
+        var first = text.IndexOf(oldText, StringComparison.Ordinal);
+        if (first < 0) throw new ToolRefused("old_text was not found.");
+        if (text.IndexOf(oldText, first + 1, StringComparison.Ordinal) >= 0)
+            throw new ToolRefused("old_text matches more than once. Include more context.");
+        var updated = string.Concat(text.AsSpan(0, first), newText, text.AsSpan(first + oldText.Length));
+        if (Encoding.UTF8.GetByteCount(updated) > MaxWriteBytes) throw new ToolRefused("Content is too large.");
+        await File.WriteAllTextAsync(full, updated, new UTF8Encoding(false), ct);
+        return new($"Edited {Relative(authority, full)}.", false);
+    }
+
+    private static async Task<string> AuthorizeWriteAsync(NoeToolAuthority authority, string path, CancellationToken ct)
+    {
+        if (!authority.AllowWrites) throw new ToolRefused("This run is read-only.");
+        var full = Resolve(authority, path, mustExist: false);
+        var relative = Relative(authority, full);
+        if (relative.Split('/').Any(s => s.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+            throw new ToolRefused("Writing inside .git is not allowed.");
+        if (authority.WriteScope is { } scope && !scope.Any(glob => GlobPattern.Parse(glob).IsMatch(relative, isDirectory: false)))
+            throw new ToolRefused($"{relative} is outside this run's write scope.");
+        var policy = ProtectedPathEvaluator.Default.Evaluate([relative]);
+        if (policy.RequiresOwnerApproval || policy.HasTraversalEscape)
+            throw new ToolRefused($"{relative} is a protected path. Ask the owner to change it.");
+        try { await authority.RequireWriteAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            throw new ToolRefused("This run no longer holds write authority for the thread.");
+        }
+        return full;
+    }
+
+    /// <summary>Resolve inside the root. Every existing component must be a real directory or file, never a link.</summary>
+    internal static string Resolve(NoeToolAuthority authority, string path, bool mustExist)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0')) throw new ToolRefused("A path is required.");
+        var root = Path.GetFullPath(authority.Root);
+        var full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        if (full != root && !full.StartsWith(prefix, StringComparison.Ordinal))
+            throw new ToolRefused("Paths must stay inside the working directory.");
+        var current = root;
+        foreach (var segment in Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar))
+        {
+            if (segment is "." or "") continue;
+            current = Path.Combine(current, segment);
+            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+            if (!info.Exists) break;
+            if (info.LinkTarget is not null) throw new ToolRefused("Symbolic links are not followed.");
+        }
+        if (mustExist && !File.Exists(full) && !Directory.Exists(full)) throw new ToolRefused("Path not found.");
+        return full;
+    }
+
+    private static string Relative(NoeToolAuthority authority, string full)
+    {
+        var relative = Path.GetRelativePath(Path.GetFullPath(authority.Root), full).Replace('\\', '/');
+        return relative.Length == 0 ? "." : relative;
+    }
+
+    private static IEnumerable<(string Path, bool IsDirectory)> Walk(string directory, bool recursive, CancellationToken ct)
+    {
+        var pending = new Stack<string>();
+        pending.Push(directory);
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var current = pending.Pop();
+            IEnumerable<FileSystemInfo> entries;
+            try { entries = new DirectoryInfo(current).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal).ToArray(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            var subdirectories = new List<string>();
+            foreach (var entry in entries)
+            {
+                if (entry.LinkTarget is not null) continue;
+                var isDirectory = entry is DirectoryInfo;
+                if (isDirectory && SkippedDirectories.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                yield return (entry.FullName, isDirectory);
+                if (isDirectory && recursive) subdirectories.Add(entry.FullName);
+            }
+            for (var i = subdirectories.Count - 1; i >= 0; i--) pending.Push(subdirectories[i]);
+        }
+    }
+
+    private static string Str(JsonElement a, string name) =>
+        Opt(a, name) ?? throw new ToolRefused($"'{name}' is required.");
+
+    private static string? Opt(JsonElement a, string name) =>
+        a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static int? Int(JsonElement a, string name) =>
+        a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
+
+    private static bool? Bool(JsonElement a, string name) =>
+        a.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+
+    private sealed class ToolRefused(string message) : Exception(message);
+}

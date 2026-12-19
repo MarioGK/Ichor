@@ -1,15 +1,12 @@
 @page "/"
 @* Home: active missions across projects, the Needs You queue, quick jump to any Project Bot, Create Multi-Repo Project. *@
-<PageTitle>Home · Noe</PageTitle>
+<PageTitle>Inbox · Noe</PageTitle>
 
 <div class="noe-blz-page noe-home">
     <header class="noe-home__head">
-        <div>
-            <h1>@Greeting</h1>
-            <p class="noe-muted">@State.Projects.Count Project Bots</p>
-        </div>
-        <button type="button" class="noe-btn noe-btn--accent noe-blz-touch" @onclick="() => State.SetNewProjectOpen(true)">
-            <NoeIcon Name="plus" Size="NoeSize.Sm" />New multi-repo project
+        <h1>Inbox</h1>
+        <button type="button" class="noe-btn noe-blz-touch" @onclick="() => State.SetNewProjectOpen(true)" aria-label="New multi-repo project">
+            <NoeIcon Name="plus" Size="NoeSize.Sm" />New project
         </button>
     </header>
 
@@ -18,35 +15,22 @@
         <div class="noe-blz-alert" role="alert">Sign in to see your team's Project Bots.</div>
     }
 
-    @{ var activeBots = State.Projects.Count(static p => p.Status == ThreadStatus.Working); }
-    <div class="noe-home__fleet noe-motion-rise">
-        <a class="noe-home__fleettitle" href="/fleet">
-            <NoeIcon Name="activity" Size="NoeSize.Sm" />Fleet &amp; Spend
-        </a>
-        <span class="noe-home__metric">
-            @if (activeBots > 0)
-            {
-                <span class="noe-blz-pulse" aria-hidden="true"></span>
-            }
-            <strong class="noe-num">@activeBots</strong> @(activeBots == 1 ? "active bot" : "active bots")
-        </span>
-        <a class="noe-home__metric" href="#needs-you">
-            <span class="noe-blz-needs-pill__diamond" aria-hidden="true"></span>
-            <strong class="noe-num">@State.NeedsYouCount</strong> Needs You
-        </a>
-        <div class="noe-home__jumps">
-            <a href="/fleet#noe-fleet-servers-heading">Fleet Utilization</a>
-            <a href="/fleet#noe-fleet-spend-heading">Multi-Tool Spend</a>
-        </div>
-    </div>
-
     <div class="noe-home__grid">
+        <NeedsYouPanel />
+        @if (State.Catalog is { EnabledModels.Count: 0 } && State.Viewer?.Role == WorkspaceRole.Owner)
+        {
+            <a class="noe-inbox-connect" href="/settings/team">
+                <NoeIcon Name="key" Size="NoeSize.Sm" />
+                <span>Connect a model to start chatting with your project bots.</span>
+                <strong>Set up provider</strong>
+            </a>
+        }
         <section class="noe-home__projects" aria-labelledby="noe-home-projects">
-            <h2 id="noe-home-projects" class="noe-home__label">Project Bots</h2>
+            <h2 id="noe-home-projects" class="noe-home__label">Project bots</h2>
             @if (State.Projects.Count == 0)
             {
                 <div class="noe-home__empty">
-                    <p>No projects yet. A project is one Project Bot coordinating work across any number of repositories.</p>
+                    <p>Add a project to start working with its bot.</p>
                     <button type="button" class="noe-btn noe-btn--accent noe-blz-touch" @onclick="() => State.SetNewProjectOpen(true)">Create your first project</button>
                 </div>
             }
@@ -54,7 +38,7 @@
                 @foreach (var project in State.Projects.OrderByDescending(static p => p.OpenNeedsYouCount).ThenBy(static p => p.Status).ThenByDescending(static p => p.UpdatedAt))
                 {
                     var digest = State.DigestFor(project.ProjectId);
-                    <li class="noe-motion-rise" @key="project.ProjectId">
+                    <li @key="project.ProjectId">
                         <a class="noe-homebot" href="@($"/p/{project.Slug}")" data-status="@project.Status.ToString().ToLowerInvariant()"
                            style="--noe-project-accent:@NoeUiFormat.SafeAccent(project.AccentColor)">
                             <span class="noe-projlist__mono" aria-hidden="true">@NoeUiFormat.Monogram(project.Name)</span>
@@ -65,9 +49,14 @@
                                     {
                                         <span class="noe-blz-pulse" aria-hidden="true"></span>
                                     }
-                                    @(digest is null ? project.Status.ToString() : $"{digest.ActiveWorkItemCount} active · {digest.RunningWorkerCount} workers · {digest.RepositoryCount} repos")
+                                    @(digest is null ? project.Status.ToString() : $"{digest.RepositoryCount} {(digest.RepositoryCount == 1 ? "repository" : "repositories")}")
+                                    @if (digest?.RunningWorkerCount is > 0)
+                                    {
+                                        <span>· @digest.RunningWorkerCount running</span>
+                                    }
                                 </span>
                             </span>
+                            <time class="noe-faint" datetime="@project.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@NoeUiFormat.Relative(project.UpdatedAt, DateTimeOffset.UtcNow)</time>
                             @if (project.OpenNeedsYouCount > 0)
                             {
                                 <span class="noe-projlist__needs">@project.OpenNeedsYouCount</span>
@@ -82,7 +71,7 @@
             <h2 id="noe-home-missions" class="noe-home__label">Active missions</h2>
             @if (ActiveDigests.Count == 0)
             {
-                <p class="noe-home__empty">No missions running. Ask any Project Bot for something and its checklist shows up here.</p>
+                <p class="noe-home__empty">No missions running.</p>
             }
             @foreach (var (project, digest) in ActiveDigests)
             {
@@ -96,7 +85,6 @@
             }
         </section>
 
-        <NeedsYouPanel />
     </div>
 </div>
 
@@ -104,8 +92,6 @@
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell, NoeStateArea.NeedsYou, NoeStateArea.Teams };
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
-
-    private string Greeting => State.Viewer is { } viewer ? $"Hi, {viewer.DisplayName.Split(' ')[0]}" : "Noe";
 
     private IReadOnlyList<(ProjectBotSummary Project, ProjectBotDigest Digest)> ActiveDigests => State.Projects
         .Select(p => (Project: p, Digest: State.DigestFor(p.ProjectId)))

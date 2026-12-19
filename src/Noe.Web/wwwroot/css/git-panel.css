@@ -1,0 +1,392 @@
+/* Git panel (Diffs tab): toolbar, changed files, diff/patch, commit box, branches and worktrees. Tokens only. */
+
+.noe-git {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  min-width: 0;
+  container-type: inline-size;
+  container-name: noe-git;
+}
+
+.noe-git__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  padding-bottom: var(--noe-space-2);
+  border-bottom: 1px solid var(--noe-border);
+}
+
+.noe-git__pickers,
+.noe-git__sync,
+.noe-git__listactions,
+.noe-git__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-git__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.noe-git__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-2xs);
+  letter-spacing: var(--noe-tracking-wide);
+  text-transform: uppercase;
+}
+
+.noe-git__select,
+.noe-git__input,
+.noe-git__message {
+  min-height: 28px;
+  max-width: 100%;
+  padding: 0 var(--noe-space-2);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-1);
+  color: var(--noe-text);
+  font-size: 12px;
+}
+
+.noe-git__select { max-width: 220px; }
+
+.noe-git__input { flex: 1 1 140px; min-width: 0; }
+
+.noe-git__message {
+  width: 100%;
+  min-height: 64px;
+  padding: var(--noe-space-1-5) var(--noe-space-2);
+  font-family: var(--noe-font-sans);
+  line-height: var(--noe-leading);
+  resize: vertical;
+}
+
+.noe-git__select:focus-visible,
+.noe-git__input:focus-visible,
+.noe-git__message:focus-visible,
+.noe-git__stage:focus-visible,
+.noe-git__pick:focus-visible,
+.noe-git__segbtn:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: var(--noe-focus-offset);
+}
+
+.noe-git__track {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  color: var(--noe-text-muted);
+  font-size: 12px;
+}
+
+.noe-git__ahead { color: var(--noe-diff-add-fg); }
+.noe-git__behind { color: var(--noe-status-waiting); }
+
+.noe-git__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border: 1px solid color-mix(in oklab, var(--noe-status-waiting) 45%, transparent);
+  border-radius: var(--noe-radius-md);
+  background: color-mix(in oklab, var(--noe-status-waiting) 10%, transparent);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-git__confirm p {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1);
+  margin: 0;
+}
+
+.noe-git__error {
+  margin: 0;
+  color: var(--noe-status-failed);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-git__empty {
+  margin: 0;
+  padding: var(--noe-space-2) 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-git__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--noe-space-3);
+  min-width: 0;
+}
+
+.noe-git__changes,
+.noe-git__diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-git__listhead,
+.noe-git__diffhead,
+.noe-git__commitrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-git__count {
+  margin-left: var(--noe-space-1);
+  color: var(--noe-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-git__files,
+.noe-git__worktrees {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 42dvh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.noe-git__file {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  border-radius: var(--noe-radius-xs);
+}
+
+.noe-git__file:hover,
+.noe-git__file.is-active {
+  background: var(--noe-surface-3);
+}
+
+.noe-git__stage {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: var(--noe-space-1);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-xs);
+  background: var(--noe-surface-1);
+  color: var(--noe-action);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.noe-git__stage[aria-checked="true"],
+.noe-git__stage[aria-checked="mixed"] {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+}
+
+.noe-git__stage:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.noe-git__pick {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--noe-space-2) 0 var(--noe-space-1);
+  color: var(--noe-text-muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+.noe-git__file.is-active .noe-git__pick,
+.noe-git__pick:hover { color: var(--noe-text); }
+
+.noe-git__letter {
+  flex: none;
+  width: 1.1em;
+  font-family: var(--noe-font-mono);
+  font-weight: 600;
+  text-align: center;
+  color: var(--noe-status-waiting);
+}
+
+.noe-git__letter[data-kind="added"],
+.noe-git__letter[data-kind="untracked"] { color: var(--noe-diff-add-fg); }
+.noe-git__letter[data-kind="deleted"],
+.noe-git__letter[data-kind="conflicted"] { color: var(--noe-diff-del-fg); }
+.noe-git__letter[data-kind="renamed"],
+.noe-git__letter[data-kind="copied"] { color: var(--noe-action); }
+
+.noe-git__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: ltr;
+}
+
+.noe-git__dir { color: var(--noe-text-faint); }
+
+.noe-git__commit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  padding-top: var(--noe-space-2);
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-git__hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text-faint);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-git__diffpath {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-git__seg {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-sm);
+}
+
+.noe-git__segbtn {
+  min-height: 24px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-xs);
+  color: var(--noe-text-muted);
+  font-size: 12px;
+}
+
+.noe-git__segbtn.is-active {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-git__segbtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.noe-git__patch {
+  max-height: min(60dvh, 520px);
+  margin: 0;
+  padding: var(--noe-space-2) 0;
+  overflow: auto;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+  font-family: var(--noe-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+.noe-git__pl { display: block; padding: 0 var(--noe-space-3); white-space: pre; }
+.noe-git__pl[data-line="add"] { background: var(--noe-diff-add-bg); color: var(--noe-diff-add-fg); }
+.noe-git__pl[data-line="del"] { background: var(--noe-diff-del-bg); color: var(--noe-diff-del-fg); }
+.noe-git__pl[data-line="hunk"] { background: var(--noe-diff-hunk-bg); color: var(--noe-diff-hunk-fg); }
+.noe-git__pl[data-line="meta"] { color: var(--noe-text-faint); }
+
+.noe-git__section {
+  border-top: 1px solid var(--noe-border);
+  padding-top: var(--noe-space-2);
+}
+
+.noe-git__section > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-height: 28px;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  cursor: pointer;
+}
+
+.noe-git__section[open] > summary { color: var(--noe-text); margin-bottom: var(--noe-space-2); }
+
+.noe-git__inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  margin-top: var(--noe-space-2);
+}
+
+.noe-git__wt {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-height: 30px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-xs);
+  font-size: 12px;
+}
+
+.noe-git__wt.is-active { background: var(--noe-surface-3); }
+
+.noe-git__wtname { color: var(--noe-text); }
+
+.noe-git__wtbranch {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-git__tag {
+  flex: none;
+  padding: 0 var(--noe-space-1-5);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-pill);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-diffs__title { margin-top: var(--noe-space-2); }
+
+/* Side by side only when the pane is wide enough (e.g. the wide pane or a desktop layout). */
+@container noe-git (min-width: 900px) {
+  .noe-git__body { grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); }
+}
+
+@container noe-git (max-width: 420px) {
+  .noe-git__select { max-width: 100%; }
+  .noe-git__files { max-height: 30dvh; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-git * { transition: none !important; }
+}

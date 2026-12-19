@@ -6,7 +6,7 @@ namespace Noe.Web.Tests.Assets;
 
 /// <summary>
 /// Audits <c>tokens.css</c>, <c>noe.css</c>, and <c>blazor-app.css</c> for Noe design-taste compliance:
-/// zero violet hues (OKLCH 270–330° with chroma &gt; 0.03), blue action tokens (<c>#3d9cff</c> OLED / <c>#0960bd</c> Light),
+/// zero violet hues (OKLCH 270–330° with chroma &gt; 0.03), blue action tokens (<c>#3d9cff</c> OLED),
 /// self-hosted Instrument Sans + JetBrains Mono typography, balanced CSS delimiters, and zero Datastar selectors in
 /// <c>blazor-app.css</c>.
 /// </summary>
@@ -252,9 +252,9 @@ public sealed partial class DesignSystemAuditTests
     }
 
     [Fact]
-    public void TokensCss_DeclaresBlueActionTokensForOledAndLightThemes()
+    public void TokensCss_DeclaresBlueActionTokensForOled()
     {
-        var (oled, light) = LoadThemeCustomProperties();
+        var oled = LoadThemeCustomProperties();
 
         // OLED theme (#3d9cff blue action, #000000 contrast)
         Assert.Equal("#3d9cff", ResolveToken(oled, "--noe-action"));
@@ -264,22 +264,11 @@ public sealed partial class DesignSystemAuditTests
         Assert.Equal("#3d9cff", ResolveToken(oled, "--noe-focus-ring"));
         Assert.Equal("#000000", ResolveToken(oled, "--noe-action-contrast"));
 
-        // Light theme (#0960bd blue action, #ffffff contrast)
-        Assert.Equal("#0960bd", ResolveToken(light, "--noe-action"));
-        Assert.Equal("#0960bd", ResolveToken(light, "--noe-accent"));
-        Assert.Equal("#0960bd", ResolveToken(light, "--noe-accent-blue"));
-        Assert.Equal("#0960bd", ResolveToken(light, "--noe-status-working"));
-        Assert.Equal("#0960bd", ResolveToken(light, "--noe-focus-ring"));
-        Assert.Equal("#ffffff", ResolveToken(light, "--noe-action-contrast"));
-
-        // Confirm both action colors are chromatic blues strictly outside the 270–330° violet band.
-        foreach (var actionHex in new[] { "#3d9cff", "#0960bd" })
-        {
-            var (chroma, hue) = HexToOklch(actionHex);
-            Assert.True(chroma > 0.10, $"Action color {actionHex} expected chroma > 0.10, got {chroma:F3}.");
-            Assert.InRange(hue, 240.0, 265.0);
-            Assert.False(IsBannedVioletOklch(chroma, hue));
-        }
+        var action = ResolveToken(oled, "--noe-action");
+        var (chroma, hue) = HexToOklch(action);
+        Assert.True(chroma > 0.10, $"Action color {action} expected chroma > 0.10, got {chroma:F3}.");
+        Assert.InRange(hue, 240.0, 265.0);
+        Assert.False(IsBannedVioletOklch(chroma, hue));
     }
 
     [Fact]
@@ -304,7 +293,7 @@ public sealed partial class DesignSystemAuditTests
     {
         var rawCss = ReadStylesheet("tokens.css");
         var parsed = ParseCss(rawCss);
-        var (oled, _) = LoadThemeCustomProperties();
+        var oled = LoadThemeCustomProperties();
 
         Assert.True(oled.TryGetValue("--noe-font-sans", out var fontSans), "Missing --noe-font-sans in tokens.css.");
         Assert.True(oled.TryGetValue("--noe-font-mono", out var fontMono), "Missing --noe-font-mono in tokens.css.");
@@ -609,17 +598,13 @@ public sealed partial class DesignSystemAuditTests
     private static string StripComments(string css) =>
         CommentRegex().Replace(css, string.Empty);
 
-    private static (Dictionary<string, string> Oled, Dictionary<string, string> Light) LoadThemeCustomProperties()
+    private static Dictionary<string, string> LoadThemeCustomProperties()
     {
         var parsed = ParseCss(ReadStylesheet("tokens.css"));
 
         var oledBlock = parsed.Blocks.FirstOrDefault(b =>
             b.Selector.Contains("[data-theme=\"oled\"]", StringComparison.Ordinal));
-        var lightBlock = parsed.Blocks.FirstOrDefault(b =>
-            b.Selector.Equals("[data-theme=\"light\"]", StringComparison.Ordinal));
-
         Assert.NotNull(oledBlock);
-        Assert.NotNull(lightBlock);
 
         var oled = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var decl in oledBlock.Declarations)
@@ -630,16 +615,24 @@ public sealed partial class DesignSystemAuditTests
             }
         }
 
-        var light = new Dictionary<string, string>(oled, StringComparer.Ordinal);
-        foreach (var decl in lightBlock.Declarations)
-        {
-            if (decl.Property.StartsWith("--", StringComparison.Ordinal))
-            {
-                light[decl.Property] = decl.Value;
-            }
-        }
+        return oled;
+    }
 
-        return (oled, light);
+    [Theory]
+    [InlineData("tokens.css")]
+    [InlineData("noe.css")]
+    [InlineData("blazor-app.css")]
+    [InlineData("t3-motion.css")]
+    [InlineData("t3-mobile-shell.css")]
+    [InlineData("inbox.css")]
+    public void Stylesheets_DoNotDeclareLightThemeVariants(string fileName)
+    {
+        var parsed = ParseCss(ReadStylesheet(fileName));
+        Assert.DoesNotContain(parsed.Blocks, block =>
+            Regex.IsMatch(block.Selector, @"data-theme(?:-mode)?\s*=\s*[""']?light\b", RegexOptions.IgnoreCase));
+        Assert.DoesNotContain(parsed.Declarations, declaration =>
+            declaration.Property.Equals("color-scheme", StringComparison.OrdinalIgnoreCase) &&
+            declaration.Value.Split(' ').Contains("light", StringComparer.OrdinalIgnoreCase));
     }
 
     private static string ResolveToken(IReadOnlyDictionary<string, string> tokens, string tokenName)

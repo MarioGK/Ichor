@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -35,7 +34,7 @@ internal static partial class WorkboardApproval
 public sealed partial class WorkboardOrchestrationService(
     LiveWorkboardStore board, LiveProjectRepoStore repositories, IServiceProvider services) : INoeWorkboardService
 {
-    private readonly ConcurrentDictionary<ThreadId, byte> _compacting = new();
+    private readonly Dictionary<(ProjectId, ThreadId), (int Count, CancellationToken Token)> _compacting = new();
 
     public Task<WorkboardSnapshot?> GetWorkboardAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default)
     {
@@ -212,22 +211,49 @@ public sealed partial class WorkboardOrchestrationService(
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (messageCount <= 0 || services.GetService<WorkboardCompactionHook>() is not { } hook ||
-            !_compacting.TryAdd(threadId, 0)) return Task.CompletedTask;
+        if (messageCount <= 0 || services.GetService<WorkboardCompactionHook>() is not { } hook)
+            return Task.CompletedTask;
+
+        // If a second turn crosses the threshold during a check, keep the highest pending
+        // count. Only one check runs per bot, and no caller waits for the provider.
+        var key = (projectId, threadId);
+        lock (_compacting)
+        {
+            if (_compacting.TryGetValue(key, out var active))
+            {
+                if (messageCount > active.Count) _compacting[key] = (messageCount, ct);
+                return Task.CompletedTask;
+            }
+            _compacting.Add(key, (messageCount, ct));
+        }
+
         _ = Task.Run(async () =>
         {
-            try
+            while (true)
             {
-                if (board.BotWorkspace(projectId, threadId) is { } ws)
-                    await hook(projectId, threadId, messageCount, () => Digest(board.AfterCompaction(ws, projectId, threadId)), ct);
+                try
+                {
+                    if (board.BotWorkspace(projectId, threadId) is { } ws)
+                        await hook(projectId, threadId, messageCount, () => Digest(board.AfterCompaction(ws, projectId, threadId)), ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    services.GetService<ILogger<WorkboardOrchestrationService>>()?.LogWarning(ex,
+                        "Background compaction failed for {Thread}", threadId);
+                }
+
+                lock (_compacting)
+                {
+                    var next = _compacting[key];
+                    if (next.Count <= messageCount)
+                    {
+                        _compacting.Remove(key);
+                        return;
+                    }
+                    (messageCount, ct) = next;
+                }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                services.GetService<ILogger<WorkboardOrchestrationService>>()?.LogWarning(ex,
-                    "Background compaction failed for {Thread}", threadId);
-            }
-            finally { _compacting.TryRemove(threadId, out _); }
         }, CancellationToken.None);
         return Task.CompletedTask;
     }

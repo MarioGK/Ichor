@@ -44,6 +44,11 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         var payload = JsonNode.Parse(command.PayloadJson)!.AsObject();
         if (turn.Options.ProviderId is { } provider) payload["providerId"] = provider;
         if (turn.Options.ModelId is { } model) payload["modelId"] = model;
+        // Only allowlisted values cross into the engine payload; a tampered options row is dropped, not forwarded.
+        if (LiveTurnOptions.IsAllowed(turn.Options.ReasoningEffort, LiveTurnOptions.Efforts))
+            payload["reasoningEffort"] = turn.Options.ReasoningEffort;
+        if (LiveTurnOptions.IsAllowed(turn.Options.InteractionMode, LiveTurnOptions.Modes))
+            payload["interactionMode"] = turn.Options.InteractionMode;
         if (turn.Audio.Length > 0) payload["audioFilePaths"] = new JsonArray(turn.Audio.Select(p => (JsonNode?)p).ToArray());
         return ThreadCommand.Create(command.CommandId, command.ThreadId, command.ExpectedOwnerEpoch,
             command.Kind, command.Delivery, command.Foreground, payload.ToJsonString(), command.IssuedAt);
@@ -53,13 +58,15 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         LiveTurnOptions options, CancellationToken ct)
     {
         var viewer = new ViewerContext(new(request.UserId), request.UserName, request.UserId, thread.Workspace, WorkspaceRole.Viewer);
-        if (options.ProviderId is null && options.ModelId is null &&
-            services.GetService<INoeTeamSubscriptionService>() is { } teams &&
+        if (services.GetService<INoeTeamSubscriptionService>() is { } teams &&
             (teams is not TeamSubscriptionService || services.GetService<IIdentityStore>() is not null))
         {
             var catalog = await teams.GetTeamCatalogAsync(viewer, ct);
             if (catalog.TeamId != thread.Workspace) throw new UnauthorizedAccessException();
-            options = options with { ProviderId = catalog.DefaultProviderKey, ModelId = catalog.DefaultModelId };
+            if (options.ProviderId is null && options.ModelId is null)
+                options = options with { ProviderId = catalog.DefaultProviderKey, ModelId = catalog.DefaultModelId };
+            else if (!LiveTurnOptions.IsEnabled(catalog, options.ProviderId, options.ModelId))
+                throw new LiveCommandException("model_not_enabled");
         }
 
         string prompt = request.Text;
@@ -80,6 +87,16 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 {prompt}
                 """;
         }
+        // Plan mode is enforced by an engine that reads payload.interactionMode; this instruction keeps
+        // engines that don't (the legacy bridge) from mutating anything. The prompt is persisted, so retries match.
+        if (options.InteractionMode == "plan")
+            prompt = $"""
+                <interaction_mode>plan</interaction_mode>
+                Plan mode: investigate and reply with a concrete, numbered plan. Do not edit files, run mutating
+                commands, commit, push or deploy in this turn.
+
+                {prompt}
+                """;
         return options with { PreparedPrompt = prompt };
     }
 
@@ -107,7 +124,15 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 options = await PrepareAsync(t, request, options, ct);
                 LiveWorkspaceMutator.SaveOptions(db, block, options);
             }
-            request = request with { Text = options.PreparedPrompt! };
+            // Carry the trusted turn through the native dispatcher. The legacy bridge still
+            // needs WithTurnOptions because it rebuilds its own command from the prompt.
+            request = request with
+            {
+                Text = options.PreparedPrompt!, ProviderId = options.ProviderId, ModelId = options.ModelId,
+                ReasoningEffort = LiveTurnOptions.Effort(options.ReasoningEffort),
+                InteractionMode = LiveTurnOptions.Mode(options.InteractionMode),
+                AudioFilePaths = audio.Length == 0 ? null : audio
+            };
             var files = db.Attachments(block);
             if (files.Count > 0)
             {
@@ -125,7 +150,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
             // Text-only steering has no attachment channel. Submit a full turn for files.
             if (request.Mode == "interrupt" || request.Mode == "steer" && files.Count == 0 && audio.Length == 0)
             {
-                bool controlled = await dispatcher.ControlThreadAsync(thread, request.Mode, request.Mode == "steer" ? request.Text : null, ct);
+                bool controlled = await dispatcher.ControlThreadAsync(new(t.Workspace, new(request.UserId)), thread, request.Mode, request.Mode == "steer" ? request.Text : null, ct);
                 admitted = request.Mode == "steer" && controlled;
             }
             if (!admitted)
@@ -141,6 +166,11 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                     """, block));
             else
                 await recorder.RecordErrorAsync(thread, "The provider declined this turn. Check your provider configuration.", ct);
+        }
+        catch (LiveCommandException ex) when (ex.Message == "model_not_enabled" && !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Chat dispatch skipped: the pinned model is not enabled for the team.");
+            await recorder.RecordErrorAsync(thread, "The selected model isn't enabled for this team. Pick another model and resend.", ct);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {

@@ -6,6 +6,7 @@ using Noe.Abstractions.Policy;
 using Noe.Contracts.Policy;
 using Noe.Abstractions.Sandboxes;
 using Noe.Contracts.Events;
+using Noe.Contracts.Sandboxes;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Fleet;
@@ -86,7 +87,6 @@ public sealed partial class SqliteNoeProjectionReader
 
     public async ValueTask<SandboxesPageProjection> GetSandboxesPageAsync(WorkspaceId workspaceId, CancellationToken ct = default)
     {
-        using var db = store.OpenRead();
         var fleetSnapshot = services.GetService<FleetTelemetryService>() is { } fleet
             ? await fleet.GetSnapshotAsync(workspaceId, ct).ConfigureAwait(false)
             : null;
@@ -105,15 +105,42 @@ public sealed partial class SqliteNoeProjectionReader
         {
             try
             {
-                var inventory = await provider.ListByMetadataAsync(new Dictionary<string, string> { ["workspace_id"] = workspaceId.Value },
+                var inventory = await provider.ListByMetadataAsync(new Dictionary<string, string> { [SandboxDefaults.WorkspaceMetadataKey] = workspaceId.Value },
                     timeout.Token).WaitAsync(timeout.Token);
-                foreach (var s in inventory)
-                    rows.Add(new(s.SandboxId, s.ExternalId, s.PoolName, s.RuntimeType, s.State, GuestReadinessStage.Unknown,
-                        s.Shape.VCpus, s.Shape.MemoryGb, s.DiskGb, "", 0, false, null, s.UpdatedAtUtc));
+                var owned = inventory.Where(s => s.Metadata is { } metadata && metadata.TryGetValue(SandboxDefaults.WorkspaceMetadataKey, out var owner)
+                    && StringComparer.Ordinal.Equals(owner, workspaceId.Value)).ToArray();
+                var summaries = new SandboxSummaryProjection[owned.Length];
+                await Parallel.ForEachAsync(Enumerable.Range(0, owned.Length),
+                    new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (index, _) =>
+                    {
+                        var sandbox = owned[index];
+                        var readiness = GuestReadinessStage.Unknown;
+                        if (sandbox.State == SandboxState.Running && !timeout.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                var status = await provider.GetReadinessAsync(sandbox.ExternalId, timeout.Token).WaitAsync(timeout.Token);
+                                if (status.ExternalId == sandbox.ExternalId)
+                                    readiness = status.Stage;
+                            }
+                            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested) { }
+                        }
+
+                        summaries[index] = new(sandbox.SandboxId, sandbox.ExternalId, sandbox.ExternalId.Value, sandbox.RuntimeType,
+                            sandbox.State, readiness, sandbox.Shape.VCpus, sandbox.Shape.MemoryGb, sandbox.DiskGb, "", 0, false, null,
+                            sandbox.UpdatedAtUtc);
+                    });
+                rows.AddRange(summaries);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested) { }
         }
-        decimal.TryParse(db.Setting(workspaceId, "monthlyBudgetUsd"), CultureInfo.InvariantCulture, out decimal budget);
+        ct.ThrowIfCancellationRequested();
+        using var db = store.OpenRead();
+        var budget = decimal.TryParse(db.Setting(workspaceId, "monthlyBudgetUsd"), CultureInfo.InvariantCulture, out var workspaceBudget)
+            && workspaceBudget > 0m
+            ? workspaceBudget
+            : services.GetService<Agent37ProviderOptions>()?.MonthlyBudgetUsd
+                ?? services.GetService<SandboxBudgetPolicy>()?.MonthlyBudgetUsd ?? 0m;
         decimal monthSpend = fleetSnapshot?.TotalMonthUsd ?? 0m;
         decimal agent37Spend = fleetSnapshot?.SpendBySource.FirstOrDefault(static s => s.Source == "agent37")?.MonthUsd ?? 0m;
         decimal computeSpend = Math.Max(0m, monthSpend - agent37Spend);
@@ -128,11 +155,36 @@ public sealed partial class SqliteNoeProjectionReader
     public ValueTask<IReadOnlyList<AuditEntryProjection>> GetAuditEntriesAsync(WorkspaceId workspaceId, int limit = 100, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        using var db = store.Open();
-        return ValueTask.FromResult<IReadOnlyList<AuditEntryProjection>>(db.Query("""
-            SELECT id,actor_id,action,target,detail,created_at_ms FROM app_audit_log WHERE workspace_id=$0 ORDER BY id DESC LIMIT $1
+        using var db = store.OpenRead();
+        var cappedLimit = Math.Clamp(limit, 0, 10000);
+        var rows = db.Query("""
+            SELECT id,actor_id,action,target,
+                CASE detail WHEN 'ok' THEN 'OK' ELSE 'Recorded' END,created_at_ms
+            FROM app_audit_log WHERE workspace_id=$0 ORDER BY created_at_ms DESC,id DESC LIMIT $1
             """, r => new AuditEntryProjection("audit-" + r.GetInt64(0), workspaceId, r.Optional(1) is { } id ? new UserId(id) : null,
-                null, r.GetString(2), r.GetString(3), r.GetString(4), default, r.Date(5)), workspaceId.Value, Math.Clamp(limit, 0, 10000)));
+                null, r.GetString(2), r.GetString(3), r.GetString(4), default, r.Date(5)), workspaceId.Value, cappedLimit);
+        if (db.Has("audit_log"))
+        {
+            // Metadata provides tie-breaking order only. Summaries and digests are excluded from this projection.
+            string sql = db.Has("audit_log_meta")
+                ? """
+                  SELECT a.audit_id,a.actor_user_id,a.run_as_user_id,a.action,a.target_kind,a.target_id,a.authority_term,a.created_at_ms
+                  FROM audit_log a LEFT JOIN audit_log_meta m ON a.audit_id=m.audit_id
+                  WHERE a.workspace_id=$0 ORDER BY a.created_at_ms DESC,m.seq DESC,a.audit_id DESC LIMIT $1
+                  """
+                : """
+                  SELECT audit_id,actor_user_id,run_as_user_id,action,target_kind,target_id,authority_term,created_at_ms
+                  FROM audit_log WHERE workspace_id=$0 ORDER BY created_at_ms DESC,audit_id DESC LIMIT $1
+                  """;
+            rows.AddRange(db.Query(sql,
+                r => new AuditEntryProjection("authority-" + r.GetString(0), workspaceId,
+                    r.Optional(1) is { } id ? new UserId(id) : null, r.Optional(2), r.GetString(3),
+                    $"{r.GetString(4)}:{r.GetString(5)}", "Recorded", new AuthorityTerm(r.GetInt64(6)), r.Date(7)),
+                workspaceId.Value, cappedLimit));
+        }
+
+        return ValueTask.FromResult<IReadOnlyList<AuditEntryProjection>>(
+            rows.OrderByDescending(entry => entry.OccurredAt).Take(cappedLimit).ToArray());
     }
 
     public ValueTask<AnalyticsPageProjection> GetAnalyticsPageAsync(WorkspaceId workspaceId, DateTimeOffset windowStart, DateTimeOffset windowEnd,
@@ -170,8 +222,16 @@ public sealed partial class SqliteNoeProjectionReader
         if (services.GetService<IEventHandlerRuntime>() is { } runtime)
             foreach (var project in projects) descriptors.AddRange(await runtime.ListHandlersAsync(project, ct));
         if (Http is { } http) http.Items[typeof(EventHandlerDescriptor)] = descriptors;
+        var runsLastHour = db.Has("handler_runs")
+            ? db.Query("""
+                SELECT r.handler_id, count(*) FROM handler_runs r JOIN app_projects p USING(project_id)
+                WHERE p.workspace_id=$0 AND ($1 IS NULL OR p.project_id=$1) AND r.started_at_ms >= $2
+                GROUP BY r.handler_id
+                """, r => (HandlerId: r.GetString(0), Count: r.GetInt32(1)), workspaceId.Value,
+                projectId?.Value, Now.AddHours(-1).ToUnixTimeMilliseconds()).ToDictionary(r => r.HandlerId, r => r.Count)
+            : new Dictionary<string, int>();
         var handlers = descriptors.Select(h => new EventHandlerDescriptorSummary(h.HandlerId, h.VersionId, h.Name, h.Version, h.Source,
-            h.Status, h.TypeChecked, h.ConsecutiveFailures, 0, h.UpdatedAt)).ToArray();
+            h.Status, h.TypeChecked, h.ConsecutiveFailures, runsLastHour.GetValueOrDefault(h.HandlerId.Value), h.UpdatedAt)).ToArray();
         var recent = db.Query("""
             SELECT event_id,kind,operation,routing,created_at_ms FROM app_events
             WHERE workspace_id=$0 AND ($1 IS NULL OR project_id=$1) ORDER BY created_at_ms DESC LIMIT 100
@@ -183,7 +243,17 @@ public sealed partial class SqliteNoeProjectionReader
                 WHERE p.workspace_id=$0 AND ($1 IS NULL OR p.project_id=$1) ORDER BY d.decided_at_ms DESC LIMIT 100
                 """, r => new RecentEventSummary(new(r.GetString(0)), r.GetString(1), "bus", Enum.Parse<EventRouting>(r.GetString(2), true),
                     r.GetString(2), r.Date(3)), workspaceId.Value, projectId?.Value));
-        var page = new EventsPageProjection(projectId, handlers, recent.DistinctBy(r => r.EventId).OrderByDescending(r => r.OccurredAt).Take(100).ToArray(), 0,
+        // The queue is shared by workspaces. Count only dead letters that resolve to a run in this workspace.
+        int deadLetters = db.Has("handler_runs") && db.Has("queue_items")
+            ? (int)db.Number("""
+                SELECT count(*) FROM queue_items q
+                JOIN handler_runs r ON r.handler_run_id = json_extract(
+                    CASE WHEN json_valid(q.payload_json) THEN q.payload_json END, '$.handlerRunId')
+                JOIN app_projects p USING(project_id)
+                WHERE q.status='dead' AND p.workspace_id=$0 AND ($1 IS NULL OR p.project_id=$1)
+                """, workspaceId.Value, projectId?.Value)
+            : 0;
+        var page = new EventsPageProjection(projectId, handlers, recent.OrderByDescending(r => r.OccurredAt).DistinctBy(r => r.EventId).Take(100).ToArray(), deadLetters,
             handlers.Count(h => h.Status == EventHandlerStatus.AutoDisabled), db.Revision(workspaceId));
         if (Http is { } context) context.Items[typeof(EventsPageProjection)] = page;
         return page;

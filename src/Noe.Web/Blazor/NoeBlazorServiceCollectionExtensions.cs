@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Web.Blazor.State;
+using Noe.Web.Blazor.State.Persistence;
 
 namespace Noe.Web.Blazor;
 
@@ -14,10 +15,20 @@ namespace Noe.Web.Blazor;
 /// </summary>
 public static class NoeBlazorServiceCollectionExtensions
 {
-    public static IServiceCollection AddNoeBlazorUi(this IServiceCollection services)
+    public static IServiceCollection AddNoeBlazorUi(this IServiceCollection services) => services.AddNoeBlazorUi(null);
+
+    public static IServiceCollection AddNoeBlazorUi(this IServiceCollection services, Action<NoeUiStateOptions>? configureUiState)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddOptions<NoeUiStateOptions>();
+        if (configureUiState is not null)
+            services.Configure(configureUiState);
+        // Durable per-user UI state (drafts, pane, transcript cache): SQLite next to the live workspace database when
+        // one is registered, otherwise process memory. Resolved lazily so isolated renders never open a database.
+        services.TryAddSingleton<INoeUiStateStore>(static sp => NoeUiStateStoreFactory.Create(sp));
         services.TryAddScoped<NoeAppState>();
+        // Personal sidebar preferences (pin, unread, snooze, archive, rename) per viewer/workspace/project.
+        services.TryAddSingleton<INoeThreadPreferenceStore>(NoeThreadPreferenceStoreFactory.Create);
         return services;
     }
 }

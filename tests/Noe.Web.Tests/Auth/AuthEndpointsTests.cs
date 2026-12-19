@@ -175,6 +175,11 @@ public sealed class AuthEndpointsTests
         var actor = IdentitySessionService.ToPrincipal(issued.Session);
         var second = (await service.CreateWorkspaceAsync(actor, "Second", "#3d9cff", default)).Value.WorkspaceId;
         var token = (await service.CreateInviteAsync(actor, second, WorkspaceRole.Viewer, TimeSpan.FromMinutes(5), default)).Value.Token;
+        using var invalid = await client.PostAsJsonAsync("/auth/invite", new { token, handle = "bob", passphrase = "short123" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var retryPage = await invalid.Content.ReadAsStringAsync();
+        Assert.Contains($"name=\"token\" value=\"{token}\"", retryPage);
+        Assert.DoesNotContain("short123", retryPage);
         var invite = new { token, handle = "bob", displayName = "Bob", passphrase = Phrase };
         var accepted = await client.PostAsJsonAsync("/auth/invite", invite);
         Assert.Equal(HttpStatusCode.Redirect, accepted.StatusCode);
@@ -184,19 +189,23 @@ public sealed class AuthEndpointsTests
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.PostAsJsonAsync("/auth/workspace", new { workspaceId = "missing" })).StatusCode);
         signed.DefaultRequestHeaders.Accept.ParseAdd("text/html");
         Assert.Equal("/auth/workspaces", (await signed.GetAsync("/")).Headers.Location?.OriginalString);
-        var chooser = await signed.GetAsync("/auth/workspaces");
+        const string destination = "/settings/analytics?range=30";
+        var chooserLocation = (await signed.GetAsync(destination)).Headers.Location;
+        Assert.Equal("/auth/workspaces?next=%2Fsettings%2Fanalytics%3Frange%3D30", chooserLocation?.OriginalString);
+        var chooser = await signed.GetAsync(chooserLocation);
         Assert.Equal("same-origin", Assert.Single(chooser.Headers.GetValues("Referrer-Policy")));
         string html = await chooser.Content.ReadAsStringAsync();
         Assert.Contains("Studio", html);
         Assert.Contains("Second", html);
         Assert.DoesNotContain("passphrase", html);
+        Assert.Contains($"name=\"next\" value=\"{destination}\"", html, StringComparison.Ordinal);
         var csrf = Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
         using var form = Client(app, ownerCookie + "; " + Cookie(chooser, ".AspNetCore.Antiforgery"), csrf: false);
         var selected = await form.PostAsync("/auth/workspace", new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["workspaceId"] = second.Value, ["__RequestVerificationToken"] = csrf,
+            ["workspaceId"] = second.Value, ["__RequestVerificationToken"] = csrf, ["next"] = destination,
         }));
-        Assert.Equal("/", selected.Headers.Location?.OriginalString);
+        Assert.Equal(destination, selected.Headers.Location?.OriginalString);
         var workspaceCookie = Cookie(selected, "__Host-noe_ws=");
         using var switched = Client(app, ownerCookie + "; " + workspaceCookie);
         Assert.Equal(second.Value, await switched.GetStringAsync("/"));

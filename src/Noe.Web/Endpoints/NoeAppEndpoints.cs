@@ -195,7 +195,6 @@ public static partial class NoeAppEndpoints
             [nameof(SharedSnapshotPage.Snapshot)] = snapshot,
             [nameof(SharedSnapshotPage.ProjectSlug)] = projectSlug,
             [nameof(SharedSnapshotPage.AccentHex)] = accent,
-            [nameof(SharedSnapshotPage.Theme)] = SnapshotTheme(context.Request),
             [nameof(SharedSnapshotPage.Stylesheets)] = await SnapshotStylesheetsAsync(services, ct).ConfigureAwait(false),
         })
         {
@@ -2214,14 +2213,6 @@ public static partial class NoeAppEndpoints
         value is { Length: >= 8 and <= 128 } && value.All(static ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_') ? value : null;
 
     // ---- shared helpers -----------------------------------------------------------------------------------------
-
-    private static string SnapshotTheme(HttpRequest request) =>
-        request.Query["theme"].ToString() switch
-        {
-            "light" => "light",
-            "oled" => "oled",
-            _ => request.Cookies[NoeCircuitContext.ThemeCookieName] is "light" ? "light" : "oled",
-        };
 
     /// <summary>Not HttpOnly: the client theme toggle may rewrite it.</summary>
     private static CookieOptions ThemeCookieOptions(HttpRequest request) => new()

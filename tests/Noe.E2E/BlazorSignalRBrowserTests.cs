@@ -323,7 +323,7 @@ public sealed class BlazorSignalRBrowserTests
 
     // -------------------------------------------------------------------------
     // 3. Live Mission Checklist, Soul Auto-Capture, Team Switcher & 3-Tier Voice UI
-    //    + Desktop (1440x900 OLED/Light) & Mobile (390x844, zero overflow) QA Screenshots
+    //    + Desktop (1440x900 OLED) & Mobile (390x844, zero overflow) QA Screenshots
     // -------------------------------------------------------------------------
 
     [PlaywrightFact]
@@ -362,8 +362,11 @@ public sealed class BlazorSignalRBrowserTests
         Assert.False(string.IsNullOrWhiteSpace(teamText), "Expected Team Switcher to display the current team.");
 
         // 3b. 3-Tier Voice Composer shows tier indicator & auto-send toggle.
+        await page.Locator(".noe-vcomposer__morebtn").ClickAsync();
+        await page.Locator("[data-compact-menu=true]").WaitForAsync();
         ILocator? voiceTierIndicator = await FindFirstVisibleAsync(page,
         [
+            "[data-voice-choice=auto]",
             "[data-voice-tier]",
             "[data-testid='voice-tier']",
             ".noe-voice-tier",
@@ -376,6 +379,7 @@ public sealed class BlazorSignalRBrowserTests
 
         ILocator? voiceAutoSendToggle = await FindFirstVisibleAsync(page,
         [
+            "[data-compact-menu=true] [role=switch]",
             "[data-voice-auto-send]",
             "[data-testid='voice-auto-send']",
             "input[type='checkbox'][aria-label*='auto-send' i]",
@@ -387,6 +391,7 @@ public sealed class BlazorSignalRBrowserTests
             "button:has-text('Auto-send')",
         ]);
         Assert.NotNull(voiceAutoSendToggle);
+        await page.Locator("[aria-label='Close controls menu']").ClickAsync();
 
         // 3c. Live Mission Checklist renders with ZERO Kanban columns.
         ILocator? checklist = await FindOrRevealMissionChecklistAsync(page, target);
@@ -398,7 +403,7 @@ public sealed class BlazorSignalRBrowserTests
 
         // Capture Home & Fleet & Spend & Settings screenshots before returning to main project view.
         await page.SetViewportSizeAsync(1440, 900);
-        await EnsureThemeAsync(page, "oled");
+        Assert.Equal("oled", await page.Locator("html").GetAttributeAsync("data-theme"));
         await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
         await page.WaitForTimeoutAsync(200);
         await CaptureScreenshotIfEnabledAsync(page, "home-1440x900-oled.png");
@@ -411,23 +416,16 @@ public sealed class BlazorSignalRBrowserTests
         await page.WaitForTimeoutAsync(200);
         await CaptureScreenshotIfEnabledAsync(page, "settings-1440x900-oled.png");
 
-        // Return to main project view for clean desktop OLED + Light + mobile visual QA screenshots.
+        // Return to main project view for clean desktop OLED and mobile visual QA screenshots.
         await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
         await page.WaitForTimeoutAsync(200);
 
         // Desktop 1440x900 — OLED theme screenshot.
         await page.SetViewportSizeAsync(1440, 900);
-        await EnsureThemeAsync(page, "oled");
+        Assert.Equal("oled", await page.Locator("html").GetAttributeAsync("data-theme"));
         await CaptureScreenshotIfEnabledAsync(page, "desktop-1440x900-oled.png");
 
-        // Desktop 1440x900 — Light theme screenshot.
-        await EnsureThemeAsync(page, "light");
-        string activeLightTheme = await page.EvaluateAsync<string>("() => document.documentElement.getAttribute('data-theme') || ''");
-        Assert.Equal("light", activeLightTheme);
-        await CaptureScreenshotIfEnabledAsync(page, "desktop-1440x900-light.png");
-
-        // Mobile 390x844 — restore OLED theme, assert ZERO horizontal overflow, capture screenshot.
-        await EnsureThemeAsync(page, "oled");
+        // Mobile 390x844 — verify the document fits the viewport.
         await page.SetViewportSizeAsync(390, 844);
         await page.WaitForTimeoutAsync(200);
 
@@ -448,8 +446,116 @@ public sealed class BlazorSignalRBrowserTests
 
         await CaptureScreenshotIfEnabledAsync(page, "mobile-390x844-oled.png");
 
+        var projectTools = page.GetByRole(AriaRole.Button, new() { Name = "Project tools", Exact = true });
+        await projectTools.ClickAsync();
+        await page.Locator("#noe-chat-mobile-tools").GetByRole(AriaRole.Button, new() { Name = "Code", Exact = true }).ClickAsync();
+        await page.Locator(".noe-sidepane[data-open='true'][data-tab='code']").WaitForAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Close side pane", Exact = true }).ClickAsync();
+        await page.Locator(".noe-sidepane").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+
         Assert.Empty(tracker.ForbiddenDatastarRequests);
         tracker.AssertNoClientErrors();
+    }
+
+    [PlaywrightFact]
+    public async Task InboxAndSettingsSections_AreUsableOnDesktopAndMobile()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+
+        string[] settings = ["team", "voice", "repositories", "reviews", "vault", "policy", "skills", "mcp", "members", "fleet",
+            "sandboxes", "recoverability", "events", "analytics", "audit", "onboarding"];
+        string[] operations = ["sandboxes", "recoverability", "events", "analytics", "audit", "onboarding"];
+
+        foreach (var (width, height) in new[] { (1440, 900), (390, 844) })
+        {
+            await using IBrowserContext context = await browser.NewContextAsync(new BrowserNewContextOptions
+            {
+                ViewportSize = new ViewportSize { Width = width, Height = height },
+            });
+            await context.AddCookiesAsync([new Microsoft.Playwright.Cookie { Name = "noe-theme", Value = "light", Url = target.Url("/") }]);
+            await context.AddInitScriptAsync("localStorage.setItem('noe-theme', 'light');");
+            IPage page = await context.NewPageAsync();
+            using var tracker = new BrowserSessionTracker(page);
+            page.SetDefaultTimeout((float)DefaultTimeout.TotalMilliseconds);
+
+            await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
+            await AssertPageFitsAsync(page);
+            await CaptureScreenshotIfEnabledAsync(page, $"inbox-{width}x{height}.png");
+            if (width == 390)
+                await page.GetByRole(AriaRole.Button, new() { Name = "Open navigation", Exact = true }).ClickAsync();
+            await page.GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true }).ClickAsync();
+            await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Settings", Exact = true })).ToBeVisibleAsync();
+
+            foreach (string section in settings)
+            {
+                if (width == 390)
+                {
+                    var picker = page.GetByRole(AriaRole.Combobox, new() { Name = "Settings section", Exact = true });
+                    await picker.SelectOptionAsync(section);
+                    await Assertions.Expect(picker).ToHaveValueAsync(section);
+                }
+                else
+                {
+                    var tab = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" }).Locator($"a[href='/settings/{section}']");
+                    await tab.ClickAsync();
+                    await Assertions.Expect(tab).ToHaveAttributeAsync("aria-current", "page");
+                }
+                await page.WaitForURLAsync($"**/settings/{section}");
+                if (section == "analytics")
+                {
+                    var chart = page.Locator(".noe-cost");
+                    await chart.Locator("summary").ClickAsync();
+                    Assert.True(await chart.Locator("tbody tr").CountAsync() > 0);
+                    await chart.Locator("summary").ClickAsync();
+                }
+                if (operations.Contains(section))
+                    await AssertOperationsLoadedAsync(page, section);
+                await AssertPageFitsAsync(page);
+                if (section is "team" or "analytics" or "events" or "audit")
+                    await CaptureScreenshotIfEnabledAsync(page, $"settings-{section}-{width}x{height}.png");
+            }
+
+            foreach (string route in operations)
+            {
+                await GotoAndWaitForBlazorAsync(page, target, "/" + route, tracker);
+                await AssertOperationsLoadedAsync(page, route);
+                await AssertPageFitsAsync(page);
+            }
+
+            foreach (var (route, heading) in new[]
+            {
+                ("/fleet", "Fleet & Spend"),
+                (DefaultProjectPath, "Noe Bot"),
+                ("/not-found", "Page not found"),
+            })
+            {
+                await GotoAndWaitForBlazorAsync(page, target, route, tracker);
+                await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = heading, Exact = true })).ToHaveCountAsync(1);
+                await AssertPageFitsAsync(page);
+            }
+
+            tracker.AssertNoClientErrors();
+        }
+    }
+
+    private static async Task AssertOperationsLoadedAsync(IPage page, string section)
+    {
+        ILocator operations = page.Locator($".noe-ops[data-section='{section}']");
+        await Assertions.Expect(operations).ToBeVisibleAsync();
+        await Assertions.Expect(operations.GetByText($"Loading {section}…", new() { Exact = true })).ToHaveCountAsync(0);
+        await Assertions.Expect(operations.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
+    }
+
+    private static async Task AssertPageFitsAsync(IPage page)
+    {
+        await Assertions.Expect(page.Locator("main")).ToBeVisibleAsync();
+        Assert.Equal("oled", await page.Locator("html").GetAttributeAsync("data-theme"));
+        bool fits = await page.EvaluateAsync<bool>("""
+            () => document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth
+            """);
+        Assert.True(fits, $"Horizontal overflow at {page.Url} ({page.ViewportSize?.Width}px).");
     }
 
     // -------------------------------------------------------------------------
@@ -846,36 +952,6 @@ public sealed class BlazorSignalRBrowserTests
         }
 
         Assert.NotNull(soulSurface);
-    }
-
-    private static async Task EnsureThemeAsync(IPage page, string targetTheme)
-    {
-        string current = await page.EvaluateAsync<string>("() => document.documentElement.getAttribute('data-theme') || 'oled'");
-        if (string.Equals(current, targetTheme, StringComparison.OrdinalIgnoreCase))
-            return;
-
-        // Try UI theme toggle button first so real Blazor theme switching is exercised when present.
-        ILocator? themeButton = await FindFirstVisibleAsync(page,
-        [
-            $"[data-theme-choice='{targetTheme}']",
-            "[data-testid='theme-toggle']",
-            "button[aria-label*='theme' i]",
-            targetTheme == "light" ? "button:has-text('Light')" : "button:has-text('OLED')",
-        ]);
-
-        if (themeButton is not null)
-        {
-            await themeButton.ClickAsync();
-            await page.WaitForTimeoutAsync(200);
-        }
-
-        current = await page.EvaluateAsync<string>("() => document.documentElement.getAttribute('data-theme') || 'oled'");
-        if (!string.Equals(current, targetTheme, StringComparison.OrdinalIgnoreCase))
-        {
-            // Fall back to applying the document root theme attribute directly so CSS token rendering is verified.
-            await page.EvaluateAsync("(theme) => document.documentElement.setAttribute('data-theme', theme)", targetTheme);
-            await page.WaitForTimeoutAsync(100);
-        }
     }
 
     private static async Task<ILocator?> FindFirstVisibleAsync(IPage page, IReadOnlyList<string> selectors)

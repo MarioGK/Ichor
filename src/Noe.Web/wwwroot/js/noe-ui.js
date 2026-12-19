@@ -1,9 +1,8 @@
-// Noe Blazor UI helpers (ES module, Blazor interop only): Ctrl+K palette shortcut, theme persistence (data-theme),
+// Noe Blazor UI helpers (ES module, Blazor interop only): Ctrl+K palette shortcut,
 // sticky stream scroll, clipboard copy, mobile nav focus trap, composer Enter-to-send + draft persistence,
 // Blazor reconnect modal wiring, auto-refresh on new server build, service worker registration and the
 // voice bridge onto /js/noe-voice.js (1. Model Audio -> 2. Browser STT -> 3. HomeLab STT proxy).
 
-const THEME_KEY = "noe-theme";
 const DRAFT_PREFIX = "noe-draft:";
 const VERSION_ENDPOINT = "/_noe/version";
 const VERSION_POLL_MS = 60_000;
@@ -11,45 +10,6 @@ const STICKY_THRESHOLD_PX = 96;
 
 let paletteRef = null;
 let keyHandlerInstalled = false;
-
-// ---------------------------------------------------------------------------- theme
-
-function normalizeTheme(value) {
-  return value === "light" ? "light" : "oled";
-}
-
-function readStoredTheme() {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    return stored === "light" || stored === "oled" ? stored : null;
-  } catch {
-    return null;
-  }
-}
-
-export function getTheme() {
-  return normalizeTheme(document.documentElement.getAttribute("data-theme"));
-}
-
-export function setTheme(theme) {
-  const next = normalizeTheme(theme);
-  document.documentElement.setAttribute("data-theme", next);
-  try {
-    localStorage.setItem(THEME_KEY, next);
-  } catch {
-    // Storage may be unavailable (private mode); the cookie still carries the choice.
-  }
-  document.cookie = `${THEME_KEY}=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", next === "light" ? "#ffffff" : "#000000");
-  document.dispatchEvent(new CustomEvent("noe:theme", { detail: { theme: next } }));
-  return next;
-}
-
-function applyStoredTheme() {
-  const stored = readStoredTheme();
-  if (stored && stored !== getTheme()) setTheme(stored);
-}
 
 // ---------------------------------------------------------------------------- shortcuts
 
@@ -69,15 +29,13 @@ function onGlobalKeyDown(event) {
   }
 }
 
-/** Called by MainLayout after first render. Returns the effective theme. */
+/** Called by MainLayout after first render. */
 export function init(dotnetRef) {
   paletteRef = dotnetRef ?? null;
   if (!keyHandlerInstalled) {
     document.addEventListener("keydown", onGlobalKeyDown);
     keyHandlerInstalled = true;
   }
-  applyStoredTheme();
-  return getTheme();
 }
 
 // ---------------------------------------------------------------------------- clipboard
@@ -595,41 +553,145 @@ export async function voiceCancel(owner) {
 
 // ---------------------------------------------------------------------------- reconnect modal
 
+// Blazor retries itself (reconnect, then resume a paused circuit). These helpers keep the dialog out of the way for
+// short blips, retry again when the network or the tab comes back after retries ran out, and reload when the server
+// no longer knows the circuit (restart or eviction): drafts are kept in sessionStorage and the server restores the
+// pane and transcript from durable UI state, so a reload is cheap.
+const RECONNECT_DIALOG_GRACE_MS = 1_200;
+const RECONNECT_MAX_RETRIES = 45;
+const AUTO_RELOAD_KEY = "noe-auto-reload-at";
+const AUTO_RELOAD_MIN_INTERVAL_MS = 20_000;
+
+let reconnectState = "hide";
+let reconnectShowTimer = 0;
+let reconnectInFlight = null;
+let reconnectPoll = 0;
+const RECONNECT_POLL_MS = 8_000;
+
+/** Backoff for Blazor's reconnection loop: quick first attempts, then 2-10s; slower while the tab is hidden. */
+export function reconnectDelay(previousAttempts) {
+  const steps = [0, 300, 700, 1_000, 1_500, 2_000, 2_000, 3_000, 3_000, 5_000];
+  const base = previousAttempts < steps.length ? steps[previousAttempts] : previousAttempts < 25 ? 5_000 : 10_000;
+  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  return hidden ? Math.max(base, 5_000) * 2 : base;
+}
+
+/** Reload at most once per interval, so a broken server can't trap the tab in a reload loop. */
+function autoReload(reason) {
+  saveComposerDrafts();
+  let last = 0;
+  try {
+    last = Number(sessionStorage.getItem(AUTO_RELOAD_KEY) ?? 0);
+  } catch {
+    last = 0;
+  }
+  if (Date.now() - last < AUTO_RELOAD_MIN_INTERVAL_MS) return false;
+  try {
+    sessionStorage.setItem(AUTO_RELOAD_KEY, String(Date.now()));
+  } catch {
+    // Without storage the interval guard is per page load only; still reload once.
+  }
+  document.dispatchEvent(new CustomEvent("noe:reload", { detail: { reason } }));
+  location.reload();
+  return true;
+}
+
+/** Reconnect, else resume the paused circuit, else reload. Concurrent callers share one attempt. */
+export function retryConnection(reason = "manual") {
+  if (reconnectInFlight) return reconnectInFlight;
+  const blazor = window.Blazor;
+  reconnectInFlight = (async () => {
+    try {
+      if (blazor?.reconnect && (await blazor.reconnect())) return true;
+      if (blazor?.resumeCircuit && (await blazor.resumeCircuit())) return true;
+      autoReload(reason);
+      return false;
+    } catch {
+      // Server still unreachable: stay in the failed state and retry on the next online/visible signal.
+      return false;
+    } finally {
+      reconnectInFlight = null;
+    }
+  })();
+  return reconnectInFlight;
+}
+
+function onConnectivitySignal(reason) {
+  if (reason === "online" || document.visibilityState === "visible") {
+    if (reconnectState === "failed" || reconnectState === "paused") void retryConnection(reason);
+  } else {
+    saveComposerDrafts();
+  }
+}
+
+/** After Blazor gave up (failed) or the server paused the circuit, keep trying slowly while the tab is visible. */
+function startReconnectPoll() {
+  if (reconnectPoll) return;
+  reconnectPoll = setInterval(() => {
+    if (document.visibilityState === "visible" && navigator.onLine !== false) void retryConnection("poll");
+  }, RECONNECT_POLL_MS);
+}
+
+function stopReconnectPoll() {
+  clearInterval(reconnectPoll);
+  reconnectPoll = 0;
+}
+
+function showReconnectDialog(modal) {
+  if (reconnectShowTimer || modal.open) return;
+  reconnectShowTimer = setTimeout(() => {
+    reconnectShowTimer = 0;
+    if (reconnectState !== "hide" && reconnectState !== "resumed" && !modal.open && typeof modal.showModal === "function") {
+      modal.showModal();
+    }
+  }, reconnectState === "show" || reconnectState === "retrying" ? RECONNECT_DIALOG_GRACE_MS : 0);
+}
+
+function hideReconnectDialog(modal) {
+  clearTimeout(reconnectShowTimer);
+  reconnectShowTimer = 0;
+  if (modal.open) modal.close();
+}
+
 function wireReconnectModal() {
   const modal = document.getElementById("components-reconnect-modal");
   if (!modal || modal.dataset.noeWired) return;
   modal.dataset.noeWired = "true";
   modal.addEventListener("components-reconnect-state-changed", (event) => {
     const state = event.detail?.state ?? "hide";
+    reconnectState = state;
     modal.dataset.state = state;
+    document.documentElement.dataset.noeConnection = state === "hide" || state === "resumed" ? "online" : state;
     if (state === "hide" || state === "resumed") {
-      if (modal.open) modal.close();
+      stopReconnectPoll();
+      hideReconnectDialog(modal);
       checkVersion("reconnect");
-    } else if (!modal.open && typeof modal.showModal === "function") {
-      modal.showModal();
+      return;
     }
+    saveComposerDrafts();
+    if (state === "rejected" || state === "resume-failed") {
+      // The server no longer has this circuit (restart, eviction): a fresh one restores from durable UI state.
+      if (autoReload(state)) return;
+    } else if (state === "failed" || state === "paused") {
+      startReconnectPoll();
+      if (state === "paused" && document.visibilityState === "visible" && navigator.onLine !== false) void retryConnection("paused");
+    }
+    showReconnectDialog(modal);
   });
   modal.addEventListener("click", async (event) => {
     const action = event.target?.closest?.("[data-noe-reconnect]")?.getAttribute("data-noe-reconnect");
     if (!action) return;
-    const blazor = window.Blazor;
-    try {
-      if (action === "retry" && blazor?.reconnect) {
-        const ok = await blazor.reconnect();
-        if (!ok && blazor.resumeCircuit) await blazor.resumeCircuit();
-      } else if (action === "resume" && blazor?.resumeCircuit) {
-        const ok = await blazor.resumeCircuit();
-        if (!ok) location.reload();
-      } else {
-        saveComposerDrafts();
-        location.reload();
-      }
-    } catch {
-      saveComposerDrafts();
-      location.reload();
+    if (action === "retry" || action === "resume") {
+      await retryConnection(action);
+      return;
     }
+    saveComposerDrafts();
+    location.reload();
   });
   modal.addEventListener("cancel", (event) => event.preventDefault());
+  window.addEventListener("online", () => onConnectivitySignal("online"));
+  document.addEventListener("visibilitychange", () => onConnectivitySignal("visibility"));
+  window.addEventListener("pagehide", saveComposerDrafts);
 }
 
 // ---------------------------------------------------------------------------- auto-refresh on new build
@@ -722,6 +784,7 @@ async function startBlazor() {
     await window.Blazor.start({
       circuit: {
         configureSignalR: builder => builder.withUrl("/_blazor", { headers: { "X-Noe-Csrf": "1" } }),
+        reconnectionOptions: { maxRetries: RECONNECT_MAX_RETRIES, retryIntervalMilliseconds: reconnectDelay },
       },
     });
   } catch (error) {
@@ -736,7 +799,6 @@ function boot() {
     syncSidePane();
   });
   void startBlazor();
-  applyStoredTheme();
   wireReconnectModal();
   startVersionWatcher();
   registerServiceWorker();

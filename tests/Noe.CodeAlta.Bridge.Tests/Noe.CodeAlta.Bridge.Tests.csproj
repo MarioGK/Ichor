@@ -3,6 +3,7 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Noe.CodeAlta.Bridge/Noe.CodeAlta.Bridge.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

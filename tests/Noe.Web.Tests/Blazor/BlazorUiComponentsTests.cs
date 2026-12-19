@@ -13,6 +13,7 @@ using Noe.Web.Blazor.Components;
 using Noe.Web.Blazor.Pages;
 using Noe.Web.Blazor.State;
 using Noe.Web.Projections;
+using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Tests.Blazor;
 
@@ -209,7 +210,7 @@ public sealed partial class BlazorUiComponentsTests
         var text = Text(html);
 
         AssertBlazorClean(html);
-        Assert.Contains("Hi, Mario", text, StringComparison.Ordinal);
+        Assert.Contains("Inbox</h1>", text, StringComparison.Ordinal);
         Assert.Contains("href=\"/p/noe\"", html, StringComparison.Ordinal);
         Assert.Contains("Noe Bot", text, StringComparison.Ordinal);
         Assert.Contains("New multi-repo project", text, StringComparison.Ordinal);
@@ -270,7 +271,22 @@ public sealed partial class BlazorUiComponentsTests
     }
 
     [Fact]
-    public async Task MainLayout_RendersTeamSwitcherProjectRailNavThemeToggleAndMobileDrawer()
+    public async Task ProjectBot_WorkerRoute_ReportsUnavailableThread()
+    {
+        await using var h = CreateHarness();
+        var html = await RenderAsync<ProjectBot>(h.Provider, new Dictionary<string, object?>
+        {
+            ["Slug"] = "noe",
+            ["WorkerThreadId"] = "thr-unavailable"
+        });
+
+        AssertBlazorClean(html);
+        Assert.Contains("This thread is unavailable in this project.", Text(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("Thread transcript", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MainLayout_RendersInboxProjectRailSettingsGearAndMobileDrawer()
     {
         await using var h = CreateHarness(route: "/p/noe");
         var html = await RenderAsync<MainLayout>(h.Provider, new Dictionary<string, object?>
@@ -286,12 +302,14 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("Karaziaki Lab", text, StringComparison.Ordinal);
         Assert.Contains("gpt-5.5-audio", text, StringComparison.Ordinal);
         Assert.Contains("href=\"/p/noe\"", html, StringComparison.Ordinal);
-        Assert.Contains("noe-projlist__repos", html, StringComparison.Ordinal);
+        Assert.Contains("Noe threads", html, StringComparison.Ordinal);
         Assert.Contains("New multi-repo project", html, StringComparison.Ordinal);
-        foreach (var link in new[] { "/sandboxes", "/events", "/analytics", "/audit", "/settings" })
-            Assert.Contains($"href=\"{link}\"", html, StringComparison.Ordinal);
+        foreach (var link in new[] { "/sandboxes", "/events", "/analytics", "/audit", "/fleet" })
+            Assert.DoesNotContain($"href=\"{link}\"", html, StringComparison.Ordinal);
         Assert.Contains("Ctrl K", text, StringComparison.Ordinal);
-        Assert.Contains("Switch to light theme", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Switch to light theme", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-app__brand", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Settings\"", html, StringComparison.Ordinal);
         Assert.Contains("<p>body</p>", html, StringComparison.Ordinal);
     }
 
@@ -641,10 +659,54 @@ public sealed partial class BlazorUiComponentsTests
         AssertBlazorClean(sandboxes);
         AssertBlazorClean(audit);
         AssertBlazorClean(onboarding);
-        Assert.Contains("Sandboxes</h1>", sandboxes, StringComparison.Ordinal);
+        Assert.Contains("Sandboxes</h2>", sandboxes, StringComparison.Ordinal);
         Assert.Contains("<table", sandboxes, StringComparison.Ordinal);
-        Assert.Contains("Audit</h1>", audit, StringComparison.Ordinal);
+        Assert.Contains("Audit</h2>", audit, StringComparison.Ordinal);
         Assert.Contains("Golden sandbox image", Text(onboarding), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/analytics", "Analytics", "Estimated cost")]
+    [InlineData("/events", "Events", "Recent events")]
+    [InlineData("/audit", "Audit", "Outcome")]
+    [InlineData("/recoverability", "Recoverability", "Backups")]
+    [InlineData("/sandboxes", "Sandboxes", "Readiness")]
+    [InlineData("/onboarding", "Onboarding", "Golden sandbox image")]
+    public async Task OperationalPages_RenderLegacyRouteAndEmbeddedSettingsSection(string route, string title, string content)
+    {
+        await using var h = CreateHarness(route: route);
+        var page = await RenderAsync<OperationalPages>(h.Provider);
+        var section = await RenderAsync<OperationalPages>(h.Provider,
+            new Dictionary<string, object?> { ["Section"] = route[1..] });
+
+        Assert.Contains($"<h1>{title}</h1>", page, StringComparison.Ordinal);
+        Assert.Contains($"<h2>{title}</h2>", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1>", section, StringComparison.Ordinal);
+        Assert.Contains(content, Text(page), StringComparison.Ordinal);
+        Assert.Contains(content, Text(section), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OperationalPages_AwaitsLiveOnboardingReadiness()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<INoeRuntimeReadinessProvider>(new AsyncReadinessProvider());
+        await using var provider = services.BuildServiceProvider();
+        var html = await RenderAsync<OperationalPages>(provider,
+            new Dictionary<string, object?> { ["Section"] = "onboarding" });
+
+        Assert.Contains("Golden sandbox image</strong><span class=\"noe-faint\">Ready", html, StringComparison.Ordinal);
+    }
+
+    private sealed class AsyncReadinessProvider : INoeRuntimeReadinessProvider
+    {
+        public async Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct)
+        {
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            return new(new(GoldenImage: true), false, "");
+        }
     }
 
     // ------------------------------------------------------------------ state & realtime
@@ -745,7 +807,7 @@ public sealed partial class BlazorUiComponentsTests
         var app = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Noe.Web", "Blazor", "App.razor"));
 
         Assert.DoesNotMatch(DatastarPattern(), app);
-        Assert.Contains("data-theme=\"@Theme\"", app, StringComparison.Ordinal);
+        Assert.Contains("data-theme=\"oled\"", app, StringComparison.Ordinal);
         Assert.Contains("instrument-sans-latin-wght-normal.woff2\" as=\"font\"", app, StringComparison.Ordinal);
         Assert.Contains("jetbrains-mono-latin-wght-normal.woff2\" as=\"font\"", app, StringComparison.Ordinal);
         foreach (var css in new[] { "/css/tokens.css", "/css/noe.css", "/css/blazor-app.css" })
@@ -784,7 +846,7 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("amdRequire.config({ paths: { vs: VS_BASE } })", monaco, StringComparison.Ordinal);
         Assert.Contains("window.MonacoEnvironment", monaco, StringComparison.Ordinal);
         Assert.Contains("\"noe-oled\"", monaco, StringComparison.Ordinal);
-        Assert.Contains("\"noe-light\"", monaco, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"noe-light\"", monaco, StringComparison.Ordinal);
         Assert.Contains("JetBrains Mono", monaco, StringComparison.Ordinal);
         Assert.Contains("createDiffEditor", monaco, StringComparison.Ordinal);
         Assert.Contains("colorize(", monaco, StringComparison.Ordinal);
@@ -816,7 +878,7 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("var(--noe-font-mono)", css, StringComparison.Ordinal);
         Assert.Contains("min-height: 44px", css, StringComparison.Ordinal);
         Assert.Contains("#components-reconnect-modal", css, StringComparison.Ordinal);
-        Assert.Contains("[data-theme=\"light\"]", css, StringComparison.Ordinal);
+        Assert.DoesNotContain("[data-theme=\"light\"]", css, StringComparison.Ordinal);
         Assert.DoesNotContain("kanban", css, StringComparison.OrdinalIgnoreCase);
         foreach (Match match in Regex.Matches(css, "#([0-9a-fA-F]{6})\\b"))
             Assert.False(NoeUiFormat.IsBannedViolet(match.Groups[1].Value), $"Violet color #{match.Groups[1].Value} is banned.");

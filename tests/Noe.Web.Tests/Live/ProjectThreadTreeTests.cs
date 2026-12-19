@@ -105,6 +105,11 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         Assert.Equal(ThreadStatus.Working, agent1.Status);
         Assert.Equal(1, agent1.Depth);
         Assert.Equal(1, agent1.MessageCount);
+        Assert.Equal(1L, Sql("""
+            SELECT COUNT(*) FROM app_pending_dispatches
+            JOIN app_messages USING(message_id)
+            WHERE workspace_id='ws-a' AND markdown='Implement thread tree SQLite service.'
+            """));
 
         // Spawn depth-1 Agent 2 (idle, no prompt).
         var agent2 = await _service.SpawnChildThreadAsync(_ownerA, _projectA,
@@ -237,6 +242,10 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         builder.Services.AddNoeLiveProjections(DbPath);
         builder.Services.AddSingleton(_broker);
         builder.Services.AddSingleton<INoeProjectThreadTreeService, LiveProjectThreadTreeService>();
+        var dispatcher = Substitute.For<INoeLiveChatDispatcher>();
+        dispatcher.DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new LiveChatDispatchResult(true)));
+        builder.Services.AddSingleton(dispatcher);
 
         await using var app = builder.Build();
         var principalKey = typeof(NoeHostGuards).GetField("PrincipalKey", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
@@ -281,6 +290,11 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
 
         // 4. Owner POST with CSRF spawns depth-1 agent (201 Created)
         client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
+        var unavailable = await client.PostAsJsonAsync("/api/projects/noe/threads/spawn",
+            new SpawnProjectThreadRequest("No Provider", InitialPrompt: "Wait for setup"), json);
+        Assert.Equal(HttpStatusCode.Conflict, unavailable.StatusCode);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM app_threads WHERE title='No Provider'"));
+        dispatcher.IsConfigured.Returns(true);
         var agentResp = await client.PostAsJsonAsync("/api/projects/noe/threads/spawn",
             new SpawnProjectThreadRequest("API Worker", InitialPrompt: "Check tree endpoint"), json);
         Assert.Equal(HttpStatusCode.Created, agentResp.StatusCode);
@@ -297,6 +311,13 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         Assert.NotNull(spawnedChild);
         Assert.Equal(2, spawnedChild.Depth);
         Assert.Equal(spawnedAgent.ThreadId, spawnedChild.ParentThreadId);
+        await dispatcher.Received(1).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(request =>
+            request.ThreadId == spawnedAgent.ThreadId.Value && request.WorkspaceId == "ws-a" &&
+            request.Text.Contains("Check tree endpoint")), Arg.Any<CancellationToken>());
+        await dispatcher.Received(1).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(request =>
+            request.ThreadId == spawnedChild.ThreadId.Value && request.WorkspaceId == "ws-a" &&
+            request.Text.Contains("Verify indexes")), Arg.Any<CancellationToken>());
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM app_pending_dispatches"));
 
         // 6. GET tree reflects both levels
         var updatedTree = await client.GetFromJsonAsync<ProjectThreadTreeProjection>("/api/projects/noe/threads/tree", json);

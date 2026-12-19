@@ -52,10 +52,15 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         return await admission.AdmitAsync(command, ct);
     }
 
-    private Task<CodeAltaTeamRuntimePool.TeamHostLease?> AcquireTeamAsync(ThreadId thread, CancellationToken ct) =>
-        teams is not null && workspaces?.GetWorkspaceId(thread) is { } workspace
-            ? teams.TryGetConfiguredHostAsync(workspace, ct)
-            : Task.FromResult<CodeAltaTeamRuntimePool.TeamHostLease?>(null);
+    private async Task<CodeAltaTeamRuntimePool.TeamHostLease?> AcquireTeamAsync(ThreadId thread, CancellationToken ct)
+    {
+        if (workspaces?.GetWorkspaceId(thread) is not { } workspace)
+            return null;
+
+        // Retain the workspace binding even when the final subscription has been removed.
+        return await (teams ?? throw new InvalidOperationException("Workspace provider runtime is unavailable."))
+            .GetHostAsync(workspace, ct);
+    }
 
     public async Task<NoeSessionState?> GetStateAsync(ThreadId threadId, CancellationToken ct = default)
     {

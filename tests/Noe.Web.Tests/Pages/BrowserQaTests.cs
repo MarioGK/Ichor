@@ -23,10 +23,10 @@ public sealed class BrowserQaTests
         Assert.Equal(expected, NoeDisplayHelpers.GetInitials(label));
 
     [Theory]
-    [InlineData("", "light", "light")]
-    [InlineData("?theme=light", "oled", "light")]
+    [InlineData("", "light", "oled")]
+    [InlineData("?theme=light", "oled", "oled")]
     [InlineData("?theme=oled", "light", "oled")]
-    public async Task SnapshotHonorsThemeWithoutExternalAssets(string query, string cookie, string expected)
+    public async Task SnapshotRendersDarkWithoutExternalAssets(string query, string cookie, string expected)
     {
         await using var host = await AppTestHost.StartAsync();
         host.Client.DefaultRequestHeaders.Add("Cookie", "noe_theme=" + cookie);

@@ -161,7 +161,9 @@ public static partial class NoeAppEndpoints
         }
         string? Selection(string name) => string.IsNullOrWhiteSpace(input.Get(name)) ? null :
             LiveWorkspaceMutator.Required(input.Get(name), name, 512);
-        return new(Selection("providerId"), Selection("modelId"), ids, input.GetBool("autoTriage"), VoiceTier: Selection("voiceTier"));
+        return new(Selection("providerId"), Selection("modelId"), ids, input.GetBool("autoTriage"), VoiceTier: Selection("voiceTier"),
+            ReasoningEffort: LiveTurnOptions.Effort(input.Get("reasoningEffort")),
+            InteractionMode: LiveTurnOptions.Mode(input.Get("interactionMode")));
     }
 
     [GeneratedRegex(@"^(?:[-*+•]|\d+[.)])\s+")]
@@ -310,7 +312,7 @@ public static partial class NoeAppEndpoints
             var dispatcher = c.Services.GetService<INoeLiveChatDispatcher>();
             if (dispatcher is not null && await LiveDispatch.ReadyAsync(dispatcher, t.Workspace, c.Ct))
             {
-                if (!await dispatcher.ControlThreadAsync(id, "interrupt", null, c.Ct)
+                if (!await dispatcher.ControlThreadAsync(new(c.Viewer.WorkspaceId, c.UserId), id, "interrupt", null, c.Ct)
                     && LiveWorkspaceMutator.RequireThread(db, c.Viewer, id).Status == ThreadStatus.Working)
                     return CommandReply.Error(409, "control_unavailable");
             }
@@ -322,7 +324,7 @@ public static partial class NoeAppEndpoints
             if (c.Services.GetService<INoeLiveChatDispatcher>() is not { } dispatcher ||
                 !await LiveDispatch.ReadyAsync(dispatcher, t.Workspace, c.Ct))
                 return CommandReply.Error(409, "provider_unconfigured");
-            if (!await dispatcher.ControlThreadAsync(id, action, null, c.Ct))
+            if (!await dispatcher.ControlThreadAsync(new(c.Viewer.WorkspaceId, c.UserId), id, action, null, c.Ct))
                 return CommandReply.Error(409, "control_unavailable");
         }
         // Interrupt can itself cause recorder callbacks. Drain them before committing, then

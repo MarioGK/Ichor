@@ -165,7 +165,8 @@ public sealed partial class NoeHostGuardsMiddleware
             if (context.Items.ContainsKey(NoeHostGuards.ChooseWorkspaceKey))
             {
                 context.Response.Headers.CacheControl = "no-store";
-                context.Response.Redirect("/auth/workspaces");
+                var next = RequestedPath(request);
+                context.Response.Redirect(next == "/" ? "/auth/workspaces" : "/auth/workspaces" + QueryString.Create("next", next));
                 return;
             }
             context.Items[NoeHostGuards.SessionKey] = session;
@@ -265,8 +266,7 @@ public sealed partial class NoeHostGuardsMiddleware
         {
             context.Response.Headers.CacheControl = "no-store";
             var setup = _identity is not null && !await _identity.HasUsersAsync(context.RequestAborted);
-            var next = (request.PathBase + request.Path).ToUriComponent() + request.QueryString.ToUriComponent();
-            context.Response.Redirect(setup ? "/auth/setup" : _options.LoginPath + QueryString.Create("next", next));
+            context.Response.Redirect(setup ? "/auth/setup" : _options.LoginPath + QueryString.Create("next", RequestedPath(request)));
             return;
         }
 
@@ -274,6 +274,9 @@ public sealed partial class NoeHostGuardsMiddleware
         context.Response.ContentType = "application/json";
         await context.Response.WriteAsync("""{"error":"authentication_required"}""", context.RequestAborted);
     }
+
+    private static string RequestedPath(HttpRequest request) =>
+        (request.PathBase + request.Path).ToUriComponent() + request.QueryString.ToUriComponent();
 
     private static void EndWith(HttpContext context, int statusCode)
     {

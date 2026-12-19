@@ -1,0 +1,158 @@
+@* T3-style terminal workspace for the side pane: tabs of split PTY terminals plus the project preview. Every pane is its
+   own TerminalPane, so it attaches through the existing /cmd/pty/tickets + /ws/pty authorization with a fresh
+   single-use ticket. Inactive tabs stay mounted (visibility only) so their shells keep running. terminal-tabs.css *@
+@using Noe.Web.Projections
+
+<section class="noe-termtabs" data-view="@(_view == View.Preview ? "preview" : "terminals")" aria-label="Terminals and preview">
+    <div class="noe-termtabs__views" role="tablist" aria-label="Terminal or preview">
+        <button type="button" role="tab" id="@($"{_uid}-view-term")" class="noe-termtabs__view noe-blz-touch"
+                aria-selected="@(_view == View.Terminals ? "true" : "false")" aria-controls="@($"{_uid}-terminals")"
+                @onclick="() => _view = View.Terminals">
+            <NoeIcon Name="terminal" Size="NoeSize.Xs" />Terminals
+            @if (Terminal is not null)
+            {
+                <span class="noe-termtabs__count">@_layout.TerminalCount</span>
+            }
+        </button>
+        <button type="button" role="tab" id="@($"{_uid}-view-preview")" class="noe-termtabs__view noe-blz-touch"
+                aria-selected="@(_view == View.Preview ? "true" : "false")" aria-controls="@($"{_uid}-preview")"
+                @onclick="() => _view = View.Preview">
+            <NoeIcon Name="eye" Size="NoeSize.Xs" />Preview
+        </button>
+    </div>
+
+    <div id="@($"{_uid}-terminals")" class="noe-termtabs__panel" role="tabpanel" aria-labelledby="@($"{_uid}-view-term")"
+         hidden="@(_view != View.Terminals)">
+        @if (Terminal is not { } term)
+        {
+            <p class="noe-soulpanel__empty">No sandbox terminal is attached to this Project Bot yet.</p>
+        }
+        else
+        {
+            <div class="noe-termtabs__bar">
+                <div class="noe-termtabs__tabs" role="tablist" aria-label="Terminals" @onkeydown="OnTabKeyDown">
+                    @foreach (var group in _layout.Groups)
+                    {
+                        var active = group.Id == _layout.ActiveGroupId;
+                        <span class="noe-termtabs__tab" data-active="@(active ? "true" : "false")">
+                            <button type="button" role="tab" class="noe-termtabs__tabbtn noe-blz-mono"
+                                    aria-selected="@(active ? "true" : "false")" tabindex="@(active ? 0 : -1)"
+                                    aria-controls="@($"{_uid}-{group.Id}")" @onclick="() => _layout.ActivateGroup(group.Id)">
+                                @NoeTerminalLayout.Label(group)
+                            </button>
+                            <button type="button" class="noe-termtabs__tabclose" aria-label="@($"Close {NoeTerminalLayout.Label(group)}")"
+                                    title="Close tab" @onclick="() => { _layout.CloseGroup(group.Id); }">
+                                <NoeIcon Name="x" Size="NoeSize.Xs" />
+                            </button>
+                        </span>
+                    }
+                </div>
+                <div class="noe-termtabs__actions">
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@(!_layout.CanAddTerminal)"
+                            title="@(_layout.CanAddTerminal ? "New terminal tab" : LimitText)" aria-label="New terminal"
+                            @onclick="() => { _layout.NewTerminal(); }">
+                        <NoeIcon Name="plus" Size="NoeSize.Xs" /><span class="noe-termtabs__actlabel">New</span>
+                    </button>
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@(!_layout.CanSplit)"
+                            title="@(_layout.CanSplit ? "Split right" : SplitLimitText)" aria-label="Split terminal right"
+                            @onclick="() => { _layout.Split(NoeTerminalSplit.Right); }">
+                        <NoeIcon Name="panel-right" Size="NoeSize.Xs" /><span class="noe-termtabs__actlabel">Split</span>
+                    </button>
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@(!_layout.CanSplit)"
+                            title="@(_layout.CanSplit ? "Split down" : SplitLimitText)" aria-label="Split terminal down"
+                            @onclick="() => { _layout.Split(NoeTerminalSplit.Down); }">
+                        <NoeIcon Name="layers" Size="NoeSize.Xs" /><span class="noe-termtabs__actlabel">Split down</span>
+                    </button>
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@(_layout.ActivePaneId is null)"
+                            title="Close focused terminal" aria-label="Close focused terminal" @onclick="CloseActivePane">
+                        <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                    </button>
+                </div>
+            </div>
+
+            @if (_layout.Groups.Count == 0)
+            {
+                <div class="noe-termtabs__none">
+                    <p class="noe-soulpanel__empty">All terminals are closed.</p>
+                    <button type="button" class="noe-btn noe-btn--secondary noe-btn--sm noe-blz-touch" @onclick="() => { _layout.NewTerminal(); }">
+                        <NoeIcon Name="plus" Size="NoeSize.Xs" />New terminal
+                    </button>
+                </div>
+            }
+
+            <div class="noe-termtabs__stage">
+                @foreach (var group in _layout.Groups)
+                {
+                    var active = group.Id == _layout.ActiveGroupId;
+                    <div @key="group.Id" id="@($"{_uid}-{group.Id}")" class="noe-termtabs__group" role="tabpanel"
+                         data-active="@(active ? "true" : "false")" data-split="@(group.Split == NoeTerminalSplit.Down ? "down" : "right")"
+                         aria-hidden="@(active ? null : "true")" inert="@(!active)">
+                        @foreach (var pane in group.Panes)
+                        {
+                            <div @key="pane.Id" class="noe-termtabs__pane" data-pane-id="@pane.Id"
+                                 data-focused="@(pane.Id == _layout.ActivePaneId ? "true" : "false")"
+                                 @onfocusin="() => _layout.FocusPane(pane.Id)" @onclick="() => _layout.FocusPane(pane.Id)">
+                                <TerminalPane SandboxId="@term.SandboxId.Value" PtyId="@term.PtyId" ReadOnly="term.ReadOnly"
+                                              Title="@($"#{pane.Number} · {term.SandboxName} · {term.Shell} · {term.WorkingDirectory}")" />
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <div id="@($"{_uid}-preview")" class="noe-termtabs__panel" role="tabpanel" aria-labelledby="@($"{_uid}-view-preview")"
+         hidden="@(_view != View.Preview)">
+        <ProjectPreviewPane Previews="Previews" />
+    </div>
+</section>
+
+@code {
+    private enum View { Terminals, Preview }
+
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private static readonly string LimitText = $"At most {NoeTerminalLayout.MaxTerminals} terminals per pane";
+    private static readonly string SplitLimitText =
+        $"At most {NoeTerminalLayout.MaxPanesPerGroup} splits per tab and {NoeTerminalLayout.MaxTerminals} terminals per pane";
+
+    private readonly string _uid = $"noe-tt-{Guid.NewGuid():N}"[..18];
+    private readonly NoeTerminalLayout _layout = new();
+    private View _view;
+
+    /// <summary>The PTY this Project Bot may attach to; <c>null</c> renders the honest unavailable state.</summary>
+    [Parameter] public SeededTerminalSession? Terminal { get; set; }
+
+    /// <summary>Sandbox previews the server already published for the project.</summary>
+    [Parameter] public IReadOnlyList<SeededPreviewEnvironment>? Previews { get; set; }
+
+    /// <summary>Start on the preview view (tests and deep links).</summary>
+    [Parameter] public bool StartOnPreview { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _view = StartOnPreview ? View.Preview : View.Terminals;
+    }
+
+    private void CloseActivePane()
+    {
+        if (_layout.ActivePaneId is { } id)
+            _layout.Close(id);
+    }
+
+    private void OnTabKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowRight":
+                _layout.Cycle(1);
+                break;
+            case "ArrowLeft":
+                _layout.Cycle(-1);
+                break;
+        }
+    }
+}

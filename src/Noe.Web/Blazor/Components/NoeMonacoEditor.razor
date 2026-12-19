@@ -1,4 +1,4 @@
-@* Self-hosted Monaco Editor 0.58.0 (/vendor/monaco/vs, zero CDN) with JetBrains Mono, noe-oled / noe-light themes,
+@* Self-hosted Monaco Editor 0.58.0 (/vendor/monaco/vs, zero CDN) with JetBrains Mono, the OLED theme,
    language switcher, word wrap, dirty indicator and Ctrl+S save. *@
 <div class="noe-monaco @Class" data-noe-monaco="editor" data-language="@_language" data-dirty="@(_dirty ? "true" : "false")">
     @if (ShowToolbar)
@@ -48,7 +48,6 @@
     private bool _dirty;
     private bool _saving;
 
-    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Theme };
 
     [Parameter] public string? Value { get; set; }
     [Parameter] public string Language { get; set; } = "csharp";
@@ -63,7 +62,8 @@
     [Parameter] public EventCallback<bool> OnDirtyChanged { get; set; }
     [Parameter] public EventCallback<string> OnLanguageChanged { get; set; }
 
-    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+    private static readonly IReadOnlySet<NoeStateArea> EmptyAreas = new HashSet<NoeStateArea>();
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => EmptyAreas;
 
     protected override void OnParametersSet()
     {
@@ -107,7 +107,6 @@
             language = _language,
             readOnly = ReadOnly,
             wordWrap = _wordWrap,
-            theme = State.Theme,
             ariaLabel = AriaLabel ?? Path ?? "Code editor"
         });
         if (_disposed)
@@ -120,9 +119,6 @@
         _appliedValue = Value;
         _appliedLanguage = Language;
     }
-
-    protected override Task OnStateChangedAsync(NoeStateChange change) =>
-        _editorId is null ? Task.CompletedTask : InvokeModuleVoidAsync("/js/noe-monaco.js", "setTheme", State.Theme);
 
     public const int MaxChunkChars = 20_000;
     private const int MaxDocumentChars = 2 * 1024 * 1024;

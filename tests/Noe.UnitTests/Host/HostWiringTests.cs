@@ -19,6 +19,7 @@ using Noe.Abstractions.Ui;
 using Noe.Agents.Orchestration;
 using Noe.Agents.Stacks;
 using Noe.CodeAlta.Bridge;
+using Noe.Host.Agents;
 using Noe.Compaction.Background;
 using Noe.Compaction.Claude;
 using Noe.Contracts.Policy;
@@ -497,17 +498,23 @@ public sealed partial class HostWiringTests : IDisposable
             Assert.IsType<SqliteNoeProjectionReader>(services.GetRequiredService<INoeProjectionReader>());
             Assert.IsType<LocalHostPtySessionBridge>(services.GetRequiredService<IPtySessionBridge>());
             Assert.IsType<LiveShareSnapshotSourceProvider>(services.GetRequiredService<IShareSnapshotSourceProvider>());
-            Assert.IsType<CodeAltaSessionDispatcher>(services.GetRequiredService<ISessionBridgeDispatcher>());
-            Assert.IsType<CodeAltaBranchRunner>(services.GetRequiredService<IBranchRunner>());
-            var chat = Assert.IsType<CodeAltaWebBridgeAdapter>(services.GetRequiredService<INoeLiveChatDispatcher>());
-            Assert.Same(chat, services.GetRequiredService<ILiveSessionEventObserver>());
+            // Noe's native agents are the default runtime; nothing from the CodeAlta bridge is registered.
+            Assert.IsType<NoeAgentSessionDispatcher>(services.GetRequiredService<ISessionBridgeDispatcher>());
+            Assert.IsType<NoeAgentBranchRunner>(services.GetRequiredService<IBranchRunner>());
+            var chat = Assert.IsType<NoeAgentChatAdapter>(services.GetRequiredService<INoeLiveChatDispatcher>());
             Assert.Same(chat, services.GetRequiredService<INoeRuntimeReadinessProvider>());
             Assert.False(chat.IsConfigured);
-            Assert.False(services.GetRequiredService<CodeAltaBridgeOptions>().ReadsUserHome);
-            Assert.Equal(Path.Combine(paths.Root, "workspaces"), services.GetRequiredService<CodeAltaBridgeOptions>().DefaultWorkspaceRoot);
+            var models = Assert.IsType<Noe.Host.Agents.Providers.NoeCompositeModelClient>(services.GetRequiredService<INoeModelClient>());
+            Assert.Contains(models.Clients, c => c is Noe.Host.Agents.Providers.NativeHttpModelProvider);
+            Assert.Contains(models.Clients, c => c is Noe.Host.Agents.Providers.CodexCliModelClient);
+            Assert.Contains(models.Clients, c => c is Noe.Host.Agents.Providers.ClaudeCodeCliModelClient);
+            Assert.Equal(Path.Combine(paths.Root, "agents"), services.GetRequiredService<NoeAgentSessionStore>().Root);
+            Assert.Null(services.GetService<ILiveSessionEventObserver>());
+            Assert.Null(services.GetService<CodeAltaBridgeOptions>());
+            Assert.Null(services.GetService<CodeAltaRuntimeHostedService>());
             Assert.IsType<HostFreezeStateProvider>(services.GetRequiredService<IFreezeStateProvider>());
             Assert.IsType<HostMergeContextProvider>(services.GetRequiredService<IMergeContextProvider>());
-            Assert.IsType<CodeAltaCompactionSessionSource>(services.GetRequiredService<ICompactionSessionSource>());
+            Assert.IsType<HostCompactionSessionSource>(services.GetRequiredService<ICompactionSessionSource>());
             Assert.NotNull(services.GetRequiredService<GitHubWebhookIngress>());
             Assert.Equal(
                 Path.Combine(paths.Blobs, "github-webhooks"),
@@ -543,7 +550,6 @@ public sealed partial class HostWiringTests : IDisposable
                 Assert.EndsWith("/instances", inventory.RequestPath);
                 Assert.False(report.Onboarding.Vault);
                 Assert.False(report.ChatConfigured);
-                Assert.True(services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().Started);
                 Assert.Empty(await services.GetRequiredService<IGitHubWebhookSecretSource>().GetSecretsAsync(Ct));
 
                 // Every SQLite store shares noe.db; each one initializes (idempotently) against the live writer.
@@ -665,8 +671,12 @@ public sealed partial class HostWiringTests : IDisposable
             [name] = value, ["NOE_GITHUB_WEBHOOK_SECRET"] = "test-webhook-value", ["NOE_CODEALTA_READ_USER_HOME"] = "1",
             ["NOE_DEFAULT_PROVIDER"] = "google-genai", ["NOE_DEFAULT_MODEL"] = "test-model",
         };
-        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct);
+        // Injected CodeAlta providers select the legacy bridge, which still honours its environment.
+        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct,
+            configureModelProviders: static _ => { });
         var services = app.Services;
+        Assert.IsType<CodeAltaSessionDispatcher>(services.GetRequiredService<ISessionBridgeDispatcher>());
+        Assert.IsType<CodeAltaWebBridgeAdapter>(services.GetRequiredService<INoeLiveChatDispatcher>());
         var options = services.GetRequiredService<CodeAltaBridgeOptions>();
         Assert.True(options.ReadsUserHome);
         Assert.Equal("gemini", options.DefaultProvider);

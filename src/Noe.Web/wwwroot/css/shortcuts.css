@@ -1,0 +1,120 @@
+/* Command palette + keyboard shortcuts (CommandPalette.razor, /js/noe-shortcuts.js).
+ * Layered on top of blazor-app.css §7; uses tokens only, no theme switch. */
+
+/* Scope chip shown when a prefix (> @ # : ?) narrows the search. */
+.noe-palette__scope {
+  flex: none;
+  padding: 2px var(--noe-space-2);
+  border: 1px solid var(--noe-action-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-action-soft);
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.noe-palette__group-label {
+  padding: var(--noe-space-2) var(--noe-space-3) var(--noe-space-1);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.noe-palette__group-label:not(:first-child) {
+  margin-top: var(--noe-space-1);
+  border-top: 1px solid var(--noe-border-subtle);
+}
+
+.noe-palette__detail {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-palette__item .noe-kbd {
+  flex: none;
+  white-space: nowrap;
+}
+
+.noe-palette__item.is-selected .noe-palette__label {
+  color: var(--noe-text);
+}
+
+.noe-palette[data-scope="help"] .noe-palette__item {
+  cursor: default;
+}
+
+.noe-palette[data-scope="help"] .noe-palette__item .noe-kbd {
+  min-width: 2.5em;
+  text-align: center;
+}
+
+/* Footer: navigation and prefix hints. Hidden on small screens where the soft keyboard owns the space. */
+.noe-palette__hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-1) var(--noe-space-3);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-top: 1px solid var(--noe-border-strong);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-palette__hints span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.noe-palette__hints .noe-kbd {
+  min-width: 1.6em;
+  text-align: center;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .noe-palette__hints,
+  .noe-palette__detail {
+    display: none;
+  }
+}
+
+/* "G then…" chord indicator created by noe-shortcuts.js. */
+.noe-shortcut-chord {
+  position: fixed;
+  z-index: calc(var(--noe-z-modal) + 2);
+  bottom: var(--noe-space-4);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  transform: translateX(-50%);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-3);
+  box-shadow: var(--noe-shadow-overlay);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+  pointer-events: none;
+  animation: noe-shortcut-chord-in 120ms ease-out;
+}
+
+@keyframes noe-shortcut-chord-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-shortcut-chord {
+    animation: none;
+  }
+}

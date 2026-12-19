@@ -12,7 +12,6 @@ public enum NoeStateArea
     Stream,
     Soul,
     NeedsYou,
-    Theme,
     Toast,
     Connection,
     Navigation,
@@ -106,6 +105,7 @@ public sealed record NoeVoiceResult(
 /// </summary>
 public interface INoeProjectCreationService
 {
+    /// <summary>Creates the project and its bot, and attaches the requested repositories.</summary>
     Task<ProjectBotSummary?> CreateProjectAsync(ViewerContext viewer, NoeCreateProjectRequest request, CancellationToken ct = default);
 }
 

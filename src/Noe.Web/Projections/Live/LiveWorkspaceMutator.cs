@@ -1,3 +1,4 @@
+using Noe.Identity.Sessions;
 using System.Net;
 using System.Text.Json;
 using Noe.Web.Voice;
@@ -9,9 +10,43 @@ using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
 
 namespace Noe.Web.Projections.Live;
 
+/// <summary>Per-turn choices stored with the user block. <see cref="ReasoningEffort"/> and
+/// <see cref="InteractionMode"/> are lower-case allowlisted values (see <see cref="Efforts"/>, <see cref="Modes"/>);
+/// null means the engine default (team model effort, build mode).</summary>
 internal sealed record LiveTurnOptions(string? ProviderId = null, string? ModelId = null,
-    string[]? VoiceSnippetIds = null, bool? AutoTriage = null, string? PreparedPrompt = null, string? VoiceTier = null)
+    string[]? VoiceSnippetIds = null, bool? AutoTriage = null, string? PreparedPrompt = null, string? VoiceTier = null,
+    string? ReasoningEffort = null, string? InteractionMode = null)
 {
+    internal static readonly string[] Efforts = ["low", "medium", "high", "xhigh"];
+    internal static readonly string[] Modes = ["build", "plan"];
+
+    /// <summary>Normalizes an effort; throws <c>invalid_reasoning_effort</c> for anything outside <see cref="Efforts"/>.</summary>
+    internal static string? Effort(string? value) => Allowed(value, Efforts, "invalid_reasoning_effort");
+
+    /// <summary>Normalizes a mode; throws <c>invalid_interaction_mode</c> for anything outside <see cref="Modes"/>.</summary>
+    internal static string? Mode(string? value) => Allowed(value, Modes, "invalid_interaction_mode");
+
+    /// <summary>Allowlist check used again at admission, so a tampered row never reaches the engine.</summary>
+    internal static bool IsAllowed(string? value, string[] allowed) => value is not null && Array.IndexOf(allowed, value) >= 0;
+
+    private static string? Allowed(string? value, string[] allowed, string code)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = value.Trim().ToLowerInvariant();
+        return IsAllowed(normalized, allowed) ? normalized : throw new LiveCommandException(code);
+    }
+
+    /// <summary>True when the pinned provider/model is an enabled model of the team. A catalog with no
+    /// enabled models has nothing to check against (host-level providers), so it accepts.</summary>
+    internal static bool IsEnabled(TeamModelCatalogSnapshot catalog, string? provider, string? model)
+    {
+        if (provider is null && model is null) return true;
+        var enabled = catalog.EnabledModels.Where(static m => m.Enabled).ToArray();
+        return enabled.Length == 0 || enabled.Any(m =>
+            (provider is null || string.Equals(m.ProviderKey, provider, StringComparison.OrdinalIgnoreCase)) &&
+            (model is null || string.Equals(m.ModelId, model, StringComparison.Ordinal)));
+    }
+
     internal string[] ResolveAudio(VoiceSnippetStore? snippets, WorkspaceId workspace)
     {
         if (VoiceSnippetIds is not { Length: > 0 } ids) return [];
@@ -29,11 +64,13 @@ public sealed partial class LiveWorkspaceMutator
 {
     private readonly SqliteLiveWorkspaceStore store;
     private readonly VoiceSnippetStore? _snippets;
+    private readonly IIdentityStore? _identity;
 
-    public LiveWorkspaceMutator(SqliteLiveWorkspaceStore store, VoiceSnippetStore? snippets = null)
+    public LiveWorkspaceMutator(SqliteLiveWorkspaceStore store, VoiceSnippetStore? snippets = null, IIdentityStore? identity = null)
     {
         this.store = store;
         _snippets = snippets;
+        _identity = identity;
         store.Write(db => db.Execute("""
             CREATE TABLE IF NOT EXISTS app_live_turns(
               message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE,
@@ -44,6 +81,30 @@ public sealed partial class LiveWorkspaceMutator
             ) STRICT;
             """));
     }
+
+    // Recheck membership at dispatch, including for persisted commands recovered after a restart.
+    public async ValueTask<ViewerContext?> ResolveControlActorAsync(LiveControlActor actor, ThreadId thread, CancellationToken ct)
+    {
+        if (_identity is null) return null;
+        var viewer = await _identity.ExecuteAsync<ViewerContext?>(tx =>
+        {
+            if (tx.FindUser(actor.UserId) is not { Account: { DisabledAt: null } user } ||
+                tx.FindMember(actor.WorkspaceId, actor.UserId) is not { RemovedAt: null, Role: WorkspaceRole.Owner or WorkspaceRole.Collaborator } member)
+                return null;
+            return new(actor.UserId, user.DisplayName, user.Handle, actor.WorkspaceId, member.Role);
+        }, ct);
+        if (viewer is null) return null;
+        var current = store.Read(db => db.Thread(thread.Value, actor.WorkspaceId));
+        return current is not null && (current.Holder is null || current.Holder == actor.UserId.Value || viewer.Role == WorkspaceRole.Owner)
+            ? viewer : null;
+    }
+
+    public void AuditControl(ViewerContext viewer, ThreadId thread, string action) =>
+        store.Write(db =>
+        {
+            db.Audit(viewer, "control." + action, thread.Value, store.Now, "admitted");
+            return true;
+        });
 
     public WorkspaceId? ThreadWorkspace(ThreadId thread) =>
         store.Read(db => db.Thread(thread.Value)?.Workspace);

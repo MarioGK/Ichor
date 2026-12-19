@@ -71,6 +71,24 @@ public sealed class TeamSubscriptionTests : IDisposable
             EnabledModelIds: [model, "dynamic", "text"]);
 
     [Fact]
+    public async Task FirstConnectionPicksADefaultAndLeavesOtherTeamsAndLaterDefaultsAlone()
+    {
+        var a = await Create("A");
+        var b = await Create("B");
+        var request = Api() with { UseAsFirstDefault = true };
+        await _service.UpsertSubscriptionAsync(a, request);
+        Assert.Equal("api", (await _service.GetTeamCatalogAsync(a)).DefaultProviderKey);
+        Assert.Null((await _service.GetTeamCatalogAsync(b)).DefaultModelId);
+        await _service.UpdateModelDefaultsAsync(a, new("api", "dynamic", "text", "dynamic"));
+        await _service.UpsertSubscriptionAsync(a, request with { ProviderKey = "second" });
+        var catalog = await _service.GetTeamCatalogAsync(a);
+        Assert.Equal("api", catalog.DefaultProviderKey);
+        Assert.Equal("dynamic", catalog.DefaultModelId);
+        Assert.Equal("text", catalog.DefaultCodingModelId);
+        Assert.Equal("dynamic", catalog.DefaultCompactionModelId);
+    }
+
+    [Fact]
     public async Task ScopedVaultAndCatalogSurviveRestartWithoutCredentialDisclosure()
     {
         var a = await Create("A");
@@ -124,7 +142,11 @@ public sealed class TeamSubscriptionTests : IDisposable
             return true;
         }, default);
         Assert.Equal(2, Assert.Single(await _service.ListMyTeamsAsync(member)).MemberCount);
-        Assert.DoesNotContain(Secret, JsonSerializer.Serialize(await _service.GetTeamCatalogAsync(member)));
+        var memberCatalog = await _service.GetTeamCatalogAsync(member);
+        var sharedSubscription = Assert.Single(memberCatalog.Subscriptions);
+        Assert.Equal(sub.SubscriptionId, sharedSubscription.SubscriptionId);
+        Assert.True(sharedSubscription.HasCredential);
+        Assert.DoesNotContain(Secret, JsonSerializer.Serialize(memberCatalog));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _service.UpsertSubscriptionAsync(member, Api()));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _service.UpsertSubscriptionAsync(member with { Role = WorkspaceRole.Owner }, Api(), sub.SubscriptionId));

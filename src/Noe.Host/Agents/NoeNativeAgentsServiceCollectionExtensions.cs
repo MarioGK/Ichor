@@ -1,0 +1,70 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Noe.Agents.Orchestration;
+using Noe.Execution.Admission;
+using Noe.Host.Hosting;
+using Noe.Primitives;
+using Noe.Web.Projections.Live;
+
+namespace Noe.Host.Agents;
+
+public static class NoeNativeAgentsServiceCollectionExtensions
+{
+    /// <summary>
+    /// Register the native agent engine as the live chat dispatcher, the outbox session bridge, the fan-out
+    /// branch runner and the bot compaction hook. Register a model client first (<c>AddNoeModelClients</c>);
+    /// without one every endpoint is unsupported and chat reports that no provider is usable.
+    /// </summary>
+    public static IServiceCollection AddNoeNativeAgents(this IServiceCollection services, string dataDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
+        services.TryAddSingleton<INoeModelClient, UnavailableModelClient>();
+        services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
+        services.TryAddSingleton<Providers.NativeCliAccountHomes>();
+        services.TryAddSingleton<IWorkspaceCliLogin, Providers.WorkspaceCliLogin>();
+        services.TryAddSingleton(new NoeCompactionOptions());
+        services.TryAddSingleton<NoeAgentTools>();
+        services.TryAddSingleton<NoeAgentCompactor>();
+        services.TryAddSingleton<NoeAgentLoop>();
+        services.TryAddSingleton<NoeAgentEngine>();
+        services.TryAddSingleton<INoeAgentThreadDirectory, LiveAgentThreadDirectory>();
+        services.TryAddSingleton<INoeAgentProjectDirectory, LiveAgentProjectDirectory>();
+        services.TryAddSingleton<INoeAgentOwnershipFence, SqliteAgentOwnershipFence>();
+        services.TryAddSingleton(sp => new NoeAgentSessionDispatcher(sp.GetRequiredService<NoeAgentEngine>(),
+            sp.GetRequiredService<INoeAgentThreadDirectory>(), sp.GetRequiredService<INoeAgentOwnershipFence>(),
+            sp.GetService<INoeLiveTranscriptRecorder>()));
+        services.AddSingleton<ISessionBridgeDispatcher>(sp => sp.GetRequiredService<NoeAgentSessionDispatcher>());
+        services.TryAddSingleton<NoeAgentBranchRunner>();
+        services.AddSingleton<IBranchRunner>(sp => sp.GetRequiredService<NoeAgentBranchRunner>());
+
+        services.TryAddSingleton<NoeAgentChatAdapter>();
+        services.AddSingleton<INoeLiveChatDispatcher>(sp => sp.GetRequiredService<NoeAgentChatAdapter>());
+        services.AddSingleton<INoeRuntimeReadinessProvider>(sp => sp.GetRequiredService<NoeAgentChatAdapter>());
+
+        // Team settings call these after a subscription changes and when rendering voice options.
+        services.AddSingleton<Func<WorkspaceId, Task>>(sp => workspace => sp.GetRequiredService<NoeAgentEngine>().InvalidateWorkspaceAsync(workspace));
+        services.AddSingleton<Func<WorkspaceId, string, string, bool?>>(sp => (workspace, key, model) => sp.GetRequiredService<NoeAgentEngine>().GetAudioSupport(workspace, key, model));
+        services.AddSingleton<Func<ThreadId?, CancellationToken, Task<(string?, string?, bool)>>>(sp =>
+            (thread, ct) => ActiveModelAsync(sp, thread, ct));
+
+        // Bot threads compact in place once they cross the watermark, keeping the soul, checklist and repo map.
+        services.AddSingleton<WorkboardCompactionHook>(sp => async (project, bot, _, afterAdoption, ct) =>
+        {
+            if (sp.GetRequiredService<LiveWorkboardStore>().BotWorkspace(project, bot) is not { } workspace) return;
+            var memory = await sp.GetRequiredService<ProjectBotMemoryProvider>().ReadAsync(workspace, project, ct);
+            if (await sp.GetRequiredService<NoeAgentEngine>().CompactAsync(workspace, bot, null, onlyIfNeeded: true, memory, ct))
+                afterAdoption();
+        });
+        return services;
+    }
+
+    private static async Task<(string?, string?, bool)> ActiveModelAsync(IServiceProvider services, ThreadId? thread,
+        CancellationToken ct)
+    {
+        var engine = services.GetRequiredService<NoeAgentEngine>();
+        var threads = services.GetRequiredService<INoeAgentThreadDirectory>();
+        if (thread is not { } id || threads.GetWorkspace(id) is not { } workspace) return (null, null, false);
+        if (engine.GetState(workspace, id) is { } state) return (state.ProviderKey, state.ModelId, NoeAgentEngine.KnownAudio(state.ModelId));
+        var ready = await engine.GetReadinessAsync(workspace, ct);
+        return (ready.DefaultProvider, ready.DefaultModel, ready.SupportsAudioInput);
+    }
+}

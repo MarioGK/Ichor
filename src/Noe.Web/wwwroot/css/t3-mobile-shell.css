@@ -1,4 +1,4 @@
-/* Project chrome shares the OLED and light surfaces defined in tokens.css. */
+/* Project chrome shares the OLED surfaces defined in tokens.css. */
 .noe-app__navclose,
 .noe-botpage__backdrop {
   display: none;

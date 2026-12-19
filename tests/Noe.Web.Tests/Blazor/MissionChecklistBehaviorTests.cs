@@ -105,7 +105,7 @@ public sealed class MissionChecklistBehaviorTests
     {
         var html = await RenderDrawerAsync(Board(Item("old", WorkItemStatus.Archived, "old-plan")));
 
-        Assert.Contains("0/0 done · 0 workers active", html);
+        Assert.Contains("No tasks yet", html);
         Assert.Contains("aria-valuenow=\"0\"", html);
         Assert.Contains("Nothing planned yet", html);
         Assert.DoesNotContain("data-mission-id", html);

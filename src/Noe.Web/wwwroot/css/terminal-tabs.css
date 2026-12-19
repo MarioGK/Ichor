@@ -1,0 +1,308 @@
+/* Side-pane terminal workspace (TerminalWorkspace.razor): view switch, terminal tabs, splits, and the project preview
+   (ProjectPreviewPane.razor). Tokens only; responsive through a container query on the pane width. */
+
+.noe-termtabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  min-width: 0;
+  container-type: inline-size;
+  container-name: noe-termtabs;
+}
+
+.noe-termtabs__views {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+}
+
+.noe-termtabs__view {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  padding: var(--noe-space-1) var(--noe-space-2);
+  border: 0;
+  border-radius: var(--noe-radius-sm);
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+  cursor: pointer;
+}
+
+.noe-termtabs__view[aria-selected="true"] {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-termtabs__view:focus-visible,
+.noe-termtabs__tabbtn:focus-visible,
+.noe-termtabs__tabclose:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: 1px;
+}
+
+.noe-termtabs__count {
+  min-width: 1.4em;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--noe-surface-2);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  text-align: center;
+}
+
+.noe-termtabs__panel[hidden] {
+  display: none;
+}
+
+.noe-termtabs__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-termtabs__tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.noe-termtabs__tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-1);
+}
+
+.noe-termtabs__tab[data-active="true"] {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+}
+
+.noe-termtabs__tabbtn,
+.noe-termtabs__tabclose {
+  border: 0;
+  background: transparent;
+  color: var(--noe-text-muted);
+  cursor: pointer;
+}
+
+.noe-termtabs__tabbtn {
+  padding: var(--noe-space-1) var(--noe-space-2);
+  font-size: var(--noe-text-xs);
+  white-space: nowrap;
+}
+
+.noe-termtabs__tab[data-active="true"] .noe-termtabs__tabbtn {
+  color: var(--noe-text);
+}
+
+.noe-termtabs__tabclose {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 var(--noe-space-1);
+}
+
+.noe-termtabs__tabclose:hover {
+  color: var(--noe-text);
+}
+
+.noe-termtabs__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-1);
+}
+
+.noe-termtabs__none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--noe-space-2);
+}
+
+/* Every tab stays mounted and full-size so hidden shells keep their geometry; only the active one is visible. */
+.noe-termtabs__stage {
+  position: relative;
+  height: calc(100dvh - 190px);
+  min-height: 300px;
+}
+
+.noe-termtabs__group {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: var(--noe-space-1);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.noe-termtabs__group[data-active="true"] {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.noe-termtabs__group[data-split="down"] {
+  flex-direction: column;
+}
+
+.noe-termtabs__pane {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--noe-radius-md);
+}
+
+.noe-termtabs__pane[data-focused="true"] > .noe-term {
+  border-color: var(--noe-action-border);
+}
+
+.noe-termtabs__pane > .noe-term {
+  height: 100%;
+  min-height: 120px;
+}
+
+/* Narrow panes (phones, a collapsed side pane): icon-only actions and right splits stack vertically. */
+@container noe-termtabs (max-width: 460px) {
+  .noe-termtabs__actlabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .noe-termtabs__group[data-split="right"] {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 640px) {
+  .noe-termtabs__stage {
+    height: calc(100dvh - 220px);
+    min-height: 260px;
+  }
+}
+
+/* ------------------------------------------------------------------ project preview */
+
+.noe-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-preview__heading {
+  margin: 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.noe-preview__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.noe-preview__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-2);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+}
+
+.noe-preview__label {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-preview__meta,
+.noe-preview__note {
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-preview__note {
+  margin: 0;
+}
+
+.noe-preview__blocked,
+.noe-preview__error {
+  margin: 0;
+  color: var(--noe-status-failed);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-preview__custom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  padding-top: var(--noe-space-2);
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-preview__row {
+  display: flex;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-preview__row .noe-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.noe-preview__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1);
+  min-width: 0;
+}
+
+.noe-preview__url {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-preview__frame {
+  width: 100%;
+  height: calc(100dvh - 230px);
+  min-height: 280px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+}

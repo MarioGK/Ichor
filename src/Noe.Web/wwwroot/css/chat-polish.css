@@ -1,0 +1,82 @@
+/* Keep the conversation and its controls on the same reading column. */
+.noe-botpage .noe-vcomposer__voicebar {
+  display: none;
+}
+
+.noe-botpage .noe-vcomposer__morebtn {
+  display: inline-flex;
+}
+
+.noe-botpage .noe-stream__empty {
+  color: var(--noe-text-muted);
+  text-align: left;
+  max-width: 42ch;
+  margin-inline: auto;
+}
+
+.noe-botpage .noe-stream__empty h2 {
+  color: var(--noe-text);
+  font-size: clamp(1.125rem, 2.5vw, 1.5rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.noe-chat-mobile-tools,
+.noe-chat-tools-trigger {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .noe-botpage .noe-botpage__head {
+    padding: 0;
+    border: 0;
+  }
+
+  .noe-botpage .noe-botpage__tools {
+    display: none;
+  }
+
+  .noe-app__mobilebar .noe-app__mobiletitle {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .noe-app__mobilebar .noe-chat-tools-trigger {
+    display: inline-flex;
+  }
+
+  .noe-chat-mobile-tools {
+    position: absolute;
+    inset: 100% 8px auto auto;
+    z-index: 5;
+    display: grid;
+    min-width: 10rem;
+    padding: 4px;
+    border: 1px solid var(--noe-border);
+    border-radius: 10px;
+    background: var(--noe-surface-2);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+  }
+
+  .noe-chat-mobile-tools .noe-btn {
+    min-height: 44px;
+    justify-content: flex-start;
+  }
+}
+
+/* Keep the project toolbar usable when the editor consumes half the window. */
+.noe-botpage__main { container: conversation / inline-size; }
+.noe-botpage .noe-sidepane__tabs { flex-shrink: 0; }
+.noe-botpage .noe-sidepane__tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; }
+.noe-botpage .noe-vcomposer[data-streaming="false"] .noe-vcomposer__controls { display: none; }
+@container conversation (max-width: 720px) {
+  .noe-vcomposer .noe-vcomposer__controls,
+  .noe-vcomposer .noe-vcomposer__hint,
+  .noe-vcomposer .noe-vcomposer__effortfull { display: none; }
+  .noe-vcomposer .noe-vcomposer__effortshort { display: inline; }
+  .noe-botpage__tools .noe-botpage__toollabel { display: none; }
+}
+@media (max-width: 860px) {
+  .noe-botpage .noe-sidepane__tab { min-width: 40px; min-height: 44px; }
+  .noe-botpage .noe-sidepane__tab span { display: none; }
+}

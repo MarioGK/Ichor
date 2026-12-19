@@ -219,6 +219,15 @@ public sealed class NoeCircuitContext
         }
     }
 
+    internal async ValueTask<Principal?> GetValidatedPrincipalAsync(CancellationToken ct = default)
+    {
+        var viewer = await RefreshAndValidateAsync(ct).ConfigureAwait(false);
+        lock (_lock)
+            return viewer is not null && !_revoked && _state is { IsDemo: false } state && state.Viewer == viewer
+                ? state.Actor
+                : null;
+    }
+
     /// <summary>
     /// Makes <paramref name="workspaceId"/> the active team after confirming an active membership in it. Returns the new
     /// viewer; <see langword="null"/> when the switch is refused (the current team stays active unless the session

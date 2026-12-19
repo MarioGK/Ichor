@@ -527,7 +527,10 @@ public sealed class DefaultSandboxCliBackend(
             IdleTimeoutSeconds: config?.Sandboxes.Agent37.NativeIdleTimeoutSeconds ?? SandboxDefaults.NativeIdleTimeoutSeconds,
             AutoWake: SandboxDefaults.NativeAutoWake,
             AutoDeleteSeconds: null,
-            GuestPort: config?.Sandboxes.Agent37.GuestPort ?? SandboxDefaults.DefaultGuestPort);
+            GuestPort: config?.Sandboxes.Agent37.GuestPort ?? SandboxDefaults.DefaultGuestPort,
+            Metadata: request.WorkspaceId is { } workspaceId
+                ? new Dictionary<string, string> { [SandboxDefaults.WorkspaceMetadataKey] = workspaceId.Value }
+                : null);
 
         var validation = createRequest.Validate();
         if (!validation.IsSuccess)

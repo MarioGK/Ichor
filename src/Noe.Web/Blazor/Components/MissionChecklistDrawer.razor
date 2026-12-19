@@ -6,7 +6,7 @@
         <button type="button" class="noe-checklist__toggle noe-blz-touch" aria-expanded="@(_expanded ? "true" : "false")"
                 aria-controls="noe-checklist-panel-@_instanceId" @onclick="ToggleExpanded">
             <span id="noe-checklist-title-@_instanceId" class="noe-checklist__title">Mission checklist</span>
-            <span class="noe-checklist__summary noe-num">@View.Summary</span>
+            <span class="noe-checklist__summary noe-num">@(View.TotalCount > 0 ? View.Summary : "No tasks yet")</span>
             <span class="noe-checklist__chevron" aria-hidden="true"></span>
         </button>
         <div class="noe-checklist__progress" role="progressbar" aria-label="Checklist progress"

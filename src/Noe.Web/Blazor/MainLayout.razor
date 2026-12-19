@@ -4,7 +4,7 @@
 @using Microsoft.Extensions.DependencyInjection
 
 <CascadingValue Value="State" IsFixed="true">
-    <div class="noe-app" data-nav-open="@(State.IsNavOpen ? "true" : "false")" data-theme-mode="@State.Theme">
+    <div class="noe-app" data-nav-open="@(State.IsNavOpen ? "true" : "false")">
         <a class="noe-skip-link" href="#noe-main">Skip to content</a>
 
         <header class="noe-app__mobilebar">
@@ -21,7 +21,7 @@
                 }
             </button>
             <SectionContent SectionName="mobile-project">
-                <a class="noe-app__mobiletitle" href="/">Noe</a>
+                <a class="noe-app__mobiletitle" href="/">Inbox</a>
             </SectionContent>
             <SectionOutlet SectionName="mobile-project" />
             <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" aria-label="Open command palette (Ctrl+K)"
@@ -32,136 +32,47 @@
         </header>
 
         <nav id="noe-app-nav" class="noe-app__nav" aria-label="Primary" @ref="_nav">
-            <div class="noe-app__brand">
-                <a href="/" class="noe-app__logo" aria-label="Noe home">
-                    <span class="noe-app__logomark" aria-hidden="true">N</span>
-                    <span>Noe</span>
-                </a>
-                <span class="noe-blz-live" data-live="@(State.IsLive ? "on" : "off")" title="@(State.IsLive ? "Live updates connected" : "Live updates offline")">
-                    <span class="noe-blz-live__dot" aria-hidden="true"></span>@(State.IsLive ? "Live" : "Offline")
-                </span>
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch noe-app__navclose"
-                        aria-label="Close navigation" @onclick="() => State.ToggleNav(false)">
+            <div class="noe-inbox-tools">
+                <button type="button" class="noe-rail-row" title="Search and commands" @onclick="() => State.SetPaletteOpen(true)">
+                    <NoeIcon Name="search" Size="NoeSize.Sm" />Search <kbd class="noe-kbd">Ctrl K</kbd>
+                </button>
+                <button type="button" class="noe-btn noe-btn--ghost noe-app__navclose" aria-label="Close navigation" @onclick="CloseNav">
                     <NoeIcon Name="x" />
                 </button>
             </div>
-
-            <TeamSwitcher />
+            <NavLink class="noe-rail-row" href="/" Match="NavLinkMatch.All" ActiveClass="is-active" @onclick="CloseNav">
+                <NoeIcon Name="layers" Size="NoeSize.Sm" />Inbox
+            </NavLink>
+            <a class="noe-rail-row" href="/#needs-you" @onclick="CloseNav">
+                <NoeIcon Name="bell" Size="NoeSize.Sm" />Needs You
+                @if (State.NeedsYouCount > 0)
+                {
+                    <span class="noe-inbox-count">@State.NeedsYouCount</span>
+                }
+            </a>
 
             <section class="noe-app__section" aria-labelledby="noe-nav-projects">
                 <div class="noe-app__sectionhead">
                     <h2 id="noe-nav-projects" class="noe-app__label">Projects</h2>
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => State.SetNewProjectOpen(true)"
-                            aria-label="New multi-repo project">
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="NewProject"
+                            title="New project" aria-label="New multi-repo project">
                         <NoeIcon Name="plus" Size="NoeSize.Sm" />
                     </button>
                 </div>
                 @if (State.Projects.Count == 0)
                 {
-                    <p class="noe-app__hint">No projects yet. Create one to meet its Project Bot.</p>
+                    <button type="button" class="noe-rail-row" @onclick="NewProject"><NoeIcon Name="folder" Size="NoeSize.Sm" />Add a project</button>
                 }
-                else
+                @foreach (var project in State.Projects.OrderByDescending(p => p.OpenNeedsYouCount > 0).ThenByDescending(p => p.UpdatedAt))
                 {
-                    foreach (var group in State.Projects.GroupBy(static p => p.Status == ThreadStatus.Working || p.OpenNeedsYouCount > 0)
-                                                         .OrderByDescending(static g => g.Key))
-                    {
-                        var listId = group.Key ? "noe-projects-active" : "noe-projects-ready";
-                        var expanded = !_collapsedLists.Contains(listId);
-                        <div class="noe-projgroup" @key="listId">
-                            <button type="button" class="noe-projgroup__toggle noe-blz-touch" aria-controls="@listId"
-                                    aria-expanded="@(expanded ? "true" : "false")" @onclick="() => ToggleList(listId)">
-                                <span class="noe-projgroup__chevron" aria-hidden="true"></span>
-                                @(group.Key ? "Active / Working" : "Ready / Settled")
-                                <span class="noe-projgroup__count noe-num">@group.Count()</span>
-                            </button>
-                            <ul id="@listId" class="noe-projlist" role="list" hidden="@(!expanded)">
-                                @foreach (var project in group)
-                                {
-                                    var active = State.FocusedProject?.ProjectId == project.ProjectId;
-                                    var digest = State.DigestFor(project.ProjectId);
-                                    var agentBadgeCount = Math.Max(digest?.RunningWorkerCount ?? 0, project.ActiveSwarmCount);
-                                    <li @key="project.ProjectId" class="noe-projlist__row">
-                                        <a class="noe-projlist__item @(active ? "is-active" : null)" href="@($"/p/{project.Slug}")"
-                                           aria-current="@(active ? "page" : null)" style="--noe-project-accent:@NoeUiFormat.SafeAccent(project.AccentColor)">
-                                            <span class="noe-projlist__mono" aria-hidden="true">@NoeUiFormat.Monogram(project.Name)</span>
-                                            <span class="noe-projlist__main">
-                                                <span class="noe-projlist__name">@project.Name</span>
-                                                <span class="noe-projlist__meta">
-                                                    @if (project.Status == ThreadStatus.Working)
-                                                    {
-                                                        <span class="noe-blz-pulse" aria-hidden="true"></span>
-                                                        <span>Working</span>
-                                                    }
-                                                    else
-                                                    {
-                                                        <span>@StatusLabel(project.Status)</span>
-                                                    }
-                                                    @if (group.Key)
-                                                    {
-                                                        <span class="noe-projlist__workers noe-num" title="Active workers">
-                                                            <NoeIcon Name="bot" Size="NoeSize.Xs" />@(digest?.RunningWorkerCount ?? 0)
-                                                            <span class="noe-sr-only">active workers</span>
-                                                        </span>
-                                                    }
-                                                    <span class="noe-projlist__repos" title="Attached repositories">
-                                                        <NoeIcon Name="git-branch" Size="NoeSize.Xs" />@(digest?.RepositoryCount ?? 0)
-                                                        <span class="noe-sr-only">repositories</span>
-                                                    </span>
-                                                </span>
-                                            </span>
-                                            @if (project.OpenNeedsYouCount > 0)
-                                            {
-                                                <span class="noe-projlist__needs" aria-label="@($"{project.OpenNeedsYouCount} need you")">
-                                                    <span class="noe-blz-needs-pill__diamond" aria-hidden="true"></span>@project.OpenNeedsYouCount
-                                                </span>
-                                            }
-                                        </a>
-                                        @if (group.Key && agentBadgeCount > 0)
-                                        {
-                                            <button type="button" class="noe-projlist__agents noe-num noe-blz-touch"
-                                                    title="@($"{agentBadgeCount} active {(agentBadgeCount == 1 ? "agent" : "agents")} — open Threads")"
-                                                    aria-label="@($"Open {project.Name} Threads ({agentBadgeCount} active)")"
-                                                    @onclick="() => OpenProjectThreadsAsync(project.Slug)">
-                                                <NoeIcon Name="git-branch" Size="NoeSize.Xs" />@agentBadgeCount
-                                            </button>
-                                        }
-                                    </li>
-                                }
-                            </ul>
-                        </div>
-                    }
+                    <InboxProject Project="project" @key="(State.CurrentWorkspaceId, project.ProjectId)" />
                 }
             </section>
-
-            <a class="noe-app__needs @(State.NeedsYouCount > 0 ? "has-items" : null)" href="/#needs-you">
-                <span class="noe-blz-needs-pill__diamond" aria-hidden="true"></span>
-                <span>Needs You</span>
-                <span class="noe-app__needscount noe-num">@State.NeedsYouCount</span>
-            </a>
-
-            <ul class="noe-app__links" role="list">
-                @foreach (var (href, label, icon) in NavLinks)
-                {
-                    <li>
-                        <NavLink class="noe-app__link" href="@href" Match="NavLinkMatch.Prefix" ActiveClass="is-active"
-                                 title="@(href switch { "/fleet" => "Fleet & Spend (G F)", "/settings" => "Settings (G S)", _ => null })">
-                            <NoeIcon Name="@icon" Size="NoeSize.Sm" />@label
-                        </NavLink>
-                    </li>
-                }
-            </ul>
-
             <div class="noe-app__footer">
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch noe-app__palette" title="Command palette (Ctrl K)" @onclick="() => State.SetPaletteOpen(true)">
-                    <NoeIcon Name="search" Size="NoeSize.Sm" />
-                    <span>Search &amp; commands</span>
-                    <kbd class="noe-kbd">Ctrl K</kbd>
-                </button>
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="ToggleThemeAsync"
-                        aria-label="@(State.Theme == "light" ? "Switch to OLED dark theme" : "Switch to light theme")">
-                    <NoeIcon Name="@(State.Theme == "light" ? "moon" : "sun")" Size="NoeSize.Sm" />
-                    <span>@(State.Theme == "light" ? "OLED" : "Light")</span>
-                </button>
+                <TeamSwitcher />
+                <NavLink href="/settings" class="noe-rail-gear" ActiveClass="is-active" title="Settings" aria-label="Settings" @onclick="CloseNav">
+                    <NoeIcon Name="settings" />
+                </NavLink>
             </div>
         </nav>
 
@@ -182,16 +93,6 @@
 </CascadingValue>
 
 @code {
-    private static readonly (string Href, string Label, string Icon)[] NavLinks =
-    [
-        ("/fleet", "Fleet & Spend", "cpu"),
-        ("/sandboxes", "Sandboxes", "server"),
-        ("/events", "Events", "zap"),
-        ("/analytics", "Analytics", "activity"),
-        ("/audit", "Audit", "shield"),
-        ("/settings", "Settings", "settings")
-    ];
-
     [Inject] private IServiceProvider Services { get; set; } = default!;
 
     private NoeAppState? _state;
@@ -200,22 +101,12 @@
     private DotNetObjectReference<MainLayout>? _self;
     private IJSObjectReference? _ui;
     private bool _navWasOpen;
-    private readonly HashSet<string> _collapsedLists = [];
+    private void CloseNav() => State.ToggleNav(false);
 
-    private void ToggleList(string listId)
+    private void NewProject()
     {
-        if (!_collapsedLists.Add(listId))
-            _collapsedLists.Remove(listId);
-    }
-
-    private async Task OpenProjectThreadsAsync(string slug)
-    {
-        State.ToggleNav(false);
-        State.OpenSidePane(NoeSidePaneTab.Workers);
-        if (Services.GetService<NavigationManager>() is { } nav)
-            nav.NavigateTo($"/p/{slug}");
-        else
-            await State.FocusProjectAsync(slug);
+        CloseNav();
+        State.SetNewProjectOpen(true);
     }
 
     private NoeAppState State => _state ??= Services.GetService<NoeAppState>() ?? (_ownedState = new NoeAppState(Services));
@@ -246,9 +137,7 @@
             {
                 _self = DotNetObjectReference.Create(this);
                 _ui = await js.InvokeAsync<IJSObjectReference>("import", "/js/noe-ui.js");
-                var theme = await _ui.InvokeAsync<string?>("init", _self);
-                if (theme is "light" or "oled" && theme != State.Theme)
-                    State.SetTheme(theme);
+                await _ui.InvokeVoidAsync("init", _self);
             }
 
             if (_ui is not null && State.IsNavOpen != _navWasOpen)
@@ -275,30 +164,6 @@
         else if (State.IsNavOpen)
             State.ToggleNav(false);
     });
-
-    private async Task ToggleThemeAsync()
-    {
-        var next = State.Theme == "light" ? "oled" : "light";
-        State.SetTheme(next);
-        if (_ui is not null)
-        {
-            try
-            {
-                await _ui.InvokeVoidAsync("setTheme", next);
-            }
-            catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
-            {
-            }
-        }
-    }
-
-    private static string StatusLabel(ThreadStatus status) => status switch
-    {
-        ThreadStatus.Waiting => "Waiting",
-        ThreadStatus.Failed => "Failed",
-        ThreadStatus.Idle => "Idle",
-        _ => "Working"
-    };
 
     public async ValueTask DisposeAsync()
     {

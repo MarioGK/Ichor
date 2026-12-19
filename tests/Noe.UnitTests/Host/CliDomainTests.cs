@@ -496,6 +496,10 @@ public sealed class CliDomainTests
         Assert.Equal(0, await h.RunAsync("sandbox", "create", "--pool", "default"));
         Assert.NotNull(h.Fakes.CapturedSandboxCreate);
         Assert.Equal(40, h.Fakes.CapturedSandboxCreate!.DiskGb);
+        Assert.Null(h.Fakes.CapturedSandboxCreate.WorkspaceId);
+        var scoped = new Harness();
+        Assert.Equal(0, await scoped.RunAsync("sandbox", "create", "--pool", "default", "--workspace", "ws-sandbox"));
+        Assert.Equal(new WorkspaceId("ws-sandbox"), scoped.Fakes.CapturedSandboxCreate!.WorkspaceId);
         Assert.Contains("$0.08/GB-mo", h.Stdout);
         Assert.Contains("$3.20/mo", h.Stdout);
         Assert.DoesNotContain("$0.09", h.Stdout);
@@ -866,8 +870,12 @@ public sealed class CliDomainTests
                 return SandboxCreateOutcome.Created(info, call.Arg<string>(), new Sha256Digest(new string('c', 64)), FixedNow);
             });
 
-        var createOk = await wired.CreateAsync(new SandboxCreateCliRequest("default", 40), CancellationToken.None);
+        var createOk = await wired.CreateAsync(new SandboxCreateCliRequest("default", 40, new WorkspaceId("ws-sandbox")), CancellationToken.None);
         Assert.True(createOk.IsSuccess);
+        await provider.Received(1).CreateAsync(
+            Arg.Is<SandboxCreateRequest>(request => request.Metadata != null
+                && request.Metadata[SandboxDefaults.WorkspaceMetadataKey] == "ws-sandbox"),
+            Arg.Any<string>(), Arg.Any<CancellationToken>());
         Assert.NotNull(capturedKey);
         Assert.StartsWith("sbx-create-cli-", capturedKey, StringComparison.Ordinal);
         Assert.DoesNotContain(':', capturedKey);

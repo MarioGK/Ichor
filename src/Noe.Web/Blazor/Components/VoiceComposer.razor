@@ -66,7 +66,7 @@
     {
         <p class="noe-vcomposer__capture noe-motion-rise" aria-live="polite">
             <span class="noe-soulpill" data-trigger="@trigger">@trigger</span>
-            <span>This reads like a standing rule — it will be saved to the Bot Soul when sent.</span>
+            <span>Saves to Bot Soul on send.</span>
         </p>
     }
 
@@ -164,16 +164,23 @@
                 </button>
             </div>
 
+            <div class="noe-vcomposer__menusection noe-mobile-model" role="group" aria-label="Model and effort">
+                <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="TogglePicker">
+                    <NoeIcon Name="cpu" Size="NoeSize.Sm" />
+                    <span>@ActiveModelLabel · @_effort</span>
+                    <NoeIcon Name="chevron-right" Size="NoeSize.Xs" />
+                </button>
+            </div>
             <div class="noe-vcomposer__menusection" role="group" aria-label="Turn actions">
                 <span class="noe-vcomposer__menutitle">Turn actions</span>
                 <div class="noe-vcomposer__menurow">
                     <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
-                            @onclick="CompactStopAsync">
+                            disabled="@(!IsBotStreaming)" @onclick="CompactStopAsync">
                         <NoeIcon Name="square" Size="NoeSize.Xs" />
                         <span>Stop</span>
                     </button>
                     <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
-                            disabled="@string.IsNullOrWhiteSpace(Text)"
+                            disabled="@(!IsBotStreaming || string.IsNullOrWhiteSpace(Text))"
                             @onclick="CompactSteerAsync">
                         <NoeIcon Name="zap" Size="NoeSize.Xs" />
                         <span>Steer</span>
@@ -350,9 +357,12 @@
         </div>
     }
 
+    <ComposerContext AppState="@State" Text="@Text" TextChanged="OnContextTextChangedAsync" OnAttach="OnContextAttach"
+                     Commands="ContextCommands" Disabled="@_recording" />
+
     <div class="noe-vcomposer__box">
         <label class="noe-sr-only" for="@_inputId">Message the Project Bot</label>
-        <textarea id="@_inputId" class="noe-vcomposer__input" rows="1" @ref="_textarea" placeholder="@Placeholder"
+        <textarea id="@_inputId" class="noe-vcomposer__input" rows="1" @ref="_textarea" placeholder="@Placeholder" aria-label="Message the Project Bot"
                   @bind="Text" @bind:event="oninput" disabled="@_recording" aria-describedby="@($"{_inputId}-hint")"></textarea>
 
         <div class="noe-voice__rec" hidden="@(!_recording)" aria-live="polite">
@@ -405,6 +415,16 @@
                     <span class="noe-vcomposer__caret" aria-hidden="true">▾</span>
                 </button>
                 <button type="button"
+                        class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__modebtn @(_planMode ? "is-active" : null)"
+                        data-mode="@CurrentMode"
+                        aria-pressed="@(_planMode ? "true" : "false")"
+                        aria-label="@(_planMode ? "Plan mode on: the bot plans without editing. Switch to Build" : "Build mode: the bot can edit. Switch to Plan")"
+                        title="@(_planMode ? "Plan: propose a plan, no edits" : "Build: allow project file edits")"
+                        @onclick="TogglePlanMode">
+                    <NoeIcon Name="@(_planMode ? "eye" : "terminal")" Size="NoeSize.Xs" />
+                    <span>@(_planMode ? "Plan" : "Build")</span>
+                </button>
+                <button type="button"
                         class="noe-vcomposer__morebtn noe-blz-touch @(_compactMenuOpen ? "is-open" : null)"
                         data-compact-menu-trigger="true"
                         data-tier="@NoeUiFormat.TierToken(ActiveTier)"
@@ -414,6 +434,7 @@
                         aria-label="More composer controls and voice options"
                         title="More controls & voice tier (@NoeUiFormat.TierLabel(ActiveTier))"
                         @onclick="ToggleCompactMenu">
+                    <span class="noe-mobile-model">Model</span>
                     <span class="noe-vcomposer__moretier noe-blz-mono" aria-hidden="true">@ActiveTierShort</span>
                     <svg class="noe-icon noe-icon--xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor">
                         <circle cx="5" cy="12" r="2" />
@@ -426,10 +447,10 @@
             <span class="noe-vcomposer__spacer"></span>
 
             <div class="noe-vcomposer__controls" role="group" aria-label="Bot controls">
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="StopAsync" title="Stop the current turn">
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@(!IsBotStreaming)" @onclick="StopAsync" title="Stop the current turn">
                     <NoeIcon Name="square" Size="NoeSize.Xs" />Stop
                 </button>
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(Text)"
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@(!IsBotStreaming || string.IsNullOrWhiteSpace(Text))"
                         @onclick="SteerAsync" title="Steer the running turn with this text">Steer</button>
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="CompactAsync" title="Compact the context now">Compact</button>
             </div>
@@ -478,7 +499,7 @@
         </div>
     </div>
     <p id="@($"{_inputId}-hint")" class="noe-vcomposer__hint">
-        <kbd class="noe-kbd">Enter</kbd> send · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · <kbd class="noe-kbd">/</kbd> commands · <kbd class="noe-kbd">@@</kbd> repos · <kbd class="noe-kbd">$</kbd> skills · hold the mic to talk
+        <kbd class="noe-kbd">Enter</kbd> send · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · <kbd class="noe-kbd">/</kbd> commands · <kbd class="noe-kbd">@@</kbd> files · <kbd class="noe-kbd">$</kbd> skills · <kbd class="noe-kbd">Ctrl</kbd>+<kbd class="noe-kbd">S</kbd> stash · hold the mic to talk
     </p>
 </form>
 
@@ -534,10 +555,23 @@
     private string? _quickBarDismissedText;
     private TeamModelOptionDto? _selectedModel;
     private string _effort = "Medium";
+    private bool _planMode;
     private bool _lastStreaming;
     private bool _suppressNextRender;
 
-    public string Text { get; set; } = string.Empty;
+    private string _text = string.Empty;
+
+    /// <summary>Composer text. Edits are mirrored into the durable per-project draft (coalesced server-side).</summary>
+    public string Text
+    {
+        get => _text;
+        set
+        {
+            _text = value ?? string.Empty;
+            if (!_disposed && _scope.Length > 0)
+                State.UpdateDraft(_scope, _text);
+        }
+    }
 
     /// <summary>Explicit capabilities (tests); otherwise loaded from <see cref="INoeVoiceCapabilityService"/>.</summary>
     [Parameter] public VoiceCapabilitiesDto? Capabilities { get; set; }
@@ -550,8 +584,27 @@
     [Parameter] public bool QuickBarInitiallyOpen { get; set; }
     [Parameter] public bool? IsStreamingOverride { get; set; }
     [Parameter] public string DefaultEffort { get; set; } = "Medium";
+    [Parameter] public bool PlanModeInitially { get; set; }
 
     public string SelectedEffort => _effort;
+    public bool IsPlanMode => _planMode;
+
+    /// <summary>What the next send carries: the picked model only when it is an enabled catalog model (fallback
+    /// placeholders never pin a model), the shown effort and the Build/Plan toggle. Null model = team default.</summary>
+    public NoeTurnSelection CurrentTurn
+    {
+        get
+        {
+            var pinned = _selectedModel is { } chosen && State.Catalog?.EnabledModels is { } catalogModels
+                && catalogModels.Any(m => m.Enabled
+                    && string.Equals(m.ModelId, chosen.ModelId, StringComparison.Ordinal)
+                    && string.Equals(m.ProviderKey, chosen.ProviderKey, StringComparison.OrdinalIgnoreCase))
+                ? _selectedModel : null;
+            return new NoeTurnSelection(pinned?.ProviderKey, pinned?.ModelId, _effort.ToLowerInvariant(), CurrentMode);
+        }
+    }
+
+    private string CurrentMode => _planMode ? NoeTurnSelection.Plan : NoeTurnSelection.Build;
     public TeamModelOptionDto? SelectedModel => _selectedModel ?? State.ActiveModel;
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
@@ -646,7 +699,8 @@
                 return true;
             if (_quickBarDismissedText is not null && string.Equals(_quickBarDismissedText, Text, StringComparison.Ordinal))
                 return false;
-            return DetectQuickTrigger().Kind != QuickTriggerKind.None;
+            // "/" and "@" open ComposerContext's slash (commands + skills) and @file menus; "$" stays here.
+            return DetectQuickTrigger().Kind == QuickTriggerKind.Skill;
         }
     }
 
@@ -685,11 +739,14 @@
     protected override async Task OnInitializedAsync()
     {
         _scope = State.ProjectScope;
+        if (_text.Length == 0 && State.DraftFor(_scope) is { Length: > 0 } restored)
+            _text = restored;
         _autoSend = AutoSendVoice;
         _pickerOpen = PickerInitiallyOpen;
         _compactMenuOpen = CompactMenuInitiallyOpen;
         _quickBarPinned = QuickBarInitiallyOpen;
         _lastStreaming = IsBotStreaming;
+        _planMode = PlanModeInitially;
         if (EffortLevels.Contains(DefaultEffort, StringComparer.OrdinalIgnoreCase))
             _effort = EffortLevels.First(e => string.Equals(e, DefaultEffort, StringComparison.OrdinalIgnoreCase));
 
@@ -784,7 +841,8 @@
         var tier = _transcribedBy ?? (attachments.Any(static a => a.Kind == "audio") ? VoiceInputTier.ModelAudio : null);
         try
         {
-            var result = await State.SendMessageAsync(text, attachments, tier is { } t ? NoeUiFormat.TierLabel(t) : null);
+            var result = await State.SendMessageAsync(text, attachments, tier is { } t ? NoeUiFormat.TierLabel(t) : null,
+                turn: CurrentTurn);
             if (result.Accepted)
             {
                 Text = string.Empty;
@@ -952,6 +1010,8 @@
         _effort = level;
     }
 
+    private void TogglePlanMode() => _planMode = !_planMode;
+
     private void OnPickerKeyDown(KeyboardEventArgs e)
     {
         if (e.Key == "Escape")
@@ -1112,6 +1172,31 @@
     }
 
     private void Remove(string id) => _attachments.RemoveAll(a => a.Id == id);
+
+    // ------------------------------------------------------------------ composer context (@file, slash skills, stash)
+
+    private static readonly IReadOnlyList<NoeComposerSlashCommand> ContextCommands =
+        BuiltInCommands.Select(static c => new NoeComposerSlashCommand(c.Token, c.Description, c.Icon)).ToArray();
+
+    private async Task OnContextTextChangedAsync(string value)
+    {
+        Text = value;
+        _quickBarDismissedText = null;
+        try
+        {
+            await _textarea.FocusAsync();
+        }
+        catch (Exception ex) when (IsInteropUnavailable(ex))
+        {
+        }
+    }
+
+    private void OnContextAttach(NoeComposerAttachment attachment)
+    {
+        if (_attachments.Count >= 8 || _attachments.Any(a => a.Kind == "file" && a.Name == attachment.Name))
+            return;
+        _attachments.Add(attachment);
+    }
 
     // ------------------------------------------------------------------ voice
 

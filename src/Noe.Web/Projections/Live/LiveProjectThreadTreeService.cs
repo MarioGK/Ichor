@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
@@ -15,7 +16,8 @@ namespace Noe.Web.Projections.Live;
 public sealed class LiveProjectThreadTreeService(
     SqliteLiveWorkspaceStore store,
     INoeRealtimeBroker? broker = null,
-    ILogger<LiveProjectThreadTreeService>? logger = null) : INoeProjectThreadTreeService
+    ILogger<LiveProjectThreadTreeService>? logger = null,
+    IServiceProvider? services = null) : INoeProjectThreadTreeService
 {
     private const int MaxTitleChars = 200;
     private const int MaxPromptChars = 32_000;
@@ -74,6 +76,11 @@ public sealed class LiveProjectThreadTreeService(
                 initialPrompt = trimmed;
         }
 
+        var dispatch = initialPrompt is null ? null : services?.GetService<LiveDispatch>();
+        bool configured = services is null || dispatch is not null &&
+            await dispatch.ConfiguredAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        string? initialBlock = null;
         ProjectThreadTreeNode? created = store.Write(db =>
         {
             string? slug = db.Text(
@@ -108,6 +115,9 @@ public sealed class LiveProjectThreadTreeService(
                 parentId = botThreadId;
             }
 
+            if (initialPrompt is not null && !configured)
+                throw new LiveCommandException("Configure a model in workspace Settings to start a thread with a prompt.", 409);
+
             int depth = ComputeChildDepth(db, viewer.WorkspaceId, projectId, botThreadId, parentId);
             var threadId = new ThreadId(LiveWorkspaceMutator.Id("thr"));
             var status = initialPrompt is not null ? ThreadStatus.Working : ThreadStatus.Idle;
@@ -132,7 +142,8 @@ public sealed class LiveProjectThreadTreeService(
                 string messageId = LiveWorkspaceMutator.Id("blk");
                 db.Execute("""
                     INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
-                    VALUES($0,$1,$2,'user',$3,$4,$5,'send','complete',$6,$6)
+                    VALUES($0,$1,$2,'user',$3,$4,$5,'send','complete',$6,$6);
+                    INSERT INTO app_pending_dispatches(message_id) VALUES($0);
                     """,
                     messageId,
                     threadId.Value,
@@ -141,6 +152,7 @@ public sealed class LiveProjectThreadTreeService(
                     viewer.DisplayName,
                     initialPrompt,
                     now);
+                initialBlock = messageId;
                 messageCount = 1;
             }
 
@@ -181,6 +193,9 @@ public sealed class LiveProjectThreadTreeService(
                 logger?.LogWarning(ex, "Failed to publish thread.tree.updated for thread {ThreadId}", created.ThreadId);
             }
         }
+
+        if (created is not null && dispatch is not null && initialBlock is not null)
+            await dispatch.SubmitAsync(created.ThreadId.Value, initialBlock, ct).ConfigureAwait(false);
 
         return created;
     }

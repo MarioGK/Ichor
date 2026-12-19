@@ -36,7 +36,7 @@ public sealed class T3SettingsAndFleetMobileTests
     }
 
     [Fact]
-    public async Task SettingsHubUsesSearchableRailAndEightScrollableSections()
+    public async Task SettingsHubUsesSearchableRailAndScrollableSections()
     {
         var html = await RenderAsync<SettingsHub>();
         Assert.Contains("aria-label=\"Settings sections\"", html);
@@ -44,8 +44,8 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.Contains("type=\"search\"", html);
         Assert.Contains("aria-label=\"Filter settings\"", html);
         Assert.Contains("@bind:event=\"oninput\" @bind:after=\"LoadSearchDataAsync\"", WebFile("Blazor/Pages/SettingsHub.razor"));
-        Assert.Equal(8, Regex.Count(html, "href=\"/settings/"));
-        foreach (var tab in new[] { "team", "voice", "repositories", "vault", "policy", "skills", "mcp", "members" })
+        Assert.Equal(16, Regex.Count(html, "href=\"/settings/"));
+        foreach (var tab in new[] { "team", "voice", "repositories", "reviews", "vault", "policy", "skills", "mcp", "members", "fleet", "sandboxes", "events", "analytics", "audit", "recoverability", "onboarding" })
         {
             var selected = await RenderAsync<SettingsHub>(new() { ["Tab"] = tab });
             Assert.Contains($"href=\"/settings/{tab}\" aria-current=\"page\"", selected);

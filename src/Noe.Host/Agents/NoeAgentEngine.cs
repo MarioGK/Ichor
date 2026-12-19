@@ -1,0 +1,404 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Noe.Abstractions.Ui;
+using Noe.Primitives;
+
+namespace Noe.Host.Agents;
+
+/// <summary>One team subscription as the engine sees it. The credential never leaves the workspace.</summary>
+public sealed record NoeTeamModelProvider(
+    WorkspaceId Workspace,
+    string ProviderKey,
+    string ProviderType,
+    Contracts.Ui.TeamSubscriptionKind Kind,
+    string? ApiBaseUrl,
+    string? DefaultModelId,
+    IReadOnlyList<string> Models,
+    NoeModelCredential Credential,
+    bool Supported)
+{
+    public bool Allows(string model) => Models.Contains(model, StringComparer.Ordinal);
+    public NoeModelEndpoint Endpoint(string model) => new(ProviderKey, ProviderType, Kind, ApiBaseUrl, model, Workspace);
+}
+
+/// <summary>Secret-free readiness for one workspace. Cached after every resolution.</summary>
+public sealed record NoeWorkspaceReadiness(WorkspaceId Workspace, IReadOnlyList<string> Providers,
+    string? DefaultProvider, string? DefaultModel, bool SupportsAudioInput)
+{
+    public bool ChatReady => DefaultProvider is not null && DefaultModel is not null;
+}
+
+public enum NoeRunAdmission { Accepted, Busy, NotFound, Failed }
+
+public sealed record NoeRunRequest(
+    WorkspaceId Workspace,
+    ThreadId Thread,
+    string RunId,
+    IReadOnlyList<NoeChatMessage> Input,
+    string WorkingDirectory,
+    string? ProviderKey = null,
+    string? ModelId = null,
+    bool AllowWrites = false,
+    Func<CancellationToken, Task>? RequireWriteAsync = null,
+    INoeAgentObserver? Observer = null,
+    NoeRunLimits? Limits = null,
+    string? PinnedMemory = null,
+    string? ReasoningEffort = null,
+    IReadOnlyList<string>? WriteScope = null);
+
+public sealed record NoeRunResult(NoeRunAdmission Admission, string RunId, string? SessionId, string? Code,
+    NoeRunOutcome? Outcome = null, string? ProviderKey = null, string? ModelId = null)
+{
+    public bool Succeeded => Admission == NoeRunAdmission.Accepted && Outcome?.Status == NoeRunStatus.Completed;
+}
+
+/// <summary>The exact run a control command targets. A null run targets the idle session.</summary>
+public sealed record NoeAgentTarget(string SessionId, string? RunId);
+
+public sealed record NoeAgentThreadState(NoeAgentTarget Target, string ProviderKey, string ModelId, int Compactions);
+
+/// <summary>
+/// Noe's native agent runtime. Workspace scoped: providers, credentials, journals and scratch directories are
+/// resolved per workspace and nothing is shared across workspaces. One run per thread at a time.
+/// </summary>
+public sealed class NoeAgentEngine(
+    INoeTeamSubscriptionService teams,
+    INoeModelClient model,
+    NoeAgentSessionStore store,
+    NoeAgentLoop loop,
+    NoeAgentCompactor compactor,
+    ILogger<NoeAgentEngine>? logger = null)
+{
+    private readonly ILogger _logger = logger ?? NullLogger<NoeAgentEngine>.Instance;
+    private readonly ConcurrentDictionary<ThreadId, ThreadSlot> _threads = new();
+    private readonly ConcurrentDictionary<WorkspaceId, NoeWorkspaceReadiness> _readiness = new();
+    private readonly ConcurrentDictionary<WorkspaceId, ConcurrentDictionary<string, Task>> _active = new();
+
+    private static readonly string[] AudioPrefixes =
+    [
+        "gemini-2.5-", "gemini-3", "gpt-4o-audio", "gpt-4o-mini-audio", "gpt-4o-realtime",
+        "gpt-4o-mini-realtime", "gpt-realtime", "gpt-audio",
+    ];
+
+    public NoeAgentSessionStore Store => store;
+
+    private sealed class ThreadSlot
+    {
+        internal readonly SemaphoreSlim Gate = new(1, 1);
+        internal NoeAgentSession? Session;
+        internal ActiveRun? Run;
+    }
+
+    private sealed class ActiveRun(string id, CancellationTokenSource cancel)
+    {
+        internal bool Closed;
+        internal string Id { get; } = id;
+        internal CancellationTokenSource Cancel { get; } = cancel;
+        internal ConcurrentQueue<string> Steering { get; } = new();
+        internal TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public static bool KnownAudio(string modelId)
+    {
+        var id = modelId[(modelId.LastIndexOf('/') + 1)..];
+        return AudioPrefixes.Any(prefix => id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Decrypt this workspace's subscriptions. Call per run so a rotation applies to the next turn.</summary>
+    public async Task<IReadOnlyList<NoeTeamModelProvider>> ResolveProvidersAsync(WorkspaceId workspace, CancellationToken ct)
+    {
+        var resolved = await teams.ResolveTeamProvidersAsync(workspace, ct);
+        var providers = new List<NoeTeamModelProvider>(resolved.Count);
+        foreach (var p in resolved)
+        {
+            // Fail closed on any binding that is not strictly this workspace's or carries an unexpanded reference.
+            if (p.TeamId != workspace || p.DecryptedSecret?.Contains("${", StringComparison.Ordinal) == true)
+                throw new InvalidOperationException("Invalid team provider binding.");
+            var key = p.ProviderKey.Trim().ToLowerInvariant();
+            var models = p.EnabledModelIds.Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
+            if (p.DefaultModelId is { Length: > 0 } fallback && !models.Contains(fallback)) models.Insert(0, fallback);
+            var type = p.ProviderType == "xai" && p.Kind == Contracts.Ui.TeamSubscriptionKind.ApiKey ? "xai" : p.ProviderType;
+            var probe = new NoeModelEndpoint(key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId ?? models.FirstOrDefault() ?? "", workspace);
+            providers.Add(new(workspace, key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId, models,
+                new NoeModelCredential(p.DecryptedSecret), probe.ModelId.Length > 0 && model.Supports(probe)));
+        }
+        _readiness[workspace] = Readiness(workspace, providers);
+        return providers;
+    }
+
+    private static NoeWorkspaceReadiness Readiness(WorkspaceId workspace, IReadOnlyList<NoeTeamModelProvider> providers)
+    {
+        var keys = providers.Select(p => p.ProviderKey).ToArray();
+        foreach (var p in providers.Where(p => p.Supported))
+        {
+            var chosen = p.DefaultModelId ?? p.Models.FirstOrDefault();
+            if (chosen is not null) return new(workspace, keys, p.ProviderKey, chosen, KnownAudio(chosen));
+        }
+        return new(workspace, keys, null, null, false);
+    }
+
+    public async Task<NoeWorkspaceReadiness> GetReadinessAsync(WorkspaceId workspace, CancellationToken ct)
+    {
+        await ResolveProvidersAsync(workspace, ct);
+        return _readiness[workspace];
+    }
+
+    /// <summary>The last observed readiness. Never contacts the vault or a provider.</summary>
+    public NoeWorkspaceReadiness? CurrentReadiness(WorkspaceId workspace) => _readiness.GetValueOrDefault(workspace);
+
+    public bool? GetAudioSupport(WorkspaceId workspace, string provider, string modelId) =>
+        _readiness.TryGetValue(workspace, out var ready) && ready.Providers.Contains(provider) ? KnownAudio(modelId) : null;
+
+    /// <summary>
+    /// Pick the provider and model: the turn's request, then the thread's pin, then the workspace default.
+    /// History is provider-neutral, so a thread may switch models between turns.
+    /// </summary>
+    public static (NoeTeamModelProvider? Provider, string? Model, string? Error) Select(
+        IReadOnlyList<NoeTeamModelProvider> providers, string? requestedProvider, string? requestedModel,
+        NoeAgentSession? pinned)
+    {
+        var key = requestedProvider?.Trim().ToLowerInvariant() is { Length: > 0 } r ? r
+            : requestedModel is null ? pinned?.ProviderKey : null;
+        NoeTeamModelProvider? provider;
+        if (key is not null)
+        {
+            provider = providers.FirstOrDefault(p => p.ProviderKey == key);
+            if (provider is null) return (null, null, "provider_not_configured");
+        }
+        else if (requestedModel is { Length: > 0 } wanted)
+        {
+            provider = providers.FirstOrDefault(p => p.Supported && p.Allows(wanted))
+                ?? providers.FirstOrDefault(p => p.Allows(wanted));
+            if (provider is null) return (null, null, "model_unavailable");
+        }
+        else provider = providers.FirstOrDefault(p => p.Supported && (p.DefaultModelId ?? p.Models.FirstOrDefault()) is not null);
+        if (provider is null) return (null, null, "no_model_configured");
+        if (!provider.Supported) return (provider, null, "provider_unsupported");
+
+        var chosen = requestedModel?.Trim() is { Length: > 0 } m ? m
+            : pinned is not null && pinned.ProviderKey == provider.ProviderKey && provider.Allows(pinned.ModelId) ? pinned.ModelId
+            : provider.DefaultModelId ?? provider.Models.FirstOrDefault();
+        if (chosen is null || !provider.Allows(chosen)) return (provider, null, "model_unavailable");
+        return (provider, chosen, null);
+    }
+
+    public string SystemPrompt(string workingDirectory, bool allowWrites) => $"""
+        You are Noe, a software engineering agent working inside one team workspace.
+        Working directory: {workingDirectory}
+        Tool paths are relative to the working directory and cannot leave it.
+        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}. There is no shell.
+        {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
+        Never print secrets, tokens or credentials. Be concise and say what you changed.
+        """;
+
+    /// <summary>Run one turn to completion. Busy when the thread already has a run.</summary>
+    public async Task<NoeRunResult> RunAsync(NoeRunRequest request, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(request.RunId);
+        var slot = _threads.GetOrAdd(request.Thread, _ => new());
+        if (!await slot.Gate.WaitAsync(0, ct)) return new(NoeRunAdmission.Busy, request.RunId, slot.Session?.SessionId, "session_busy");
+        ActiveRun? run = null;
+        ConcurrentDictionary<string, Task>? active = null;
+        try
+        {
+            NoeRunResult Fail(string code, NoeRunAdmission admission = NoeRunAdmission.Failed) =>
+                new(admission, request.RunId, slot.Session?.SessionId, code);
+
+            if (!Directory.Exists(request.WorkingDirectory)) return Fail("workspace_missing");
+            var session = slot.Session is { } cached && cached.Workspace == request.Workspace
+                ? cached : store.Load(request.Workspace, request.Thread);
+            if (session is not null && !SamePath(session.WorkingDirectory, request.WorkingDirectory))
+                return Fail("thread_workspace_mismatch");
+
+            var providers = await ResolveProvidersAsync(request.Workspace, ct);
+            var (provider, chosen, error) = Select(providers, request.ProviderKey, request.ModelId, session);
+            if (error is not null) return Fail(error);
+
+            session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!, request.WorkingDirectory);
+            store.SetModel(session, provider!.ProviderKey, chosen!);
+            slot.Session = session;
+
+            // The outbox redelivers a turn whose receipt a crash lost. Never append its input twice: return the
+            // journaled answer when the run had finished, otherwise continue it from the journal.
+            var input = request.Input;
+            if (session.LastRunId == request.RunId)
+            {
+                input = [];
+                if (session.Messages is [.., { Role: NoeChatRole.Assistant } last] &&
+                    !last.Parts.Any(p => p is NoeContentPart.ToolCall))
+                {
+                    var text = string.Concat(last.Parts.OfType<NoeContentPart.Text>().Select(t => t.Value));
+                    return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, null,
+                        new(NoeRunStatus.Completed, text, default, 0), provider.ProviderKey, chosen);
+                }
+            }
+            else
+            {
+                store.BeginRun(session, request.RunId, input);
+                input = [];
+            }
+
+            run = new(request.RunId, CancellationTokenSource.CreateLinkedTokenSource(ct));
+            active = _active.GetOrAdd(request.Workspace, _ => new());
+            active[request.RunId] = run.Done.Task;
+            slot.Run = run;
+
+            var authority = new NoeToolAuthority(request.WorkingDirectory, request.AllowWrites,
+                request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
+                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope);
+            var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
+                SystemPrompt(request.WorkingDirectory, request.AllowWrites), authority,
+                request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
+                request.ReasoningEffort);
+            var outcome = await loop.RunAsync(context, input, run.Cancel.Token);
+            if (outcome.Status == NoeRunStatus.Failed)
+                _logger.LogWarning("Native agent run failed ({Kind}) for provider {Provider}", outcome.Error, provider.ProviderKey);
+            return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, outcome.Status switch
+            {
+                NoeRunStatus.Completed => null,
+                NoeRunStatus.Cancelled => "cancelled",
+                NoeRunStatus.BudgetExceeded => "budget_exceeded",
+                _ => outcome.Error?.ToString() ?? "failed",
+            }, outcome, provider.ProviderKey, chosen);
+        }
+        catch (InvalidDataException)
+        {
+            return new(NoeRunAdmission.Failed, request.RunId, null, "journal_corrupt");
+        }
+        finally
+        {
+            if (run is not null)
+            {
+                // A steer that raced the run's last step becomes history for the next turn instead of vanishing.
+                List<NoeChatMessage> late = [];
+                lock (run)
+                {
+                    run.Closed = true;
+                    slot.Run = null;
+                    while (run.Steering.TryDequeue(out var text)) late.Add(NoeChatMessage.UserText(text));
+                }
+                if (late.Count > 0 && slot.Session is { } current)
+                {
+                    try { store.Append(current, late); }
+                    catch (IOException e) { _logger.LogWarning(e, "Could not keep a late steer"); }
+                }
+                active?.TryRemove(run.Id, out _);
+                run.Cancel.Dispose();
+                run.Done.TrySetResult();
+            }
+            slot.Gate.Release();
+            TrimCachedSessions(slot);
+        }
+    }
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.Ordinal);
+
+    public NoeAgentThreadState? GetState(WorkspaceId workspace, ThreadId thread)
+    {
+        var slot = _threads.GetValueOrDefault(thread);
+        var session = slot?.Session is { } cached && cached.Workspace == workspace ? cached : null;
+        if (session is null && store.Exists(workspace, thread))
+        {
+            try { session = store.Load(workspace, thread); }
+            catch (InvalidDataException) { return null; }
+        }
+        if (session is null) return null;
+        return new(new(session.SessionId, slot?.Run?.Id), session.ProviderKey, session.ModelId, session.Compactions);
+    }
+
+    /// <summary>Queue text for the exact running run. It is read before the run's next model call.</summary>
+    public bool Steer(ThreadId thread, NoeAgentTarget target, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || target.RunId is null) return false;
+        if (_threads.GetValueOrDefault(thread) is not { Run: { } run, Session: { } session } ||
+            run.Id != target.RunId || session.SessionId != target.SessionId) return false;
+        lock (run)
+        {
+            if (run.Closed) return false;
+            run.Steering.Enqueue(text);
+            return true;
+        }
+    }
+
+    /// <summary>Cancel the exact running run and wait until its journal is consistent.</summary>
+    public async Task<bool> InterruptAsync(ThreadId thread, NoeAgentTarget target, CancellationToken ct)
+    {
+        if (target.RunId is null || _threads.GetValueOrDefault(thread) is not { Run: { } run, Session: { } session } ||
+            run.Id != target.RunId || session.SessionId != target.SessionId) return false;
+        try { await run.Cancel.CancelAsync(); }
+        catch (ObjectDisposedException) { }
+        await run.Done.Task.WaitAsync(ct);
+        return true;
+    }
+
+    /// <summary>Compact an idle thread now, optionally only above the watermark.</summary>
+    public async Task<bool> CompactAsync(WorkspaceId workspace, ThreadId thread, NoeAgentTarget? target, bool onlyIfNeeded,
+        string? pinnedMemory, CancellationToken ct)
+    {
+        var slot = _threads.GetOrAdd(thread, _ => new());
+        if (!await slot.Gate.WaitAsync(0, ct)) return false;
+        try
+        {
+            var session = slot.Session is { } cached && cached.Workspace == workspace ? cached : store.Load(workspace, thread);
+            if (session is null || target is not null && (target.SessionId != session.SessionId || target.RunId is not null))
+                return false;
+            slot.Session = session;
+            if (onlyIfNeeded && !compactor.ShouldCompact(session, session.ModelId)) return false;
+            var providers = await ResolveProvidersAsync(workspace, ct);
+            var (provider, chosen, error) = Select(providers, session.ProviderKey, session.ModelId, session);
+            if (error is not null) return false;
+            var context = new NoeRunContext(session, provider!.Endpoint(chosen!), provider.Credential,
+                SystemPrompt(session.WorkingDirectory, false), NoeToolAuthority.ReadOnly(session.WorkingDirectory),
+                NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory);
+            var before = session.Compactions;
+            await compactor.CompactAsync(context, ct);
+            return session.Compactions > before;
+        }
+        catch (NoeModelException e)
+        {
+            _logger.LogWarning("Native compaction failed ({Kind})", e.Kind);
+            return false;
+        }
+        finally { slot.Gate.Release(); }
+    }
+
+    /// <summary>Forget the cached session of an idle thread. The journal stays for replay.</summary>
+    public bool Detach(ThreadId thread)
+    {
+        // Slots are never removed: a concurrent run may already hold this one and must keep excluding others.
+        if (!_threads.TryGetValue(thread, out var slot)) return true;
+        if (!slot.Gate.Wait(0)) return false;
+        slot.Session = null;
+        slot.Gate.Release();
+        return true;
+    }
+
+    /// <summary>Keep at most <see cref="MaxCachedSessions"/> idle histories in memory; the rest reload from disk.</summary>
+    public int MaxCachedSessions { get; init; } = 256;
+
+    private void TrimCachedSessions(ThreadSlot keep)
+    {
+        var excess = _threads.Values.Count(s => s.Session is not null) - MaxCachedSessions;
+        foreach (var slot in _threads.Values)
+        {
+            if (excess <= 0) return;
+            if (slot == keep || slot.Session is null || !slot.Gate.Wait(0)) continue;
+            slot.Session = null;
+            slot.Gate.Release();
+            excess--;
+        }
+    }
+
+    /// <summary>
+    /// A credential or subscription changed. Wait until every run that started with the old credentials has settled;
+    /// new runs already resolve the new ones.
+    /// </summary>
+    public async Task InvalidateWorkspaceAsync(WorkspaceId workspace)
+    {
+        _readiness.TryRemove(workspace, out _);
+        if (_active.TryGetValue(workspace, out var runs)) await Task.WhenAll(runs.Values.ToArray());
+    }
+}

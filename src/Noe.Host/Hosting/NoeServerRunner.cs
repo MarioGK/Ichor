@@ -35,6 +35,8 @@ using Noe.Git.Worktrees;
 using Noe.GitHub.Ingress;
 using Noe.GitHub.Merge;
 using Noe.GitHub.Verification;
+using Noe.Host.Agents;
+using Noe.Host.Agents.Providers;
 using Noe.Host.Cli.Core;
 using Noe.Host.Cli.Diagnostics;
 using Noe.Host.Config;
@@ -497,24 +499,38 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             services.AddSingleton<IVaultHealthProbe, UnconfiguredVaultHealthProbe>();
         }
 
-        services.AddNoeCodeAltaBridge(new CodeAltaBridgeOptions
+        // Noe's native agents serve live chat and workers. The CodeAlta bridge is kept only for callers that inject
+        // CodeAlta model providers (offline executors in compatibility tests).
+        var legacyCodeAlta = configureModelProviders is not null;
+        if (legacyCodeAlta)
         {
-            DataDir = root,
-            DefaultWorkspaceRoot = Path.Combine(root, "workspaces"),
-            EnvironmentLookup = getEnvironmentVariable,
-            DefaultProvider = getEnvironmentVariable("NOE_DEFAULT_PROVIDER"),
-            DefaultModel = getEnvironmentVariable("NOE_DEFAULT_MODEL"),
-            ReadsUserHome = string.Equals(getEnvironmentVariable("NOE_CODEALTA_READ_USER_HOME"), "1", StringComparison.OrdinalIgnoreCase),
-            ConfigureModelProviders = configureModelProviders,
-        });
-        CodeAltaWebBridgeAdapter.Register(services);
+            services.AddNoeCodeAltaBridge(new CodeAltaBridgeOptions
+            {
+                DataDir = root,
+                DefaultWorkspaceRoot = Path.Combine(root, "workspaces"),
+                EnvironmentLookup = getEnvironmentVariable,
+                DefaultProvider = getEnvironmentVariable("NOE_DEFAULT_PROVIDER"),
+                DefaultModel = getEnvironmentVariable("NOE_DEFAULT_MODEL"),
+                ReadsUserHome = string.Equals(getEnvironmentVariable("NOE_CODEALTA_READ_USER_HOME"), "1", StringComparison.OrdinalIgnoreCase),
+                ConfigureModelProviders = configureModelProviders,
+            });
+            CodeAltaWebBridgeAdapter.Register(services);
+        }
+        else
+        {
+            services.AddNoeModelClients();
+            services.AddNoeNativeAgents(root);
+        }
         services.AddNoeLiveProjections(paths.MainDatabase);
-        // Resolve the pool only when a callback runs. Its constructor consumes the subscription service.
-        services.AddSingleton<CodeAltaTeamRuntimePool>();
-        services.AddSingleton<Func<WorkspaceId, Task>>(sp =>
-            team => sp.GetRequiredService<CodeAltaTeamRuntimePool>().InvalidateTeamAsync(team));
-        services.AddSingleton<Func<WorkspaceId, string, string, bool?>>(sp =>
-            (team, key, model) => sp.GetRequiredService<CodeAltaTeamRuntimePool>().GetAudioSupport(team, key, model));
+        if (legacyCodeAlta)
+        {
+            // Resolve the pool only when a callback runs. Its constructor consumes the subscription service.
+            services.AddSingleton<CodeAltaTeamRuntimePool>();
+            services.AddSingleton<Func<WorkspaceId, Task>>(sp =>
+                team => sp.GetRequiredService<CodeAltaTeamRuntimePool>().InvalidateTeamAsync(team));
+            services.AddSingleton<Func<WorkspaceId, string, string, bool?>>(sp =>
+                (team, key, model) => sp.GetRequiredService<CodeAltaTeamRuntimePool>().GetAudioSupport(team, key, model));
+        }
         services.AddNoeProductionShareSnapshots(root);
         services.AddNoeIdentitySessions(configureGuards: guards => ConfigureProductionGuards(guards, config));
         services.AddNoeIdentityJsonStore(Path.Combine(root, "identity.json"));
@@ -565,6 +581,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
 
         // Sandboxes.
         var agent37Provider = ToAgent37ProviderOptions(config.Sandboxes.Agent37);
+        services.TryAddSingleton(agent37Provider);
         services.AddNoeSandboxBootstrap();
         services.AddNoeSandboxBudgetSqlite();
         services.AddNoeSandboxPlacement();
@@ -602,15 +619,19 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         // Compaction (adapters before the providers that consume them) and providers.
         services.TryAddSingleton<ICompactionSessionSource, HostCompactionSessionSource>();
         services.AddNoeCompactionAdapters();
-        services.AddSingleton<CodeAltaLiveCompactionSessions>();
-        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<BackgroundCompactionService>(sp,
-            sp.GetRequiredService<CodeAltaLiveCompactionSessions>()));
+        if (legacyCodeAlta)
+        {
+            services.AddSingleton<CodeAltaLiveCompactionSessions>();
+            services.AddSingleton(sp => ActivatorUtilities.CreateInstance<BackgroundCompactionService>(sp,
+                sp.GetRequiredService<CodeAltaLiveCompactionSessions>()));
+        }
         services.AddNoeBackgroundCompaction();
         services.AddSingleton<ProjectBotMemoryProvider>();
         services.AddSingleton<Func<WorkspaceId, ProjectId, CancellationToken, Task<string>>>(sp =>
             sp.GetRequiredService<ProjectBotMemoryProvider>().ReadAsync);
         services.AddSingleton<ProjectBotCompactionCoordinator>();
-        services.AddSingleton<WorkboardCompactionHook>(sp => async (project, bot, count, afterAdoption, ct) =>
+        // The native engine registered its own in-place compaction hook above.
+        if (legacyCodeAlta) services.AddSingleton<WorkboardCompactionHook>(sp => async (project, bot, count, afterAdoption, ct) =>
         {
             if (sp.GetRequiredService<LiveWorkboardStore>().BotWorkspace(project, bot) is not { } workspace ||
                 await sp.GetRequiredService<CodeAltaLiveCompactionSessions>().GetCurrentAsync(bot, ct) is not { } context)
@@ -665,6 +686,11 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         services.AddScoped<INoeProjectCreationService, LiveProjectCreationAdapter>();
         services.AddScoped<INoeNeedsYouResponder, LiveNeedsYouResponderAdapter>();
         services.AddScoped<INoeProjectFileService, LiveProjectFileService>();
+        services.TryAddSingleton(new NoeGitPanelOptions { WorktreeRoot = Path.Combine(root, "worktrees", "git-panel") });
+        services.AddScoped<INoeProjectGitService, LiveProjectGitService>();
+        services.TryAddSingleton(NoeReviewOptions.FromApiBase(config.GitHub.ApiBase));
+        services.TryAddSingleton<INoeReviewCredentialStore, VaultReviewCredentialStore>();
+        services.TryAddSingleton<INoeProjectReviewService, LiveProjectReviewService>();
         services.AddScoped<INoeBotRuleEditor, LiveBotRuleEditorAdapter>();
         services.TryAddSingleton(new TopicConnectionManagerOptions());
         services.TryAddSingleton(sp => new TopicConnectionManager(
@@ -954,6 +980,17 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         app.MapNoePtyEndpoints();
         app.MapNoeDiagnosticsEndpoints();
         app.MapRazorComponents<Noe.Web.Blazor.App>().AddInteractiveServerRenderMode();
+        // The interactive router handles unknown links. Direct browser visits also need a usable 404.
+        app.MapFallback((HttpContext context) =>
+        {
+            var request = context.Request;
+            if (HttpMethods.IsGet(request.Method) && !request.Path.StartsWithSegments("/api") &&
+                !request.Path.StartsWithSegments("/cmd") && !request.Path.StartsWithSegments("/auth") &&
+                request.GetTypedHeaders().Accept?.Any(a => a.MediaType.Value == "text/html" && a.Quality != 0) == true)
+                return (IResult)new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Noe.Web.Blazor.MissingRoute>
+                    { StatusCode = StatusCodes.Status404NotFound };
+            return Results.NotFound();
+        });
         if (mapGitHubWebhook)
         {
             app.MapNoeGitHubWebhook();

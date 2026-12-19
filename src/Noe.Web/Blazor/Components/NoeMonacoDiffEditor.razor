@@ -44,7 +44,6 @@
     private string? _appliedModified;
     private string? _appliedLanguage;
 
-    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Theme };
 
     [Parameter] public string? Original { get; set; }
     [Parameter] public string? Modified { get; set; }
@@ -57,7 +56,8 @@
     [Parameter] public int? Deletions { get; set; }
     [Parameter] public string? Class { get; set; }
 
-    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+    private static readonly IReadOnlySet<NoeStateArea> EmptyAreas = new HashSet<NoeStateArea>();
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => EmptyAreas;
 
     protected override void OnParametersSet()
     {
@@ -96,7 +96,6 @@
             language = _language,
             renderSideBySide = _sideBySide,
             readOnly = ReadOnly,
-            theme = State.Theme
         });
         if (_disposed)
         {
@@ -109,9 +108,6 @@
         _appliedModified = Modified;
         _appliedLanguage = Language;
     }
-
-    protected override Task OnStateChangedAsync(NoeStateChange change) =>
-        _diffId is null ? Task.CompletedTask : InvokeModuleVoidAsync("/js/noe-monaco.js", "setTheme", State.Theme);
 
     private async Task SetLayoutAsync(bool sideBySide)
     {

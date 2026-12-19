@@ -65,7 +65,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
     public event Action<NoeStateChange>? Changed;
 
     public ViewerContext? Viewer { get; private set; }
-    public string Theme { get; private set; } = "oled";
     public bool IsLive { get; private set; }
     public bool IsInitialized => _initialized;
     public string? LoadError { get; private set; }
@@ -144,7 +143,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
             Viewer = await NoeViewerResolution.ResolveAsync(_services, ct).ConfigureAwait(false);
             if (Viewer is not null)
             {
-                Theme = Viewer.Theme is "light" ? "light" : "oled";
+                RestoreWorkspaceUiState(Viewer);
                 await LoadTeamsAsync(ct).ConfigureAwait(false);
                 await LoadShellAsync(ct).ConfigureAwait(false);
                 StartRealtime();
@@ -245,16 +244,30 @@ public sealed partial class NoeAppState : IAsyncDisposable
             generation = ++_loadGeneration;
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         var project = Projects.FirstOrDefault(p => string.Equals(p.Slug, slug, StringComparison.OrdinalIgnoreCase));
+        if (FocusedProject is { } previous && previous.ProjectId != project?.ProjectId)
+            await WriteUiStateAsync().ConfigureAwait(false);
+
+        bool switched;
+        ViewerContext? viewer;
         lock (_gate)
         {
             if (generation != _loadGeneration || _disposed)
                 return false;
             if (Viewer is null)
                 project = null;
-            if (FocusedProject?.ProjectId != project?.ProjectId)
+            switched = FocusedProject?.ProjectId != project?.ProjectId;
+            if (switched)
                 ResetProject();
             FocusedProject = project;
             IsNavOpen = false;
+            viewer = Viewer;
+        }
+
+        // Paint the cached draft, pane and transcript before the authoritative loads below complete.
+        if (switched && project is not null && viewer is not null
+            && RestoreProjectUiState(viewer, project, generation))
+        {
+            Notify(NoeStateArea.Stream);
         }
 
         Notify(NoeStateArea.Navigation);
@@ -288,6 +301,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
         LatestPow = null;
         Crew = [];
         ChangedFiles = [];
+        ResetUiTracking();
     }
 
     public async Task ReloadWorkboardAsync(CancellationToken ct = default)
@@ -382,7 +396,10 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     || (e.AudioUrl is not null && (!entryById.TryGetValue(e.EntryId, out var loaded) || loaded.AudioUrl is null)));
                 Volatile.Write(ref _stream, [.. changed.Concat(entries).DistinctBy(static e => e.EntryId)
                     .OrderBy(static e => e.At).TakeLast(MaxStreamEntries)]);
+                IsTranscriptFromCache = false;
             }
+
+            TouchTranscriptCache();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -409,7 +426,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
         IReadOnlyList<NoeComposerAttachment>? attachments = null,
         string? voiceTier = null,
         string mode = "send",
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        NoeTurnSelection? turn = null)
     {
         var body = ComposeBody(text, attachments);
         var audio = attachments?.Where(static a => a.Kind == "audio").ToArray() ?? [];
@@ -435,11 +453,16 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
                 if (Svc<LiveWorkspaceMutator>() is { } live && Svc<LiveDispatch>() is { } dispatch)
                 {
+                    // Validate the composer's model/effort/mode before anything is persisted, so a rejected
+                    // choice leaves the text in the composer and no pending turn behind.
+                    var (options, invalid) = await ValidateTurnAsync(viewer, turn, token).ConfigureAwait(false);
+                    if (invalid is not null)
+                        return SendFailed(invalid);
                     // The same durable path as /cmd/threads/{threadId}/messages. SubmitAsync reads the
                     // current primary repo_path and resolves workspace-owned snippets for admission.
                     var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
                     var posted = live.Post(viewer, project.BotThreadId.Value, messageId, messageId, mode, body,
-                        isAside, null, [], true, new LiveTurnOptions(VoiceSnippetIds: voiceSnippetIds, VoiceTier: voiceTier));
+                        isAside, null, [], true, options with { VoiceSnippetIds = voiceSnippetIds, VoiceTier = voiceTier });
                     var command = messageId;
                     messageId = posted.BlockId;
                     at = posted.At;
@@ -499,7 +522,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
             }
             else
             {
-                return SendFailed("No live chat provider is configured on this host.");
+                return SendFailed("No model is ready for this workspace. Check Settings → Team & Models.");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -512,9 +535,55 @@ public sealed partial class NoeAppState : IAsyncDisposable
             return new NoeSendResult(true, null, captures);
         AppendEntry(new NoeStreamEntry(messageId, NoeStreamEntryKind.Message, at, "user", viewer.DisplayName,
             body, IsAside: isAside, VoiceTier: voiceTier, AudioUrl: audio.FirstOrDefault()?.PlaybackUrl));
+        TouchTranscriptCache();
         if (captures is { HasCaptures: true })
             await ApplyCapturedRulesAsync(captures, token).ConfigureAwait(false);
         return new NoeSendResult(true, null, captures);
+    }
+
+    /// <summary>Maps a composer selection onto <see cref="LiveTurnOptions"/>. Effort and mode are allowlisted; a pinned
+    /// model must be enabled in the viewer's workspace catalog (fresh from the team service, else the cached one).
+    /// The dispatcher re-checks the model at admission time.</summary>
+    private async Task<(LiveTurnOptions Options, string? Error)> ValidateTurnAsync(
+        ViewerContext viewer, NoeTurnSelection? turn, CancellationToken ct)
+    {
+        if (turn is null)
+            return (new LiveTurnOptions(), null);
+
+        string? effort, interaction;
+        try
+        {
+            effort = LiveTurnOptions.Effort(turn.ReasoningEffort);
+            interaction = LiveTurnOptions.Mode(turn.InteractionMode);
+        }
+        catch (LiveCommandException)
+        {
+            return (new LiveTurnOptions(), "That reasoning effort or mode isn't supported.");
+        }
+
+        string? provider = string.IsNullOrWhiteSpace(turn.ProviderKey) ? null : turn.ProviderKey.Trim().ToLowerInvariant();
+        string? model = string.IsNullOrWhiteSpace(turn.ModelId) ? null : turn.ModelId.Trim();
+        if (provider is not null || model is not null)
+        {
+            var catalog = Catalog;
+            if (Svc<INoeTeamSubscriptionService>() is { } teams)
+            {
+                try
+                {
+                    catalog = await teams.GetTeamCatalogAsync(viewer, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogDebug(ex, "Team catalog unavailable; using the cached catalog for model validation.");
+                }
+            }
+
+            // No catalog at all (projection-only host): nothing to check here; LiveDispatch re-checks when one exists.
+            if (catalog is not null && (catalog.TeamId != viewer.WorkspaceId || !LiveTurnOptions.IsEnabled(catalog, provider, model)))
+                return (new LiveTurnOptions(), $"“{model ?? provider}” isn't enabled for this team. Pick another model.");
+        }
+
+        return (new LiveTurnOptions(provider, model, ReasoningEffort: effort, InteractionMode: interaction), null);
     }
 
     private NoeSendResult SendFailed(string error)
@@ -677,7 +746,21 @@ public sealed partial class NoeAppState : IAsyncDisposable
     /// <summary>Stop / steer / compact the Project Bot's current turn.</summary>
     public async Task<bool> ControlAsync(string action, string? text = null, CancellationToken ct = default)
     {
-        if (FocusedProject is null || Svc<INoeLiveChatDispatcher>() is not { IsConfigured: true } dispatcher)
+        var project = FocusedProject;
+        var viewer = Viewer;
+        if (viewer is null || viewer.Role == WorkspaceRole.Viewer || project is null ||
+            !Projects.Any(p => p.ProjectId == project.ProjectId && p.BotThreadId == project.BotThreadId))
+            return false;
+
+        if (Svc<NoeCircuitContext>() is { } circuit)
+        {
+            var current = await circuit.RefreshAndValidateAsync(ct).ConfigureAwait(false);
+            if (current is null || current.WorkspaceId != viewer.WorkspaceId || current.UserId != viewer.UserId ||
+                current.Role == WorkspaceRole.Viewer || Viewer != viewer || project != FocusedProject)
+                return false;
+        }
+
+        if (Svc<INoeLiveChatDispatcher>() is not { IsConfigured: true } dispatcher)
         {
             ShowToast("info", "Not connected", "Bot controls need a live runtime on this host.");
             return false;
@@ -687,7 +770,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
         {
             if (action == "stop")
                 action = "interrupt";
-            var ok = await dispatcher.ControlThreadAsync(FocusedProject.BotThreadId.Value, action, text, ct).ConfigureAwait(false);
+            var ok = await dispatcher.ControlThreadAsync(new(viewer.WorkspaceId, viewer.UserId), project.BotThreadId.Value, action, text, ct).ConfigureAwait(false);
             ShowToast(ok ? "success" : "warning", ok ? action switch
             {
                 "interrupt" => "Stopped",
@@ -987,18 +1070,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
         if (project is null)
             return null;
 
-        if (Svc<INoeWorkboardService>() is { } workboard)
-        {
-            bool primary = true;
-            foreach (var repo in request.Repositories.Where(static r => !string.IsNullOrWhiteSpace(r.LocalPath)))
-            {
-                await workboard.AttachRepositoryAsync(Viewer, project.ProjectId,
-                    new AttachProjectRepoRequest(repo.Alias.Trim(), repo.LocalPath.Trim(), null,
-                        string.IsNullOrWhiteSpace(repo.Branch) ? "main" : repo.Branch.Trim(), primary), ct).ConfigureAwait(false);
-                primary = false;
-            }
-        }
-
         IsNewProjectOpen = false;
         await LoadShellAsync(ct).ConfigureAwait(false);
         ShowToast("success", "Project created", project.Name);
@@ -1065,6 +1136,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 }
             }
 
+            await WriteUiStateAsync();
             await StopRealtimeAsync();
             lock (_gate)
             {
@@ -1076,7 +1148,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 NeedsYouCount = 0;
                 _digests.Clear();
                 Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
+                LastProjectSlug = null;
             }
+            RestoreWorkspaceUiState(next);
             Notify(NoeStateArea.Navigation);
             await LoadTeamsAsync(ct);
             Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
@@ -1118,12 +1192,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
     // ------------------------------------------------------------------ UI chrome
 
-    public void SetTheme(string theme)
-    {
-        Theme = theme is "light" ? "light" : "oled";
-        Notify(NoeStateArea.Theme);
-    }
-
     public void ToggleNav(bool? open = null)
     {
         IsNavOpen = open ?? !IsNavOpen;
@@ -1146,12 +1214,14 @@ public sealed partial class NoeAppState : IAsyncDisposable
     {
         SidePaneTab = tab;
         IsSidePaneOpen = true;
+        TouchPane();
         Notify(NoeStateArea.Editor);
     }
 
     public void CloseSidePane()
     {
         IsSidePaneOpen = false;
+        TouchPane();
         Notify(NoeStateArea.Editor);
     }
 
@@ -1409,6 +1479,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
             }
         }
 
+        if (!streaming)
+            TouchTranscriptCache();
         Notify(NoeStateArea.Stream, id);
     }
 
@@ -1436,7 +1508,10 @@ public sealed partial class NoeAppState : IAsyncDisposable
         }
 
         if (changed)
+        {
+            TouchTranscriptCache();
             Notify(NoeStateArea.Stream, blockId);
+        }
 
         if (failed)
         {
@@ -1681,6 +1756,17 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         _disposed = true;
         Changed = null;
+        Interlocked.Exchange(ref _uiSaveTimer, null)?.Dispose();
+        try
+        {
+            // Circuit gone (tab closed, reload, eviction, shutdown): keep the latest draft and pane for the next one.
+            await WriteUiStateAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug(ex, "Final UI state flush failed.");
+        }
+
         await _lifetime.CancelAsync().ConfigureAwait(false);
         await StopRealtimeAsync().ConfigureAwait(false);
         _lifetime.Dispose();

@@ -103,7 +103,7 @@ public static class NoeAuthEndpoints
                 || !(await identity.ResolvePrincipalAsync(session!, workspace, ct)).IsSuccess)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             NoeHostGuards.SelectWorkspace(context, workspace);
-            return Results.Redirect("/");
+            return Results.LocalRedirect(next);
         }
 
         IResult Error(NoeError error)
@@ -118,7 +118,10 @@ public static class NoeAuthEndpoints
             var message = error.Message == IdentitySessionErrors.InvalidCredentials
                 ? action == "step-up" ? "Check your passphrase and try again." : "Check your handle and passphrase."
                 : error.Message;
-            return Page(context, action, next, status, message, input);
+            var retryToken = action == "invite" && error.Code is NoeErrorCode.ValidationFailed or NoeErrorCode.Conflict
+                ? input.Token
+                : null;
+            return Page(context, action, next, status, message, input, token: retryToken);
         }
 
         var passphrase = input.Passphrase.AsMemory();

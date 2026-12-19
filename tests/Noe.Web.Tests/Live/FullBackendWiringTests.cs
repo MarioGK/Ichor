@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Noe.Abstractions.Providers;
@@ -13,6 +14,7 @@ using Noe.Contracts.Ui;
 using Noe.Identity.Sessions;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Web.Blazor.State;
 using Noe.Web.Middleware;
 using Noe.Web.Projections.Live;
 using Noe.Web.Streaming;
@@ -199,7 +201,7 @@ public sealed class FullBackendWiringTests : IDisposable
     {
         public bool IsConfigured => true;
         public string StatusSummary => "test";
-        public Task<bool> ControlThreadAsync(string threadId, string action, string? text, CancellationToken ct) =>
+        public Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct) =>
             Task.FromResult(true);
 
         public async Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct)
@@ -210,8 +212,7 @@ public sealed class FullBackendWiringTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task ScopedAudioAndModelsReachBridgeAdmissionAndSurviveDraftPromotionAndRestart()
+    private static async Task<InMemoryIdentityStore> SeedIdentityAsync()
     {
         var identity = new InMemoryIdentityStore();
         var now = DateTimeOffset.UtcNow;
@@ -222,32 +223,48 @@ public sealed class FullBackendWiringTests : IDisposable
             tx.PutMember(new(Viewer.WorkspaceId, Viewer.UserId, Viewer.Role, null, now));
             return true;
         }, default);
-        List<ThreadCommand> commands = [];
+        return identity;
+    }
+
+    private static ICommandAdmissionService RecordingAdmission(List<ThreadCommand> commands, bool rejectFirst)
+    {
         var admission = Substitute.For<ICommandAdmissionService>();
         admission.AdmitAsync(Arg.Any<ThreadCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
             var command = call.Arg<ThreadCommand>();
             commands.Add(command);
-            return ValueTask.FromResult(new AdmissionDecision(commands.Count == 1 ? AdmissionOutcome.RejectedNoPermit :
+            return ValueTask.FromResult(new AdmissionDecision(rejectFirst && commands.Count == 1 ? AdmissionOutcome.RejectedNoPermit :
                 AdmissionOutcome.Admitted, command.CommandId, command.ExpectedOwnerEpoch, null, null, null));
         });
-        void Configure(IServiceCollection s)
-        {
-            s.AddNoeWebVoice(_root.FullName);
-            s.AddSingleton<IIdentityStore>(identity);
-            s.AddNoeIdentitySessions();
-            s.AddSingleton(admission);
-            s.AddSingleton(new CodeAltaBridgeOptions { DataDir = _root.FullName });
-            s.AddSingleton(Substitute.For<IExecutionEventSink>());
-            s.AddSingleton(Substitute.For<ISqliteWriteExecutor>());
-            s.AddSingleton<CodeAltaProviderConfiguration>();
-            s.AddSingleton<CodeAltaRuntimeHostedService>();
-            s.AddSingleton<CodeAltaThreadSessionStore>();
-            s.AddSingleton<CodeAltaSessionEventPump>();
-            s.AddSingleton<CodeAltaCompactionSessionSource>();
-            s.AddSingleton<CodeAltaSessionDispatcher>();
-            s.AddSingleton<INoeLiveChatDispatcher, BridgeChat>();
-        }
+        return admission;
+    }
+
+    // The real bridge serializer behind LiveTurnAdmission, with a recording admission and no provider runtime.
+    private void ConfigureBridge(IServiceCollection s, IIdentityStore identity, ICommandAdmissionService admission)
+    {
+        s.AddNoeWebVoice(_root.FullName);
+        s.AddSingleton(identity);
+        s.AddNoeIdentitySessions();
+        s.AddSingleton(admission);
+        s.AddSingleton(new CodeAltaBridgeOptions { DataDir = _root.FullName });
+        s.AddSingleton(Substitute.For<IExecutionEventSink>());
+        s.AddSingleton(Substitute.For<ISqliteWriteExecutor>());
+        s.AddSingleton<CodeAltaProviderConfiguration>();
+        s.AddSingleton<CodeAltaRuntimeHostedService>();
+        s.AddSingleton<CodeAltaThreadSessionStore>();
+        s.AddSingleton<CodeAltaSessionEventPump>();
+        s.AddSingleton<CodeAltaCompactionSessionSource>();
+        s.AddSingleton<CodeAltaSessionDispatcher>();
+        s.AddSingleton<INoeLiveChatDispatcher, BridgeChat>();
+    }
+
+    [Fact]
+    public async Task ScopedAudioAndModelsReachBridgeAdmissionAndSurviveDraftPromotionAndRestart()
+    {
+        var identity = await SeedIdentityAsync();
+        List<ThreadCommand> commands = [];
+        var admission = RecordingAdmission(commands, rejectFirst: true);
+        void Configure(IServiceCollection s) => ConfigureBridge(s, identity, admission);
 
         string path, audio;
         await using (var host = await StartAsync(Configure))
@@ -256,7 +273,7 @@ public sealed class FullBackendWiringTests : IDisposable
             path = $"/cmd/threads/{bot}";
             var teams = host.Services.GetRequiredService<INoeTeamSubscriptionService>();
             await teams.UpsertSubscriptionAsync(Viewer, new("cli", "codex-cli", "Team CLI", TeamSubscriptionKind.CodexCli,
-                DefaultModelId: "model-a"));
+                DefaultModelId: "model-a", EnabledModelIds: ["model-a", "model-b"]));
             await teams.UpdateModelDefaultsAsync(Viewer, new("cli", "model-a"));
             var store = host.Services.GetRequiredService<VoiceSnippetStore>();
             var clip = await store.SaveAsync(Viewer.WorkspaceId, new MemoryStream("RIFF0000WAVE"u8.ToArray()), null, "audio/wav");
@@ -276,11 +293,87 @@ public sealed class FullBackendWiringTests : IDisposable
         Assert.Equal("model-a", payload.ModelId);
         Assert.Equal(audio, Assert.Single(payload.AudioFilePaths!));
         Assert.Contains("attached voice message", payload.Prompt);
-        await Post(restarted, path + "/messages", new { text = "Hello", providerId = "explicit", modelId = "model-b" });
+        await Post(restarted, path + "/messages", new { text = "Hello", providerId = "cli", modelId = "model-b" });
         var selected = JsonSerializer.Deserialize<CodeAltaCommandPayload>(commands.Last().PayloadJson, NoeJsonConventions.Options)!;
-        Assert.Equal("explicit", selected.ProviderId);
+        Assert.Equal("cli", selected.ProviderId);
         Assert.Equal("model-b", selected.ModelId);
         Assert.Null(selected.AudioFilePaths);
         Assert.Contains("Changed", selected.Prompt);
+    }
+
+    [Fact]
+    public async Task ComposerModelEffortAndPlanModeReachBridgeAdmissionAndUnenabledChoicesAreRejected()
+    {
+        var identity = await SeedIdentityAsync();
+        List<ThreadCommand> commands = [];
+        var admission = RecordingAdmission(commands, rejectFirst: false);
+        await using var host = await StartAsync(s =>
+        {
+            ConfigureBridge(s, identity, admission);
+            s.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Viewer));
+        });
+        var (_, bot) = await Create(host);
+        var teams = host.Services.GetRequiredService<INoeTeamSubscriptionService>();
+        await teams.UpsertSubscriptionAsync(Viewer, new("cli", "codex-cli", "Team CLI", TeamSubscriptionKind.CodexCli,
+            DefaultModelId: "model-a", EnabledModelIds: ["model-a", "model-b"]));
+        await teams.UpdateModelDefaultsAsync(Viewer, new("cli", "model-a"));
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var state = scope.ServiceProvider.GetRequiredService<NoeAppState>();
+        Assert.True(await state.FocusProjectAsync("wiring"));
+        JsonObject Payload() => JsonNode.Parse(commands.Last().PayloadJson)!.AsObject();
+
+        // 1. Pinned enabled model + effort + Plan reach the admitted payload; the prompt carries the plan guard.
+        var sent = await state.SendMessageAsync("Outline the auth refactor", turn: new("CLI", "model-b", "XHigh", "Plan"));
+        Assert.True(sent.Accepted, sent.Error);
+        var payload = Payload();
+        Assert.Equal("cli", (string?)payload["providerId"]);
+        Assert.Equal("model-b", (string?)payload["modelId"]);
+        Assert.Equal("xhigh", (string?)payload["reasoningEffort"]);
+        Assert.Equal("plan", (string?)payload["interactionMode"]);
+        Assert.Contains("<interaction_mode>plan</interaction_mode>", (string?)payload["prompt"]);
+        Assert.Equal(ThreadCommand.ComputePayloadDigest(commands.Last().PayloadJson), commands.Last().PayloadDigest);
+
+        // 2. No model pin → team default; Build carries no plan guard.
+        sent = await state.SendMessageAsync("Outline the next milestone", turn: new(ReasoningEffort: "low", InteractionMode: "build"));
+        Assert.True(sent.Accepted, sent.Error);
+        payload = Payload();
+        Assert.Equal("model-a", (string?)payload["modelId"]);
+        Assert.Equal("low", (string?)payload["reasoningEffort"]);
+        Assert.Equal("build", (string?)payload["interactionMode"]);
+        Assert.DoesNotContain("<interaction_mode>", (string?)payload["prompt"]);
+
+        // 3. Rejected before persistence: model not enabled, unknown effort, unknown mode.
+        int admitted = commands.Count;
+        var rejected = await state.SendMessageAsync("Outline it", turn: new("cli", "model-z"));
+        Assert.False(rejected.Accepted);
+        Assert.Contains("model-z", rejected.Error);
+        Assert.False((await state.SendMessageAsync("Outline it", turn: new("other", "model-b"))).Accepted);
+        Assert.False((await state.SendMessageAsync("Outline it", turn: new(ReasoningEffort: "turbo"))).Accepted);
+        Assert.False((await state.SendMessageAsync("Outline it", turn: new(InteractionMode: "yolo"))).Accepted);
+        Assert.Equal(admitted, commands.Count);
+        Assert.DoesNotContain(state.Stream, e => e.IsUser && e.ContentMarkdown == "Outline it");
+
+        // 4. The HTTP command path applies the same allowlists and re-checks the model at dispatch.
+        using (var bad = await host.PostJsonAsync($"/cmd/threads/{bot}/messages",
+            JsonSerializer.Serialize(new { text = "Outline it", reasoningEffort = "turbo" })))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            Assert.Contains("invalid_reasoning_effort", await bad.Content.ReadAsStringAsync());
+        }
+        using (var bad = await host.PostJsonAsync($"/cmd/threads/{bot}/messages",
+            JsonSerializer.Serialize(new { text = "Outline it", interactionMode = "yolo" })))
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        await Post(host, $"/cmd/threads/{bot}/messages", new { text = "Outline it", providerId = "cli", modelId = "model-z" });
+        Assert.Equal(admitted, commands.Count);
+        await Post(host, $"/cmd/threads/{bot}/messages", new { text = "Outline it", reasoningEffort = "High", interactionMode = "plan" });
+        payload = Payload();
+        Assert.Equal("high", (string?)payload["reasoningEffort"]);
+        Assert.Equal("plan", (string?)payload["interactionMode"]);
+    }
+
+    private sealed class FixedViewer(ViewerContext viewer) : INoeBlazorViewerAccessor
+    {
+        public ValueTask<ViewerContext?> GetViewerAsync(CancellationToken ct = default) => ValueTask.FromResult<ViewerContext?>(viewer);
     }
 }

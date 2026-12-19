@@ -2,15 +2,18 @@
 @* Project Bot side pane: Checklist · Code / Drive · Diffs · Threads · Terminal · Soul & Rules · Routines & Skills. *@
 <aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()" aria-label="Project side pane">
     <div class="noe-sidepane__tabs" role="tablist" aria-label="Side pane">
-        @foreach (var (tab, label) in Tabs)
+        @foreach (var (tab, label, icon) in Tabs)
         {
             var selected = tab == Tab;
             <button type="button" role="tab" id="@($"noe-sp-tab-{tab}")" class="noe-sidepane__tab @(selected ? "is-active" : null)"
                     aria-selected="@(selected ? "true" : "false")" aria-controls="noe-sp-panel" tabindex="@(selected ? 0 : -1)"
-                    @onclick="() => State.OpenSidePane(tab)">@label</button>
+                    aria-label="@label" title="@label" @onclick="() => State.OpenSidePane(tab)">
+                <NoeIcon Name="@icon" Size="NoeSize.Sm" />
+                @if (selected) { <span>@label</span> }
+            </button>
         }
         <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-sidepane__close" aria-label="Close side pane"
-                @onclick="State.CloseSidePane">
+                @onclick="ClosePane">
             <NoeIcon Name="x" Size="NoeSize.Sm" />
         </button>
     </div>
@@ -61,8 +64,17 @@
                 break;
 
             case NoeSidePaneTab.Diffs:
+                var hasGit = Optional<INoeProjectGitService>() is not null;
+                @if (hasGit)
+                {
+                    <ProjectGitPanel />
+                }
                 @if (Detail?.DiffFiles is { Count: > 0 } diffs)
                 {
+                    @if (hasGit)
+                    {
+                        <h3 class="noe-upnext__title noe-diffs__title">Review diffs</h3>
+                    }
                     var file = diffs.FirstOrDefault(d => d.Path == _diffPath) ?? diffs[0];
                     var (original, modified) = NoeDiffText.Reconstruct(file);
                     <div class="noe-diffs">
@@ -99,7 +111,7 @@
                         }
                     </div>
                 }
-                else
+                else if (!hasGit)
                 {
                     <p class="noe-soulpanel__empty">No diffs yet. Changes from workers appear here for review.</p>
                 }
@@ -108,9 +120,22 @@
             case NoeSidePaneTab.Workers:
                 var tree = EffectiveTree;
                 <div class="noe-ttree" data-noe-thread-tree="true">
-                    @if (tree is null || tree.Roots.Count == 0)
+                    @if (_treeError)
                     {
-                        <p class="noe-soulpanel__empty">No threads yet. The Project Bot spawns agents and child threads as missions run.</p>
+                        <p class="noe-muted" role="alert">Threads could not load.</p>
+                        <button class="noe-btn noe-btn--sm" type="button" @onclick="() => LoadThreadTreeAsync(force: true)">Retry</button>
+                    }
+                    else if (tree is null || tree.Roots.Count == 0)
+                    {
+                        @if (_selectedThreadId is not null)
+                        {
+                            <p class="noe-muted" role="status">This thread is unavailable in this project.</p>
+                            <button type="button" class="noe-btn noe-btn--sm" @onclick="FocusBotRoot">Back to bot</button>
+                        }
+                        else
+                        {
+                            <p class="noe-soulpanel__empty">No worker threads yet. Ask the bot to delegate a task.</p>
+                        }
                     }
                     else
                     {
@@ -181,6 +206,12 @@
                             </form>
                         }
 
+                        @if (_selectedThreadId is not null && selectedNode is null)
+                        {
+                            <p class="noe-muted" role="status">This thread is unavailable in this project.</p>
+                            <button type="button" class="noe-btn noe-btn--sm" @onclick="FocusBotRoot">Back to bot</button>
+                        }
+
                         @if (selectedNode is not null && selectedNode.Kind != ThreadKind.Bot)
                         {
                             var trail = BuildTrail(tree, selectedNode.ThreadId);
@@ -246,6 +277,11 @@
                                     {
                                         <p class="noe-muted">Loading thread transcript…</p>
                                     }
+                                    else if (_inspectorError)
+                                    {
+                                        <p class="noe-muted" role="alert">The transcript could not load.</p>
+                                        <button type="button" class="noe-btn noe-btn--sm" @onclick="() => LoadInspectorAsync(selectedNode.ThreadId)">Retry</button>
+                                    }
                                     else if (_inspectedChat?.Blocks is { Count: > 0 } blocks)
                                     {
                                         @foreach (var block in blocks)
@@ -301,15 +337,9 @@
                 break;
 
             case NoeSidePaneTab.Terminal:
-                @if (Detail?.Terminal is { } term)
-                {
-                    <TerminalPane SandboxId="@term.SandboxId.Value" PtyId="@term.PtyId" ReadOnly="term.ReadOnly"
-                                  Title="@($"{term.SandboxName} · {term.Shell} · {term.WorkingDirectory}")" />
-                }
-                else
-                {
-                    <p class="noe-soulpanel__empty">No sandbox terminal is attached to this Project Bot yet.</p>
-                }
+                @* Tabs, splits and the project preview live in TerminalWorkspace; keyed so a new PTY gets fresh terminals. *@
+                <TerminalWorkspace @key="@($"{Detail?.Terminal?.SandboxId.Value}/{Detail?.Terminal?.PtyId}")"
+                                   Terminal="Detail?.Terminal" Previews="Detail?.Previews" />
                 break;
 
             case NoeSidePaneTab.Soul:
@@ -324,15 +354,15 @@
 </aside>
 
 @code {
-    private static readonly (NoeSidePaneTab Tab, string Label)[] Tabs =
+    private static readonly (NoeSidePaneTab Tab, string Label, string Icon)[] Tabs =
     [
-        (NoeSidePaneTab.Checklist, "Checklist"),
-        (NoeSidePaneTab.Code, "Code / Drive"),
-        (NoeSidePaneTab.Diffs, "Diffs"),
-        (NoeSidePaneTab.Workers, "Threads"),
-        (NoeSidePaneTab.Terminal, "Terminal"),
-        (NoeSidePaneTab.Soul, "Soul & Rules"),
-        (NoeSidePaneTab.Routines, "Routines & Skills")
+        (NoeSidePaneTab.Checklist, "Checklist", "check-circle"),
+        (NoeSidePaneTab.Code, "Code / Drive", "file-code"),
+        (NoeSidePaneTab.Diffs, "Diffs", "git-pull-request"),
+        (NoeSidePaneTab.Workers, "Threads", "git-branch"),
+        (NoeSidePaneTab.Terminal, "Terminal", "terminal"),
+        (NoeSidePaneTab.Soul, "Soul & Rules", "sparkles"),
+        (NoeSidePaneTab.Routines, "Routines & Skills", "clock")
     ];
 
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
@@ -354,6 +384,8 @@
     private string? _lastSelectedParam;
     private ChatPageProjection? _inspectedChat;
     private bool _inspectorLoading;
+    private bool _inspectorError;
+    private bool _treeError;
     private readonly HashSet<string> _collapsedNodes = new(StringComparer.Ordinal);
     private ThreadId? _spawnParentId;
     private string _spawnParentTitle = string.Empty;
@@ -498,8 +530,8 @@
         if (paramChanged)
         {
             _lastSelectedParam = SelectedWorkerThreadId;
-            if (SelectedWorkerThreadId is not null)
-                _selectedThreadId = SelectedWorkerThreadId;
+            ClearInspector();
+            _selectedThreadId = SelectedWorkerThreadId;
         }
 
         await LoadDetailAsync();
@@ -507,6 +539,8 @@
 
         if (_selectedThreadId is { Length: > 0 } selectedId
             && Tab == NoeSidePaneTab.Workers
+            && EffectiveTree is { } tree
+            && FindNode(tree, selectedId) is { Kind: not ThreadKind.Bot }
             && (_inspectedChat is null || !string.Equals(_inspectedChat.ThreadId.Value, selectedId, StringComparison.Ordinal)))
         {
             await LoadInspectorAsync(new ThreadId(selectedId));
@@ -596,6 +630,7 @@
         }
 
         var load = ++_treeLoad;
+        _treeError = false;
         _treeFor = project.ProjectId;
         try
         {
@@ -606,7 +641,7 @@
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException)
         {
             if (load == _treeLoad && _treeFor == project.ProjectId)
-                _tree = null;
+                _treeError = true;
         }
     }
 
@@ -697,15 +732,37 @@
             _collapsedNodes.Remove(threadId);
     }
 
+    private void ClosePane()
+    {
+        FocusBotRoot();
+        State.CloseSidePane();
+    }
+
     private void FocusBotRoot()
     {
+        ClearInspector();
+        if (SelectedWorkerThreadId is not null && Nav is { } nav && State.FocusedProject is { } project)
+            nav.NavigateTo($"/p/{project.Slug}");
+    }
+
+    private void ClearInspector()
+    {
+        ++_inspectorLoad;
         _selectedThreadId = null;
         _inspectedChat = null;
         _inspectorLoading = false;
+        _inspectorError = false;
     }
 
     private async Task SelectThreadAsync(ThreadId threadId)
     {
+        if (Nav is { } nav && State.FocusedProject is { } project)
+        {
+            nav.NavigateTo($"/p/{project.Slug}/t/{Uri.EscapeDataString(threadId.Value)}");
+            return;
+        }
+
+        ClearInspector();
         _selectedThreadId = threadId.Value;
         await LoadInspectorAsync(threadId);
     }
@@ -721,6 +778,7 @@
 
         var load = ++_inspectorLoad;
         _inspectorLoading = true;
+        _inspectorError = false;
         try
         {
             var chat = await reader.GetChatPageAsync(project.ProjectId, threadId, limit: 50);
@@ -730,7 +788,7 @@
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or OperationCanceledException)
         {
             if (load == _inspectorLoad)
-                _inspectedChat = null;
+                _inspectorError = true;
         }
         finally
         {

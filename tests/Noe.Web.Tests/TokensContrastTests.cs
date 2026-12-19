@@ -52,7 +52,7 @@ public sealed partial class TokensContrastTests
     [Fact]
     public void OledTheme_UsesTrueBlackCanvasAndDistinctNearBlackSurfaces()
     {
-        var tokens = LoadThemeTokens().Oled;
+        var tokens = LoadThemeTokens();
 
         Assert.Equal("#000000", ResolveHex(tokens, "--noe-bg"));
         Assert.Equal("#080808", ResolveHex(tokens, "--noe-surface-1"));
@@ -68,7 +68,7 @@ public sealed partial class TokensContrastTests
     [Fact]
     public void OledTheme_TextTokens_MeetWcagAcrossAllSurfaces()
     {
-        var tokens = LoadThemeTokens().Oled;
+        var tokens = LoadThemeTokens();
 
         foreach (var surface in SurfaceTokens)
         {
@@ -100,7 +100,7 @@ public sealed partial class TokensContrastTests
     [Fact]
     public void OledTheme_AllTenAccentsAndContrastPairs_MeetWcag()
     {
-        var tokens = LoadThemeTokens().Oled;
+        var tokens = LoadThemeTokens();
 
         AssertAccentSet(tokens, "OLED");
     }
@@ -108,7 +108,7 @@ public sealed partial class TokensContrastTests
     [Fact]
     public void OledTheme_SemanticStatusRoleAndDiffTokens_MeetWcag()
     {
-        var tokens = LoadThemeTokens().Oled;
+        var tokens = LoadThemeTokens();
         var bg = ResolveHex(tokens, "--noe-bg");
 
         foreach (var token in SemanticForegroundTokens)
@@ -129,91 +129,29 @@ public sealed partial class TokensContrastTests
     }
 
     [Fact]
-    public void LightTheme_TextTokens_MeetWcagAaAcrossAllSurfaces()
-    {
-        var tokens = LoadThemeTokens().Light;
-
-        foreach (var surface in SurfaceTokens)
-        {
-            var bg = ResolveHex(tokens, surface);
-
-            AssertContrast(
-                "Light --noe-text",
-                ResolveHex(tokens, "--noe-text"),
-                surface,
-                bg,
-                NormalTextMinContrast);
-
-            AssertContrast(
-                "Light --noe-text-muted",
-                ResolveHex(tokens, "--noe-text-muted"),
-                surface,
-                bg,
-                NormalTextMinContrast);
-
-            AssertContrast(
-                "Light --noe-text-faint",
-                ResolveHex(tokens, "--noe-text-faint"),
-                surface,
-                bg,
-                NormalTextMinContrast);
-        }
-    }
-
-    [Fact]
-    public void LightTheme_AllTenAccentsAndContrastPairs_MeetWcagAa()
-    {
-        var tokens = LoadThemeTokens().Light;
-
-        AssertAccentSet(tokens, "Light");
-    }
-
-    [Fact]
-    public void LightTheme_SemanticStatusRoleAndDiffTokens_MeetWcagAaAcrossAllSurfaces()
-    {
-        var tokens = LoadThemeTokens().Light;
-
-        foreach (var token in SemanticForegroundTokens)
-        {
-            var fg = ResolveHex(tokens, token);
-
-            foreach (var surface in SurfaceTokens)
-            {
-                AssertContrast(
-                    $"Light {token}",
-                    fg,
-                    surface,
-                    ResolveHex(tokens, surface),
-                    NormalTextMinContrast);
-            }
-        }
-    }
-
-    [Fact]
     public void ActionsAndFocus_AreThemeOwnedAndLegibleAcrossSurfaces()
     {
-        var (oled, light) = LoadThemeTokens();
-        foreach (var (theme, action, ink) in new[] { (oled, "#3d9cff", "#000000"), (light, "#0960bd", "#ffffff") })
+        var theme = LoadThemeTokens();
+        const string action = "#3d9cff";
+        const string ink = "#000000";
+        Assert.Equal(action, ResolveHex(theme, "--noe-action"));
+        Assert.Equal(action, ResolveHex(theme, "--noe-accent"));
+        Assert.Equal(ink, ResolveHex(theme, "--noe-action-contrast"));
+        AssertContrast("Button", ink, "action", action, NormalTextMinContrast);
+        theme["--noe-accent"] = "#808080";
+        Assert.Equal(action, ResolveHex(theme, "--noe-focus-ring"));
+        foreach (var surface in SurfaceTokens)
         {
-            Assert.Equal(action, ResolveHex(theme, "--noe-action"));
-            Assert.Equal(action, ResolveHex(theme, "--noe-accent"));
-            Assert.Equal(ink, ResolveHex(theme, "--noe-action-contrast"));
-            AssertContrast("Button", ink, "action", action, NormalTextMinContrast);
-            theme["--noe-accent"] = "#808080";
-            Assert.Equal(action, ResolveHex(theme, "--noe-focus-ring"));
-            foreach (var surface in SurfaceTokens)
-            {
-                var bg = ResolveHex(theme, surface);
-                AssertContrast("Link", action, surface, bg, NormalTextMinContrast);
-                AssertContrast("Focus", ResolveHex(theme, "--noe-focus-ring"), surface, bg, UiAccentAndLargeTextMinContrast);
-            }
+            var bg = ResolveHex(theme, surface);
+            AssertContrast("Link", action, surface, bg, NormalTextMinContrast);
+            AssertContrast("Focus", ResolveHex(theme, "--noe-focus-ring"), surface, bg, UiAccentAndLargeTextMinContrast);
         }
     }
 
     [Fact]
     public void OledPalette_ExactlyMatchesAssignableProjectBotColors()
     {
-        var tokens = LoadThemeTokens().Oled;
+        var tokens = LoadThemeTokens();
         var palette = Noe.Agents.Bot.OledAccentPalette.All;
         Assert.Equal(ProjectAccentNames.Select(name => $"--noe-accent-{name}"), palette.Select(entry => entry.Token));
         foreach (var entry in palette)
@@ -376,27 +314,13 @@ public sealed partial class TokensContrastTests
         throw new InvalidOperationException($"Cyclic var() reference detected while resolving {tokenName}.");
     }
 
-    private static (Dictionary<string, string> Oled, Dictionary<string, string> Light) LoadThemeTokens()
+    private static Dictionary<string, string> LoadThemeTokens()
     {
         var path = Path.Combine(FindRepoRoot(), "src", "Noe.Web", "wwwroot", "css", "tokens.css");
-        Assert.True(File.Exists(path), $"Missing tokens.css at {path}");
-
-        var rawCss = File.ReadAllText(path);
-        var css = CommentRegex().Replace(rawCss, string.Empty);
-
-        var oledBlock = ExtractRuleBlock(css, "[data-theme=\"oled\"]");
-        var lightOverrideBlock = ExtractRuleBlock(css, "[data-theme=\"light\"]");
-
-        var oled = ParseCustomProperties(oledBlock);
-        var light = new Dictionary<string, string>(oled, StringComparer.Ordinal);
-        foreach (var (key, value) in ParseCustomProperties(lightOverrideBlock))
-        {
-            light[key] = value;
-        }
-
-        Assert.NotEmpty(oled);
-        Assert.NotEmpty(lightOverrideBlock);
-        return (oled, light);
+        var css = CommentRegex().Replace(File.ReadAllText(path), string.Empty);
+        var tokens = ParseCustomProperties(ExtractRuleBlock(css, "[data-theme=\"oled\"]"));
+        Assert.NotEmpty(tokens);
+        return tokens;
     }
 
     private static string ExtractRuleBlock(string css, string selectorToken)
@@ -412,7 +336,7 @@ public sealed partial class TokensContrastTests
                 if (depth == 0)
                 {
                     var selector = css[selectorStart..i];
-                    if (selector.Contains(selectorToken, StringComparison.Ordinal))
+                    if (selector.Split(',', StringSplitOptions.TrimEntries).Contains(selectorToken, StringComparer.Ordinal))
                     {
                         var closeBrace = css.IndexOf('}', i + 1);
                         Assert.True(closeBrace > i, $"Missing '}}' for selector '{selectorToken}'.");
@@ -451,21 +375,43 @@ public sealed partial class TokensContrastTests
     }
 
     [Fact]
-    public void NeedsYouBadgeContrast_MeetsWcagNormalTextInBothThemes()
+    public void NeedsYouBadgeContrast_MeetsWcagNormalText()
     {
-        var (oled, light) = LoadThemeTokens();
+        var oled = LoadThemeTokens();
         AssertContrast(
             "OLED --noe-needs-you-contrast",
             ResolveHex(oled, "--noe-needs-you-contrast"),
             "--noe-needs-you",
             ResolveHex(oled, "--noe-needs-you"),
             NormalTextMinContrast);
-        AssertContrast(
-            "Light --noe-needs-you-contrast",
-            ResolveHex(light, "--noe-needs-you-contrast"),
-            "--noe-needs-you",
-            ResolveHex(light, "--noe-needs-you"),
-            NormalTextMinContrast);
+    }
+
+    [Fact]
+    public void InboxChrome_TextActionsAndFocus_MeetWcagAcrossSurfaces()
+    {
+        var tokens = LoadThemeTokens();
+        var path = Path.Combine(FindRepoRoot(), "src", "Noe.Web", "wwwroot", "css", "inbox.css");
+        var css = CommentRegex().Replace(File.ReadAllText(path), string.Empty);
+        foreach (var (key, value) in ParseCustomProperties(ExtractRuleBlock(css, ".noe-app")))
+        {
+            tokens[key] = value;
+        }
+
+        var foregrounds = new[] { "--noe-text", "--noe-text-muted", "--noe-text-faint", "--noe-action", "--noe-status-failed" };
+        foreach (var surface in SurfaceTokens)
+        {
+            var background = ResolveHex(tokens, surface);
+            foreach (var foreground in foregrounds)
+            {
+                AssertContrast(foreground, ResolveHex(tokens, foreground), surface, background, NormalTextMinContrast);
+            }
+
+            AssertContrast("Focus", ResolveHex(tokens, "--noe-focus-ring"), surface, background, UiAccentAndLargeTextMinContrast);
+        }
+
+        var badgeBackground = Regex.Match(css, @"(?:^|})\s*\.noe-inbox-count\s*\{([^}]*)\}").Groups[1].Value;
+        var badgeColor = Regex.Match(badgeBackground, @"background:\s*(#[0-9a-f]{6})\b").Groups[1].Value;
+        AssertContrast("Inbox count", ResolveHex(tokens, "--noe-needs-you"), "Badge background", badgeColor, NormalTextMinContrast);
     }
 
     private static string FindRepoRoot()

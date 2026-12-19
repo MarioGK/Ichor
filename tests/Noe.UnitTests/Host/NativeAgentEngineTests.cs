@@ -1,0 +1,495 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Queues;
+using Noe.Contracts.Ui;
+using Noe.Execution.Admission;
+using Noe.Host.Agents;
+using Noe.Primitives;
+using Noe.Primitives.Serialization;
+using Noe.Identity.Shares;
+using Noe.Web.Projections.Live;
+using NSubstitute;
+
+namespace Noe.UnitTests.Host;
+
+public sealed class NativeAgentEngineTests : IDisposable
+{
+    private static readonly WorkspaceId TeamA = new("team-a");
+    private static readonly WorkspaceId TeamB = new("team-b");
+    private const string KeyA = "sk-team-a-0123456789";
+    private const string KeyB = "sk-team-b-9876543210";
+
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("noe-native-agents-");
+    private readonly ScriptedModel _model = new();
+    private readonly INoeTeamSubscriptionService _teams = Substitute.For<INoeTeamSubscriptionService>();
+    private readonly NoeAgentSessionStore _store;
+    private readonly NoeAgentTools _tools = new(new MarkerRedactor());
+    private readonly NoeAgentCompactor _compactor;
+    private readonly NoeAgentLoop _loop;
+    private readonly NoeAgentEngine _engine;
+    private readonly string _repo;
+
+    public NativeAgentEngineTests()
+    {
+        _store = new(Path.Combine(_root.FullName, "agents"));
+        _compactor = new(_store, _model);
+        _loop = new(_model, _tools, _store, _compactor);
+        _engine = new(_teams, _model, _store, _loop, _compactor);
+        _repo = Directory.CreateDirectory(Path.Combine(_root.FullName, "repo")).FullName;
+        File.WriteAllText(Path.Combine(_repo, "a.txt"), "alpha\nbeta\n");
+        Teams(TeamA, Provider(TeamA, "local", KeyA, "m1", "m2"));
+        Teams(TeamB, Provider(TeamB, "other", KeyB, "m9"));
+    }
+
+    public void Dispose()
+    {
+        _timeout.Dispose();
+        _root.Delete(true);
+    }
+
+    private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(60));
+    private CancellationToken Ct => _timeout.Token;
+
+    private static ResolvedTeamProviderConfig Provider(WorkspaceId team, string key, string? secret, string model,
+        params string[] more) =>
+        new("sub-" + key, team, key, "openai-chat", TeamSubscriptionKind.OpenAiCompatibleEndpoint, secret,
+            "http://127.0.0.1:1/v1/", model, [model, .. more]);
+
+    private void Teams(WorkspaceId team, params ResolvedTeamProviderConfig[] providers) =>
+        _teams.ResolveTeamProvidersAsync(team, Arg.Any<CancellationToken>()).Returns(providers);
+
+    private NoeRunRequest Request(string text, string run = "run-1", WorkspaceId? team = null, bool writes = true,
+        string? model = null, INoeAgentObserver? observer = null) =>
+        new(team ?? TeamA, new ThreadId("thr-1"), run, [NoeChatMessage.UserText(text)], _repo, ModelId: model,
+            AllowWrites: writes, Observer: observer);
+
+    [Fact]
+    public async Task TurnStreamsTextRunsToolsAndJournalsEveryStep()
+    {
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.ToolCall("call_1", "read_file", """{"path":"a.txt"}"""),
+            new NoeModelEvent.Usage(10, 2, 0, 0), new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("Do"), new NoeModelEvent.TextDelta("ne"),
+            new NoeModelEvent.Usage(20, 3, 5, 0, 0.01m), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        var observer = new RecordingObserver();
+
+        var result = await _engine.RunAsync(Request("read a.txt", observer: observer), Ct);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(("local", "m1"), (result.ProviderKey, result.ModelId));
+        Assert.Equal("Done", result.Outcome!.Output);
+        Assert.Equal(new NoeAgentUsage(30, 5, 5, 0, 0.01m), result.Outcome.Usage);
+        Assert.Equal(["tool:read_file", "done:read_file:True", "text:Do", "text:ne"],
+            observer.Events.Where(e => !e.StartsWith("usage", StringComparison.Ordinal)));
+        Assert.Equal(2, observer.Events.Count(e => e.StartsWith("usage", StringComparison.Ordinal)));
+
+        // The second call sees the tool's result; the credential is the workspace's own.
+        var second = _model.Requests[1];
+        Assert.Equal(KeyA, second.Credential.Value);
+        var toolResult = Assert.IsType<NoeContentPart.ToolResult>(Assert.Single(second.Messages[^1].Parts));
+        Assert.Contains("1\talpha", toolResult.Content);
+        Assert.Contains(second.Tools, t => t.Name == "write_file");
+
+        // Replay from disk reproduces the exact history.
+        var replayed = _store.Load(TeamA, new("thr-1"))!;
+        Assert.Equal([NoeChatRole.User, NoeChatRole.Assistant, NoeChatRole.Tool, NoeChatRole.Assistant],
+            replayed.Messages.Select(m => m.Role));
+        Assert.Equal("run-1", replayed.LastRunId);
+    }
+
+    [Fact]
+    public void ReplayIgnoresATornTailAndClosesToolCallsACrashLeftOpen()
+    {
+        var session = _store.Create(TeamA, new("thr-crash"), "local", "m1", _repo);
+        _store.Append(session, [NoeChatMessage.UserText("go"), new NoeChatMessage(NoeChatRole.Assistant,
+            [new NoeContentPart.Text("Reading"), new NoeContentPart.ToolCall("c1", "read_file", "{}")])]);
+        var journal = Directory.GetFiles(_store.WorkspaceRoot(TeamA), "*.jsonl", SearchOption.AllDirectories).Single();
+        File.AppendAllText(journal, """{"t":"m","message":{"r":"t","p":[{"k":"r","id":""" + "\n");
+
+        var replayed = _store.Load(TeamA, new("thr-crash"))!;
+
+        Assert.Equal(3, replayed.Messages.Count);
+        var closed = Assert.IsType<NoeContentPart.ToolResult>(Assert.Single(replayed.Messages[2].Parts));
+        Assert.Equal(("c1", true), (closed.CallId, closed.IsError));
+
+        // A journal copied under another workspace is refused, never adopted.
+        var foreign = Path.Combine(_store.WorkspaceRoot(TeamB), "threads", Path.GetFileName(journal));
+        Directory.CreateDirectory(Path.GetDirectoryName(foreign)!);
+        File.Copy(journal, foreign);
+        Assert.Throws<InvalidDataException>(() => _store.Load(TeamB, new("thr-crash")));
+    }
+
+    [Fact]
+    public void ModelSelectionPrefersTurnThenThreadPinThenWorkspaceDefault()
+    {
+        var providers = new[]
+        {
+            new NoeTeamModelProvider(TeamA, "cli", "codex-cli", TeamSubscriptionKind.CodexCli, null, "c", ["c"], NoeModelCredential.None, false),
+            new NoeTeamModelProvider(TeamA, "local", "openai-chat", TeamSubscriptionKind.ApiKey, null, "m1", ["m1", "m2"], NoeModelCredential.None, true),
+        };
+        var pinned = _store.Create(TeamA, new("thr-pin"), "local", "m2", _repo);
+
+        Assert.Equal("m1", NoeAgentEngine.Select(providers, null, null, null).Model);
+        Assert.Equal("m2", NoeAgentEngine.Select(providers, null, null, pinned).Model);
+        Assert.Equal("m1", NoeAgentEngine.Select(providers, "local", "m1", pinned).Model);
+        Assert.Equal("model_unavailable", NoeAgentEngine.Select(providers, "local", "gpt-x", null).Error);
+        Assert.Equal("provider_unsupported", NoeAgentEngine.Select(providers, "cli", null, null).Error);
+        Assert.Equal("provider_not_configured", NoeAgentEngine.Select(providers, "gone", null, null).Error);
+    }
+
+    [Fact]
+    public async Task WorkspacesNeverShareCredentialsJournalsOrBindings()
+    {
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("a"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        Assert.True((await _engine.RunAsync(Request("hi"), Ct)).Succeeded);
+
+        Assert.Equal((KeyA, TeamA), (Assert.Single(_model.Requests).Credential.Value, _model.Requests[0].Endpoint.WorkspaceId));
+        Assert.NotNull(_engine.GetState(TeamA, new("thr-1")));
+        Assert.Null(_engine.GetState(TeamB, new("thr-1")));
+        Assert.DoesNotContain(Directory.EnumerateFiles(_store.Root, "*.jsonl", SearchOption.AllDirectories),
+            f => !f.StartsWith(_store.WorkspaceRoot(TeamA), StringComparison.Ordinal));
+        Assert.Equal("m9", (await _engine.GetReadinessAsync(TeamB, Ct)).DefaultModel);
+
+        // A resolver that hands back another workspace's subscription fails closed.
+        Teams(TeamB, Provider(TeamA, "local", KeyA, "m1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.ResolveProvidersAsync(TeamB, Ct));
+    }
+
+    [Fact]
+    public async Task OneRunPerThreadAndInterruptCancelsOnlyTheExactRun()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _model.Script((_, ct) => Hang(started, ct));
+        var first = _engine.RunAsync(Request("long task"), Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(NoeRunAdmission.Busy, (await _engine.RunAsync(Request("again", "run-2"), Ct)).Admission);
+        var state = _engine.GetState(TeamA, new("thr-1"))!;
+        Assert.Equal("run-1", state.Target.RunId);
+        Assert.False(_engine.Steer(new("thr-1"), state.Target with { RunId = "run-x" }, "nope"));
+        Assert.False(await _engine.InterruptAsync(new("thr-1"), state.Target with { RunId = "run-x" }, Ct));
+
+        Assert.True(await _engine.InterruptAsync(new("thr-1"), state.Target, Ct));
+        var result = await first.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(NoeRunStatus.Cancelled, result.Outcome!.Status);
+        Assert.Null(_engine.GetState(TeamA, new("thr-1"))!.Target.RunId);
+        var last = _store.Load(TeamA, new("thr-1"))!.Messages[^1];
+        Assert.Equal("partial\n\n[interrupted]", Assert.IsType<NoeContentPart.Text>(Assert.Single(last.Parts)).Value);
+
+        static async IAsyncEnumerable<NoeModelEvent> Hang(TaskCompletionSource started, [EnumeratorCancellation] CancellationToken ct)
+        {
+            yield return new NoeModelEvent.TextDelta("partial");
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+    }
+
+    [Fact]
+    public async Task SteeringIsDeliveredBeforeTheNextModelCall()
+    {
+        var steering = new ConcurrentQueue<string>();
+        _model.Script((_, _) =>
+        {
+            steering.Enqueue("also check beta");
+            return ScriptedModel.Events(new NoeModelEvent.ToolCall("c1", "list_files", "{}"),
+                new NoeModelEvent.Completed(NoeStopReason.ToolUse));
+        });
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("ok"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        var session = _store.Create(TeamA, new("thr-steer"), "local", "m1", _repo);
+
+        var outcome = await _loop.RunAsync(Context(session, steering: steering), [NoeChatMessage.UserText("look")], Ct);
+
+        Assert.Equal(NoeRunStatus.Completed, outcome.Status);
+        var steer = _model.Requests[1].Messages[^1];
+        Assert.Equal((NoeChatRole.User, "also check beta"),
+            (steer.Role, Assert.IsType<NoeContentPart.Text>(Assert.Single(steer.Parts)).Value));
+    }
+
+    [Fact]
+    public async Task ContextOverflowCompactsOnceAndRetries()
+    {
+        var session = _store.Create(TeamA, new("thr-long"), "local", "m1", _repo);
+        for (var i = 0; i < 4; i++)
+            _store.Append(session, [NoeChatMessage.UserText($"question {i}"), NoeChatMessage.AssistantText($"answer {i}")]);
+        _model.Script((_, _) => throw new NoeModelException(NoeModelErrorKind.ContextOverflow, "too long"));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("SUMMARY of earlier work"),
+            new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("fits now"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var outcome = await _loop.RunAsync(Context(session, pinned: "Pinned soul"), [NoeChatMessage.UserText("next")], Ct);
+
+        Assert.Equal((NoeRunStatus.Completed, "fits now"), (outcome.Status, outcome.Output));
+        Assert.Empty(_model.Requests[1].Tools);
+        Assert.Contains("SUMMARY of earlier work", _model.Requests[2].SystemPrompt);
+        Assert.Contains("Pinned soul", _model.Requests[2].SystemPrompt);
+        var replayed = _store.Load(TeamA, new("thr-long"))!;
+        Assert.Equal(1, replayed.Compactions);
+        Assert.StartsWith("SUMMARY of earlier work", replayed.Summary);
+        Assert.Contains("Pinned soul", replayed.Summary);
+        Assert.Equal(NoeChatRole.User, replayed.Messages[0].Role);
+        Assert.True(replayed.Messages.Count < 10);
+
+        // A second overflow in the same turn fails instead of looping.
+        _model.Script((_, _) => throw new NoeModelException(NoeModelErrorKind.ContextOverflow, "too long"));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("S2"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        _model.Script((_, _) => throw new NoeModelException(NoeModelErrorKind.ContextOverflow, "too long"));
+        var failed = await _loop.RunAsync(Context(replayed), [NoeChatMessage.UserText("more")], Ct);
+        Assert.Equal((NoeRunStatus.Failed, NoeModelErrorKind.ContextOverflow), (failed.Status, failed.Error));
+    }
+
+    [Fact]
+    public async Task CredentialRotationWaitsForRunsThatStartedWithTheOldKey()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _model.Script((_, ct) => Gate(started, release, ct));
+        var run = _engine.RunAsync(Request("hi"), Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        var rotation = _engine.InvalidateWorkspaceAsync(TeamA);
+        await Task.Delay(50, Ct);
+        Assert.False(rotation.IsCompleted);
+        Assert.Null(_engine.CurrentReadiness(TeamA));
+        release.SetResult();
+        await rotation.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.True((await run).Succeeded);
+
+        static async IAsyncEnumerable<NoeModelEvent> Gate(TaskCompletionSource started, TaskCompletionSource release,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            yield return new NoeModelEvent.TextDelta("done");
+            yield return new NoeModelEvent.Completed(NoeStopReason.EndTurn);
+        }
+    }
+
+    [Theory]
+    [InlineData("../outside.txt", "inside the working directory")]
+    [InlineData("/etc/passwd", "inside the working directory")]
+    [InlineData(".github/workflows/ci.yml", "protected path")]
+    [InlineData(".git/config", "inside .git")]
+    [InlineData("link/x.txt", "Symbolic links")]
+    public async Task WritesStayInsideTheRootAndOutsideProtectedPaths(string path, string refusal)
+    {
+        Directory.CreateSymbolicLink(Path.Combine(_repo, "link"), _root.FullName);
+        var authority = new NoeToolAuthority(_repo, true, _ => Task.CompletedTask, []);
+
+        var result = await _tools.ExecuteAsync(authority, "write_file",
+            JsonSerializer.Serialize(new { path, content = "x" }), Ct);
+
+        Assert.True(result.IsError);
+        Assert.Contains(refusal, result.Content);
+        Assert.False(File.Exists(Path.Combine(_root.FullName, "outside.txt")));
+        Assert.False(File.Exists(Path.Combine(_root.FullName, "x.txt")));
+    }
+
+    [Fact]
+    public async Task WritesRequireAuthorityScopeAndFenceAndOutputIsRedacted()
+    {
+        var fenced = 0;
+        var authority = new NoeToolAuthority(_repo, true, _ => { fenced++; return Task.CompletedTask; }, [KeyA], ["src/**"]);
+        var write = await _tools.ExecuteAsync(authority, "write_file", """{"path":"src/b.txt","content":"KEY=sk-team-a-0123456789 VAULTMARKER"}""", Ct);
+        Assert.False(write.IsError, write.Content);
+        Assert.Equal(1, fenced);
+        Assert.Contains("outside this run's write scope",
+            (await _tools.ExecuteAsync(authority, "write_file", """{"path":"a.txt","content":"x"}""", Ct)).Content);
+
+        var read = await _tools.ExecuteAsync(authority, "read_file", """{"path":"src/b.txt"}""", Ct);
+        Assert.DoesNotContain(KeyA, read.Content);
+        Assert.DoesNotContain("VAULTMARKER", read.Content);
+        Assert.Contains("[redacted]", read.Content);
+
+        var lost = authority with { RequireWriteAsync = _ => throw new UnauthorizedAccessException(), WriteScope = null };
+        var refused = await _tools.ExecuteAsync(lost, "edit_file", """{"path":"a.txt","old_text":"alpha","new_text":"gamma"}""", Ct);
+        Assert.Contains("no longer holds write authority", refused.Content);
+        Assert.Contains("read-only", (await _tools.ExecuteAsync(NoeToolAuthority.ReadOnly(_repo), "write_file",
+            """{"path":"c.txt","content":"x"}""", Ct)).Content);
+        Assert.Equal("alpha\nbeta\n", File.ReadAllText(Path.Combine(_repo, "a.txt")));
+    }
+
+    [Fact]
+    public async Task OutboxTurnStreamsIntoTheTranscriptAndPlanModeIsReadOnly()
+    {
+        var (dispatcher, transcript, fence) = Dispatcher();
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("Hel"), new NoeModelEvent.TextDelta("lo"),
+            new NoeModelEvent.Usage(7, 2, 3, 0), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var result = await dispatcher.SubmitAsync(Admitted("cmd-1", new NoeAgentCommandPayload(Prompt: "hi",
+            InteractionMode: "plan", ReasoningEffort: "high")), Ct);
+
+        Assert.Equal((SessionBridgeStatus.Accepted, "cmd-1"), (result.Status, result.RunId));
+        Assert.DoesNotContain(_model.Requests[0].Tools, t => t.Name is "write_file" or "edit_file");
+        Assert.Equal("high", _model.Requests[0].ReasoningEffort);
+        await transcript.Received().AppendAssistantDeltaAsync("thr-1", "cmd-1", "Hel", Arg.Any<CancellationToken>());
+        await transcript.Received().AppendAssistantDeltaAsync("thr-1", "cmd-1", "lo", Arg.Any<CancellationToken>());
+        await transcript.Received().RecordUsageAsync("thr-1", "m1", 10, 2, 3, 0, Arg.Any<CancellationToken>());
+        await transcript.Received().CompleteAssistantMessageAsync("thr-1", "cmd-1", null, Arg.Any<CancellationToken>());
+        Assert.Equal(0, fence.Calls);
+
+        // A build turn may write, and every write re-checks thread ownership at the admitted epoch.
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.ToolCall("c1", "write_file", """{"path":"n.txt","content":"x"}"""),
+            new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("wrote"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        Assert.Equal(SessionBridgeStatus.Accepted,
+            (await dispatcher.SubmitAsync(Admitted("cmd-2", new NoeAgentCommandPayload(Prompt: "write")), Ct)).Status);
+        Assert.Equal((1, new OwnerEpoch(3)), (fence.Calls, fence.LastEpoch));
+        Assert.True(File.Exists(Path.Combine(_repo, "n.txt")));
+    }
+
+    [Fact]
+    public async Task OutboxRejectsStaleEpochsAndReportsOnlySafeFailures()
+    {
+        var (dispatcher, transcript, _) = Dispatcher();
+        var stale = Admitted("cmd-s", new NoeAgentCommandPayload(Prompt: "hi")) with { OwnerEpoch = new(4) };
+        Assert.Equal("stale_epoch", (await dispatcher.SubmitAsync(stale, Ct)).Code);
+        Assert.Empty(_model.Requests);
+
+        _model.Script((_, _) => throw new NoeModelException(NoeModelErrorKind.Auth, "401 for key " + KeyA));
+        var failed = await dispatcher.SubmitAsync(Admitted("cmd-f", new NoeAgentCommandPayload(Prompt: "hi")), Ct);
+
+        Assert.Equal((SessionBridgeStatus.Failed, "Auth"), (failed.Status, failed.Code));
+        await transcript.Received().RecordErrorAsync("thr-1",
+            Arg.Is<string>(s => s.Contains("Authentication failed") && !s.Contains(KeyA)), Arg.Any<CancellationToken>());
+
+        var unknown = await dispatcher.SubmitAsync(Admitted("cmd-m", new NoeAgentCommandPayload(Prompt: "hi", ModelId: "not-enabled")), Ct);
+        Assert.Equal("model_unavailable", unknown.Code);
+        Assert.Equal(SessionBridgeStatus.NotFound, (await dispatcher.SubmitAsync(Admitted("cmd-i",
+            new NoeAgentCommandPayload(Target: new("s", "run-x")), ThreadCommandKind.Interrupt), Ct)).Status);
+    }
+
+    [Fact]
+    public async Task RedeliveredTurnsNeverRepeatInputOrAnswerTwice()
+    {
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("first answer"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        Assert.True((await _engine.RunAsync(Request("hi"), Ct)).Succeeded);
+
+        // The outbox lost the receipt and redelivers the same command to a fresh engine (a restart).
+        var restarted = new NoeAgentEngine(_teams, _model, _store, _loop, _compactor);
+        var replay = await restarted.RunAsync(Request("hi"), Ct);
+        Assert.Equal((NoeRunStatus.Completed, "first answer"), (replay.Outcome!.Status, replay.Outcome.Output));
+        Assert.Single(_model.Requests);
+        Assert.Equal(2, _store.Load(TeamA, new("thr-1"))!.Messages.Count);
+
+        // A crash after a tool call: the redelivered run continues from the journal with the input once.
+        var thread = new ThreadId("thr-crash");
+        var session = _store.Create(TeamA, thread, "local", "m1", _repo);
+        _store.BeginRun(session, "run-c", [NoeChatMessage.UserText("list")]);
+        _store.Append(session, new NoeChatMessage(NoeChatRole.Assistant, [new NoeContentPart.ToolCall("c1", "list_files", "{}")]));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("continued"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var resumed = await new NoeAgentEngine(_teams, _model, _store, _loop, _compactor)
+            .RunAsync(Request("list", "run-c") with { Thread = thread }, Ct);
+
+        Assert.Equal("continued", resumed.Outcome!.Output);
+        var history = _model.Requests[^1].Messages;
+        Assert.Single(history, m => m.Role == NoeChatRole.User);
+        Assert.True(Assert.IsType<NoeContentPart.ToolResult>(Assert.Single(history[2].Parts)).IsError);
+        Assert.True(restarted.Detach(new("thr-1")));
+        Assert.NotNull(restarted.GetState(TeamA, new("thr-1")));
+    }
+
+    [Fact]
+    public async Task ManualCompactionKeepsPinnedMemoryAndSkipsBelowTheWatermark()
+    {
+        var session = _store.Create(TeamA, new("thr-bot"), "local", "m1", _repo);
+        for (var i = 0; i < 4; i++)
+            _store.Append(session, [NoeChatMessage.UserText($"q{i}"), NoeChatMessage.AssistantText($"a{i}")]);
+
+        Assert.False(await _engine.CompactAsync(TeamA, new("thr-bot"), null, onlyIfNeeded: true, "soul", Ct));
+        Assert.Empty(_model.Requests);
+
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("summary"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        Assert.True(await _engine.CompactAsync(TeamA, new("thr-bot"), null, onlyIfNeeded: false, "Pinned soul", Ct));
+        Assert.Contains("Pinned soul", _store.Load(TeamA, new("thr-bot"))!.Summary);
+    }
+
+    private (NoeAgentSessionDispatcher, INoeLiveTranscriptRecorder, Fence) Dispatcher()
+    {
+        var threads = Substitute.For<INoeAgentThreadDirectory>();
+        threads.GetWorkspace(Arg.Any<ThreadId>()).Returns(TeamA);
+        threads.TryGetRepository(Arg.Any<ThreadId>(), out Arg.Any<string?>())
+            .Returns(call => { call[1] = _repo; return true; });
+        var transcript = Substitute.For<INoeLiveTranscriptRecorder>();
+        var fence = new Fence();
+        return (new(_engine, threads, fence, transcript), transcript, fence);
+    }
+
+    private static AdmittedCommand Admitted(string id, NoeAgentCommandPayload payload, ThreadCommandKind kind = ThreadCommandKind.Turn)
+    {
+        var command = ThreadCommand.Create(new(id), new("thr-1"), new(3), kind, DeliveryMode.Queue, true,
+            JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
+        return new(command, new(3), new(1), ThreadCommand.LaneFor(kind), 1, null, DateTimeOffset.UtcNow);
+    }
+
+    private NoeRunContext Context(NoeAgentSession session, ConcurrentQueue<string>? steering = null, string? pinned = null) =>
+        new(session, new("local", "openai-chat", TeamSubscriptionKind.OpenAiCompatibleEndpoint, null, "m1"),
+            new(KeyA), "system", new(_repo, true, _ => Task.CompletedTask, [KeyA]), NullAgentObserver.Instance, new(),
+            steering, pinned);
+
+    private sealed class Fence : INoeAgentOwnershipFence
+    {
+        public int Calls;
+        public OwnerEpoch LastEpoch;
+
+        public Task RequireAsync(ThreadId thread, OwnerEpoch epoch, CancellationToken ct)
+        {
+            Calls++;
+            LastEpoch = epoch;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MarkerRedactor : ISecretRedactor
+    {
+        public ValueTask<string> RedactAsync(string input, CancellationToken ct) =>
+            ValueTask.FromResult(input.Replace("VAULTMARKER", "[redacted]", StringComparison.Ordinal));
+    }
+
+    private sealed class RecordingObserver : INoeAgentObserver
+    {
+        public List<string> Events { get; } = [];
+
+        public ValueTask OnTextDeltaAsync(string text, CancellationToken ct) => Add("text:" + text);
+        public ValueTask OnToolStartedAsync(string tool, CancellationToken ct) => Add("tool:" + tool);
+        public ValueTask OnToolCompletedAsync(string tool, bool succeeded, CancellationToken ct) => Add($"done:{tool}:{succeeded}");
+        public ValueTask OnUsageAsync(string model, NoeAgentUsage usage, CancellationToken ct) => Add("usage:" + model);
+
+        private ValueTask Add(string item)
+        {
+            lock (Events) Events.Add(item);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>Replays one scripted stream per model call and records every request.</summary>
+    internal sealed class ScriptedModel : INoeModelClient
+    {
+        private readonly ConcurrentQueue<Func<NoeModelRequest, CancellationToken, IAsyncEnumerable<NoeModelEvent>>> _steps = new();
+        public List<NoeModelRequest> Requests { get; } = [];
+
+        public void Script(IAsyncEnumerable<NoeModelEvent> events) => _steps.Enqueue((_, _) => events);
+        public void Script(Func<NoeModelRequest, CancellationToken, IAsyncEnumerable<NoeModelEvent>> step) => _steps.Enqueue(step);
+
+        public bool Supports(NoeModelEndpoint endpoint) => endpoint.Kind is not (TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli);
+
+        public IAsyncEnumerable<NoeModelEvent> StreamAsync(NoeModelRequest request, CancellationToken ct)
+        {
+            lock (Requests) Requests.Add(request);
+            if (!_steps.TryDequeue(out var step)) throw new InvalidOperationException("No scripted model call left.");
+            return step(request, ct);
+        }
+
+        public static async IAsyncEnumerable<NoeModelEvent> Events(params NoeModelEvent[] events)
+        {
+            foreach (var item in events)
+            {
+                await Task.Yield();
+                yield return item;
+            }
+        }
+    }
+}

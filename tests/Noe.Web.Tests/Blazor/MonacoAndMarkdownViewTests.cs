@@ -1,14 +1,11 @@
 using System.Text.Encodings.Web;
-using System.Text.Json;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.JSInterop;
 using Noe.Web.Blazor.Components;
 using Noe.Web.Blazor.State;
 using Noe.Web.Projections;
-using NSubstitute;
 
 namespace Noe.Web.Tests.Blazor;
 
@@ -171,53 +168,6 @@ public sealed class MonacoAndMarkdownViewTests
             Assert.DoesNotContain("href=\"javascript:", html, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html);
             Assert.Contains($">{HtmlEncoder.Default.Encode(source)}</code>", html);
-        }
-    }
-
-    [Theory]
-    [InlineData(typeof(NoeMonacoEditor), "createEditor")]
-    [InlineData(typeof(NoeMonacoDiffEditor), "createDiffEditor")]
-    public async Task Monaco_InitializesWithOledAndFollowsThemeChanges(Type componentType, string createMethod)
-    {
-        var component = (IComponent)Activator.CreateInstance(componentType)!;
-        var activator = Substitute.For<IComponentActivator>();
-        activator.CreateInstance(componentType).Returns(component);
-        var js = Substitute.For<IJSRuntime>();
-        var module = Substitute.For<IJSObjectReference>();
-#pragma warning disable BL0016 // NSubstitute mock setup, not an unguarded Blazor JS call
-        js.InvokeAsync<IJSObjectReference>("import", Arg.Is<object?[]>(args =>
-            args.Length == 1 && Equals(args[0], "/js/noe-monaco.js"))).Returns(module);
-        module.InvokeAsync<string>(createMethod, Arg.Any<object?[]>()).Returns("monaco-id");
-#pragma warning restore BL0016
-
-        await using var services = new ServiceCollection().AddLogging().AddSingleton(activator)
-            .AddSingleton(js).AddSingleton<NoeAppState>().BuildServiceProvider();
-        var state = services.GetRequiredService<NoeAppState>();
-        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
-        await renderer.Dispatcher.InvokeAsync(async () =>
-        {
-            await renderer.RenderComponentAsync(componentType, ParameterView.Empty);
-            // Static rendering skips the interactive lifecycle that creates the Monaco instance.
-            await ((IHandleAfterRender)component).OnAfterRenderAsync();
-            state.SetTheme("light");
-            state.SetTheme("oled");
-        });
-
-        var calls = module.ReceivedCalls().Select(call => call.GetArguments()).ToArray();
-        Assert.Collection(calls,
-            create =>
-            {
-                Assert.Equal(createMethod, create[0]);
-                var options = Assert.IsType<object?[]>(create[1])[^1];
-                Assert.Equal("oled", JsonSerializer.SerializeToElement(options).GetProperty("theme").GetString());
-            },
-            light => AssertTheme(light, "light"),
-            oled => AssertTheme(oled, "oled"));
-
-        static void AssertTheme(object?[] call, string expected)
-        {
-            Assert.Equal("setTheme", call[0]);
-            Assert.Equal(expected, Assert.Single(Assert.IsType<object?[]>(call[1])));
         }
     }
 

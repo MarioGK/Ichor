@@ -1,0 +1,478 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Noe.Contracts.Ui;
+using Noe.Host.Agents;
+using Noe.Host.Agents.Providers;
+using Noe.Primitives;
+
+namespace Noe.UnitTests.Host;
+
+/// <summary>
+/// Codex CLI, Claude Code CLI and Gemini clients against local fixtures only: fake CLI scripts that record their
+/// argv, stdin and environment, and an in-process HTTP handler. No real CLI or network is used.
+/// </summary>
+public sealed class NativeCliAndGeminiModelClientTests : IDisposable
+{
+    private static readonly JsonElement s_schema = JsonDocument.Parse(
+        """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}""").RootElement.Clone();
+
+    private static readonly WorkspaceId s_teamA = new("team-a");
+    private static readonly WorkspaceId s_teamB = new("team-b");
+
+    private readonly string _root = Directory.CreateTempSubdirectory("noe-cli-tests-").FullName;
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private NativeCliAccountHomes Homes() => new(ws => Path.Combine(_root, "agents", NoeAgentSessionStore.Folder(ws.Value)));
+
+    private static NativeCliOptions Options(string? codex = null, string? claude = null) => new()
+    {
+        CodexExecutable = codex ?? "/nonexistent/codex",
+        ClaudeExecutable = claude ?? "/nonexistent/claude",
+        IdleTimeout = TimeSpan.FromSeconds(20),
+        ExitTimeout = TimeSpan.FromSeconds(5),
+        // A host API key and LANG are visible to the lookup; only the allowlisted LANG may reach the child.
+        EnvironmentLookup = name => name switch
+        {
+            "PATH" => Environment.GetEnvironmentVariable("PATH"),
+            "LANG" => "C.UTF-8",
+            "OPENAI_API_KEY" or "ANTHROPIC_API_KEY" or "GEMINI_API_KEY" => "host-secret-must-not-leak",
+            _ => null,
+        },
+    };
+
+    private static NoeModelRequest Request(string type, TeamSubscriptionKind kind, WorkspaceId? workspace, string? secret,
+        IReadOnlyList<NoeChatMessage>? messages = null, string model = "test-model") =>
+        new(new NoeModelEndpoint("sub", type, kind, null, model, workspace), new NoeModelCredential(secret),
+            "You are Noe.", messages ?? [NoeChatMessage.UserText("hello")], [new NoeToolSpec("read_file", "Read a file.", s_schema)],
+            ReasoningEffort: "high");
+
+    /// <summary>A fake CLI: records argv (one per line), stdin and env, then prints <paramref name="output"/>.</summary>
+    private string FakeCli(string name, string output, string tail = "")
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "fixtures", name)).FullName;
+        var script = Path.Combine(dir, name);
+        File.WriteAllText(Path.Combine(dir, "out.jsonl"), output);
+        File.WriteAllText(script, $"""
+            #!/bin/sh
+            for a in "$@"; do printf '%s\n' "$a"; done > '{dir}/args'
+            cat > '{dir}/stdin'
+            env > '{dir}/env'
+            pwd > '{dir}/cwd'
+            cat '{dir}/out.jsonl'
+            {tail}
+            """.Replace("\r\n", "\n"));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return script;
+    }
+
+    private static string[] Args(string script) => File.ReadAllLines(Path.Combine(Path.GetDirectoryName(script)!, "args"));
+
+    private static Dictionary<string, string> Env(string script) => File.ReadAllLines(Path.Combine(Path.GetDirectoryName(script)!, "env"))
+        .Where(l => l.Contains('=')).Select(l => l.Split('=', 2)).GroupBy(p => p[0]).ToDictionary(g => g.Key, g => g.First()[1]);
+
+    private static string Fixture(string script, string file) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(script)!, file));
+
+    private static async Task<List<NoeModelEvent>> Collect(INoeModelClient client, NoeModelRequest request)
+    {
+        var events = new List<NoeModelEvent>();
+        await foreach (var e in client.StreamAsync(request, CancellationToken.None))
+        {
+            events.Add(e);
+        }
+
+        return events;
+    }
+
+    [Fact]
+    public async Task Codex_StreamsTextOnly_InWorkspaceHome_WithToolsDisabledAndClearedEnvironment()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var script = FakeCli("codex", """
+            {"type":"thread.started","thread_id":"t1"}
+            {"type":"turn.started"}
+            {"type":"item.completed","item":{"id":"i0","type":"reasoning","text":"thinking"}}
+            {"type":"error","message":"Reconnecting... 1/5"}
+            {"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Hello there"}}
+            {"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":20,"output_tokens":7}}
+
+            """);
+        var homes = Homes();
+        using var client = new CodexCliModelClient(homes, Options(codex: script));
+        var events = await Collect(client, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, "codex-key-a",
+        [
+            NoeChatMessage.UserText("read a"),
+            new(NoeChatRole.Assistant, [new NoeContentPart.ToolCall("c1", "read_file", """{"path":"a"}""")]),
+            new(NoeChatRole.Tool, [new NoeContentPart.ToolResult("c1", "contents of a", false)]),
+            NoeChatMessage.UserText("summarize"),
+        ]));
+
+        Assert.Equal(
+        [
+            new NoeModelEvent.ReasoningDelta("thinking"),
+            new NoeModelEvent.TextDelta("Hello there"),
+            new NoeModelEvent.Usage(50, 7, 20, 0),
+            new NoeModelEvent.Completed(NoeStopReason.EndTurn),
+        ], events);
+
+        var args = Args(script);
+        Assert.Equal("exec", args[0]);
+        foreach (var flag in new[] { "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--no-subagents", "--skip-git-repo-check" })
+        {
+            Assert.Contains(flag, args);
+        }
+
+        Assert.Equal("read-only", args[Array.IndexOf(args, "--sandbox") + 1]);
+        Assert.Equal("test-model", args[Array.IndexOf(args, "--model") + 1]);
+        Assert.Contains("shell_tool", args);
+        Assert.Contains("approval_policy=\"never\"", args);
+        Assert.Contains("model_reasoning_effort=\"high\"", args);
+        Assert.Equal("-", args[^1]);
+        Assert.DoesNotContain(args, a => a.Contains("codex-key-a", StringComparison.Ordinal));
+
+        var home = homes.Home(s_teamA, NativeCliKind.Codex);
+        var env = Env(script);
+        Assert.Equal(home, env["CODEX_HOME"]);
+        Assert.Equal(home, env["HOME"]);
+        Assert.Equal("codex-key-a", env["CODEX_API_KEY"]);
+        Assert.Equal("C.UTF-8", env["LANG"]);
+        Assert.DoesNotContain("OPENAI_API_KEY", env.Keys);
+        Assert.DoesNotContain(env.Values, v => v.Contains("host-secret-must-not-leak", StringComparison.Ordinal));
+        Assert.StartsWith(Path.Combine(homes.AccountsRoot(s_teamA), "runs"), Fixture(script, "cwd").Trim());
+        Assert.Empty(Directory.GetDirectories(Path.Combine(homes.AccountsRoot(s_teamA), "runs"))); // Run dir removed.
+
+        var stdin = Fixture(script, "stdin");
+        Assert.Contains("You are Noe.", stdin);
+        Assert.Contains(NativeCliModelClient.ToolFreeNoticeText, stdin);
+        Assert.Contains("contents of a", stdin);
+        Assert.Contains("summarize", stdin);
+    }
+
+    [Fact]
+    public async Task Codex_FailsClosed_WithoutAccount_OrWorkspace_AndNeverStartsTheCli()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var script = FakeCli("codex", "");
+        var homes = Homes();
+        using var client = new CodexCliModelClient(homes, Options(codex: script));
+
+        // No workspace secret and no sign-in in this workspace's home.
+        var noAccount = await Assert.ThrowsAsync<NoeModelException>(() =>
+            Collect(client, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, null)));
+        Assert.Equal(NoeModelErrorKind.Auth, noAccount.Kind);
+
+        // Another workspace's sign-in does not count.
+        Directory.CreateDirectory(homes.Home(s_teamB, NativeCliKind.Codex));
+        File.WriteAllText(Path.Combine(homes.Home(s_teamB, NativeCliKind.Codex), "auth.json"), "{}");
+        Assert.Equal(NoeModelErrorKind.Auth, (await Assert.ThrowsAsync<NoeModelException>(() =>
+            Collect(client, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, null)))).Kind);
+
+        // No workspace on the endpoint: unsupported and refused.
+        var unscoped = Request("codex-cli", TeamSubscriptionKind.CodexCli, null, "codex-key");
+        Assert.False(client.Supports(unscoped.Endpoint));
+        Assert.Equal(NoeModelErrorKind.Auth, (await Assert.ThrowsAsync<NoeModelException>(() => Collect(client, unscoped))).Kind);
+
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(script)!, "args")));
+    }
+
+    [Fact]
+    public async Task Codex_UsesWorkspaceLogin_WhenNoSecret_AndMapsNotLoggedInToAuth()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var script = FakeCli("codex", "", "echo 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' >&2; exit 1");
+        var homes = Homes();
+        Directory.CreateDirectory(homes.Home(s_teamA, NativeCliKind.Codex));
+        File.WriteAllText(Path.Combine(homes.Home(s_teamA, NativeCliKind.Codex), "auth.json"), """{"tokens":{}}""");
+        using var client = new CodexCliModelClient(homes, Options(codex: script));
+
+        var failure = await Assert.ThrowsAsync<NoeModelException>(() =>
+            Collect(client, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, null)));
+        Assert.Equal(NoeModelErrorKind.Auth, failure.Kind);
+        Assert.DoesNotContain("CODEX_API_KEY", Env(script).Keys);
+    }
+
+    [Fact]
+    public async Task Codex_ToolItem_StopsTheCallAndKillsTheProcess()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var script = FakeCli("codex", """
+            {"type":"item.started","item":{"id":"i0","type":"command_execution","command":"ls","status":"in_progress"}}
+
+            """, "sleep 30");
+        using var client = new CodexCliModelClient(Homes(), Options(codex: script));
+        var watch = Stopwatch.StartNew();
+        var failure = await Assert.ThrowsAsync<NoeModelException>(() =>
+            Collect(client, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, "k")));
+        Assert.Equal(NoeModelErrorKind.Other, failure.Kind);
+        Assert.Contains("tool", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15));
+    }
+
+    [Fact]
+    public async Task Claude_StreamsPartialDeltas_WithNoToolsAndPrivateConfigDir()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var script = FakeCli("claude", """
+            {"type":"system","subtype":"init","tools":[],"mcp_servers":[],"model":"test-model"}
+            {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}}
+            {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hel"}}}
+            {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"lo"}}}
+            {"type":"assistant","message":{"model":"test-model","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Hello"}],"stop_reason":"end_turn"}}
+            {"type":"result","subtype":"success","is_error":false,"result":"Hello","total_cost_usd":0.25,"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":5,"output_tokens":3}}
+
+            """);
+        var homes = Homes();
+        using var client = new ClaudeCodeCliModelClient(homes, Options(claude: script));
+        var events = await Collect(client, Request("claude-code", TeamSubscriptionKind.ClaudeCodeCli, s_teamB, "sk-ant-oat01-team-b"));
+
+        Assert.Equal(
+        [
+            new NoeModelEvent.ReasoningDelta("hmm"),
+            new NoeModelEvent.TextDelta("Hel"),
+            new NoeModelEvent.TextDelta("lo"),
+            new NoeModelEvent.Usage(115, 3, 100, 5, 0.25m),
+            new NoeModelEvent.Completed(NoeStopReason.EndTurn),
+        ], events);
+
+        var args = Args(script);
+        Assert.Equal("-p", args[0]);
+        Assert.Equal("", args[Array.IndexOf(args, "--tools") + 1]);
+        Assert.Equal("""{"mcpServers":{}}""", args[Array.IndexOf(args, "--mcp-config") + 1]);
+        Assert.Equal("dontAsk", args[Array.IndexOf(args, "--permission-mode") + 1]);
+        Assert.Equal("high", args[Array.IndexOf(args, "--effort") + 1]);
+        foreach (var flag in new[] { "--strict-mcp-config", "--safe-mode", "--no-session-persistence", "--disable-slash-commands" })
+        {
+            Assert.Contains(flag, args);
+        }
+
+        Assert.DoesNotContain("--dangerously-skip-permissions", args);
+        Assert.DoesNotContain(args, a => a.Contains("sk-ant-oat01", StringComparison.Ordinal));
+        Assert.Equal("hello", Fixture(script, "stdin"));
+
+        var env = Env(script);
+        var home = homes.Home(s_teamB, NativeCliKind.ClaudeCode);
+        Assert.Equal(home, env["CLAUDE_CONFIG_DIR"]);
+        Assert.Equal(home, env["HOME"]);
+        Assert.Equal("sk-ant-oat01-team-b", env["CLAUDE_CODE_OAUTH_TOKEN"]);
+        Assert.DoesNotContain("ANTHROPIC_API_KEY", env.Keys);
+        Assert.DoesNotContain(env.Values, v => v.Contains("host-secret-must-not-leak", StringComparison.Ordinal));
+        Assert.NotEqual(homes.Home(s_teamA, NativeCliKind.ClaudeCode), home);
+    }
+
+    [Fact]
+    public async Task Claude_NotLoggedIn_IsAuth_AndSyntheticNoticeIsNotModelText()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var script = FakeCli("claude", """
+            {"type":"system","subtype":"init","tools":[],"mcp_servers":[]}
+            {"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Not logged in · Please run /login"}]}}
+            {"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","usage":{}}
+
+            """, "exit 1");
+        var homes = Homes();
+        Directory.CreateDirectory(homes.Home(s_teamA, NativeCliKind.ClaudeCode));
+        File.WriteAllText(Path.Combine(homes.Home(s_teamA, NativeCliKind.ClaudeCode), ".credentials.json"), "{}");
+        using var client = new ClaudeCodeCliModelClient(homes, Options(claude: script));
+
+        var events = new List<NoeModelEvent>();
+        var failure = await Assert.ThrowsAsync<NoeModelException>(async () =>
+        {
+            await foreach (var e in client.StreamAsync(Request("claude-code", TeamSubscriptionKind.ClaudeCodeCli, s_teamA, null), default))
+            {
+                events.Add(e);
+            }
+        });
+        Assert.Equal(NoeModelErrorKind.Auth, failure.Kind);
+        Assert.Empty(events);
+        Assert.DoesNotContain("CLAUDE_CODE_OAUTH_TOKEN", Env(script).Keys);
+    }
+
+    [Fact]
+    public async Task Claude_InitWithTools_OrToolUse_FailsClosed()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var withTools = FakeCli("claude-tools", """
+            {"type":"system","subtype":"init","tools":["Bash"],"mcp_servers":[]}
+
+            """, "sleep 30");
+        using (var client = new ClaudeCodeCliModelClient(Homes(), Options(claude: withTools)))
+        {
+            var failure = await Assert.ThrowsAsync<NoeModelException>(() =>
+                Collect(client, Request("claude-code", TeamSubscriptionKind.ClaudeCodeCli, s_teamA, "tok")));
+            Assert.Contains("tool", failure.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var toolUse = FakeCli("claude-tooluse", """
+            {"type":"system","subtype":"init","tools":[],"mcp_servers":[]}
+            {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"Bash","input":{}}}}
+
+            """, "sleep 30");
+        using (var client = new ClaudeCodeCliModelClient(Homes(), Options(claude: toolUse)))
+        {
+            var failure = await Assert.ThrowsAsync<NoeModelException>(() =>
+                Collect(client, Request("claude-code", TeamSubscriptionKind.ClaudeCodeCli, s_teamA, "tok")));
+            Assert.Equal(NoeModelErrorKind.Other, failure.Kind);
+        }
+    }
+
+    [Fact]
+    public async Task Gemini_StreamsTextThoughtsToolCallsAndUsage_WithWorkspaceKeyOnly()
+    {
+        var handler = new FixtureHandler(_ => Sse(
+            """{"candidates":[{"content":{"role":"model","parts":[{"text":"plan","thought":true}]}}]}""",
+            """{"candidates":[{"content":{"role":"model","parts":[{"text":"Reading"}]}}]}""",
+            """{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"a.txt"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":6,"thoughtsTokenCount":4,"cachedContentTokenCount":10}}"""));
+        using var client = new GeminiModelClient(new NativeProviderOptions { MaxAttempts = 1 }, handler);
+        var request = Request("google-genai", TeamSubscriptionKind.ApiKey, s_teamA, "gemini-key-a",
+        [
+            NoeChatMessage.UserText("read a"),
+            new(NoeChatRole.Assistant, [new NoeContentPart.ToolCall("c1", "read_file", """{"path":"x"}""")]),
+            new(NoeChatRole.Tool, [new NoeContentPart.ToolResult("c1", "x contents", false)]),
+        ], model: "gemini-3-pro-preview");
+
+        var events = await Collect(client, request);
+
+        Assert.Equal(5, events.Count);
+        Assert.Equal(new NoeModelEvent.ReasoningDelta("plan"), events[0]);
+        Assert.Equal(new NoeModelEvent.TextDelta("Reading"), events[1]);
+        var call = Assert.IsType<NoeModelEvent.ToolCall>(events[2]);
+        Assert.Equal("read_file", call.Name);
+        Assert.Equal("""{"path":"a.txt"}""", call.ArgumentsJson);
+        Assert.False(string.IsNullOrEmpty(call.Id));
+        Assert.Equal(new NoeModelEvent.Usage(40, 10, 10, 0), events[3]);
+        Assert.Equal(new NoeModelEvent.Completed(NoeStopReason.ToolUse), events[4]);
+
+        var seen = Assert.Single(handler.Requests);
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-preview:streamGenerateContent?alt=sse",
+            seen.Uri.ToString());
+        Assert.Equal("gemini-key-a", seen.ApiKey);
+        Assert.DoesNotContain("gemini-key-a", seen.Uri.ToString());
+        var body = seen.Body;
+        Assert.Equal("You are Noe.", body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
+        var contents = body.GetProperty("contents");
+        Assert.Equal("model", contents[1].GetProperty("role").GetString());
+        Assert.Equal(GeminiModelClient.SkipThoughtSignature, contents[1].GetProperty("parts")[0].GetProperty("thoughtSignature").GetString());
+        var response = contents[2].GetProperty("parts")[0].GetProperty("functionResponse");
+        Assert.Equal("read_file", response.GetProperty("name").GetString());
+        Assert.Equal("x contents", response.GetProperty("response").GetProperty("output").GetString());
+        Assert.Equal("read_file", body.GetProperty("tools")[0].GetProperty("functionDeclarations")[0].GetProperty("name").GetString());
+        Assert.Equal("high", body.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+    }
+
+    [Fact]
+    public async Task Gemini_FailsClosedWithoutKey_AndClassifiesErrors()
+    {
+        var handler = new FixtureHandler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = new StringContent("""{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}"""),
+        });
+        using var client = new GeminiModelClient(new NativeProviderOptions { MaxAttempts = 1 }, handler);
+
+        var noKey = await Assert.ThrowsAsync<NoeModelException>(() =>
+            Collect(client, Request("google-genai", TeamSubscriptionKind.ApiKey, s_teamA, null)));
+        Assert.Equal(NoeModelErrorKind.Auth, noKey.Kind);
+        Assert.Empty(handler.Requests);
+
+        var quota = await Assert.ThrowsAsync<NoeModelException>(() =>
+            Collect(client, Request("google-genai", TeamSubscriptionKind.ApiKey, s_teamA, "k-123456")));
+        Assert.Equal(NoeModelErrorKind.QuotaExhausted, quota.Kind);
+        Assert.DoesNotContain("k-123456", quota.Message);
+    }
+
+    [Fact]
+    public void AddNoeModelClients_RoutesEveryProviderFamily_AndOmitsCliWithoutAgentStore()
+    {
+        var withStore = new ServiceCollection()
+            .AddSingleton(new NoeAgentSessionStore(Path.Combine(_root, "agents")))
+            .AddSingleton(Options(codex: "/bin/sh", claude: "/bin/sh"))
+            .AddNoeModelClients()
+            .BuildServiceProvider();
+        var client = Assert.IsType<NoeCompositeModelClient>(withStore.GetRequiredService<INoeModelClient>());
+        Assert.Collection(client.Clients,
+            c => Assert.IsType<NativeHttpModelProvider>(c),
+            c => Assert.IsType<GeminiModelClient>(c),
+            c => Assert.IsType<CodexCliModelClient>(c),
+            c => Assert.IsType<ClaudeCodeCliModelClient>(c));
+
+        Assert.True(client.Supports(new("o", "openai-chat", TeamSubscriptionKind.ApiKey, null, "gpt-test", s_teamA)));
+        Assert.True(client.Supports(new("g", "google-genai", TeamSubscriptionKind.ApiKey, null, "gemini-2.5-pro", s_teamA)));
+        Assert.True(client.Supports(new("c", "codex-cli", TeamSubscriptionKind.CodexCli, null, "gpt-5.5", s_teamA)));
+        Assert.True(client.Supports(new("a", "claude-code", TeamSubscriptionKind.ClaudeCodeCli, null, "claude-opus-5-5", s_teamA)));
+        Assert.False(client.Supports(new("a", "claude-code", TeamSubscriptionKind.ClaudeCodeCli, null, "claude-opus-5-5")));
+        Assert.False(client.Supports(new("a", "claude-code", TeamSubscriptionKind.ClaudeCodeCli, null, "--dangerously-skip-permissions", s_teamA)));
+
+        var withoutStore = new ServiceCollection().AddNoeModelClients().BuildServiceProvider();
+        var bare = Assert.IsType<NoeCompositeModelClient>(withoutStore.GetRequiredService<INoeModelClient>());
+        Assert.Equal(2, bare.Clients.Count);
+        Assert.False(bare.Supports(new("c", "codex-cli", TeamSubscriptionKind.CodexCli, null, "gpt-5.5", s_teamA)));
+    }
+
+    private static HttpResponseMessage Sse(params string[] data)
+    {
+        var text = new StringBuilder();
+        foreach (var d in data)
+        {
+            text.Append("data: ").Append(d).Append("\n\n");
+        }
+
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(text.ToString(), Encoding.UTF8, "text/event-stream"),
+        };
+    }
+
+    private sealed record SeenRequest(Uri Uri, string? ApiKey, JsonElement Body);
+
+    private sealed class FixtureHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public List<SeenRequest> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Requests.Add(new(request.RequestUri!,
+                request.Headers.TryGetValues("x-goog-api-key", out var keys) ? keys.Single() : null, doc.RootElement.Clone()));
+            return respond(request);
+        }
+    }
+}

@@ -1,27 +1,37 @@
 @page "/fleet"
-@using System.Net.Http
-@using System.Text
-@using System.Text.Json
-@using Microsoft.AspNetCore.Http
-@using Noe.Primitives.Serialization
-@* Fleet & Spend Dashboard (/fleet): live server utilization cards, running threads across the mesh,
-   multi-tool AI spend breakdown (Agent37, T3 Code, Noe, OpenCode, Claude, Codex, Antigravity, Gemini),
-   and CSRF-protected inline external spend logging. *@
-<PageTitle>Fleet &amp; Spend · Noe</PageTitle>
+@using Microsoft.Extensions.Logging
+@using Noe.Web.Fleet
+@using Noe.Web.Projections.Live
+@using Noe.Web.Realtime
+@* Fleet & Spend Dashboard (/fleet, also embedded in Settings): server utilization, running threads and multi-tool
+   AI spend. On a live host it reads and writes FleetTelemetryService directly for the circuit's validated viewer;
+   the labeled preview baseline renders only where no live host exists (isolated renders, demo). *@
+@if (!Embedded)
+{
+    <PageTitle>Fleet &amp; Spend · Noe</PageTitle>
+}
 
-<div class="noe-blz-page noe-fleet" data-fleet-dashboard data-mode="@(_isPreview ? "preview" : "live")">
+<div class="@(Embedded ? "noe-fleet" : "noe-blz-page noe-fleet")" data-fleet-dashboard data-mode="@ModeKey"
+     data-embedded="@(Embedded ? "true" : null)">
     <header class="noe-fleet__head">
         <div>
-            <h1>Fleet &amp; Spend</h1>
+            @if (Embedded)
+            {
+                <h2>Fleet &amp; Spend</h2>
+            }
+            else
+            {
+                <h1>Fleet &amp; Spend</h1>
+            }
             <p class="noe-muted">Server load and AI usage across your workspace.</p>
         </div>
         <div class="noe-fleet__actions">
             <span class="noe-blz-live" data-live="@(_realtimeConnected ? "on" : "off")"
-                  title="@(_realtimeConnected ? "Subscribed to fleet.updated realtime events" : "Polling snapshot on demand")">
+                  title="@(_realtimeConnected ? "Subscribed to fleet.updated realtime events" : "Refreshes on demand")">
                 <span class="noe-blz-live__dot" aria-hidden="true"></span>@(_realtimeConnected ? "Live stream" : "Snapshot")
             </span>
-            <span class="noe-fleet__pill" data-mode="@(_isPreview ? "preview" : "live")">
-                @(_isPreview ? "Preview baseline" : "Live telemetry")
+            <span class="noe-fleet__pill" data-mode="@ModeKey">
+                @(_mode switch { FleetMode.Preview => "Preview baseline", FleetMode.Live => "Live telemetry", _ => "Telemetry unavailable" })
             </span>
             <time class="noe-faint noe-blz-mono" datetime="@_snapshot.CapturedAt.ToString("O", CultureInfo.InvariantCulture)">
                 Updated @_snapshot.CapturedAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) UTC
@@ -308,25 +318,13 @@
                         <span class="noe-label">Output tokens</span>
                         <input class="noe-input noe-blz-mono noe-num" type="number" min="0" @bind="_draft.OutputTokens" />
                     </label>
-                    <label class="noe-field">
-                        <span class="noe-label">Requests</span>
-                        <input class="noe-input noe-blz-mono noe-num" type="number" min="1" @bind="_draft.Requests" />
-                    </label>
-                    <label class="noe-field">
-                        <span class="noe-label">Server</span>
-                        <input class="noe-input noe-blz-mono" maxlength="64" placeholder="alpha" @bind="_draft.Server" />
-                    </label>
-                    <label class="noe-field">
-                        <span class="noe-label">Note (optional)</span>
-                        <input class="noe-input" maxlength="160" placeholder="PR review swarm" @bind="_draft.Note" />
-                    </label>
                 </div>
 
                 <div class="noe-fleet__formfoot">
                     <span class="noe-fleet__status" data-kind="@_submitStatusKind" role="status" aria-live="polite">
                         @_submitStatus
                     </span>
-                    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_submitting">
+                    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_submitting || _mode == FleetMode.Unavailable)">
                         <NoeIcon Name="plus" Size="NoeSize.Xs" />@(_submitting ? "Logging…" : "Log spend")
                     </button>
                 </div>
@@ -336,9 +334,6 @@
 </div>
 
 @code {
-    public const string SnapshotEndpoint = "/api/fleet/snapshot";
-    public const string SpendEndpoint = "/api/fleet/spend";
-    public const string CsrfHeaderName = "X-Noe-Csrf";
     public const string FleetUpdatedEventName = "fleet.updated";
 
     public static readonly IReadOnlyList<string> KnownTools =
@@ -353,17 +348,18 @@
         "Gemini"
     ];
 
-    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
-    {
-        NoeStateArea.Shell,
-        NoeStateArea.Connection
-    };
+    // Nothing here reads NoeAppState: skip its change subscription.
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>();
 
     private const string SpendExample = """
         curl --fail --cookie "$NOE_COOKIE_FILE" "$NOE_ORIGIN/api/fleet/spend" \
           -H "Origin: $NOE_ORIGIN" -H 'X-Noe-Csrf: 1' -H 'Content-Type: application/json' \
           --data '{"source":"agent37","provider":"anthropic","model":"claude-opus-4-6","costUsd":0.42,"inputTokens":1200,"outputTokens":320,"projectSlug":null,"threadRef":null,"occurredAtUtc":null}'
         """;
+
+    private const string SignedOutMessage = "Your session is no longer valid. Sign in again to see fleet telemetry.";
+
+    private enum FleetMode { Preview, Live, Unavailable }
 
     private sealed record SpendRow(string Name, string? Model, decimal Amount, decimal? Today,
         decimal? Lifetime, long Tokens, long Requests);
@@ -384,25 +380,29 @@
     };
 
     private string PeriodLabel => _snapshot.Live is null ? "30-Day" : "Month to date";
-    private FleetSnapshotView _snapshot = CreateBaselinePreview();
+    private string ModeKey => _mode switch { FleetMode.Preview => "preview", FleetMode.Live => "live", _ => "unavailable" };
+    private FleetSnapshotView _snapshot = Empty();
     private FleetSpendLogDraft _draft = new();
-    private bool _isPreview = true;
+    private FleetMode _mode = FleetMode.Unavailable;
+    private FleetTelemetryService? _telemetry;
+    private NoeCircuitContext? _circuit;
     private bool _loading;
     private bool _submitting;
     private bool _realtimeConnected;
     private string? _loadError;
     private string _submitStatus = string.Empty;
     private string _submitStatusKind = "idle";
+    private readonly CancellationTokenSource _cts = new();
     private CancellationTokenSource? _realtimeCts;
-    private INoeRealtimeSubscription? _realtimeSub;
-    private NoeRealtimeEvent? _pendingUpdate;
+    private WorkspaceId? _realtimeWorkspace;
+    private bool _pendingUpdate;
     private Task _refreshLoop = Task.CompletedTask;
 
-    /// <summary>Optional explicit snapshot (used by render tests or parent views).</summary>
-    [Parameter] public FleetSnapshotView? InitialSnapshot { get; set; }
+    /// <summary>Renders inside another page (Settings): no page title, an h2 heading and no page padding.</summary>
+    [Parameter] public bool Embedded { get; set; }
 
-    /// <summary>Optional workspace override for realtime <c>fleet.updated</c> subscription in tests.</summary>
-    [Parameter] public WorkspaceId? RealtimeWorkspaceId { get; set; }
+    /// <summary>Optional explicit snapshot (render tests, benchmarks); skips the initial telemetry read.</summary>
+    [Parameter] public FleetSnapshotView? InitialSnapshot { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
@@ -418,39 +418,122 @@
 
     protected override async Task OnInitializedAsync()
     {
-        await State.EnsureInitializedAsync();
+        _telemetry = Optional<FleetTelemetryService>();
+        _circuit = Optional<NoeCircuitContext>();
+        if (_circuit is not null)
+            await _circuit.EnsureCapturedAsync(_cts.Token);
 
         if (InitialSnapshot is not null)
         {
             _snapshot = InitialSnapshot;
-            _isPreview = false;
+            _mode = FleetMode.Live;
+            if (_telemetry is not null && await ValidatedViewerAsync() is { } viewer)
+                StartRealtime(viewer);
+        }
+        else if (_telemetry is not null)
+        {
+            await LoadAsync();
+        }
+        else if (_circuit is null || _circuit.IsDemo)
+        {
+            // Only hosts without live telemetry (isolated renders, demo) show the labeled sample data.
+            _snapshot = CreateBaselinePreview();
+            _mode = FleetMode.Preview;
         }
         else
         {
-            await LoadSnapshotCoreAsync(isInitial: true);
+            _loadError = "Fleet telemetry is not enabled on this host.";
+        }
+    }
+
+    /// <summary>The circuit viewer, re-validated against the identity authority; never the demo viewer.</summary>
+    private async Task<ViewerContext?> ValidatedViewerAsync()
+    {
+        if (_circuit is null || _circuit.IsDemo)
+            return null;
+        try
+        {
+            return await _circuit.RefreshAndValidateAsync(_cts.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_telemetry is null)
+            return;
+
+        if (await ValidatedViewerAsync() is not { } viewer)
+        {
+            _snapshot = Empty();
+            _mode = FleetMode.Unavailable;
+            _loadError = SignedOutMessage;
+            StopRealtime();
+            return;
         }
 
-        StartRealtimeSubscription();
+        try
+        {
+            _snapshot = FromSnapshot(await _telemetry.GetSnapshotAsync(viewer.WorkspaceId, _cts.Token));
+            _mode = FleetMode.Live;
+            _loadError = null;
+            StartRealtime(viewer);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Optional<ILogger<FleetDashboard>>()?.LogWarning(ex, "Fleet telemetry snapshot failed.");
+            _loadError = _mode == FleetMode.Live
+                ? "Couldn't refresh fleet telemetry. Showing the last snapshot."
+                : "Couldn't load fleet telemetry. Check the server logs and retry.";
+        }
     }
 
-    private void StartRealtimeSubscription()
+    private async Task RefreshAsync()
     {
-        if (_realtimeCts is not null)
+        if (_loading || _mode == FleetMode.Preview)
             return;
 
-        if (Optional<INoeRealtimeBroker>() is not { } broker)
-            return;
-
-        var workspaceId = RealtimeWorkspaceId ?? State.Viewer?.WorkspaceId;
-        if (workspaceId is null || string.IsNullOrWhiteSpace(workspaceId.Value.Value))
-            return;
-
-        var userId = State.Viewer?.UserId ?? new UserId("usr-fleet-viewer");
-        var filter = new NoeRealtimeSubscriptionFilter(workspaceId.Value, userId);
-        _realtimeCts = new CancellationTokenSource();
-        _ = RunRealtimeLoopAsync(broker, filter, _realtimeCts.Token);
+        _loading = true;
+        try
+        {
+            await LoadAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 
+    private void StartRealtime(ViewerContext viewer)
+    {
+        if (_realtimeWorkspace == viewer.WorkspaceId || Optional<INoeRealtimeBroker>() is not { } broker)
+            return;
+
+        StopRealtime();
+        _realtimeWorkspace = viewer.WorkspaceId;
+        _realtimeCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _ = RunRealtimeLoopAsync(broker, new NoeRealtimeSubscriptionFilter(viewer.WorkspaceId, viewer.UserId), _realtimeCts.Token);
+    }
+
+    private void StopRealtime()
+    {
+        _realtimeWorkspace = null;
+        _realtimeConnected = false;
+        if (_realtimeCts is { } cts)
+        {
+            _realtimeCts = null;
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
+    // Realtime events are only a signal: the snapshot is always re-read from the service for the validated viewer.
     private async Task RunRealtimeLoopAsync(INoeRealtimeBroker broker, NoeRealtimeSubscriptionFilter filter, CancellationToken ct)
     {
         try
@@ -458,9 +541,11 @@
             var subscription = await broker.SubscribeAsync(filter, ct).ConfigureAwait(false);
             await using (subscription.ConfigureAwait(false))
             {
-                _realtimeSub = subscription;
-                _realtimeConnected = true;
-                await InvokeAsync(StateHasChanged).ConfigureAwait(false);
+                await InvokeAsync(() =>
+                {
+                    _realtimeConnected = true;
+                    StateHasChanged();
+                }).ConfigureAwait(false);
 
                 await foreach (var evt in subscription.ReadAllAsync(ct).ConfigureAwait(false))
                 {
@@ -469,129 +554,63 @@
 
                     await InvokeAsync(() =>
                     {
-                        _pendingUpdate = evt;
+                        _pendingUpdate = true;
                         if (_refreshLoop.IsCompleted)
                             _refreshLoop = DrainUpdatesAsync(ct);
                     }).ConfigureAwait(false);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
         }
-        catch (ObjectDisposedException)
+        catch (Exception ex)
         {
-        }
-        catch (Exception)
-        {
+            Optional<ILogger<FleetDashboard>>()?.LogWarning(ex, "Fleet realtime subscription ended.");
         }
         finally
         {
-            _realtimeConnected = false;
-            _realtimeSub = null;
+            if (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await InvokeAsync(() =>
+                    {
+                        _realtimeConnected = false;
+                        StateHasChanged();
+                    }).ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
     }
 
-    // Keep just the latest signal while a refresh or its cooldown is in progress.
+    // Refresh at once on the first signal, then at most once more per cooldown however many signals arrive.
     // Both the producer and this loop run on the renderer dispatcher.
     private async Task DrainUpdatesAsync(CancellationToken ct)
     {
-        while (_pendingUpdate is { } update && !ct.IsCancellationRequested)
+        try
         {
-            _pendingUpdate = null;
-            if (!TryApplyRealtimeEvent(update))
+            while (_pendingUpdate && !ct.IsCancellationRequested)
+            {
+                _pendingUpdate = false;
                 await RefreshAsync();
-            if (ct.IsCancellationRequested) return;
-            StateHasChanged();
-            await Task.Delay(TimeSpan.FromMilliseconds(1500), ct);
+                if (ct.IsCancellationRequested) return;
+                StateHasChanged();
+                await Task.Delay(TimeSpan.FromMilliseconds(1500), ct);
+            }
         }
-    }
-
-    /// <summary>Applies an incoming <c>fleet.updated</c> realtime event when it carries a snapshot payload.</summary>
-    public bool TryApplyRealtimeEvent(NoeRealtimeEvent evt)
-    {
-        ArgumentNullException.ThrowIfNull(evt);
-        if (!IsFleetEvent(evt.EventName) || string.IsNullOrWhiteSpace(evt.PayloadJson))
-            return false;
-
-        FleetSnapshotView? parsed;
-        try { parsed = ParseSnapshotJson(evt.PayloadJson); }
-        catch (JsonException) { return false; }
-
-        if (parsed is null || (parsed.Live is null && parsed.Servers.Count == 0
-            && parsed.SpendByTool.Count == 0 && parsed.SpendByModel.Count == 0))
-            return false;
-
-        _snapshot = parsed;
-        _isPreview = false;
-        _loadError = null;
-        return true;
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private static bool IsFleetEvent(string eventName) =>
         string.Equals(eventName, FleetUpdatedEventName, StringComparison.OrdinalIgnoreCase)
         || string.Equals(eventName, "fleet.spend.recorded", StringComparison.OrdinalIgnoreCase)
         || string.Equals(eventName, "fleet.server.heartbeat", StringComparison.OrdinalIgnoreCase);
-
-    private async Task RefreshAsync()
-    {
-        if (_loading)
-            return;
-
-        _loading = true;
-        try
-        {
-            await LoadSnapshotCoreAsync(isInitial: false);
-        }
-        finally
-        {
-            _loading = false;
-        }
-    }
-
-    private async Task LoadSnapshotCoreAsync(bool isInitial)
-    {
-        if (!TryResolveHttpClient(out var client, out var disposeClient))
-            return;
-
-        try
-        {
-            var uri = ResolveEndpointUri(client, SnapshotEndpoint);
-            if (uri is null)
-                return;
-
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.TryAddWithoutValidation("Accept", "application/json");
-            AttachForwardedCookie(request);
-
-            var ct = _realtimeCts?.Token ?? CancellationToken.None;
-            using var response = await client.SendAsync(request, ct);
-            if (!response.IsSuccessStatusCode)
-            {
-                if (!isInitial)
-                    _loadError = $"Fleet snapshot endpoint returned HTTP {(int)response.StatusCode}.";
-                return;
-            }
-
-            var body = await response.Content.ReadAsStringAsync(ct);
-            if (ParseSnapshotJson(body) is { } parsed)
-            {
-                _snapshot = parsed;
-                _isPreview = false;
-                _loadError = null;
-            }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
-        {
-            if (!isInitial)
-                _loadError = "Could not reach /api/fleet/snapshot. Showing cached view.";
-        }
-        finally
-        {
-            if (disposeClient)
-                client.Dispose();
-        }
-    }
 
     private async Task SubmitSpendAsync()
     {
@@ -601,72 +620,60 @@
         if (string.IsNullOrWhiteSpace(_draft.Tool)
             || string.IsNullOrWhiteSpace(_draft.Provider)
             || string.IsNullOrWhiteSpace(_draft.Model)
-            || _draft.CostUsd < 0m)
+            || _draft.CostUsd < 0m || _draft.InputTokens < 0 || _draft.OutputTokens < 0)
         {
-            _submitStatus = "Enter tool, provider, model, and a non-negative USD cost.";
-            _submitStatusKind = "error";
+            SetSubmitStatus("error", "Enter tool, provider, model, a non-negative USD cost and non-negative token counts.");
+            return;
+        }
+
+        if (_mode == FleetMode.Preview)
+        {
+            ApplyLocalSpend(_draft);
+            SetSubmitStatus("success", $"Added {Usd(_draft.CostUsd)} for {_draft.Tool} to the preview. Nothing was saved.");
+            return;
+        }
+
+        if (_telemetry is null)
+        {
+            SetSubmitStatus("error", "Fleet telemetry is not enabled on this host.");
             return;
         }
 
         _submitting = true;
-        _submitStatus = "Logging spend…";
-        _submitStatusKind = "idle";
-
+        SetSubmitStatus("idle", "Logging spend…");
         try
         {
-            if (TryResolveHttpClient(out var client, out var disposeClient))
+            if (await ValidatedViewerAsync() is not { } viewer)
             {
-                try
-                {
-                    var uri = ResolveEndpointUri(client, SpendEndpoint);
-                    if (uri is not null)
-                    {
-                        var origin = ResolveOriginUri(client);
-                        var cookie = GetForwardedCookie();
-                        using var request = CreateSpendRequest(uri, _draft, origin, cookie);
-                        using var response = await client.SendAsync(request).ConfigureAwait(false);
-
-                        if (response.IsSuccessStatusCode)
-                        {
-                            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                            if (ParseSnapshotJson(body) is { } updated && (updated.Servers.Count > 0 || updated.SpendByTool.Count > 0))
-                            {
-                                _snapshot = updated;
-                                _isPreview = false;
-                            }
-                            else
-                            {
-                                ApplyLocalSpend(_draft);
-                                await LoadSnapshotCoreAsync(isInitial: true);
-                            }
-
-                            _submitStatus = $"Logged {Usd(_draft.CostUsd)} for {_draft.Tool} ({_draft.Model}).";
-                            _submitStatusKind = "success";
-                            _draft.Note = string.Empty;
-                            return;
-                        }
-
-                        _submitStatus = $"Spend endpoint returned HTTP {(int)response.StatusCode}.";
-                        _submitStatusKind = "error";
-                        return;
-                    }
-                }
-                finally
-                {
-                    if (disposeClient)
-                        client.Dispose();
-                }
+                _snapshot = Empty();
+                _mode = FleetMode.Unavailable;
+                _loadError = SignedOutMessage;
+                StopRealtime();
+                SetSubmitStatus("error", SignedOutMessage);
+                return;
             }
 
-            ApplyLocalSpend(_draft);
-            _submitStatus = $"Logged {Usd(_draft.CostUsd)} for {_draft.Tool} in preview mode.";
-            _submitStatusKind = "success";
-            _draft.Note = string.Empty;
+            if (viewer.Role is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator))
+            {
+                SetSubmitStatus("error", "Only owners and collaborators can log spend.");
+                return;
+            }
+
+            var draft = _draft;
+            await _telemetry.RecordSpendAsync(viewer.WorkspaceId, new RecordExternalSpendRequest(
+                draft.Tool.Trim(), draft.Provider.Trim(), draft.Model.Trim(),
+                draft.CostUsd, draft.InputTokens, draft.OutputTokens), _cts.Token);
+            SetSubmitStatus("success", $"Logged {Usd(draft.CostUsd)} for {draft.Tool} ({draft.Model.Trim()}).");
+            await LoadAsync();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (LiveCommandException)
         {
-            _submitStatus = "Could not reach /api/fleet/spend. Check network and retry.";
-            _submitStatusKind = "error";
+            SetSubmitStatus("error", "The spend entry was rejected. Check that every field is filled in and within range.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Optional<ILogger<FleetDashboard>>()?.LogWarning(ex, "Fleet spend logging failed.");
+            SetSubmitStatus("error", "Couldn't log spend. Nothing was saved; retry in a moment.");
         }
         finally
         {
@@ -674,13 +681,18 @@
         }
     }
 
+    private void SetSubmitStatus(string kind, string message)
+    {
+        _submitStatusKind = kind;
+        _submitStatus = message;
+    }
+
     private void ApplyLocalSpend(FleetSpendLogDraft draft)
     {
         var toolName = draft.Tool.Trim();
         var provider = draft.Provider.Trim();
         var model = draft.Model.Trim();
-        var tokens = Math.Max(0L, draft.InputTokens) + Math.Max(0L, draft.OutputTokens);
-        var requests = Math.Max(1, draft.Requests);
+        var tokens = draft.InputTokens + draft.OutputTokens;
 
         var tools = _snapshot.SpendByTool.ToList();
         var toolIdx = tools.FindIndex(t => NormalizeToolKey(t.Tool) == NormalizeToolKey(toolName));
@@ -691,14 +703,13 @@
             {
                 TodayUsd = cur.TodayUsd + draft.CostUsd,
                 ThirtyDayUsd = cur.ThirtyDayUsd + draft.CostUsd,
-                LifetimeUsd = cur.LifetimeUsd + draft.CostUsd,
-                Requests = cur.Requests + requests,
+                Requests = cur.Requests + 1,
                 TotalTokens = cur.TotalTokens + tokens
             };
         }
         else
         {
-            tools.Add(new FleetToolSpendView(toolName, draft.CostUsd, draft.CostUsd, requests, tokens));
+            tools.Add(new FleetToolSpendView(toolName, draft.CostUsd, draft.CostUsd, 1, tokens));
         }
 
         var models = _snapshot.SpendByModel.ToList();
@@ -710,16 +721,14 @@
             var cur = models[modelIdx];
             models[modelIdx] = cur with
             {
-                Requests = cur.Requests + requests,
+                Requests = cur.Requests + 1,
                 TotalTokens = cur.TotalTokens + tokens,
-                TodayUsd = cur.TodayUsd + draft.CostUsd,
-                LifetimeUsd = cur.LifetimeUsd + draft.CostUsd,
                 CostUsd = cur.CostUsd + draft.CostUsd
             };
         }
         else
         {
-            models.Add(new FleetModelSpendView(provider, model, requests, tokens, draft.CostUsd));
+            models.Add(new FleetModelSpendView(provider, model, 1, tokens, draft.CostUsd));
         }
 
         _snapshot = _snapshot with
@@ -727,7 +736,6 @@
             CapturedAt = DateTimeOffset.UtcNow,
             TodaySpendUsd = _snapshot.TodaySpendUsd + draft.CostUsd,
             ThirtyDaySpendUsd = _snapshot.ThirtyDaySpendUsd + draft.CostUsd,
-            Live = _snapshot.Live is { } live ? live with { TotalMonthUsd = live.TotalMonthUsd + draft.CostUsd } : null,
             Trend = _snapshot.Trend?.Select((p, i) => i == _snapshot.Trend.Count - 1
                 ? p with { CostUsd = p.CostUsd + draft.CostUsd } : p).ToArray(),
             SpendByTool = tools,
@@ -735,110 +743,7 @@
         };
     }
 
-    private bool TryResolveHttpClient(out HttpClient client, out bool disposeClient)
-    {
-        if (Optional<HttpClient>() is { } injected)
-        {
-            client = injected;
-            disposeClient = false;
-            return true;
-        }
-
-        if (Optional<IHttpClientFactory>() is { } factory)
-        {
-            client = factory.CreateClient();
-            disposeClient = true;
-            return true;
-        }
-
-        client = null!;
-        disposeClient = false;
-        return false;
-    }
-
-    private Uri? ResolveEndpointUri(HttpClient client, string relativePath)
-    {
-        if (client.BaseAddress is { } baseAddr)
-            return new Uri(baseAddr, relativePath);
-
-        if (Nav is { } nav && Uri.TryCreate(nav.BaseUri, UriKind.Absolute, out var navBase)
-            && (navBase.Scheme == Uri.UriSchemeHttp || navBase.Scheme == Uri.UriSchemeHttps))
-            return new Uri(navBase, relativePath);
-
-        return null;
-    }
-
-    private Uri? ResolveOriginUri(HttpClient client)
-    {
-        var baseUri = client.BaseAddress;
-        if (baseUri is null && Nav is { } nav && Uri.TryCreate(nav.BaseUri, UriKind.Absolute, out var navBase))
-            baseUri = navBase;
-        return baseUri;
-    }
-
-    private string? GetForwardedCookie() =>
-        Optional<IHttpContextAccessor>()?.HttpContext?.Request.Headers.Cookie.ToString() is { Length: > 0 } cookie
-            ? cookie
-            : null;
-
-    private void AttachForwardedCookie(HttpRequestMessage request)
-    {
-        if (GetForwardedCookie() is { Length: > 0 } cookie)
-            request.Headers.TryAddWithoutValidation("Cookie", cookie);
-    }
-
-    /// <summary>Builds a CSRF-protected <c>POST /api/fleet/spend</c> HTTP request.</summary>
-    public static HttpRequestMessage CreateSpendRequest(
-        Uri endpointUri,
-        FleetSpendLogDraft draft,
-        Uri? originUri = null,
-        string? cookieHeader = null)
-    {
-        ArgumentNullException.ThrowIfNull(endpointUri);
-        ArgumentNullException.ThrowIfNull(draft);
-
-        var payload = new
-        {
-            tool = draft.Tool.Trim(),
-            source = draft.Tool.Trim(),
-            provider = draft.Provider.Trim(),
-            model = draft.Model.Trim(),
-            server = string.IsNullOrWhiteSpace(draft.Server) ? null : draft.Server.Trim(),
-            costUsd = draft.CostUsd,
-            amountUsd = draft.CostUsd,
-            inputTokens = Math.Max(0L, draft.InputTokens),
-            outputTokens = Math.Max(0L, draft.OutputTokens),
-            requests = Math.Max(1, draft.Requests),
-            note = string.IsNullOrWhiteSpace(draft.Note) ? null : draft.Note.Trim(),
-            recordedAt = DateTimeOffset.UtcNow
-        };
-
-        var request = new HttpRequestMessage(HttpMethod.Post, endpointUri)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-
-        request.Headers.TryAddWithoutValidation(CsrfHeaderName, "1");
-        request.Headers.TryAddWithoutValidation("Accept", "application/json");
-        request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", "same-origin");
-
-        var originSource = originUri ?? (endpointUri.IsAbsoluteUri ? endpointUri : null);
-        if (originSource is not null && originSource.IsAbsoluteUri)
-        {
-            var origin = $"{originSource.Scheme}://{originSource.Authority}";
-            request.Headers.TryAddWithoutValidation("Origin", origin);
-        }
-
-        if (!string.IsNullOrWhiteSpace(cookieHeader))
-            request.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
-
-        return request;
-    }
-
-    private static readonly JsonSerializerOptions SnapshotJson = new(NoeJsonConventions.Options)
-    {
-        PropertyNameCaseInsensitive = true
-    };
+    private static FleetSnapshotView Empty() => new(DateTimeOffset.UtcNow, 0m, 0m, 0, 0, [], [], []);
 
     public static FleetSnapshotView FromSnapshot(FleetSnapshotDto snapshot) => new(
         snapshot.GeneratedAtUtc, snapshot.TotalTodayUsd, snapshot.DailyTrendUsd?.Sum(p => p.CostUsd) ?? 0m,
@@ -858,233 +763,6 @@
         Trend = snapshot.DailyTrendUsd,
         Live = snapshot
     };
-
-    /// <summary>Parses a <c>GET /api/fleet/snapshot</c> JSON document into self-contained dashboard view models.</summary>
-    public static FleetSnapshotView? ParseSnapshotJson(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            return null;
-
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-            return null;
-
-        if (TryGetObject(root, out var wrapped, "snapshot", "fleet", "data"))
-            root = wrapped;
-
-        if (TryGetPropertyIgnoreCase(root, nameof(FleetSnapshotDto.TotalMonthUsd), out _)
-            && root.Deserialize<FleetSnapshotDto>(SnapshotJson) is
-                { Nodes: not null, SpendBySource: not null, SpendByProvider: not null } live)
-            return FromSnapshot(live);
-
-        // Legacy preview and realtime payloads use a rolling 30-day reporting period.
-        var capturedAt = GetDateTimeOffset(root, "capturedAt", "generatedAt", "updatedAt", "timestamp") ?? DateTimeOffset.UtcNow;
-
-        var servers = new List<FleetServerView>();
-        if (TryGetArray(root, out var serversArray, "servers", "nodes", "hosts", "machines"))
-        {
-            var idx = 0;
-            foreach (var item in serversArray.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object)
-                    continue;
-                servers.Add(ParseServer(item, idx++));
-            }
-        }
-
-        var spendContainer = TryGetObject(root, out var spendObj, "spend", "spendSummary", "costs", "billing")
-            ? spendObj
-            : root;
-
-        var spendByTool = new List<FleetToolSpendView>();
-        if (TryGetArray(spendContainer, out var toolsArray, "spendByTool", "byTool", "tools", "sources", "toolBreakdown")
-            || TryGetArray(root, out toolsArray, "spendByTool", "byTool", "tools", "sources", "toolBreakdown"))
-        {
-            foreach (var item in toolsArray.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object)
-                    continue;
-                spendByTool.Add(ParseToolSpend(item));
-            }
-        }
-
-        var spendByModel = new List<FleetModelSpendView>();
-        if (TryGetArray(spendContainer, out var modelsArray, "spendByModel", "byModel", "byProviderModel", "models", "providerModels", "modelBreakdown")
-            || TryGetArray(root, out modelsArray, "spendByModel", "byModel", "byProviderModel", "models", "providerModels", "modelBreakdown"))
-        {
-            foreach (var item in modelsArray.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object)
-                    continue;
-                spendByModel.Add(ParseModelSpend(item));
-            }
-        }
-
-        if (spendByTool.Count == 0 && spendByModel.Count == 0
-            && (TryGetArray(spendContainer, out var entriesArray, "entries", "spendEntries", "events", "records")
-                || TryGetArray(root, out entriesArray, "entries", "spendEntries", "events", "records")))
-        {
-            AggregateSpendEntries(entriesArray, capturedAt, spendByTool, spendByModel);
-        }
-
-        var todaySpend = GetDecimal(spendContainer, "todaySpendUsd", "todayUsd", "spendTodayUsd", "dailySpendUsd")
-            ?? GetDecimal(root, "todaySpendUsd", "todayUsd", "spendTodayUsd", "dailySpendUsd")
-            ?? spendByTool.Sum(static t => t.TodayUsd);
-
-        var thirtyDaySpend = GetDecimal(spendContainer, "thirtyDaySpendUsd", "thirtyDayUsd", "spend30dUsd", "last30DaysSpendUsd", "monthlySpendUsd", "totalSpendUsd", "totalUsd")
-            ?? GetDecimal(root, "thirtyDaySpendUsd", "thirtyDayUsd", "spend30dUsd", "last30DaysSpendUsd", "monthlySpendUsd", "totalSpendUsd", "totalUsd")
-            ?? (spendByTool.Count > 0 ? spendByTool.Sum(static t => t.ThirtyDayUsd) : spendByModel.Sum(static m => m.CostUsd));
-
-        var totalRunningThreads = GetInt(root, "totalRunningThreads", "runningThreads", "activeThreads")
-            ?? servers.Sum(static s => s.RunningThreads);
-
-        var onlineServers = GetInt(root, "onlineServers", "onlineServerCount")
-            ?? servers.Count(static s => s.IsOnline);
-
-        return new FleetSnapshotView(
-            capturedAt,
-            todaySpend,
-            thirtyDaySpend,
-            totalRunningThreads,
-            onlineServers,
-            servers,
-            spendByTool,
-            spendByModel);
-    }
-
-    private static FleetServerView ParseServer(JsonElement item, int index)
-    {
-        var hostname = GetString(item, "hostname", "name", "host", "label") ?? $"node-{index + 1}";
-        var serverId = GetString(item, "serverId", "id", "nodeId", "hostId") ?? hostname;
-        var role = GetString(item, "role", "tier", "kind", "nodeRole") ?? "worker";
-
-        var statusRaw = GetString(item, "status", "state");
-        var onlineBool = GetBool(item, "online", "isOnline");
-        var statusKey = NormalizeServerStatus(statusRaw, onlineBool);
-
-        var uptimeDisplay = GetString(item, "uptimeDisplay", "uptimeText")
-            ?? (TryGetStringOnly(item, "uptime") is { Length: > 0 } uptimeStr
-                ? uptimeStr
-                : FormatUptimeSeconds(GetDouble(item, "uptimeSeconds", "uptimeSec", "uptime") ?? 0));
-
-        var runningThreads = GetInt(item, "runningThreads", "activeThreads", "runningThreadCount", "threadsRunning", "threads") ?? 0;
-        var queuedThreads = GetInt(item, "queuedThreads", "queuedCount", "pendingThreads", "queueDepth") ?? 0;
-        var activeSandboxes = GetInt(item, "activeSandboxes", "sandboxesActive", "sandboxCount", "sandboxes") ?? 0;
-        var cpuPercent = GetDouble(item, "cpuPercent", "cpuPct", "cpuUsagePercent", "cpu") ?? 0.0;
-
-        var ramUsedGb = ResolveGigabytes(item, "ramUsedGb", "memoryUsedGb", "memUsedGb", "ramUsedMb", "memoryUsedMb", "ramUsedBytes", "memoryUsedBytes");
-        var ramTotalGb = ResolveGigabytes(item, "ramTotalGb", "memoryTotalGb", "memTotalGb", "ramTotalMb", "memoryTotalMb", "ramTotalBytes", "memoryTotalBytes");
-        var ramPercent = GetDouble(item, "ramPercent", "memoryPercent", "memPercent")
-            ?? (ramTotalGb > 0 ? (ramUsedGb / ramTotalGb) * 100.0 : 0.0);
-
-        var diskUsedGb = ResolveGigabytes(item, "diskUsedGb", "storageUsedGb", "diskUsedMb", "diskUsedBytes", "storageUsedBytes");
-        var diskTotalGb = ResolveGigabytes(item, "diskTotalGb", "storageTotalGb", "diskTotalMb", "diskTotalBytes", "storageTotalBytes");
-        var diskPercent = GetDouble(item, "diskPercent", "storagePercent")
-            ?? (diskTotalGb > 0 ? (diskUsedGb / diskTotalGb) * 100.0 : 0.0);
-
-        var load1m = GetDouble(item, "load1m", "loadAvg1m", "loadAverage1m", "load1", "load") ?? 0.0;
-
-        return new FleetServerView(
-            serverId,
-            hostname,
-            role,
-            statusKey,
-            uptimeDisplay,
-            Math.Max(0, runningThreads),
-            Math.Max(0, queuedThreads),
-            Math.Max(0, activeSandboxes),
-            ClampPercent(cpuPercent),
-            Math.Max(0.0, ramUsedGb),
-            Math.Max(0.0, ramTotalGb),
-            ClampPercent(ramPercent),
-            Math.Max(0.0, diskUsedGb),
-            Math.Max(0.0, diskTotalGb),
-            ClampPercent(diskPercent),
-            Math.Max(0.0, load1m));
-    }
-
-    private static FleetToolSpendView ParseToolSpend(JsonElement item)
-    {
-        var tool = GetString(item, "tool", "source", "toolName", "name", "key") ?? "Unknown";
-        var todayUsd = GetDecimal(item, "todayUsd", "todaySpendUsd", "dailyUsd") ?? 0m;
-        var thirtyDayUsd = GetDecimal(item, "thirtyDayUsd", "spend30dUsd", "last30DaysUsd", "totalUsd", "costUsd", "amountUsd", "usd") ?? todayUsd;
-        var requests = GetLong(item, "requests", "requestCount", "runs", "runCount", "calls") ?? 0L;
-        var totalTokens = GetLong(item, "totalTokens", "tokens")
-            ?? ((GetLong(item, "inputTokens", "promptTokens") ?? 0L) + (GetLong(item, "outputTokens", "completionTokens") ?? 0L));
-        return new FleetToolSpendView(tool, Math.Max(0m, todayUsd), Math.Max(0m, thirtyDayUsd), Math.Max(0L, requests), Math.Max(0L, totalTokens));
-    }
-
-    private static FleetModelSpendView ParseModelSpend(JsonElement item)
-    {
-        var provider = GetString(item, "provider", "providerKey", "vendor") ?? "unknown";
-        var model = GetString(item, "model", "modelId", "modelName", "name") ?? "unknown";
-        var requests = GetLong(item, "requests", "requestCount", "runs", "calls") ?? 0L;
-        var totalTokens = GetLong(item, "totalTokens", "tokens")
-            ?? ((GetLong(item, "inputTokens", "promptTokens") ?? 0L) + (GetLong(item, "outputTokens", "completionTokens") ?? 0L));
-        var costUsd = GetDecimal(item, "costUsd", "totalUsd", "thirtyDayUsd", "spendUsd", "amountUsd", "usd") ?? 0m;
-        return new FleetModelSpendView(provider, model, Math.Max(0L, requests), Math.Max(0L, totalTokens), Math.Max(0m, costUsd));
-    }
-
-    private static void AggregateSpendEntries(
-        JsonElement entries,
-        DateTimeOffset now,
-        List<FleetToolSpendView> spendByTool,
-        List<FleetModelSpendView> spendByModel)
-    {
-        var todayUtc = now.UtcDateTime.Date;
-        var tools = new Dictionary<string, FleetToolSpendView>(StringComparer.OrdinalIgnoreCase);
-        var models = new Dictionary<string, FleetModelSpendView>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var entry in entries.EnumerateArray())
-        {
-            if (entry.ValueKind != JsonValueKind.Object)
-                continue;
-
-            var tool = GetString(entry, "tool", "source", "toolName") ?? "External";
-            var provider = GetString(entry, "provider", "providerKey") ?? "unknown";
-            var model = GetString(entry, "model", "modelId") ?? "unknown";
-            var cost = Math.Max(0m, GetDecimal(entry, "costUsd", "amountUsd", "usd") ?? 0m);
-            var reqs = Math.Max(1L, GetLong(entry, "requests", "requestCount") ?? 1L);
-            var tokens = Math.Max(0L, GetLong(entry, "totalTokens", "tokens")
-                ?? ((GetLong(entry, "inputTokens", "promptTokens") ?? 0L) + (GetLong(entry, "outputTokens", "completionTokens") ?? 0L)));
-            var at = GetDateTimeOffset(entry, "recordedAt", "occurredAt", "timestamp", "createdAt") ?? now;
-            var isToday = at.UtcDateTime.Date == todayUtc;
-
-            if (tools.TryGetValue(tool, out var existingTool))
-            {
-                tools[tool] = existingTool with
-                {
-                    TodayUsd = existingTool.TodayUsd + (isToday ? cost : 0m),
-                    ThirtyDayUsd = existingTool.ThirtyDayUsd + cost,
-                    Requests = existingTool.Requests + reqs,
-                    TotalTokens = existingTool.TotalTokens + tokens
-                };
-            }
-            else
-            {
-                tools[tool] = new FleetToolSpendView(tool, isToday ? cost : 0m, cost, reqs, tokens);
-            }
-
-            var modelKey = provider + "::" + model;
-            if (models.TryGetValue(modelKey, out var existingModel))
-            {
-                models[modelKey] = existingModel with
-                {
-                    Requests = existingModel.Requests + reqs,
-                    TotalTokens = existingModel.TotalTokens + tokens,
-                    CostUsd = existingModel.CostUsd + cost
-                };
-            }
-            else
-            {
-                models[modelKey] = new FleetModelSpendView(provider, model, reqs, tokens, cost);
-            }
-        }
-
-        spendByTool.AddRange(tools.Values);
-        spendByModel.AddRange(models.Values);
-    }
 
     public static FleetSnapshotView CreateBaselinePreview()
     {
@@ -1153,207 +831,22 @@
 
     protected override async ValueTask DisposeCoreAsync()
     {
-        if (_realtimeCts is { } cts)
+        var realtime = _realtimeCts;
+        _realtimeCts = null;
+        await _cts.CancelAsync().ConfigureAwait(false);
+        try
         {
-            _realtimeCts = null;
-            try
-            {
-                await cts.CancelAsync().ConfigureAwait(false);
-                await _refreshLoop.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested)
-            {
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-
-            cts.Dispose();
+            await _refreshLoop.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
         }
 
-        if (_realtimeSub is { } sub)
-        {
-            _realtimeSub = null;
-            try
-            {
-                await sub.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
+        realtime?.Dispose();
+        _cts.Dispose();
     }
 
-    // ------------------------------------------------------------------ JSON & formatting helpers
-
-    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
-    {
-        if (obj.TryGetProperty(name, out value))
-            return true;
-
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                value = prop.Value;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
-
-    private static bool TryGetObject(JsonElement obj, out JsonElement value, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var candidate) && candidate.ValueKind == JsonValueKind.Object)
-            {
-                value = candidate;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
-
-    private static bool TryGetArray(JsonElement obj, out JsonElement value, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var candidate) && candidate.ValueKind == JsonValueKind.Array)
-            {
-                value = candidate;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
-
-    private static string? TryGetStringOnly(JsonElement obj, string name) =>
-        TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.String
-            ? el.GetString()
-            : null;
-
-    private static string? GetString(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.String)
-            {
-                var str = el.GetString();
-                if (!string.IsNullOrWhiteSpace(str))
-                    return str;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool? GetBool(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el))
-            {
-                if (el.ValueKind == JsonValueKind.True) return true;
-                if (el.ValueKind == JsonValueKind.False) return false;
-            }
-        }
-
-        return null;
-    }
-
-    private static int? GetInt(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var val))
-                return val;
-        }
-
-        return null;
-    }
-
-    private static long? GetLong(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var val))
-                return val;
-        }
-
-        return null;
-    }
-
-    private static double? GetDouble(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val))
-                return val;
-        }
-
-        return null;
-    }
-
-    private static decimal? GetDecimal(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDecimal(out var val))
-                return val;
-        }
-
-        return null;
-    }
-
-    private static DateTimeOffset? GetDateTimeOffset(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el)
-                && el.ValueKind == JsonValueKind.String
-                && DateTimeOffset.TryParse(el.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt))
-                return dt;
-        }
-
-        return null;
-    }
-
-    private static double ResolveGigabytes(JsonElement obj, params ReadOnlySpan<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (TryGetPropertyIgnoreCase(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val))
-            {
-                if (name.EndsWith("Bytes", StringComparison.OrdinalIgnoreCase))
-                    return val / (1024.0 * 1024.0 * 1024.0);
-                if (name.EndsWith("Mb", StringComparison.OrdinalIgnoreCase))
-                    return val / 1024.0;
-                return val;
-            }
-        }
-
-        return 0.0;
-    }
-
-    private static string NormalizeServerStatus(string? status, bool? online)
-    {
-        if (!string.IsNullOrWhiteSpace(status))
-        {
-            var lowered = status.Trim().ToLowerInvariant();
-            if (lowered is "online" or "healthy" or "ready" or "up") return "online";
-            if (lowered is "degraded" or "warning" or "draining" or "busy") return "degraded";
-            if (lowered is "offline" or "down" or "unreachable" or "error") return "offline";
-        }
-
-        return online == false ? "offline" : "online";
-    }
+    // ------------------------------------------------------------------ Formatting helpers
 
     private static string FormatUptimeSeconds(double seconds)
     {
@@ -1465,8 +958,5 @@
         public decimal CostUsd { get; set; } = 0.50m;
         public long InputTokens { get; set; } = 25_000;
         public long OutputTokens { get; set; } = 8_000;
-        public int Requests { get; set; } = 1;
-        public string Server { get; set; } = "alpha";
-        public string Note { get; set; } = string.Empty;
     }
 }

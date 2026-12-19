@@ -179,7 +179,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     // ------------------------------------------------------------------ Interactive Server HTTP routes
 
     [Theory]
-    [InlineData("/", "Hi, Mario", "Noe Bot", "TerraScale Core Bot", "Edge Proxy Bot")]
+    [InlineData("/", "Inbox</h1>", "Noe Bot", "TerraScale Core Bot", "Edge Proxy Bot")]
     [InlineData("/p/noe", "Noe Bot</h1>", "data-project=\"noe\"", "data-noe-checklist", "data-noe-composer")]
     [InlineData("/p/terrascale-core", "TerraScale Core Bot</h1>", "data-project=\"terrascale-core\"", "Compaction dry run completed", "data-noe-composer")]
     [InlineData("/p/edge-proxy", "Edge Proxy Bot</h1>", "data-project=\"edge-proxy\"", "All HTTP/2 ingress routes are healthy", "data-noe-composer")]
@@ -187,7 +187,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     [InlineData("/sandboxes", "Sandboxes</h1>", "data-section=\"sandboxes\"", "sbx-us-01", "sbx-eu-vm-02")]
     [InlineData("/recoverability", "Recoverability</h1>", "data-section=\"recoverability\"", "Last durable journal ack", "Uncertain external effects")]
     [InlineData("/events", "Events</h1>", "data-section=\"events\"", "default-pr-flow.ts", "pull_request.synchronize")]
-    [InlineData("/analytics", "Analytics</h1>", "data-section=\"analytics\"", "Merged PRs", "noe-ops__bars")]
+    [InlineData("/analytics", "Analytics</h1>", "data-section=\"analytics\"", "Estimated cost", "noe-cost")]
     [InlineData("/audit", "Audit</h1>", "data-section=\"audit\"", "pow.verify", "secret.rotate")]
     [InlineData("/onboarding", "Onboarding</h1>", "data-section=\"onboarding\"", "NetBird mesh", "Golden sandbox image")]
     [InlineData("/settings", "Settings</h1>", "Provider subscriptions", "Enabled models", "Team & Models")]
@@ -199,7 +199,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     [InlineData("/settings/skills", "Installed skills", "dotnet-build-verify", "stacked-pr-restack", "oled-contrast-audit")]
     [InlineData("/settings/mcp", "MCP servers", "github-mcp", "sqlite-readonly", "netbird-mesh-diag")]
     [InlineData("/settings/members", "Mario Karaziaki", "dev-peer-04@mesh.internal", "PR #142 SSE Replay Walkthrough", "/s/shr-noe-demo-snapshot")]
-    [InlineData("/not-found", "Page not found", "Back to Home", "href=\"/\"", "noe-nf-title")]
+    [InlineData("/not-found", "Page not found", "Back to inbox", "href=\"/\"", "noe-nf-title")]
     public async Task AllInteractiveServerRoutes_RenderHttp200WithValidBlazorMarkupAndZeroDatastar(
         string route,
         string expected1,
@@ -234,11 +234,11 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertValidInteractiveServerDocument(html);
         Assert.Contains("No project “nonexistent-demo-slug”", text, StringComparison.Ordinal);
-        Assert.Contains("Back to Home", text, StringComparison.Ordinal);
+        Assert.Contains("Back to inbox", text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task InteractiveServerHost_LightThemeCookie_RendersLightThemeDocument()
+    public async Task InteractiveServerHost_LegacyThemeCookie_RendersDarkDocument()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/onboarding");
         request.Headers.Add("Cookie", "noe-theme=light");
@@ -247,8 +247,8 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertValidInteractiveServerDocument(html);
-        Assert.Contains("data-theme=\"light\"", html, StringComparison.Ordinal);
-        Assert.Contains("content=\"#ffffff\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-theme=\"oled\"", html, StringComparison.Ordinal);
+        Assert.Contains("content=\"#111113\"", html, StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ Anonymous local viewer & onboarding
@@ -380,10 +380,11 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
             "Team subscriptions & models",
             "Voice input tiers",
             "New multi-repo project",
-            "Switch to light theme"
+            "Keyboard shortcuts"
         ];
         foreach (var label in expectedItems)
             Assert.Contains(label, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("theme", text, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

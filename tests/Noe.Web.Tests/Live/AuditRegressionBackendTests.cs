@@ -5,6 +5,7 @@ using System.Text.Json;
 using CodeAlta.Agent;
 using CodeAlta.Agent.Runtime;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -194,6 +195,65 @@ public sealed class AuditRegressionBackendTests : IDisposable
         return (client, owner);
     }
 
+    [Fact]
+    public async Task NativeProductionTurnUsesOnlyTheWorkspaceModelAndRecordsUsage()
+    {
+        await using var model = WebApplication.CreateSlimBuilder().Build();
+        model.Urls.Add("http://127.0.0.1:0");
+        model.MapPost("/v1/chat/completions", async (HttpContext context) =>
+        {
+            using var body = await JsonDocument.ParseAsync(context.Request.Body);
+            Assert.Equal("fixture", body.RootElement.GetProperty("model").GetString());
+            Assert.True(body.RootElement.GetProperty("stream").GetBoolean());
+            context.Response.ContentType = "text/event-stream";
+            await context.Response.WriteAsync("""
+                data: {"choices":[{"delta":{"role":"assistant","content":"Native reply"},"finish_reason":"stop"}]}
+
+                data: {"choices":[],"usage":{"prompt_tokens":27,"completion_tokens":7}}
+
+                data: [DONE]
+
+
+                """);
+        });
+        await model.StartAsync();
+        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(Config, _ => null);
+        var (client, owner) = await StartAsync(app);
+        using var http = client;
+        try
+        {
+            var services = app.Services;
+            using var missing = new HttpRequestMessage(HttpMethod.Get, "/missing-page");
+            missing.Headers.Accept.ParseAdd("text/html");
+            using var response = await http.SendAsync(missing);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Contains("Back to inbox", await response.Content.ReadAsStringAsync());
+            var chat = Assert.IsType<Noe.Host.Agents.NoeAgentChatAdapter>(services.GetRequiredService<INoeLiveChatDispatcher>());
+            Assert.False(await chat.IsConfiguredAsync(owner.WorkspaceId, default));
+            await services.GetRequiredService<INoeTeamSubscriptionService>().UpsertSubscriptionAsync(owner,
+                new("local", "openai-chat", "Local", TeamSubscriptionKind.OpenAiCompatibleEndpoint,
+                    ApiBaseUrl: Assert.Single(model.Urls) + "/v1", DefaultModelId: "other", EnabledModelIds: ["other", "fixture"]));
+            Assert.True(await chat.IsConfiguredAsync(owner.WorkspaceId, default));
+            Assert.False(await chat.IsConfiguredAsync(new("other-team"), default));
+
+            var (project, bot) = await Create(http);
+            await Post(http, $"/cmd/threads/{bot.Value}/messages", new { text = "Hi", autoTriage = false, providerId = "local", modelId = "fixture", interactionMode = "plan" });
+            var reader = services.GetRequiredService<INoeProjectionReader>();
+            await UntilAsync(async () => (await reader.GetChatPageAsync(project, bot))!.Blocks
+                .Any(b => !b.IsStreaming && b.AuthorRole == "assistant" && b.ContentMarkdown == "Native reply"));
+            var live = services.GetRequiredService<LiveWorkspaceMutator>();
+            Assert.Null(await live.ResolveControlActorAsync(new(new("other-team"), owner.UserId), bot, default));
+            Assert.Null(await live.ResolveControlActorAsync(new(owner.WorkspaceId, new("unknown-user")), bot, default));
+            Assert.Equal(owner.UserId, (await live.ResolveControlActorAsync(new(owner.WorkspaceId, owner.UserId), bot, default))!.UserId);
+            var now = DateTimeOffset.UtcNow;
+            var usage = await reader.GetAnalyticsPageAsync(owner.WorkspaceId, now.AddHours(-1), now);
+            Assert.Equal(27, usage.TotalInputTokens);
+            Assert.Equal(7, usage.TotalOutputTokens);
+            Assert.Equal(0, (await reader.GetAnalyticsPageAsync(new("other-team"), now.AddHours(-1), now)).TotalRuns);
+        }
+        finally { await app.StopAsync(); }
+    }
+
     private sealed class OfflineModel : IModelProviderTurnExecutor, IModelProviderModelCatalog
     {
         public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -251,7 +311,7 @@ public sealed class AuditRegressionBackendTests : IDisposable
     public async Task TeamOnlyProviderStreamsOnItsOwnHostAndRotationWaitsForSettlement()
     {
         var model = new OfflineModel();
-        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(Config, _ => null);
+        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(Config, _ => null, configureModelProviders: _ => { });
         var (client, owner) = await StartAsync(app);
         using var http = client;
         try
@@ -261,7 +321,7 @@ public sealed class AuditRegressionBackendTests : IDisposable
             Assert.False(chat.IsConfigured);
             var pool = await ConfigureTeamAsync(services, owner, model);
             Assert.True(chat.IsConfigured);
-            Assert.Contains("team", chat.StatusSummary);
+            Assert.Contains("Workspace providers", chat.StatusSummary);
             Assert.False(await chat.IsConfiguredAsync(new("unconfigured"), default));
             Assert.True(await chat.IsConfiguredAsync(owner.WorkspaceId, default));
             var (project, bot) = await Create(http);
@@ -294,14 +354,15 @@ public sealed class AuditRegressionBackendTests : IDisposable
         var model = new OfflineModel();
         model.Release.SetResult();
         await using var app = await NoeServerRunner.CreateProductionApplicationAsync(Config, _ => null,
-            configureModelProviders: teamOnly ? null : model.Register);
+            configureModelProviders: teamOnly ? _ => { } : model.Register);
         var (client, owner) = await StartAsync(app);
         using var http = client;
         try
         {
             var (project, bot) = await Create(http);
             var services = app.Services;
-            if (teamOnly) await ConfigureTeamAsync(services, owner, model);
+            // The injected compatibility host must still resolve the workspace subscription.
+            await ConfigureTeamAsync(services, owner, model);
             var board = services.GetRequiredService<WorkboardOrchestrationService>();
             await board.CreateWorkItemAsync(owner, project, new("Review", "Review the fixture", AutoSpawn: false));
             await services.GetRequiredService<INoeBotIntelligenceService>().UpdateSoulAsync(owner, project, new("Pinned soul"));

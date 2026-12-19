@@ -160,8 +160,23 @@ noe up
 noe doctor
 ```
 
-- **Multi-Team provider isolation:** After signing in to `https://noe.<domain>`, open **Settings → Team & Models** (backed by `/api/teams/current/subscriptions` and `/api/teams/current/model-defaults`). Each **Team (= Workspace)** stores its own AES-256-GCM Vault-encrypted API keys or CLI subscriptions, enabled model catalog, and default chat/coding/compaction models. `CodeAltaTeamRuntimePool` gives each Team its own isolated `CodeAltaHost` and CLI directories (`workspace/`, `codex/`, `claude/`, `scratchpad/`)—credentials and sessions never bleed across teams.
-- **Optional 3-Tier Voice (`stt-proxy`):** Noe automatically cascades voice capture: **1. Model native audio via CodeAlta** → **2. Browser STT** → **3. HomeLab `stt-proxy`**. To enable Tier 3 fallback on the anchor, set:
+### Connect a workspace model
+
+1. Choose the workspace at the bottom left. Open **Settings → Team & Models**. If you already have a connection, select **Connect provider**. Only workspace owners can add or replace a connection.
+2. Choose one of the following paths.
+
+   - **Codex CLI**. Select **Sign in with ChatGPT**. Follow the OpenAI link, enter the private device code shown in Noe, and approve the login. Leave Noe open while waiting. If device authorization is disabled, check your ChatGPT account or organization settings.
+   - **Claude Code CLI**. Select **Sign in with Claude** and open the Claude link. Approve in your browser. If prompted, paste the one-time code into Noe and select **Complete sign-in**. Use your own account in a private workspace.
+   - **OpenAI, Anthropic, Google Gemini, Mistral or xAI**. Select **Get a key**, create one in the provider console and paste it in the masked field. Select **Check key & list models**, pick a chat model and select **Connect**. This checks the model list without generating text. You can also enter a model ID manually.
+   - **Custom endpoint**. Enter the trusted OpenAI-compatible base URL, optional key and model ID. Chat Completions is the default. Choose Responses in **Advanced settings** when needed.
+
+3. A successful CLI sign-in connects automatically. The first enabled connection in an empty workspace becomes the bot default. Choose other defaults under **Enabled models & defaults**. Send a short message to the project bot, then check **Settings → Analytics**. Usage and cost depend on provider reporting.
+
+Noe starts the provider's own CLI on the server. A pending login expires after ten minutes. Cancel it in the form or leave the page. Never send a device code, API key, authorization link or credential file in chat. CLI sessions provide text replies. Choose a direct API connection for native file tools. An account belongs to its workspace, so use a provider arrangement appropriate for everyone who can access that workspace.
+
+**For host operators**. The Linux x64 image includes Codex. In the absence of a mounted Claude executable, a workspace owner's first Claude sign-in downloads the pinned, checksum-verified official binary into the private server volume. For an offline installation mount a binary read-only at `/opt/noe/host-clis/bin/claude`. On other hosts set `NOE_CODEX_EXECUTABLE` or `NOE_CLAUDE_EXECUTABLE` to an absolute executable path when needed. Each workspace has separate native login files under `<data>/agents/<workspace-folder>/accounts/{codex,claude}`. Protect these directories and backups. Noe stores API keys in the vault. The host user's global CLI sign-in is never imported.
+
+- **Optional 3-Tier Voice (`stt-proxy`):** Noe automatically cascades voice capture: **1. Model audio where supported** → **2. Browser STT** → **3. HomeLab `stt-proxy`**. To enable Tier 3 fallback on the anchor, set:
   ```bash
   export NOE_STT_PROXY_URL="https://stt.internal.example.dev/v1"
   export NOE_STT_PROXY_TOKEN="<bearer-token>"

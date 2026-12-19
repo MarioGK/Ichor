@@ -246,6 +246,30 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
     }
 
     [Fact]
+    public async Task CompactionRechecksTheHighestCountReceivedWhileBusy()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rechecked = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var services = new ServiceCollection();
+        Configure(services);
+        services.AddSingleton<WorkboardCompactionHook>(async (_, _, count, _, ct) =>
+        {
+            if (started.TrySetResult()) await release.Task.WaitAsync(ct);
+            else rechecked.TrySetResult(count);
+        });
+        using var provider = services.BuildServiceProvider();
+        var service = provider.GetRequiredService<WorkboardOrchestrationService>();
+        await service.TriggerBackgroundCompactionIfNeededAsync(_project, _bot, 1);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await service.TriggerBackgroundCompactionIfNeededAsync(_project, _bot, 24);
+        await service.TriggerBackgroundCompactionIfNeededAsync(_project, _bot, 22);
+        Assert.False(rechecked.Task.IsCompleted);
+        release.SetResult();
+        Assert.Equal(24, await rechecked.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task CompactionDoesNotBlockAndRefreshesDigestOnlyAfterAdoption()
     {
         TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);

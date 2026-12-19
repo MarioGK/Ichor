@@ -73,7 +73,8 @@ public sealed record UpsertTeamSubscriptionRequest(
     string? ApiBaseUrl = null,
     string? DefaultModelId = null,
     IReadOnlyList<string>? EnabledModelIds = null,
-    bool Enabled = true);
+    bool Enabled = true,
+    bool UseAsFirstDefault = false);
 
 public sealed record UpdateTeamModelDefaultsRequest(
     string? DefaultProviderKey = null,

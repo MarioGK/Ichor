@@ -1209,9 +1209,6 @@ button.noe-mstep__box:not(:disabled):hover {
   color: var(--noe-text-on-accent-dark);
 }
 
-[data-theme="light"] .noe-mstep__box[data-state="done"] {
-  color: var(--noe-text-on-accent-light);
-}
 
 .noe-mstep__box[data-state="running"] {
   border-color: var(--noe-status-working);
@@ -2777,16 +2774,7 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   border-top: 1px solid var(--noe-border);
 }
 
-[data-theme="light"] .noe-ttree__node,
-[data-theme="light"] .noe-ttree__msg {
-  background: var(--noe-bg);
-}
 
-[data-theme="light"] .noe-ttree__inspector,
-[data-theme="light"] .noe-ttree__spawn,
-[data-theme="light"] .noe-ttree__summary {
-  background: var(--noe-surface-1);
-}
 
 .noe-term {
   display: flex;
@@ -2800,9 +2788,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   overflow: hidden;
 }
 
-[data-theme="light"] .noe-term {
-  background: #0a0a0a;
-}
 
 .noe-term__bar {
   display: flex;

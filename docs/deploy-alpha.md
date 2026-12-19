@@ -4,7 +4,7 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
 
 ## Architecture & Layer Caching
 
-[`docker/noe-brain.Containerfile`](../docker/noe-brain.Containerfile) uses a two-stage Buildah/Docker-compatible build tuned for sub-minute code-only iterations:
+[`docker/noe-brain.Containerfile`](../docker/noe-brain.Containerfile) uses a multi-stage Buildah/Docker-compatible build tuned for sub-minute code-only iterations:
 
 1. **Layer 1 (NuGet restore cache):** Copies only `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `Noe.slnx`, `src/upstream/codealta/Directory.Build.{props,targets}`, and every `src/**/*.csproj` (including `src/upstream/codealta/**/*.csproj`), then runs:
    ```bash
@@ -12,7 +12,8 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
    ```
    Code-only edits (`*.cs`, `*.razor`, `*.css`, `*.js`) hit this cached layer and skip NuGet restore completely.
 2. **Layer 2 (ReadyToRun publish):** Copies `src/` and runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:InformationalVersion="${NOE_BUILD_VERSION}" -o /app/publish`.
-3. **Runtime stage:** Lean `aspnet:11.0.0-resolute` image with `git`, `ca-certificates`, and `curl`, running as non-root `noe` (`UID=1654`, `GID=1654` to match the HomeLab Incus idmap convention). Probes `http://127.0.0.1:8080/_noe/livez` and launches:
+3. **Provider CLIs.** A separate build stage fetches and verifies the official Codex executable. The public image omits the Claude Code binary. If no host executable is mounted, **Sign in with Claude** downloads the pinned official release into the private server volume and checks its SHA-256 before installation. The initial sign-in needs HTTPS access to Anthropic and enough disk space for the binary. The image contains no provider accounts. See [workspace setup](quickstart-homelab.md#connect-a-workspace-model).
+4. **Runtime stage:** Lean `aspnet:11.0.0-resolute` image with `git`, `ca-certificates`, and `curl`, running as non-root `noe` (`UID=1654`, `GID=1654` to match the HomeLab Incus idmap convention). Probes `http://127.0.0.1:8080/_noe/livez` and launches:
    ```bash
    /app/noe up --bind 0.0.0.0 --port 8080 --data-dir /data
    ```

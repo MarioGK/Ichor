@@ -52,11 +52,18 @@ public sealed class CodeAltaWebBridgeAdapter(
     private (bool Configured, string Summary) Status()
     {
         var workspace = services.GetService<IHttpContextAccessor>()?.HttpContext?.GetNoePrincipal()?.WorkspaceId;
-        if (workspace is { } team && teams.CurrentReadiness(team) is { ConfiguredProviders.Count: > 0 } current)
-            return (current.ChatReady, TeamSummary(current));
+        if (workspace is { } team)
+        {
+            if (teams.CurrentReadiness(team) is { } current)
+                return (current.ChatReady, TeamSummary(current));
+            return live.HasTeamProviders(team)
+                ? (true, "Provider readiness is checked for this workspace before dispatch.")
+                : (false, MissingWorkspaceProvider);
+        }
+
         var global = runtime.GetReadiness();
-        if ((workspace is not null || !global.ChatReady) && live.HasTeamProviders(workspace))
-            return (true, "CodeAlta has team providers configured. Readiness is checked for each workspace.");
+        if (!global.ChatReady && live.HasTeamProviders(null))
+            return (true, "Workspace providers are configured. Readiness is checked for each workspace.");
         return (global.ChatReady, GlobalSummary(global));
     }
 
@@ -66,8 +73,10 @@ public sealed class CodeAltaWebBridgeAdapter(
     public async Task<bool> IsConfiguredAsync(WorkspaceId workspace, CancellationToken ct)
     {
         using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct);
-        return lease?.Readiness.ChatReady ?? runtime.GetReadiness().ChatReady;
+        return lease?.Readiness.ChatReady == true;
     }
+
+    private const string MissingWorkspaceProvider = "Add a model provider under Settings → Team & Models.";
 
     private static string TeamSummary(CodeAltaTeamReadiness ready) => ready.ChatReady
         ? $"CodeAlta configured for team provider {ready.DefaultProvider} ({ready.DefaultModel})."
@@ -94,12 +103,11 @@ public sealed class CodeAltaWebBridgeAdapter(
             || repo is not null && !Directory.Exists(repo))
             return new(false, "Thread workspace unavailable.");
         using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct);
-        var team = lease?.Readiness;
-        if (team is { ChatReady: false }) return new(false, TeamSummary(team));
-        var global = team is null ? runtime.GetReadiness() : null;
-        if (global is { ChatReady: false }) return new(false, GlobalSummary(global));
+        if (lease is null) return new(false, MissingWorkspaceProvider);
+        var team = lease.Readiness;
+        if (!team.ChatReady) return new(false, TeamSummary(team));
         var session = await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(thread, ct);
-        if (session is not null && !(team?.ConfiguredProviders ?? global!.ConfiguredProviders).Contains(session.ProviderId))
+        if (session is not null && !team.ConfiguredProviders.Contains(session.ProviderId))
             return new(false, "The CodeAlta provider for this thread is no longer configured.");
 
         // Only bootstrap a persisted local UI thread. The transfer store never replaces ownership history.
@@ -107,7 +115,7 @@ public sealed class CodeAltaWebBridgeAdapter(
             DateTimeOffset.UtcNow, ct);
         var epoch = await CurrentEpochAsync(thread, ct);
         var decision = await Dispatcher.RunPromptAsync(new(thread, epoch, request.Text,
-            ProviderId: session?.ProviderId ?? team?.DefaultProvider ?? global!.DefaultProvider, CommandId: new(request.MessageId)), ct);
+            ProviderId: session?.ProviderId ?? team.DefaultProvider, CommandId: new(request.MessageId)), ct);
         return new(decision.Accepted, decision.Reason, decision.CommandId.Value);
     }
 
@@ -115,9 +123,11 @@ public sealed class CodeAltaWebBridgeAdapter(
         services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
             ValueTask.FromResult(ownership.GetOwnership(unit, thread).OwnerEpoch), ct);
 
-    public async Task<bool> ControlThreadAsync(string threadId, string action, string? text, CancellationToken ct)
+    public async Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct)
     {
         var thread = new ThreadId(threadId);
+        var viewer = await live.ResolveControlActorAsync(actor, thread, ct);
+        if (viewer is null) return false;
         var kind = action switch
         {
             "steer" when !string.IsNullOrWhiteSpace(text) => ThreadCommandKind.Steer,
@@ -140,7 +150,9 @@ public sealed class CodeAltaWebBridgeAdapter(
             delivery, true, JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
         var admission = services.GetRequiredService<ICommandAdmissionService>();
         var decision = await admission.AdmitAsync(command, ct);
-        if (!decision.Accepted || kind != ThreadCommandKind.Interrupt) return decision.Accepted;
+        if (!decision.Accepted) return false;
+        live.AuditControl(viewer, thread, action);
+        if (kind != ThreadCommandKind.Interrupt) return true;
 
         // Takeover must wait for this exact command's settled receipt, including the actor's target check.
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);

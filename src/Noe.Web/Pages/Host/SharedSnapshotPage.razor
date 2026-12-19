@@ -4,11 +4,11 @@
    so the design tokens are inlined as <style> (style-src 'unsafe-inline') when the stylesheets can be read, and the
    icon sprite is inlined as hidden SVG symbols so <use href="#icon-..."> works under CSP sandbox. *@
 <!DOCTYPE html>
-<html lang="en" data-theme="@EffectiveTheme">
+<html lang="en" data-theme="oled">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="@(EffectiveTheme == "light" ? "#ffffff" : "#000000")" />
+    <meta name="theme-color" content="#000000" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="referrer" content="no-referrer" />
     <title>@Title</title>
@@ -187,7 +187,6 @@
     [Parameter] public string? AccentHex { get; set; }
     [Parameter] public PowSummary? Pow { get; set; }
     [Parameter] public SeededPowDetail? PowDetail { get; set; }
-    [Parameter] public string Theme { get; set; } = "oled";
     [Parameter] public IReadOnlyList<Stylesheet> Stylesheets { get; set; } = [new("/css/tokens.css", null), new("/css/noe.css", null)];
 
     private static string SnapshotCss(Stylesheet sheet)
@@ -196,7 +195,7 @@
             return sheet.InlineCss ?? "body{font:1rem/1.5 system-ui;max-width:54rem;margin:auto;padding:1rem;overflow-wrap:anywhere}";
 
         // Preserve embedded data: font faces prepared by NoeAppEndpoints; only strip un-rewritten external /fonts/ faces.
-        const string fallback = ":root{color-scheme:dark;--noe-bg:#000;--noe-text:#ededed}[data-theme=light]{color-scheme:light;--noe-bg:#fff;--noe-text:#111}";
+        const string fallback = ":root{color-scheme:dark;--noe-bg:#000;--noe-text:#ededed}";
         if (sheet.InlineCss is not { } tokens)
             return fallback;
         if (!tokens.Contains("/fonts/", StringComparison.Ordinal))
@@ -205,7 +204,6 @@
         return start >= 0 ? tokens[start..] : tokens;
     }
 
-    private string EffectiveTheme => Theme is "light" ? "light" : "oled";
 
     private string Title => Snapshot is { Revoked: false } s ? $"{s.Title} · Noe snapshot" : "Noe snapshot";
 

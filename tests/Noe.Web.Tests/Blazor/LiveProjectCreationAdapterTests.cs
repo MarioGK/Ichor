@@ -43,6 +43,7 @@ public sealed class LiveProjectCreationAdapterTests : IDisposable
         services.AddSingleton<LiveWorkboardStore>();
         services.AddSingleton<WorkboardOrchestrationService>();
         services.AddSingleton<INoeWorkboardService>(sp => sp.GetRequiredService<WorkboardOrchestrationService>());
+        services.AddScoped<INoeProjectCreationService, LiveProjectCreationAdapter>();
     }
 
     private LiveProjectCreationAdapter CreateAdapter(
@@ -134,16 +135,18 @@ public sealed class LiveProjectCreationAdapterTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateProjectAsync_OneRepo_AttachesAsPrimaryAndMaintainsSingleBotThread()
+    public async Task AppStateCreateProjectAsync_AttachesRepoOnceAndMaintainsSingleBotThread()
     {
-        var adapter = CreateAdapter();
+        await using var scope = _provider.CreateAsyncScope();
+        await using var state = new NoeAppState(scope.ServiceProvider);
+        state.UseViewer(_ownerA);
         var request = new NoeCreateProjectRequest(
             "Single Repo App",
             "single-repo",
             "mint",
             [new NoeRepoDraft("Api", "/srv/git/api", "trunk")]);
 
-        var created = await adapter.CreateProjectAsync(_ownerA, request);
+        var created = await state.CreateProjectAsync(request);
 
         Assert.NotNull(created);
         Assert.Equal("#2ee59d", created.AccentColor);

@@ -4,142 +4,230 @@
 @page "/analytics"
 @page "/audit"
 @page "/onboarding"
+@using Microsoft.Extensions.Logging
 @using Noe.Web.Projections
+@using Noe.Web.Projections.Live
 @using Noe.Web.Pages.Onboarding
 @* Operational pages (Blazor): Sandboxes, Recoverability, Events, Analytics, Audit, Onboarding. *@
-<PageTitle>@Title · Noe</PageTitle>
+@if (Section is null)
+{
+    <PageTitle>@Title · Noe</PageTitle>
+}
 
-<div class="noe-blz-page noe-ops" data-section="@Current">
+<div class="@(Section is null ? "noe-blz-page noe-ops" : "noe-ops")" data-section="@Current">
     <header class="noe-settings__head">
-        <h1>@Title</h1>
+        @if (Section is null)
+        {
+            <h1>@Title</h1>
+        }
+        else
+        {
+            <h2>@Title</h2>
+        }
         <p class="noe-muted">@Subtitle</p>
+        @if (!_failed && (State.Viewer is not null || Current == "onboarding"))
+        {
+            <button class="noe-btn noe-btn--ghost" type="button" disabled="@_loading" @onclick="RefreshAsync">Refresh</button>
+        }
     </header>
 
     @if (State.Viewer is null && State.IsInitialized && Current != "onboarding")
     {
         <div class="noe-blz-alert" role="alert">Sign in to see workspace operations.</div>
     }
-
-    @switch (Current)
+    else if (_loading || _loadedFor != (Current, State.Viewer?.WorkspaceId))
     {
-        case "sandboxes" when _sandboxes is { } sb:
-            <div class="noe-ops__kpis">
-                <div class="noe-ops__kpi"><span class="noe-label">Active</span><strong class="noe-num">@sb.TotalActiveCount</strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Sleeping</span><strong class="noe-num">@sb.TotalSleepingCount</strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Est. spend / month</span><strong class="noe-num">@Usd(sb.MonthlyEstimatedSpendUsd) <span class="noe-faint">of @Usd(sb.MonthlyBudgetUsd)</span></strong></div>
-            </div>
-            <div class="noe-table-wrap">
-                <table class="noe-table noe-table--compact">
-                    <thead><tr><th scope="col">Sandbox</th><th scope="col">Pool</th><th scope="col">State</th><th scope="col">Readiness</th><th scope="col" class="is-num">vCPU / GB</th><th scope="col" class="is-num">Threads</th></tr></thead>
-                    <tbody>
-                        @foreach (var s in sb.Sandboxes)
+        <p class="noe-muted" role="status">Loading @Title.ToLowerInvariant()…</p>
+    }
+    else if (_failed)
+    {
+        <div class="noe-blz-alert" role="alert">Couldn’t load @Title.ToLowerInvariant().</div>
+        <button class="noe-btn" type="button" @onclick="RefreshAsync">Try again</button>
+    }
+    else
+    {
+        @switch (Current)
+        {
+            case "sandboxes" when _sandboxes is { } sb:
+                <div class="noe-ops__kpis">
+                    <div class="noe-ops__kpi"><span class="noe-label">Active</span><strong class="noe-num">@sb.TotalActiveCount</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Sleeping</span><strong class="noe-num">@sb.TotalSleepingCount</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Est. spend / month</span><strong class="noe-num">@Usd(sb.MonthlyEstimatedSpendUsd)
+                        @if (sb.MonthlyBudgetUsd > 0m)
                         {
-                            <tr><td class="is-mono">@s.Name</td><td>@s.Pool</td><td>@s.State</td><td>@s.Readiness</td><td class="is-num">@s.Vcpus / @s.MemoryGb</td><td class="is-num">@s.ActiveThreadCount</td></tr>
+                            <span class="noe-faint">of @Usd(sb.MonthlyBudgetUsd)</span>
                         }
-                    </tbody>
-                </table>
-            </div>
-            break;
-
-        case "recoverability":
-            <div class="noe-ops__tiles">
-                @foreach (var tile in _tiles)
+                    </strong></div>
+                </div>
+                @if (sb.Sandboxes.Count == 0)
                 {
-                    <article class="noe-ops__tile" data-health="@tile.Health.ToString().ToLowerInvariant()">
-                        <span class="noe-label">@tile.Title</span>
-                        <strong class="noe-num">@tile.Value</strong>
-                        <span class="noe-faint">@tile.Detail</span>
-                    </article>
+                    <p class="noe-muted">No sandboxes have been reported for this workspace.</p>
                 }
-            </div>
-            break;
+                <div class="noe-table-wrap">
+                    <table class="noe-table noe-table--compact">
+                        <thead><tr><th scope="col">Sandbox</th><th scope="col">Pool</th><th scope="col">State</th><th scope="col">Readiness</th><th scope="col" class="is-num">vCPU / GB</th><th scope="col" class="is-num">Threads</th></tr></thead>
+                        <tbody>
+                            @foreach (var s in sb.Sandboxes)
+                            {
+                                <tr><td class="is-mono">@s.Name</td><td>@s.Pool</td><td>@s.State</td><td>@s.Readiness</td><td class="is-num">@s.Vcpus / @s.MemoryGb</td><td class="is-num">@s.ActiveThreadCount</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                break;
 
-        case "events" when _events is { } ev:
-            <div class="noe-ops__kpis">
-                <div class="noe-ops__kpi"><span class="noe-label">Handlers</span><strong class="noe-num">@ev.Handlers.Count</strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Dead letters</span><strong class="noe-num">@ev.DeadLetterCount</strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Auto-disabled</span><strong class="noe-num">@ev.AutoDisabledCount</strong></div>
-            </div>
-            <div class="noe-table-wrap">
-                <table class="noe-table noe-table--compact">
-                    <thead><tr><th scope="col">Handler</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
-                    <tbody>
-                        @foreach (var h in ev.Handlers)
-                        {
-                            <tr><td class="is-mono">@h.Name</td><td class="is-num">v@(h.Version)</td><td>@h.Status</td><td class="is-num">@h.RunsLastHour</td><td class="is-num">@h.ConsecutiveFailures</td></tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-            <h2 class="noe-home__label">Recent events</h2>
-            <ul class="noe-settings__list" role="list">
-                @foreach (var e in ev.RecentEvents)
+            case "recoverability":
+                @if (_tiles.Count == 0)
                 {
-                    <li class="noe-settings__row">
-                        <span class="noe-settings__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-faint">@e.Source · @e.Summary</span></span>
-                        <time class="noe-faint noe-blz-mono">@e.OccurredAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</time>
-                    </li>
+                    <p class="noe-muted">No recovery checks have been reported.</p>
                 }
-            </ul>
-            break;
+                <div class="noe-ops__tiles">
+                    @foreach (var tile in _tiles)
+                    {
+                        <article class="noe-ops__tile" data-health="@tile.Health.ToString().ToLowerInvariant()">
+                            <span class="noe-label">@tile.Title</span>
+                            <strong class="noe-num">@tile.Value</strong>
+                            <span class="noe-faint">@tile.Detail</span>
+                        </article>
+                    }
+                </div>
+                break;
 
-        case "analytics" when _analytics is { } an:
-            <div class="noe-ops__kpis">
-                <div class="noe-ops__kpi"><span class="noe-label">Runs</span><strong class="noe-num">@an.TotalRuns</strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Merged PRs</span><strong class="noe-num">@an.MergedPrCount <span class="noe-faint">(@an.AutoMergedPrCount auto)</span></strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Cost</span><strong class="noe-num">@Usd(an.TotalEstimatedCostUsd)</strong></div>
-                <div class="noe-ops__kpi"><span class="noe-label">Median verify → merge</span><strong class="noe-num">@an.MedianVerifyToMergeMinutes.ToString("0.#", CultureInfo.InvariantCulture) min</strong></div>
-            </div>
-            <figure class="noe-ops__bars" aria-label="Estimated cost per day">
-                @{ var max = an.CostSeries.Count == 0 ? 1m : Math.Max(0.01m, an.CostSeries.Max(static p => p.Value)); }
-                @foreach (var point in an.CostSeries)
+            case "events" when _events is { } ev:
+                <div class="noe-ops__kpis">
+                    <div class="noe-ops__kpi"><span class="noe-label">Handlers</span><strong class="noe-num">@ev.Handlers.Count</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Dead letters</span><strong class="noe-num">@ev.DeadLetterCount</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Auto-disabled</span><strong class="noe-num">@ev.AutoDisabledCount</strong></div>
+                </div>
+                @if (ev.Handlers.Count == 0)
                 {
-                    <div class="noe-ops__bar" title="@($"{point.Label}: {Usd(point.Value)}")">
-                        <span style="@($"height:{(int)Math.Round(point.Value / max * 100)}%")"></span>
-                        <small>@point.Label</small>
-                    </div>
+                    <p class="noe-muted">No event handlers are configured for projects in this workspace.</p>
                 }
-            </figure>
-            break;
-
-        case "audit":
-            <div class="noe-table-wrap">
-                <table class="noe-table noe-table--compact">
-                    <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th></tr></thead>
-                    <tbody>
-                        @foreach (var entry in _audit)
-                        {
-                            <tr>
-                                <td class="is-mono">@entry.OccurredAt.ToString("MMM d HH:mm", CultureInfo.InvariantCulture)</td>
-                                <td class="is-mono">@entry.Action</td>
-                                <td class="is-mono">@entry.TargetRef</td>
-                                <td>@entry.Outcome</td>
-                                <td class="is-mono">@(entry.RunAs ?? entry.ActorUserId?.Value ?? "system")</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-            break;
-
-        case "onboarding":
-            <ol class="noe-voiceorder" role="list">
-                @foreach (var (label, ready) in ReadinessItems)
+                <div class="noe-table-wrap">
+                    <table class="noe-table noe-table--compact">
+                        <thead><tr><th scope="col">Handler</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
+                        <tbody>
+                            @foreach (var h in ev.Handlers)
+                            {
+                                <tr><td class="is-mono">@h.Name</td><td class="is-num">v@(h.Version)</td><td>@h.Status</td><td class="is-num">@h.RunsLastHour</td><td class="is-num">@h.ConsecutiveFailures</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <h2 class="noe-home__label">Recent events</h2>
+                @if (ev.RecentEvents.Count == 0)
                 {
-                    <li class="noe-voiceorder__item" data-available="@(ready ? "true" : "false")">
-                        <span class="noe-mstep__box" data-state="@(ready ? "done" : "todo")" aria-hidden="true">@(ready ? "✓" : " ")</span>
-                        <span class="noe-settings__rowmain"><strong>@label</strong><span class="noe-faint">@(ready ? "Ready" : "Needs setup")</span></span>
-                    </li>
+                    <p class="noe-muted">No events recorded yet for this workspace.</p>
                 }
-            </ol>
-            break;
+                <ul class="noe-settings__list" role="list">
+                    @foreach (var e in ev.RecentEvents)
+                    {
+                        <li class="noe-settings__row">
+                            <span class="noe-settings__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-faint">@e.Source · @e.Summary</span></span>
+                            <time class="noe-faint noe-blz-mono">@e.OccurredAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</time>
+                        </li>
+                    }
+                </ul>
+                break;
+
+            case "analytics" when _analytics is { } an:
+                <div class="noe-ops__kpis">
+                    <div class="noe-ops__kpi"><span class="noe-label">Usage records</span><strong class="noe-num">@an.TotalRuns</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Input tokens</span><strong class="noe-num">@an.TotalInputTokens.ToString("N0", CultureInfo.InvariantCulture)</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Output tokens</span><strong class="noe-num">@an.TotalOutputTokens.ToString("N0", CultureInfo.InvariantCulture)</strong></div>
+                    <div class="noe-ops__kpi"><span class="noe-label">Estimated cost</span><strong class="noe-num">@Usd(an.TotalEstimatedCostUsd)</strong></div>
+                </div>
+                @if (an.CostSeries.Count == 0)
+                {
+                    <p class="noe-muted">No model usage recorded in the last 30 days.</p>
+                }
+                else
+                {
+                    var peak = an.CostSeries.Max(static p => p.Value);
+                    <figure class="noe-cost" aria-label="Estimated cost per day">
+                        <figcaption>Daily cost <span>@an.CostSeries.Count @(an.CostSeries.Count == 1 ? "day" : "days") with usage</span></figcaption>
+                        <div class="noe-cost-plot" aria-hidden="true">
+                            <div class="noe-cost-axis"><span>@Usd(peak)</span><span>$0</span></div>
+                            <div class="noe-cost-series">
+                                @foreach (var point in an.CostSeries)
+                                {
+                                    var height = peak > 0 ? (int)Math.Round(point.Value / peak * 100) : 0;
+                                    <span title="@($"{point.Label} · {Usd(point.Value)}")" style="@($"height:{height}%")"></span>
+                                }
+                            </div>
+                        </div>
+                        <div class="noe-cost-dates">
+                            <span>@an.CostSeries[0].Label</span>
+                            @if (an.CostSeries.Count > 1) { <span>@an.CostSeries[^1].Label</span> }
+                        </div>
+                        <details>
+                            <summary>Daily values</summary>
+                            <table class="noe-table noe-table--compact">
+                                <thead><tr><th scope="col">Date</th><th scope="col">Estimated cost</th></tr></thead>
+                                <tbody>
+                                    @foreach (var point in an.CostSeries.Reverse())
+                                    {
+                                        <tr><th scope="row">@point.Label</th><td>@Usd(point.Value)</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </details>
+                    </figure>
+                }
+                break;
+
+            case "audit":
+                @if (_audit.Count == 0)
+                {
+                    <p class="noe-muted">No audit entries recorded yet for this workspace.</p>
+                }
+                <div class="noe-table-wrap">
+                    <table class="noe-table noe-table--compact">
+                        <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col">Authority term</th></tr></thead>
+                        <tbody>
+                            @foreach (var entry in _audit)
+                            {
+                                <tr>
+                                    <td class="is-mono">@entry.OccurredAt.ToString("MMM d HH:mm", CultureInfo.InvariantCulture)</td>
+                                    <td class="is-mono">@entry.Action</td>
+                                    <td class="is-mono">@entry.TargetRef</td>
+                                    <td>@entry.Outcome</td>
+                                    <td class="is-mono">@(entry.ActorUserId?.Value ?? "system")
+                                        @if (entry.RunAs is { } runAs && runAs != entry.ActorUserId?.Value)
+                                        {
+                                            <span class="noe-faint">as @runAs</span>
+                                        }
+                                    </td>
+                                    <td class="is-mono">@(entry.AuthorityTerm.Value > 0 ? entry.AuthorityTerm.ToString() : "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                break;
+
+            case "onboarding":
+                <ol class="noe-voiceorder" role="list">
+                    @foreach (var (label, ready) in ReadinessItems)
+                    {
+                        <li class="noe-voiceorder__item" data-available="@(ready ? "true" : "false")">
+                            <span class="noe-mstep__box" data-state="@(ready ? "done" : "todo")" aria-hidden="true">@(ready ? "✓" : " ")</span>
+                            <span class="noe-settings__rowmain"><strong>@label</strong><span class="noe-faint">@(ready ? "Ready" : "Needs setup")</span></span>
+                        </li>
+                    }
+                </ol>
+                break;
+        }
     }
 </div>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell, NoeStateArea.Teams };
 
-    private string? _loadedFor;
+    private (string Section, WorkspaceId? Workspace)? _loadedFor;
+    private CancellationTokenSource? _load;
+    private bool _loading = true;
+    private bool _failed;
     private SandboxesPageProjection? _sandboxes;
     private IReadOnlyList<RecoverabilityTileProjection> _tiles = [];
     private EventsPageProjection? _events;
@@ -147,7 +235,7 @@
     private IReadOnlyList<AuditEntryProjection> _audit = [];
     private OnboardingReadiness _readiness = new();
 
-    /// <summary>Explicit section (tests); otherwise derived from the current route.</summary>
+    /// <summary>Section shown inside Settings. Standalone pages derive their section from the route.</summary>
     [Parameter] public string? Section { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
@@ -159,6 +247,7 @@
             var section = Section;
             if (section is null && Nav is { } nav)
                 section = nav.ToBaseRelativePath(nav.Uri).Split(['/', '?', '#'], 2)[0];
+            section = section?.ToLowerInvariant();
             return section is "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "onboarding" ? section : "sandboxes";
         }
     }
@@ -177,8 +266,8 @@
     {
         "recoverability" => "Backups, snapshots and evacuation readiness.",
         "events" => "Event handlers, deliveries and dead letters.",
-        "analytics" => "Runs, merges and spend over the last 30 days.",
-        "audit" => "Every privileged action, with its authority term.",
+        "analytics" => "Model usage and estimated spend over the last 30 days.",
+        "audit" => "Recorded workspace actions and outcomes.",
         "onboarding" => "What's left to make this node production-ready.",
         _ => "Where workers run, and what they cost."
     };
@@ -196,41 +285,108 @@
     protected override async Task OnParametersSetAsync()
     {
         await State.EnsureInitializedAsync();
+        await LoadAsync();
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) =>
+        _loadedFor is not null && State.IsInitialized ? LoadAsync() : Task.CompletedTask;
+
+    private Task RefreshAsync()
+    {
+        _loadedFor = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
         var current = Current;
-        if (_loadedFor == current)
+        var workspace = State.Viewer?.WorkspaceId;
+        var key = (current, workspace);
+        if (_loadedFor == key)
             return;
-        _loadedFor = current;
 
-        if (current == "onboarding")
+        _load?.Cancel();
+        using var load = new CancellationTokenSource();
+        _load = load;
+        _loadedFor = key;
+        _loading = true;
+        _failed = false;
+        var ct = load.Token;
+        try
         {
-            if (Optional<INoeRichProjectionReader>() is { } rich)
-                _readiness = rich.GetOnboardingReadiness();
-            return;
+            if (current == "onboarding")
+            {
+                // The legacy reader blocks synchronously while probing external services. On a Blazor circuit
+                // those continuations need to resume on the same synchronization context.
+                var readiness = Optional<INoeRuntimeReadinessProvider>() is { } provider
+                    ? (await provider.CheckAsync(ct)).Onboarding
+                    : Optional<INoeRichProjectionReader>()?.GetOnboardingReadiness()
+                        ?? throw new InvalidOperationException("Onboarding projection is unavailable.");
+                if (!ct.IsCancellationRequested)
+                    _readiness = readiness;
+                return;
+            }
+
+            if (workspace is not { } ws)
+                return;
+
+            var reader = Optional<INoeProjectionReader>()
+                ?? throw new InvalidOperationException("Workspace projections are unavailable.");
+            switch (current)
+            {
+                case "sandboxes":
+                    var sandboxes = await reader.GetSandboxesPageAsync(ws, ct);
+                    if (!ct.IsCancellationRequested)
+                        _sandboxes = sandboxes;
+                    break;
+                case "recoverability":
+                    var tiles = await reader.GetRecoverabilityTilesAsync(ws, ct);
+                    if (!ct.IsCancellationRequested)
+                        _tiles = tiles;
+                    break;
+                case "events":
+                    var events = await reader.GetEventsPageAsync(ws, ct: ct);
+                    if (!ct.IsCancellationRequested)
+                        _events = events;
+                    break;
+                case "analytics":
+                    var end = DateTimeOffset.UtcNow;
+                    var analytics = await reader.GetAnalyticsPageAsync(ws, end.AddDays(-30), end, ct);
+                    if (!ct.IsCancellationRequested)
+                        _analytics = analytics;
+                    break;
+                case "audit":
+                    var audit = await reader.GetAuditEntriesAsync(ws, 100, ct);
+                    if (!ct.IsCancellationRequested)
+                        _audit = audit;
+                    break;
+            }
         }
-
-        if (State.Viewer is not { } viewer || Optional<INoeProjectionReader>() is not { } reader)
-            return;
-
-        var ws = viewer.WorkspaceId;
-        switch (current)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            case "sandboxes":
-                _sandboxes = await reader.GetSandboxesPageAsync(ws);
-                break;
-            case "recoverability":
-                _tiles = await reader.GetRecoverabilityTilesAsync(ws);
-                break;
-            case "events":
-                _events = await reader.GetEventsPageAsync(ws);
-                break;
-            case "analytics":
-                var end = DateTimeOffset.UtcNow;
-                _analytics = await reader.GetAnalyticsPageAsync(ws, end.AddDays(-30), end);
-                break;
-            case "audit":
-                _audit = await reader.GetAuditEntriesAsync(ws, 100);
-                break;
         }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _failed = true;
+                Optional<ILogger<OperationalPages>>()?.LogWarning(error, "Could not load {Section} for workspace {Workspace}", current, workspace);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_load, load))
+            {
+                _load = null;
+                _loading = false;
+            }
+        }
+    }
+
+    protected override ValueTask DisposeCoreAsync()
+    {
+        _load?.Cancel();
+        return ValueTask.CompletedTask;
     }
 
     private static string Usd(decimal value) => value.ToString("$#,0.00", CultureInfo.InvariantCulture);

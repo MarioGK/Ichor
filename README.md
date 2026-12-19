@@ -6,25 +6,33 @@
 
 ---
 
+## Using Noe
+
+Open **Settings → Team & Models** from the gear at the bottom of the inbox. An owner can connect a provider and select defaults for the current workspace. A new workspace starts without a provider. See the [homelab guide](docs/quickstart-homelab.md) for CLI account setup.
+
+The native runtime streams model replies and can list, search, read and edit project files. Plan mode is read-only. Running builds and tests from inside an agent requires a future sandbox execution service. See the [T3 Code feature inventory](docs/t3-feature-parity.md) for supported features and remaining gaps.
+
+**Reconnect and restore.** The live host keeps personal drafts, the selected pane and up to 60 recent completed messages in `ui-state.db`, scoped to the workspace, user and project. It coalesces edits over 750 ms. A sudden disconnect can lose the last edits. It skips sensitive draft content and never reopens a terminal automatically. Sidebar preferences live in `thread-prefs.db`. The transcript cache is replaced by the authoritative conversation after reconnecting.
+
 ## Five Foundations
 
 1. **One authority, explicit consistency.** Every replicated record has a defined consistency class (`L`, `R-LWW`, `R-SET`, `R-CAS`, `R-APPEND`, `AUTH`, `DET-ID`). Irreversible operations are serialized by one authority: the anchor in **Mode A** (default), or a 3-voter Raft quorum in **Mode B**. Sandboxes never vote.
 2. **SQLite is the queue, the stream, and the ledger.** `noe.db` (`WAL`, `synchronous=FULL`, group-committed) holds authoritative state, durable queues (`Noe.Queues`), and the execution ledger (`Noe.Ledger`). `noe-stream.db` (`WAL`, `synchronous=NORMAL`) holds the hot UI ring. A post-commit `CommitNotifier` delivers changes in under 1 ms in-process with zero polling.
-3. **Trusted policy & multi-team isolation.** Each **Team (= Workspace)** owns its own AES-256-GCM Vault-encrypted provider subscriptions, isolated CLI directories, and enabled model catalog via `CodeAltaTeamRuntimePool`. Agents and automation act autonomously only within capabilities granted by policy evaluated from the **trusted base revision** and admin settings—never from an untrusted PR head.
+3. **Trusted policy & multi-team isolation.** Each **Team (= Workspace)** owns its own AES-256-GCM Vault-encrypted provider subscriptions, isolated CLI directories, and enabled model catalog via `TeamSubscriptionService` and `NoeAgentEngine`. Agents and automation act autonomously only within capabilities granted by policy evaluated from the **trusted base revision** and admin settings—never from an untrusted PR head.
 4. **Multiplayer by construction.** Teammates on the same NetBird mesh share workspaces and Project Bots in real time as `owner`, `collaborator`, or `viewer`. Every command, event, effect, and audit row carries `actorUserId`, `runAsPolicy`, and `authorityTerm`.
-5. **Full web-native Blazor SSR + SignalR OLED UI.** Pages render with **Blazor SSR + Interactive Server** (`/_blazor`) backed by the authenticated SignalR hub (`/hubs/noe`) and `NoeRealtimeBroker`, self-hosted **Monaco Editor 0.58.0** for C# & Markdown editing/diff/syntax highlighting, and a true-black **OLED** theme (`#000000`). Installable as an online-only PWA (`manifest.webmanifest`, network-only `sw.js`, auto-refresh via `/_noe/version`) with no native desktop shell, no WASM runtime, and no Node build step.
+5. **Full web-native Blazor SSR + SignalR OLED UI.** Pages render with **Blazor SSR + Interactive Server** (`/_blazor`) backed by the authenticated SignalR hub (`/hubs/noe`) and `NoeRealtimeBroker`, self-hosted **Monaco Editor 0.58.0** for C# & Markdown editing/diff/syntax highlighting, and a dark inbox with a project rail and a Settings gear. Installable as an online-only PWA (`manifest.webmanifest`, network-only `sw.js`, auto-refresh via `/_noe/version`) with no native desktop shell, no WASM runtime, and no Node build step.
 
 ## Architecture at a Glance
 
 | Area | Design |
 |---|---|
 | **UI & surfaces** | Full web-native **Blazor SSR + Interactive Server (SignalR)** (`/_blazor` + `/hubs/noe` + `NoeRealtimeBroker`), self-hosted **Monaco Editor 0.58.0** (C# & Markdown editing, diff, syntax highlighting), lightweight Web Components (`<noe-composer>`, `<noe-terminal>`, `<noe-diff>`, `<noe-stream-scroll>`), and installable **online-only PWA** (`manifest.webmanifest`, network-only `sw.js`, auto-refresh via `/_noe/version`, VAPID Web Push). |
-| **Theme** | True-black OLED default (`#000000`, surfaces `#080808` / `#101010` / `#161616`, hairlines `#1f1f1f` / `#2a2a2a`, vibrant semantic & per-Bot accents) in pure CSS (`wwwroot/css/tokens.css`). Secondary light theme toggle. |
-| **Multi-Team isolation** | Each **Team = Workspace** owns isolated Vault-encrypted provider subscriptions, dedicated CLI runtime directories (`workspace`, `codex`, `claude`, `scratchpad`), and enabled models/defaults via `CodeAltaTeamRuntimePool`. |
+| **Theme** | Dark only. Inbox, projects and attention items live on the left. Workspace configuration, reviews, fleet and diagnostics live in Settings. |
+| **Workspace isolation** | Each workspace has its own vault-backed provider subscriptions, CLI accounts, model catalog and defaults. |
 | **Projects & Live Mission Checklist** | **Multi-repo projects** coordinated by **1 Project Bot** + **Live Mission Checklist** (zero Kanban): brain-dump triage into ordered steps (`MissionId`, `StepOrder`, `LiveStatusLine`), auto-spawned scoped workers, **`Needs You`** gate for destructive/external actions, and compaction-proof pinned memory (`ProjectBotDigest`). |
 | **Bot Soul, Routines & Skills** | **Auto-Capturing Bot Soul** (detects `when`/`always`/PT-BR standing rules from chat with undo/pin controls) + **Auto-Learning Routines & `SKILL.md` Skills** that distill conventions and worker lessons into reusable skill bundles. |
-| **3-Tier Voice** | Automatic voice cascade (`/api/voice/*`): **1. Model native audio via CodeAlta** → **2. Browser STT** → **3. HomeLab `stt-proxy`** (OpenAI-compatible Whisper fallback). |
-| **Upstream alignment** | Zero-drift upstream `src/upstream/codealta` harvest (BSD-2-Clause; 28 runtime libraries + 3 dev tools) integrated through the thin **`Noe.CodeAlta.Bridge`** adapter (`Noe.Web` never directly references upstream assemblies). |
+| **3-Tier Voice** | Automatic voice cascade (`/api/voice/*`): **1. Model audio where supported** → **2. Browser STT** → **3. HomeLab `stt-proxy`** (OpenAI-compatible Whisper fallback). |
+| **Native agents** | `Noe.Host/Agents` runs chat, worker turns and compaction. The vendored CodeAlta bridge remains for compatibility tests that explicitly inject a legacy provider. |
 | **Storage & queues** | Two-tier SQLite (`Microsoft.EntityFrameworkCore.Sqlite` + raw `Microsoft.Data.Sqlite` `UPDATE … RETURNING *` hot paths), single-writer group commit, `DeadlineScheduler` (no polling), and transactional `ui_outbox` → `noe-stream.db`. |
 | **Authority** | Symmetric `noe` binary (`anchor`, `desktop`, `worker`, `sandbox`, `builder`). **Mode A** (anchor-authoritative, default) or **Mode B** (3-voter `DotNext.Net.Cluster` Raft quorum). |
 | **Mesh & VPN** | **NetBird** behind `IMeshProvider` with three deployments: Cloud + BYOP, self-hosted embedded proxy, or direct private HTTPS. Separate private UI and public webhook Kestrel listeners. Tailscale remains pluggable. |

@@ -68,6 +68,7 @@ public static class LiveServices
         services.TryAddSingleton<INoeLiveTranscriptRecorder, LiveTurnRecorder>();
         BindBridgeAdmission(services);
         services.TryAddSingleton<INoeRuntimeReadinessProvider, RuntimeReadinessProvider>();
+        services.TryAddSingleton<ProviderConnectionProbe>();
         services.TryAddSingleton<LiveShareSnapshotSourceProvider>();
         services.AddSingleton<IShareSnapshotSourceProvider>(sp => sp.GetRequiredService<LiveShareSnapshotSourceProvider>());
         return services;

@@ -1,0 +1,374 @@
+# T3 Code → Noe feature parity matrix
+
+| | |
+|---|---|
+| Upstream reference | [`pingdotgg/t3code@42fa660`](https://github.com/pingdotgg/t3code/commit/42fa6600f36cf686a9dd1d8dcf81530c53dd29d6) (`perf(shared): avoid parsing an entire list for a top-level code fence`) |
+| Noe revision | branch `feat/blazor-signalr-bot-platform`, working tree as of 2026-12-19 (uncommitted edits included) |
+| Method | Static code inspection of both trees. No Noe feature was exercised at runtime for this document. "Present" means a route, component or service exists and is wired in DI; it does not mean "verified working". |
+
+## Legend
+
+| Mark | Meaning |
+|---|---|
+| ✅ | Present in Noe with comparable scope |
+| 🟡 | Partial: exists but narrower, demo-only, not yet mounted/registered, or missing UI or handler |
+| ❌ | Missing |
+| ➖ | Out of scope for Noe by design (README: web-native, online-only PWA, no native desktop shell) |
+| ⭐ | Noe-only capability with no T3 equivalent |
+
+## Coverage summary
+
+T3 surface was enumerated from contracts. Each row groups related upstream methods, so totals are row counts, not raw method counts.
+Status counts use the first mark in each row's status cell (`✅ ⭐` counts as ✅).
+
+| Area | T3 source of truth | Rows | ✅ | 🟡 | ❌ | ➖ | ⭐ (Noe-only) |
+|---|---|---|---|---|---|---|---|
+| 1 Transports & auth | `apps/server/src/{ws,http,auth,relay,peer,guest}` | 12 | 3 | 7 | 0 | 2 | 0 |
+| 2 Thread & turn lifecycle | `packages/contracts/src/orchestrationV2.ts` (~90 command/event types) | 28 | 7 | 13 | 6 | 0 | 2 |
+| 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 11 | 7 | 4 | 0 | 0 |
+| 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 2 | 4 | 4 | 0 | 0 |
+| 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
+| 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 9 | 5 | 0 | 1 |
+| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 3 | 6 | 1 | 1 |
+| 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 0 | 5 | 3 | 1 | 1 |
+| 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
+| 10 Settings (one row per T3 route) | `apps/web/src/routes/_chat.settings.*.tsx` | 27 | 3 | 9 | 12 | 2 | 1 |
+| 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
+| **Total** | | **170** | **30** | **71** | **51** | **8** | **10** |
+
+**Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 30 (19%), 🟡 71 (44%), ❌ 51 (32%), ➖ 8 (5%).
+Counting every 🟡 as half, Noe covers about **41%** of the T3 surface enumerated here (baseline audit earlier today: 31%).
+
+Noe uses one project bot across multiple repositories. The native runtime handles production chat,
+worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
+needs a trusted sandbox build and test service, MCP tools and interactive requests for user input.
+
+---
+
+## 1. Transports, auth, connectivity
+
+| # | T3 feature | T3 source | Noe status | Noe evidence / exact gap |
+|---|---|---|---|---|
+| 1.1 | Typed WebSocket RPC (Effect RPC, ~280 methods, streaming subscriptions) | `apps/server/src/ws.ts`, `packages/contracts/src/rpc.ts` | 🟡 | Blazor Interactive Server circuit (`/_blazor`) + SignalR hub `/hubs/noe` (`Noe.Web/Realtime/NoeRealtimeHub.cs`). No typed public RPC contract: commands are form POSTs to `/cmd/*` (`Endpoints/NoeAppEndpoints.cs`, `Projections/Live/LiveCommands.cs`), and Blazor components call services directly. Gap: a versioned client contract for third-party or mobile clients. |
+| 1.2 | HTTP API + SSE event stream | `apps/server/src/http.ts`, `eventStreamResponse.ts` | 🟡 | REST: `/api/search`, `/api/events`, `/api/doctor`, `/api/teams/*`, `/api/projects/{slug}/threads/{tree,spawn}`, workboard routes. `Noe.Web/Sse/` holds only `NoeConnectionIds.cs`; no SSE thread stream. |
+| 1.3 | Socket heartbeat / reconnect / resume | `socketHeartbeat.ts`, `apps/web/src/connection/` | ✅ | Blazor reconnect modal + `/_noe/version` auto-refresh (`wwwroot/js/noe-ui.js`, `Endpoints/NoeVersionEndpoints.cs`). |
+| 1.4 | Pairing / device approval (`pair.tsx`, `connect-agent.tsx`, `approve-agent.tsx`) | `auth/PairingGrantStore.ts`, `routes/pair.tsx` | 🟡 | Bootstrap-code exchange and invites. Missing: QR/device pairing UI and an approved-devices list. |
+| 1.5 | Session auth, DPoP-bound tokens, replay markers | `auth/dpop.ts`, `SessionStore.ts`, `replayMarkers.ts` | 🟡 | Sessions + revoke, step-up for sensitive commands. Missing: proof-of-possession token binding. |
+| 1.6 | Role-based RPC authorization | `auth/RpcAuthorization.ts` | 🟡 | The dispatcher rechecks workspace membership and thread ownership for stop, steer and compact. It audits admitted controls. Several in-process mutations still have separate authorization paths. |
+| 1.7 | Cloud relay (reach a home server from anywhere) | `apps/server/src/relay/`, `cloud.*` RPCs | ✅ (different design) | NetBird mesh with three deployment modes + private/public listeners (`src/Noe.Mesh`, `src/Noe.Vpn`). |
+| 1.8 | Peer links: multiple machines, cross-machine thread view, handoff, remote delegation | `apps/server/src/peer/**`, `peerLinks.*`, `threadHandoff.*` | 🟡 | Symmetric `noe` binary roles + mesh replication. Missing: linked-environment list, cross-machine thread browsing, handoff UI. `mesh/peers/enroll` and `revoke` are in `IsUnconfiguredCommand` (`NoeAppEndpoints.cs:509`). |
+| 1.9 | Guest share (read-only live thread + guest messages) | `guest/GuestShareService.ts`, `thread.guest-share.*` | 🟡 | Frozen snapshot shares `/s/{token}` (`Pages/Host/SharedSnapshotPage.razor`). Missing: **live** guest view, guest message submit/dismiss, `share/{id}/public-route` handler (unhandled). |
+| 1.10 | Web Push / in-app notifications | `ThreadNotificationCoordinator.tsx`, `inAppNotificationsEnabled` | ✅ | VAPID Web Push (`Noe.Web/Push/*`, `wwwroot/sw.js`). `push/subscribe` is still listed in `IsUnconfiguredCommand` although `Push/PushEndpoints.cs` handles it (stale entry, §12 S3). |
+| 1.11 | Desktop app (Electron), auto-update, quit-hold | `apps/desktop`, `desktopUpdate` | ➖ | README: no native desktop shell; PWA instead. |
+| 1.12 | Native mobile apps | `apps/mobile`, `apps/mobile-nitro` | ➖ | Mobile PWA (`wwwroot/manifest.webmanifest`, `css/t3-mobile-shell.css`). |
+
+## 2. Thread and turn lifecycle (orchestration commands)
+
+Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`, registered by `AddNoeNativeAgents` in
+`NoeServerRunner.cs`). The CodeAlta bridge is registered only when a caller injects CodeAlta model providers (compatibility tests).
+
+| # | T3 command / feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 2.1 | Create thread / new chat (`thread.create`, `chat.new`) | `orchestrationV2.ts` | ✅ | `/cmd/projects`, `/cmd/projects/{slug}/threads`, `NewProjectModal.razor`. Threads are project-scoped; no project-less chat. |
+| 2.2 | Send message / start run (`message.dispatch`, `run.created`) | | ✅ | `NoeAppState.SendMessageAsync` → durable admission (`LiveDispatch.cs`) → `NoeAgentSessionDispatcher` → `NoeAgentLoop`. Transcripts persist as JSONL under `<data>/agents/` (`NoeAgentSessionStore.cs`). |
+| 2.3 | Queue while running; edit / reorder / cancel queued | | 🟡 | Queue + discard + promote (`/cmd/threads/{id}/queue`, `/queue/{msg}/{discard,promote}`). Missing: **edit** and **reorder**. |
+| 2.4 | Steer (`queued-message.promote-to-steer`) | | ✅ | `/cmd/threads/{id}/steer`, composer steer; native dispatcher maps it to `ThreadCommandKind.Steer`. |
+| 2.5 | Interrupt / stop (`run.interrupt`, `thread.stop`, `thread.interrupt.unresponsive`) | | 🟡 | Native `NoeAgentEngine.InterruptAsync` via the dispatcher. Missing: force-stop for an unresponsive provider. |
+| 2.6 | Compaction (`compaction`, idle/background settings) | | ✅ | `/cmd/threads/{id}/compact`; native in-place compaction (`NoeAgentCompactor.cs`) + workboard watermark hook keeping soul, checklist and repo map. |
+| 2.7 | Settle / unsettle / auto-settle | | 🟡 | `/cmd/threads/{id}/settle` only. Missing: unsettle, auto-settle on merge / after N days. |
+| 2.8 | Archive / unarchive / delete (`thread.archive`, `thread.delete`) | | 🟡 | Personal archive per viewer (`NoeThreadPreference.ArchivedAt`, sidebar "Hidden" toggle, `NoeThreadArrangement.cs`). It does not change the thread for others. Missing: shared archive, delete. |
+| 2.9 | Pin / unpin / reorder pins | | 🟡 | Personal pin (`PinnedAt`, pinned rows sort first). Missing: manual pin reorder. |
+| 2.10 | Snooze / unsnooze + presets | | 🟡 | Personal snooze with fixed presets 1 h / tomorrow / next week (`NoeThreadSnooze`). Missing: configurable presets. |
+| 2.11 | Mark read/unread, visits (`thread.mark-unread`, `thread.visit`) | | ✅ | `MarkedUnread` + `SeenAt` per viewer (`Persistence/NoeThreadPreferenceStore.cs`), unread state in `InboxProject.razor`. |
+| 2.12 | Tags, groups, group icons | `ThreadGroupDialog.tsx` | ❌ | — |
+| 2.13 | Rename / regenerate title | `threadTitle.ts` | 🟡 | Personal alias only (`NoeThreadPreference.Alias`, ≤120 chars). Missing: shared rename, generated titles. |
+| 2.14 | Fork thread (`thread.fork`) | | ❌ | — |
+| 2.15 | Per-turn checkpoints + rollback / undo | `apps/server/src/checkpointing` | 🟡 | `/cmd/checkpoints/{id}/rollback` + `Noe.Agents/Checkpoints/CheckpointRollbackService.cs`. Missing: "undo this turn" in `BotStream.razor`, checkpoint diff preview. |
+| 2.16 | Model selection per thread | `ChatView.modelPick` | ✅ | Composer model picker (`VoiceComposer.razor`, `NoeTurnSelection`), validated against the workspace catalog; native engine pins provider/model on the session (`NoeAgentEngine.Select`, `store.SetModel`). |
+| 2.17 | Reasoning effort (`composer.effort`, `increase/decreaseEffort`) | `keybindings.ts` | ✅ | Composer effort control → `LiveTurnOptions.ReasoningEffort` → `NoeAgentLoop` (`low`…`xhigh`). Missing: effort keybindings. |
+| 2.18 | Runtime mode / interaction mode (plan vs build, approval policy) | | 🟡 | Composer Plan/Build toggle; native dispatcher runs plan turns with `AllowWrites: false` and `LiveDispatch` adds a plan instruction. Missing: approval-policy modes. |
+| 2.19 | Provider switch mid-thread with context handoff | | 🟡 | Picking another provider re-pins the session; the native transcript is provider-neutral. Missing: explicit handoff event/notice. |
+| 2.20 | Runtime requests: approvals & user input (`runtime-request.respond`) | | 🟡 | Needs You (`/cmd/needs-you/{id}/*`, `NeedsYouPanel.razor`, ⭐ claim/release). **Native agents have no `request_user_input` or approval tool** (`NoeAgentTools.cs`), so a running agent cannot raise one. |
+| 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Mission checklist is project-level, not per-run plan. |
+| 2.22 | Subagents tree + stop subagent | | 🟡 | Worker thread tree, spawn, `/p/{Slug}/t/{WorkerThreadId}`, swarm cancel; workers run on `NoeAgentBranchRunner`. Missing: `swarm/pause` (unhandled). |
+| 2.23 | Background work + settle | | ❌ | — |
+| 2.24 | Run output submission (`run.output.submit`) | | ❌ | — |
+| 2.25 | Link PR / issue to thread, PR watch | | ❌ | — |
+| 2.26 | Move thread workspace / adopt folder | | ❌ | — |
+| 2.27 | Takeover / handback (human drives) | — | ⭐ | `/cmd/threads/{id}/takeover|handback`. |
+| 2.28 | Typing presence | — | ⭐ | `/cmd/threads/{id}/typing`, `NoePresenceBar.razor`, `NoeTypingIndicator.razor`. |
+
+## 3. Composer and chat rendering
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 3.1 | Markdown with code fences, syntax highlight | `ChatMarkdown.tsx`, `markdown/` | ✅ | `NoeMarkdownBlock.razor`, `NoeMarkdownCodeView.razor`, `NoeMarkdownSegments.cs`. |
+| 3.2 | Math rendering (`mathRenderingEnabled`) | `settings.ts` | ❌ | — |
+| 3.3 | Tool-call / command blocks | `CommandBlock.tsx` | 🟡 | `NoeMessageRow.razor`; no collapsible command block with exit code and duration. |
+| 3.4 | Citations / cite selection (`chat.citeSelection`) | `assistantCitations.ts` | 🟡 | Quote selected transcript text into the composer (`chat-actions.js` `quoteMarkdown`, `BotStream.razor`). Missing: assistant source citations. |
+| 3.5 | Find in chat (`chat.find`, `FindBar.tsx`) | | ✅ | Mod+F find bar, Enter/Shift+Enter/F3, CSS Custom Highlight API (`wwwroot/js/chat-actions.js`). |
+| 3.6 | Turn navigation (`thread.nextTurn/previousTurn`) | | ✅ | Alt+Shift+Up/Down between user turns (`chat-actions.js` `jumpTurn`). |
+| 3.7 | Open thread at last user message | | 🟡 | Sticky stream scroll only (`noe-ui.js`). |
+| 3.8 | Attachments (images/files), paste, drag-drop | `chatAttachment.ts`, `attachments.*` | ✅ | `/upload/attachments`, `AttachmentCasStore.cs`; native wire sends images and audio (`NativeProviderWire.cs`). |
+| 3.9 | Rich composer (Tiptap): inline chips, mentions, context strip | `ComposerPromptEditorTiptap.tsx` | 🟡 | `ComposerContext.razor` menus over the plain `<textarea>` (`VoiceComposer.razor`). Missing: inline chips. |
+| 3.10 | File picker / `@file` mention | `projects.searchEntries` | ✅ | `@query` over the project's approved file list (`ComposerContextModel.cs`). |
+| 3.11 | Slash menu with skills | | ✅ | `/query` at prompt start lists built-in commands + learned project skills. |
+| 3.12 | Draft persistence | `composerDraftStore` | ✅ | `noe-ui.js` `noe-draft:` + server-side UI-state store (`Persistence/NoeUiStateStore.cs`, secret-filtered by `NoeUiSecretFilter`). |
+| 3.13 | Send variants: send & new thread, send background, send & next | `composer.send*` | 🟡 | Modes `send`, `queue`, `aside`, `steer`. Missing: send+new, background send. |
+| 3.14 | Stash composer (`composer.stash`) | | ✅ | Mod+S stash, per-project restore list (`NoePromptStashEntry`). |
+| 3.15 | Dictation / voice | `apps/web/src/speech` | ✅ ⭐ | 3-tier cascade: model audio → browser STT → HomeLab `stt-proxy`. Missing vs T3: custom words, filler removal, translate, on-device model. |
+| 3.16 | Read-aloud (TTS) | `readAloud.ts` | 🟡 | Browser `speechSynthesis` only (`chat-actions.js`). Missing: provider voices. |
+| 3.17 | Diff panel (per turn / per thread) | `DiffPanel.tsx` | ✅ | `NoeMonacoDiffEditor.razor`, `SidePaneTab.Diffs`. Missing: ignore-whitespace, layout setting, files-viewed. |
+| 3.18 | Code / file viewer & editor | `components/files` | ✅ | `NoeMonacoEditor.razor`, `SidePaneTab.Code`. |
+| 3.19 | Open in external editor | | ❌ | Web-only host; a `vscode://` deep link would be the equivalent. |
+| 3.20 | Thread popout window | `ThreadPopoutHost.tsx` | ❌ | — |
+| 3.21 | Prompt suggestions | | ❌ | — |
+| 3.22 | Right panel tabs (diff / terminal / preview / files) | `RightPanelTabs.tsx` | 🟡 | `SidePane.razor`: Checklist, Code, Diffs, Git, Routines, Soul, Terminal (with Preview), Workers. Missing: PR tab, maximize toggle. |
+
+## 4. Keyboard, command palette, navigation
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 4.1 | Command palette | `CommandPalette*.tsx` | 🟡 | `CommandPalette.razor` + `CommandPaletteCatalog.cs`: projects, threads (Mod+E), settings search (Mod+,), recents, server search. Missing: per-thread actions, themes, port forwards. |
+| 4.2 | Palette shortcut Ctrl/Cmd+K | `commandPalette.toggle` | ✅ | `wwwroot/js/noe-ui.js`. |
+| 4.3 | Chord shortcuts | — | ✅ | `g h/n/s/p` + `g <letter>` per settings section, 1.2 s chord window (`wwwroot/js/noe-shortcuts.js`, bindings from `CommandPaletteCatalog.KeyBindings`). |
+| 4.4 | User-configurable keybindings + settings page | `keybindings.ts`, `_chat.settings.keybindings.tsx` | ❌ | Fixed catalog; `?` / Mod+/ shows a read-only shortcut sheet. |
+| 4.5 | Thread jump 1–9, next/prev, recent | `thread.jump.*`, `thread.recent.*` | 🟡 | Project-level: Alt+1–9, Alt+Up/Down, Alt+\` (last visited). Missing: thread-level jump/next/prev. |
+| 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | 🟡 | Mod+B sidebar. Missing: right-panel bindings. |
+| 4.7 | Back/forward history, swipe navigation | `navigation.back/forward` | 🟡 | Mod+[ / Mod+]. Missing: swipe. |
+| 4.8 | Reopen closed view | | ❌ | — |
+| 4.9 | Saved views | `SavedViewsMenu.tsx` | ❌ | — |
+| 4.10 | Project search (`projects.searchContents`) | | ❌ | `/api/search` searches palette entities, not file contents. |
+
+## 5. Git, VCS, worktrees, pull requests, review
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 5.1 | Branch status subscription | `apps/server/src/vcs` | 🟡 | Git side-pane tab (`ProjectGitPanel.razor`, `LiveProjectGitService.cs`) shows branch, ahead/behind, changes on load and manual refresh. Missing: live push stream. |
+| 5.2 | Branch picker / switch / create ref | `BranchPicker.tsx` | ✅ | `ListBranchesAsync`, `Checkout`, `CreateBranch` (`NoeGitModels.cs`). |
+| 5.3 | Pull, auto-fetch interval, auto-pull | `automaticGitFetchInterval`, `defaultAutoPull` | 🟡 | Manual `Fetch` / `Pull`. Missing: auto-fetch, auto-pull. |
+| 5.4 | Git actions: commit / push / open PR (stacked) | `GitActionsControl.tsx` | 🟡 | Stage/unstage (all), commit, push, default-branch confirmation. Missing: open PR from the panel; `StackedPrService` still has no UI. |
+| 5.5 | Worktree create/remove, base branch picker | `vcs.createWorktree/removeWorktree` | 🟡 | `CreateWorktree` (with base branch) + `ListWorktreesAsync`, rooted at `<data>/worktrees/git-panel`. Missing: remove. |
+| 5.6 | Worktree cleanup policy | `worktreeCleanup`, `worktreeOnMerge` | ❌ | — |
+| 5.7 | Worktree setup scripts + approval | `WorktreeLayoutApprovalDialogHost.tsx` | ❌ | — |
+| 5.8 | Project scripts (run buttons) | `ProjectScriptsControl.tsx` | ❌ | — |
+| 5.9 | PR list page with filters + stats | `routes/_chat.pull-requests.tsx` | 🟡 | Settings → Reviews lists pull requests and issues with state filters, using a project credential in the workspace vault. No cross-project statistics. |
+| 5.10 | PR detail: checks, activity, artifacts, diff | `pullRequests.detail/checks/...` | 🟡 | Same component: PR detail with check runs / commit statuses. Missing: activity, artifacts, in-app diff. |
+| 5.11 | PR review: threads, reply, resolve, submit, reactions | `pullRequests.submitReview/...` | ❌ | Review panel is read-only by design; every link opens GitHub. |
+| 5.12 | PR actions: merge, update branch, revert, labels, reviewers | `pullRequests.runAction/...` | 🟡 | Server-side merge executor + `VerificationRound`. UI routes `prs/{n}/merge|update-branch|revert` remain unhandled (`IsUnconfiguredCommand`). |
+| 5.13 | AI review guide for PRs | `pullRequestReviewGuide.ts` | ❌ | — |
+| 5.14 | Source-control providers (GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo) | `packages/source-control-*` | 🟡 | GitHub (App + Enterprise API base for reviews) only. |
+| 5.15 | Clone / publish repository | | 🟡 | Attach repo to project. No clone-with-progress or publish. |
+| 5.16 | ⭐ Auto-merge with evidence + trusted policy | — | ⭐ | `VerificationRound`, `evidence_records`, policy from trusted base. |
+
+## 6. Providers, models, accounts
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 6.1 | Codex (app-server + ChatGPT auth) | `provider/Codex*` | 🟡 | Codex CLI text inference with an isolated workspace login directory. Guided ChatGPT device sign-in. No app-server transport. |
+| 6.2 | Claude Code | `provider/Claude*` | 🟡 | Claude Code CLI text inference with an isolated workspace login directory. Guided browser sign-in with a one-time code. |
+| 6.3 | Direct API: OpenAI / Anthropic / Google / Mistral / xAI | — | ✅ ⭐ | Native HTTP clients for OpenAI Chat/Responses, Anthropic, Gemini, Mistral, xAI and compatible endpoints. |
+| 6.4 | OpenCode | `packages/provider-opencode` | 🟡 | `src/Noe.Provider.OpenCode` registered but not a chat provider (compaction, doctor). |
+| 6.5 | Pi | `packages/provider-pi` | 🟡 | Same as 6.4 (`src/Noe.Provider.Pi`). |
+| 6.6 | Antigravity (ACP) | `provider/Antigravity*` | 🟡 | Same as 6.4 (`src/Noe.Provider.Antigravity`). |
+| 6.7 | Cursor | `packages/provider-cursor` | ❌ | — |
+| 6.8 | Kiro, Fx, Muse | `packages/provider-{kiro,fx,muse}` | ❌ | — |
+| 6.9 | ACP registry | `packages/provider-acp-registry` | ❌ | — |
+| 6.10 | Multiple instances per provider + load balancing | `providerInstance.ts` | 🟡 | Per-team subscriptions give multiple accounts. No weighted load balancing. |
+| 6.11 | Provider install / update / auth flows in UI | `ProviderUpdatesAction.tsx` | 🟡 | Guided sign-in and key checks in `/settings/team`. The container bundles Codex and can install Claude Code on demand. No update UI. |
+| 6.12 | Model catalog: favorites, hidden, order, custom models | `setModelFavorites`, `hiddenModels` | 🟡 | Team catalog + composer picker. Missing: favorites, ordering, hiding, custom models. |
+| 6.13 | Fallback model selection | `fallbackModelSelection` | 🟡 | Provider fallback only in the legacy adapter path (`LiveDispatch.cs`). No setting. |
+| 6.14 | Usage limits per provider, snooze when limited | `providerUsageLimits.ts` | ❌ | — |
+| 6.15 | ⭐ Per-team Vault-isolated credentials | — | ⭐ | Native engine resolves decrypted workspace providers per workspace (`NoeAgentEngine`), `Noe.Secrets` (AES-256-GCM). |
+| 6.16 | Text generators for titles / branch names / commit messages | `textGeneration/` | ❌ | — |
+
+## 7. Tools, MCP, agent-facing orchestration
+
+Native agent tool set (`NoeAgentTools.cs`): `read_file`, `list_files`, `search`, `write_file`, `edit_file`, all scoped and
+secret-redacted. There is **no shell/command tool**, no MCP bridge and no `request_user_input`.
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 7.1 | MCP servers for agents: add / import / OAuth / per-project disable | `mcp/AgentMcpServers.ts` | 🟡 | `/cmd/mcp/*`, `/settings/mcp`. **Configured servers are not exposed to native agents.** Missing: per-project disable, tool approval memory. |
+| 7.2 | MCP gateway | `McpGateway.ts` | ❌ | — |
+| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | ❌ | Workers are spawned by the bot (`FanOutDispatcher.cs` → `NoeAgentBranchRunner`), but agents get no tool to delegate or inspect threads. |
+| 7.4 | `send_to_user`, `request_secret` tools | `toolkits/message` | 🟡 | `/cmd/secrets/request-fulfill` route exists; no agent-callable tool for either. |
+| 7.5 | HTML preview / render tool | `htmlRender/` | ❌ | — |
+| 7.6 | Browser preview automation for agents | `PreviewAutomationBroker.ts` | ❌ | — |
+| 7.7 | Device/simulator tools | `toolkits/device` | ➖ | — |
+| 7.8 | Skills (enable/disable, slash menu) | `disabledSkills`, `showSkillsInSlashMenu` | ✅ ⭐ | `/api/teams/skills`, auto-learned `SKILL.md`, composer slash menu (3.11). |
+| 7.9 | Tool search / per-thread tool overrides | `toolkits/toolSearch` | ❌ | — |
+| 7.10 | Agent feedback channel | `toolkits/feedback` | ❌ | — |
+| 7.11 | Secret providers (1Password etc.) | `packages/secret-provider-*` | 🟡 | Built-in Vault only. |
+| 7.12 | ⭐ Bot Soul (standing rules captured from chat) | — | ⭐ | `LiveBotSoulStore.cs`, `RuleIntentDetector.cs`. |
+
+## 8. Automation: scheduled tasks, workflows, issues
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 8.1 | Scheduled tasks: cron / interval / once (`scheduledTasks.upsert/runNow/setEnabled`) | `scheduledTasks/Schedule.ts` | 🟡 | Routines with 5-field UTC cron and `OnWorkerComplete` triggers (`LiveRoutineStore.cs`, `BotRoutineRunnerService.cs`, `/api/teams/routines/{id}/run`). Missing: interval, one-shot, and a per-run history view. |
+| 8.2 | Webhook-triggered tasks: signed URL, filter, template, dedupe, delivery log, rotate token | `scheduledTasks/webhook*.ts` | 🟡 | Events ingress with streaming HMAC + JSON-Pointer filters (`src/Noe.Events`, `docs/events-cookbook.md`). Handlers `enable/disable/approve` are live (`LiveCommands.cs:45`). **`/cmd/webhooks/reconcile` returns 503 in live mode**: it routes through `AcknowledgeAsync` → `LiveActionAsync` `default: Unavailable` (`NoeAppEndpoints.cs:486`, `LiveAdministration.cs:125`). |
+| 8.3 | Workflows (multi-agent scripts, forge, run history, resume) | `apps/server/src/workflows/*`, `/workflows` route | 🟡 | `FanOutDispatcher.cs` + `NoeAgentBranchRunner.cs` run fan-outs. Missing: user-authored workflow definitions, a run list, and resume. |
+| 8.4 | Issues page + GitHub / Linear / Jira trackers (`issues.*`, `issueTrackers.*`) | `routes/_chat.issues.tsx`, `packages/issue-tracker-*` | ❌ | The workboard (`WorkboardEndpoints.cs`) is internal work items, not external trackers. |
+| 8.5 | Brain-dump triage into work items | — | ⭐ | `POST …/work-items/triage` (`WorkboardEndpoints.cs`). |
+| 8.6 | Home widgets (`homeWidgets.*`) | `homeWidgets.ts` | ❌ | `Home.razor` is fixed. |
+| 8.7 | Milestones | `milestones/` | ❌ | — |
+| 8.8 | Triage (`server.prepareTriage`) | `apps/server/src/triage` | 🟡 | `/cmd/findings/{id}/triage` (`NoeAppEndpoints.cs:471`). |
+| 8.9 | Events dry-run / replay / emit | — | 🟡 | Live via `LiveEventAsync`. Demo mode echoes "queued" without doing anything (`AcknowledgeAsync`, `NoeAppEndpoints.cs:1717-1733`). |
+| 8.10 | Background-activity throttling (pause on battery/lock/low power) | `BackgroundActivitySettings` | ➖ | Server-side homelab; not applicable. |
+
+## 9. Terminal, preview, devices
+
+| # | T3 feature | T3 source | Noe | Evidence / exact gap |
+|---|---|---|---|---|
+| 9.1 | Terminal: open / attach / resize / write / clear / close | `terminal/Manager.ts` | ✅ | `TerminalPane.razor` + `wwwroot/js/noe-terminal.js` + PTY tickets (`Noe.Web/Pty/*`). Attaches to sandbox PTYs. |
+| 9.2 | Multiple terminals, split h/v, next/prev, persistent per thread | `terminal.split*`, `PersistentThreadTerminals.tsx` | 🟡 | `TerminalWorkspace.razor` + `NoeTerminalLayout`: up to 8 tabs, ≤4 right/down splits per tab, ←/→ tab cycling; each pane has its own PTY ticket and inactive tabs stay mounted. Missing: persistence across side-pane tab switches / threads (the persisted side-pane state skips the Terminal tab), global keybindings. |
+| 9.3 | Terminal metadata (cwd, running command) | `subscribeTerminalMetadata` | ❌ | — |
+| 9.4 | Ghostty terminal renderer | `packages/terminal-ghostty` | ➖ | — |
+| 9.5 | In-app browser preview with URL bar, zoom, find, profiles | `preview.*` | 🟡 | `ProjectPreviewPane.razor` (Terminal tab): published sandbox previews or a typed URL in a sandboxed iframe after an explicit click, gated by `NoePreviewUrlPolicy` (https only, no credentials, no Noe origin, no loopback/private literals). Missing: zoom, find, profiles; live projections publish no previews yet. |
+| 9.6 | Preview tunnel / port forwards / discovered servers | `enablePreviewTunnel` | ❌ | Sandbox ports are not surfaced. |
+| 9.7 | Recording (key/mouse overlays) | `browserRecording*` | ❌ | — |
+| 9.8 | Device simulators | `device/*` | ➖ | — |
+| 9.9 | ⭐ Sandbox fleet: Agent 37 pool, sleep/wake, snapshots, cost | — | ⭐ | `/sandboxes`, `/cmd/sandboxes/{id}/*`, `src/Noe.Sandboxes`. `sandboxes/create` is unhandled. |
+
+## 10. Settings (one row per T3 settings route)
+
+The 16 Settings sections cover Team & Models, Voice, Repositories, Reviews, Vault, Policy, Skills,
+MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recoverability and Onboarding.
+
+| # | T3 route (`apps/web/src/routes/_chat.settings.*.tsx`) | Noe | Exact gap |
+|---|---|---|---|
+| 10.1 | `general` | 🟡 | Workspace name only. |
+| 10.2 | `appearance` (theme, fonts, smoothing, chat width, row layout) | 🟡 | Dark only by product choice. Layout and typography preferences are fixed. |
+| 10.3 | `chat` (send shortcut, follow-up, streaming, rich text) | ❌ | — |
+| 10.4 | `providers` | 🟡 | `/settings/team` subscriptions + model defaults. |
+| 10.5 | `keybindings` | ❌ | Read-only shortcut sheet only (4.4). |
+| 10.6 | `voice` | ✅ | `/settings/voice`. |
+| 10.7 | `secrets` | ✅ | `/settings/vault`. |
+| 10.8 | `access` (pairing, device approval) | 🟡 | `/settings/members` (invites, roles, sessions). |
+| 10.9 | `connections` (peer links) | ❌ | See 1.8. |
+| 10.10 | `devices` | ➖ | — |
+| 10.11 | `projects` (per-project overrides) | 🟡 | `/settings/repositories`. |
+| 10.12 | `source-control` | 🟡 | GitHub App onboarding and a project-scoped GitHub token in Settings → Reviews. |
+| 10.13 | `integrations` (issue trackers) | ❌ | — |
+| 10.14 | `tools` (MCP, agent tools) | ✅ | `/settings/mcp`, `/settings/skills` (see 7.1: not yet used by native agents). |
+| 10.15 | `scheduled-tasks` | 🟡 | Routines in the project side pane, not settings. |
+| 10.16 | `threads` (confirmations, auto-settle) | ❌ | — |
+| 10.17 | `worktrees` | ❌ | — |
+| 10.18 | `diffs` | ❌ | — |
+| 10.19 | `browser` | ❌ | — |
+| 10.20 | `storage` | 🟡 | Recoverability page + `BackupService`/`RestoreDrillRunner`. `/cmd/backup/create` and `/cmd/backup/drill` return 503 in live mode. |
+| 10.21 | `diagnostics` | 🟡 | `/api/doctor` (owner only), `noe doctor` CLI. |
+| 10.22 | `maintenance` | ❌ | — |
+| 10.23 | `archived` | ❌ | Personal archive exists in the sidebar (2.8); no settings page. |
+| 10.24 | `labs` / `beta` | ❌ | — |
+| 10.25 | `snap-shot` | ❌ | — |
+| 10.26 | `about`, `open-source-licenses` | ➖ | `THIRD_PARTY_NOTICES.md`, `docs/licenses-inventory.json`. Not in UI. |
+| 10.27 | ⭐ `policy` (freeze, auto-merge, rules) | ⭐ | `/settings/policy`. |
+
+## 11. Usage, observability, storage
+
+| # | T3 feature | Noe | Evidence / exact gap |
+|---|---|---|---|
+| 11.1 | Usage page: tokens / cost / limits by day / week / month / quarter (`/usage`, `usage.*` keybindings) | 🟡 | `/analytics` + CSV/JSONL export (`NoeAppEndpoints.cs` `AnalyticsCsvExportPattern`), `NoeCostChip.razor`, `/fleet` spend. Missing: provider rate-limit view, per-model aliases, and price overrides (`usagePriceOverrides`). |
+| 11.2 | Per-thread usage in details panel (`threadDetailsUsageEnabled`) | 🟡 | `NoeCostChip.razor`. |
+| 11.3 | OTLP export (traces, metrics, logs) | ❌ | — |
+| 11.4 | Resource telemetry (CPU / RAM history per process) | 🟡 | `/fleet` utilization (`FleetDashboard.razor`). |
+| 11.5 | Storage cleanup (artifacts / logs / worktrees after N days) | ❌ | — |
+| 11.6 | Database vacuum / reclaim | ❌ | — |
+| 11.7 | Audit log | ⭐ | `/audit` + export. |
+| 11.8 | Recoverability / ledger reconcile | ⭐ | `/recoverability`, `/cmd/ledger/*`, `/cmd/recoverability/*`. |
+
+---
+
+## 12. Noe code review: runtime and simplification findings
+
+Ranked by impact. Each can be acted on independently of the parity rows.
+
+### R1 (runtime, highest): native agents can read and edit files but cannot act
+- `NoeAgentTools.ExecuteAsync` dispatches only `read_file`, `list_files`, `search`, `write_file`, `edit_file`.
+- No shell/command tool, so agents cannot build, test, run git, or verify their own edits. Fan-out workers
+  (`NoeAgentBranchRunner`) inherit the same limit.
+- No MCP bridge (7.1), no `request_user_input` / approvals (2.20), no orchestrator tools (7.3).
+- Fix: add a sandbox-scoped `run_command` (first implement authorized build/test actions in the guest and bind each checkout to a workspace), then MCP tool exposure,
+  then a Needs-You-backed `request_user_input`. Effort: M for `run_command` with policy; M for MCP.
+
+### R2. Provider setup
+
+The native provider selector routes direct API requests to the HTTP clients and CLI subscriptions to
+workspace-specific account directories. CLI inference requires an installed executable and a workspace
+login or credential. `ProviderConnect.razor` drives native login and API model discovery.
+Sign-in checks for an installed command, successful exit and a workspace login file.
+Ongoing account health and provider quota checks remain open.
+
+### S1: three provider stacks, one serves chat
+- Native engine (chat, workers, compaction hook) ← production.
+- CodeAlta bridge + `src/upstream/codealta` closure ← compatibility tests only.
+- `Noe.Providers`, `Noe.Provider.{OpenCode,Pi,Antigravity}` ← compaction adapters and doctor probes.
+- Proposal: finish R2, move compaction and doctor probes to `INoeModelClient`, then delete the CodeAlta bridge,
+  the vendored closure and the unused Noe adapters with their replay tests. Effort: L. Largest LOC and maintenance payoff.
+
+### S2: Demo/seeded code paths inside production handlers
+- `Projections/SeededNoeProjectionReader.cs`, `SeededDemoModels.cs`, `Streaming/NoeDemoState.cs`, `IsDemo` branches in
+  `Endpoints/NoeAppEndpoints.cs`, `ISeededDemoMutator` fallbacks in `NoeAppState`.
+- Demo mode reports success for actions that do nothing live (`AcknowledgeAsync`, `NoeAppEndpoints.cs:1717`; `FallbackAsync`, `:526`),
+  hiding the live 503s in §8.2 and §10.20.
+- Proposal: move the seeded reader to a test-only assembly; delete `IsDemo` from handlers. Effort: M.
+
+### S3: Command routing spread over several places, with aliases
+- `/cmd/*` is registered in `NoeAppEndpoints.cs`, `LiveCommands.cs`, `Pty/PtyEndpoints.cs`, `Push/PushEndpoints.cs`, plus the
+  `FallbackAsync` catch-all with a hand-maintained `IsUnconfiguredCommand` list (`NoeAppEndpoints.cs:509`) that is already stale
+  (`push/subscribe`, `pty/tickets`).
+- Duplicate aliases: `/cmd/secrets` + `/cmd/secrets/set`; `/cmd/share/*` + `/cmd/shares/*`; `members/*` + `workspace/members/*`;
+  `sessions/{id}/revoke` + `settings/sessions/{id}/revoke`.
+- Proposal: one static command table (route, role, step-up, handler) with one canonical path each. Effort: M.
+
+### S4: Blazor bypasses the command layer
+- `NoeAppState` (1,775 LOC, plus `NoeAppState.Persistence.cs`) calls dispatcher, workboard, Needs You and mutator services
+  directly; HTTP `/cmd/*` adds role checks, step-up, audit and publish. The new git panel adds another direct path
+  (`INoeProjectGitService.RunAsync`), which takes a `ViewerContext` but bypasses `/cmd` audit.
+- Proposal: route Blazor actions through the same in-process command handlers. Effort: M–L.
+
+### S5: Web-layer SQLite writers bypass the single-writer actor
+- `Projections/Live/SqliteLiveWorkspaceStore.cs` writes `noe.db` with its own connection and `synchronous=NORMAL`, while README
+  foundation 2 promises `synchronous=FULL` single-writer group commit (`Noe.Data/Writers/SqliteWriterActor.cs`).
+- The new UI-state store adds a separate `ui-state.db` (`Persistence/NoeUiStateStore.cs`) with coalesced writes; that is fine for
+  preferences but should be documented as a non-authoritative durability class.
+- Proposal: route `app_*` writes through `ISqliteWriteExecutor`. Effort: M.
+
+### S6: Polling where the design promises push
+- `/_noe/version` polls every 60 s (`noe-ui.js` `VERSION_POLL_MS`); push `build.changed` over the connected SignalR hub.
+- Git panel status is load/refresh only (5.1); push branch/dirty changes when an agent writes. Effort: S each.
+- (Both chat adapters still poll the settled receipt on interruption.)
+
+### S7: Large files that slow change
+| File | LOC | Suggested split |
+|---|---|---|
+| `Noe.Web/Endpoints/NoeAppEndpoints.cs` | 2,530 | Falls out of S3. |
+| `Noe.Web/Blazor/State/NoeAppState.cs` | 1,775 | Read model vs actions (S4). |
+| `Noe.Web/Blazor/Components/VoiceComposer.razor` | 1,334 | Voice capture vs composer vs model/effort controls. |
+| `Noe.Web/Blazor/Components/SidePane.razor` | 987 | One component per `SidePaneTab`. |
+| `Noe.Host/Agents/Providers/NativeProviderWire.cs` | 933 | One writer/decoder per wire API. |
+
+### S8: Dead or unwired UI affordances
+- Buttons whose commands are unhandled (`IsUnconfiguredCommand`): sandbox create, mesh enroll/revoke, share public-route,
+  swarm pause, PR merge/update-branch/revert.
+- Live-mode 503s: `/cmd/backup/create`, `/cmd/backup/drill`, `/cmd/webhooks/reconcile`.
+
+---
+
+## 13. Remaining gaps, prioritized
+
+1. **Agent `run_command` tool** with sandbox/policy gating (R1). Without it the native runtime cannot verify work.
+2. **Provider setup**: ongoing account health checks and provider updates (R2, 6.1–6.3).
+3. **MCP tools + `request_user_input` for native agents** (7.1, 2.20).
+4. **Review detail**: activity, artifacts and in-app diffs (5.9–5.10, 10.12).
+5. **PR actions**: open PR from the git panel; merge / update-branch / revert handlers (5.4, 5.12).
+6. **Shared authorization and audit for in-process actions** (S4, 1.6).
+7. **Queued message edit + reorder** (2.3); unsettle / auto-settle (2.7); per-turn undo (2.15).
+8. **Configurable keybindings** + thread-level jump/next/prev + palette thread actions (4.1, 4.4, 4.5).
+9. Terminal persistence across tabs/threads + metadata (9.2, 9.3); preview publishing from live sandboxes (9.5, 9.6).
+10. **Orchestrator MCP** for agents (7.3); issue trackers (8.4); scheduled-task interval/one-shot/history (8.1).
+11. Wire **backup create/drill** and **webhooks reconcile** live handlers (10.20, 8.2).
+12. Lower priority: fork, tags/groups, math, citations, popout, saved views, worktree cleanup/setup/scripts, OTLP,
+    storage cleanup, more source-control hosts and providers (2.12, 2.14, 3.2, 3.20, 4.9, 5.6–5.8, 11.3–11.6, 5.14, 6.7–6.9).

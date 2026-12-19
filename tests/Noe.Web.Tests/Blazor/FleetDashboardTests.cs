@@ -147,96 +147,30 @@ public sealed partial class FleetDashboardTests
     }
 
     [Fact]
-    public async Task FleetDashboard_HttpClientSnapshot_FetchesAndRendersLiveJsonPayload()
+    public async Task FleetDashboard_EmbeddedRender_UsesSectionHeadingWithoutPageChrome()
     {
-        const string snapshotJson = """
-            {
-              "capturedAt": "2026-12-19T15:30:00Z",
-              "todaySpendUsd": 99.50,
-              "thirtyDaySpendUsd": 640.25,
-              "servers": [
-                {
-                  "serverId": "srv-omega",
-                  "hostname": "omega",
-                  "role": "gpu-worker",
-                  "status": "online",
-                  "uptimeSeconds": 90061,
-                  "runningThreads": 27,
-                  "queuedThreads": 4,
-                  "activeSandboxes": 9,
-                  "cpuPercent": 88.4,
-                  "ramUsedGb": 96.0,
-                  "ramTotalGb": 128.0,
-                  "diskUsedGb": 1200.0,
-                  "diskTotalGb": 2000.0,
-                  "load1m": 6.42
-                },
-                {
-                  "serverId": "srv-beta",
-                  "hostname": "beta",
-                  "role": "edge",
-                  "status": "degraded",
-                  "uptime": "4d 11h",
-                  "runningThreads": 11,
-                  "queuedThreads": 2,
-                  "activeSandboxes": 3,
-                  "cpuPercent": 74.0,
-                  "ramUsedGb": 24.0,
-                  "ramTotalGb": 64.0,
-                  "diskUsedGb": 300.0,
-                  "diskTotalGb": 1000.0,
-                  "load1m": 3.15
-                }
-              ],
-              "spendByTool": [
-                { "tool": "Agent37", "todayUsd": 61.20, "thirtyDayUsd": 385.10, "requests": 910, "totalTokens": 31200000 },
-                { "tool": "T3 Code", "todayUsd": 38.30, "thirtyDayUsd": 255.15, "requests": 640, "totalTokens": 19500000 }
-              ],
-              "spendByModel": [
-                { "provider": "anthropic", "model": "claude-opus-4-6", "requests": 910, "totalTokens": 31200000, "costUsd": 385.10 },
-                { "provider": "openai", "model": "gpt-5.4", "requests": 640, "totalTokens": 19500000, "costUsd": 255.15 }
-              ]
-            }
-            """;
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
 
-        var requestedPaths = new List<string>();
-        using var handler = new StubHttpMessageHandler(req =>
-        {
-            requestedPaths.Add(req.RequestUri?.AbsolutePath ?? string.Empty);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(snapshotJson, Encoding.UTF8, "application/json")
-            };
-        });
-        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:5000/") };
+        var standalone = await RenderAsync(provider);
+        Assert.Contains("class=\"noe-blz-page noe-fleet\"", standalone, StringComparison.Ordinal);
+        Assert.Contains("<h1>Fleet &amp; Spend</h1>", standalone, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-embedded", standalone, StringComparison.Ordinal);
 
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton(httpClient);
-        await using var provider = services.BuildServiceProvider();
+        var embedded = await RenderAsync(provider, new Dictionary<string, object?> { [nameof(FleetDashboard.Embedded)] = true });
+        Assert.Contains("class=\"noe-fleet\"", embedded, StringComparison.Ordinal);
+        Assert.Contains("data-embedded=\"true\"", embedded, StringComparison.Ordinal);
+        Assert.Contains("<h2>Fleet &amp; Spend</h2>", embedded, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1", embedded, StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-blz-page", embedded, StringComparison.Ordinal);
+        Assert.Contains("data-fleet-spend-form", embedded, StringComparison.Ordinal);
 
-        var html = await RenderAsync(provider);
-        var text = Text(html);
-
-        AssertZeroDatastarAndKanban(html);
-        Assert.Contains(FleetDashboard.SnapshotEndpoint, requestedPaths);
-        Assert.Contains("data-mode=\"live\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-server=\"omega\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-server=\"beta\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-running-threads=\"27\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-running-threads=\"11\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-level=\"hot\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-level=\"warn\"", html, StringComparison.Ordinal);
-        Assert.Contains("$99.50", text, StringComparison.Ordinal);
-        Assert.Contains("$640.25", text, StringComparison.Ordinal);
-        Assert.Contains("1d 01h", text, StringComparison.Ordinal);
-        Assert.Contains("6.42", text, StringComparison.Ordinal);
+        // PageTitle is only emitted standalone: the source keeps it behind the Embedded guard.
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Noe.Web", "Blazor", "Pages", "FleetDashboard.razor"));
+        Assert.Matches(@"@if \(!Embedded\)\s*\{\s*<PageTitle>", source);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LiveContractRendersMonthSourcesProvidersAndDailyBars(bool camelCase)
+    [Fact]
+    public async Task LiveContractRendersMonthSourcesProvidersAndDailyBars()
     {
         var now = new DateTimeOffset(2026, 3, 10, 15, 30, 0, TimeSpan.Zero);
         SpendBreakdownItemDto[] rows =
@@ -251,15 +185,12 @@ public sealed partial class FleetDashboardTests
             [new("n1", "omega", "worker", true, 10, 1024, 4096, 15, 50, 1, 7, 3, 2, 600, now),
              new("n2", "beta", "worker", false, 0, 0, 4096, 15, 50, 0, 12, 0, 0, 600, now)],
             rows, rows, trend);
-        var json = camelCase ? JsonSerializer.Serialize(snapshot, NoeJsonConventions.Options)
-            : JsonSerializer.Serialize(snapshot);
-        using var client = new HttpClient(new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        })) { BaseAddress = new Uri("http://localhost/") };
-        await using var provider = new ServiceCollection().AddLogging().AddSingleton(client).BuildServiceProvider();
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
 
-        var html = Text(await RenderAsync(provider));
+        var html = Text(await RenderAsync(provider, new Dictionary<string, object?>
+        {
+            [nameof(FleetDashboard.InitialSnapshot)] = FleetDashboard.FromSnapshot(snapshot)
+        }));
         Assert.Contains("Updated 15:30:00 UTC", html);
         Assert.Contains("1 online · 7 active threads", html);
         Assert.Contains("data-server=\"omega\"", html);
@@ -279,39 +210,6 @@ public sealed partial class FleetDashboardTests
         Assert.Equal(9, Regex.Count(html, """<rect [^>]*height="30" """));
         Assert.Contains("""<rect x="290" y="0" width="8" height="50" """, html);
         Assert.Contains("2026-03-10 · $12.50", html);
-    }
-
-    [Fact]
-    public async Task RealtimeBurstRefreshesImmediatelyAndOnceMoreAfterCooldown()
-    {
-        await using var broker = new NoeRealtimeBroker();
-        int requests = 0;
-        var leading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var trailing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
-        {
-            if (Interlocked.Increment(ref requests) == 1) leading.TrySetResult();
-            else trailing.TrySetResult();
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
-        })) { BaseAddress = new Uri("http://localhost/") };
-        await using var provider = new ServiceCollection().AddLogging().AddSingleton(client)
-            .AddSingleton<INoeRealtimeBroker>(broker).BuildServiceProvider();
-        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
-        await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<FleetDashboard>(
-            ParameterView.FromDictionary(new Dictionary<string, object?>
-            {
-                [nameof(FleetDashboard.RealtimeWorkspaceId)] = SeededIds.Workspace,
-                [nameof(FleetDashboard.InitialSnapshot)] = FleetDashboard.CreateBaselinePreview()
-            })));
-
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        for (int i = 0; i < 20; i++)
-            await broker.PublishLocalAsync(new(0, FleetDashboard.FleetUpdatedEventName, SeededIds.Workspace,
-                null, null, "{}", DateTimeOffset.UtcNow));
-        await leading.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        await trailing.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.True(timer.Elapsed >= TimeSpan.FromMilliseconds(1450));
-        Assert.Equal(2, Volatile.Read(ref requests));
     }
 
     [Fact]
@@ -355,134 +253,6 @@ public sealed partial class FleetDashboardTests
     }
 
     [Fact]
-    public async Task FleetDashboard_CreateSpendRequest_IncludesCsrfHeaderOriginAndPayload()
-    {
-        var draft = new FleetDashboard.FleetSpendLogDraft
-        {
-            Tool = "T3 Code",
-            Provider = "anthropic",
-            Model = "claude-opus-4-6",
-            CostUsd = 2.75m,
-            InputTokens = 55_000,
-            OutputTokens = 14_000,
-            Requests = 3,
-            Server = "gamma",
-            Note = "Fleet UI implementation"
-        };
-
-        using var request = FleetDashboard.CreateSpendRequest(
-            new Uri("http://localhost:5000/api/fleet/spend"),
-            draft,
-            new Uri("http://localhost:5000/"),
-            "noe-session=abc123");
-
-        Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Equal("/api/fleet/spend", request.RequestUri?.AbsolutePath);
-        Assert.True(request.Headers.TryGetValues(FleetDashboard.CsrfHeaderName, out var csrfValues));
-        Assert.Equal("1", Assert.Single(csrfValues));
-        Assert.True(request.Headers.TryGetValues("Origin", out var originValues));
-        Assert.Equal("http://localhost:5000", Assert.Single(originValues));
-        Assert.True(request.Headers.TryGetValues("Cookie", out var cookieValues));
-        Assert.Equal("noe-session=abc123", Assert.Single(cookieValues));
-
-        Assert.NotNull(request.Content);
-        var json = await request.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        Assert.Equal("T3 Code", root.GetProperty("tool").GetString());
-        Assert.Equal("T3 Code", root.GetProperty("source").GetString());
-        Assert.Equal("anthropic", root.GetProperty("provider").GetString());
-        Assert.Equal("claude-opus-4-6", root.GetProperty("model").GetString());
-        Assert.Equal(2.75m, root.GetProperty("costUsd").GetDecimal());
-        Assert.Equal(55_000L, root.GetProperty("inputTokens").GetInt64());
-        Assert.Equal(14_000L, root.GetProperty("outputTokens").GetInt64());
-        Assert.Equal(3, root.GetProperty("requests").GetInt32());
-    }
-
-    [Fact]
-    public async Task FleetDashboard_RealtimeFleetUpdatedEvent_RefreshesRenderedMarkup()
-    {
-        await using var broker = new NoeRealtimeBroker();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<INoeRealtimeBroker>(broker);
-        await using var provider = services.BuildServiceProvider();
-
-        var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
-        await using var renderer = new HtmlRenderer(provider, loggerFactory);
-
-        var root = await renderer.Dispatcher.InvokeAsync(async () =>
-        {
-            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
-            {
-                [nameof(FleetDashboard.RealtimeWorkspaceId)] = SeededIds.Workspace
-            });
-            return await renderer.RenderComponentAsync<FleetDashboard>(parameters);
-        });
-
-        // Wait briefly for the subscription to attach to the broker.
-        for (var i = 0; i < 40 && broker.ActiveSubscriptionCount == 0; i++)
-        {
-            await Task.Delay(15);
-        }
-
-        Assert.True(broker.ActiveSubscriptionCount >= 1, "Expected FleetDashboard to subscribe to INoeRealtimeBroker.");
-
-        const string updatedPayload = """
-            {
-              "todaySpendUsd": 144.80,
-              "thirtyDaySpendUsd": 910.00,
-              "servers": [
-                {
-                  "serverId": "srv-sigma",
-                  "hostname": "sigma",
-                  "role": "worker",
-                  "status": "online",
-                  "uptime": "7d 02h",
-                  "runningThreads": 31,
-                  "queuedThreads": 2,
-                  "activeSandboxes": 8,
-                  "cpuPercent": 62.5,
-                  "ramUsedGb": 48.0,
-                  "ramTotalGb": 128.0,
-                  "diskUsedGb": 400.0,
-                  "diskTotalGb": 2000.0,
-                  "load1m": 2.90
-                }
-              ],
-              "spendByTool": [
-                { "tool": "Agent37", "todayUsd": 144.80, "thirtyDayUsd": 910.00, "requests": 1200, "totalTokens": 42000000 }
-              ]
-            }
-            """;
-
-        await broker.PublishLocalAsync(new NoeRealtimeEvent(
-            0,
-            FleetDashboard.FleetUpdatedEventName,
-            SeededIds.Workspace,
-            null,
-            null,
-            updatedPayload,
-            DateTimeOffset.UtcNow));
-
-        var rendered = string.Empty;
-        for (var i = 0; i < 50; i++)
-        {
-            rendered = await renderer.Dispatcher.InvokeAsync(() => root.ToHtmlString());
-            if (rendered.Contains("data-server=\"sigma\"", StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            await Task.Delay(20);
-        }
-
-        Assert.Contains("data-server=\"sigma\"", rendered, StringComparison.Ordinal);
-        Assert.Contains("data-running-threads=\"31\"", rendered, StringComparison.Ordinal);
-        Assert.Contains("$144.80", Text(rendered), StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void FleetDashboard_RazorSource_DeclaresFleetRouteAndInteractiveServerMode()
     {
         var razorPath = Path.Combine(FindRepoRoot(), "src", "Noe.Web", "Blazor", "Pages", "FleetDashboard.razor");
@@ -491,6 +261,8 @@ public sealed partial class FleetDashboardTests
         var source = File.ReadAllText(razorPath);
         Assert.Contains("@page \"/fleet\"", source, StringComparison.Ordinal);
         Assert.DoesNotMatch(DatastarPattern(), source);
+        // The page reads FleetTelemetryService directly: no loopback HTTP to its own public URL.
+        Assert.DoesNotContain("HttpClient", source, StringComparison.Ordinal);
 
         var appRazor = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Noe.Web", "Blazor", "App.razor"));
         Assert.Contains("@rendermode=\"InteractiveServer\"", appRazor, StringComparison.Ordinal);
@@ -748,12 +520,6 @@ public sealed partial class FleetDashboardTests
             hue += 360.0;
 
         return (chroma, hue);
-    }
-
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responder(request));
     }
 
     [GeneratedRegex(@"data-on[:-]|data-bind|data-signals|datastar|/sse/app", RegexOptions.IgnoreCase)]

@@ -1,0 +1,558 @@
+@inherits NoeComponentBase
+@* T3-style composer context: @file mentions over the project's approved files, a slash menu with built-in commands
+   and learned skills, and a per-project prompt stash (Mod+S). Works through the composer's Text / TextChanged
+   value callback and OnAttach; keyboard navigation comes from composer-context.js (capture-phase keydown on the
+   composer form) so the composer's own Enter-to-send never fires while a menu is open. *@
+<div class="noe-ctx" data-noe-ctx @ref="_root">
+    @if (MenuOpen)
+    {
+        <div id="@_menuId"
+             class="noe-vcomposer__popover noe-ctx__menu"
+             data-noe-ctx-menu="open"
+             data-kind="@(_trigger.Kind == NoeComposerTriggerKind.File ? "file" : "slash")"
+             role="listbox"
+             aria-label="@MenuLabel">
+            <div class="noe-vcomposer__pickhead">
+                <span class="noe-vcomposer__menutitle">@MenuLabel</span>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close menu"
+                        @onclick="CloseMenu">
+                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                </button>
+            </div>
+
+            @if (_trigger.Kind == NoeComposerTriggerKind.File)
+            {
+                @if (_loadingFiles && _files is null)
+                {
+                    <span class="noe-faint noe-ctx__empty" aria-live="polite">Loading project files…</span>
+                }
+                else if (_fileResults.Count == 0)
+                {
+                    <span class="noe-faint noe-ctx__empty" aria-live="polite">@FileEmptyMessage</span>
+                }
+                else
+                {
+                    <ul class="noe-ctx__list">
+                        @for (int i = 0; i < _fileResults.Count; i++)
+                        {
+                            var index = i;
+                            var path = _fileResults[i];
+                            var selected = index == _active;
+                            var split = path.LastIndexOf('/');
+                            <li class="noe-ctx__row @(selected ? "is-active" : null)" role="option" aria-selected="@(selected ? "true" : "false")"
+                                id="@($"{_menuId}-{index}")" data-path="@path" @key="path">
+                                <button type="button" class="noe-ctx__pick noe-blz-touch" title="@($"Mention {path}")"
+                                        @onclick="() => PickFileAsync(path)">
+                                    <NoeIcon Name="file-code" Size="NoeSize.Xs" />
+                                    <span class="noe-ctx__name noe-blz-mono">@(split >= 0 ? path[(split + 1)..] : path)</span>
+                                    <span class="noe-ctx__dir noe-faint noe-blz-mono">@(split > 0 ? path[..split] : null)</span>
+                                </button>
+                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__attach"
+                                        aria-label="@($"Attach contents of {path}")" title="Attach contents (Tab)"
+                                        disabled="@(OnAttach.HasDelegate ? null : "disabled")"
+                                        @onclick="() => AttachFileAsync(path)">
+                                    <NoeIcon Name="plus" Size="NoeSize.Xs" />
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                }
+            }
+            else
+            {
+                @if (_slashResults.Count == 0)
+                {
+                    <span class="noe-faint noe-ctx__empty" aria-live="polite">No matching commands or skills.</span>
+                }
+                else
+                {
+                    <ul class="noe-ctx__list">
+                        @for (int i = 0; i < _slashResults.Count; i++)
+                        {
+                            var index = i;
+                            var item = _slashResults[i];
+                            var selected = index == _active;
+                            <li class="noe-ctx__row @(selected ? "is-active" : null)" role="option" aria-selected="@(selected ? "true" : "false")"
+                                id="@($"{_menuId}-{index}")" data-slash="@item.Insert" data-skill="@(item.IsSkill ? "true" : "false")" @key="item.Insert">
+                                <button type="button" class="noe-ctx__pick noe-blz-touch" title="@item.Description"
+                                        @onclick="() => PickSlashAsync(item)">
+                                    <NoeIcon Name="@item.Icon" Size="NoeSize.Xs" />
+                                    <span class="noe-ctx__name noe-blz-mono">@item.Label</span>
+                                    <span class="noe-ctx__dir noe-faint">@item.Description</span>
+                                    @if (item.IsSkill)
+                                    {
+                                        <span class="noe-chip noe-ctx__tag">skill</span>
+                                    }
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                }
+            }
+
+            <p class="noe-ctx__keys noe-faint" aria-hidden="true">
+                <span><kbd class="noe-kbd">↑</kbd><kbd class="noe-kbd">↓</kbd> move</span>
+                <span><kbd class="noe-kbd">Enter</kbd> insert</span>
+                @if (_trigger.Kind == NoeComposerTriggerKind.File && OnAttach.HasDelegate)
+                {
+                    <span><kbd class="noe-kbd">Tab</kbd> attach</span>
+                }
+                <span><kbd class="noe-kbd">Esc</kbd> close</span>
+            </p>
+        </div>
+    }
+    else if (_stashOpen)
+    {
+        <div id="@_stashId"
+             class="noe-vcomposer__popover noe-ctx__menu noe-ctx__stash"
+             data-noe-ctx-menu="open"
+             data-kind="stash"
+             role="listbox"
+             aria-label="Stashed prompts">
+            <div class="noe-vcomposer__pickhead">
+                <span class="noe-vcomposer__menutitle">Stashed prompts</span>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close stash"
+                        @onclick="CloseStash">
+                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                </button>
+            </div>
+            @if (_stash.Count == 0)
+            {
+                <span class="noe-faint noe-ctx__empty">Nothing stashed. Press <kbd class="noe-kbd">Ctrl</kbd>+<kbd class="noe-kbd">S</kbd> in the composer to set a prompt aside.</span>
+            }
+            else
+            {
+                <ul class="noe-ctx__list">
+                    @for (int i = 0; i < _stash.Count; i++)
+                    {
+                        var index = i;
+                        var entry = _stash[i];
+                        var selected = index == _active;
+                        <li class="noe-ctx__row @(selected ? "is-active" : null)" role="option" aria-selected="@(selected ? "true" : "false")"
+                            id="@($"{_stashId}-{index}")" data-stash-id="@entry.Id" @key="entry.Id">
+                            <button type="button" class="noe-ctx__pick noe-blz-touch" title="Restore into the composer"
+                                    @onclick="() => RestoreAsync(entry.Id)">
+                                <NoeIcon Name="clock" Size="NoeSize.Xs" />
+                                <span class="noe-ctx__snippet">@NoeComposerContext.Snippet(entry.Prompt)</span>
+                                <span class="noe-ctx__dir noe-faint noe-num">@entry.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+                            </button>
+                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__attach"
+                                    aria-label="Delete stashed prompt" title="Delete"
+                                    @onclick="() => DeleteStashAsync(entry.Id)">
+                                <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
+    @if (_stash.Count > 0 || !string.IsNullOrWhiteSpace(Text))
+    {
+        <div class="noe-ctx__strip" role="group" aria-label="Prompt stash">
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__stashbtn"
+                    data-action="stash"
+                    disabled="@(Disabled || string.IsNullOrWhiteSpace(Text) ? "disabled" : null)"
+                    title="Stash this prompt (Ctrl/⌘+S)"
+                    @onclick="StashAsync">
+                <NoeIcon Name="layers" Size="NoeSize.Xs" />
+                <span>Stash</span>
+            </button>
+            @if (_stash.Count > 0)
+            {
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__badge @(_stashOpen ? "is-active" : null)"
+                        data-prompt-stash-badge="true"
+                        aria-expanded="@(_stashOpen ? "true" : "false")"
+                        aria-controls="@_stashId"
+                        @onclick="ToggleStash">
+                    <span class="noe-num">@_stash.Count</span><span>stashed</span>
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly TimeSpan FileCacheLifetime = TimeSpan.FromSeconds(60);
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Navigation,
+        NoeStateArea.Soul,
+        NoeStateArea.Teams
+    };
+    private const string Module = "/js/composer-context.js";
+
+    private readonly string _menuId = "noe-ctx-menu-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly string _stashId = "noe-ctx-stash-" + Guid.NewGuid().ToString("N")[..8];
+    private ElementReference _root;
+    private DotNetObjectReference<ComposerContext>? _self;
+    private NoeComposerTrigger _trigger = NoeComposerTrigger.None;
+    private IReadOnlyList<string> _fileResults = [];
+    private IReadOnlyList<NoeComposerSlashItem> _slashResults = [];
+    private IReadOnlyList<NoePromptStashEntry> _stash = [];
+    private IReadOnlyList<string>? _files;
+    private HashSet<string>? _approved;
+    private string? _filesScope;
+    private DateTimeOffset _filesLoadedAt;
+    private bool _loadingFiles;
+    private string? _dismissedText;
+    private bool _stashOpen;
+    private int _active;
+    private string _scope = string.Empty;
+    private bool _bound;
+
+    /// <summary>The composer's current text (the caret is taken to be at its end).</summary>
+    [Parameter] public string Text { get; set; } = string.Empty;
+
+    /// <summary>The composer's input value callback: receives the full new text after an insert, stash or restore.</summary>
+    [Parameter] public EventCallback<string> TextChanged { get; set; }
+
+    /// <summary>Receives a capped, secret-checked file attachment for a mentioned project file.</summary>
+    [Parameter] public EventCallback<NoeComposerAttachment> OnAttach { get; set; }
+
+    /// <summary>Built-in slash commands listed before skills.</summary>
+    [Parameter] public IReadOnlyList<NoeComposerSlashCommand>? Commands { get; set; }
+
+    /// <summary>Menus stay closed (e.g. while recording voice).</summary>
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Explicit approved file list (tests); otherwise loaded from <see cref="INoeProjectFileService"/>.</summary>
+    [Parameter] public IReadOnlyList<string>? Files { get; set; }
+
+    /// <summary>Explicit stash entries (tests); otherwise loaded from browser storage for the project.</summary>
+    [Parameter] public IReadOnlyList<NoePromptStashEntry>? InitialStash { get; set; }
+
+    [Parameter] public bool StashInitiallyOpen { get; set; }
+
+    public bool MenuOpen => !Disabled && _trigger.Kind != NoeComposerTriggerKind.None
+        && !string.Equals(_dismissedText, Text, StringComparison.Ordinal);
+
+    public IReadOnlyList<NoePromptStashEntry> Stash => _stash;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private string MenuLabel => _trigger.Kind == NoeComposerTriggerKind.File ? "Project files" : "Commands & skills";
+
+    private string FileEmptyMessage =>
+        State.FocusedProject is null && Files is null ? "Open a project to mention its files."
+        : _files is { Count: 0 } ? "No readable files in this project's repositories."
+        : "No matching project files.";
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _scope = State.ProjectScope;
+        if (InitialStash is not null)
+            _stash = NoeComposerContext.Sanitize(InitialStash);
+        _stashOpen = StashInitiallyOpen;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_scope != State.ProjectScope)
+            await ChangeScopeAsync();
+
+        var trigger = NoeComposerContext.Detect(Text);
+        if (trigger.Kind != _trigger.Kind || trigger.Query != _trigger.Query)
+            _active = 0;
+        _trigger = trigger;
+        if (_trigger.Kind != NoeComposerTriggerKind.None)
+            _stashOpen = false;
+        if (_dismissedText is not null && !string.Equals(_dismissedText, Text, StringComparison.Ordinal)
+            && _trigger.StartIndex != NoeComposerContext.Detect(_dismissedText).StartIndex)
+            _dismissedText = null;
+
+        if (_trigger.Kind == NoeComposerTriggerKind.File && !Disabled)
+            await EnsureFilesAsync();
+        Recompute();
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) =>
+        _scope != State.ProjectScope ? ChangeScopeAsync() : Task.CompletedTask;
+
+    private async Task ChangeScopeAsync()
+    {
+        _scope = State.ProjectScope;
+        _files = null;
+        _approved = null;
+        _filesScope = null;
+        _stashOpen = false;
+        _stash = InitialStash is not null ? NoeComposerContext.Sanitize(InitialStash) : [];
+        if (_bound)
+            await LoadStashAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _self = DotNetObjectReference.Create(this);
+        _bound = await InvokeModuleAsync<bool>(Module, "bind", _root, _self);
+        if (_bound && InitialStash is null)
+        {
+            await LoadStashAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadStashAsync()
+    {
+        var scope = _scope;
+        var stored = await InvokeModuleAsync<NoePromptStashEntry[]?>(Module, "loadStash", scope);
+        if (scope == _scope && stored is not null)
+            _stash = NoeComposerContext.Sanitize(stored);
+    }
+
+    private async Task<bool> SaveStashAsync() =>
+        InitialStash is not null || !_bound || await InvokeModuleAsync<bool>(Module, "saveStash", _scope, _stash.ToArray());
+
+    private async Task EnsureFilesAsync()
+    {
+        if (Files is not null)
+        {
+            _files = Files;
+            _approved = null;
+            return;
+        }
+
+        if (_loadingFiles || (_files is not null && _filesScope == _scope && DateTimeOffset.UtcNow - _filesLoadedAt < FileCacheLifetime))
+            return;
+        if (State.Viewer is not { } viewer || State.FocusedProject is not { } project || Optional<INoeProjectFileService>() is not { } service)
+        {
+            _files = [];
+            _approved = [];
+            return;
+        }
+
+        _loadingFiles = true;
+        var scope = _scope;
+        try
+        {
+            var files = await service.ListFilesAsync(viewer, project.ProjectId);
+            if (scope != _scope)
+                return;
+            _files = files;
+            _approved = new HashSet<string>(files, StringComparer.Ordinal);
+            _filesScope = scope;
+            _filesLoadedAt = DateTimeOffset.UtcNow;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or HttpRequestException)
+        {
+            _files = [];
+            _approved = [];
+        }
+        finally
+        {
+            _loadingFiles = false;
+        }
+    }
+
+    private void Recompute()
+    {
+        _fileResults = _trigger.Kind == NoeComposerTriggerKind.File && _files is not null
+            ? NoeComposerContext.SearchFiles(_files, _trigger.Query)
+            : [];
+        _slashResults = _trigger.Kind == NoeComposerTriggerKind.Slash
+            ? NoeComposerContext.SlashItems(Commands ?? [],
+                State.Skills.Where(static s => s.Enabled).Select(static s => (s.Slug, s.Name, s.Description)), _trigger.Query)
+            : [];
+        int count = CurrentCount;
+        _active = count == 0 ? 0 : Math.Clamp(_active, 0, count - 1);
+    }
+
+    private int CurrentCount => MenuOpen
+        ? (_trigger.Kind == NoeComposerTriggerKind.File ? _fileResults.Count : _slashResults.Count)
+        : _stashOpen ? _stash.Count : 0;
+
+    private bool IsApproved(string path) =>
+        !NoeComposerContext.IsSecretPath(path)
+        && (Files?.Contains(path, StringComparer.Ordinal) ?? _approved?.Contains(path) ?? false);
+
+    // ------------------------------------------------------------------ actions
+
+    private Task SetTextAsync(string value)
+    {
+        Text = value;
+        return TextChanged.InvokeAsync(value);
+    }
+
+    private async Task PickFileAsync(string path)
+    {
+        if (!IsApproved(path))
+            return;
+        await SetTextAsync(NoeComposerContext.Insert(Text, _trigger, NoeComposerContext.MentionToken(path)));
+        _trigger = NoeComposerTrigger.None;
+    }
+
+    private async Task AttachFileAsync(string path)
+    {
+        if (!OnAttach.HasDelegate || !IsApproved(path))
+            return;
+
+        string? content = null;
+        if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } service)
+        {
+            try
+            {
+                content = await service.ReadFileAsync(viewer, project.ProjectId, path);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or HttpRequestException)
+            {
+                content = null;
+            }
+        }
+
+        if (NoeComposerContext.AttachRefusal(path, content) is { } refusal)
+        {
+            State.ShowToast("warning", "File not attached", refusal);
+            return;
+        }
+
+        await OnAttach.InvokeAsync(new NoeComposerAttachment("att-" + Guid.NewGuid().ToString("N")[..10], path, "file", content,
+            MediaType: "text/plain", SizeBytes: System.Text.Encoding.UTF8.GetByteCount(content!)));
+        await PickFileAsync(path);
+    }
+
+    private async Task PickSlashAsync(NoeComposerSlashItem item)
+    {
+        await SetTextAsync(NoeComposerContext.Insert(Text, _trigger, item.Insert));
+        _trigger = NoeComposerTrigger.None;
+    }
+
+    private void CloseMenu()
+    {
+        _dismissedText = Text;
+        _active = 0;
+    }
+
+    /// <summary>Sets the current prompt aside (per project) and clears the composer.</summary>
+    public async Task StashAsync()
+    {
+        if (Disabled)
+            return;
+        if (NoeComposerContext.StashRefusal(Text) is { } refusal)
+        {
+            if (!string.IsNullOrWhiteSpace(Text))
+                State.ShowToast("warning", "Not stashed", refusal);
+            return;
+        }
+
+        var previous = _stash;
+        _stash = NoeComposerContext.Push(_stash, Text, DateTimeOffset.UtcNow, "st-" + Guid.NewGuid().ToString("N")[..10]);
+        if (!await SaveStashAsync())
+        {
+            _stash = previous;
+            State.ShowToast("error", "Not stashed", "Browser storage is unavailable or full; the prompt was kept in the composer.");
+            return;
+        }
+
+        _stashOpen = false;
+        await SetTextAsync(string.Empty);
+    }
+
+    /// <summary>Restores a stashed prompt; a non-empty composer is stashed first so nothing is lost.</summary>
+    public async Task RestoreAsync(string id)
+    {
+        var entry = _stash.FirstOrDefault(e => e.Id == id);
+        if (entry is null)
+            return;
+
+        var remaining = _stash.Where(e => e.Id != id).ToArray();
+        IReadOnlyList<NoePromptStashEntry> next = remaining;
+        if (!string.IsNullOrWhiteSpace(Text) && !string.Equals(Text, entry.Prompt, StringComparison.Ordinal)
+            && NoeComposerContext.StashRefusal(Text) is null)
+            next = NoeComposerContext.Push(remaining, Text, DateTimeOffset.UtcNow, "st-" + Guid.NewGuid().ToString("N")[..10]);
+
+        var previous = _stash;
+        _stash = next;
+        if (!await SaveStashAsync())
+        {
+            _stash = previous;
+            State.ShowToast("error", "Not restored", "Browser storage is unavailable; the stash was left unchanged.");
+            return;
+        }
+
+        _stashOpen = false;
+        _active = 0;
+        await SetTextAsync(entry.Prompt);
+    }
+
+    private async Task DeleteStashAsync(string id)
+    {
+        var previous = _stash;
+        _stash = _stash.Where(e => e.Id != id).ToArray();
+        if (!await SaveStashAsync())
+            _stash = previous;
+        if (_stash.Count == 0)
+            _stashOpen = false;
+        _active = Math.Clamp(_active, 0, Math.Max(0, _stash.Count - 1));
+    }
+
+    private void ToggleStash()
+    {
+        _stashOpen = !_stashOpen;
+        _active = 0;
+    }
+
+    private void CloseStash() => _stashOpen = false;
+
+    // ------------------------------------------------------------------ keyboard (from composer-context.js)
+
+    /// <summary>Handles a navigation key captured while a menu is open. Returns true when the key was used.</summary>
+    [JSInvokable]
+    public async Task<bool> OnMenuKey(string key)
+    {
+        int count = CurrentCount;
+        bool handled = true;
+        switch (key)
+        {
+            case "ArrowDown" when count > 0:
+                _active = (_active + 1) % count;
+                break;
+            case "ArrowUp" when count > 0:
+                _active = (_active - 1 + count) % count;
+                break;
+            case "Escape":
+                if (MenuOpen) CloseMenu();
+                else _stashOpen = false;
+                break;
+            case "Enter" or "Tab" when MenuOpen && count > 0:
+                if (_trigger.Kind == NoeComposerTriggerKind.File)
+                {
+                    var path = _fileResults[_active];
+                    if (key == "Tab" && OnAttach.HasDelegate) await AttachFileAsync(path);
+                    else await PickFileAsync(path);
+                }
+                else
+                {
+                    await PickSlashAsync(_slashResults[_active]);
+                }
+                break;
+            case "Enter" when _stashOpen && count > 0:
+                await RestoreAsync(_stash[_active].Id);
+                break;
+            default:
+                handled = false;
+                break;
+        }
+
+        StateHasChanged();
+        return handled;
+    }
+
+    [JSInvokable]
+    public async Task OnStashShortcut()
+    {
+        await StashAsync();
+        StateHasChanged();
+    }
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        if (_bound)
+            await InvokeModuleVoidAsync(Module, "unbind", _root);
+        _self?.Dispose();
+    }
+}

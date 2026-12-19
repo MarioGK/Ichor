@@ -65,8 +65,8 @@ public sealed class T3MobileLayoutTests
         Assert.Contains("id=\"noe-app-nav\"", html);
         Assert.Contains("noe-app__scrim", html);
         Assert.Contains("noe-app__unread", html);
-        Assert.Contains("href=\"/fleet\"", html);
-        Assert.Contains("Fleet & Spend", html);
+        Assert.Contains("href=\"/settings\"", html);
+        Assert.DoesNotContain("href=\"/fleet\"", html);
         Assert.Contains("href=\"/#needs-you\"", html);
         Assert.Contains("Needs You", html);
         Assert.Contains("Open command palette", html);
@@ -78,12 +78,13 @@ public sealed class T3MobileLayoutTests
     {
         var html = await RenderShellAsync(project: true);
         var header = html[..html.IndexOf("</header>", StringComparison.Ordinal)];
-        Assert.Contains("noe-app__botname\">Noe Bot", header);
-        Assert.Contains("noe-app__status", header);
-        Assert.Contains("noe-app__metrics", header);
-        Assert.Contains("noe-app__threadcount", header);
+        Assert.Contains("noe-app__botname\">Noe", header);
+        Assert.DoesNotContain("noe-app__status", header);
+        Assert.Contains("noe-chat-tools-trigger", header);
+        Assert.Contains("Open Threads (0)", header);
+        Assert.DoesNotContain("noe-app__threadcount", header);
         Assert.Contains("aria-expanded=\"true\"", header);
-        var tools = html.Split("aria-label=\"Project tools\"", StringSplitOptions.None);
+        var tools = html.Split("<nav class=\"noe-botpage__tools\" aria-label=\"Project tools\"", StringSplitOptions.None);
         Assert.Equal(2, tools.Length);
         var strip = tools[1].Split("</nav>", 2)[0];
         Assert.Equal(6, strip.Split("<button ", StringSplitOptions.None).Length - 1);

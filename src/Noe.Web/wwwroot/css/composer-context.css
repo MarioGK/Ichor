@@ -1,0 +1,185 @@
+/* ============================================================================
+ * Composer context (ComposerContext.razor): @file mention menu, slash menu with
+ * skills, and the prompt stash strip / drawer. Builds on .noe-vcomposer__popover
+ * from t3-motion.css; only tokens from tokens.css.
+ * ========================================================================== */
+
+.noe-ctx {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-ctx:empty {
+  display: none;
+}
+
+.noe-ctx__menu {
+  max-height: min(320px, 42vh);
+  min-width: 0;
+}
+
+.noe-ctx__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+
+.noe-ctx__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: background-color 120ms var(--noe-t3-ease, ease), border-color 120ms var(--noe-t3-ease, ease);
+}
+
+.noe-ctx__row:hover {
+  background: var(--noe-surface-hover);
+}
+
+.noe-ctx__row.is-active {
+  background: var(--noe-accent-soft);
+  border-color: var(--noe-accent-border);
+}
+
+.noe-ctx__pick {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--noe-text);
+  font: inherit;
+  font-size: var(--noe-text-xs);
+  text-align: start;
+  cursor: pointer;
+}
+
+.noe-ctx__pick:focus-visible,
+.noe-ctx__attach:focus-visible,
+.noe-ctx__stashbtn:focus-visible,
+.noe-ctx__badge:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: calc(var(--noe-focus-offset) * -1);
+}
+
+.noe-ctx__name {
+  flex: 0 0 auto;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-ctx__dir,
+.noe-ctx__snippet {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-ctx__snippet {
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+}
+
+/* Directory paths truncate from the start so the closest folder stays visible. */
+.noe-ctx__row[data-path] .noe-ctx__dir {
+  direction: rtl;
+  text-align: start;
+}
+
+.noe-ctx__tag {
+  flex: 0 0 auto;
+}
+
+.noe-ctx__attach {
+  flex: 0 0 auto;
+  color: var(--noe-text-muted);
+}
+
+.noe-ctx__empty {
+  padding: 6px 8px;
+  font-size: var(--noe-text-xs);
+}
+
+.noe-ctx__keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--noe-border);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-ctx__strip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--noe-space-1, 4px);
+}
+
+.noe-ctx__stashbtn,
+.noe-ctx__badge {
+  gap: 6px;
+  font-size: var(--noe-text-2xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-ctx__badge.is-active {
+  color: var(--noe-text);
+  background: var(--noe-accent-soft);
+}
+
+/* Coarse pointers (phones, tablets): 44px targets, no keyboard legend. */
+@media (pointer: coarse) {
+  .noe-ctx__pick,
+  .noe-ctx__attach {
+    min-height: 44px;
+  }
+
+  .noe-ctx__attach {
+    min-width: 44px;
+  }
+
+  .noe-ctx__keys {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .noe-ctx__menu {
+    max-height: min(300px, 38vh);
+  }
+
+  .noe-ctx__name {
+    max-width: 70%;
+  }
+
+  .noe-ctx__strip {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-ctx__row {
+    transition: none;
+  }
+}

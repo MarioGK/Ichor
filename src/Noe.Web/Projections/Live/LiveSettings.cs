@@ -23,12 +23,12 @@ public sealed partial class SqliteNoeProjectionReader
     private sealed record DirectoryData(string? Name, IReadOnlyList<SeededWorkspaceMember> Members,
         IReadOnlyList<DeviceSession> Sessions, IReadOnlyList<SeededWorkspaceInvite> Invites);
 
-    private DirectoryData DirectoryFor(WorkspaceId ws)
+    private DirectoryData DirectoryFor(WorkspaceId ws, bool useRequestCache = true)
     {
-        if (Http?.Items[typeof(DirectoryData)] is DirectoryData cached && Scope == ws) return cached;
+        if (useRequestCache && Http?.Items[typeof(DirectoryData)] is DirectoryData cached && Scope == ws) return cached;
         if (services.GetService<IIdentityStore>() is not { } identity) return new(null, [], [], []);
         var invites = Keys(ws, "invite.");
-        var actor = Actor;
+        var actor = useRequestCache ? Actor : null;
         var now = Now;
         var data = identity.ExecuteAsync(tx =>
         {
@@ -50,7 +50,7 @@ public sealed partial class SqliteNoeProjectionReader
                     pending.Add(new(id, label, invite.Role, invite.CreatedBy.Value, invite.ExpiresAt));
             return new DirectoryData(tx.FindWorkspace(ws)?.Name, members, sessions, pending);
         }, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        if (Http is { } http && Scope == ws) http.Items[typeof(DirectoryData)] = data;
+        if (useRequestCache && Http is { } http && Scope == ws) http.Items[typeof(DirectoryData)] = data;
         return data;
     }
 
@@ -91,13 +91,13 @@ public sealed partial class SqliteNoeProjectionReader
     }
 
     private sealed record SettingsData(SeededWorkspaceDetail Detail, List<SecretMetadata> Metadata);
-    private async Task<SettingsData> LoadSettingsAsync(WorkspaceId ws, CancellationToken ct)
+    private async Task<SettingsData> LoadSettingsAsync(WorkspaceId ws, CancellationToken ct, Principal? principal, bool useRequestCache)
     {
-        if (Http?.Items[typeof(SettingsData)] is SettingsData cached && Scope == ws) return cached;
+        if (useRequestCache && Http?.Items[typeof(SettingsData)] is SettingsData cached && Scope == ws) return cached;
         using var db = store.Open();
-        var directory = DirectoryFor(ws);
+        var directory = DirectoryFor(ws, useRequestCache);
         List<SecretMetadata> secrets = [];
-        if (Actor is { WorkspaceRole: WorkspaceRole.Owner } actor && actor.WorkspaceId == ws && services.GetService<IVaultService>() is { } vault)
+        if (principal is { WorkspaceRole: WorkspaceRole.Owner } actor && actor.WorkspaceId == ws && services.GetService<IVaultService>() is { } vault)
         {
             var scopes = db.Query("SELECT project_id FROM app_projects WHERE workspace_id=$0", r => (SecretScope.Project, (string?)r.GetString(0)), ws.Value);
             scopes.Add((SecretScope.Global, null));
@@ -142,7 +142,7 @@ public sealed partial class SqliteNoeProjectionReader
             }
         var rules = Keys(ws, "policy.").Select(x => x.Key + " = " + x.Value).ToArray();
         var resultData = new SettingsData(new(secretRows, mcp, skills, directory.Members, directory.Invites, links, rules), secrets);
-        if (Http is { } http && Scope == ws) http.Items[typeof(SettingsData)] = resultData;
+        if (useRequestCache && Http is { } http && Scope == ws) http.Items[typeof(SettingsData)] = resultData;
         return resultData;
     }
 
@@ -154,10 +154,47 @@ public sealed partial class SqliteNoeProjectionReader
         return new([], [], [], people.Members, people.Invites, [], []);
     }
 
+    public async ValueTask<SeededWorkspaceDetail> GetWorkspaceDetailAsync(
+        ViewerContext viewer, CancellationToken ct = default, Principal? principal = null)
+    {
+        ArgumentNullException.ThrowIfNull(viewer);
+        ct.ThrowIfCancellationRequested();
+
+        // A circuit keeps its own authenticated identity. It can outlive the original HTTP
+        // request or move to another workspace, so request cache entries cannot be reused.
+        if (principal is not { Kind: PrincipalKind.User } ||
+            principal.UserId != viewer.UserId ||
+            principal.WorkspaceId != viewer.WorkspaceId ||
+            principal.WorkspaceRole != viewer.Role)
+            principal = null;
+
+        if (services.GetService<IIdentityStore>() is { } identity)
+        {
+            var active = await identity.ExecuteAsync(tx =>
+                tx.FindMember(viewer.WorkspaceId, viewer.UserId) is { RemovedAt: null } member &&
+                tx.FindUser(viewer.UserId)?.Account is { DisabledAt: null } &&
+                member.Role == viewer.Role, ct);
+            if (!active)
+                return new([], [], [], [], [], [], []);
+        }
+
+        return (await LoadSettingsAsync(viewer.WorkspaceId, ct, principal, useRequestCache: false)).Detail;
+    }
+
+    // Interactive settings only show policy flags. Reading them must not probe peers,
+    // enumerate secrets or load the workspace directory a second time.
+    internal (AuthorityMode Mode, bool Enabled, bool Frozen, IReadOnlyList<string> Paths) PolicyFor(WorkspaceId ws)
+    {
+        var mode = services.GetService<IAuthorityLog>()?.Mode ?? ReadSetup(ws).Mode;
+        using var db = store.Open();
+        return (mode, db.Setting(ws, "policy.autoMerge") == "true",
+            db.Setting(ws, "policy.frozen") == "true", OnboardingCatalog.DefaultProtectedPaths);
+    }
+
     public async ValueTask<SettingsPageProjection> GetSettingsPageAsync(WorkspaceId workspaceId, CancellationToken ct = default)
     {
         var (name, mode, theme) = Workspace(workspaceId);
-        var settings = await LoadSettingsAsync(workspaceId, ct);
+        var settings = await LoadSettingsAsync(workspaceId, ct, Actor, useRequestCache: true);
         using var db = store.Open();
         return new(workspaceId, name, mode, db.Setting(workspaceId, "policy.autoMerge") == "true",
             db.Setting(workspaceId, "policy.frozen") == "true", OnboardingCatalog.DefaultProtectedPaths, theme,

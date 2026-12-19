@@ -214,8 +214,11 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
                                 ["model"] = p.DefaultModelId,
                                 ["models_hide"] = new[] { "regex:.*" },
                                 ["models_show"] = Show(p),
-                                ["env"] = p.DecryptedSecret is null ? null :
-                                    new Dictionary<string, object?> { ["CODEX_API_KEY"] = p.DecryptedSecret }
+                                ["env"] = new Dictionary<string, object?>
+                                {
+                                    ["CODEX_API_KEY"] = p.DecryptedSecret ?? "",
+                                    ["OPENAI_API_KEY"] = ""
+                                }
                             });
                         if (types.TryCreateProviderRegistration(settings, root, out var descriptor, out var factory))
                             registry.RegisterOrReplace(descriptor, factory);
@@ -259,7 +262,12 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
             doc.ProviderType = "claude-code";
             doc.ConfigDir = claude;
             doc.AnthropicApiKey = "ignore";
-            doc.Env = new() { ["CLAUDE_CODE_OAUTH_TOKEN"] = p.DecryptedSecret ?? "", ["ANTHROPIC_AUTH_TOKEN"] = "" };
+            doc.Env = new()
+            {
+                ["CLAUDE_CODE_OAUTH_TOKEN"] = p.DecryptedSecret ?? "",
+                ["ANTHROPIC_AUTH_TOKEN"] = "",
+                ["ANTHROPIC_API_KEY"] = ""
+            };
             return doc;
         }
 
@@ -362,8 +370,8 @@ public sealed class CodeAltaLiveCompactionSessions(CodeAltaCompactionSessionSour
 {
     public async ValueTask<CompactionContext?> GetCurrentAsync(ThreadId threadId, CancellationToken ct)
     {
-        if (workspaces.GetWorkspaceId(threadId) is { } team &&
-            await teams.GetCurrentAsync(team, threadId, ct) is { } context) return context;
+        if (workspaces.GetWorkspaceId(threadId) is { } team)
+            return await teams.GetCurrentAsync(team, threadId, ct);
         return await global.GetCurrentAsync(threadId, ct);
     }
 

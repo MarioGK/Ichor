@@ -14,6 +14,7 @@ using Noe.Abstractions.Providers;
 using Noe.Abstractions.Ui;
 using Noe.CodeAlta.Bridge;
 using Noe.Contracts.Policy;
+using Noe.Contracts.Ui;
 using Noe.Data.Writers;
 using Noe.Execution.Admission;
 using Noe.GitHub.Ingress;
@@ -138,6 +139,11 @@ public sealed class ProductionEndToEndTests : IDisposable
             Assert.DoesNotContain("karaziaki-lab", home);
             Assert.DoesNotContain("sbx-us-01", home);
             var readiness = await http.GetFromJsonAsync<LiveRuntimeReadiness>("/api/doctor", Ct);
+            Assert.False(readiness!.ChatConfigured);
+            Assert.True(services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().ChatReady);
+            Assert.False(await services.GetRequiredService<CodeAltaWebBridgeAdapter>().IsConfiguredAsync(workspace, Ct));
+            await ConfigureWorkspaceProviderAsync(services);
+            readiness = await http.GetFromJsonAsync<LiveRuntimeReadiness>("/api/doctor", Ct);
             Assert.True(readiness!.Onboarding.Vault);
             Assert.True(readiness.Onboarding.Sqlite);
             Assert.True(readiness.ChatConfigured);
@@ -290,6 +296,7 @@ public sealed class ProductionEndToEndTests : IDisposable
     {
         using var setup = await http.PostAsJsonAsync("/auth/setup", Owner, Ct);
         Assert.Equal(HttpStatusCode.Redirect, setup.StatusCode);
+        await ConfigureWorkspaceProviderAsync(services);
         var project = await PostAsync(http, "/cmd/projects", new { name = "Failure" });
         string id = project.GetProperty("threadId").GetString()!;
         _provider.Fail = true;
@@ -307,6 +314,7 @@ public sealed class ProductionEndToEndTests : IDisposable
     {
         using var setup = await http.PostAsJsonAsync("/auth/setup", Owner, Ct);
         Assert.Equal(HttpStatusCode.Redirect, setup.StatusCode);
+        await ConfigureWorkspaceProviderAsync(services);
         var project = await PostAsync(http, "/cmd/projects", new { name = "Controls" });
         string id = project.GetProperty("threadId").GetString()!;
         string route = $"/cmd/threads/{id}";
@@ -336,6 +344,21 @@ public sealed class ProductionEndToEndTests : IDisposable
         }
         finally { _provider.Release.TrySetResult(); }
     }, vault: false);
+
+    private async Task ConfigureWorkspaceProviderAsync(IServiceProvider services)
+    {
+        var viewer = await services.GetRequiredService<IIdentityStore>().ExecuteAsync(db =>
+        {
+            var owner = Assert.Single(db.ListUsers()).Account;
+            var membership = Assert.Single(db.ListMemberships(owner.UserId));
+            return new ViewerContext(owner.UserId, owner.DisplayName, owner.Handle, membership.WorkspaceId, membership.Role);
+        }, Ct);
+        await services.GetRequiredService<INoeTeamSubscriptionService>().UpsertSubscriptionAsync(viewer,
+            new("offline", "openai-chat", "Offline", TeamSubscriptionKind.OpenAiCompatibleEndpoint,
+                ApiBaseUrl: "http://127.0.0.1:1/v1", DefaultModelId: "fixture", EnabledModelIds: ["fixture"]), ct: Ct);
+        using var lease = await services.GetRequiredService<CodeAltaTeamRuntimePool>().GetHostAsync(viewer.WorkspaceId, Ct);
+        _provider.Register(lease.Host.ModelProviderRegistry);
+    }
 
     private async Task<SessionBridgeResult> WaitForReceiptAsync(IServiceProvider services, string thread, string kind)
     {

@@ -4,12 +4,12 @@
     Wave 2: app.MapRazorComponents<Noe.Web.Blazor.App>().AddInteractiveServerRenderMode();
 *@
 <!DOCTYPE html>
-<html lang="en" data-theme="@Theme">
+<html lang="en" data-theme="oled">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="@(Theme == "light" ? "#ffffff" : "#000000")" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#111113" />
     <meta name="noe-build-version" content="@BuildVersion" />
     <base href="/" />
     <title>Noe</title>
@@ -20,6 +20,15 @@
     <link rel="stylesheet" href="/css/blazor-app.css" />
     <link rel="stylesheet" href="/css/t3-motion.css" />
     <link rel="stylesheet" href="/css/t3-mobile-shell.css" />
+    <link rel="stylesheet" href="/css/chat-polish.css" />
+    <link rel="stylesheet" href="/css/inbox.css" />
+    <link rel="stylesheet" href="/css/terminal-tabs.css" />
+    <link rel="stylesheet" href="/css/git-panel.css" />
+    <link rel="stylesheet" href="/css/shortcuts.css" />
+    <link rel="stylesheet" href="/css/thread-actions.css" />
+    <link rel="stylesheet" href="/css/chat-actions.css" />
+    <link rel="stylesheet" href="/css/composer-context.css" />
+    <link rel="stylesheet" href="/css/reviews.css" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -62,15 +71,5 @@
 </html>
 
 @code {
-    [CascadingParameter] private Microsoft.AspNetCore.Http.HttpContext? HttpContext { get; set; }
-
     private static string BuildVersion => NoeBuildInfo.Version;
-
-    private string Theme { get; set; } = "oled";
-
-    protected override void OnParametersSet()
-    {
-        var cookie = HttpContext?.Request.Cookies["noe-theme"];
-        Theme = cookie is "light" ? "light" : "oled";
-    }
 }

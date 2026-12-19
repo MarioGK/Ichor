@@ -2,9 +2,9 @@
 <div class="noe-team" data-open="@(_open ? "true" : "false")">
     <button type="button" class="noe-team__current noe-blz-touch" aria-haspopup="listbox" aria-expanded="@(_open ? "true" : "false")"
             aria-controls="noe-team-list" @onclick="Toggle">
-        <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(Current?.Name ?? State.Catalog?.TeamName ?? "Team")</span>
+        <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(Current?.Name ?? State.Catalog?.TeamName ?? "Workspace")</span>
         <span class="noe-team__text">
-            <span class="noe-team__name">@(Current?.Name ?? State.Catalog?.TeamName ?? "No team")</span>
+            <span class="noe-team__name">@(Current?.Name ?? State.Catalog?.TeamName ?? "Workspace")</span>
             <span class="noe-team__model" title="Team default model">
                 @if (DefaultModel is { } model)
                 {
@@ -13,7 +13,7 @@
                 }
                 else
                 {
-                    <span>No default model</span>
+                    <span>@(State.Catalog?.EnabledModels.FirstOrDefault()?.DisplayName ?? "Manage models")</span>
                 }
             </span>
         </span>
@@ -54,7 +54,7 @@
                     <NoeIcon Name="plus" Size="NoeSize.Sm" />Create
                 </button>
             </form>
-            <a class="noe-team__manage" href="/settings/team">Manage subscriptions &amp; models</a>
+            <a class="noe-team__manage" href="/settings/team" @onclick="() => _open = false">Manage subscriptions &amp; models</a>
         </div>
     }
 </div>

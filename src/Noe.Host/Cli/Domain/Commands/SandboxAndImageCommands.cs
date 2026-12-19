@@ -1,5 +1,6 @@
 using System.Globalization;
 using Noe.Contracts.Sandboxes;
+using Noe.Primitives;
 using XenoAtom.CommandLine;
 using Command = XenoAtom.CommandLine.Command;
 
@@ -54,10 +55,12 @@ public static partial class DomainCliCommandGroup
         string? pool = null;
         var diskGb = SandboxDefaults.DefaultDiskGb;
         string? diskRaw = null;
+        string? workspaceRaw = null;
         var json = false;
         var cmd = Leaf("create", $"Create a sandbox (default {SandboxDefaults.DefaultDiskGb} GB disk @ $0.08/GB-mo; vm max {SandboxDefaults.VmMaxDiskGb} GB).");
         cmd.Add("pool=", "Sandbox pool: default|public|vm (required).", v => pool = v);
         cmd.Add("disk-gb=", $"Persistent disk size in GB (default {SandboxDefaults.DefaultDiskGb}, vm max {SandboxDefaults.VmMaxDiskGb}).", v => diskRaw = v);
+        cmd.Add("workspace=", "Workspace ID that owns the sandbox in Noe.", v => workspaceRaw = v);
         cmd.Add("json", "Emit JSON output.", v => json = v is not null);
         cmd.Add(async (runCtx, _) =>
         {
@@ -86,7 +89,16 @@ public static partial class DomainCliCommandGroup
                     json);
             }
 
-            var result = await context.Backends.Sandboxes.CreateAsync(new SandboxCreateCliRequest(normalizedPool, diskGb), ct).ConfigureAwait(false);
+            WorkspaceId? workspaceId = null;
+            if (workspaceRaw is not null)
+            {
+                if (!WorkspaceId.TryParse(workspaceRaw.Trim(), out var parsed))
+                    return WriteError(context, runCtx, "sandbox.invalid_workspace", "Option --workspace requires a valid workspace ID.", DomainCliExitCodes.InvalidArguments, json);
+
+                workspaceId = parsed;
+            }
+
+            var result = await context.Backends.Sandboxes.CreateAsync(new SandboxCreateCliRequest(normalizedPool, diskGb, workspaceId), ct).ConfigureAwait(false);
             if (!result.IsSuccess)
                 return WriteFailure(context, runCtx, result, json);
 

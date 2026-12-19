@@ -1,0 +1,378 @@
+@using Noe.Web.Blazor.State.Persistence
+@* Fetch the hierarchy on demand. The sidebar projection already contains every bot.
+   Pin, unread, snooze, archive and rename are this viewer's personal sidebar preferences (thread-actions.css);
+   they never change a thread's lifecycle, status or title for anyone else. *@
+<div class="noe-inbox-project">
+    <div class="noe-inbox-folder">
+        <NavLink href="@($"/p/{Project.Slug}")" Match="NavLinkMatch.All" ActiveClass="is-active"
+                 class="noe-rail-row noe-rail-child" @onclick="CloseNav" aria-label="@($"{Project.Name} Bot")">
+            <NoeIcon Name="folder" Size="NoeSize.Sm" />
+            <span class="noe-rail-title">@Project.Name</span>
+            @if (Project.OpenNeedsYouCount > 0)
+            {
+                <span class="noe-inbox-count">@Project.OpenNeedsYouCount</span>
+            }
+            else if (Project.Status != ThreadStatus.Idle || State.DigestFor(Project.ProjectId)?.RunningWorkerCount > 0)
+            {
+                <span class="noe-rail-status" data-status="@Project.Status">@(Project.Status == ThreadStatus.Idle ? "Working" : Project.Status)</span>
+            }
+        </NavLink>
+        <button class="noe-rail-row noe-project-toggle" type="button" @onclick="ToggleAsync" title="Show or hide threads"
+                aria-expanded="@(_expanded ? "true" : "false")" aria-label="@($"{Project.Name} threads")">
+            <span class="noe-rail-chevron" aria-hidden="true"></span>
+        </button>
+    </div>
+    @if (_expanded)
+    {
+        @if (_loading || _error)
+        {
+            <p class="noe-rail-empty" role="status">@(_loading ? "Loading threads…" : "Couldn’t load threads. Reopen to retry.")</p>
+        }
+        else if (_threads.Count == 0)
+        {
+            <p class="noe-rail-empty">No worker threads yet</p>
+        }
+        @if (ShowFilter)
+        {
+            <div class="noe-thread-filter">
+                <input type="search" class="noe-thread-filter__input" placeholder="Filter threads" maxlength="80"
+                       aria-label="@($"Filter {Project.Name} threads")" value="@_filter"
+                       @oninput="OnFilterInput" @onkeydown="OnFilterKeyDown" />
+            </div>
+            @if (!string.IsNullOrWhiteSpace(_filter) && _arranged.Rows.Count == 0)
+            {
+                <p class="noe-rail-empty" role="status">No matching threads</p>
+            }
+        }
+        @foreach (var row in _arranged.Rows)
+        {
+            var id = row.Thread.ThreadId.Value;
+            <div class="noe-thread-row" @key="row.Thread.ThreadId"
+                 data-pinned="@(row.IsPinned ? "true" : null)" data-unread="@(row.IsUnread ? "true" : null)"
+                 data-hidden="@(row.IsHidden ? "true" : null)" data-menu-open="@(_menuFor == id ? "true" : null)">
+                @if (_renaming == id)
+                {
+                    <form class="noe-thread-rename" @onsubmit="() => CommitRename(id)" @onsubmit:preventDefault="true">
+                        <input class="noe-thread-rename__input" value="@_renameText" maxlength="@NoeThreadPreference.MaxAliasChars"
+                               aria-label="@($"Rename {row.Title} (only for you)")" autofocus
+                               @oninput="e => _renameText = e.Value?.ToString()" @onkeydown="e => OnRenameKeyDown(e)" />
+                    </form>
+                }
+                else
+                {
+                    <NavLink href="@row.Href" ActiveClass="is-active"
+                             class="noe-rail-row noe-rail-child" title="@row.Thread.Title" @onclick="() => Open(id)">
+                        <NoeIcon Name="git-branch" Size="NoeSize.Sm" />
+                        <span class="noe-rail-title">@row.Title</span>
+                        @if (row.IsPinned)
+                        {
+                            <span class="noe-thread-flag noe-thread-flag--pin" aria-label="Pinned" title="Pinned"></span>
+                        }
+                        @if (row.Thread.Status == ThreadStatus.Working)
+                        {
+                            <span class="noe-blz-pulse" aria-label="Working"></span>
+                        }
+                        else if (row.IsUnread)
+                        {
+                            <span class="noe-thread-flag noe-thread-flag--unread" aria-label="Unread" title="Unread"></span>
+                        }
+                        @if (row.IsHidden)
+                        {
+                            <span class="noe-thread-flag noe-thread-flag--hidden">@(row.IsArchived ? "Archived" : "Snoozed")</span>
+                        }
+                    </NavLink>
+                    <button type="button" class="noe-thread-more" aria-haspopup="menu"
+                            aria-expanded="@(_menuFor == id ? "true" : "false")" aria-label="@($"Thread actions for {row.Title}")"
+                            title="Thread actions" @onclick="() => ToggleMenu(id)">
+                        <span aria-hidden="true">⋯</span>
+                    </button>
+                    @if (_menuFor == id)
+                    {
+                        <div class="noe-thread-menu" role="menu" aria-label="@($"Actions for {row.Title}")" @onkeydown="OnMenuKeyDown">
+                            <button type="button" role="menuitem" @onclick="() => TogglePin(id)">@(row.IsPinned ? "Unpin" : "Pin to top")</button>
+                            <button type="button" role="menuitem" @onclick="() => ToggleUnread(id)">@(row.IsUnread ? "Mark as read" : "Mark as unread")</button>
+                            <button type="button" role="menuitem" @onclick="() => BeginRename(id)">Rename…</button>
+                            @if (row.Preference.Alias is not null)
+                            {
+                                <button type="button" role="menuitem" @onclick="() => ResetTitle(id)">Reset title</button>
+                            }
+                            <hr class="noe-thread-menu__sep" />
+                            @if (row.Preference.IsSnoozed(Now))
+                            {
+                                <button type="button" role="menuitem" @onclick="() => Unsnooze(id)">Unsnooze</button>
+                            }
+                            else
+                            {
+                                <button type="button" role="menuitem" @onclick="() => Snooze(id, NoeThreadSnooze.OneHour)">Snooze 1 hour</button>
+                                <button type="button" role="menuitem" @onclick="() => Snooze(id, NoeThreadSnooze.Tomorrow)">Snooze until tomorrow</button>
+                                <button type="button" role="menuitem" @onclick="() => Snooze(id, NoeThreadSnooze.NextWeek)">Snooze 1 week</button>
+                            }
+                            <button type="button" role="menuitem" @onclick="() => ToggleArchive(id)">@(row.IsArchived ? "Restore" : "Archive for me")</button>
+                        </div>
+                    }
+                }
+            </div>
+        }
+        @if (_arranged.HiddenCount > 0 && string.IsNullOrWhiteSpace(_filter))
+        {
+            <button type="button" class="noe-thread-hidden-toggle" aria-pressed="@(_showHidden ? "true" : "false")" @onclick="ToggleHidden">
+                @(_showHidden ? "Hide archived and snoozed" : $"Archived and snoozed ({_arranged.HiddenCount})")
+            </button>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>Threads above this count get a filter box; a short list needs none.</summary>
+    public const int FilterThreshold = 6;
+
+    [Parameter, EditorRequired] public ProjectBotSummary Project { get; set; } = default!;
+
+    /// <summary>Opens the thread list on first render (tests, deep links). The sidebar starts collapsed.</summary>
+    [Parameter] public bool StartExpanded { get; set; }
+
+    private bool _expanded, _loading, _error, _showHidden, _startHandled;
+    private IReadOnlyList<ProjectThreadTreeNode> _threads = [];
+    private Dictionary<string, NoeThreadPreference> _prefs = new(StringComparer.Ordinal);
+    private NoeThreadArrangementResult _arranged = new([], 0, 0);
+    private string? _filter, _menuFor, _renaming, _renameText;
+    private INoeThreadPreferenceStore? _store;
+    private bool _storeResolved;
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Workboard };
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private DateTimeOffset Now => (Optional<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+
+    private bool ShowFilter => !_loading && !_error && (_threads.Count >= FilterThreshold || !string.IsNullOrEmpty(_filter));
+
+    private INoeThreadPreferenceStore? Store
+    {
+        get
+        {
+            if (!_storeResolved)
+            {
+                try { _store = Optional<INoeThreadPreferenceStore>(); }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { _store = null; }
+                _storeResolved = true;
+            }
+            return _store;
+        }
+    }
+
+    private NoeThreadPreferenceScope? Scope => State.Viewer is { } viewer ? NoeThreadPreferenceScope.For(viewer, Project.ProjectId) : null;
+
+    private void CloseNav() => State.ToggleNav(false);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (StartExpanded && !_startHandled)
+        {
+            _startHandled = true;
+            _expanded = true;
+            await LoadAsync();
+        }
+    }
+
+    private async Task ToggleAsync()
+    {
+        _expanded = !_expanded;
+        _menuFor = _renaming = null;
+        if (_expanded) await LoadAsync();
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) =>
+        _expanded && State.FocusedProject?.ProjectId == Project.ProjectId ? LoadAsync() : Task.CompletedTask;
+
+    private async Task LoadAsync()
+    {
+        if (_loading || State.Viewer is not { } viewer) return;
+        _loading = true;
+        _error = false;
+        try
+        {
+            var tree = Optional<INoeProjectThreadTreeService>() is { } service
+                ? await service.GetTreeAsync(viewer, Project.ProjectId) : null;
+            // Only the viewer's own, authorized tree for this exact project becomes links.
+            _threads = tree is null || tree.ProjectId != Project.ProjectId ? [] : Descendants(tree.Roots).ToList();
+            LoadPreferences();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = true;
+        }
+        finally { _loading = false; }
+        Rearrange();
+        MarkCurrentRouteSeen();
+    }
+
+    private void LoadPreferences()
+    {
+        if (Scope is not { } scope || Store is not { } store) return;
+        try
+        {
+            _prefs = new Dictionary<string, NoeThreadPreference>(store.Load(scope), StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (IsStoreFailure(ex))
+        {
+            // Preferences are cosmetic: keep the list usable with what this circuit already knows.
+        }
+    }
+
+    private void Rearrange() =>
+        _arranged = NoeThreadArrangement.Arrange(Project.Slug, _threads, _prefs, Now, _filter, _showHidden);
+
+    private static IEnumerable<ProjectThreadTreeNode> Descendants(IReadOnlyList<ProjectThreadTreeNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.Kind != ThreadKind.Bot) yield return node;
+            foreach (var child in Descendants(node.Children)) yield return child;
+        }
+    }
+
+    // ------------------------------------------------------------------ personal actions
+
+    private ProjectThreadTreeNode? Authorized(string threadId) =>
+        _threads.FirstOrDefault(t => string.Equals(t.ThreadId.Value, threadId, StringComparison.Ordinal));
+
+    /// <summary>Applies a preference change to a thread in the viewer's authorized tree; anything else is ignored.</summary>
+    private bool Update(string threadId, Func<NoeThreadPreference, ProjectThreadTreeNode, NoeThreadPreference> change)
+    {
+        if (Authorized(threadId) is not { } thread) return false;
+        var current = _prefs.TryGetValue(threadId, out var stored) ? stored : new NoeThreadPreference(threadId);
+        var next = change(current, thread) with { ThreadId = threadId };
+        if (next == current) return true;
+        if (next.IsDefault) _prefs.Remove(threadId); else _prefs[threadId] = next;
+        if (Scope is { } scope && Store is { } store)
+        {
+            try { store.Save(scope, next); }
+            catch (Exception ex) when (IsStoreFailure(ex)) { }
+        }
+        Rearrange();
+        return true;
+    }
+
+    private void Open(string threadId)
+    {
+        MarkSeen(threadId);
+        _menuFor = null;
+        CloseNav();
+    }
+
+    private void MarkSeen(string threadId) => Update(threadId, (p, t) =>
+    {
+        var now = Now;
+        return p with
+        {
+            MarkedUnread = false,
+            SeenAt = t.UpdatedAt > now ? t.UpdatedAt : now,
+            SnoozedUntil = p.SnoozedUntil is { } until && until <= now ? null : p.SnoozedUntil
+        };
+    });
+
+    private void MarkCurrentRouteSeen()
+    {
+        if (Nav is not { } nav) return;
+        var path = "/" + nav.ToBaseRelativePath(nav.Uri).Split('?', '#')[0];
+        if (_arranged.Rows.FirstOrDefault(r => string.Equals(r.Href, path, StringComparison.Ordinal)) is { IsUnread: true } row)
+        {
+            MarkSeen(row.Thread.ThreadId.Value);
+        }
+    }
+
+    private void ToggleMenu(string threadId)
+    {
+        _renaming = null;
+        _menuFor = _menuFor == threadId ? null : threadId;
+    }
+
+    private void CloseMenu() => _menuFor = null;
+
+    private void TogglePin(string threadId)
+    {
+        Update(threadId, (p, _) => p with { PinnedAt = p.IsPinned ? null : Now });
+        CloseMenu();
+    }
+
+    private void ToggleUnread(string threadId)
+    {
+        var row = _arranged.Rows.FirstOrDefault(r => r.Thread.ThreadId.Value == threadId);
+        if (row is { IsUnread: true }) MarkSeen(threadId);
+        else Update(threadId, (p, _) => p with { MarkedUnread = true });
+        CloseMenu();
+    }
+
+    private void Snooze(string threadId, NoeThreadSnooze snooze)
+    {
+        Update(threadId, (p, _) => p with { SnoozedUntil = NoeThreadArrangement.SnoozeUntil(snooze, Now) });
+        CloseMenu();
+    }
+
+    private void Unsnooze(string threadId)
+    {
+        Update(threadId, (p, _) => p with { SnoozedUntil = null });
+        CloseMenu();
+    }
+
+    private void ToggleArchive(string threadId)
+    {
+        Update(threadId, (p, _) => p with { ArchivedAt = p.IsArchived ? null : Now, SnoozedUntil = null });
+        CloseMenu();
+    }
+
+    private void BeginRename(string threadId)
+    {
+        if (Authorized(threadId) is not { } thread) return;
+        _renameText = _prefs.TryGetValue(threadId, out var p) && p.Alias is { } alias ? alias : thread.Title;
+        _renaming = threadId;
+        CloseMenu();
+    }
+
+    private void CommitRename(string threadId)
+    {
+        if (_renaming != threadId) return;
+        // Renaming to the shared title (or to nothing) clears the personal title.
+        var alias = NoeThreadPreference.NormalizeAlias(_renameText);
+        Update(threadId, (p, t) => p with { Alias = alias is null || alias == t.Title ? null : alias });
+        _renaming = _renameText = null;
+    }
+
+    private void ResetTitle(string threadId)
+    {
+        Update(threadId, (p, _) => p with { Alias = null });
+        CloseMenu();
+    }
+
+    private void OnRenameKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") _renaming = _renameText = null;
+    }
+
+    private void OnMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CloseMenu();
+    }
+
+    private void OnFilterInput(ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString();
+        _filter = string.IsNullOrWhiteSpace(text) ? null : text.Length > 80 ? text[..80] : text;
+        Rearrange();
+    }
+
+    private void OnFilterKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape") return;
+        _filter = null;
+        Rearrange();
+    }
+
+    private void ToggleHidden()
+    {
+        _showHidden = !_showHidden;
+        Rearrange();
+    }
+
+    private static bool IsStoreFailure(Exception ex) =>
+        ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException;
+}

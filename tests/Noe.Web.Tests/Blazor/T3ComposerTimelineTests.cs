@@ -105,6 +105,28 @@ public sealed partial class T3ComposerTimelineTests
     }
 
     [Fact]
+    public async Task VoiceComposer_RendersCompactBuildPlanToggle()
+    {
+        var caps = new VoiceCapabilitiesDto(true, "openai", "gpt-5.5-audio", true, "whisper-large-v3", 10_000_000, ["audio/webm"], VoiceInputTier.ModelAudio);
+
+        var build = await RenderIsolatedAsync<VoiceComposer>(new Dictionary<string, object?> { ["Capabilities"] = caps });
+        AssertClean(build);
+        Assert.Contains("data-mode=\"build\"", build, StringComparison.Ordinal);
+        Assert.Contains("aria-pressed=\"false\"", build, StringComparison.Ordinal);
+        Assert.Contains("Switch to Plan", build, StringComparison.Ordinal);
+
+        var plan = await RenderIsolatedAsync<VoiceComposer>(new Dictionary<string, object?>
+        {
+            ["Capabilities"] = caps,
+            ["PlanModeInitially"] = true
+        });
+        AssertClean(plan);
+        Assert.Contains("data-mode=\"plan\"", plan, StringComparison.Ordinal);
+        Assert.Matches(new Regex("noe-vcomposer__modebtn is-active\"[^>]*aria-pressed=\"true\""), plan);
+        Assert.Contains(">Plan</span>", plan, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task VoiceComposer_RendersCompactMobileControlsMenu_WithTurnActionsVoiceSwitcherAndQuickTriggers()
     {
         var caps = new VoiceCapabilitiesDto(false, "anthropic", "claude-opus-5-5", true, "whisper-large-v3", 10_000_000, ["audio/webm"], VoiceInputTier.BrowserStt);

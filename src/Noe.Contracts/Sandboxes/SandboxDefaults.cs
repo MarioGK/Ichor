@@ -7,6 +7,8 @@ namespace Noe.Contracts.Sandboxes;
 /// </summary>
 public static class SandboxDefaults
 {
+    public const string WorkspaceMetadataKey = "workspace_id";
+
     public const string DefaultApiBase = "https://api.agent37.com/v1";
     public const int DefaultGuestPort = 18420;
     public const string GuestLivezPath = "/_noe/livez";

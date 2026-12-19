@@ -15,6 +15,9 @@ using Noe.Contracts.Events;
 using Noe.Registry.Mcp;
 using Noe.Registry.Skills;
 using Noe.Abstractions.Queues;
+using Noe.Abstractions.Sandboxes;
+using Noe.Contracts.Sandboxes;
+using Noe.Identity.Multiplayer;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Data.Writers;
@@ -136,7 +139,7 @@ public sealed class LiveWorkspaceTests : IDisposable
         dispatcher.IsConfigured.Returns(true);
         var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var interrupt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        dispatcher.ControlThreadAsync(Arg.Any<string>(), Arg.Is("interrupt"), Arg.Is<string?>(x => x == null), Arg.Any<CancellationToken>()).Returns(_ =>
+        dispatcher.ControlThreadAsync(Arg.Any<LiveControlActor>(), Arg.Any<string>(), Arg.Is("interrupt"), Arg.Is<string?>(x => x == null), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             called.TrySetResult();
             return interrupt.Task;
@@ -294,6 +297,76 @@ public sealed class LiveWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task AuditProjectionCombinesSourcesWithoutDisclosingRawDetails()
+    {
+        await using var host = await StartAsync();
+        var reader = host.Services.GetRequiredService<INoeProjectionReader>();
+        await using var db = new SqliteConnection($"Data Source={Database};Pooling=False");
+        await MultiplayerSchemaInitializer.InitializeAsync(db);
+        await using var seed = db.CreateCommand();
+        seed.CommandText = """
+            INSERT INTO app_audit_log(workspace_id,actor_name,action,target,detail,created_at_ms)
+            VALUES ('ws-integration','test','app.action','app-target','private-app-details',1000),
+                   ('ws-other','test','other.app.action','other-target','private-details',4000);
+            INSERT INTO audit_log(audit_id,workspace_id,actor_user_id,run_as_user_id,run_as_policy,
+                authority_term,action,target_kind,target_id,details_digest,created_at_ms)
+            VALUES ('primary','ws-integration','usr-test','usr-bot','bot_default',
+                       7,'grant.used','project','proj-test','private-digest',2000),
+                   ('foreign','ws-other','usr-other',NULL,'actor',
+                       9,'other.authority.action','project','proj-other','private-digest',3000);
+            INSERT INTO audit_log_meta(audit_id,project_id,summary)
+            VALUES ('primary','proj-test','private-authority-details'),
+                   ('foreign','proj-other','private-other-details');
+            """;
+        await seed.ExecuteNonQueryAsync();
+
+        var entries = await reader.GetAuditEntriesAsync(_workspace, 2);
+        Assert.Equal(["grant.used", "app.action"], entries.Select(e => e.Action));
+        Assert.Equal(7L, entries[0].AuthorityTerm.Value);
+        Assert.Equal("usr-bot", entries[0].RunAs);
+        Assert.Equal("project:proj-test", entries[0].TargetRef);
+        Assert.All(entries, entry => Assert.Equal("Recorded", entry.Outcome));
+        Assert.Equal("grant.used", Assert.Single(await reader.GetAuditEntriesAsync(_workspace, 1)).Action);
+    }
+
+    [Fact]
+    public async Task SandboxInventoryVerifiesOwnershipAndShowsIdentifierReadinessAndBudget()
+    {
+        var now = DateTimeOffset.UtcNow;
+        SandboxInfo Sandbox(string id, string? owner) => new(
+            new(id), new(id), "default", SandboxPoolType.Default, "local", new SandboxShape(2, 4), 16,
+            SandboxState.Running, 1, default, default, false, 0, false, null, 8080, now, now,
+            Metadata: owner is null ? null : new Dictionary<string, string> { ["workspace_id"] = owner });
+
+        var owned = Sandbox("ownedsandbox", _workspace.Value);
+        var foreign = Sandbox("foreignsandbox", "ws-other");
+        var unbound = Sandbox("unboundsandbox", null);
+        var provider = Substitute.For<ISandboxProvider>();
+        provider.ListByMetadataAsync(Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<SandboxInfo>)[owned, foreign, unbound]);
+        provider.GetReadinessAsync(owned.ExternalId, Arg.Any<CancellationToken>())
+            .Returns(new GuestReadiness(owned.ExternalId, GuestReadinessStage.ExecutionReady, true, true, true, true, now));
+
+        await using var host = await StartAsync(services =>
+        {
+            services.AddSingleton(provider);
+            services.AddSingleton(new Agent37ProviderOptions(MonthlyBudgetUsd: 73m));
+        });
+
+        var reader = host.Services.GetRequiredService<INoeProjectionReader>();
+        var page = await reader.GetSandboxesPageAsync(_workspace);
+        var sandbox = Assert.Single(page.Sandboxes, s => s.ExternalId.Value != "local");
+        Assert.Equal(owned.ExternalId.Value, sandbox.Name);
+        Assert.Equal(GuestReadinessStage.ExecutionReady, sandbox.Readiness);
+        Assert.Equal(73m, page.MonthlyBudgetUsd);
+        await provider.Received(1).ListByMetadataAsync(
+            Arg.Is<IReadOnlyDictionary<string, string>>(m => m.Count == 1 && m["workspace_id"] == _workspace.Value),
+            Arg.Any<CancellationToken>());
+        await provider.DidNotReceive().GetReadinessAsync(foreign.ExternalId, Arg.Any<CancellationToken>());
+        await provider.DidNotReceive().GetReadinessAsync(unbound.ExternalId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task RecorderPersistsPartialAndFinalTextAndPublishesOrderedFrames()
     {
         var dispatcher = Substitute.For<INoeLiveChatDispatcher>();
@@ -379,6 +452,19 @@ public sealed class LiveWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task WorkspaceSettingsDetailsUseExplicitWorkspaceWithoutHttpContext()
+    {
+        await using var host = await StartAsync();
+        await Post(host, "/cmd/policy/freeze", new { });
+        var reader = host.Services.GetRequiredService<SqliteNoeProjectionReader>();
+        var viewer = new Noe.Contracts.Ui.ViewerContext(_user, "Owner", "owner", _workspace, WorkspaceRole.Owner);
+
+        Assert.Empty(reader.GetWorkspaceDetail().PolicyRules);
+        Assert.Contains("frozen = true", (await reader.GetWorkspaceDetailAsync(viewer)).PolicyRules);
+        Assert.Empty((await reader.GetWorkspaceDetailAsync(viewer with { WorkspaceId = new("ws-other") })).PolicyRules);
+    }
+
+    [Fact]
     public async Task VaultMetadataAndImmutableRedactedShareAreReal()
     {
         await using var host = await StartAsync(webRoot: WebRoot());
@@ -390,6 +476,12 @@ public sealed class LiveWorkspaceTests : IDisposable
         var secrets = await vaultService.ListAsync(vaultActor, SecretScope.Global, null, default);
         Assert.True(secrets.IsSuccess);
         Assert.Contains(secrets.Value, s => s.Name == "LIVE_KEY");
+        var settingsReader = host.Services.GetRequiredService<SqliteNoeProjectionReader>();
+        var owner = new Noe.Contracts.Ui.ViewerContext(_user, "Owner", "owner", _workspace, WorkspaceRole.Owner);
+        Assert.Contains((await settingsReader.GetWorkspaceDetailAsync(owner, principal: vaultActor)).Secrets,
+            s => s.Name == "LIVE_KEY");
+        Assert.Empty((await settingsReader.GetWorkspaceDetailAsync(owner with { WorkspaceId = new("ws-other") },
+            principal: vaultActor)).Secrets);
         var vault = await host.Client.GetStringAsync("/settings/vault");
         Assert.DoesNotContain("sensitive-123456789", vault);
         string url = $"/cmd/threads/{id}/messages";

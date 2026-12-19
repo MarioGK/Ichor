@@ -1,7 +1,7 @@
 // Self-hosted Monaco Editor 0.58.0 bridge for Blazor (ES module). Loads the AMD build from /vendor/monaco/vs
-// (zero CDN), defines the noe-oled / noe-light themes (JetBrains Mono, blue / teal / amber / emerald syntax, no
+// (zero CDN), defines the OLED theme (JetBrains Mono, blue / teal / amber / emerald syntax, no
 // violet), and exposes editor, diff editor and colorize helpers with Ctrl+S save, word wrap, dirty tracking,
-// automatic theme sync, ResizeObserver layout and clean disposal.
+// ResizeObserver layout and clean disposal.
 
 const VS_BASE = "/vendor/monaco/vs";
 const FONT_FAMILY = '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace';
@@ -12,7 +12,6 @@ const LANGUAGES = new Set([
 
 let monacoPromise = null;
 let themesDefined = false;
-let themeObserver = null;
 let nextId = 1;
 let nextReadToken = 1;
 const editors = new Map();
@@ -23,14 +22,6 @@ const colorized = new WeakMap();
 function language(id) {
   const value = String(id ?? "plaintext").toLowerCase();
   return LANGUAGES.has(value) ? value : "plaintext";
-}
-
-function themeName(theme) {
-  return theme === "light" ? "noe-light" : "noe-oled";
-}
-
-function currentTheme() {
-  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "oled";
 }
 
 function loadScript(src) {
@@ -78,8 +69,7 @@ export function ensureMonaco() {
             }
             defineThemes(monaco);
             // colorize() relies on the active theme's token stylesheet, so install it before first use.
-            monaco.editor.setTheme(themeName(currentTheme()));
-            watchTheme(monaco);
+            monaco.editor.setTheme("noe-oled");
             resolve(monaco);
           }, reject);
         }),
@@ -176,83 +166,11 @@ function defineThemes(monaco) {
       "diffEditor.diagonalFill": "#1f1f1f",
       "focusBorder": "#3d9cff",
     },
-  });
-  monaco.editor.defineTheme("noe-light", {
-    base: "vs",
-    inherit: true,
-    rules: [
-      { token: "", foreground: "111111", background: "ffffff" },
-      { token: "comment", foreground: "6a737d", fontStyle: "italic" },
-      { token: "keyword", foreground: "0960bd" },
-      { token: "keyword.flow", foreground: "0960bd" },
-      { token: "keyword.control", foreground: "0960bd" },
-      { token: "keyword.json", foreground: "0960bd" },
-      { token: "keyword.md", foreground: "0960bd", fontStyle: "bold" },
-      { token: "storage", foreground: "0960bd" },
-      { token: "type", foreground: "0b6b84" },
-      { token: "type.identifier", foreground: "0b6b84" },
-      { token: "namespace", foreground: "0b6b84" },
-      { token: "identifier", foreground: "111111" },
-      { token: "function", foreground: "2453bc" },
-      { token: "string", foreground: "925600" },
-      { token: "string.escape", foreground: "b33b0a" },
-      { token: "string.link", foreground: "0b6b84", fontStyle: "underline" },
-      { token: "string.key.json", foreground: "2453bc" },
-      { token: "string.value.json", foreground: "925600" },
-      { token: "number", foreground: "087246" },
-      { token: "constant", foreground: "087246" },
-      { token: "regexp", foreground: "b33b0a" },
-      { token: "annotation", foreground: "0b6b84" },
-      { token: "attribute.name", foreground: "0b6b84" },
-      { token: "attribute.value", foreground: "925600" },
-      { token: "tag", foreground: "0960bd" },
-      { token: "metatag", foreground: "0b6b84" },
-      { token: "delimiter", foreground: "555555" },
-      { token: "operator", foreground: "555555" },
-      { token: "predefined", foreground: "0b6b84" },
-      { token: "variable", foreground: "3f6a0b" },
-      { token: "variable.predefined", foreground: "0b6b84" },
-      { token: "emphasis", fontStyle: "italic" },
-      { token: "strong", fontStyle: "bold" },
-      { token: "header", foreground: "0960bd", fontStyle: "bold" },
-      { token: "invalid", foreground: "bd1b2e" },
-    ],
-    colors: {
-      "editor.background": "#ffffff",
-      "editor.foreground": "#111111",
-      "editorLineNumber.foreground": "#9a9a9a",
-      "editorLineNumber.activeForeground": "#555555",
-      "editorCursor.foreground": "#0960bd",
-      "editor.selectionBackground": "#0960bd2e",
-      "editor.inactiveSelectionBackground": "#0960bd1a",
-      "editor.lineHighlightBackground": "#f6f6f6",
-      "editor.lineHighlightBorder": "#00000000",
-      "editorWidget.background": "#fafafa",
-      "editorWidget.border": "#d4d4d4",
-      "editorBracketHighlight.foreground1": "#0960bd",
-      "editorBracketHighlight.foreground2": "#925600",
-      "editorBracketHighlight.foreground3": "#087246",
-      "editorBracketHighlight.foreground4": "#0b6b84",
-      "editorBracketHighlight.foreground5": "#b33b0a",
-      "editorBracketHighlight.foreground6": "#3f6a0b",
-      "diffEditor.insertedTextBackground": "#08724622",
-      "diffEditor.removedTextBackground": "#bd1b2e22",
-      "diffEditor.insertedLineBackground": "#0872460f",
-      "diffEditor.removedLineBackground": "#bd1b2e0f",
-      "focusBorder": "#0960bd",
-    },
-  });
-}
-
-function watchTheme(monaco) {
-  if (themeObserver) return;
-  themeObserver = new MutationObserver(() => monaco.editor.setTheme(themeName(currentTheme())));
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-}
+  });}
 
 function baseOptions(opts) {
   return {
-    theme: themeName(opts.theme ?? currentTheme()),
+    theme: "noe-oled",
     fontFamily: FONT_FAMILY,
     fontSize: 13,
     lineHeight: 20,
@@ -404,10 +322,6 @@ export function setReadOnly(id, readOnly) {
 
 export function focus(id) {
   editors.get(id)?.editor.focus();
-}
-
-export function setTheme(theme) {
-  window.monaco?.editor.setTheme(themeName(theme === "light" ? "light" : "oled"));
 }
 
 export function disposeEditor(id) {

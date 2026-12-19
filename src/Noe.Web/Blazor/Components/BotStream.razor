@@ -2,192 +2,273 @@
 @* Smart Bot Stream: live transcript (token.delta over SignalR) with sticky auto-scroll, Monaco-highlighted code,
    T3-style collapsible tool/activity groups with JetBrains Mono badges & animated chevron, hover/focus Copy button
    with brief Copied checkmark feedback, inline worker milestone pulses, prominent Needs You & error cards,
-   "Saved to Bot Soul" capture chips, and a floating Scroll-to-Latest pill. *@
-<div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="Project Bot conversation">
-    <div class="noe-stream__inner">
-        @if (Entries.Count == 0)
-        {
-            <div class="noe-stream__empty">
-                <h2>@(State.FocusedProject?.Name ?? "Project") Bot</h2>
-                <p>Tell the bot what you want. It plans missions, spawns workers across the attached repositories and asks you only when it must.</p>
-            </div>
-        }
-        @foreach (var display in BuildDisplayItems(Entries))
-        {
-            if (display.Group is { Count: >= 2 } group)
+   "Saved to Bot Soul" capture chips, and a floating Scroll-to-Latest pill.
+   Conversation actions (chat-actions.js / chat-actions.css): find in transcript, previous/next turn, copy or quote
+   the selection, browser read-aloud, open in a new tab. The JS module only reads this DOM and paints highlights. *@
+<div class="noe-chat" @ref="_root" data-chat-actions="true">
+    @if (Entries.Count > 0)
+    {
+        var hasTurns = HasUserTurn;
+        <div class="noe-chat-tools" role="toolbar" aria-label="Conversation tools">
+            <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="find" aria-expanded="false"
+                    aria-controls="@_findId" aria-keyshortcuts="Control+F Meta+F" aria-label="Find in conversation" title="Find in conversation (Ctrl/⌘+F)">
+                <NoeIcon Name="search" Size="NoeSize.Xs" Class="noe-chat-tool__glyph" />
+                <span class="noe-chat-tool__label">Find</span>
+            </button>
+            <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="turn-prev" disabled="@(!hasTurns)"
+                    aria-keyshortcuts="Alt+Shift+ArrowUp" aria-label="Previous turn" title="Previous turn (Alt+Shift+↑)">
+                <svg class="noe-chat-tool__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10L8 5.5L12.5 10" /></svg>
+                <span class="noe-chat-tool__label">Prev turn</span>
+            </button>
+            <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="turn-next" disabled="@(!hasTurns)"
+                    aria-keyshortcuts="Alt+Shift+ArrowDown" aria-label="Next turn" title="Next turn (Alt+Shift+↓)">
+                <svg class="noe-chat-tool__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6L8 10.5L12.5 6" /></svg>
+                <span class="noe-chat-tool__label">Next turn</span>
+            </button>
+            @if (ConversationLink is { Length: > 0 } link)
             {
-                var badges = CollectToolBadges(group);
-                <details class="noe-tool-group noe-motion-rise" data-count="@group.Count" @key="display.Key">
-                    <summary class="noe-tool-group__summary noe-blz-touch">
-                        <svg class="noe-tool-group__chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M6 3.5L10.5 8L6 12.5" />
-                        </svg>
-                        <NoeIcon Name="terminal" Size="NoeSize.Xs" Class="noe-tool-group__icon" />
-                        <span class="noe-tool-group__title">@FormatGroupSummary(group)</span>
-                        @if (badges.Count > 0)
-                        {
-                            <span class="noe-tool-group__badges" aria-label="Tool types">
-                                @foreach (var badge in badges)
-                                {
-                                    <span class="noe-tool-group__badge noe-blz-mono">@badge</span>
-                                }
-                            </span>
-                        }
-                        <span class="noe-tool-group__pill noe-blz-mono">@FormatGroupMeta(group)</span>
-                        <time class="noe-tool-group__time noe-faint noe-blz-mono" datetime="@group[^1].At.ToString("O", CultureInfo.InvariantCulture)">
-                            @group[^1].At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
-                        </time>
-                    </summary>
-                    <div class="noe-tool-group__body">
-                        @foreach (var step in group)
-                        {
-                            if (step.Kind == NoeStreamEntryKind.WorkerPulse && step.WorkItem is { } stepItem)
-                            {
-                                <div class="noe-bpulse noe-tool-group__pulse" data-state="@NoeMissionChecklist.StateToken(stepItem.Status)" @key="step.EntryId">
-                                    <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(stepItem.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(stepItem.Status)</span>
-                                    <span class="noe-tool-group__stepbadge noe-blz-mono">worker</span>
-                                    <span><strong>@stepItem.Title</strong> · @NoeMissionChecklist.StatusLabel(stepItem.Status)</span>
-                                    @if ((stepItem.ProofSummary ?? stepItem.LiveStatusLine) is { Length: > 0 } stepDetail)
-                                    {
-                                        <span class="noe-bpulse__detail">@stepDetail</span>
-                                    }
-                                </div>
-                            }
-                            else
-                            {
-                                <article class="noe-bmsg noe-tool-group__step" data-role="@step.AuthorRole.ToLowerInvariant()" data-streaming="false" @key="step.EntryId">
-                                    <header class="noe-bmsg__head">
-                                        <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(step.AuthorLabel)</span>
-                                        <span class="noe-bmsg__author">@step.AuthorLabel</span>
-                                        <span class="noe-tool-group__stepbadge noe-blz-mono">@NormalizeToolBadge(step)</span>
-                                        <time class="noe-bmsg__time" datetime="@step.At.ToString("O", CultureInfo.InvariantCulture)">@step.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
-                                    </header>
-                                    <NoeMarkdownCodeView Markdown="@step.ContentMarkdown" Streaming="false" />
-                                </article>
-                            }
-                        }
-                    </div>
-                </details>
+                <span class="noe-chat-tools__sep" aria-hidden="true"></span>
+                <a class="noe-chat-tool noe-blz-touch" href="@link" target="_blank" rel="noopener noreferrer"
+                   data-open-new-tab="true" aria-label="Open conversation in new tab" title="Open conversation in new tab">
+                    <NoeIcon Name="external-link" Size="NoeSize.Xs" Class="noe-chat-tool__glyph" />
+                    <span class="noe-chat-tool__label">New tab</span>
+                </a>
             }
-            else if (display.Single is { } entry)
+        </div>
+    }
+
+    <div class="noe-chat-find" id="@_findId" role="search" aria-label="Find in conversation">
+        <input type="search" class="noe-chat-find__input" maxlength="200" spellcheck="false" autocomplete="off"
+               placeholder="Find in conversation" aria-label="Find in conversation" aria-describedby="@(_findId)-count" />
+        <span class="noe-chat-find__count" id="@(_findId)-count" aria-live="polite"></span>
+        <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="find-prev" disabled aria-label="Previous match" title="Previous match (Shift+Enter)">
+            <svg class="noe-chat-tool__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10L8 5.5L12.5 10" /></svg>
+        </button>
+        <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="find-next" disabled aria-label="Next match" title="Next match (Enter)">
+            <svg class="noe-chat-tool__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6L8 10.5L12.5 6" /></svg>
+        </button>
+        <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="find-close" aria-label="Close find" title="Close (Esc)">
+            <NoeIcon Name="x" Size="NoeSize.Xs" Class="noe-chat-tool__glyph" />
+        </button>
+    </div>
+
+    <div class="noe-chat-selbar" role="toolbar" aria-label="Selected text">
+        <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="copy-selection" aria-label="Copy selection" title="Copy selection">
+            <NoeIcon Name="copy" Size="NoeSize.Xs" Class="noe-chat-tool__glyph" />
+            <span>Copy</span>
+        </button>
+        <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="quote-selection" aria-label="Quote selection in composer" title="Quote in composer">
+            <svg class="noe-chat-tool__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="currentColor"><path d="M3 9.5C3 7 4.3 5.2 6.6 4.2l.5.9C5.7 5.8 5 6.8 4.9 8H7v4H3V9.5zm6 0C9 7 10.3 5.2 12.6 4.2l.5.9C11.7 5.8 11 6.8 10.9 8H13v4H9V9.5z" /></svg>
+            <span>Quote</span>
+        </button>
+    </div>
+
+    <span class="noe-chat-status" role="status" aria-live="polite"></span>
+
+    <div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="Project Bot conversation">
+        <div class="noe-stream__inner">
+            @if (Entries.Count == 0)
             {
-                switch (entry.Kind)
+                <div class="noe-stream__empty">
+                    <h2>Start a conversation</h2>
+                    <p>Ask a question about your repositories or describe a change you want to make.</p>
+                </div>
+            }
+            @foreach (var display in BuildDisplayItems(Entries))
+            {
+                if (display.Group is { Count: >= 2 } group)
                 {
-                    case NoeStreamEntryKind.Message:
-                    {
-                        var isError = IsErrorEntry(entry);
-                        var canCopy = !entry.IsStreaming && !string.IsNullOrWhiteSpace(entry.ContentMarkdown);
-                        var copied = canCopy && string.Equals(_copiedEntryId, entry.EntryId, StringComparison.Ordinal);
-                        <article class="noe-bmsg noe-motion-rise @(isError ? "noe-bmsg--error" : null)"
-                                 data-role="@(isError ? "error" : (entry.IsUser ? "user" : "bot"))"
-                                 data-streaming="@(entry.IsStreaming ? "true" : "false")"
-                                 data-aside="@(entry.IsAside ? "true" : null)"
-                                 role="@(isError ? "alert" : null)"
-                                 @key="entry.EntryId">
-                            <header class="noe-bmsg__head">
-                                @if (isError)
+                    var badges = CollectToolBadges(group);
+                    <details class="noe-tool-group noe-motion-rise" data-count="@group.Count" @key="display.Key">
+                        <summary class="noe-tool-group__summary noe-blz-touch">
+                            <svg class="noe-tool-group__chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M6 3.5L10.5 8L6 12.5" />
+                            </svg>
+                            <NoeIcon Name="terminal" Size="NoeSize.Xs" Class="noe-tool-group__icon" />
+                            <span class="noe-tool-group__title">@FormatGroupSummary(group)</span>
+                            @if (badges.Count > 0)
+                            {
+                                <span class="noe-tool-group__badges" aria-label="Tool types">
+                                    @foreach (var badge in badges)
+                                    {
+                                        <span class="noe-tool-group__badge noe-blz-mono">@badge</span>
+                                    }
+                                </span>
+                            }
+                            <span class="noe-tool-group__pill noe-blz-mono">@FormatGroupMeta(group)</span>
+                            <time class="noe-tool-group__time noe-faint noe-blz-mono" datetime="@group[^1].At.ToString("O", CultureInfo.InvariantCulture)">
+                                @group[^1].At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                            </time>
+                        </summary>
+                        <div class="noe-tool-group__body">
+                            @foreach (var step in group)
+                            {
+                                if (step.Kind == NoeStreamEntryKind.WorkerPulse && step.WorkItem is { } stepItem)
                                 {
-                                    <NoeIcon Name="alert-triangle" Size="NoeSize.Xs" Class="noe-bmsg__erricon" />
+                                    <div class="noe-bpulse noe-tool-group__pulse" data-state="@NoeMissionChecklist.StateToken(stepItem.Status)" @key="step.EntryId">
+                                        <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(stepItem.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(stepItem.Status)</span>
+                                        <span class="noe-tool-group__stepbadge noe-blz-mono">worker</span>
+                                        <span><strong>@stepItem.Title</strong> · @NoeMissionChecklist.StatusLabel(stepItem.Status)</span>
+                                        @if ((stepItem.ProofSummary ?? stepItem.LiveStatusLine) is { Length: > 0 } stepDetail)
+                                        {
+                                            <span class="noe-bpulse__detail">@stepDetail</span>
+                                        }
+                                    </div>
                                 }
                                 else
                                 {
-                                    <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(entry.AuthorLabel)</span>
+                                    <article class="noe-bmsg noe-tool-group__step" data-role="@step.AuthorRole.ToLowerInvariant()" data-streaming="false" @key="step.EntryId">
+                                        <header class="noe-bmsg__head">
+                                            <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(step.AuthorLabel)</span>
+                                            <span class="noe-bmsg__author">@step.AuthorLabel</span>
+                                            <span class="noe-tool-group__stepbadge noe-blz-mono">@NormalizeToolBadge(step)</span>
+                                            <time class="noe-bmsg__time" datetime="@step.At.ToString("O", CultureInfo.InvariantCulture)">@step.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                        </header>
+                                        <NoeMarkdownCodeView Markdown="@step.ContentMarkdown" Streaming="false" />
+                                    </article>
                                 }
-                                <span class="noe-bmsg__author">@entry.AuthorLabel</span>
-                                <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@entry.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
-                                @if (entry.VoiceTier is { } tier)
+                            }
+                        </div>
+                    </details>
+                }
+                else if (display.Single is { } entry)
+                {
+                    switch (entry.Kind)
+                    {
+                        case NoeStreamEntryKind.Message:
+                        {
+                            var isError = IsErrorEntry(entry);
+                            var canCopy = !entry.IsStreaming && !string.IsNullOrWhiteSpace(entry.ContentMarkdown);
+                            var copied = canCopy && string.Equals(_copiedEntryId, entry.EntryId, StringComparison.Ordinal);
+                            <article class="noe-bmsg noe-motion-rise @(isError ? "noe-bmsg--error" : null)"
+                                     data-role="@(isError ? "error" : (entry.IsUser ? "user" : "bot"))"
+                                     data-streaming="@(entry.IsStreaming ? "true" : "false")"
+                                     data-aside="@(entry.IsAside ? "true" : null)"
+                                     data-turn="@(entry.IsUser ? "true" : null)"
+                                     tabindex="@(entry.IsUser ? "-1" : null)"
+                                     aria-label="@(entry.IsUser ? $"Turn by {entry.AuthorLabel}" : null)"
+                                     role="@(isError ? "alert" : null)"
+                                     @key="entry.EntryId">
+                                <header class="noe-bmsg__head">
+                                    @if (isError)
+                                    {
+                                        <NoeIcon Name="alert-triangle" Size="NoeSize.Xs" Class="noe-bmsg__erricon" />
+                                    }
+                                    else
+                                    {
+                                        <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(entry.AuthorLabel)</span>
+                                    }
+                                    <span class="noe-bmsg__author">@entry.AuthorLabel</span>
+                                    <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@entry.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                    @if (entry.VoiceTier is { } tier)
+                                    {
+                                        <span class="noe-bmsg__voice">via @tier</span>
+                                    }
+                                    @if (entry.IsStreaming)
+                                    {
+                                        <span class="noe-bmsg__streaming" data-streaming-badge="true" aria-label="Streaming response">
+                                            <span class="noe-bmsg__streamdot" aria-hidden="true"></span>
+                                            <span>Streaming</span>
+                                        </span>
+                                    }
+                                    @if (canCopy)
+                                    {
+                                        <div class="noe-bmsg__actions">
+                                            <button type="button"
+                                                    class="noe-bmsg__copy noe-blz-touch @(copied ? "is-copied" : null)"
+                                                    data-copy-message="@entry.EntryId"
+                                                    data-copied="@(copied ? "true" : "false")"
+                                                    aria-label="@(copied ? "Copied message" : "Copy message")"
+                                                    title="@(copied ? "Copied" : "Copy message")"
+                                                    @onclick="() => CopyMessageAsync(entry.EntryId, entry.ContentMarkdown)">
+                                                <NoeIcon Name="@(copied ? "check" : "copy")" Size="NoeSize.Xs" />
+                                                <span class="noe-bmsg__copylabel">@(copied ? "Copied" : "Copy")</span>
+                                            </button>
+                                            @if (!entry.IsUser && !isError)
+                                            {
+                                                <button type="button"
+                                                        class="noe-bmsg__copy noe-bmsg__speak noe-blz-touch"
+                                                        data-chat-action="read-aloud"
+                                                        data-read-aloud="@entry.EntryId"
+                                                        aria-pressed="false"
+                                                        aria-label="Read message aloud"
+                                                        title="Read aloud">
+                                                    <NoeIcon Name="play" Size="NoeSize.Xs" Class="noe-bmsg__speak-play" />
+                                                    <NoeIcon Name="square" Size="NoeSize.Xs" Class="noe-bmsg__speak-stop" />
+                                                    <span class="noe-bmsg__copylabel noe-bmsg__speak-play">Read</span>
+                                                    <span class="noe-bmsg__copylabel noe-bmsg__speak-stop">Stop</span>
+                                                </button>
+                                            }
+                                        </div>
+                                    }
+                                </header>
+                                @if (entry.AudioUrl is { Length: > 0 } audio)
                                 {
-                                    <span class="noe-bmsg__voice">via @tier</span>
+                                    <audio class="noe-bmsg__audio" controls preload="none" src="@audio"></audio>
                                 }
+                                <NoeMarkdownCodeView Markdown="@entry.ContentMarkdown" Streaming="entry.IsStreaming" />
                                 @if (entry.IsStreaming)
                                 {
-                                    <span class="noe-bmsg__streaming" data-streaming-badge="true" aria-label="Streaming response">
-                                        <span class="noe-bmsg__streamdot" aria-hidden="true"></span>
-                                        <span>Streaming</span>
-                                    </span>
+                                    <span class="noe-bmsg__caret" aria-hidden="true"></span>
                                 }
-                                @if (canCopy)
+                            </article>
+                            break;
+                        }
+                        case NoeStreamEntryKind.WorkerPulse when entry.WorkItem is { } item:
+                            <div class="noe-bpulse noe-motion-rise" data-state="@NoeMissionChecklist.StateToken(item.Status)" @key="entry.EntryId">
+                                <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(item.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(item.Status)</span>
+                                <span><strong>@item.Title</strong> · @NoeMissionChecklist.StatusLabel(item.Status)</span>
+                                @if ((item.ProofSummary ?? item.LiveStatusLine) is { Length: > 0 } detail)
                                 {
-                                    <div class="noe-bmsg__actions">
-                                        <button type="button"
-                                                class="noe-bmsg__copy noe-blz-touch @(copied ? "is-copied" : null)"
-                                                data-copy-message="@entry.EntryId"
-                                                data-copied="@(copied ? "true" : "false")"
-                                                aria-label="@(copied ? "Copied message" : "Copy message")"
-                                                title="@(copied ? "Copied" : "Copy message")"
-                                                @onclick="() => CopyMessageAsync(entry.EntryId, entry.ContentMarkdown)">
-                                            <NoeIcon Name="@(copied ? "check" : "copy")" Size="NoeSize.Xs" />
-                                            <span class="noe-bmsg__copylabel">@(copied ? "Copied" : "Copy")</span>
-                                        </button>
-                                    </div>
+                                    <span class="noe-bpulse__detail">@detail</span>
                                 }
-                            </header>
-                            @if (entry.AudioUrl is { Length: > 0 } audio)
-                            {
-                                <audio class="noe-bmsg__audio" controls preload="none" src="@audio"></audio>
-                            }
-                            <NoeMarkdownCodeView Markdown="@entry.ContentMarkdown" Streaming="entry.IsStreaming" />
-                            @if (entry.IsStreaming)
-                            {
-                                <span class="noe-bmsg__caret" aria-hidden="true"></span>
-                            }
-                        </article>
-                        break;
+                            </div>
+                            break;
+                        case NoeStreamEntryKind.NeedsYou when entry.NeedsYou is { } request:
+                            <div class="noe-stream__needs noe-motion-rise" @key="entry.EntryId"><NeedsYouCard Request="request" /></div>
+                            break;
+                        case NoeStreamEntryKind.SoulCapture when entry.Rule is { } rule:
+                            <div class="noe-soulchip noe-motion-rise" role="status" @key="entry.EntryId">
+                                <span class="noe-soulchip__label">Saved to Bot Soul</span>
+                                @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
+                                {
+                                    <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
+                                }
+                                <span class="noe-soulchip__text">@rule.RuleText</span>
+                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => State.UndoCaptureAsync(rule.RuleId)">
+                                    <NoeIcon Name="undo-2" Size="NoeSize.Xs" />Undo
+                                </button>
+                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="EditSoul">Edit in Monaco</button>
+                            </div>
+                            break;
                     }
-                    case NoeStreamEntryKind.WorkerPulse when entry.WorkItem is { } item:
-                        <div class="noe-bpulse noe-motion-rise" data-state="@NoeMissionChecklist.StateToken(item.Status)" @key="entry.EntryId">
-                            <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(item.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(item.Status)</span>
-                            <span><strong>@item.Title</strong> · @NoeMissionChecklist.StatusLabel(item.Status)</span>
-                            @if ((item.ProofSummary ?? item.LiveStatusLine) is { Length: > 0 } detail)
-                            {
-                                <span class="noe-bpulse__detail">@detail</span>
-                            }
-                        </div>
-                        break;
-                    case NoeStreamEntryKind.NeedsYou when entry.NeedsYou is { } request:
-                        <div class="noe-stream__needs noe-motion-rise" @key="entry.EntryId"><NeedsYouCard Request="request" /></div>
-                        break;
-                    case NoeStreamEntryKind.SoulCapture when entry.Rule is { } rule:
-                        <div class="noe-soulchip noe-motion-rise" role="status" @key="entry.EntryId">
-                            <span class="noe-soulchip__label">Saved to Bot Soul</span>
-                            @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
-                            {
-                                <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
-                            }
-                            <span class="noe-soulchip__text">@rule.RuleText</span>
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => State.UndoCaptureAsync(rule.RuleId)">
-                                <NoeIcon Name="undo-2" Size="NoeSize.Xs" />Undo
-                            </button>
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="EditSoul">Edit in Monaco</button>
-                        </div>
-                        break;
                 }
             }
+        </div>
+
+        @if (Entries.Count > 0)
+        {
+            var hasStreaming = HasStreamingEntry;
+            var forceVisible = ScrollToLatestVisible == true;
+            var visible = ScrollToLatestVisible ?? (hasStreaming || Entries.Count >= 3);
+            <div class="noe-stream__jumpwrap"
+                 data-visible="@(visible ? "true" : "false")"
+                 data-force-visible="@(forceVisible ? "true" : "false")">
+                <button type="button"
+                        class="noe-stream__jump noe-blz-touch"
+                        data-scroll-to-latest="true"
+                        aria-label="Scroll to latest message"
+                        @onclick="ScrollToLatestAsync">
+                    <span class="noe-stream__jumparrow" aria-hidden="true">↓</span>
+                    <span>Latest</span>
+                    @if (hasStreaming)
+                    {
+                        <span class="noe-stream__jumpdot" aria-hidden="true"></span>
+                    }
+                </button>
+            </div>
         }
     </div>
-
-    @if (Entries.Count > 0)
-    {
-        var hasStreaming = HasStreamingEntry;
-        var forceVisible = ScrollToLatestVisible == true;
-        var visible = ScrollToLatestVisible ?? (hasStreaming || Entries.Count >= 3);
-        <div class="noe-stream__jumpwrap"
-             data-visible="@(visible ? "true" : "false")"
-             data-force-visible="@(forceVisible ? "true" : "false")">
-            <button type="button"
-                    class="noe-stream__jump noe-blz-touch"
-                    data-scroll-to-latest="true"
-                    aria-label="Scroll to latest message"
-                    @onclick="ScrollToLatestAsync">
-                <span class="noe-stream__jumparrow" aria-hidden="true">↓</span>
-                <span>Latest</span>
-                @if (hasStreaming)
-                {
-                    <span class="noe-stream__jumpdot" aria-hidden="true"></span>
-                }
-            </button>
-        </div>
-    }
 </div>
 
 @code {
@@ -209,6 +290,8 @@
         TimeSpan.FromMilliseconds(50));
 
     private ElementReference _scroller;
+    private ElementReference _root;
+    private readonly string _findId = "noe-chat-find-" + Guid.NewGuid().ToString("N")[..8];
     private bool _attached;
     private bool _disposed;
     private string? _copiedEntryId;
@@ -219,6 +302,29 @@
 
     /// <summary>Optional visibility override for the floating Scroll-to-Latest pill (tests).</summary>
     [Parameter] public bool? ScrollToLatestVisible { get; set; }
+
+    /// <summary>Link for "Open conversation in new tab"; defaults to the current page without its fragment.</summary>
+    [Parameter] public string? ConversationHref { get; set; }
+
+    private string? ConversationLink => ConversationHref ?? CurrentPageLink();
+
+    private bool HasUserTurn => Entries.Any(static e => e.Kind == NoeStreamEntryKind.Message && e.IsUser);
+
+    private string? CurrentPageLink()
+    {
+        try
+        {
+            if (Nav?.Uri is not { Length: > 0 } uri)
+                return null;
+            var hash = uri.IndexOf('#', StringComparison.Ordinal);
+            return hash >= 0 ? uri[..hash] : uri;
+        }
+        catch (InvalidOperationException)
+        {
+            // NavigationManager is not initialized in isolated (static HtmlRenderer) renders.
+            return null;
+        }
+    }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
@@ -437,6 +543,7 @@
         {
             _attached = true;
             await InvokeModuleVoidAsync("/js/noe-ui.js", "attachStickyScroll", _scroller);
+            await InvokeModuleVoidAsync("/js/chat-actions.js", "attach", _root);
         }
     }
 
@@ -459,7 +566,10 @@
         }
 
         if (_attached)
+        {
+            await InvokeModuleVoidAsync("/js/chat-actions.js", "detach", _root);
             await InvokeModuleVoidAsync("/js/noe-ui.js", "detachStickyScroll", _scroller);
+        }
     }
 
     private readonly record struct StreamDisplayItem(string Key, NoeStreamEntry? Single, IReadOnlyList<NoeStreamEntry>? Group);

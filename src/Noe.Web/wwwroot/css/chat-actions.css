@@ -1,0 +1,244 @@
+/* Conversation actions (BotStream.razor + /js/chat-actions.js): compact tools row, find bar, selection bar,
+   read-aloud button. Scoped to .noe-chat* so the stream's own layout and sticky scroll stay untouched.
+   Desktop controls are 28px; touch/mobile controls grow to 44px targets. */
+
+.noe-chat {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.noe-chat > .noe-stream {
+  flex: 1 1 auto;
+}
+
+/* ---------------------------------------------------------------- tools row */
+
+.noe-chat-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--noe-space-1);
+  width: 100%;
+  max-width: var(--noe-chat-max);
+  margin-inline: auto;
+  padding: var(--noe-space-1) var(--noe-space-4) 0;
+}
+
+.noe-chat-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--noe-radius-sm);
+  background: transparent;
+  color: var(--noe-text-muted);
+  font: inherit;
+  font-size: var(--noe-text-xs);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--noe-dur-fast) var(--noe-ease),
+    border-color var(--noe-dur-fast) var(--noe-ease),
+    color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-chat-tool:hover:not(:disabled),
+.noe-chat-tool[aria-expanded="true"] {
+  border-color: var(--noe-border);
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+}
+
+.noe-chat-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.noe-chat-tool:focus-visible,
+.noe-chat-find__input:focus-visible,
+.noe-bmsg__speak:focus-visible,
+.noe-chat [data-turn]:focus-visible {
+  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring);
+  outline-offset: var(--noe-focus-offset, 2px);
+}
+
+.noe-chat-tool__glyph {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.noe-chat-tools__sep {
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+  background: var(--noe-border);
+}
+
+/* ---------------------------------------------------------------- find bar */
+
+.noe-chat-find {
+  position: absolute;
+  top: var(--noe-space-2);
+  right: var(--noe-space-3);
+  z-index: var(--noe-z-popover);
+  display: none;
+  align-items: center;
+  gap: 2px;
+  width: min(22rem, calc(100% - 1.5rem));
+  padding: 3px 3px 3px var(--noe-space-2);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+  box-shadow: var(--noe-shadow-overlay);
+}
+
+.noe-chat[data-find-open] .noe-chat-find {
+  display: flex;
+}
+
+.noe-chat-find__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--noe-text);
+  font: inherit;
+  font-size: var(--noe-text-sm);
+}
+
+.noe-chat-find__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.noe-chat-find__count {
+  min-width: 3.5em;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.noe-chat-find[data-no-results] .noe-chat-find__count {
+  color: var(--noe-status-failed);
+}
+
+.noe-chat-find .noe-chat-tool {
+  padding: 0;
+  width: 28px;
+  justify-content: center;
+}
+
+::highlight(noe-chat-find) {
+  background-color: color-mix(in oklab, var(--noe-needs-you) 34%, transparent);
+  color: inherit;
+}
+
+::highlight(noe-chat-find-active) {
+  background-color: var(--noe-needs-you);
+  color: var(--noe-needs-you-contrast);
+}
+
+/* ---------------------------------------------------------------- selection bar */
+
+.noe-chat-selbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--noe-z-popover);
+  display: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+  box-shadow: var(--noe-shadow-overlay);
+  transform: translate(var(--noe-selbar-x, 0), var(--noe-selbar-y, 0));
+}
+
+.noe-chat[data-selection] .noe-chat-selbar {
+  display: inline-flex;
+}
+
+/* ---------------------------------------------------------------- read aloud */
+
+.noe-bmsg__speak .noe-bmsg__speak-stop,
+.noe-bmsg__speak[aria-pressed="true"] .noe-bmsg__speak-play {
+  display: none;
+}
+
+.noe-bmsg__speak[aria-pressed="true"] .noe-bmsg__speak-stop {
+  display: inline;
+}
+
+.noe-bmsg__speak[aria-pressed="true"] {
+  border-color: var(--noe-accent-border);
+  color: var(--noe-text);
+}
+
+.noe-chat:not([data-tts]) .noe-bmsg__speak {
+  display: none;
+}
+
+.noe-bmsg__actions:has(.noe-bmsg__speak[aria-pressed="true"]) {
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------------- misc */
+
+.noe-chat [data-turn] {
+  scroll-margin-top: var(--noe-space-2);
+}
+
+.noe-chat [data-turn]:focus {
+  outline: none;
+}
+
+.noe-chat-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .noe-chat-tools {
+    padding-inline: var(--noe-space-2);
+  }
+
+  .noe-chat-tool__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (pointer: coarse) {
+  .noe-chat-tool,
+  .noe-chat-find__input {
+    min-height: 44px;
+  }
+
+  .noe-chat-find .noe-chat-tool {
+    width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-chat-tool {
+    transition: none;
+  }
+}

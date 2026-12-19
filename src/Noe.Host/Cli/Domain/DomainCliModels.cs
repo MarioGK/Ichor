@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Noe.Contracts.Sandboxes;
+using Noe.Primitives;
 
 namespace Noe.Host.Cli.Domain;
 
@@ -240,7 +241,8 @@ public sealed record SandboxView(
 
 public sealed record SandboxCreateCliRequest(
     string Pool,
-    int DiskGb);
+    int DiskGb,
+    WorkspaceId? WorkspaceId = null);
 
 public sealed record SandboxCreateCliResult(
     string SandboxId,

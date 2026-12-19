@@ -57,6 +57,7 @@
     {
         <form method="post" action="/auth/workspace">
             <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
+            <input type="hidden" name="next" value="@Next" />
             @foreach (var choice in Workspaces)
             {
                 <button type="submit" name="workspaceId" value="@choice.WorkspaceId.Value">@choice.Name</button>

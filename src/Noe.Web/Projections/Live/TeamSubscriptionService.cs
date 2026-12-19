@@ -82,7 +82,9 @@ public sealed class TeamSubscriptionService(
         var subscriptions = snapshot.Providers.Select(p => new TeamSubscriptionSummaryDto(
             p.Id, team.WorkspaceId, p.Key, p.Type, p.Name, p.Kind, p.Url, p.DefaultModel,
             p.VaultId is not null, p.Hint, p.Enabled,
-            p.Models.Select(id => new TeamModelOptionDto(p.Key, id, id, p.Enabled,
+            p.Models.Select(id => new TeamModelOptionDto(p.Key, id,
+                id == "auto" && p.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli
+                    ? $"{p.Name} default" : id, p.Enabled,
                 p.Enabled && d.DefaultProviderKey == p.Key && d.DefaultModelId == id,
                 audioSupport?.Invoke(team.WorkspaceId, p.Key, id) ?? KnownAudio(id),
                 p.Enabled && d.DefaultCodingModelId == id, p.Enabled && d.DefaultCompactionModelId == id)).ToArray(),
@@ -201,6 +203,9 @@ public sealed class TeamSubscriptionService(
                     finally { CryptographicOperations.ZeroMemory(bytes); }
                 }
                 var defaults = Reconcile(current, row.Id, row);
+                if (request.UseAsFirstDefault && subscriptionId is null && row.Enabled && row.DefaultModel is not null &&
+                    defaults.DefaultProviderKey is null && defaults.DefaultModelId is null && !current.Providers.Any(p => p.Enabled))
+                    defaults = defaults with { DefaultProviderKey = row.Key, DefaultModelId = row.DefaultModel };
                 var result = store.Save(team, current, defaults, upsert: row);
                 changed = true;
                 return (result, row.Id);
