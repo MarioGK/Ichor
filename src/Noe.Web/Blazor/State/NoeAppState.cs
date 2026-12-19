@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -19,11 +20,12 @@ namespace Noe.Web.Blazor.State;
 /// <summary>
 /// Scoped (one per Blazor circuit) reactive state container for the Noe web UI. It loads projections and team /
 /// workboard / soul data through optional services, subscribes to <see cref="INoeRealtimeBroker"/> when registered
-/// (SignalR push of <c>token.delta</c>, <c>message.created</c>, <c>work_item.updated</c>, <c>work_item.heartbeat</c>,
+/// (SignalR push of <c>token.delta</c>, <c>message.created</c>, <c>block.final</c>, <c>turn.completed</c>,
+/// <c>turn.failed</c>, <c>stream.resync</c>, <c>work_item.updated</c>, <c>work_item.heartbeat</c>,
 /// <c>bot.soul.captured</c>, <c>needs_you</c>, <c>pow.verified</c>) and raises <see cref="Changed"/> so components call
 /// <c>InvokeAsync(StateHasChanged)</c>. Every dependency is optional: isolated renders never fail on missing DI.
 /// </summary>
-public sealed class NoeAppState : IAsyncDisposable
+public sealed partial class NoeAppState : IAsyncDisposable
 {
     public const int MaxStreamEntries = 400;
     public const int MaxToasts = 4;
@@ -39,6 +41,8 @@ public sealed class NoeAppState : IAsyncDisposable
     private long _loadGeneration;
     private long _workboardLoad;
     private long _soulLoad;
+    private int _resyncInFlight;
+    private int _resyncPending;
     private bool _switchingTeam;
     private Task? _realtimeLoop;
     private INoeRealtimeSubscription? _subscription;
@@ -356,7 +360,7 @@ public sealed class NoeAppState : IAsyncDisposable
                 .OrderBy(static b => b.Seq)
                 .Select(static b => new NoeStreamEntry(
                     b.BlockId, NoeStreamEntryKind.Message, b.CreatedAt, b.AuthorRole, b.AuthorLabel,
-                    b.ContentMarkdown, b.IsStreaming, b.IsAside))
+                    b.ContentMarkdown, b.IsStreaming, b.IsAside, VoiceTier: b.VoiceTier, AudioUrl: b.AudioUrl))
                 .ToList();
 
             foreach (var request in NeedsYou.Where(n => n.ThreadId == project.BotThreadId
@@ -373,7 +377,9 @@ public sealed class NoeAppState : IAsyncDisposable
                 Crew = page.Crew;
                 ChangedFiles = page.SidePane?.ChangedFiles ?? [];
                 // Keep deltas and locally sent blocks received while the snapshot was loading.
-                var changed = _stream.Where(e => !beforeLoad.Contains(e) || e.AudioUrl is not null);
+                var entryById = entries.ToDictionary(static e => e.EntryId, StringComparer.Ordinal);
+                var changed = _stream.Where(e => !beforeLoad.Contains(e)
+                    || (e.AudioUrl is not null && (!entryById.TryGetValue(e.EntryId, out var loaded) || loaded.AudioUrl is null)));
                 Volatile.Write(ref _stream, [.. changed.Concat(entries).DistinctBy(static e => e.EntryId)
                     .OrderBy(static e => e.At).TakeLast(MaxStreamEntries)]);
             }
@@ -416,6 +422,9 @@ public sealed class NoeAppState : IAsyncDisposable
         using var lifetime = cts;
         var messageId = "msg-" + Guid.CreateVersion7().ToString("N");
         var at = _time.GetUtcNow();
+        bool isQueue = mode is "queue" or "queued";
+        bool isAside = mode == "aside";
+        AutoCaptureResult? captures = null;
         try
         {
             if (Svc<INoeLiveChatDispatcher>() is { IsConfigured: true } dispatcher)
@@ -429,11 +438,17 @@ public sealed class NoeAppState : IAsyncDisposable
                     // current primary repo_path and resolves workspace-owned snippets for admission.
                     var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
                     var posted = live.Post(viewer, project.BotThreadId.Value, messageId, messageId, mode, body,
-                        mode == "aside", null, [], true, new LiveTurnOptions(VoiceSnippetIds: voiceSnippetIds));
+                        isAside, null, [], true, new LiveTurnOptions(VoiceSnippetIds: voiceSnippetIds));
                     var command = messageId;
                     messageId = posted.BlockId;
                     at = posted.At;
-                    if (mode is not ("queue" or "queued") && Svc<NoeStreamPublisher>() is { } publisher)
+                    bool isBotTurn = posted.Fresh && !isQueue && !posted.Aside && posted.Thread.Holder is null && posted.Thread.Kind == ThreadKind.Bot;
+                    if (isBotTurn)
+                    {
+                        captures = await InspectBotSoulAsync(viewer, project, text, messageId, live, token).ConfigureAwait(false);
+                        await TriageMissionIfDetectedAsync(viewer, project, posted.Prompt, posted.AutoTriage, messageId, token).ConfigureAwait(false);
+                    }
+                    if (!isQueue && Svc<NoeStreamPublisher>() is { } publisher)
                     {
                         try
                         {
@@ -448,13 +463,18 @@ public sealed class NoeAppState : IAsyncDisposable
                             _logger.LogWarning(ex, "Could not publish chat block {BlockId}.", messageId);
                         }
                     }
-                    if (mode is not ("queue" or "queued") && !posted.Aside && posted.Thread.Holder is null)
+                    if (!isQueue && !posted.Aside && posted.Thread.Holder is null)
                         await dispatch.SubmitAsync(project.BotThreadId.Value, messageId, token).ConfigureAwait(false);
                 }
                 else
                 {
                     if (audio.Length > 0)
                         return SendFailed("This host cannot deliver voice snippets.");
+                    if (!isQueue && !isAside)
+                    {
+                        captures = await InspectBotSoulAsync(viewer, project, text, messageId, live: null, token).ConfigureAwait(false);
+                        await TriageMissionIfDetectedAsync(viewer, project, body, autoTriage: null, messageId, token).ConfigureAwait(false);
+                    }
                     var repoPath = Workboard?.Repositories.FirstOrDefault(static r => r.IsPrimary)?.LocalPath;
                     var result = await dispatcher.DispatchUserMessageAsync(new LiveChatTurnRequest(
                         viewer.WorkspaceId.Value, project.ProjectId.Value, project.Slug, project.BotThreadId.Value,
@@ -467,9 +487,14 @@ public sealed class NoeAppState : IAsyncDisposable
             {
                 if (audio.Length > 0)
                     return SendFailed("Voice snippets require a live chat provider.");
-                var block = demo.AppendMessage(project.ProjectId, project.BotThreadId, "user", viewer.DisplayName, body, mode == "aside");
+                var block = demo.AppendMessage(project.ProjectId, project.BotThreadId, "user", viewer.DisplayName, body, isAside);
                 messageId = block.BlockId;
                 at = block.CreatedAt;
+                if (!isQueue && !isAside)
+                {
+                    captures = await InspectBotSoulAsync(viewer, project, text, messageId, live: null, token).ConfigureAwait(false);
+                    await TriageMissionIfDetectedAsync(viewer, project, body, autoTriage: null, messageId, token).ConfigureAwait(false);
+                }
             }
             else
             {
@@ -483,10 +508,11 @@ public sealed class NoeAppState : IAsyncDisposable
         }
 
         if (Viewer != viewer || FocusedProject != project)
-            return new NoeSendResult(true);
+            return new NoeSendResult(true, null, captures);
         AppendEntry(new NoeStreamEntry(messageId, NoeStreamEntryKind.Message, at, "user", viewer.DisplayName,
-            body, IsAside: mode == "aside", VoiceTier: voiceTier, AudioUrl: audio.FirstOrDefault()?.PlaybackUrl));
-        var captures = await CaptureFromMessageAsync(text, messageId, token).ConfigureAwait(false);
+            body, IsAside: isAside, VoiceTier: voiceTier, AudioUrl: audio.FirstOrDefault()?.PlaybackUrl));
+        if (captures is { HasCaptures: true })
+            await ApplyCapturedRulesAsync(captures, token).ConfigureAwait(false);
         return new NoeSendResult(true, null, captures);
     }
 
@@ -514,29 +540,136 @@ public sealed class NoeAppState : IAsyncDisposable
         return builder.ToString().Trim();
     }
 
-    private async Task<AutoCaptureResult?> CaptureFromMessageAsync(string text, string afterEntryId, CancellationToken ct)
+    [GeneratedRegex(@"^(?:[-*+•]|\d+[.)])\s+")]
+    private static partial Regex StepMarker();
+
+    [GeneratedRegex(@"^(?:please\s+)?(?:add|build|change|check|create|debug|delete|deploy|document|drop|fix|implement|investigate|merge|migrate|push|refactor|release|remove|research|review|rotate|run|test|update|verify|write|corrija|crie|adicione|implemente|revise|teste|atualize)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TaskVerb();
+
+    // Mirrors LiveCommands.MissionPrompt: keeps conversation, standing instructions and checked items out of worker assignments.
+    internal static string? DetectMissionPrompt(string prompt, bool? autoTriage = null)
     {
-        if (Viewer is null || FocusedProject is null || string.IsNullOrWhiteSpace(text)
-            || Svc<INoeBotIntelligenceService>() is not { } intel)
+        if (autoTriage == false || string.IsNullOrWhiteSpace(prompt))
+            return null;
+        if (autoTriage == true)
+            return prompt;
+
+        List<string> steps = [];
+        string? heading = null;
+        bool fenced = false;
+        foreach (var line in prompt.Split(['\r', '\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line.StartsWith("~~~", StringComparison.Ordinal) || line.StartsWith("```", StringComparison.Ordinal))
+            {
+                fenced = !fenced;
+                continue;
+            }
+            if (fenced || line.StartsWith('>') || line.EndsWith('?'))
+                continue;
+            var marker = StepMarker().Match(line);
+            string task = line[marker.Length..].Trim();
+            if (task.StartsWith("[x]", StringComparison.OrdinalIgnoreCase))
+                continue;
+            bool checkbox = task.StartsWith("[ ]", StringComparison.Ordinal);
+            if (checkbox)
+                task = task[3..].Trim();
+            if (task.Length == 0 || !RuleIntentDetector.Scan(task).IsEmpty)
+                continue;
+            if (steps.Count == 0 && line.EndsWith(':'))
+            {
+                heading = line;
+                continue;
+            }
+            if (marker.Success || checkbox || TaskVerb().IsMatch(task))
+                steps.Add(task);
+        }
+
+        if (steps.Count == 0)
+            return null;
+        if (heading is not null)
+            steps.Insert(0, heading);
+        return string.Join('\n', steps);
+    }
+
+    private async Task<AutoCaptureResult?> InspectBotSoulAsync(
+        ViewerContext viewer,
+        ProjectBotSummary project,
+        string text,
+        string entryId,
+        LiveWorkspaceMutator? live,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(text) || Svc<INoeBotIntelligenceService>() is not { } intel)
             return null;
 
         try
         {
-            var generation = Volatile.Read(ref _loadGeneration);
-            var captures = await intel.InspectAndCaptureFromMessageAsync(Viewer, FocusedProject.ProjectId, text, ct).ConfigureAwait(false);
-            if (captures.HasCaptures && generation == Volatile.Read(ref _loadGeneration))
+            var captures = await intel.InspectAndCaptureFromMessageAsync(viewer, project.ProjectId, text, ct).ConfigureAwait(false);
+            if (captures.HasCaptures && live is not null)
             {
-                foreach (var rule in captures.CapturedRules)
-                    AppendEntry(new NoeStreamEntry("cap-" + rule.RuleId, NoeStreamEntryKind.SoulCapture, _time.GetUtcNow(), Rule: rule));
-                await ReloadSoulAsync(ct).ConfigureAwait(false);
+                var json = JsonSerializer.Serialize(new
+                {
+                    projectId = project.ProjectId.Value,
+                    threadId = project.BotThreadId.Value,
+                    blockId = entryId,
+                    capturedRules = captures.CapturedRules.Select(static r => new { ruleId = r.RuleId, ruleText = r.RuleText, triggerPhrase = r.TriggerPhrase }),
+                    createdRoutines = captures.CreatedRoutines.Select(static r => new { routineId = r.RoutineId, name = r.Name }),
+                    createdSkills = captures.CreatedSkills.Select(static s => new { skillId = s.SkillId, name = s.Name, slug = s.Slug })
+                });
+                live.SaveCaptures(entryId, json);
             }
 
             return captures;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogDebug(ex, "Soul auto-capture failed for {Entry}.", afterEntryId);
+            _logger.LogDebug(ex, "Soul auto-capture failed for {Entry}.", entryId);
             return null;
+        }
+    }
+
+    private async Task ApplyCapturedRulesAsync(AutoCaptureResult captures, CancellationToken ct)
+    {
+        if (!captures.HasCaptures)
+            return;
+
+        var generation = Volatile.Read(ref _loadGeneration);
+        if (generation != Volatile.Read(ref _loadGeneration))
+            return;
+
+        foreach (var rule in captures.CapturedRules)
+        {
+            var entryId = "cap-" + rule.RuleId;
+            if (Stream.Any(e => e.EntryId == entryId))
+                continue;
+            AppendEntry(new NoeStreamEntry(entryId, NoeStreamEntryKind.SoulCapture, _time.GetUtcNow(), Rule: rule));
+        }
+
+        await ReloadSoulAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task TriageMissionIfDetectedAsync(
+        ViewerContext viewer,
+        ProjectBotSummary project,
+        string prompt,
+        bool? autoTriage,
+        string entryId,
+        CancellationToken ct)
+    {
+        if (Svc<INoeWorkboardService>() is not { } workboard)
+            return;
+        if (DetectMissionPrompt(prompt, autoTriage) is not { } missionPrompt)
+            return;
+
+        try
+        {
+            await workboard.TriageBrainDumpAsync(viewer, project.ProjectId, missionPrompt, ct).ConfigureAwait(false);
+            await ReloadWorkboardAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Automatic mission triage failed for {Entry}.", entryId);
         }
     }
 
@@ -619,8 +752,67 @@ public sealed class NoeAppState : IAsyncDisposable
         return item;
     }
 
-    public Task<bool> ApproveWorkItemAsync(string workItemId, CancellationToken ct = default) =>
-        UpdateWorkItemStatusAsync(workItemId, WorkItemStatus.Queued, ct);
+    public async Task<bool> ApproveWorkItemAsync(string workItemId, CancellationToken ct = default)
+    {
+        if (Viewer is not { } viewer || Svc<INoeWorkboardService>() is not { } workboard)
+            return false;
+
+        var requestId = new RequestId("req-" + workItemId);
+        if (Svc<INoeNeedsYouResponder>() is { } responder)
+        {
+            bool approved;
+            try
+            {
+                approved = await responder.AnswerAsync(viewer, requestId, "approve", ct).ConfigureAwait(false);
+            }
+            catch (LiveCommandException ex)
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("error", "Approval failed", FormatWorkItemError(ex.Message));
+                return false;
+            }
+            catch (InvalidOperationException ex)
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("error", "Approval failed", ex.Message);
+                return false;
+            }
+
+            if (approved)
+            {
+                MarkNeedsYouResolvedLocally(requestId);
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                var after = Workboard?.Items.FirstOrDefault(i => i.WorkItemId == workItemId);
+                if (after is not null && after.Status != WorkItemStatus.NeedsYou)
+                    return true;
+            }
+        }
+        else if (Svc<LiveWorkspaceMutator>() is { } mutator && Svc<SqliteLiveWorkspaceStore>() is { } store)
+        {
+            try
+            {
+                if (FindOpenNeedsYouRequest(store, viewer.WorkspaceId, requestId) is { } pending)
+                {
+                    mutator.UpdateRequest(viewer, pending, "approve", "Approved.");
+                    MarkNeedsYouResolvedLocally(requestId);
+                }
+            }
+            catch (LiveCommandException ex)
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("error", "Approval failed", FormatWorkItemError(ex.Message));
+                return false;
+            }
+            catch (InvalidOperationException ex)
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("error", "Approval failed", ex.Message);
+                return false;
+            }
+        }
+
+        return await UpdateWorkItemStatusAsync(workItemId, WorkItemStatus.Queued, ct).ConfigureAwait(false);
+    }
 
     public Task<bool> SetWorkItemDoneAsync(string workItemId, bool done, CancellationToken ct = default) =>
         UpdateWorkItemStatusAsync(workItemId, done ? WorkItemStatus.Done : WorkItemStatus.Inbox, ct);
@@ -639,16 +831,124 @@ public sealed class NoeAppState : IAsyncDisposable
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("revision", StringComparison.OrdinalIgnoreCase))
         {
-            await ReloadWorkboardAsync(ct).ConfigureAwait(false);
+            await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
             ShowToast("info", "Checklist updated in background — refreshed.", null);
+            return false;
+        }
+        catch (LiveCommandException ex)
+        {
+            await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+            ShowToast("error", "Checklist update failed", FormatWorkItemError(ex.Message));
+            return false;
+        }
+        catch (InvalidOperationException ex)
+        {
+            await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+            ShowToast("error", "Checklist update failed", ex.Message);
             return false;
         }
 
         if (updated is not null && status == WorkItemStatus.Queued)
-            await workboard.SpawnWorkerForWorkItemAsync(viewer, workItemId, ct).ConfigureAwait(false);
-        await ReloadWorkboardAsync(ct).ConfigureAwait(false);
+        {
+            try
+            {
+                await workboard.SpawnWorkerForWorkItemAsync(viewer, workItemId, ct).ConfigureAwait(false);
+            }
+            catch (LiveCommandException ex) when (string.Equals(ex.Message, "dependencies_pending", StringComparison.Ordinal))
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("info", "Work item queued", "Waiting for prerequisite steps to complete.");
+                return true;
+            }
+            catch (LiveCommandException ex)
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("error", "Could not start worker", FormatWorkItemError(ex.Message));
+                return false;
+            }
+            catch (InvalidOperationException ex)
+            {
+                await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+                ShowToast("error", "Could not start worker", ex.Message);
+                return false;
+            }
+        }
+
+        await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
         return updated is not null;
     }
+
+    private async Task RefreshWorkboardAfterMutationAsync(ViewerContext viewer, INoeWorkboardService workboard, CancellationToken ct)
+    {
+        if (FocusedProject is not null)
+        {
+            await ReloadWorkboardAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (Workboard?.ProjectId is not { } projectId)
+            return;
+
+        try
+        {
+            if (await workboard.GetWorkboardAsync(viewer, projectId, ct).ConfigureAwait(false) is { } snapshot)
+                SetWorkboard(snapshot);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Refreshing workboard snapshot failed.");
+        }
+    }
+
+    private void MarkNeedsYouResolvedLocally(RequestId requestId)
+    {
+        RemoveEntry("ny-" + requestId.Value);
+        if (Sidebar is not null && Sidebar.NeedsYou.Any(n => n.RequestId == requestId))
+        {
+            var remaining = Sidebar.NeedsYou.Where(n => n.RequestId != requestId).ToArray();
+            Sidebar = Sidebar with { NeedsYou = remaining };
+            NeedsYouCount = remaining.Count(static n => n.State is NeedsYouState.Open or NeedsYouState.Claimed);
+            Notify(NoeStateArea.NeedsYou);
+        }
+    }
+
+    private static NeedsYouSummary? FindOpenNeedsYouRequest(SqliteLiveWorkspaceStore store, WorkspaceId workspaceId, RequestId requestId)
+    {
+        using var db = store.Open();
+        return db.Query("""
+            SELECT n.id,n.project_id,p.slug,n.thread_id,n.kind,n.status,n.title,n.body,n.urgency,n.claimed_by,n.created_at_ms,n.revision
+            FROM app_needs_you n
+            JOIN app_projects p ON n.project_id=p.project_id AND n.workspace_id=p.workspace_id
+            WHERE n.workspace_id=$0 AND n.id=$1 AND n.status IN ('Open','Claimed')
+            """,
+            r => new NeedsYouSummary(
+                new RequestId(r.GetString(0)),
+                new ProjectId(r.GetString(1)),
+                r.GetString(2),
+                r.Optional(3) is { } threadId ? new ThreadId(threadId) : null,
+                Enum.Parse<NeedsYouKind>(r.GetString(4)),
+                Enum.Parse<NeedsYouState>(r.GetString(5)),
+                r.GetString(6),
+                r.GetString(7),
+                r.GetBoolean(8),
+                r.Optional(9) is { } claimedBy ? new UserId(claimedBy) : null,
+                r.Date(10),
+                Revision: r.GetInt64(11)),
+            workspaceId.Value,
+            requestId.Value).SingleOrDefault();
+    }
+
+    private static string FormatWorkItemError(string code) => code switch
+    {
+        "approval_required" => "This step still requires approval before it can run.",
+        "dependencies_pending" => "Prerequisite steps must finish first.",
+        "forbidden" => "You need collaborator or owner access to update the checklist.",
+        "required_mission_step" => "Required mission steps cannot be archived.",
+        "worker_scope_managed" => "This step is already managed by an active worker.",
+        "claimed_by_other" => "This approval request is currently claimed by another teammate.",
+        "stale_revision" => "This item changed in the background. Please try again.",
+        _ => code
+    };
 
     public async Task<ProjectRepoSummary?> AttachRepositoryAsync(AttachProjectRepoRequest request, CancellationToken ct = default)
     {
@@ -1021,8 +1321,14 @@ public sealed class NoeAppState : IAsyncDisposable
             case "token.delta" when focused:
                 ApplyTokenDelta(payload, evt.CreatedAt);
                 break;
-            case "message.created" or "message.completed" when focused:
-                ApplyMessage(payload, evt.CreatedAt, completed: evt.EventName == "message.completed");
+            case "message.created" or "message.completed" or NoeStreamKinds.BlockFinal when focused:
+                ApplyMessage(payload, evt.CreatedAt, completed: evt.EventName is "message.completed" or NoeStreamKinds.BlockFinal);
+                break;
+            case NoeStreamKinds.TurnCompleted or NoeStreamKinds.TurnFailed when focused:
+                ApplyTurnEnded(payload, failed: evt.EventName == NoeStreamKinds.TurnFailed);
+                break;
+            case NoeRealtimeBroker.ResyncEventName:
+                _ = ReloadAuthoritativeStateAsync();
                 break;
             case "work_item.updated" or "work_item.heartbeat":
                 if (evt.ProjectId is null || evt.ProjectId == FocusedProject?.ProjectId)
@@ -1074,6 +1380,8 @@ public sealed class NoeAppState : IAsyncDisposable
             return;
 
         var content = Str(payload, "contentMarkdown", "markdown", "text");
+        var voiceTier = Str(payload, "voiceTier");
+        var audioUrl = Str(payload, "audioUrl");
         var streaming = !completed && payload.TryGetProperty("isStreaming", out var s) && s.ValueKind == JsonValueKind.True;
         lock (_gate)
         {
@@ -1081,18 +1389,108 @@ public sealed class NoeAppState : IAsyncDisposable
             if (index >= 0)
             {
                 var copy = (NoeStreamEntry[])_stream.Clone();
-                copy[index] = copy[index] with { ContentMarkdown = content ?? copy[index].ContentMarkdown, IsStreaming = streaming };
+                copy[index] = copy[index] with
+                {
+                    ContentMarkdown = content ?? copy[index].ContentMarkdown,
+                    IsStreaming = streaming,
+                    VoiceTier = voiceTier ?? copy[index].VoiceTier,
+                    AudioUrl = audioUrl ?? copy[index].AudioUrl
+                };
                 _stream = copy;
             }
             else
             {
                 _stream = Trim([.. _stream, new NoeStreamEntry(id, NoeStreamEntryKind.Message, at,
-                    Str(payload, "authorRole") ?? "bot", Str(payload, "authorLabel") ?? "Project Bot",
-                    content ?? string.Empty, streaming, payload.TryGetProperty("isAside", out var a) && a.ValueKind == JsonValueKind.True)]);
+                    Str(payload, "authorRole") ?? "bot", Str(payload, "authorLabel") ?? FocusedProject?.Name ?? "Project Bot",
+                    content ?? string.Empty, streaming,
+                    payload.TryGetProperty("isAside", out var a) && a.ValueKind == JsonValueKind.True,
+                    VoiceTier: voiceTier, AudioUrl: audioUrl)]);
             }
         }
 
         Notify(NoeStateArea.Stream, id);
+    }
+
+    private void ApplyTurnEnded(JsonElement payload, bool failed)
+    {
+        var blockId = Str(payload, "blockId", "messageId", "id");
+        bool changed = false;
+        lock (_gate)
+        {
+            NoeStreamEntry[]? copy = null;
+            for (int i = 0; i < _stream.Length; i++)
+            {
+                var entry = _stream[i];
+                if (entry.Kind != NoeStreamEntryKind.Message || !entry.IsStreaming)
+                    continue;
+                if (entry.IsUser && (blockId is null || !string.Equals(entry.EntryId, blockId, StringComparison.Ordinal)))
+                    continue;
+                copy ??= (NoeStreamEntry[])_stream.Clone();
+                copy[i] = entry with { IsStreaming = false };
+                changed = true;
+            }
+
+            if (copy is not null)
+                _stream = copy;
+        }
+
+        if (changed)
+            Notify(NoeStateArea.Stream, blockId);
+
+        if (failed)
+        {
+            var error = Str(payload, "error", "message", "reason");
+            ShowToast("error", "Bot turn failed",
+                string.IsNullOrWhiteSpace(error) ? "The Project Bot could not complete that turn." : error);
+        }
+    }
+
+    private async Task ReloadAuthoritativeStateAsync()
+    {
+        if (_disposed)
+            return;
+
+        Interlocked.Exchange(ref _resyncPending, 1);
+        if (Interlocked.CompareExchange(ref _resyncInFlight, 1, 0) != 0)
+            return;
+
+        try
+        {
+            while (!_disposed && !_lifetime.IsCancellationRequested
+                && Interlocked.Exchange(ref _resyncPending, 0) != 0)
+            {
+                var token = _lifetime.Token;
+                var generation = Volatile.Read(ref _loadGeneration);
+                await LoadShellAsync(token).ConfigureAwait(false);
+                Notify(NoeStateArea.Shell);
+                Notify(NoeStateArea.NeedsYou);
+
+                ProjectBotSummary? project;
+                lock (_gate)
+                    project = generation == _loadGeneration ? FocusedProject : null;
+
+                if (project is not null && generation == Volatile.Read(ref _loadGeneration))
+                {
+                    await Task.WhenAll(
+                        LoadTranscriptAsync(project, generation, token),
+                        ReloadWorkboardAsync(token),
+                        ReloadSoulAsync(token)).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Authoritative state resync failed.");
+        }
+        finally
+        {
+            Volatile.Write(ref _resyncInFlight, 0);
+            if (!_disposed && !_lifetime.IsCancellationRequested && Volatile.Read(ref _resyncPending) != 0)
+                _ = ReloadAuthoritativeStateAsync();
+        }
     }
 
     private void ApplyWorkItem(JsonElement payload, DateTimeOffset at, bool heartbeat)

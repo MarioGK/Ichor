@@ -124,10 +124,55 @@
     protected override Task OnStateChangedAsync(NoeStateChange change) =>
         _editorId is null ? Task.CompletedTask : InvokeModuleVoidAsync("/js/noe-monaco.js", "setTheme", State.Theme);
 
+    public const int MaxChunkChars = 20_000;
+    private const int MaxDocumentChars = 2 * 1024 * 1024;
+
+    public sealed record MonacoValueReadInfo(string Token, int TotalLength, int ChunkSize, int? VersionId = null);
+
+    /// <summary>Reads the current editor text in bounded chunks so saves above the 32 KiB SignalR cap succeed.</summary>
+    public async Task<string> ReadValueAsync() => (await ReadValueWithVersionAsync()).Value;
+
     /// <summary>Current editor text (falls back to <see cref="Value"/> before Monaco loads).</summary>
-    public async Task<string> GetValueAsync() =>
-        _editorId is null ? Value ?? string.Empty
-            : await InvokeModuleAsync<string>("/js/noe-monaco.js", "getValue", _editorId) ?? Value ?? string.Empty;
+    public Task<string> GetValueAsync() => ReadValueAsync();
+
+    private async Task<(string Value, int? VersionId)> ReadValueWithVersionAsync()
+    {
+        if (_editorId is null)
+            return (Value ?? string.Empty, null);
+
+        var info = await InvokeModuleAsync<MonacoValueReadInfo>("/js/noe-monaco.js", "beginValueRead", _editorId);
+        if (info is null || string.IsNullOrEmpty(info.Token))
+        {
+            var fallback = await InvokeModuleAsync<string>("/js/noe-monaco.js", "getValue", _editorId);
+            return (fallback ?? Value ?? string.Empty, null);
+        }
+
+        try
+        {
+            var total = Math.Clamp(info.TotalLength, 0, MaxDocumentChars);
+            if (total == 0)
+                return (string.Empty, info.VersionId);
+
+            var chunkSize = info.ChunkSize > 0 ? Math.Min(info.ChunkSize, MaxChunkChars) : MaxChunkChars;
+            var builder = new System.Text.StringBuilder(total);
+            for (var offset = 0; offset < total; offset += chunkSize)
+            {
+                var length = Math.Min(chunkSize, total - offset);
+                var chunk = await InvokeModuleAsync<string>("/js/noe-monaco.js", "readValueChunk", _editorId, info.Token, offset, length);
+                if (chunk is null)
+                    break;
+                builder.Append(chunk);
+                if (chunk.Length < length)
+                    break;
+            }
+
+            return (builder.ToString(), info.VersionId);
+        }
+        finally
+        {
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "endValueRead", _editorId, info.Token);
+        }
+    }
 
     private async Task ChangeLanguageAsync(ChangeEventArgs e)
     {
@@ -144,10 +189,33 @@
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "setWordWrap", _editorId, _wordWrap);
     }
 
-    private async Task SaveAsync()
+    private Task SaveAsync() => NotifySaveRequested();
+
+    [JSInvokable]
+    public async Task NotifySaveRequested()
     {
-        var value = await GetValueAsync();
-        await OnMonacoSave(value);
+        if (_disposed || ReadOnly || _saving || OnSave is null)
+            return;
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            var (value, versionId) = await ReadValueWithVersionAsync();
+            if (_disposed)
+                return;
+            await PersistSavedValueAsync(value, versionId);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            State.ShowToast("error", "Save failed", Path);
+        }
+        finally
+        {
+            _saving = false;
+            if (!_disposed)
+                StateHasChanged();
+        }
     }
 
     [JSInvokable]
@@ -160,11 +228,7 @@
         StateHasChanged();
         try
         {
-            if (!await OnSave(value) || _disposed)
-                return;
-            _appliedValue = Value;
-            if (_editorId is null || await InvokeModuleAsync<bool>("/js/noe-monaco.js", "markSaved", _editorId, value))
-                await OnMonacoDirty(false);
+            await PersistSavedValueAsync(value, versionId: null);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
@@ -176,6 +240,25 @@
             if (!_disposed)
                 StateHasChanged();
         }
+    }
+
+    private async Task PersistSavedValueAsync(string value, int? versionId)
+    {
+        if (!await OnSave!(value) || _disposed)
+            return;
+        _appliedValue = Value;
+        bool markedSaved;
+        if (_editorId is null)
+            markedSaved = true;
+        else if (versionId is { } v)
+            markedSaved = await InvokeModuleAsync<bool>("/js/noe-monaco.js", "markSavedVersion", _editorId, v);
+        else if (value.Length <= MaxChunkChars)
+            markedSaved = await InvokeModuleAsync<bool>("/js/noe-monaco.js", "markSaved", _editorId, value);
+        else
+            markedSaved = await InvokeModuleAsync<bool>("/js/noe-monaco.js", "markSaved", _editorId);
+
+        if (markedSaved)
+            await OnMonacoDirty(false);
     }
 
     [JSInvokable]

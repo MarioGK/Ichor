@@ -5,6 +5,7 @@
 
 const VS_BASE = "/vendor/monaco/vs";
 const FONT_FAMILY = '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace';
+const VALUE_CHUNK_SIZE = 20000;
 const LANGUAGES = new Set([
   "csharp", "markdown", "razor", "json", "yaml", "typescript", "javascript", "sql", "shell", "dockerfile", "css", "html", "plaintext",
 ]);
@@ -13,8 +14,10 @@ let monacoPromise = null;
 let themesDefined = false;
 let themeObserver = null;
 let nextId = 1;
+let nextReadToken = 1;
 const editors = new Map();
 const diffs = new Map();
+const valueReads = new Map();
 const colorized = new WeakMap();
 
 function language(id) {
@@ -310,7 +313,7 @@ export async function createEditor(host, dotnetRef, options) {
   });
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
     if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
-    dotnetRef?.invokeMethodAsync("OnMonacoSave", model.getValue()).catch(() => {});
+    dotnetRef?.invokeMethodAsync("NotifySaveRequested").catch(() => {});
   });
   editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => setWordWrap(id, !entry.wordWrap));
   editors.set(id, entry);
@@ -320,6 +323,34 @@ export async function createEditor(host, dotnetRef, options) {
 
 export function getValue(id) {
   return editors.get(id)?.model.getValue() ?? null;
+}
+
+export function beginValueRead(id) {
+  const entry = editors.get(id);
+  if (!entry) return null;
+  const text = entry.model.getValue();
+  const versionId = entry.model.getAlternativeVersionId();
+  const token = `noe-read-${nextReadToken++}`;
+  valueReads.set(token, { id, text, versionId });
+  return {
+    token,
+    totalLength: text.length,
+    chunkSize: VALUE_CHUNK_SIZE,
+    versionId,
+  };
+}
+
+export function readValueChunk(id, token, offset, length) {
+  const read = valueReads.get(token);
+  if (!read || read.id !== id) return null;
+  const start = Math.max(0, Number(offset) || 0);
+  const count = Math.max(0, Math.min(Number(length) || 0, VALUE_CHUNK_SIZE));
+  return read.text.slice(start, start + count);
+}
+
+export function endValueRead(id, token) {
+  const read = valueReads.get(token);
+  if (read && read.id === id) valueReads.delete(token);
 }
 
 export function setValue(id, value) {
@@ -333,6 +364,20 @@ export function setValue(id, value) {
 export function markSaved(id, savedText) {
   const entry = editors.get(id);
   if (!entry || (savedText !== undefined && entry.model.getValue() !== savedText)) return false;
+  entry.savedVersion = entry.model.getAlternativeVersionId();
+  if (entry.dirty) {
+    entry.dirty = false;
+    entry.dotnetRef?.invokeMethodAsync("OnMonacoDirty", false).catch(() => {});
+  }
+  return true;
+}
+
+export function markSavedVersion(id, versionId) {
+  const entry = editors.get(id);
+  if (!entry) return false;
+  if (versionId !== undefined && versionId !== null && entry.model.getAlternativeVersionId() !== versionId) {
+    return false;
+  }
   entry.savedVersion = entry.model.getAlternativeVersionId();
   if (entry.dirty) {
     entry.dirty = false;
@@ -371,6 +416,9 @@ export function disposeEditor(id) {
 }
 
 export function dispose(id) {
+  for (const [token, read] of valueReads) {
+    if (read.id === id) valueReads.delete(token);
+  }
   const entry = editors.get(id);
   if (!entry) return;
   editors.delete(id);
