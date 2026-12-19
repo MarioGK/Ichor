@@ -3844,7 +3844,8 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   .noe-topbar__left {
     gap: var(--noe-space-1-5);
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
+    margin-right: auto;
   }
 
   .noe-topbar__subtitle,
@@ -3856,7 +3857,8 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   }
 
   .noe-topbar__title {
-    min-width: 48px;
+    min-width: 0;
+    flex: 0 1 auto;
   }
 
   .noe-wake-banner {

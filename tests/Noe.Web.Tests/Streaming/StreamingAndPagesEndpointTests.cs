@@ -335,6 +335,32 @@ public sealed class StreamingAndPagesEndpointTests
         Assert.Contains("default-src 'none'", string.Join(";", missing.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SharedSnapshot_InlinesRclContentStylesheets_WhenPublishedUnderContentNoeWeb()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "noe-rcl-css-" + Guid.NewGuid().ToString("N"));
+        string cssDir = Path.Combine(root, "_content", "Noe.Web", "css");
+        Directory.CreateDirectory(cssDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(cssDir, "tokens.css"), ":root{--noe-test-token:1;}");
+            await File.WriteAllTextAsync(Path.Combine(cssDir, "noe.css"), ".noe-snapshot{color:var(--noe-test-token);}");
+            await using var host = await AppTestHost.StartAsync(webRoot: root);
+            using HttpResponseMessage response = await host.Client.GetAsync("/s/demo");
+            string html = await response.Content.ReadAsStringAsync();
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains("<style data-href=\"/css/tokens.css\">:root{--noe-test-token:1;}</style>", html, StringComparison.Ordinal);
+            Assert.Contains("<style data-href=\"/css/noe.css\">.noe-snapshot{color:var(--noe-test-token);}</style>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("<link rel=\"stylesheet\"", html, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
     // ---- /frag/* ------------------------------------------------------------------------------------------------
 
     [Theory]
@@ -1140,9 +1166,11 @@ internal sealed class AppTestHost : IAsyncDisposable
 
     public static async Task<AppTestHost> StartAsync(
         Action<IServiceCollection>? configure = null, Action<HttpContext>? prepare = null,
-        bool demo = true, bool mapBrowserEndpoints = false)
+        bool demo = true, bool mapBrowserEndpoints = false, string? webRoot = null)
     {
-        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        WebApplicationBuilder builder = webRoot is null
+            ? WebApplication.CreateBuilder()
+            : WebApplication.CreateBuilder(new WebApplicationOptions { WebRootPath = webRoot });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddRazorComponents();

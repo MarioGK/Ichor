@@ -55,6 +55,7 @@ const STYLES = `
 @media (max-width: 640px) {
   .scroller {
     padding-left: 0;
+    scrollbar-gutter: auto;
   }
   .ticks-rail {
     display: none;
