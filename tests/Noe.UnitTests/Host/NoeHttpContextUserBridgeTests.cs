@@ -17,7 +17,7 @@ using Noe.Queues.Stream;
 using Noe.Web;
 using Noe.Web.Middleware;
 using Noe.Web.Pty;
-using Noe.Web.Sse;
+using Noe.Web.Realtime;
 using MsOptions = Microsoft.Extensions.Options.Options;
 
 namespace Noe.UnitTests.Host;
@@ -38,6 +38,14 @@ public sealed class NoeHttpContextUserBridgeTests
 
         NoeResult<UserAccount> created = await service.CreateUserAsync(SystemActor, "Alice", "alice", Passphrase.AsMemory(), Ct);
         Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        await store.ExecuteAsync(tx =>
+        {
+            var ws = new WorkspaceId("ws-primary");
+            tx.PutWorkspace(new WorkspaceDescriptor(ws, "Primary", created.Value.UserId, "#3d9cff", time.GetUtcNow()));
+            tx.PutMember(new WorkspaceMember(ws, created.Value.UserId, WorkspaceRole.Owner, created.Value.UserId, time.GetUtcNow()));
+            return true;
+        }, Ct);
 
         NoeResult<IssuedDeviceSession> opened = await service.OpenSessionWithTokenAsync(
             created.Value.UserId,
@@ -66,6 +74,7 @@ public sealed class NoeHttpContextUserBridgeTests
 
         var services = new ServiceCollection();
         services.AddSingleton<IDeviceSessionTokenService>(sessionService);
+        services.AddSingleton<IIdentitySessionService>(sessionService);
         services.AddSingleton(MsOptions.Create(guardOptions));
         services.AddSingleton(new HostOriginCsrfGuard(guardOptions));
 
@@ -160,9 +169,9 @@ public sealed class NoeHttpContextUserBridgeTests
         Assert.DoesNotContain(user.Claims, c => c.Value.Contains(issued.Token, StringComparison.Ordinal));
         Assert.DoesNotContain(user.Claims, c => c.Value.Contains(issued.Session.UserAgentDigest.Value, StringComparison.Ordinal));
 
-        // Downstream DefaultNoeSseViewerResolver and DefaultPtyAccessAuthorizer work seamlessly.
-        var sseResolver = new DefaultNoeSseViewerResolver(sp.GetRequiredService<IOptions<NoeWebOptions>>());
-        NoeSseViewer? viewer = await sseResolver.ResolveAsync(context, Ct);
+        // Downstream NoeCircuitContext and DefaultPtyAccessAuthorizer work seamlessly.
+        var circuit = new NoeCircuitContext(sp);
+        var viewer = await circuit.CaptureAsync(context, Ct);
         Assert.NotNull(viewer);
         Assert.Equal(alice.UserId, viewer.UserId);
         Assert.Equal(new WorkspaceId("ws-primary"), viewer.WorkspaceId);
@@ -237,10 +246,10 @@ public sealed class NoeHttpContextUserBridgeTests
         Assert.Null(context.User.FindFirstValue("noe:role"));
 
         // Resolvers still handle explicit demo/local viewer mode with read-only PTY access.
-        var sseResolver = new DefaultNoeSseViewerResolver(sp.GetRequiredService<IOptions<NoeWebOptions>>());
-        NoeSseViewer? viewer = await sseResolver.ResolveAsync(context, Ct);
+        var circuit = new NoeCircuitContext(sp);
+        var viewer = await circuit.CaptureAsync(context, Ct);
         Assert.NotNull(viewer);
-        Assert.Equal(new UserId("local"), viewer.UserId);
+        Assert.Equal(Noe.Web.Projections.SeededIds.UserMario, viewer.UserId);
 
         var ptyAuthorizer = new DefaultPtyAccessAuthorizer(sp.GetRequiredService<PtyTicketOptions>());
         PtyAccessDecision decision = await ptyAuthorizer.AuthorizeAsync(

@@ -2,8 +2,18 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Noe.Primitives;
 
 namespace Noe.Web.Streaming;
+
+/// <summary>Canonical topic keys for workspace, project, thread and user stream routing.</summary>
+public static class NoeTopics
+{
+    public static TopicKey Workspace(WorkspaceId id) => new($"ws:{id.Value}");
+    public static TopicKey Project(ProjectId id) => new($"project:{id.Value}");
+    public static TopicKey Thread(ThreadId id) => new($"thread:{id.Value}");
+    public static TopicKey User(UserId id) => new($"user:{id.Value}");
+}
 
 /// <summary>
 /// <c>stream_events.kind</c> values the web streaming engine publishes (plan §18.6). Producers append entries with these

@@ -67,7 +67,8 @@ require_pattern "Runtime WORKDIR /app" '^WORKDIR /app$' "${CONTAINERFILE}"
 require_pattern "Runtime EXPOSE 8080" '^EXPOSE 8080$' "${CONTAINERFILE}"
 require_pattern "HEALTHCHECK instruction present" '^HEALTHCHECK ' "${CONTAINERFILE}"
 require_pattern "HEALTHCHECK probes /_noe/livez on 127.0.0.1:8080" '^[[:space:]]*CMD[[:space:]]+curl[[:space:]].*http://127\.0\.0\.1:8080/_noe/livez' "${CONTAINERFILE}"
-require_pattern "ENTRYPOINT invokes /app/noe up with --bind, --port, --data-dir" '^ENTRYPOINT \["/app/noe", "up", "--bind", "0\.0\.0\.0", "--port", "8080", "--data-dir", "/data"\]$' "${CONTAINERFILE}"
+require_pattern "Entrypoint sources /secrets/noe-brain.env and invokes /app/noe up" 'exec /app/noe up --bind 0\.0\.0\.0 --port 8080 --data-dir /data' "${CONTAINERFILE}"
+require_pattern "ENTRYPOINT runs /app/entrypoint.sh" '^ENTRYPOINT \["/app/entrypoint\.sh"\]$' "${CONTAINERFILE}"
 
 # 4. Verify every file copied in the restore layer exists in the repo, and every
 #    src/**/*.csproj is covered by the restore layer.

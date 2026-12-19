@@ -1,15 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
-using Noe.Web.Sse;
+using Noe.Web.Middleware;
 using Noe.Web.Voice;
 
 namespace Noe.Web.Tests.Voice;
@@ -209,15 +211,22 @@ public sealed class VoicePipelineTests : IDisposable
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton<INoeSseViewerResolver, DefaultNoeSseViewerResolver>();
+        builder.Services.AddNoeWebCore();
         builder.Services.AddNoeWebVoice(_root, options);
         builder.Services.AddHttpClient<HomeLabSttProxyClient>().ConfigurePrimaryHttpMessageHandler(() =>
             new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { text = "hello" }) })));
         var app = builder.Build();
+        var principalKey = typeof(NoeHostGuards).GetField("PrincipalKey", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
         app.Use(async (context, next) =>
         {
             if (context.Request.Headers.TryGetValue("workspace", out var workspace))
-                context.User = new(new ClaimsIdentity([new("sub", "user"), new("noe:workspace", workspace.ToString())], "test"));
+            {
+                var wsId = new WorkspaceId(workspace.ToString());
+                var uid = new UserId("user");
+                context.Items[principalKey] = new Principal(
+                    PrincipalKind.User, uid, WorkspaceRole.Collaborator, new SessionId("ses-voice"), WorkspaceId: wsId);
+                context.User = new(new ClaimsIdentity([new("sub", uid.Value), new("noe:workspace", wsId.Value)], "test"));
+            }
             await next();
         });
         app.MapNoeVoiceEndpoints();

@@ -163,7 +163,6 @@ public sealed class CliTeamsWorkboardTests : IDisposable
         await using var services = NoeUnifiedCli.CreateServices(context);
 
         var app = NoeUnifiedCli.BuildApp(services);
-        TeamsAndWorkboardCommands.AddTo(app, context);
 
         var exitCode = await app.RunAsync(["--help"], new CommandRunConfig { Out = stdout, Error = stderr });
         Assert.Equal(0, exitCode);

@@ -101,8 +101,12 @@ public sealed class TeamSubscriptionTests : IDisposable
         Assert.Equal(2, teams.Count);
         Assert.Equal("gemini-2.5-flash", teams.Single(t => t.IsCurrent).DefaultModelId);
         Assert.All(teams, t => Assert.Equal(1, t.SubscriptionCount));
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         foreach (var file in _directory.EnumerateFiles("teams.db*"))
+        {
+            if (!file.Exists) continue;
             Assert.DoesNotContain(Secret, Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file.FullName)));
+        }
     }
 
     [Theory]

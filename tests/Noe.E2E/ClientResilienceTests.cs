@@ -1025,7 +1025,6 @@ public sealed class ClientResilienceTests
                 o.LocalWorkspaceId = SeededIds.Workspace.Value;
                 o.LocalUserId = SeededIds.UserMario.Value;
                 o.RendererPoolSize = 2;
-                o.KeepaliveInterval = TimeSpan.FromSeconds(30);
             });
             builder.Services.AddNoeSeededProjections();
             builder.Services.TryAddSingleton<INoeRichProjectionReader>(static sp =>
@@ -1075,7 +1074,6 @@ public sealed class ClientResilienceTests
                 o.LocalWorkspaceId = SeededIds.Workspace.Value;
                 o.LocalUserId = SeededIds.UserMario.Value;
                 o.RendererPoolSize = 2;
-                o.KeepaliveInterval = TimeSpan.FromSeconds(30);
             });
             builder.Services.AddNoeSeededProjections();
             builder.Services.TryAddSingleton<INoeRichProjectionReader>(static sp =>
@@ -1131,7 +1129,12 @@ public sealed class ClientResilienceTests
         public async Task<RealtimeSubscriptionClient> OpenRealtimeAsync(long? fromSequence = null)
         {
             INoeRealtimeSubscription sub = await Broker.SubscribeAsync(
-                new NoeRealtimeSubscriptionFilter(SeededIds.Workspace, SeededIds.UserMario, FromSequence: fromSequence),
+                new NoeRealtimeSubscriptionFilter(
+                    SeededIds.Workspace,
+                    SeededIds.UserMario,
+                    FocusedProjectId: SeededIds.ProjectNoe,
+                    FocusedThreadId: SeededIds.ThreadNoeBot,
+                    FromSequence: fromSequence),
                 CancellationToken.None);
             return new RealtimeSubscriptionClient(sub);
         }
@@ -1227,6 +1230,7 @@ public sealed class ClientResilienceTests
         private readonly CancellationTokenSource _cts = new();
         private readonly IAsyncEnumerator<NoeRealtimeEvent> _enumerator;
         private readonly List<NoeRealtimeEvent> _received = [];
+        private Task<bool>? _pendingMove;
         private bool _disposed;
 
         public RealtimeSubscriptionClient(INoeRealtimeSubscription subscription)
@@ -1252,8 +1256,10 @@ public sealed class ClientResilienceTests
             {
                 while (true)
                 {
-                    Task<bool> next = _enumerator.MoveNextAsync().AsTask();
-                    if (!await next.WaitAsync(waitCts.Token))
+                    Task<bool> next = _pendingMove ??= _enumerator.MoveNextAsync().AsTask();
+                    bool hasNext = await next.WaitAsync(waitCts.Token);
+                    _pendingMove = null;
+                    if (!hasNext)
                         Assert.Fail($"Realtime stream ended before {because}. Events received: {_received.Count}");
 
                     NoeRealtimeEvent evt = _enumerator.Current;
@@ -1275,11 +1281,22 @@ public sealed class ClientResilienceTests
                 return;
             _disposed = true;
             _cts.Cancel();
+            if (_pendingMove is { } pending)
+            {
+                try
+                {
+                    await pending;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                _pendingMove = null;
+            }
             try
             {
                 await _enumerator.DisposeAsync();
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or NotSupportedException)
             {
             }
             await _subscription.DisposeAsync();

@@ -57,6 +57,7 @@ public sealed partial class HostWiringTests : IDisposable
     [
         "auth", "init", "join", "up", "down", "status", "authority", "peer",
         "project", "secret", "mcp", "skill", "sandbox", "image", "events", "ledger", "workspace", "share",
+        "team", "mission", "repo", "soul", "routine", "voice",
         "doctor", "backup", "restore", "drill",
     ];
 
@@ -68,7 +69,7 @@ public sealed partial class HostWiringTests : IDisposable
 
     private static readonly string[] DemoPages =
     [
-        "/", "/p/noe", "/sandboxes", "/sandboxes?tab=recoverability", "/events", "/settings", "/analytics", "/audit", "/onboarding",
+        "/", "/p/noe", "/fleet", "/sandboxes", "/sandboxes?tab=recoverability", "/events", "/settings", "/analytics", "/audit", "/onboarding",
     ];
 
     private readonly string _root = Directory.CreateTempSubdirectory("noe-host-wiring-").FullName;
@@ -320,7 +321,7 @@ public sealed partial class HostWiringTests : IDisposable
 
             var home = await http.GetStringAsync("/", Ct);
             Assert.Contains("/css/noe.css", home, StringComparison.Ordinal);
-            foreach (var asset in (string[])["/css/noe.css", "/css/tokens.css", "/js/noe.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
+            foreach (var asset in (string[])["/css/noe.css", "/css/tokens.css", "/css/t3-motion.css", "/js/noe-ui.js", "/js/noe-monaco.js", "/js/noe-voice.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
             {
                 using var response = await http.GetAsync(asset, Ct);
                 Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {asset} -> {(int)response.StatusCode}");
@@ -1152,7 +1153,7 @@ public sealed partial class HostWiringTests
                 {
                     using var http = new HttpClient { BaseAddress = new Uri(Address(app)) };
                     Assert.Contains("/css/noe.css", await http.GetStringAsync("/", Ct), StringComparison.Ordinal);
-                    foreach (var asset in (string[])["/css/noe.css", "/css/tokens.css", "/js/noe.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
+                    foreach (var asset in (string[])["/css/noe.css", "/css/tokens.css", "/css/t3-motion.css", "/js/noe-ui.js", "/js/noe-monaco.js", "/js/noe-voice.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
                     {
                         using var response = await http.GetAsync(asset, Ct);
                         Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {asset} -> {(int)response.StatusCode}");

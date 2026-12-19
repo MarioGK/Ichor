@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -17,9 +18,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Noe.Abstractions.Ui;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
-using Noe.Web.Sse;
+using Noe.Web.Middleware;
 using Noe.Web.Voice;
 
 namespace Noe.Web.Tests.Voice;
@@ -697,7 +699,7 @@ public sealed class VoiceCascadeEndToEndTests : IDisposable
             builder.Logging.AddProvider(logs);
         }
 
-        builder.Services.AddSingleton<INoeSseViewerResolver, DefaultNoeSseViewerResolver>();
+        builder.Services.AddNoeWebCore();
         builder.Services.AddNoeWebVoice(_root, options);
 
         if (resolveModel is not null || projections is not null)
@@ -711,14 +713,19 @@ public sealed class VoiceCascadeEndToEndTests : IDisposable
         }
 
         var app = builder.Build();
+        var principalKey = typeof(NoeHostGuards).GetField("PrincipalKey", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
         app.Use(async (context, next) =>
         {
             if (context.Request.Headers.TryGetValue("X-Test-Workspace", out var workspace))
             {
+                var wsId = new WorkspaceId(workspace.ToString());
+                var uid = new UserId("voice-e2e-user");
+                context.Items[principalKey] = new Principal(
+                    PrincipalKind.User, uid, WorkspaceRole.Collaborator, new SessionId("ses-voice"), WorkspaceId: wsId);
                 context.User = new ClaimsPrincipal(new ClaimsIdentity(
                     [
-                        new Claim("sub", "voice-e2e-user"),
-                        new Claim("noe:workspace", workspace.ToString())
+                        new Claim("sub", uid.Value),
+                        new Claim("noe:workspace", wsId.Value)
                     ],
                     authenticationType: "TestAuth"));
             }

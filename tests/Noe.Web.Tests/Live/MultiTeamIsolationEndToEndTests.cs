@@ -188,8 +188,12 @@ public sealed class MultiTeamIsolationEndToEndTests : IAsyncLifetime
     {
         var records = _store.Load()!.Records.Values.ToArray();
         Assert.Equal(3, records.Length);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         foreach (var file in _dir.EnumerateFiles())
+        {
+            if (!file.Exists) continue;
             AssertSanitized(Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file.FullName)));
+        }
 
         async Task Verify(WorkspaceId team, params UpsertTeamSubscriptionRequest[] expected)
         {

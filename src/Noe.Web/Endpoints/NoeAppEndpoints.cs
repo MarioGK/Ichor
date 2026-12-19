@@ -298,9 +298,10 @@ public static partial class NoeAppEndpoints
         {
             bool authenticated = context.GetNoePrincipal() is not null || context.GetNoeSession() is not null
                 || context.User.Identity?.IsAuthenticated == true;
-            bool unavailable = authenticated && context.GetNoePrincipal()?.WorkspaceRole is null
-                && context.RequestServices.GetService<IIdentityStore>() is null
-                && context.RequestServices.GetService<IIdentitySessionService>() is null;
+            bool unavailable = circuit.IsAuthorityUnavailable
+                || (authenticated && context.GetNoePrincipal()?.WorkspaceRole is null
+                    && context.RequestServices.GetService<IIdentityStore>() is null
+                    && context.RequestServices.GetService<IIdentitySessionService>() is null);
             var (status, code) = unavailable ? (StatusCodes.Status503ServiceUnavailable, "identity_unavailable")
                 : authenticated ? (StatusCodes.Status403Forbidden, "forbidden")
                 : (StatusCodes.Status401Unauthorized, "unauthenticated");
@@ -308,7 +309,10 @@ public static partial class NoeAppEndpoints
             return null;
         }
 
-        var principal = context.GetNoePrincipal() ?? (context.GetNoeSession() is { } session
+        var streamingKey = context.RequestServices.GetService<IOptions<NoeWebStreamingOptions>>()?.Value.ViewerItemKey ?? "noe.viewer";
+        var itemSession = context.Items.TryGetValue(streamingKey, out var item) ? item as DeviceSession : null;
+        var resolvedSession = context.GetNoeSession() ?? itemSession;
+        var principal = context.GetNoePrincipal() ?? (resolvedSession is { } session
             ? IdentitySessionService.ToPrincipal(session)
             : new Principal(PrincipalKind.User, viewer.UserId));
         var actor = principal with

@@ -67,7 +67,6 @@ internal sealed class AppTestHost : IAsyncDisposable
             o.LocalWorkspaceId = SeededIds.Workspace.Value;
             o.LocalUserId = SeededIds.UserMario.Value;
             o.RendererPoolSize = 2;
-            o.KeepaliveInterval = TimeSpan.FromSeconds(30);
         });
         builder.Services.AddNoeSeededProjections();
         builder.Services.TryAddSingleton<INoeRichProjectionReader>(static sp =>

@@ -11,6 +11,7 @@ using Noe.Identity.Sessions;
 using Noe.Primitives;
 using Noe.Web.Middleware;
 using Noe.Web.Projections;
+using Noe.Web.Streaming;
 
 namespace Noe.Web.Realtime;
 
@@ -41,12 +42,14 @@ public sealed class NoeCircuitContext
     private readonly TimeProvider _time;
     private readonly NoeRealtimeOptions _options;
     private readonly NoeWebOptions _web;
+    private readonly NoeWebStreamingOptions _streaming;
     private readonly TimeSpan _stepUpWindow;
     private readonly SemaphoreSlim _sync = new(1, 1);
     private readonly Lock _lock = new();
     private State? _state;
     private bool _captured;
     private bool _revoked;
+    private bool _authorityUnavailable;
 
     public NoeCircuitContext(IServiceProvider services)
     {
@@ -58,6 +61,7 @@ public sealed class NoeCircuitContext
         _time = services.GetService<TimeProvider>() ?? TimeProvider.System;
         _options = services.GetService<IOptions<NoeRealtimeOptions>>()?.Value ?? new NoeRealtimeOptions();
         _web = services.GetService<IOptions<NoeWebOptions>>()?.Value ?? new NoeWebOptions();
+        _streaming = services.GetService<IOptions<NoeWebStreamingOptions>>()?.Value ?? new NoeWebStreamingOptions();
         _stepUpWindow = services.GetService<IOptions<IdentitySessionOptions>>()?.Value.StepUpWindow ?? TimeSpan.FromMinutes(10);
     }
 
@@ -105,6 +109,16 @@ public sealed class NoeCircuitContext
         {
             lock (_lock)
                 return _state?.SessionId;
+        }
+    }
+
+    /// <summary><see langword="true"/> when the identity authority was unavailable during capture/revalidation (HTTP 503).</summary>
+    public bool IsAuthorityUnavailable
+    {
+        get
+        {
+            lock (_lock)
+                return _authorityUnavailable;
         }
     }
 
@@ -305,7 +319,8 @@ public sealed class NoeCircuitContext
     {
         string theme = ResolveTheme(http.Request);
         Principal? guarded = http.GetNoePrincipal();
-        DeviceSession? session = http.GetNoeSession();
+        DeviceSession? session = http.GetNoeSession()
+            ?? (http.Items.TryGetValue(_streaming.ViewerItemKey, out object? viewerItem) ? viewerItem as DeviceSession : null);
         ClaimsPrincipal user = http.User;
         if (session?.RevokedAt is not null || guarded is { Kind: not PrincipalKind.User })
             return null;
@@ -350,14 +365,20 @@ public sealed class NoeCircuitContext
                 IsDemo: false);
 
             Verdict verdict;
-            if (guarded is { WorkspaceId: { } own, WorkspaceRole: { } ownRole } && own == wid && guarded.UserId == uid && _store is null && _sessions is null)
+            if (guarded is { WorkspaceId: { } own, WorkspaceRole: { } ownRole } && own == wid && guarded.UserId == uid)
             {
-                // Resolved for this very workspace by the host guards; no authority to re-read it from.
+                // Resolved for this request and this workspace by NoeHostGuardsMiddleware from the identity store.
                 verdict = new Verdict(true, ownRole, guarded.IsInstanceAdmin, null, null, stepUpAt);
             }
             else
             {
-                verdict = await VerifyAsync(seed, wid, ct).ConfigureAwait(false);
+                verdict = await VerifyAsync(seed, wid, revalidateSession: false, ct).ConfigureAwait(false);
+            }
+
+            if (verdict.Unavailable)
+            {
+                lock (_lock)
+                    _authorityUnavailable = true;
             }
 
             return verdict.Ok ? seed.Apply(verdict, wid, StepUpActive(verdict.StepUpAt ?? stepUpAt), verdict.StepUpAt ?? stepUpAt) : null;
@@ -412,7 +433,10 @@ public sealed class NoeCircuitContext
     }
 
     /// <summary>Checks session, user and membership in <paramref name="workspace"/> against the authority.</summary>
-    private async ValueTask<Verdict> VerifyAsync(State state, WorkspaceId workspace, CancellationToken ct)
+    private async ValueTask<Verdict> VerifyAsync(State state, WorkspaceId workspace, CancellationToken ct) =>
+        await VerifyAsync(state, workspace, revalidateSession: true, ct).ConfigureAwait(false);
+
+    private async ValueTask<Verdict> VerifyAsync(State state, WorkspaceId workspace, bool revalidateSession, CancellationToken ct)
     {
         UserId user = state.Viewer.UserId;
         DateTimeOffset now = _time.GetUtcNow();
@@ -452,10 +476,12 @@ public sealed class NoeCircuitContext
         if (_sessions is not null)
         {
             DateTimeOffset? stepUp = null;
-            if (state.Session is { } session)
+            if (revalidateSession && state.Session is { } session)
             {
                 var validated = await _sessions.ValidateSessionAsync(session.SessionId, session.DeviceId, session.UserAgentDigest, ct).ConfigureAwait(false);
-                if (validated is not { IsSuccess: true } || validated.Value.RevokedAt is not null || validated.Value.UserId != user)
+                if (validated is not { IsSuccess: true })
+                    return validated.Error?.Code == NoeErrorCode.AuthorityUnavailable ? Verdict.UnavailableResult : Verdict.Denied;
+                if (validated.Value.RevokedAt is not null || validated.Value.UserId != user)
                     return Verdict.Denied;
                 stepUp = validated.Value.StepUpVerifiedAt;
             }
@@ -463,7 +489,7 @@ public sealed class NoeCircuitContext
             Principal lookup = state.Actor with { WorkspaceRole = null, WorkspaceId = null };
             var members = await _sessions.ListMembersAsync(lookup, workspace, ct).ConfigureAwait(false);
             if (members is not { IsSuccess: true })
-                return Verdict.Denied;
+                return members.Error?.Code == NoeErrorCode.AuthorityUnavailable ? Verdict.UnavailableResult : Verdict.Denied;
             WorkspaceMember? member = members.Value.FirstOrDefault(m => m.UserId == user && m.WorkspaceId == workspace && m.RemovedAt is null);
             return member is not null && Enum.IsDefined(member.Role)
                 ? new Verdict(true, member.Role, state.IsInstanceAdmin, null, null, stepUp)
@@ -471,7 +497,7 @@ public sealed class NoeCircuitContext
         }
 
         // No authority can confirm the viewer: fail closed.
-        return Verdict.Denied;
+        return Verdict.UnavailableResult;
     }
 
     private readonly record struct Verdict(
@@ -480,9 +506,11 @@ public sealed class NoeCircuitContext
         bool IsInstanceAdmin,
         string? DisplayName,
         string? Handle,
-        DateTimeOffset? StepUpAt)
+        DateTimeOffset? StepUpAt,
+        bool Unavailable = false)
     {
         public static Verdict Denied => default;
+        public static Verdict UnavailableResult => new(false, default, false, null, null, null, Unavailable: true);
     }
 
     private sealed record State(

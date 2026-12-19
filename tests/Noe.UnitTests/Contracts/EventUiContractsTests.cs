@@ -126,23 +126,6 @@ public sealed class EventUiContractsTests
     }
 
     [Fact]
-    public void PatchElements_ReusesPrimitivesPatchMode()
-    {
-        using var pooled = PooledHtml.FromString("<div id=\"m\">hi</div>");
-        var patch = PatchElements.FromPooled(pooled, "#m", PatchMode.Append, useViewTransition: true);
-
-        Assert.IsType<Noe.Primitives.PatchMode>(patch.Mode);
-        Assert.Equal(PatchMode.Append, patch.Mode);
-        Assert.Equal("#m", patch.Selector);
-        Assert.True(patch.UseViewTransition);
-        Assert.Equal("<div id=\"m\">hi</div>", Encoding.UTF8.GetString(patch.Html.Span));
-
-        var fromHtml = PatchElements.FromHtml("<p>x</p>", mode: PatchMode.Outer);
-        Assert.Equal(PatchMode.Outer, fromHtml.Mode);
-        Assert.Null(fromHtml.Selector);
-    }
-
-    [Fact]
     public void QueueContracts_RoundTripJson()
     {
         var queue = new QueueName("events");
@@ -432,7 +415,7 @@ public sealed class EventUiContractsTests
         var assemblies = new[]
         {
             typeof(PatchMode).Assembly,
-            typeof(PatchElements).Assembly,
+            typeof(PooledHtml).Assembly,
             typeof(INoeRealtimeBroker).Assembly
         };
 

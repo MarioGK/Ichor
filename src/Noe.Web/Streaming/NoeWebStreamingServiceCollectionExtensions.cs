@@ -27,7 +27,6 @@ public static class NoeWebStreamingServiceCollectionExtensions
         });
 
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<NoeProjectDirectory>();
         services.TryAddSingleton<NoeDemoState>();
         services.TryAddSingleton<NoeStreamPublisher>();
         services.TryAddScoped<NoeCircuitContext>();

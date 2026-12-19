@@ -407,8 +407,10 @@ public sealed partial class FleetDashboardTests
 
         var source = File.ReadAllText(razorPath);
         Assert.Contains("@page \"/fleet\"", source, StringComparison.Ordinal);
-        Assert.Contains("@rendermode InteractiveServer", source, StringComparison.Ordinal);
         Assert.DoesNotMatch(DatastarPattern(), source);
+
+        var appRazor = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Noe.Web", "Blazor", "App.razor"));
+        Assert.Contains("@rendermode=\"InteractiveServer\"", appRazor, StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ t3-motion.css audit tests

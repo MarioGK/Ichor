@@ -387,7 +387,7 @@ public sealed class LiveWorkspaceTests : IDisposable
         var vaultService = host.Services.GetRequiredService<IVaultService>();
         var vaultActor = new Principal(PrincipalKind.User, _user, WorkspaceRole.Owner, new SessionId("ses-integration"),
             DateTimeOffset.UtcNow.AddMinutes(-1), WorkspaceId: _workspace, IsInstanceAdmin: true);
-        var secrets = await vaultService.ListAsync(vaultActor, SecretScope.Workspace, _workspace.Value, default);
+        var secrets = await vaultService.ListAsync(vaultActor, SecretScope.Global, null, default);
         Assert.True(secrets.IsSuccess);
         Assert.Contains(secrets.Value, s => s.Name == "LIVE_KEY");
         var vault = await host.Client.GetStringAsync("/settings/vault");
@@ -585,7 +585,7 @@ public sealed class LiveWorkspaceTests : IDisposable
         Assert.Equal(WorkspaceRole.Collaborator, await store.ExecuteAsync(tx => tx.FindMember(_workspace, other)!.Role, default));
         await Post(host, "/cmd/members/usr-other/remove", new { });
         Assert.NotNull(await store.ExecuteAsync(tx => tx.FindMember(_workspace, other)!.RemovedAt, default));
-        Assert.Equal("device-ses-second", (await store.ExecuteAsync(tx => tx.FindSession(second)!.Session.DeviceName, default)));
+        Assert.Equal("device-ses-second", (await store.ExecuteAsync(tx => tx.FindSession(second)!.Session.DeviceId, default)));
         await Post(host, "/cmd/sessions/ses-second/revoke", new { });
         Assert.NotNull(await store.ExecuteAsync(tx => tx.FindSession(second)!.Session.RevokedAt, default));
     }

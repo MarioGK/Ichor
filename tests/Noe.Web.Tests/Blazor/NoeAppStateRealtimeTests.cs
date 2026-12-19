@@ -267,7 +267,7 @@ public sealed class NoeAppStateRealtimeTests
         var items = await h.Workboard.TriageBrainDumpAsync(
             h.ViewerA,
             h.ProjectAlpha,
-            "Release v2:\n1. Run integration tests\n2. Build container image\n3. Deploy to production");
+            "Sprint v2:\n1. Run integration tests\n2. Build container image\n3. Deploy to production");
         Assert.Equal(3, items.Count);
 
         await WaitUntilAsync(state, () => state.Checklist.TotalCount == 3);

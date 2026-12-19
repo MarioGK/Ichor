@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
-using Noe.Web.Sse;
+using Noe.Primitives;
+using Noe.Web.Middleware;
 using Noe.Web.Voice;
 
 namespace Noe.Web.Tests.Voice;
@@ -139,13 +142,18 @@ public sealed class VoiceJsContractTests
         {
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
-            builder.Services.AddSingleton<INoeSseViewerResolver, DefaultNoeSseViewerResolver>();
+            builder.Services.AddNoeWebCore();
             builder.Services.AddNoeWebVoice(root.FullName, new VoiceOptions { BaseUrl = "https://stt.invalid/v1", Token = "test-token" });
             builder.Services.AddHttpClient<HomeLabSttProxyClient>().ConfigurePrimaryHttpMessageHandler(() => new ProxyHandler());
             await using var app = builder.Build();
+            var principalKey = typeof(NoeHostGuards).GetField("PrincipalKey", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
             app.Use(async (context, next) =>
             {
-                context.User = new(new ClaimsIdentity([new("sub", "user"), new("noe:workspace", "one")], "test"));
+                var wsId = new WorkspaceId("one");
+                var uid = new UserId("user");
+                context.Items[principalKey] = new Principal(
+                    PrincipalKind.User, uid, WorkspaceRole.Collaborator, new SessionId("ses-voice"), WorkspaceId: wsId);
+                context.User = new(new ClaimsIdentity([new("sub", uid.Value), new("noe:workspace", wsId.Value)], "test"));
                 await next();
             });
             app.MapNoeVoiceEndpoints();
