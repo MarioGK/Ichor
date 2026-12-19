@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Noe.Contracts.Queues;
 using Noe.Primitives;
@@ -139,11 +140,12 @@ public sealed class NoeSseConnectionRegistry
     private static readonly TimeSpan PruneInterval = TimeSpan.FromSeconds(30);
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, NoeSseConnection> _active = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, NoeSseConnection> _active = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RetainedState> _retained = new(StringComparer.Ordinal);
     private readonly TimeProvider _time;
     private readonly TimeSpan _ttl;
     private readonly int _maxRetained;
+    private int _activeCount;
     private DateTimeOffset _lastPrune;
 
     public NoeSseConnectionRegistry(IOptions<NoeWebOptions> options, TimeProvider timeProvider)
@@ -156,14 +158,7 @@ public sealed class NoeSseConnectionRegistry
         _lastPrune = timeProvider.GetUtcNow();
     }
 
-    public int ActiveCount
-    {
-        get
-        {
-            lock (_gate)
-                return _active.Count;
-        }
-    }
+    public int ActiveCount => Volatile.Read(ref _activeCount);
 
     public int RetainedCount
     {
@@ -186,8 +181,10 @@ public sealed class NoeSseConnectionRegistry
         NoeSseConnection? previous;
         lock (_gate)
         {
-            _active.TryGetValue(connectionId, out previous);
+            bool existed = _active.TryGetValue(connectionId, out previous);
             _active[connectionId] = connection;
+            if (!existed)
+                Volatile.Write(ref _activeCount, _activeCount + 1);
             _retained.Remove(connectionId);
             PruneIfDue(now);
         }
@@ -209,7 +206,8 @@ public sealed class NoeSseConnectionRegistry
             if (!_active.TryGetValue(connection.ConnectionId, out var current) || !ReferenceEquals(current, connection))
                 return false;
 
-            _active.Remove(connection.ConnectionId);
+            if (_active.TryRemove(connection.ConnectionId, out _))
+                Volatile.Write(ref _activeCount, _activeCount - 1);
             if (_ttl > TimeSpan.Zero)
             {
                 _retained[connection.ConnectionId] = new RetainedState(
@@ -222,11 +220,8 @@ public sealed class NoeSseConnectionRegistry
         }
     }
 
-    public NoeSseConnection? GetActive(string connectionId)
-    {
-        lock (_gate)
-            return _active.GetValueOrDefault(connectionId);
-    }
+    public NoeSseConnection? GetActive(string connectionId) =>
+        _active.TryGetValue(connectionId, out NoeSseConnection? connection) ? connection : null;
 
     /// <summary>The cursor and focus retained for a recently disconnected tab of the same user.</summary>
     public bool TryGetRetained(string connectionId, UserId userId, out long cursor, out NoeSseFocus? focus)

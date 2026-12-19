@@ -272,6 +272,7 @@ public sealed class NoeSseAppHandler
 
             using var timer = new PeriodicTimer(owner._options.KeepaliveInterval, owner._time);
             Task<bool>? tick = null;
+            var waitTasks = new Task[3];
 
             while (true)
             {
@@ -290,7 +291,43 @@ public sealed class NoeSseAppHandler
                 {
                     while (true)
                     {
-                        moveNext ??= batches.MoveNextAsync().AsTask();
+                        if (moveNext is null)
+                        {
+                            // Reuse the pending keepalive tick task and take a zero-allocation synchronous fast path
+                            // whenever MoveNextAsync() completes synchronously (no .AsTask(), no Task[], no Task.WhenAny).
+                            tick ??= timer.WaitForNextTickAsync(ct).AsTask();
+                            if (tick.IsCompleted)
+                            {
+                                bool alive = await tick.ConfigureAwait(false);
+                                tick = null;
+                                if (!alive)
+                                    return;
+                                await HeartbeatAsync().ConfigureAwait(false);
+                                continue;
+                            }
+
+                            if (topicsChanged.IsCompleted)
+                                break;
+
+                            if (_skipping && DrainedThroughHead)
+                                await FinishSkipAsync(topics).ConfigureAwait(false);
+
+                            ValueTask<bool> moveNextVt = batches.MoveNextAsync();
+                            if (moveNextVt.IsCompletedSuccessfully)
+                            {
+                                if (!moveNextVt.Result)
+                                {
+                                    if (_skipping)
+                                        await FinishSkipAsync(topics).ConfigureAwait(false);
+                                    return; // the stream ended (shutdown): close; the client reconnects and resumes
+                                }
+
+                                await ProcessBatchAsync(batches.Current, topics).ConfigureAwait(false);
+                                continue;
+                            }
+
+                            moveNext = moveNextVt.AsTask();
+                        }
 
                         // The skip is over once the scan reached the captured head, or the subscription is waiting.
                         if (_skipping && (DrainedThroughHead || !moveNext.IsCompleted))
@@ -318,7 +355,12 @@ public sealed class NoeSseAppHandler
                             break;
 
                         if (!moveNext.IsCompleted)
-                            await Task.WhenAny(moveNext, tick, topicsChanged).ConfigureAwait(false);
+                        {
+                            waitTasks[0] = moveNext;
+                            waitTasks[1] = tick;
+                            waitTasks[2] = topicsChanged;
+                            await Task.WhenAny(waitTasks).ConfigureAwait(false);
+                        }
 
                         if (!moveNext.IsCompleted)
                             continue; // heartbeat or focus change: handled at the top of the loop
@@ -337,6 +379,7 @@ public sealed class NoeSseAppHandler
                 }
                 finally
                 {
+                    Array.Clear(waitTasks);
                     await subscriptionCts.CancelAsync().ConfigureAwait(false);
                     if (moveNext is not null)
                     {

@@ -79,6 +79,11 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     /// <summary>Upper bound on scoped thread/block keys, including deliveries awaiting acknowledgement.</summary>
     public const int MaxPendingKeys = 4096;
 
+    /// <summary>Maximum UTF-16 char capacity (~16 KiB) retained on pooled scratch <see cref="StringBuilder"/> instances.</summary>
+    private const int MaxRetainedBuilderChars = 8 * 1024;
+    private const int MaxPooledPending = 64;
+    private const int MaxRetainedBatchCapacity = 128;
+
     private readonly Func<TailDeltaFlush, CancellationToken, ValueTask> _sink;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
@@ -87,6 +92,8 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly CoalescerSinkGate _sinkGate = new();
     private readonly Dictionary<TailKey, Pending> _pending = [];
+    private readonly Stack<Pending> _pendingPool = new();
+    private readonly List<BatchItem> _batchScratch = [];
     private readonly ITimer _timer;
     private long _nextOrder;
     private long _nextRetryOrder = long.MinValue;
@@ -164,8 +171,14 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         Add(threadId, blockId, text, workspaceId: null, projectId: null);
 
     /// <summary>Buffers one delta carrying immutable scope metadata, applying backpressure when hard limits are reached.</summary>
-    public void Add(string threadId, string? blockId, string text, WorkspaceId? workspaceId, ProjectId? projectId) =>
-        AddAsync(threadId, blockId, text, workspaceId, projectId).AsTask().GetAwaiter().GetResult();
+    public void Add(string threadId, string? blockId, string text, WorkspaceId? workspaceId, ProjectId? projectId)
+    {
+        ValueTask task = AddAsync(threadId, blockId, text, workspaceId, projectId);
+        if (task.IsCompleted)
+            task.GetAwaiter().GetResult();
+        else
+            task.AsTask().GetAwaiter().GetResult();
+    }
 
     /// <summary>Async backpressure-aware append: awaits a flush before exceeding hard buffer or key limits.</summary>
     public async ValueTask AddAsync(
@@ -207,7 +220,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                         _sinkGate.ThrowIfReentrant();
 
                     if (pending is null)
-                        _pending.Add(key, pending = new Pending());
+                        _pending.Add(key, pending = RentPendingUnsafe());
 
                     // A zero order means this is the first append after the current snapshot.
                     if (pending.Order == 0)
@@ -227,7 +240,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             }
 
             // Retry an unadmitted chunk only after the sink has acknowledged capacity.
-            await FlushWhereAsync(k => flushAll || k == key, TailFlushReason.Overflow, ct).ConfigureAwait(false);
+            await FlushWhereAsync(flushAll ? FlushFilter.All : FlushFilter.Exact(key), TailFlushReason.Overflow, ct).ConfigureAwait(false);
         }
     }
 
@@ -248,28 +261,27 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(threadId);
         string? block = string.IsNullOrEmpty(blockId) ? null : blockId;
-        return FlushWhereAsync(k => k.Thread == threadId && (k.Block == block || k.Block is null), reason, ct);
+        return FlushWhereAsync(FlushFilter.ForBlock(threadId, block), reason, ct);
     }
 
     /// <summary>Flushes every buffer of a thread now.</summary>
     public ValueTask FlushThreadAsync(string threadId, TailFlushReason reason, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(threadId);
-        return FlushWhereAsync(k => k.Thread == threadId, reason, ct);
+        return FlushWhereAsync(FlushFilter.ForThread(threadId), reason, ct);
     }
 
     internal ValueTask FlushScopedAsync(
         WorkspaceId workspace, ProjectId? project, ThreadId thread, string? block, TailFlushReason reason, CancellationToken ct) =>
-        FlushWhereAsync(k => k.Workspace == workspace && k.Project == project && k.Thread == thread.Value
-            && (reason != TailFlushReason.BlockFinal || k.Block is null || k.Block == block), reason, ct);
+        FlushWhereAsync(FlushFilter.ForScope(workspace, project, thread.Value, block, reason == TailFlushReason.BlockFinal), reason, ct);
 
     /// <summary>Flushes the buffers whose window has expired (the timer calls this).</summary>
     public ValueTask FlushDueAsync(CancellationToken ct = default) =>
-        FlushWhereAsync(static _ => true, TailFlushReason.Window, ct);
+        FlushWhereAsync(FlushFilter.All, TailFlushReason.Window, ct);
 
     /// <summary>Flushes everything now.</summary>
     public ValueTask FlushAllAsync(CancellationToken ct = default) =>
-        FlushWhereAsync(static _ => true, TailFlushReason.Explicit, ct);
+        FlushWhereAsync(FlushFilter.All, TailFlushReason.Explicit, ct);
 
     public async ValueTask DisposeAsync()
     {
@@ -285,14 +297,23 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         {
             _logger.LogWarning(ex, "Tail coalescer: final flush failed.");
         }
+        finally
+        {
+            lock (_gate)
+                _pendingPool.Clear();
+        }
     }
 
-    private ValueTask FlushWhereAsync(Func<TailKey, bool> match, TailFlushReason reason, CancellationToken ct) =>
-        _sinkGate.RunAsync(token => FlushCoreAsync(match, reason, token), ct);
+    private ValueTask FlushWhereAsync(FlushFilter filter, TailFlushReason reason, CancellationToken ct) =>
+        _sinkGate.RunAsync(
+            (Owner: this, Filter: filter, Reason: reason),
+            static (s, token) => s.Owner.FlushCoreAsync(s.Filter, s.Reason, token),
+            ct);
 
-    private async Task FlushCoreAsync(Func<TailKey, bool> match, TailFlushReason reason, CancellationToken ct)
+    private async Task FlushCoreAsync(FlushFilter filter, TailFlushReason reason, CancellationToken ct)
     {
-        List<BatchItem> batch = [];
+        List<BatchItem> batch = _batchScratch;
+        batch.Clear();
         lock (_gate)
         {
             DateTimeOffset now = _time.GetUtcNow();
@@ -307,7 +328,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             foreach (var (key, pending) in _pending)
             {
                 // Retries take priority only within the requested scope.
-                if (!match(key) || (pending.Order > 0 && dueOnly && pending.DueAt > now))
+                if (!filter.Matches(in key) || (pending.Order > 0 && dueOnly && pending.DueAt > now))
                     continue;
 
                 var flush = new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason)
@@ -321,7 +342,9 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             }
         }
 
-        batch.Sort(static (a, b) => a.Order.CompareTo(b.Order));
+        if (batch.Count > 1)
+            batch.Sort(static (a, b) => a.Order.CompareTo(b.Order));
+
         int delivered = 0;
         try
         {
@@ -336,6 +359,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                     if (pending.Count == item.Flush.DeltaCount)
                     {
                         _pending.Remove(item.Key);
+                        ReturnPendingUnsafe(pending);
                     }
                     else
                     {
@@ -351,20 +375,55 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             {
                 if (delivered < batch.Count)
                     _retryAt = _time.GetUtcNow() + Window;
-                else if (_retryAt is not null && !_pending.Values.Any(static p => p.Order < 0))
+                else if (_retryAt is not null && !HasPendingRetriesUnsafe())
                     _retryAt = null;
 
                 for (int i = delivered; i < batch.Count; i++)
                 {
                     // Independent scoped failures can coexist. Preserve their order on wider retries.
-                    var item = batch[i];
+                    BatchItem item = batch[i];
                     _pending[item.Key].Order = item.Order < 0 ? item.Order : _nextRetryOrder++;
                 }
 
                 _flushing = false;
                 RearmUnsafe();
             }
+
+            batch.Clear();
+            if (batch.Capacity > MaxRetainedBatchCapacity)
+                batch.Capacity = MaxRetainedBatchCapacity;
         }
+    }
+
+    private Pending RentPendingUnsafe()
+    {
+        if (_pendingPool.TryPop(out Pending? pooled))
+        {
+            pooled.Reset();
+            return pooled;
+        }
+
+        return new Pending();
+    }
+
+    private void ReturnPendingUnsafe(Pending pending)
+    {
+        if (pending.Text.Capacity <= MaxRetainedBuilderChars && _pendingPool.Count < MaxPooledPending)
+        {
+            pending.Reset();
+            _pendingPool.Push(pending);
+        }
+    }
+
+    private bool HasPendingRetriesUnsafe()
+    {
+        foreach (Pending pending in _pending.Values)
+        {
+            if (pending.Order < 0)
+                return true;
+        }
+
+        return false;
     }
 
     private void RearmUnsafe()
@@ -380,7 +439,21 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             return;
         }
 
-        var next = _retryAt ?? _pending.Values.Min(static p => p.DueAt);
+        DateTimeOffset next;
+        if (_retryAt is { } retryAt)
+        {
+            next = retryAt;
+        }
+        else
+        {
+            next = DateTimeOffset.MaxValue;
+            foreach (Pending pending in _pending.Values)
+            {
+                if (pending.DueAt < next)
+                    next = pending.DueAt;
+            }
+        }
+
         ArmUnsafe(next - _time.GetUtcNow());
     }
 
@@ -414,15 +487,65 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         }
     }
 
+    private enum FlushFilterKind : byte
+    {
+        All,
+        ExactKey,
+        Thread,
+        ThreadAndBlock,
+        Scoped,
+    }
+
+    private readonly struct FlushFilter(
+        FlushFilterKind kind,
+        WorkspaceId? workspace = null,
+        ProjectId? project = null,
+        string? thread = null,
+        string? block = null,
+        bool blockFinalOnly = false)
+    {
+        public static FlushFilter All => new(FlushFilterKind.All);
+        public static FlushFilter Exact(TailKey key) => new(FlushFilterKind.ExactKey, key.Workspace, key.Project, key.Thread, key.Block);
+        public static FlushFilter ForThread(string threadId) => new(FlushFilterKind.Thread, thread: threadId);
+        public static FlushFilter ForBlock(string threadId, string? blockId) => new(FlushFilterKind.ThreadAndBlock, thread: threadId, block: blockId);
+        public static FlushFilter ForScope(WorkspaceId workspace, ProjectId? project, string threadId, string? blockId, bool blockFinalOnly) =>
+            new(FlushFilterKind.Scoped, workspace, project, threadId, blockId, blockFinalOnly);
+
+        public bool Matches(in TailKey key) => kind switch
+        {
+            FlushFilterKind.All => true,
+            FlushFilterKind.ExactKey => key.Workspace == workspace
+                && key.Project == project
+                && string.Equals(key.Thread, thread, StringComparison.Ordinal)
+                && string.Equals(key.Block, block, StringComparison.Ordinal),
+            FlushFilterKind.Thread => string.Equals(key.Thread, thread, StringComparison.Ordinal),
+            FlushFilterKind.ThreadAndBlock => string.Equals(key.Thread, thread, StringComparison.Ordinal)
+                && (key.Block is null || string.Equals(key.Block, block, StringComparison.Ordinal)),
+            FlushFilterKind.Scoped => key.Workspace == workspace
+                && key.Project == project
+                && string.Equals(key.Thread, thread, StringComparison.Ordinal)
+                && (!blockFinalOnly || key.Block is null || string.Equals(key.Block, block, StringComparison.Ordinal)),
+            _ => false,
+        };
+    }
+
     private readonly record struct TailKey(WorkspaceId? Workspace, ProjectId? Project, string Thread, string? Block);
     private readonly record struct BatchItem(TailKey Key, TailDeltaFlush Flush, long Order);
 
     private sealed class Pending
     {
-        public StringBuilder Text { get; } = new();
+        public StringBuilder Text { get; } = new(256);
         public int Count { get; set; }
         public DateTimeOffset DueAt { get; set; }
         public long Order { get; set; }
+
+        public void Reset()
+        {
+            Text.Clear();
+            Count = 0;
+            DueAt = default;
+            Order = 0;
+        }
     }
 }
 
@@ -439,14 +562,17 @@ internal sealed class CoalescerSinkGate
             throw new InvalidOperationException("A coalescer sink cannot synchronously flush itself.");
     }
 
-    public async ValueTask RunAsync(Func<CancellationToken, Task> deliver, CancellationToken ct)
+    public ValueTask RunAsync(Func<CancellationToken, Task> deliver, CancellationToken ct) =>
+        RunAsync(deliver, static (d, token) => d(token), ct);
+
+    public async ValueTask RunAsync<TState>(TState state, Func<TState, CancellationToken, Task> deliver, CancellationToken ct)
     {
         ThrowIfReentrant();
         using var linked = ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token) : null;
         CancellationToken token = linked?.Token ?? _shutdown.Token;
         await _gate.WaitAsync(token).ConfigureAwait(false);
         // The sink may block before returning a task. Always start the worker so its finally releases the gate.
-        Task delivery = Task.Run(() => DeliverAsync(deliver, token), CancellationToken.None);
+        Task delivery = Task.Run(() => DeliverAsync(state, deliver, token), CancellationToken.None);
         try
         {
             await delivery.WaitAsync(token).ConfigureAwait(false);
@@ -461,12 +587,12 @@ internal sealed class CoalescerSinkGate
     private static async Task ObserveCompletionAsync(Task delivery) =>
         await delivery.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-    private async Task DeliverAsync(Func<CancellationToken, Task> deliver, CancellationToken ct)
+    private async Task DeliverAsync<TState>(TState state, Func<TState, CancellationToken, Task> deliver, CancellationToken ct)
     {
         _inside.Value = true;
         try
         {
-            await deliver(ct).ConfigureAwait(false);
+            await deliver(state, ct).ConfigureAwait(false);
         }
         finally
         {

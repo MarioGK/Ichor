@@ -31,7 +31,7 @@ public sealed class NoeTabRouteRegistry(
     IOptions<NoeWebStreamingOptions> options,
     NoeSseConnectionRegistry? connections = null)
 {
-    private readonly ConcurrentDictionary<TabKey, TabState> _tabs = new();
+    private readonly ConcurrentDictionary<TabKey, TabState> _tabs = new(TabKeyComparer.Instance);
     private int _writes;
 
     /// <summary>Tracked tabs (any state: route, filter or connection).</summary>
@@ -205,6 +205,20 @@ public sealed class NoeTabRouteRegistry(
     }
 
     private readonly record struct TabKey(string ViewerScope, string Cid);
+
+    private sealed class TabKeyComparer : IEqualityComparer<TabKey>
+    {
+        public static readonly TabKeyComparer Instance = new();
+
+        public bool Equals(TabKey x, TabKey y) =>
+            string.Equals(x.ViewerScope, y.ViewerScope, StringComparison.Ordinal)
+            && string.Equals(x.Cid, y.Cid, StringComparison.Ordinal);
+
+        public int GetHashCode(TabKey obj) =>
+            HashCode.Combine(
+                string.GetHashCode(obj.ViewerScope, StringComparison.Ordinal),
+                string.GetHashCode(obj.Cid, StringComparison.Ordinal));
+    }
 
     /// <summary>One tab's state; <see cref="UpdatedAt"/> is the last write and starts the TTL once disconnected.</summary>
     private sealed record TabState(NoeTabFocus? Focus, string? NeedsYouFilter, bool Connected, DateTimeOffset UpdatedAt);
