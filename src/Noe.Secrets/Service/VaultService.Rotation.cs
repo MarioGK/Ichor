@@ -62,18 +62,26 @@ public sealed partial class VaultService
         }
     }
 
+    private Dictionary<string, EncryptedEnvelope> Inventory(VaultSnapshot snapshot)
+    {
+        var inventory = snapshot.Records.Values.ToDictionary(r => r.Identity(), r => r.Envelope);
+        inventory.Add(EncryptionSentinel.Identity, snapshot.Sentinel);
+        if (inventory.Values.Any(e => e.KeyId != _keys.Active.KeyId))
+            throw new CryptographicException("Incomplete vault migration.");
+        return inventory;
+    }
+
     private void PublishRotation()
     {
         // Keep staged ciphertext on an I/O failure. Retry publication before accepting another mutation.
+        _keyStore?.Stage(_keys);
         _persistKey?.Invoke(_keys.Active);
         _store.Commit(_pendingCommit!);
         var committed = _store.Load() ?? throw new CryptographicException("Missing migrated vault.");
         VerifyAndRegister(committed);
-        var inventory = committed.Records.Values.ToDictionary(r => r.Identity(), r => r.Envelope);
-        inventory.Add(EncryptionSentinel.Identity, committed.Sentinel);
+        var inventory = Inventory(committed);
         if (inventory.Count != _pendingCommit!.Records.Count + 1 ||
-            _pendingCommit.Records.Values.Any(row => !inventory.ContainsKey(row.Identity())) ||
-            inventory.Values.Any(e => e.KeyId != _keys.Active.KeyId))
+            _pendingCommit.Records.Values.Any(row => !inventory.ContainsKey(row.Identity())))
             throw new CryptographicException("Incomplete vault migration.");
 
         // D09 needs the verified read-back even if a record is subsequently updated or deleted.
@@ -110,7 +118,7 @@ public sealed partial class VaultService
 
         if (_rotation != null && _committedInventory != null && _keys.OverlapEndsAt <= now)
         {
-            _rotation.VerifyAndRetire(_committedInventory);
+            _rotation.VerifyAndRetire(_committedInventory, _keyStore is null ? null : _keyStore.Retire);
             _rotation = null;
             _committedInventory = null;
         }
@@ -127,7 +135,7 @@ public sealed partial class VaultService
             {
                 Sweep();
             }
-            catch (CryptographicException)
+            catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
             {
                 // D09 refuses old-key reads at expiry even if verification fails. Keep the inventory for inspection.
                 _logger?.LogError("Vault retirement verification failed");

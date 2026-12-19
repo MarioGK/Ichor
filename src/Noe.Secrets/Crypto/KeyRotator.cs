@@ -35,7 +35,10 @@ public sealed class KeyRotator
     }
 
     /// <summary>Read back the committed rows, keyed by trusted identity, before retiring the old key.</summary>
-    public void VerifyAndRetire(IReadOnlyDictionary<string, EncryptedEnvelope> records)
+    public void VerifyAndRetire(IReadOnlyDictionary<string, EncryptedEnvelope> records) =>
+        VerifyAndRetire(records, null);
+
+    internal void VerifyAndRetire(IReadOnlyDictionary<string, EncryptedEnvelope> records, Action<string>? beforeRetire)
     {
         var snapshot = new Dictionary<string, EncryptedEnvelope>(records, StringComparer.Ordinal);
         if (!_expected.IsSubsetOf(snapshot.Keys))
@@ -53,6 +56,7 @@ public sealed class KeyRotator
                     CryptographicOperations.ZeroMemory(VaultCipher.Decrypt(_ring, record, identity));
             }
 
+            beforeRetire?.Invoke(ActiveKeyId);
             _ring.RetirePrevious(ActiveKeyId);
         }
     }

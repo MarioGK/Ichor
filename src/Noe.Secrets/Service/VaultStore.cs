@@ -78,26 +78,6 @@ public sealed class FileVaultStore(string path) : IVaultStore
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    public void Commit(VaultSnapshot snapshot)
-    {
-        var directory = Path.GetDirectoryName(_path)!;
-        Directory.CreateDirectory(directory);
-        var staging = Path.Combine(directory, $".{Guid.NewGuid():N}.tmp");
-        try
-        {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using (var file = new FileStream(staging, options))
-            {
-                JsonSerializer.Serialize(file, snapshot);
-                file.Flush(flushToDisk: true);
-            }
-            File.Move(staging, _path, overwrite: true);
-        }
-        finally
-        {
-            File.Delete(staging);
-        }
-    }
+    public void Commit(VaultSnapshot snapshot) =>
+        PrivateFile.Publish(_path, file => JsonSerializer.Serialize(file, snapshot));
 }

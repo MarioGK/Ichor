@@ -38,6 +38,14 @@ public sealed class VaultKeyRing : IDisposable
         _clock = clock ?? TimeProvider.System;
     }
 
+    internal void RestorePrevious(VaultKeyMaterial previous, DateTimeOffset deadline)
+    {
+        previous.ClaimOwnership();
+        previous.Status = VaultKeyStatus.DecryptOnly;
+        _previous = previous;
+        OverlapEndsAt = deadline;
+    }
+
     internal VaultKeyMaterial Resolve(string id)
     {
         // Called with Gate held. Expiry ends access, but never implies successful migration.

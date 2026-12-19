@@ -10,6 +10,20 @@ namespace Noe.Identity.Shares;
 /// </summary>
 public static class NoeSharesServiceCollectionExtensions
 {
+    public static IServiceCollection AddNoeProductionShareSnapshots(this IServiceCollection services, string dataDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
+        var root = Path.Combine(Path.GetFullPath(dataDirectory), "shares");
+        var metadata = Path.Combine(root, "snapshots.json");
+        services.AddSingleton<IShareSnapshotStore>(_ => new FileShareSnapshotStore(metadata));
+        services.AddSingleton<IShareSnapshotContentStore>(_ => new FileShareSnapshotContentStore(Path.Combine(root, "content")));
+        services.AddSingleton<IShareSigningKeyProvider>(_ =>
+            new FileShareSigningKeyStore(Path.Combine(root, "signing.key"), allowCreate: !File.Exists(metadata)));
+        services.AddSingleton<IShareSnapshotAuditSink>(_ => new FileShareSnapshotAuditSink(Path.Combine(root, "audit.jsonl")));
+        return services.AddNoeShareSnapshots();
+    }
+
     public static IServiceCollection AddNoeShareSnapshots(
         this IServiceCollection services,
         Action<ShareSnapshotOptions>? configure = null)
