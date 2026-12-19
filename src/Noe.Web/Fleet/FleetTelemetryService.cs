@@ -1,0 +1,256 @@
+using System.Globalization;
+using System.Text.Json;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
+using Noe.Primitives;
+using Noe.Primitives.Serialization;
+using Noe.Web.Projections.Live;
+
+namespace Noe.Web.Fleet;
+
+public sealed class FleetTelemetryService
+{
+    private const string LocalId = "local";
+    private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromMinutes(2);
+    private readonly SqliteLiveWorkspaceStore _store;
+    private readonly INoeRealtimeBroker? _broker;
+    private DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(_store.Now);
+
+    public FleetTelemetryService(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null)
+    {
+        _store = store;
+        _broker = broker;
+        store.Write(db => db.Execute("""
+            CREATE TABLE IF NOT EXISTS app_fleet_nodes(
+                workspace_id TEXT NOT NULL, node_id TEXT NOT NULL COLLATE NOCASE,
+                heartbeat_ms INTEGER NOT NULL, snapshot_json TEXT NOT NULL,
+                PRIMARY KEY(workspace_id,node_id)
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS app_fleet_spend(
+                id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, source TEXT NOT NULL,
+                provider TEXT NOT NULL, model TEXT NOT NULL, cost_usd TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+                project_slug TEXT, thread_ref TEXT, occurred_at_ms INTEGER NOT NULL
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS app_fleet_spend_time ON app_fleet_spend(workspace_id,occurred_at_ms);
+            CREATE INDEX IF NOT EXISTS app_usage_time ON app_usage(workspace_id,created_at_ms);
+            """));
+    }
+
+    public async Task RecordNodeHeartbeatAsync(WorkspaceId workspaceId, FleetNodeUtilizationDto node,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (InvalidLabel(node.NodeId) || node.NodeId.Trim().Equals(LocalId, StringComparison.OrdinalIgnoreCase)
+            || InvalidLabel(node.Hostname) || InvalidLabel(node.Role) || node.EndpointHint?.Length > 1024
+            || !double.IsFinite(node.CpuPercent) || node.CpuPercent is < 0 or > 100
+            || node.MemoryUsedMb < 0 || node.MemoryUsedMb > node.MemoryTotalMb
+            || !double.IsFinite(node.DiskUsedGb) || !double.IsFinite(node.DiskTotalGb)
+            || node.DiskUsedGb < 0 || node.DiskUsedGb > node.DiskTotalGb
+            || !double.IsFinite(node.Load1m) || node.Load1m < 0 || node.UptimeSeconds < 0
+            || node.RunningThreads is < 0 or > 1_000_000 || node.QueuedThreads < 0 || node.ActiveSandboxes < 0)
+            throw new LiveCommandException("invalid_heartbeat");
+
+        var now = Now;
+        var at = node.LastHeartbeatUtc;
+        node = node with
+        {
+            NodeId = node.NodeId.Trim(),
+            LastHeartbeatUtc = at == default || at > now ? now : at.ToUniversalTime()
+        };
+        int changed = _store.Write(db => db.Execute("""
+            INSERT INTO app_fleet_nodes(workspace_id,node_id,heartbeat_ms,snapshot_json) VALUES($0,$1,$2,$3)
+            ON CONFLICT(workspace_id,node_id) DO UPDATE SET
+                heartbeat_ms=excluded.heartbeat_ms,snapshot_json=excluded.snapshot_json
+            WHERE excluded.heartbeat_ms >= app_fleet_nodes.heartbeat_ms
+            """, workspaceId.Value, node.NodeId, node.LastHeartbeatUtc.ToUnixTimeMilliseconds(),
+            JsonSerializer.Serialize(node, NoeJsonConventions.Options)));
+        if (changed > 0) await PublishAsync(workspaceId, now);
+    }
+
+    public async Task RecordSpendAsync(WorkspaceId workspaceId, RecordExternalSpendRequest entry,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (InvalidLabel(entry.Source) || InvalidLabel(entry.Provider) || InvalidLabel(entry.Model)
+            || entry.ProjectSlug?.Length > 256 || entry.ThreadRef?.Length > 512
+            || entry.CostUsd is < 0 or > 1_000_000_000m || entry.InputTokens is < 0 or > 1_000_000_000_000
+            || entry.OutputTokens is < 0 or > 1_000_000_000_000)
+            throw new LiveCommandException("invalid_spend");
+
+        var now = Now;
+        var source = entry.Source.Trim().ToLowerInvariant() switch
+        {
+            "t3 code" or "t3code" => "t3-code",
+            "agent 37" => "agent37",
+            "open code" => "opencode",
+            var other => other
+        };
+        _store.Write(db => db.Execute("""
+            INSERT INTO app_fleet_spend(workspace_id,source,provider,model,cost_usd,input_tokens,
+                output_tokens,project_slug,thread_ref,occurred_at_ms)
+            VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)
+            """, workspaceId.Value, source, entry.Provider.Trim().ToLowerInvariant(), entry.Model.Trim(),
+            entry.CostUsd.ToString(CultureInfo.InvariantCulture), entry.InputTokens, entry.OutputTokens,
+            entry.ProjectSlug, entry.ThreadRef, (entry.OccurredAtUtc ?? now).ToUnixTimeMilliseconds()));
+        await PublishAsync(workspaceId, now);
+    }
+
+    private static bool InvalidLabel(string? value) => string.IsNullOrWhiteSpace(value) || value.Length > 256;
+
+    private ValueTask PublishAsync(WorkspaceId workspace, DateTimeOffset now) =>
+        _broker?.PublishLocalAsync(new(0, "fleet.updated", workspace, null, null, "{}", now)) ?? ValueTask.CompletedTask;
+
+    public async Task<FleetSnapshotDto> GetSnapshotAsync(WorkspaceId workspaceId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        double cpu = await SampleCpuAsync(ct);
+        var now = Now;
+        using var db = _store.Open();
+        var (running, queued) = ThreadCounts(db, workspaceId);
+        var nodes = db.Query("""
+            SELECT snapshot_json FROM app_fleet_nodes WHERE workspace_id=$0 ORDER BY node_id
+            """, r =>
+            {
+                var node = JsonSerializer.Deserialize<FleetNodeUtilizationDto>(r.GetString(0), NoeJsonConventions.Options)!;
+                return node with { Online = node.Online && now - node.LastHeartbeatUtc <= HeartbeatTimeout };
+            }, workspaceId.Value);
+        nodes.Insert(0, SampleHost(cpu, running, queued, now));
+
+        // app_usage stores REAL and has no provider column. Convert each recorded cost separately
+        // so SQLite never sums external decimal text using floating-point arithmetic.
+        var spend = db.Query("""
+            SELECT 'noe',NULL,model,cost,input,output,created_at_ms
+              FROM app_usage WHERE workspace_id=$0 AND created_at_ms<=$1
+            UNION ALL
+            SELECT source,provider,model,cost_usd,input_tokens,output_tokens,occurred_at_ms
+              FROM app_fleet_spend WHERE workspace_id=$0 AND occurred_at_ms<=$1
+            """, r =>
+            {
+                ct.ThrowIfCancellationRequested();
+                string model = r.GetString(2);
+                int separator = model.IndexOf('/');
+                string provider = r.Optional(1) ?? (separator > 0 ? model[..separator].ToLowerInvariant() : "unknown");
+                return new Spend(r.GetString(0), provider, model, r.GetDecimal(3), r.GetInt64(4), r.GetInt64(5), r.Date(6));
+            }, workspaceId.Value, now.ToUnixTimeMilliseconds());
+
+        DateOnly today = DateOnly.FromDateTime(now.UtcDateTime);
+        var sources = Breakdown(spend.GroupBy(s => s.Source), today);
+        var providers = Breakdown(spend.GroupBy(s => s.Provider), today);
+        var daily = new decimal[30];
+        foreach (var item in spend)
+        {
+            int index = daily.Length - 1 - (today.DayNumber - item.Day.DayNumber);
+            if (index >= 0) daily[index] += item.Cost;
+        }
+        return new(workspaceId, now, nodes.Where(n => n.Online).Sum(n => n.RunningThreads), nodes.Count(n => n.Online),
+            sources.Sum(s => s.TodayUsd), sources.Sum(s => s.MonthUsd), nodes, sources, providers,
+            daily.Select((cost, i) => new DailySpendPointDto(today.AddDays(i + 1 - daily.Length), cost)).ToArray());
+    }
+
+    private readonly record struct Spend(string Source, string Provider, string Model, decimal Cost,
+        long Input, long Output, DateTimeOffset At)
+    {
+        public DateOnly Day => DateOnly.FromDateTime(At.UtcDateTime);
+    }
+
+    private static SpendBreakdownItemDto[] Breakdown(IEnumerable<IGrouping<string, Spend>> groups, DateOnly today)
+    {
+        var month = new DateOnly(today.Year, today.Month, 1);
+        return groups.OrderBy(g => g.Key, StringComparer.Ordinal).Select(group =>
+        {
+            var first = group.First();
+            return new SpendBreakdownItemDto(
+                group.All(s => s.Source == first.Source) ? first.Source : "multiple",
+                group.All(s => s.Provider == first.Provider) ? first.Provider : "multiple",
+                group.All(s => s.Model == first.Model) ? first.Model : "multiple",
+                group.Sum(s => s.Day == today ? s.Cost : 0m), group.Sum(s => s.Day >= month ? s.Cost : 0m),
+                group.Sum(s => s.Cost), group.Sum(s => s.Input), group.Sum(s => s.Output),
+                group.LongCount(), group.Max(s => s.At));
+        }).ToArray();
+    }
+
+    private static (int Running, int Queued) ThreadCounts(SqliteLiveWorkspaceStore.Unit db, WorkspaceId workspace)
+    {
+        // The workboard is initialized lazily. A worker can appear in both tables.
+        bool workboard = db.Has("app_work_items");
+        const string workers = """
+            UNION ALL
+            SELECT coalesce('thread:' || worker_thread_id,'item:' || work_item_id),lower(status)='running'
+            FROM app_work_items WHERE workspace_id=$0 AND lower(status) IN ('running','queued')
+            """;
+        return db.Query($"""
+            WITH activity(id,running) AS (
+                SELECT 'thread:' || thread_id,lower(status)!='queued' FROM app_threads
+                WHERE workspace_id=$0 AND lower(status) IN ('working','running','queued')
+                {(workboard ? workers : "")}
+            ), distinct_workers AS (SELECT max(running) AS active FROM activity GROUP BY id)
+            SELECT count(*) FILTER (WHERE active=1),count(*) FILTER (WHERE active=0) FROM distinct_workers
+            """, r => (r.GetInt32(0), r.GetInt32(1)), workspace.Value).Single();
+    }
+
+    private static FleetNodeUtilizationDto SampleHost(double cpu, int running, int queued, DateTimeOffset now)
+    {
+        long total = 0, available = 0, uptime = Environment.TickCount64 / 1000;
+        double load = 0, diskTotal = 0, diskUsed = 0;
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (string line in ProcLines("/proc/meminfo"))
+            {
+                if (line.StartsWith("MemTotal:", StringComparison.Ordinal)) total = Kilobytes(line);
+                if (line.StartsWith("MemAvailable:", StringComparison.Ordinal)) available = Kilobytes(line);
+            }
+            double.TryParse(FirstLine("/proc/loadavg")?.Split(' ')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out load);
+            if (long.TryParse(FirstLine("/proc/uptime")?.Split('.')[0], out long seconds)) uptime = seconds;
+        }
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(Environment.CurrentDirectory)!);
+            const double gb = 1024d * 1024 * 1024;
+            diskTotal = drive.TotalSize / gb;
+            diskUsed = diskTotal - drive.TotalFreeSpace / gb;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        return new(LocalId, Environment.MachineName, "local", true, cpu, Math.Max(0, total - available) / 1024,
+            total / 1024, diskUsed, diskTotal, load, running, queued, 0, uptime, now);
+
+        static long Kilobytes(string line) =>
+            long.TryParse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], out var value) ? value : 0;
+    }
+
+    private static async Task<double> SampleCpuAsync(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsLinux() || ReadCpu() is not { } start) return 0;
+        await Task.Delay(100, ct);
+        if (ReadCpu() is not { } end || end.Total <= start.Total) return 0;
+        return Math.Clamp(100d * (1 - (double)(end.Idle - start.Idle) / (end.Total - start.Total)), 0, 100);
+
+        static (long Total, long Idle)? ReadCpu()
+        {
+            var fields = FirstLine("/proc/stat")?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields is not { Length: >= 9 } || fields[0] != "cpu") return null;
+            // guest and guest_nice are included in user and nice already.
+            long total = 0, idle = 0;
+            for (int i = 1; i <= 8; i++)
+            {
+                if (!long.TryParse(fields[i], out long ticks)) return null;
+                total += ticks;
+                if (i is 4 or 5) idle += ticks;
+            }
+            return (total, idle);
+        }
+    }
+
+    private static string? FirstLine(string path)
+    {
+        try { return File.ReadLines(path).FirstOrDefault(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string[] ProcLines(string path)
+    {
+        try { return File.ReadAllLines(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+}
