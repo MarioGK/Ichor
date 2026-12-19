@@ -1,3 +1,4 @@
+@using Microsoft.AspNetCore.Components.Sections
 @inherits LayoutComponentBase
 @implements IAsyncDisposable
 @using Microsoft.Extensions.DependencyInjection
@@ -10,17 +11,21 @@
             <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch noe-app__hamburger"
                     aria-controls="noe-app-nav" aria-expanded="@(State.IsNavOpen ? "true" : "false")"
                     aria-label="@(State.IsNavOpen ? "Close navigation" : "Open navigation")"
+                    aria-describedby="@(State.NeedsYouCount > 0 ? "noe-nav-unread" : null)"
                     @onclick="() => State.ToggleNav()">
-                <NoeIcon Name="@(State.IsNavOpen ? "x" : "menu")" />
+                <NoeIcon Name="@(State.IsNavOpen ? "x" : "panel-left")" />
+                @if (State.NeedsYouCount > 0)
+                {
+                    <span class="noe-app__unread" aria-hidden="true"></span>
+                    <span id="noe-nav-unread" class="noe-sr-only">@NeedsYouLabel</span>
+                }
             </button>
-            <a class="noe-app__mobiletitle" href="/">@(State.FocusedProject?.Name ?? "Noe")</a>
-            @if (State.NeedsYouCount > 0)
-            {
-                <a class="noe-blz-needs-pill" href="/#needs-you" aria-label="@NeedsYouLabel">
-                    <span class="noe-blz-needs-pill__diamond" aria-hidden="true"></span>@State.NeedsYouCount
-                </a>
-            }
-            <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" aria-label="Open command palette (Ctrl+K)" title="Command palette (Ctrl K)"
+            <SectionContent SectionName="mobile-project">
+                <a class="noe-app__mobiletitle" href="/">Noe</a>
+            </SectionContent>
+            <SectionOutlet SectionName="mobile-project" />
+            <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" aria-label="Open command palette (Ctrl+K)"
+                    aria-keyshortcuts="Control+k Meta+k" title="Search and commands (⌘K / Ctrl K)"
                     @onclick="() => State.SetPaletteOpen(true)">
                 <NoeIcon Name="search" />
             </button>
@@ -35,6 +40,10 @@
                 <span class="noe-blz-live" data-live="@(State.IsLive ? "on" : "off")" title="@(State.IsLive ? "Live updates connected" : "Live updates offline")">
                     <span class="noe-blz-live__dot" aria-hidden="true"></span>@(State.IsLive ? "Live" : "Offline")
                 </span>
+                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch noe-app__navclose"
+                        aria-label="Close navigation" @onclick="() => State.ToggleNav(false)">
+                    <NoeIcon Name="x" />
+                </button>
             </div>
 
             <TeamSwitcher />
@@ -156,7 +165,7 @@
             </div>
         </nav>
 
-        <div class="noe-app__scrim" hidden="@(!State.IsNavOpen)" @onclick="() => State.ToggleNav(false)" aria-hidden="true"></div>
+        <div class="noe-app__scrim" @onclick="() => State.ToggleNav(false)" aria-hidden="true"></div>
 
         <main id="noe-main" class="noe-app__main" tabindex="-1">
             @if (State.LoadError is { } error)

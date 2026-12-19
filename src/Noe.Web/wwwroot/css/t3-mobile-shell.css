@@ -1,0 +1,419 @@
+/* Project chrome shares the OLED and light surfaces defined in tokens.css. */
+.noe-app__navclose,
+.noe-botpage__backdrop {
+  display: none;
+}
+
+.noe-botpage__head {
+  flex: none;
+  flex-wrap: nowrap;
+  padding: 9px 14px;
+}
+
+.noe-botpage__titles {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.noe-botpage__title {
+  font-size: 1rem;
+  letter-spacing: var(--noe-tracking-tight);
+}
+
+.noe-botpage__meta {
+  flex-wrap: wrap;
+  max-height: 1.5em;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--noe-font-mono);
+  font-size: 0.6875rem;
+  color: var(--noe-text-muted);
+}
+
+.noe-botpage__tools {
+  flex: none;
+  max-width: calc(100% - 168px);
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  padding: 3px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-1);
+}
+
+.noe-botpage__tools .noe-btn {
+  flex: none;
+  height: 30px;
+  padding-inline: 7px;
+  font-size: var(--noe-text-xs);
+}
+
+.noe-botpage__toollabel {
+  display: inline;
+}
+
+.noe-botpage__tools .noe-btn:hover:not(:disabled) {
+  background: var(--noe-surface-hover);
+  color: var(--noe-text);
+}
+
+.noe-botpage__tools .noe-btn.is-active {
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-botpage__tools .is-active .noe-icon {
+  color: var(--noe-action);
+}
+
+.noe-botpage__tools .noe-btn:focus-visible,
+.noe-sidepane__tab:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: -2px;
+}
+
+/* Reserve room for all six tools when a desktop workspace is split. */
+@media (width > 1180px) {
+  .noe-botpage[data-pane-open="true"] {
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 100% - 590px, var(--noe-pane-width));
+  }
+}
+
+@media (width > 860px) {
+  .noe-botpage__head {
+    container: bot-header / inline-size;
+  }
+}
+
+@container bot-header (max-width: 660px) {
+  .noe-botpage__mono {
+    display: none;
+  }
+
+  .noe-botpage__tools {
+    max-width: calc(100% - 92px);
+  }
+
+  .noe-botpage__tools .noe-btn {
+    padding-inline: 4px;
+  }
+}
+
+/* The base layout switches at 900px. Keep the rail and desktop pane down to 861px. */
+@media (860px < width <= 900px) {
+  .noe-app {
+    grid-template-columns: var(--noe-list-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .noe-app__mobilebar,
+  .noe-app__scrim:not([hidden]) {
+    display: none;
+  }
+
+  .noe-app__nav {
+    position: static;
+    width: auto;
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    box-shadow: none;
+  }
+
+  .noe-botpage__main {
+    height: 100dvh;
+  }
+
+  .noe-botpage[data-pane-open="true"] .noe-sidepane {
+    width: var(--noe-pane-width);
+  }
+}
+
+@media (max-width: 860px) {
+  .noe-app {
+    --shell-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --shell-left: max(4px, env(safe-area-inset-left));
+    --shell-right: max(4px, env(safe-area-inset-right));
+  }
+
+  .noe-app__mobilebar {
+    position: sticky;
+    top: 0;
+    height: calc(48px + env(safe-area-inset-top));
+    min-height: 0;
+    gap: 0;
+    padding: env(safe-area-inset-top) var(--shell-right) 0 var(--shell-left);
+    background: var(--noe-bg);
+  }
+
+  /* A 40px visual control inside a 44px hit area. */
+  .noe-app__mobilebar .noe-btn,
+  .noe-app__navclose {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 44px;
+    height: 44px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 12px;
+    background-clip: padding-box;
+    color: var(--noe-text);
+  }
+
+  .noe-app__mobilebar .noe-icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .noe-app__unread,
+  .noe-app__threadcount {
+    position: absolute;
+    border-radius: var(--noe-radius-pill);
+    box-shadow: 0 0 0 2px var(--noe-bg);
+  }
+
+  .noe-app__unread {
+    top: 6px;
+    right: 6px;
+    width: 7px;
+    height: 7px;
+    background: var(--noe-status-waiting);
+  }
+
+  .noe-app__threadcount {
+    top: 1px;
+    right: 0;
+    min-width: 15px;
+    padding-inline: 3px;
+    font: 600 0.625rem/15px var(--noe-font-mono);
+    background: var(--noe-action);
+    color: var(--noe-action-contrast);
+  }
+
+  .noe-app__mobiletitle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 44px;
+    margin-inline: 4px;
+    font-size: 0.9375rem;
+    letter-spacing: var(--noe-tracking-tight);
+  }
+
+  .noe-app__botname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .noe-app__status {
+    flex: 0 0 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--noe-status-idle);
+  }
+
+  .noe-app__status[data-status="Live"] {
+    background: var(--noe-verified);
+  }
+
+  .noe-app__status[data-status="Working"] {
+    background: var(--noe-status-working);
+  }
+
+  .noe-app__metrics {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+    padding: 3px 6px;
+    border-radius: var(--noe-radius-pill);
+    color: var(--noe-text-muted);
+    background: var(--noe-surface-2);
+    font: 500 0.6875rem/1.2 var(--noe-font-mono);
+    letter-spacing: normal;
+  }
+
+  .noe-app__metrics .noe-icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  .noe-app__metrics .noe-icon ~ .noe-icon {
+    margin-left: 4px;
+  }
+
+  body:has(.noe-app[data-nav-open="true"], .noe-botpage[data-pane-open="true"]),
+  .noe-app[data-nav-open="true"] .noe-app__main,
+  .noe-app__main:has(.noe-botpage[data-pane-open="true"]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .noe-app__nav {
+    width: min(85vw, 320px);
+    padding: max(8px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+    transform: translateX(-100%);
+    transition: transform 220ms var(--shell-ease), opacity 220ms ease, visibility 0s linear 220ms;
+    overscroll-behavior: contain;
+  }
+
+  .noe-app[data-nav-open="true"] .noe-app__nav {
+    transform: translateX(0);
+    transition: transform 220ms var(--shell-ease), opacity 160ms ease;
+  }
+
+  .noe-app__nav > * {
+    flex-shrink: 0;
+  }
+
+  .noe-app__nav :is(a, button),
+  .noe-sidepane :is(.noe-sidepane__tab, .noe-btn, .noe-drive__file, .noe-ttree__toggle, .noe-ttree__select, .noe-ttree__crumbbtn) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .noe-projlist__meta {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .noe-app__brand .noe-blz-live {
+    margin-left: auto;
+  }
+
+  .noe-app__scrim:not([hidden]),
+  .noe-botpage__backdrop {
+    position: fixed;
+    inset: 0;
+    display: block;
+    z-index: calc(var(--noe-z-drawer) - 1);
+    background: var(--noe-overlay);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    touch-action: none;
+  }
+
+  .noe-app__scrim:not([hidden]) {
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 220ms ease, visibility 0s linear 220ms;
+  }
+
+  .noe-app[data-nav-open="true"] .noe-app__scrim {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 180ms ease;
+  }
+
+  /* The grid already reserves the full safe-area-aware header height. */
+  .noe-botpage__main {
+    height: 100%;
+  }
+
+  .noe-botpage__head {
+    padding: 2px var(--shell-right) 2px var(--shell-left);
+  }
+
+  .noe-botpage__mono {
+    display: none;
+  }
+
+  .noe-botpage__titles {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .noe-botpage__tools {
+    width: 100%;
+    max-width: none;
+    gap: 4px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .noe-botpage__tools .noe-btn {
+    height: 44px;
+    padding-inline: 10px;
+    border-radius: var(--noe-radius-pill);
+    background: var(--noe-surface-2);
+    background-clip: padding-box;
+    border-block: 5px solid transparent;
+  }
+
+  .noe-botpage__tools .noe-btn.is-active {
+    color: var(--noe-action);
+    background: var(--noe-action-soft);
+    border-color: transparent;
+    background-clip: padding-box;
+  }
+
+  /* Keep the close control outside the horizontally scrolling tabs' clip. */
+  .noe-botpage[data-pane-open="true"] .noe-sidepane {
+    top: max(10px, env(safe-area-inset-top));
+    height: auto;
+    width: 100%;
+    padding: 0 var(--shell-right) env(safe-area-inset-bottom) var(--shell-left);
+    border: 0;
+    border-top: 1px solid var(--noe-border-strong);
+    border-radius: 18px 18px 0 0;
+    overflow: hidden;
+    animation: noe-sheet-up 220ms var(--shell-ease) both;
+  }
+
+  .noe-sidepane::before {
+    content: "";
+    flex: 0 0 4px;
+    width: 36px;
+    margin: 7px auto 5px;
+    background: var(--noe-text-faint);
+    border-radius: var(--noe-radius-pill);
+  }
+
+  .noe-sidepane__tabs {
+    flex: none;
+    margin-right: 48px;
+    padding: 0 4px 4px;
+    overscroll-behavior-inline: contain;
+    border: 0;
+  }
+
+  .noe-sidepane__tabs .noe-sidepane__close {
+    position: absolute;
+    top: 16px;
+    right: var(--shell-right);
+    width: 44px;
+    height: 44px;
+    box-shadow: none;
+  }
+
+  .noe-sidepane__panel {
+    border-top: 1px solid var(--noe-border);
+    animation: none;
+  }
+}
+
+@keyframes noe-sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-app__nav,
+  .noe-app__scrim,
+  .noe-botpage__tools .noe-btn,
+  .noe-sidepane {
+    transition: none !important;
+    animation: none !important;
+  }
+}

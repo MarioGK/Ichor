@@ -1,3 +1,4 @@
+@using Microsoft.AspNetCore.Components.Sections
 @page "/p/{Slug}"
 @page "/p/{Slug}/t/{WorkerThreadId}"
 @* Bot-first Project screen: one eternal Project Bot per Project. Sticky Live Mission Checklist, Smart Bot Stream,
@@ -19,6 +20,29 @@ else if (Project is null)
 else
 {
     var digest = State.DigestFor(Project.ProjectId);
+    var repos = State.Workboard?.Repositories.Count ?? digest?.RepositoryCount ?? 0;
+    var workers = State.Checklist.ActiveWorkers;
+    var working = Project.Status == ThreadStatus.Working || workers > 0;
+    var status = working ? "Working" : State.IsLive ? "Live" : "Offline";
+    var threads = ThreadBadgeCount;
+    <SectionContent SectionName="mobile-project">
+        <a class="noe-app__mobiletitle" href="/" title="@($"{Project.Name} Bot")">
+            <span class="noe-app__botname">@Project.Name Bot</span>
+            <span class="noe-app__status" data-status="@status" role="img" aria-label="@status" title="@status"></span>
+            <span class="noe-app__metrics" title="@($"{repos} repos, {workers} workers active")">
+                <NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repos<span class="noe-sr-only"> repos</span>
+                <NoeIcon Name="bot" Size="NoeSize.Xs" />@workers<span class="noe-sr-only"> workers active</span>
+            </span>
+        </a>
+        <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch noe-app__threads"
+                aria-label="@($"Open Threads ({threads})")" title="Threads"
+                aria-expanded="@(PaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers ? "true" : "false")"
+                @onclick="() => TogglePane(NoeSidePaneTab.Workers)">
+            <NoeIcon Name="git-branch" />
+            <span class="noe-app__threadcount" aria-hidden="true">@(threads > 99 ? "99+" : threads.ToString(CultureInfo.InvariantCulture))</span>
+        </button>
+    </SectionContent>
+
     <div class="noe-botpage" data-pane-open="@(PaneOpen ? "true" : "false")" data-project="@Project.Slug"
          style="--noe-project-accent:@NoeUiFormat.SafeAccent(Project.AccentColor)">
         <div class="noe-botpage__main">
@@ -27,8 +51,8 @@ else
                 <div class="noe-botpage__titles">
                     <h1 class="noe-botpage__title">@Project.Name Bot</h1>
                     <p class="noe-botpage__meta">
-                        <span><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@(State.Workboard?.Repositories.Count ?? digest?.RepositoryCount ?? 0) repos</span>
-                        <span>@(State.Checklist.ActiveWorkers) workers active</span>
+                        <span><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repos repos</span>
+                        <span>@workers workers active</span>
                         @if (State.Workboard?.LastCompactedAt is { } compacted)
                         {
                             <span>compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
@@ -45,7 +69,7 @@ else
                     @foreach (var (tab, label, icon) in Tools)
                     {
                         var active = PaneOpen && State.SidePaneTab == tab;
-                        var badgeCount = tab == NoeSidePaneTab.Workers ? ThreadBadgeCount : 0;
+                        var badgeCount = tab == NoeSidePaneTab.Workers ? threads : 0;
                         <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch @(active ? "is-active" : null)"
                                 aria-pressed="@(active ? "true" : "false")" @onclick="() => TogglePane(tab)">
                             <NoeIcon Name="@icon" Size="NoeSize.Xs" /><span class="noe-botpage__toollabel">@label</span>
@@ -69,6 +93,7 @@ else
 
         @if (PaneOpen)
         {
+            <div class="noe-botpage__backdrop" aria-hidden="true" @onclick="State.CloseSidePane"></div>
             <SidePane @key="State.ProjectScope" SelectedWorkerThreadId="@WorkerThreadId" />
         }
     </div>
@@ -87,7 +112,7 @@ else
 
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
     {
-        NoeStateArea.Navigation, NoeStateArea.Editor, NoeStateArea.Workboard, NoeStateArea.Shell
+        NoeStateArea.Navigation, NoeStateArea.Editor, NoeStateArea.Workboard, NoeStateArea.Shell, NoeStateArea.Connection
     };
 
     private bool _loaded;
@@ -161,6 +186,18 @@ else
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException)
         {
         }
+    }
+
+    private NoeSidePaneTab? _renderedTab;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        NoeSidePaneTab? tab = Project is not null && PaneOpen ? State.SidePaneTab : null;
+        if (tab == _renderedTab)
+            return;
+
+        _renderedTab = tab;
+        await InvokeModuleVoidAsync("/js/noe-ui.js", "syncSidePane");
     }
 
     private void TogglePane(NoeSidePaneTab tab)

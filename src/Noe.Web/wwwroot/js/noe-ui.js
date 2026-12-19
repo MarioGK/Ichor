@@ -60,7 +60,11 @@ function onGlobalKeyDown(event) {
     paletteRef?.invokeMethodAsync("OpenCommandPalette").catch(() => {});
     return;
   }
-  if (key === "Escape" && !event.defaultPrevented) {
+  if (key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+    if (trap?.container.isConnected && trap.container.matches(".noe-sidepane") && !document.querySelector('[aria-modal="true"]')) {
+      trap.container.querySelector(".noe-sidepane__close")?.click();
+      return;
+    }
     paletteRef?.invokeMethodAsync("CloseOverlays").catch(() => {});
   }
 }
@@ -149,18 +153,62 @@ export function scrollToBottom(el) {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
-// ---------------------------------------------------------------------------- focus trap (mobile nav)
+// ---------------------------------------------------------------------------- mobile drawer and project sheet
 
+const mobileShell = globalThis.matchMedia?.("(max-width: 860px)");
 let trap = null;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// The close control is owned by Blazor. All dismissal paths use the same state change.
+function wireDrawer(container, signal) {
+  const close = () => container.querySelector(".noe-app__navclose")?.click();
+  let start;
+  container.addEventListener("touchstart", (event) => {
+    start = event.touches.length === 1 ? event.touches[0] : null;
+  }, { passive: true, signal });
+  container.addEventListener("touchend", (event) => {
+    if (!start) return;
+    const end = event.changedTouches[0];
+    const left = start.clientX - end.clientX;
+    const vertical = Math.abs(start.clientY - end.clientY);
+    start = null;
+    if (left >= 56 && left > vertical * 1.5) close();
+  }, { passive: true, signal });
+  container.addEventListener("click", (event) => {
+    if (event.target.closest("a[href]")) close();
+  }, { signal });
+}
+
+export function syncSidePane() {
+  const pane = document.querySelector(".noe-botpage .noe-sidepane");
+  const tab = pane?.querySelector('[role="tab"][aria-selected="true"]');
+  tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (!pane || !mobileShell?.matches) {
+    if (trap?.container.matches(".noe-sidepane")) releaseFocus();
+  } else if (trap?.container !== pane) {
+    trapFocus(pane);
+  }
+}
 
 export function trapFocus(container) {
   releaseFocus();
   if (!container) return;
   const previous = document.activeElement;
+  const controller = new AbortController();
+  if (container.id === "noe-app-nav") wireDrawer(container, controller.signal);
   const onKey = (event) => {
+    if (event.target.matches(".noe-sidepane__tab") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const tabs = Array.from(container.querySelectorAll(".noe-sidepane__tab"));
+      const step = event.key === "ArrowLeft" ? -1 : 1;
+      const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+        : (tabs.indexOf(event.target) + step + tabs.length) % tabs.length;
+      tabs[index].focus();
+      tabs[index].click();
+      return;
+    }
     if (event.key !== "Tab") return;
-    const items = Array.from(container.querySelectorAll(FOCUSABLE)).filter((n) => n.offsetParent !== null);
+    const items = Array.from(container.querySelectorAll(FOCUSABLE)).filter((n) => n.tabIndex >= 0 && n.offsetParent !== null);
     if (items.length === 0) return;
     const first = items[0];
     const last = items[items.length - 1];
@@ -172,15 +220,15 @@ export function trapFocus(container) {
       first.focus();
     }
   };
-  container.addEventListener("keydown", onKey);
-  trap = { container, onKey, previous };
-  const firstFocusable = container.querySelector(FOCUSABLE);
+  container.addEventListener("keydown", onKey, { signal: controller.signal });
+  trap = { container, controller, previous };
+  const firstFocusable = container.querySelector('[role="tab"][aria-selected="true"]') ?? container.querySelector(FOCUSABLE);
   firstFocusable?.focus({ preventScroll: true });
 }
 
-export function releaseFocus() {
-  if (!trap) return;
-  trap.container.removeEventListener("keydown", trap.onKey);
+export function releaseFocus(container) {
+  if (!trap || (container && trap.container !== container)) return;
+  trap.controller.abort();
   const previous = trap.previous;
   trap = null;
   if (previous && typeof previous.focus === "function" && document.contains(previous)) previous.focus({ preventScroll: true });
@@ -683,6 +731,10 @@ async function startBlazor() {
 }
 
 function boot() {
+  mobileShell?.addEventListener("change", () => {
+    if (!mobileShell.matches) document.querySelector('.noe-app[data-nav-open="true"] .noe-app__navclose')?.click();
+    syncSidePane();
+  });
   void startBlazor();
   applyStoredTheme();
   wireReconnectModal();
