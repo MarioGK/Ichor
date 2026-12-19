@@ -28,8 +28,10 @@ public sealed record ProjectRepoSummary(
     DateTimeOffset CreatedAt);
 
 /// <summary>
-/// Durable Workboard item managed by a Project Bot. Workers are auto-spawned from ready items;
-/// destructive/external actions pause in <see cref="WorkItemStatus.NeedsYou"/>.
+/// Durable checklist item managed by a Project Bot (Live Mission Checklist — zero Kanban).
+/// Items sharing a <see cref="MissionId"/> render as a numbered Mission with a progress bar and live
+/// 1-line worker heartbeats; standalone items (<see cref="MissionId"/> == null) render in the flat "Up Next" list.
+/// Unchecked items remain pinned into the Bot's prompt across background compaction so no instruction is ever dropped.
 /// </summary>
 public sealed record WorkItemSummary(
     string WorkItemId,
@@ -46,7 +48,12 @@ public sealed record WorkItemSummary(
     string? ProofSummary,
     long Revision,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? MissionId = null,
+    string? MissionTitle = null,
+    int StepOrder = 0,
+    string? LiveStatusLine = null,
+    DateTimeOffset? LastHeartbeatAt = null);
 
 public sealed record WorkboardSnapshot(
     ProjectId ProjectId,
@@ -80,7 +87,10 @@ public sealed record CreateWorkItemRequest(
     IReadOnlyList<string>? DependsOnWorkItemIds = null,
     bool AutoSpawn = true,
     bool RequiresApproval = false,
-    string? ApprovalReason = null);
+    string? ApprovalReason = null,
+    string? MissionId = null,
+    string? MissionTitle = null,
+    int StepOrder = 0);
 
 public sealed record UpdateWorkItemRequest(
     WorkItemStatus? Status = null,
@@ -90,4 +100,5 @@ public sealed record UpdateWorkItemRequest(
     ThreadId? WorkerThreadId = null,
     string? TaskFolderId = null,
     string? ProofSummary = null,
-    long? ExpectedRevision = null);
+    long? ExpectedRevision = null,
+    string? LiveStatusLine = null);
