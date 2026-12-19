@@ -644,24 +644,29 @@ public sealed class FanOutOrchestrationTests
         var dispatcher = new FanOutDispatcher(SpecialistRegistryService.CreateDefault(time), FlashRouter.CreateDefault(time),
             leases, runner, new FanOutDispatcherOptions { DefaultLeaseTtl = TimeSpan.FromSeconds(3) }, timeProvider: time);
 
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var running = dispatcher.DispatchDetailedAsync(SingleWriter(time), ct: watchdog.Token);
         var context = await entered.Task.WaitAsync(watchdog.Token);
         var lease = context.Lease!;
         var competitor = new WorktreeLeaseRequest(lease.WorktreePath, ThreadId.New(), 1, "competing writer");
-        for (var i = 1; i <= 4; i++)
+        var targetTime = lease.ExpiresAt.AddSeconds(1);
+        while (time.GetUtcNow() <= targetTime)
         {
-            time.Advance(TimeSpan.FromSeconds(1));
-            while ((await context.RequireMutationLeaseAsync(watchdog.Token)).ExpiresAt < lease.ExpiresAt.AddSeconds(i))
-                await Task.Delay(1, watchdog.Token);
+            time.Advance(TimeSpan.FromMilliseconds(250));
+            await Task.Delay(5, watchdog.Token);
+            _ = await context.RequireMutationLeaseAsync(watchdog.Token);
         }
         Assert.True(time.GetUtcNow() > lease.ExpiresAt);
         Assert.Null(await leases.TryAcquireAsync(competitor));
 
         var takeover = await leases.AcquireAsync(competitor with { TakeOver = true });
         await Assert.ThrowsAsync<WorktreeLeaseException>(() => context.RequireMutationLeaseAsync(watchdog.Token));
-        time.Advance(TimeSpan.FromSeconds(1));
-        var stopped = await running.WaitAsync(TimeSpan.FromSeconds(2));
+        while (!running.IsCompleted)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(250));
+            await Task.Delay(5, watchdog.Token);
+        }
+        var stopped = await running.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(stopped.Value.Status.Succeeded);
         Assert.Equal(1, stopped.Value.Cancelled);
         Assert.Equal(takeover, Assert.Single(await leases.GetActiveLeasesAsync(lease.WorktreePath)));

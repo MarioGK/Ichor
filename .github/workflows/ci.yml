@@ -73,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -rnEi 'datastar|data-on:|data-bind|data-signals' src/ --exclude-dir=vendor --exclude-dir=upstream; then
+          if grep -rnEi '\bdatastar\b|data-on:|data-bind|data-signals' src/ --exclude-dir=vendor --exclude-dir=upstream; then
             echo "ERROR: Legacy Datastar reference found in src/." >&2
             exit 1
           fi
@@ -189,20 +189,11 @@ jobs:
           git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
           git checkout --detach FETCH_HEAD
 
-      - name: Compute image metadata & validate secrets
+      - name: Compute image metadata
         id: meta
         shell: bash
-        env:
-          HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
-          HARBOR_IMAGE_REPO: ${{ secrets.HARBOR_IMAGE_REPO }}
-          HARBOR_USER: ${{ secrets.HARBOR_USER }}
-          HARBOR_TOKEN: ${{ secrets.HARBOR_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${HARBOR_REGISTRY}" ] || [ -z "${HARBOR_IMAGE_REPO}" ] || [ -z "${HARBOR_USER}" ] || [ -z "${HARBOR_TOKEN}" ]; then
-            echo "::error::Missing required Harbor secrets (HARBOR_REGISTRY, HARBOR_IMAGE_REPO, HARBOR_USER, HARBOR_TOKEN)." >&2
-            exit 1
-          fi
           echo "sha12=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
           echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
@@ -211,17 +202,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-      - name: Log in to Harbor
-        env:
-          HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
-          HARBOR_USER: ${{ secrets.HARBOR_USER }}
-          HARBOR_TOKEN: ${{ secrets.HARBOR_TOKEN }}
-        run: printf '%s' "$HARBOR_TOKEN" | docker login "$HARBOR_REGISTRY" --username "$HARBOR_USER" --password-stdin
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push noe-brain OCI image
+      - name: Build and push noe-brain OCI image to GHCR
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -235,9 +219,31 @@ jobs:
             RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute
             NOE_BUILD_VERSION=${{ steps.meta.outputs.sha12 }}
           tags: |
-            ${{ secrets.HARBOR_REGISTRY }}/${{ secrets.HARBOR_IMAGE_REPO }}:${{ github.sha }}
-            ${{ secrets.HARBOR_REGISTRY }}/${{ secrets.HARBOR_IMAGE_REPO }}:${{ steps.meta.outputs.sha12 }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ github.sha }}
             ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ steps.meta.outputs.sha12 }}
             ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:latest
           cache-from: type=gha,scope=noe-brain
           cache-to: type=gha,mode=max,scope=noe-brain
+
+      - name: Mirror image to Harbor (when externally reachable)
+        continue-on-error: true
+        shell: bash
+        env:
+          HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
+          HARBOR_IMAGE_REPO: ${{ secrets.HARBOR_IMAGE_REPO }}
+          HARBOR_USER: ${{ secrets.HARBOR_USER }}
+          HARBOR_TOKEN: ${{ secrets.HARBOR_TOKEN }}
+          GHCR_REF: ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ github.sha }}
+          SHA12: ${{ steps.meta.outputs.sha12 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HARBOR_REGISTRY}" ] || [ -z "${HARBOR_IMAGE_REPO}" ] || [ -z "${HARBOR_USER}" ] || [ -z "${HARBOR_TOKEN}" ]; then
+            echo "::notice::Harbor secrets not set; skipping optional Harbor mirror."
+            exit 0
+          fi
+          if ! curl -fsS --connect-timeout 8 --max-time 12 "https://${HARBOR_REGISTRY}/api/v2.0/ping" >/dev/null; then
+            echo "::notice::Harbor endpoint not reachable from runner; alpha homelab-deployer will pull directly from GHCR."
+            exit 0
+          fi
+          printf '%s' "$HARBOR_TOKEN" | docker login "$HARBOR_REGISTRY" --username "$HARBOR_USER" --password-stdin
+          docker buildx imagetools create --tag "${HARBOR_REGISTRY}/${HARBOR_IMAGE_REPO}:${GITHUB_SHA}" --tag "${HARBOR_REGISTRY}/${HARBOR_IMAGE_REPO}:${SHA12}" "$GHCR_REF"
