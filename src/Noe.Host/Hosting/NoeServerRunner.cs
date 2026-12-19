@@ -5,6 +5,7 @@ using System.Text;
 using CodeAlta.Agent;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Hosting.StaticWebAssets;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
@@ -65,13 +66,18 @@ using Noe.Sandboxes.Snapshots;
 using Noe.Secrets.Service;
 using Noe.Vpn;
 using Noe.Web;
+using Noe.Web.Blazor;
+using Noe.Web.Blazor.Adapters;
+using Noe.Web.Blazor.State;
 using Noe.Web.Endpoints;
 using Noe.Web.Middleware;
 using Noe.Web.Projections;
 using Noe.Web.Projections.Live;
 using Noe.Web.Pty;
 using Noe.Web.Push;
+using Noe.Web.Realtime;
 using Noe.Web.Streaming;
+using Noe.Web.Voice;
 
 namespace Noe.Host.Hosting;
 
@@ -105,7 +111,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     public const string IncarnationFileName = "node-incarnation";
 
     private static readonly string[] RootStaticAssetPrefixes =
-        ["/css/", "/js/", "/fonts/", "/icons/", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/offline.html"];
+        ["/css/", "/js/", "/fonts/", "/icons/", "/vendor/", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
     private static readonly string[] LoopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
 
@@ -222,7 +228,6 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         {
             services.AddSingleton(TimeProvider.System);
             services.TryAddSingleton<CloneLockRegistry>();
-            services.AddRazorComponents();
             services.AddNoePolicy();
             services.AddNoeVaultService();
             services.TryAddSingleton<ISecretRedactor, VaultServiceSecretRedactor>();
@@ -235,19 +240,11 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             });
             services.AddNoeMultiplayer();
             services.AddNoeDiagnostics(o => o.AllowAnonymousLocalAdmin = true);
-            services.AddNoeWebCore(o =>
-            {
-                o.AllowAnonymousLocalViewer = true;
-                o.LocalWorkspaceId = SeededIds.Workspace.Value;
-                o.LocalUserId = SeededIds.UserMario.Value;
-            });
             services.AddNoeSeededProjections();
+            services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SeededNoeProjectionReader>());
             services.AddNoeInMemoryEventStream();
-            services.AddNoeWebStreaming(o =>
-            {
-                o.ResolveSurface = MapSurface;
-                o.DemoBotReplies = true;
-            });
+            services.AddSingleton<INoeStreamPosition>(sp => sp.GetRequiredService<InMemoryNoeEventStream>());
+            AddInteractiveWeb(services, NoePaths.FromConfig(config).Root, isDemo: true);
             services.TryAddSingleton<INoeQueue, DemoUnavailableNoeQueue>();
             services.AddNoeWebPush();
             services.AddNoeDemoWebPty();
@@ -511,6 +508,12 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         });
         CodeAltaWebBridgeAdapter.Register(services);
         services.AddNoeLiveProjections(paths.MainDatabase);
+        // Resolve the pool only when a callback runs. Its constructor consumes the subscription service.
+        services.AddSingleton<CodeAltaTeamRuntimePool>();
+        services.AddSingleton<Func<WorkspaceId, Task>>(sp =>
+            team => sp.GetRequiredService<CodeAltaTeamRuntimePool>().InvalidateTeamAsync(team));
+        services.AddSingleton<Func<WorkspaceId, string, string, bool?>>(sp =>
+            (team, key, model) => sp.GetRequiredService<CodeAltaTeamRuntimePool>().GetAudioSupport(team, key, model));
         services.AddNoeProductionShareSnapshots(root);
         services.AddNoeIdentitySessions(configureGuards: guards => ConfigureProductionGuards(guards, config));
         services.AddNoeIdentityJsonStore(Path.Combine(root, "identity.json"));
@@ -599,6 +602,10 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         services.TryAddSingleton<ICompactionSessionSource, HostCompactionSessionSource>();
         services.AddNoeCompactionAdapters();
         services.AddNoeBackgroundCompaction();
+        services.AddSingleton<ProjectBotMemoryProvider>();
+        services.AddSingleton<Func<WorkspaceId, ProjectId, CancellationToken, Task<string>>>(sp =>
+            sp.GetRequiredService<ProjectBotMemoryProvider>().ReadAsync);
+        services.AddSingleton<ProjectBotCompactionCoordinator>();
         services.AddNoePiProvider();
         services.AddNoeCodexProvider();
         services.AddNoeAntigravityProvider();
@@ -638,23 +645,15 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         }
 
         // Web.
-        services.AddRazorComponents();
-        services.AddNoeWebCore(o =>
-        {
-            var sse = config.Web.Sse;
-            o.AllowAnonymousLocalViewer = false;
-            o.KeepaliveInterval = TimeSpan.FromSeconds(sse.KeepaliveSeconds);
-            o.ReplayCursorTtl = TimeSpan.FromSeconds(sse.ReplayCursorTtlSeconds);
-            o.MaxLagEvents = sse.MaxLagEvents;
-            o.MaxLagBytes = sse.MaxLagBytes;
-            o.FlushTimeout = TimeSpan.FromSeconds(sse.FlushTimeoutSeconds);
-        });
-        services.AddNoeWebStreaming(o => o.ResolveSurface = MapSurface);
+        AddInteractiveWeb(services, root, isDemo: false);
+        services.AddScoped<INoeProjectCreationService, LiveProjectCreationAdapter>();
+        services.AddScoped<INoeNeedsYouResponder, LiveNeedsYouResponderAdapter>();
+        services.AddScoped<INoeProjectFileService, LiveProjectFileService>();
+        services.AddScoped<INoeBotRuleEditor, LiveBotRuleEditorAdapter>();
         services.TryAddSingleton(new TopicConnectionManagerOptions());
         services.TryAddSingleton(sp => new TopicConnectionManager(
             sp.GetService<TimeProvider>(), sp.GetRequiredService<TopicConnectionManagerOptions>()));
         services.TryAddSingleton<ITopicConnectionManager>(sp => sp.GetRequiredService<TopicConnectionManager>());
-        services.TryAddSingleton<INoeProjectionReader>(_ => new EmptyNoeProjectionReader(config.Node.Name));
         services.AddNoeWebPush();
         services.AddNoeLocalWebPty();
         services.AddNoeDiagnostics(o => o.AllowAnonymousLocalAdmin = false);
@@ -880,22 +879,56 @@ public sealed partial class NoeServerRunner : INoeServerRunner
 
     // ---------------------------------------------------------------- shared
 
-    /// <summary>
-    /// Host guards → user bridge → WebSockets → static assets → endpoints. Health endpoints were mapped by
-    /// <see cref="NoeHostBuilder"/>, so the web core does not map its own.
-    /// </summary>
+    private static void AddInteractiveWeb(IServiceCollection services, string dataDir, bool isDemo)
+    {
+        services.AddRazorComponents().AddInteractiveServerComponents();
+        services.AddAntiforgery();
+        services.AddNoeWebCore(o =>
+        {
+            o.AllowAnonymousLocalViewer = isDemo;
+            if (isDemo)
+            {
+                o.LocalWorkspaceId = SeededIds.Workspace.Value;
+                o.LocalUserId = SeededIds.UserMario.Value;
+            }
+        });
+        services.Configure<NoeWebStreamingOptions>(o =>
+        {
+            o.ResolveSurface = MapSurface;
+            o.DemoBotReplies = isDemo;
+        });
+        services.AddSingleton<NoeDemoState>();
+        services.AddSingleton<NoeStreamPublisher>();
+        services.AddNoeBlazorUi();
+        services.AddNoeRealtime(o => o.HubPath = NoeRealtimeHub.DefaultPath);
+        services.AddScoped<INoeBlazorViewerAccessor, NoeCircuitViewerAccessor>();
+        services.AddNoeWebVoice(dataDir);
+    }
+
     private static void MapPipeline(WebApplication app, bool mapGitHubWebhook)
     {
         app.UseNoeHostGuards(o => o.ResolveSurface = MapSurface);
         app.UseNoeHttpContextUserBridge();
         app.UseWebSockets();
         UseStaticAssets(app);
-        app.MapNoeWebCore(mapHealthEndpoints: false);
+        app.UseAntiforgery();
+        app.MapNoeVersionEndpoints();
+        app.MapNoeRealtimeHub();
+        app.MapNoeWorkboardEndpoints();
+        app.MapNoeBotIntelligenceEndpoints();
+        // Team subscriptions require a signed-in user. Demo has no team store and must reject these requests
+        // before minimal APIs attempt to bind an unregistered service as a request body.
+        if (app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(INoeTeamSubscriptionService)))
+            app.MapNoeTeamSubscriptionEndpoints();
+        else
+            app.MapMethods("/api/teams/{**path}", ["GET", "POST", "PUT", "DELETE"], () => Results.Unauthorized());
+        app.MapNoeVoiceEndpoints();
         app.MapNoeAuthEndpoints();
         app.MapNoeAppPagesAndCommands();
         app.MapNoePushEndpoints();
         app.MapNoePtyEndpoints();
         app.MapNoeDiagnosticsEndpoints();
+        app.MapRazorComponents<Noe.Web.Blazor.App>().AddInteractiveServerRenderMode();
         if (mapGitHubWebhook)
         {
             app.MapNoeGitHubWebhook();
@@ -905,7 +938,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// <summary>
     /// Serves the <c>Noe.Web</c> static web assets. <see cref="StaticAssetsEndpointRouteBuilderExtensions.MapStaticAssets"/>
     /// serves the fingerprinted <c>_content/Noe.Web/*</c> routes; the shell links the un-prefixed root paths
-    /// (<c>/css/*</c>, <c>/js/*</c>, <c>/fonts/*</c>, <c>/icons/*</c>, the manifest, service worker and offline page), which are served from
+    /// (<c>/css/*</c>, <c>/js/*</c>, <c>/fonts/*</c>, <c>/icons/*</c>, <c>/vendor/*</c> and the PWA files), which are served from
     /// the same files. Outside Development a build-output run reads the static web assets runtime manifest itself.
     /// </summary>
     private static void UseStaticAssets(WebApplication app)
@@ -915,9 +948,24 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
         }
 
+        var contentTypes = new FileExtensionContentTypeProvider();
+        contentTypes.Mappings[".js"] = "application/javascript";
+        contentTypes.Mappings[".css"] = "text/css";
+        contentTypes.Mappings[".ttf"] = "font/ttf";
+        contentTypes.Mappings[".ts"] = "text/plain";
+        var aliases = new RootAliasFileProvider(app.Environment.WebRootFileProvider, WebStaticAssetsBase, RootStaticAssetPrefixes);
         app.UseStaticFiles(new StaticFileOptions
         {
-            FileProvider = new RootAliasFileProvider(app.Environment.WebRootFileProvider, WebStaticAssetsBase, RootStaticAssetPrefixes),
+            ContentTypeProvider = contentTypes,
+            FileProvider = aliases,
+        });
+
+        // The vendored license has no extension for the static-file MIME lookup.
+        const string licensePath = "/vendor/monaco/LICENSE";
+        app.MapMethods(licensePath, ["GET", "HEAD"], () =>
+        {
+            var license = aliases.GetFileInfo(licensePath);
+            return license.Exists ? Results.Stream(license.CreateReadStream(), "text/plain") : Results.NotFound();
         });
 
         var manifest = Path.Combine(AppContext.BaseDirectory, $"{app.Environment.ApplicationName}.staticwebassets.endpoints.json");

@@ -1,43 +1,21 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Web.Rendering;
 using Noe.Web.Projections.Live;
-using Noe.Web.Sse;
 
 namespace Noe.Web.Endpoints;
 
-/// <summary>Base web transport endpoints (packet U01b). Pages, <c>/frag/*</c> and feature commands map elsewhere.</summary>
+/// <summary>Health endpoints for hosts without their own liveness and readiness probes.</summary>
 public static class NoeWebEndpoints
 {
-    public const string AppStreamPattern = "/sse/app";
-    public const string FocusPattern = "/cmd/ui/focus";
-    public const string HeartbeatPattern = "/cmd/ui/heartbeat";
     public const string LivenessPattern = "/_noe/livez";
     public const string ReadinessPattern = "/_noe/readyz";
 
-    /// <summary>
-    /// Maps <c>GET /sse/app</c>, <c>POST /cmd/ui/focus</c>, <c>POST /cmd/ui/heartbeat</c>, and optionally
-    /// <c>GET /_noe/livez</c> and <c>GET /_noe/readyz</c>. Requires <see cref="NoeWebServiceCollectionExtensions.AddNoeWebCore"/>.
-    /// </summary>
     public static IEndpointRouteBuilder MapNoeWebCore(this IEndpointRouteBuilder endpoints, bool mapHealthEndpoints = true)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-
-        endpoints.MapGet(AppStreamPattern, static context =>
-                context.RequestServices.GetRequiredService<NoeSseAppHandler>().HandleAsync(context))
-            .WithDisplayName("Noe SSE app stream")
-            .DisableRequestTimeout(); // lives as long as the tab; liveness is the keepalive + client watchdog
-
-        endpoints.MapPost(FocusPattern, static context =>
-                context.RequestServices.GetRequiredService<NoeUiCommandHandler>().HandleFocusAsync(context))
-            .WithDisplayName("Noe UI focus");
-
-        endpoints.MapPost(HeartbeatPattern, static context =>
-                context.RequestServices.GetRequiredService<NoeUiCommandHandler>().HandleHeartbeatAsync(context))
-            .WithDisplayName("Noe UI heartbeat");
 
         if (mapHealthEndpoints)
         {

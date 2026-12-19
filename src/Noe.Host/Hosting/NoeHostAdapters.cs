@@ -31,9 +31,22 @@ using Noe.Providers.Claude.Compaction;
 using Noe.Queues.Stream;
 using Noe.Sandboxes.Lifecycle;
 using Noe.Secrets.Service;
+using Noe.Web.Projections.Live;
 using Noe.Web.Streaming;
 
 namespace Noe.Host.Hosting;
+
+/// <summary>Rebuilds the project instructions and open mission checklist for each compaction.</summary>
+internal sealed class ProjectBotMemoryProvider(BotIntelligenceService bots, INoeWorkboardService workboard)
+{
+    public async Task<string> ReadAsync(WorkspaceId workspace, ProjectId project, CancellationToken ct)
+    {
+        // Background compaction has no user session. Only request a read-only digest in the supplied workspace.
+        var viewer = new ViewerContext(new UserId("project-bot"), "Project Bot", "project-bot", workspace, WorkspaceRole.Viewer);
+        var digest = await workboard.BuildBotDigestAsync(viewer, project, ct).ConfigureAwait(false);
+        return digest is null ? string.Empty : $"{bots.BuildPromptContext(workspace, project).TrimEnd()}\n\n{digest.DigestMarkdown}";
+    }
+}
 
 /// <summary>Reports the committed head of the SQLite <c>noe-stream.db</c> event stream to the web layer.</summary>
 public sealed class SqliteEventStreamPositionAdapter(SqliteEventStream stream) : INoeStreamPosition

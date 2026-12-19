@@ -8,7 +8,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -37,20 +36,15 @@ using Noe.Secrets.Service;
 using Noe.Web.Middleware;
 using Noe.Web.Pages.Host;
 using Noe.Web.Pages.Onboarding;
-using Noe.Web.Pages.Pane;
 using Noe.Web.Projections;
 using Noe.Web.Projections.Live;
-using Noe.Web.Sse;
+using Noe.Web.Realtime;
 using Noe.Web.Streaming;
 using SameSiteMode = Microsoft.AspNetCore.Http.SameSiteMode;
 
 namespace Noe.Web.Endpoints;
 
-/// <summary>
-/// U05 application endpoints: full-page SSR routes, their <c>/frag/*</c> Datastar twins, <c>/cmd/*</c> mutations,
-/// the share snapshot page and a few utilities. The base transport (<c>/sse/app</c>, <c>/cmd/ui/*</c>,
-/// <c>/_noe/livez</c>, <c>/_noe/readyz</c>) is mapped by <see cref="NoeWebEndpoints.MapNoeWebCore"/>.
-/// </summary>
+/// <summary>JSON commands, anonymous snapshots, exports, uploads and device bootstrap.</summary>
 public static partial class NoeAppEndpoints
 {
     public const string AuditExportPattern = "/api/audit/export.jsonl";
@@ -70,53 +64,9 @@ public static partial class NoeAppEndpoints
     private const int MaxSnapshotNameLength = 64;
     private static readonly TimeSpan AnalyticsExportWindow = TimeSpan.FromDays(14);
 
-    /// <summary>Full-page SSR routes (each has a <c>/frag</c> twin that patches <c>#main</c>).</summary>
-    private static readonly string[] PagePatterns =
-    [
-        "/",
-        "/needs-you",
-        "/p/{slug}",
-        "/p/{slug}/t/{threadId}",
-        "/p/{slug}/pane/{tab}",
-        "/sandboxes",
-        "/recoverability",
-        "/events",
-        "/events/debugger",
-        "/settings",
-        "/settings/{tab}",
-        "/analytics",
-        "/audit",
-        "/onboarding",
-    ];
-
-    private static readonly string[] MainFragmentPatterns =
-    [
-        "/frag/home",
-        "/frag/p/{slug}",
-        "/frag/p/{slug}/t/{threadId}",
-        "/frag/sandboxes",
-        "/frag/recoverability",
-        "/frag/events",
-        "/frag/events/debugger",
-        "/frag/settings",
-        "/frag/settings/{tab}",
-        "/frag/analytics",
-        "/frag/audit",
-        "/frag/onboarding",
-    ];
-
-    /// <summary>
-    /// Maps every U05 route. Requires <c>AddRazorComponents()</c>, <c>AddNoeWebCore(...)</c>,
-    /// <see cref="NoeWebStreamingServiceCollectionExtensions.AddNoeWebStreaming"/>, an <c>IEventStream</c> and an
-    /// <c>INoeProjectionReader</c>. Literal <c>/cmd/*</c> routes mapped elsewhere (<c>/cmd/ui/*</c>, push) win over
-    /// the <c>/cmd/{**path}</c> fallback by route precedence.
-    /// </summary>
     public static IEndpointRouteBuilder MapNoeAppPagesAndCommands(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-
-        foreach (string pattern in PagePatterns)
-            endpoints.MapGet(pattern, static context => RenderPageAsync(context)).WithDisplayName("Noe page " + pattern);
 
         endpoints.MapMethods("/favicon.ico", ["GET", "HEAD"], static (HttpContext context) =>
         {
@@ -133,16 +83,6 @@ public static partial class NoeAppEndpoints
         });
         endpoints.MapMethods("/s/{token}", ["GET", "HEAD"], RenderSharedSnapshotAsync).WithDisplayName("Noe share snapshot");
 
-        foreach (string pattern in MainFragmentPatterns)
-            endpoints.MapGet(pattern, static context => RenderMainFragmentAsync(context)).WithDisplayName("Noe fragment " + pattern);
-
-        endpoints.MapGet("/frag/p/{slug}/pane/{tab}", static context => RenderPaneFragmentAsync(context)).WithDisplayName("Noe fragment pane");
-        endpoints.MapGet("/frag/threads/{threadId}/history", static context => RenderHistoryAsync(context));
-        endpoints.MapGet("/frag/threads/{threadId}/subagents", static context => RenderPaneFragmentAsync(context));
-        endpoints.MapGet("/frag/diff/{powId}", static context => RenderPaneFragmentAsync(context));
-        endpoints.MapGet("/frag/needs-you", static context => RenderNeedsYouFragmentAsync(context)).WithDisplayName("Noe fragment needs-you");
-        endpoints.MapGet("/frag/palette", static context => RenderPaletteFragmentAsync(context)).WithDisplayName("Noe fragment palette");
-
         endpoints.MapGet("/api/search", SearchAsync);
         MapCommands(endpoints);
         if (endpoints.ServiceProvider.GetService<LiveWorkspaceMutator>() is not null)
@@ -157,54 +97,6 @@ public static partial class NoeAppEndpoints
         endpoints.MapPost(BootstrapPattern, static context => ExchangeBootstrapCodeAsync(context)).WithDisplayName("Noe bootstrap exchange");
 
         return endpoints;
-    }
-
-    // ---- full pages --------------------------------------------------------------------------------------------
-
-    private static async Task RenderPageAsync(HttpContext context)
-    {
-        HttpRequest request = context.Request;
-        if (!NoeAppRoute.TryParse(request.Path.Value, request.QueryString.Value, out NoeAppRoute route))
-        {
-            await WritePlainAsync(context, StatusCodes.Status404NotFound, "Not found").ConfigureAwait(false);
-            return;
-        }
-
-        IServiceProvider services = context.RequestServices;
-        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
-            return;
-
-        ApplyThemeSelection(context);
-        NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
-        string cid = NoeConnectionIds.New();
-        NoeAppPageModel page = await composer.ComposePageAsync(route, viewer, cid, context.RequestAborted).ConfigureAwait(false);
-
-        if (composer.Reader is SqliteNoeProjectionReader live)
-            page = page with { Main = await live.WithLiveDetailsAsync(page.Main, viewer, context.RequestAborted) };
-
-        // The diff component exposes a cancelable event. Let Datastar own the submission
-        // so the response can morph the summary outside the component's shadow root.
-        var overlays = page.Overlays;
-        page = page with { Overlays = builder =>
-        {
-            builder.AddContent(0, overlays);
-            builder.OpenElement(1, "span");
-            builder.AddAttribute(2, "hidden", true);
-            builder.AddAttribute(3, "data-on:noe-triage__window__prevent",
-                "@post('/cmd/findings/' + encodeURIComponent(evt.detail.findingId) + '/triage', " +
-                "{payload:{status:evt.detail.status,clientCommandId:evt.detail.clientCommandId}})");
-            builder.CloseElement();
-        } };
-
-        // The tab's SSE connection (/sse/app?cid=) starts focused on what this page shows (scoped to this viewer).
-        services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, page.Main.ProjectId, page.Main.ThreadId);
-
-        ApplyPageHeaders(context.Response);
-        var result = new RazorComponentResult<AppPageHost>(new Dictionary<string, object?> { [nameof(AppPageHost.Page)] = page })
-        {
-            StatusCode = page.Main.StatusCode,
-        };
-        await result.ExecuteAsync(context).ConfigureAwait(false);
     }
 
     private static async Task RenderSharedSnapshotAsync(HttpContext context)
@@ -226,7 +118,9 @@ public static partial class NoeAppEndpoints
         // explicit ResolveSurface classification; an unclassified request is treated as public (private-only shares stay hidden).
         NoeRequestSurface? surface = services.GetRequiredService<IOptions<NoeWebStreamingOptions>>().Value.ResolveSurface?.Invoke(context);
         bool publicListener = surface is not (NoeRequestSurface.Private or NoeRequestSurface.Loopback);
-        bool demo = surface is not NoeRequestSurface.Public && services.GetRequiredService<NoeSseViewerResolver>().IsDemo(context);
+        bool demo = surface is not NoeRequestSurface.Public && reader is SeededNoeProjectionReader
+            && services.GetRequiredService<IOptions<NoeWebOptions>>().Value.AllowAnonymousLocalViewer
+            && context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
         if (demo && (token == "demo" || service is null) && ResolveShareId(token) is { } snapshotId)
         {
             snapshot = await reader.GetShareSnapshotAsync(snapshotId, ct).ConfigureAwait(false);
@@ -301,7 +195,7 @@ public static partial class NoeAppEndpoints
             [nameof(SharedSnapshotPage.Snapshot)] = snapshot,
             [nameof(SharedSnapshotPage.ProjectSlug)] = projectSlug,
             [nameof(SharedSnapshotPage.AccentHex)] = accent,
-            [nameof(SharedSnapshotPage.Theme)] = NoeThemeSelection.Resolve(context.Request),
+            [nameof(SharedSnapshotPage.Theme)] = SnapshotTheme(context.Request),
             [nameof(SharedSnapshotPage.Stylesheets)] = await SnapshotStylesheetsAsync(services, ct).ConfigureAwait(false),
         })
         {
@@ -387,298 +281,63 @@ public static partial class NoeAppEndpoints
         }
     }
 
-    // ---- /frag/* ------------------------------------------------------------------------------------------------
-
-    private static async Task RenderMainFragmentAsync(HttpContext context)
+    internal sealed record RequestAccess(ViewerContext Viewer, Principal Actor, bool Demo)
     {
-        HttpRequest request = context.Request;
-        if (!NoeAppRoute.TryParse(request.Path.Value, request.QueryString.Value, out NoeAppRoute route))
-        {
-            await WritePlainAsync(context, StatusCodes.Status404NotFound, "Not found").ConfigureAwait(false);
-            return;
-        }
-
-        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
-            return;
-
-        IServiceProvider services = context.RequestServices;
-        NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
-        NoeMainModel main = await composer.ComposeMainAsync(route, viewer, context.RequestAborted).ConfigureAwait(false);
-
-        if (composer.Reader is SqliteNoeProjectionReader live)
-            main = await live.WithLiveDetailsAsync(main, viewer, context.RequestAborted);
-        string? cid = request.Query["cid"];
-        if (NoeConnectionIds.IsValid(cid))
-            services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, main.ProjectId, main.ThreadId);
-
-        // Navigation swaps in a fresh <main> (Replace): a morph would keep the previous thread's stream island and
-        // composer, which carry data-ignore-morph.
-        await DatastarFragmentResult.Create()
-            .PatchComponent<MainRegion>(MainParameters(main, composer.CurrentStreamHead()), "#main", PatchMode.Replace)
-            .ExecuteAsync(context)
-            .ConfigureAwait(false);
+        public WorkspaceId WorkspaceId => Viewer.WorkspaceId;
+        public UserId UserId => Viewer.UserId;
     }
 
-    private static async Task RenderHistoryAsync(HttpContext context)
+    private static async ValueTask<ViewerContext?> ResolveViewerAsync(HttpContext context) =>
+        (await ResolveAccessAsync(context).ConfigureAwait(false))?.Viewer;
+
+    internal static async ValueTask<RequestAccess?> ResolveAccessAsync(HttpContext context)
     {
-        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
-            return;
-        HttpRequest request = context.Request;
-        INoeProjectionReader reader = context.RequestServices.GetRequiredService<INoeProjectionReader>();
-        if (!ThreadId.TryParse(request.RouteValues["threadId"] as string, out var id)
-            || await FindThreadProjectAsync(reader, viewer.WorkspaceId, id, context.RequestAborted).ConfigureAwait(false) is not { } project)
+        var circuit = context.RequestServices.GetRequiredService<NoeCircuitContext>();
+        var viewer = await circuit.CaptureAsync(context, context.RequestAborted).ConfigureAwait(false);
+        if (viewer is null)
         {
-            context.Response.StatusCode = 404;
-            return;
-        }
-        long? before = null;
-        int limit = 50;
-        if (request.Query.TryGetValue("before", out var cursor))
-        {
-            if (!long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out long seq) || seq <= 0)
-            {
-                context.Response.StatusCode = 400;
-                return;
-            }
-            before = seq;
-        }
-        if (request.Query.TryGetValue("limit", out var count)
-            && !int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out limit))
-        {
-            context.Response.StatusCode = 400;
-            return;
-        }
-        limit = Math.Clamp(limit, 1, 100);
-        var chat = await reader.GetChatPageAsync(project.ProjectId, id, before, limit, context.RequestAborted).ConfigureAwait(false);
-        if (chat is null)
-        {
-            context.Response.StatusCode = 404;
-            return;
-        }
-        // Scope every selector to the requested thread (and to the pane or the main conversation), so a response that
-        // lands after the tab navigated elsewhere matches nothing instead of prepending into another thread's #messages.
-        bool pane = string.Equals(request.Query["target"], "pane", StringComparison.Ordinal);
-        string history = CssString($"/frag/threads/{Uri.EscapeDataString(id.Value)}/history");
-        string container = pane
-            ? $"#pane [role=\"feed\"][data-thread-id={CssString(id.Value)}]"
-            : $"noe-stream-scroll[thread-id={CssString(id.Value)}] #messages";
-        string loadEarlier = (pane ? "#pane" : container) + $" button[data-on\\:click*={history}]";
-        await DatastarFragmentResult.Create()
-            .PatchElements(string.Empty, loadEarlier, PatchMode.Remove)
-            .PatchComponent<FragmentHost>(HostParameters(NoeAppViewComposer.History(chat, limit, pane)), container, PatchMode.Prepend)
-            .ExecuteAsync(context).ConfigureAwait(false);
-    }
-
-    /// <summary>A double-quoted CSS string: everything but ASCII letters, digits, <c>-</c> and <c>_</c> is hex-escaped.</summary>
-    internal static string CssString(string value)
-    {
-        var builder = new StringBuilder(value.Length + 2).Append('"');
-        // Escape whole code points: a surrogate pair escaped half by half would decode as two replacement characters.
-        foreach (Rune rune in value.EnumerateRunes())
-        {
-            if (rune.IsAscii && (char.IsAsciiLetterOrDigit((char)rune.Value) || rune.Value is '-' or '_'))
-                builder.Append((char)rune.Value);
-            else
-                builder.Append('\\').Append(rune.Value.ToString("x", CultureInfo.InvariantCulture)).Append(' ');
-        }
-
-        return builder.Append('"').ToString();
-    }
-
-    private static async Task RenderPaneFragmentAsync(HttpContext context)
-    {
-        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
-            return;
-
-        HttpRequest request = context.Request;
-        string slug = request.RouteValues["slug"] as string ?? string.Empty;
-        string? tab = request.RouteValues["tab"] as string;
-        NoeAppViewComposer composer = context.RequestServices.GetRequiredService<NoeAppViewComposer>();
-        string? selected = request.Query["threadId"];
-        PowSummary? requestedPow = null;
-        if (request.RouteValues["threadId"] is string threadId)
-        {
-            if (!ThreadId.TryParse(threadId, out var id)
-                || await FindThreadProjectAsync(composer.Reader, viewer.WorkspaceId, id, context.RequestAborted).ConfigureAwait(false) is not { } project)
-            {
-                context.Response.StatusCode = 404;
-                return;
-            }
-            (slug, tab, selected) = (project.Slug, SidePaneTabs.Subagents, threadId);
-        }
-        else if (request.RouteValues["powId"] is string raw)
-        {
-            if (!PowId.TryParse(raw, out var pow)
-                || await FindPowAsync(composer.Reader, viewer.WorkspaceId, pow, context.RequestAborted).ConfigureAwait(false) is not { } found)
-            {
-                await WritePlainAsync(context, StatusCodes.Status404NotFound, "Proof of work not found").ConfigureAwait(false);
-                return;
-            }
-
-            (slug, tab, selected, requestedPow) = (found.Project.Slug, SidePaneTabs.Diffs, found.Thread.Value, found.Pow);
-        }
-        RenderFragment? pane = composer.Reader is SqliteNoeProjectionReader live && tab is SidePaneTabs.Drive or SidePaneTabs.Library
-            ? await live.DocumentPaneAsync(viewer, slug, selected, tab, request.Query["open"] == "1", context.RequestAborted)
-            : await composer.ComposePaneAsync(
-                slug,
-                tab,
-                selected,
-                viewer,
-                autoOpen: string.Equals(request.Query["open"], "1", StringComparison.Ordinal),
-                context.RequestAborted,
-                requestedPow)
-            .ConfigureAwait(false);
-
-        if (pane is null)
-        {
-            await WritePlainAsync(context, StatusCodes.Status404NotFound, "Project not found").ConfigureAwait(false);
-            return;
-        }
-
-        await DatastarFragmentResult.Create()
-            .PatchComponent<FragmentHost>(HostParameters(pane), "#pane", PatchMode.Outer)
-            .ExecuteAsync(context)
-            .ConfigureAwait(false);
-    }
-
-    private const int MaxPowLookupProjects = 64;
-    private const int MaxPowLookupThreads = 256;
-
-    /// <summary>
-    /// Finds a proof of work in the viewer's workspace only: every project's main (Project Bot) thread and its specialist
-    /// crew threads, matching both the thread's latest PoW and the revision its side pane holds. Bounded scan.
-    /// </summary>
-    private static async ValueTask<(ProjectBotSummary Project, ThreadId Thread, PowSummary Pow)?> FindPowAsync(
-        INoeProjectionReader reader, WorkspaceId workspace, PowId pow, CancellationToken ct)
-    {
-        SidebarProjection sidebar = await reader.GetSidebarAsync(workspace, ct).ConfigureAwait(false);
-        int scanned = 0;
-        foreach (ProjectBotSummary project in sidebar.Projects.Take(MaxPowLookupProjects))
-        {
-            var pending = new Queue<ThreadId>([project.BotThreadId]);
-            var seen = new HashSet<ThreadId>();
-            while (pending.TryDequeue(out ThreadId thread) && scanned < MaxPowLookupThreads)
-            {
-                if (!seen.Add(thread))
-                    continue;
-                scanned++;
-                ChatPageProjection? chat = await reader.GetChatPageAsync(project.ProjectId, thread, null, 1, ct).ConfigureAwait(false);
-                if (chat is null || chat.ProjectId != project.ProjectId || chat.ThreadId != thread)
-                    continue;
-                if ((chat.LatestPow?.PowId == pow ? chat.LatestPow : chat.SidePane?.Pow?.PowId == pow ? chat.SidePane.Pow : null) is { } match)
-                    return (project, thread, match);
-                foreach (CrewMemberSummary member in chat.Crew)
-                    pending.Enqueue(member.ThreadId);
-            }
-        }
-
-        return null;
-    }
-
-    private static async Task RenderNeedsYouFragmentAsync(HttpContext context)
-    {
-        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
-            return;
-
-        // A drawer filter click carries the tab's cid: remember the validated selection for this viewer's tab, so live
-        // Needs-you frames and fat morphs keep rendering the filter the user picked.
-        string filter = NoeTabRouteRegistry.NormalizeFilter(context.Request.Query["filter"]);
-        string? cid = context.Request.Query["cid"];
-        if (NoeConnectionIds.IsValid(cid))
-            context.RequestServices.GetRequiredService<NoeTabRouteRegistry>().SetNeedsYouFilter(cid, filter, viewer.UserId);
-        else
-            cid = null;
-
-        NoeAppViewComposer composer = context.RequestServices.GetRequiredService<NoeAppViewComposer>();
-        RenderFragment drawer = await composer
-            .ComposeNeedsYouDrawerAsync(viewer, filter, open: true, preserveOpenState: false, cid, context.RequestAborted)
-            .ConfigureAwait(false);
-
-        await DatastarFragmentResult.Create()
-            .PatchComponent<FragmentHost>(HostParameters(drawer), "#needs-you-drawer", PatchMode.Outer)
-            .ExecuteAsync(context)
-            .ConfigureAwait(false);
-    }
-
-    private static async Task RenderPaletteFragmentAsync(HttpContext context)
-    {
-        if (await ResolveViewerAsync(context).ConfigureAwait(false) is not { } viewer)
-            return;
-
-        NoeAppViewComposer composer = context.RequestServices.GetRequiredService<NoeAppViewComposer>();
-        RenderFragment palette = await composer
-            .ComposePaletteAsync(viewer.WorkspaceId, context.Request.Query["q"], open: true, context.RequestAborted)
-            .ConfigureAwait(false);
-
-        await DatastarFragmentResult.Create()
-            .PatchComponent<FragmentHost>(HostParameters(palette), "#noe-palette", PatchMode.Outer)
-            .ExecuteAsync(context)
-            .ConfigureAwait(false);
-    }
-
-    private static async ValueTask<ViewerContext?> ResolveViewerAsync(HttpContext context)
-    {
-        IServiceProvider services = context.RequestServices;
-        if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } access)
-            return null;
-
-        string theme = NoeThemeSelection.Resolve(context.Request);
-        if (NoeThemeSelection.FromQuery(context.Request) is null && !context.Request.Cookies.ContainsKey(NoeThemeSelection.CookieName)
-            && services.GetService<SqliteLiveWorkspaceStore>() is { } store)
-        {
-            using var db = store.Open();
-            theme = db.Setting(access.WorkspaceId, "theme") ?? theme;
-        }
-        return services.GetRequiredService<NoeAppViewComposer>().CreateViewer(access, theme);
-    }
-
-    private static async ValueTask<NoeSseViewerResolver.Access?> ResolveAccessAsync(HttpContext context)
-    {
-        var resolver = context.RequestServices.GetRequiredService<NoeSseViewerResolver>();
-        var (access, denial) = await resolver.EvaluateAccessAsync(context, context.RequestAborted).ConfigureAwait(false);
-        if (access is null)
-        {
-            (int status, string code) = denial switch
-            {
-                NoeSseViewerResolver.AccessDenial.Unavailable => (StatusCodes.Status503ServiceUnavailable, "identity_unavailable"),
-                NoeSseViewerResolver.AccessDenial.Forbidden => (StatusCodes.Status403Forbidden, "forbidden"),
-                _ => (StatusCodes.Status401Unauthorized, "unauthenticated"),
-            };
+            bool authenticated = context.GetNoePrincipal() is not null || context.GetNoeSession() is not null
+                || context.User.Identity?.IsAuthenticated == true;
+            bool unavailable = authenticated && context.GetNoePrincipal()?.WorkspaceRole is null
+                && context.RequestServices.GetService<IIdentityStore>() is null
+                && context.RequestServices.GetService<IIdentitySessionService>() is null;
+            var (status, code) = unavailable ? (StatusCodes.Status503ServiceUnavailable, "identity_unavailable")
+                : authenticated ? (StatusCodes.Status403Forbidden, "forbidden")
+                : (StatusCodes.Status401Unauthorized, "unauthenticated");
             await WriteJsonAsync(context, status, Json(w => w.WriteString("error", code))).ConfigureAwait(false);
+            return null;
         }
-        if (access is not null)
-            context.Items[typeof(SqliteNoeProjectionReader)] = access.Actor;
-        return access;
+
+        var principal = context.GetNoePrincipal() ?? (context.GetNoeSession() is { } session
+            ? IdentitySessionService.ToPrincipal(session)
+            : new Principal(PrincipalKind.User, viewer.UserId));
+        var actor = principal with
+        {
+            WorkspaceId = viewer.WorkspaceId,
+            WorkspaceRole = viewer.Role,
+            SessionId = circuit.SessionId,
+            IsInstanceAdmin = circuit.IsInstanceAdmin,
+            StepUpVerifiedAt = viewer.StepUpActive ? principal.StepUpVerifiedAt : null,
+        };
+        context.Items[typeof(SqliteNoeProjectionReader)] = actor;
+        return new RequestAccess(viewer, actor, circuit.IsDemo);
     }
 
-    private static ParameterView MainParameters(NoeMainModel main, long? rev) =>
-        ParameterView.FromDictionary(new Dictionary<string, object?>
-        {
-            [nameof(MainRegion.ChildContent)] = main.Content,
-            [nameof(MainRegion.Route)] = main.Route.PathAndQuery,
-            [nameof(MainRegion.Rev)] = rev,
-        });
-
-    private static ParameterView HostParameters(RenderFragment content) =>
-        ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(FragmentHost.ChildContent)] = content });
+    internal static bool HasAntiForgeryHeader(HttpRequest request) =>
+        !string.IsNullOrWhiteSpace(request.Headers[GuardOptions(request.HttpContext.RequestServices).CsrfHeaderName]);
 
     // ---- /cmd/* -------------------------------------------------------------------------------------------------
 
     private delegate ValueTask<CommandReply> CommandHandler(CommandContext command);
 
-    /// <param name="Refresh">For Datastar requests: re-render <c>#main</c> (morph) and the Needs-you drawer.</param>
-    /// <param name="Navigate">For Datastar requests: swap <c>#main</c> to this route and update the URL.</param>
-    /// <param name="ThemeCookie">A theme the command selected: the <c>noe_theme</c> cookie is (re-)issued with the reply.</param>
     private sealed record CommandReply(
         int StatusCode,
         string? BodyJson = null,
         bool Refresh = false,
-        NoeAppRoute? Navigate = null,
-        string? SignalsJson = null,
         string? Script = null,
         string? ThemeCookie = null)
     {
-        public static CommandReply Accepted(bool refresh = true, string? bodyJson = null) => new(StatusCodes.Status202Accepted, bodyJson, refresh);
+        public static CommandReply Accepted(string? bodyJson = null) => new(StatusCodes.Status202Accepted, bodyJson);
 
         public static CommandReply Error(int statusCode, string code) => new(statusCode, Json(w => w.WriteString("error", code)));
 
@@ -688,31 +347,13 @@ public static partial class NoeAppEndpoints
 
         public bool IsSuccess => StatusCode is >= 200 and < 300;
 
-        /// <summary>Everything a retry needs to receive the same response, including Datastar patches and cookies.</summary>
-        public NoeDemoState.CommandOutcome ToOutcome() => new(StatusCode, BodyJson)
-        {
-            Refresh = Refresh,
-            NavigatePathAndQuery = Navigate?.PathAndQuery,
-            SignalsJson = SignalsJson,
-            Script = Script,
-            ThemeCookie = ThemeCookie,
-        };
+        public NoeDemoState.CommandOutcome ToOutcome() => new(StatusCode, BodyJson) { ThemeCookie = ThemeCookie };
 
-        public static CommandReply FromOutcome(NoeDemoState.CommandOutcome outcome)
-        {
-            NoeAppRoute? navigate = null;
-            if (outcome.NavigatePathAndQuery is { } target)
-            {
-                int q = target.IndexOf('?', StringComparison.Ordinal);
-                if (NoeAppRoute.TryParse(q < 0 ? target : target[..q], q < 0 ? null : target[q..], out NoeAppRoute route))
-                    navigate = route;
-            }
-
-            return new(outcome.StatusCode, outcome.BodyJson, outcome.Refresh, navigate, outcome.SignalsJson, outcome.Script, outcome.ThemeCookie);
-        }
+        public static CommandReply FromOutcome(NoeDemoState.CommandOutcome outcome) =>
+            new(outcome.StatusCode, outcome.BodyJson, ThemeCookie: outcome.ThemeCookie);
     }
 
-    private sealed class CommandContext(HttpContext http, ViewerContext viewer, NoeSseViewerResolver.Access access, CommandInput input, string? clientCommandId)
+    private sealed class CommandContext(HttpContext http, ViewerContext viewer, RequestAccess access, CommandInput input, string? clientCommandId)
     {
         private Action<CommandReply>? _onCommit;
 
@@ -735,7 +376,6 @@ public static partial class NoeAppEndpoints
         public ISeededDemoMutator? Mutator => Services.GetService<ISeededDemoMutator>();
         public NoeStreamPublisher Publisher => Services.GetRequiredService<NoeStreamPublisher>();
         public NoeDemoState Demo => Services.GetRequiredService<NoeDemoState>();
-        public NoeProjectDirectory Projects => Services.GetRequiredService<NoeProjectDirectory>();
 
         public string? Route(string name) => http.Request.RouteValues[name] as string;
 
@@ -805,7 +445,7 @@ public static partial class NoeAppEndpoints
         {
             bool sameOrigin = origin.Length == 0
                 || string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase);
-            if (!sameOrigin || site is not ("" or "same-origin") || !NoeCommandRequest.HasAntiForgeryHeader(request))
+            if (!sameOrigin || site is not ("" or "same-origin") || !HasAntiForgeryHeader(request))
                 return ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status403Forbidden));
         }
         return next(invocation);
@@ -882,7 +522,7 @@ public static partial class NoeAppEndpoints
     // The demo acknowledges controls that exist in the UI (simulated); any other route is unknown, demo or not.
     private static ValueTask<CommandReply> FallbackAsync(CommandContext c) =>
         ValueTask.FromResult(!IsUnconfiguredCommand(c.Route("path")) ? CommandReply.NotFound
-            : c.IsDemo ? CommandReply.Accepted(refresh: false, bodyJson: Json(static w => w.WriteString("status", "simulated")))
+            : c.IsDemo ? CommandReply.Accepted(bodyJson: Json(static w => w.WriteString("status", "simulated")))
             : CommandReply.Unavailable);
 
     private static void Command(IEndpointRouteBuilder endpoints, string pattern, CommandHandler handler,
@@ -894,7 +534,7 @@ public static partial class NoeAppEndpoints
     {
         HttpRequest request = context.Request;
         CancellationToken ct = context.RequestAborted;
-        if (!NoeCommandRequest.HasAntiForgeryHeader(request))
+        if (!HasAntiForgeryHeader(request))
         {
             await WriteJsonAsync(context, StatusCodes.Status403Forbidden, Json(static w => w.WriteString("error", "csrf"))).ConfigureAwait(false);
             return;
@@ -904,8 +544,7 @@ public static partial class NoeAppEndpoints
         if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } access)
             return;
 
-        NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
-        ViewerContext viewer = composer.CreateViewer(access, NoeThemeSelection.Resolve(request));
+        ViewerContext viewer = access.Viewer;
         if (services.GetService<LiveWorkspaceMutator>() is not null && handler == SecretDeleteAsync)
             stepUp = true;
         if (handler == FallbackAsync && IsUnconfiguredCommand(request.RouteValues["path"] as string))
@@ -980,7 +619,7 @@ public static partial class NoeAppEndpoints
                         return;
                     case NoeDemoState.ReserveStatus.Existing:
                         var prior = await entry!.Task.WaitAsync(ct).ConfigureAwait(false);
-                        await WriteReplyAsync(command, composer, CommandReply.FromOutcome(prior)).ConfigureAwait(false);
+                        await WriteReplyAsync(command, CommandReply.FromOutcome(prior)).ConfigureAwait(false);
                         return;
                 }
 
@@ -1014,22 +653,15 @@ public static partial class NoeAppEndpoints
                     command.Demo.Complete(key!, entry, (command.Committed ?? reply).ToOutcome());
             }
 
-            await WriteReplyAsync(command, composer, reply).ConfigureAwait(false);
+            await WriteReplyAsync(command, reply).ConfigureAwait(false);
         }
     }
 
-    private static async Task WriteReplyAsync(CommandContext command, NoeAppViewComposer composer, CommandReply reply)
+    private static async Task WriteReplyAsync(CommandContext command, CommandReply reply)
     {
         HttpContext context = command.Http;
         if (reply.IsSuccess && reply.ThemeCookie is { } theme)
-            context.Response.Cookies.Append(NoeThemeSelection.CookieName, theme, ThemeCookieOptions(context.Request));
-
-        if (reply.IsSuccess && IsDatastarRequest(context.Request)
-            && (reply.Refresh || reply.Navigate is not null || reply.SignalsJson is not null || reply.Script is not null))
-        {
-            await WriteCommandPatchesAsync(command, composer, reply).ConfigureAwait(false);
-            return;
-        }
+            context.Response.Cookies.Append(NoeCircuitContext.ThemeCookieName, theme, ThemeCookieOptions(context.Request));
 
         await WriteJsonAsync(context, reply.StatusCode, reply.BodyJson).ConfigureAwait(false);
     }
@@ -1060,80 +692,25 @@ public static partial class NoeAppEndpoints
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    private static async Task WriteCommandPatchesAsync(CommandContext command, NoeAppViewComposer composer, CommandReply reply)
+    // Older JSON clients can identify the project through the same-origin page they posted from.
+    private sealed record CommandReferer(string? ProjectSlug, string Query)
     {
-        HttpContext context = command.Http;
-        CancellationToken ct = command.Ct;
-        DatastarFragmentResult result = DatastarFragmentResult.Create();
-
-        if (FindingId.TryParse(command.Route("findingId"), out var finding) && composer.Reader is INoeRichProjectionReader rich)
-        {
-            ThreadId? thread = command.Live is null ? SeededIds.ThreadNoeBot : (await LiveProjectAsync(command, finding))?.BotThreadId;
-            if (thread is { } id)
-            {
-                var totals = SidePaneFormatting.ComputeDiffTotals(rich.GetSidePaneDetail(id).DiffFiles);
-                result.PatchElements(FormattableString.Invariant($"""
-                    <span class="noe-badge noe-badge--waiting">Open {totals.OpenFindings}</span>
-                    <span class="noe-badge noe-badge--verified">Resolved {totals.ResolvedFindings}</span>
-                    <span class="noe-badge noe-badge--idle">Irrelevant {totals.IrrelevantFindings}</span>
-                    """), "[aria-label=\"Review findings summary\"]", PatchMode.Inner);
-                await result.ExecuteAsync(context).ConfigureAwait(false);
-                return;
-            }
-        }
-
-        NoeAppRoute? target = reply.Navigate ?? (reply.Refresh ? RouteFromReferer(context.Request) : null);
-        long? revision = composer.CurrentStreamHead();
-        if (target is not null)
-        {
-            if (command.Live is not null) SqliteNoeProjectionReader.InvalidateSettings(context);
-            NoeMainModel main = await composer.ComposeMainAsync(target, command.Viewer, ct).ConfigureAwait(false);
-
-            if (composer.Reader is SqliteNoeProjectionReader live)
-                main = await live.WithLiveDetailsAsync(main, command.Viewer, ct);
-
-            // Refresh morphs (the live stream island and composer keep their state); navigation swaps.
-            result.PatchComponent<MainRegion>(
-                MainParameters(main, revision),
-                "#main",
-                reply.Navigate is null ? PatchMode.Outer : PatchMode.Replace);
-        }
-
-        if (reply.Refresh)
-        {
-            RenderFragment drawer = await composer
-                .ComposeNeedsYouDrawerAsync(command.Viewer, "all", open: false, preserveOpenState: true, ct)
-                .ConfigureAwait(false);
-            result.PatchComponent<FragmentHost>(HostParameters(drawer), "#needs-you-drawer", PatchMode.Outer);
-        }
-
-        if (reply.SignalsJson is not null)
-            result.PatchSignals(reply.SignalsJson);
-
-        string? script = reply.Script;
-        if (reply.Navigate is { } navigate)
-            script = $"history.replaceState(history.state,'',{JsString(navigate.PathAndQuery)});{script}";
-
-        if (script is not null)
-            result.PatchElements($"<script data-effect=\"el.remove()\">{script}</script>", "body", PatchMode.Append);
-
-        await result.ExecuteAsync(context).ConfigureAwait(false);
+        public string? Get(string key) =>
+            Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(Query).TryGetValue(key, out var value)
+                ? value.FirstOrDefault() : null;
     }
 
-    private static NoeAppRoute? RouteFromReferer(HttpRequest request)
+    private static CommandReferer? RouteFromReferer(HttpRequest request)
     {
-        string referer = request.Headers.Referer.ToString();
-        if (!Uri.TryCreate(referer, UriKind.Absolute, out Uri? uri)
+        if (!Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase))
-        {
-            return null; // only same-origin pages; anything else gets no main re-render
-        }
+            return null;
 
-        return NoeAppRoute.TryParse(Uri.UnescapeDataString(uri.AbsolutePath), uri.Query, out NoeAppRoute route) ? route : null;
+        var parts = uri.AbsolutePath.Split('/');
+        string? slug = parts is ["", "p", { Length: > 0 } project, ..] ? Uri.UnescapeDataString(project) : null;
+        return new CommandReferer(slug, uri.Query);
     }
-
-    private static bool IsDatastarRequest(HttpRequest request) =>
-        string.Equals(request.Headers[NoeCommandRequest.DatastarRequestHeader], "true", StringComparison.OrdinalIgnoreCase);
 
     // ---- command handlers ---------------------------------------------------------------------------------------
 
@@ -1166,12 +743,12 @@ public static partial class NoeAppEndpoints
         {
             if (text.Length == 0 && attachments.Count == 0)
                 return CommandReply.Error(400, "empty_message");
-            messageId ??= NoeConnectionIds.New();
+            messageId ??= Guid.CreateVersion7().ToString("N", CultureInfo.InvariantCulture);
             if (messageId.Length is 0 or > MaxClientCommandIdLength)
                 return CommandReply.Error(400, "bad_message_id");
             return c.Demo.TryQueue(c.WorkspaceId, c.UserId, thread, messageId, new(text, aside, attachments)) switch
             {
-                NoeDemoState.QueueResult.Queued => c.Commit(CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
+                NoeDemoState.QueueResult.Queued => c.Commit(CommandReply.Accepted(bodyJson: Json(w =>
                 {
                     w.WriteString("status", "queued");
                     w.WriteString("clientCommandId", messageId);
@@ -1251,9 +828,7 @@ public static partial class NoeAppEndpoints
         }
 
         bool removed = c.Live?.Discard(c.Viewer, thread.Value, messageId) ?? c.Demo.CancelQueued(c.WorkspaceId, c.UserId, thread, messageId);
-        if (IsDatastarRequest(c.Http.Request))
-            return c.Commit(new(StatusCodes.Status204NoContent));
-        return c.Commit(CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
+        return c.Commit(CommandReply.Accepted(bodyJson: Json(w =>
         {
             w.WriteString("status", removed ? "discarded" : "absent");
             w.WriteString("clientCommandId", messageId);
@@ -1355,7 +930,7 @@ public static partial class NoeAppEndpoints
         var payload = new SwarmStatusPayload(ThreadId: thread.Value, Status: "compacting");
         await c.Publisher.PublishAsync(NoeStreamKinds.Status, payload, NoeStreamingJsonContext.Default.SwarmStatusPayload,
             c.WorkspaceId, project.ProjectId, thread, ct: c.Ct).ConfigureAwait(false);
-        return CommandReply.Accepted(refresh: false);
+        return CommandReply.Accepted();
     }
 
     /// <summary>
@@ -1491,7 +1066,7 @@ public static partial class NoeAppEndpoints
         ShellProjection shell = await c.Reader.GetShellAsync(c.WorkspaceId, ct).ConfigureAwait(false);
         var payload = new NeedsYouPayload(requestId, state, shell.OpenNeedsYouCount, projectSlug, threadId);
         await c.Publisher.PublishAsync(NoeStreamKinds.NeedsYou, payload, NoeStreamingJsonContext.Default.NeedsYouPayload,
-            c.WorkspaceId, topic: NoeTopics.Workspace(c.WorkspaceId), ct: ct).ConfigureAwait(false);
+            c.WorkspaceId, ct: ct).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> TriageFindingAsync(CommandContext c)
@@ -1645,7 +1220,8 @@ public static partial class NoeAppEndpoints
         if (c.Live is not null) return await DocumentAsync(c, "save");
         if (!c.IsDemo)
             return CommandReply.Unavailable;
-        if (await c.Projects.FindBySlugAsync(c.WorkspaceId, c.Route("slug"), c.Ct).ConfigureAwait(false) is not { } project)
+        var sidebar = await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false);
+        if (sidebar.Projects.FirstOrDefault(p => string.Equals(p.Slug, c.Route("slug"), StringComparison.OrdinalIgnoreCase)) is not { } project)
             return CommandReply.NotFound;
 
         string? path = Truncate(c.Input.Get("path") ?? c.Input.Get("docId"), 512);
@@ -1720,7 +1296,7 @@ public static partial class NoeAppEndpoints
             w.WriteString("url", url);
             if (expiry is { } expires)
                 w.WriteString("expiresAt", expires);
-        }), Refresh: true, Script: c.Live is null ? null : CopyShareScript(url));
+        }));
         string created = Json(w => w.WriteString("snapshotId", id.Value));
         return await c.PublishCommittedAsync(reply,
             async ct => await c.PublishAsync("share.created", created, ct, project.ProjectId).ConfigureAwait(false)).ConfigureAwait(false);
@@ -1761,7 +1337,7 @@ public static partial class NoeAppEndpoints
             return null;
         string? id = c.Input.Get("scopeId") ?? c.Query("scopeId");
         if (scope == SecretScope.Project && (!ProjectId.TryParse(id, out var project)
-            || await c.Projects.FindByIdAsync(c.WorkspaceId, project, c.Ct).ConfigureAwait(false) is null))
+            || !(await c.Reader.GetSidebarAsync(c.WorkspaceId, c.Ct).ConfigureAwait(false)).Projects.Any(p => p.ProjectId == project)))
             return null;
         return (scope, string.IsNullOrWhiteSpace(id) ? null : id);
     }
@@ -2050,8 +1626,6 @@ public static partial class NoeAppEndpoints
         return ValueTask.FromResult(c.Commit(new CommandReply(
             StatusCodes.Status200OK,
             Json(w => w.WriteString("theme", requested)),
-            SignalsJson: Json(w => w.WriteString("_theme", requested)),
-            Script: $"document.documentElement.dataset.theme={JsString(requested)};",
             ThemeCookie: requested)));
     }
 
@@ -2071,11 +1645,10 @@ public static partial class NoeAppEndpoints
         {
             int next = Math.Clamp(current + 1, 1, OnboardingCatalog.TotalSteps);
             string query = "?step=" + next.ToString(CultureInfo.InvariantCulture);
-            NoeAppRoute.TryParse("/onboarding", query, out NoeAppRoute route);
-            return new CommandReply(StatusCodes.Status202Accepted, Json(w => w.WriteString("next", "/onboarding" + query)), Navigate: route);
+            return new CommandReply(StatusCodes.Status202Accepted, Json(w => w.WriteString("next", "/onboarding" + query)));
         }
 
-        return CommandReply.Accepted(refresh: false, Json(w =>
+        return CommandReply.Accepted(Json(w =>
         {
             w.WriteString("step", step);
             w.WriteString("status", "ok");
@@ -2104,7 +1677,7 @@ public static partial class NoeAppEndpoints
             w.WriteString("projectSlug", project.Slug);
         });
         return await c.PublishCommittedAsync(
-                CommandReply.Accepted(refresh: false, bodyJson: Json(static w => w.WriteString("status", "simulated"))),
+                CommandReply.Accepted(bodyJson: Json(static w => w.WriteString("status", "simulated"))),
                 async ct => await c.PublishAsync("thread.settle", json, ct, project.ProjectId, thread).ConfigureAwait(false))
             .ConfigureAwait(false);
     }
@@ -2127,7 +1700,7 @@ public static partial class NoeAppEndpoints
             w.WriteString("snapshot", name);
         });
         return await c.PublishCommittedAsync(
-                CommandReply.Accepted(refresh: false, bodyJson: Json(static w => w.WriteString("status", "simulated"))),
+                CommandReply.Accepted(bodyJson: Json(static w => w.WriteString("status", "simulated"))),
                 async ct => await c.PublishAsync("snapshot.rebuild", json, ct).ConfigureAwait(false))
             .ConfigureAwait(false);
     }
@@ -2398,7 +1971,7 @@ public static partial class NoeAppEndpoints
     {
         HttpRequest request = context.Request;
         CancellationToken ct = context.RequestAborted;
-        if (!NoeCommandRequest.HasAntiForgeryHeader(request))
+        if (!HasAntiForgeryHeader(request))
         {
             await WriteJsonAsync(context, 403, Json(static w => w.WriteString("error", "csrf"))).ConfigureAwait(false);
             return;
@@ -2550,7 +2123,7 @@ public static partial class NoeAppEndpoints
         HttpRequest request = context.Request;
         CancellationToken ct = context.RequestAborted;
         context.Response.Headers.CacheControl = "no-store";
-        if (!NoeCommandRequest.HasAntiForgeryHeader(request))
+        if (!HasAntiForgeryHeader(request))
         {
             await WriteJsonAsync(context, StatusCodes.Status403Forbidden, Json(static w => w.WriteString("error", "csrf"))).ConfigureAwait(false);
             return;
@@ -2594,7 +2167,7 @@ public static partial class NoeAppEndpoints
             return;
         }
 
-        deviceId = ValidDeviceId(deviceId) ?? ValidDeviceId(request.Cookies[DeviceCookieName]) ?? NoeConnectionIds.New();
+        deviceId = ValidDeviceId(deviceId) ?? ValidDeviceId(request.Cookies[DeviceCookieName]) ?? Guid.CreateVersion7().ToString("N", CultureInfo.InvariantCulture);
         Sha256Digest userAgent = IdentityTokens.ComputeUserAgentDigest(request.Headers.UserAgent.ToString());
         NoeResult<IssuedDeviceSession> result = await sessions
             .ExchangeBootstrapCodeWithTokenAsync(new BootstrapCodeExchange(code, deviceId, userAgent), ct)
@@ -2638,13 +2211,13 @@ public static partial class NoeAppEndpoints
 
     // ---- shared helpers -----------------------------------------------------------------------------------------
 
-    private static string ApplyThemeSelection(HttpContext context)
-    {
-        if (NoeThemeSelection.FromQuery(context.Request) is { } chosen)
-            context.Response.Cookies.Append(NoeThemeSelection.CookieName, chosen, ThemeCookieOptions(context.Request));
-
-        return NoeThemeSelection.Resolve(context.Request);
-    }
+    private static string SnapshotTheme(HttpRequest request) =>
+        request.Query["theme"].ToString() switch
+        {
+            "light" => "light",
+            "oled" => "oled",
+            _ => request.Cookies[NoeCircuitContext.ThemeCookieName] is "light" ? "light" : "oled",
+        };
 
     /// <summary>Not HttpOnly: the client theme toggle may rewrite it.</summary>
     private static CookieOptions ThemeCookieOptions(HttpRequest request) => new()
@@ -2655,15 +2228,6 @@ public static partial class NoeAppEndpoints
         IsEssential = true,
         MaxAge = TimeSpan.FromDays(365),
     };
-
-    private static void ApplyPageHeaders(HttpResponse response)
-    {
-        IHeaderDictionary headers = response.Headers;
-        headers.CacheControl = "no-store";
-        headers.TryAdd(HeaderNames.XContentTypeOptions, "nosniff");
-        headers.TryAdd("Referrer-Policy", "same-origin");
-        headers.TryAdd(HeaderNames.XFrameOptions, "DENY");
-    }
 
     private static string StateName(NeedsYouState state) => state.ToString().ToLowerInvariant();
 
@@ -2702,7 +2266,17 @@ public static partial class NoeAppEndpoints
 
     private static string JsString(string value) => "'" + JavaScriptEncoder.Default.Encode(value) + "'";
 
-    private static string Json(Action<Utf8JsonWriter> write) => Encoding.UTF8.GetString(NoeStreamDom.WriteSignals(write));
+    private static string Json(Action<Utf8JsonWriter> write)
+    {
+        var buffer = new ArrayBufferWriter<byte>(128);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            write(writer);
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
 
     private static async Task WriteJsonAsync(HttpContext context, int statusCode, string? json)
     {
@@ -2714,15 +2288,6 @@ public static partial class NoeAppEndpoints
 
         response.ContentType = "application/json; charset=utf-8";
         await response.WriteAsync(json, context.RequestAborted).ConfigureAwait(false);
-    }
-
-    private static Task WritePlainAsync(HttpContext context, int statusCode, string body)
-    {
-        HttpResponse response = context.Response;
-        response.StatusCode = statusCode;
-        response.ContentType = "text/plain; charset=utf-8";
-        response.Headers.CacheControl = "no-store";
-        return response.WriteAsync(body, context.RequestAborted);
     }
 
     private static long LimitBody(HttpRequest request, long cap)
@@ -2822,7 +2387,7 @@ public static partial class NoeAppEndpoints
         }
     }
 
-    /// <summary>A command body: JSON (Datastar signals, <c>noe.js</c>) or a form post (Datastar <c>contentType: 'form'</c>).</summary>
+    /// <summary>A bounded JSON or form command body.</summary>
     private sealed class CommandInput : IDisposable
     {
         private readonly JsonDocument? _json;

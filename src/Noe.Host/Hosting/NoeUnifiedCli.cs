@@ -1,4 +1,5 @@
 using Noe.Data.Backup;
+using Noe.Host.Cli;
 using Noe.Host.Cli.Core;
 using Noe.Host.Cli.Diagnostics;
 using Noe.Host.Cli.Domain;
@@ -74,6 +75,7 @@ public static class NoeUnifiedCli
             clock: context.TimeProvider,
             cancellationToken);
         DomainCliCommandGroup.RegisterAll(app, domain);
+        TeamsAndWorkboardCommands.AddTo(app, context, cancellationToken: cancellationToken);
 
         var defaultPaths = new NoePaths(context.ResolveDataDir());
         var backup = services.GetRequiredService<BackupService>();

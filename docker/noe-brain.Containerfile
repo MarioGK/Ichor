@@ -168,6 +168,17 @@ ENV DOTNET_NOLOGO=1
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
 ENV PATH="/app:${PATH}"
 
+RUN printf '%s\n' \
+    '#!/bin/sh' \
+    'set -e' \
+    'if [ -r /secrets/noe-brain.env ]; then' \
+    '    set -a' \
+    '    . /secrets/noe-brain.env' \
+    '    set +a' \
+    'fi' \
+    'exec /app/noe up --bind 0.0.0.0 --port 8080 --data-dir /data "$@"' \
+    > /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh
+
 VOLUME ["/data"]
 WORKDIR /app
 USER 1654:1654
@@ -178,4 +189,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/app/noe", "up", "--bind", "0.0.0.0", "--port", "8080", "--data-dir", "/data"]
+ENTRYPOINT ["/app/entrypoint.sh"]
