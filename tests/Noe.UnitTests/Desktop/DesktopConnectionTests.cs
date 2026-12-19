@@ -10,7 +10,7 @@ public sealed class DesktopCli : IAsyncLifetime
     private readonly string _project = FindProject();
 
     public async Task InitializeAsync() =>
-        await RunAsync(["build", _project, "--output", _output.FullName], null, 0);
+        await RunAsync(["build", _project, "-nr:false", "--output", _output.FullName], null, 0);
 
     public Task DisposeAsync()
     {

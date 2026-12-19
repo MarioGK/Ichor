@@ -8,9 +8,12 @@ using Noe.CodeAlta.Bridge;
 using Noe.Compaction.Transfer;
 using Noe.Contracts.Providers;
 using Noe.Execution.Admission;
+using Noe.GitHub.Ingress;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Sandboxes.Agent37;
 using Noe.Secrets.Service;
+using Noe.Web.Pages.Onboarding;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Hosting;
@@ -26,15 +29,11 @@ public sealed class CodeAltaWebBridgeAdapter(
     IAuthorityLog authority,
     ITransferStore transfers,
     IThreadOwnershipProvider ownership,
-    IServiceProvider services,
-    CodeAltaWebBridgeAdapter.Integrations integrations)
+    IServiceProvider services)
     : INoeLiveChatDispatcher, ILiveSessionEventObserver, INoeRuntimeReadinessProvider, ICodeAltaWorkspaceResolver
 {
-    public sealed record Integrations(bool GitHub, bool Agent37);
-
-    internal static void Register(IServiceCollection services, bool gitHubEnabled, bool agent37Enabled)
+    internal static void Register(IServiceCollection services)
     {
-        services.AddSingleton(new Integrations(gitHubEnabled, agent37Enabled));
         services.AddSingleton<CodeAltaWebBridgeAdapter>();
         services.AddSingleton<INoeLiveChatDispatcher>(sp => sp.GetRequiredService<CodeAltaWebBridgeAdapter>());
         services.AddSingleton<ILiveSessionEventObserver>(sp => sp.GetRequiredService<CodeAltaWebBridgeAdapter>());
@@ -45,13 +44,14 @@ public sealed class CodeAltaWebBridgeAdapter(
     // The dispatcher owns the pump which subscribes this observer. Resolve it only on submission.
     private CodeAltaSessionDispatcher Dispatcher => services.GetRequiredService<CodeAltaSessionDispatcher>();
 
-    public bool IsConfigured => runtime.GetReadiness() is { Started: true, ConfiguredProviders.Count: > 0 };
+    public bool IsConfigured => runtime.GetReadiness().ChatReady;
 
     public string StatusSummary => runtime.GetReadiness() switch
     {
         { Started: false } => "CodeAlta is not running.",
         { ConfiguredProviders.Count: 0 } => "No CodeAlta provider configured. Add a provider key in the vault or environment and restart.",
-        var ready => $"CodeAlta providers: {string.Join(", ", ready.ConfiguredProviders)}",
+        { ChatReady: false } => "CodeAlta has no usable default model. Check provider sign-in, NOE_DEFAULT_PROVIDER and NOE_DEFAULT_MODEL.",
+        var ready => $"CodeAlta configured for {ready.DefaultProvider} ({ready.DefaultModel}).",
     };
 
     public string? GetWorkingDirectory(ThreadId thread) =>
@@ -60,7 +60,7 @@ public sealed class CodeAltaWebBridgeAdapter(
     public async Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct)
     {
         var ready = runtime.GetReadiness();
-        if (!ready.Started || ready.ConfiguredProviders.Count == 0) return new(false, StatusSummary);
+        if (!ready.ChatReady) return new(false, StatusSummary);
         var thread = new ThreadId(request.ThreadId);
         if (!store.TryGetThreadRepository(thread, out var repo) || repo != request.RepoPath
             || repo is not null && !Directory.Exists(repo))
@@ -74,7 +74,7 @@ public sealed class CodeAltaWebBridgeAdapter(
             DateTimeOffset.UtcNow, ct);
         var epoch = await CurrentEpochAsync(thread, ct);
         var decision = await Dispatcher.RunPromptAsync(new(thread, epoch, request.Text,
-            ProviderId: session?.ProviderId ?? ready.ConfiguredProviders[0], CommandId: new(request.MessageId)), ct);
+            ProviderId: session?.ProviderId ?? ready.DefaultProvider, CommandId: new(request.MessageId)), ct);
         return new(decision.Accepted, decision.Reason, decision.CommandId.Value);
     }
 
@@ -105,7 +105,28 @@ public sealed class CodeAltaWebBridgeAdapter(
         var payload = new CodeAltaCommandPayload(Text: text, Target: target);
         var command = ThreadCommand.Create(CommandId.New(), thread, await CurrentEpochAsync(thread, ct), kind.Value,
             delivery, true, JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
-        return (await services.GetRequiredService<ICommandAdmissionService>().AdmitAsync(command, ct)).Accepted;
+        var admission = services.GetRequiredService<ICommandAdmissionService>();
+        var decision = await admission.AdmitAsync(command, ct);
+        if (!decision.Accepted || kind != ThreadCommandKind.Interrupt) return decision.Accepted;
+
+        // Takeover must wait for this exact command's settled receipt, including the actor's target check.
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (true)
+            {
+                var receipt = await admission.GetReceiptAsync(command.CommandId, wait.Token);
+                if (receipt?.ResultJson is { } json)
+                {
+                    var result = JsonSerializer.Deserialize<SessionBridgeResult>(json, NoeJsonConventions.Options);
+                    return result is { Status: SessionBridgeStatus.Accepted } && result.RunId == target.RunId &&
+                        (await Dispatcher.GetStateAsync(thread, wait.Token)) is { Target.RunId: null, Transitioning: false, QueueDraining: false };
+                }
+                await Task.Delay(50, wait.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
     }
 
     // One session object per pump subscription. Branches without a web thread stay in the execution journal.
@@ -158,7 +179,14 @@ public sealed class CodeAltaWebBridgeAdapter(
                 break;
             case ProviderEvent.TurnFailed when !turn.Finished:
             case null when item.Event.Kind == "error" && !turn.Finished:
-                await transcript.RecordErrorAsync(thread, "CodeAlta could not complete this turn. Check the provider and try again.", ct);
+                var failure = item.Event.Detail switch
+                {
+                    "Auth" => "CodeAlta authentication failed. Check the provider API key or sign in again.",
+                    "RateLimited" or "QuotaExhausted" => "The provider rate limit or quota was reached. Try again later.",
+                    "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
+                    _ => "CodeAlta could not complete this turn. Check the provider credentials and model, then try again."
+                };
+                await transcript.RecordErrorAsync(thread, failure, ct);
                 turn.Finished = true;
                 break;
         }
@@ -178,8 +206,22 @@ public sealed class CodeAltaWebBridgeAdapter(
         var netBird = Probe(async token => mesh.Name == "netbird" && (await mesh.GetStatusAsync(token)).Connected);
         var image = Probe(async token => services.GetService<ISandboxSnapshotPipeline>() is { } pipeline
             && (await pipeline.ListSnapshotsAsync(null, token)).Any(s => s.CredentialFreeVerified));
-        return new(new(NetBird: await netBird, Vault: vault.IsReady, Agent37: integrations.Agent37,
-                GitHub: integrations.GitHub, Sqlite: store.IsReady(), GoldenImage: await image),
-            IsConfigured, StatusSummary);
+        var agentConfigured = services.GetService<Agent37ClientOptions>() is { } agentOptions &&
+            await Probe(_ => Task.FromResult(!string.IsNullOrWhiteSpace(agentOptions.ApiKeyProvider?.Invoke())));
+        var agent = Probe(async token => agentConfigured &&
+            await services.GetRequiredService<Agent37ManagementClient>().ListInstancesAsync(token) is not null);
+        var gitHubConfigured = services.GetService<GitHubAppClientOptions>()?.AppId is { Length: > 0 } &&
+            await Probe(async token => !string.IsNullOrWhiteSpace(
+                await services.GetRequiredService<IGitHubAppPrivateKeySource>().GetPrivateKeyPemAsync(token)));
+        var github = Probe(async token => gitHubConfigured &&
+            await services.GetRequiredService<IGitHubHookDeliveryApi>().ListHookDeliveriesAsync(null, 1, token) is not null);
+
+        static string Status(bool configured, bool verified) =>
+            verified ? "verified" : configured ? "configured (verification failed)" : "not configured";
+
+        var checks = new OnboardingReadiness(NetBird: await netBird, Vault: vault.IsReady, Agent37: await agent,
+            GitHub: await github, Sqlite: store.IsReady(), GoldenImage: await image);
+        return new(checks, IsConfigured, $"{StatusSummary} Agent 37 inventory {Status(agentConfigured, checks.Agent37)}. " +
+            $"GitHub delivery API {Status(gitHubConfigured, checks.GitHub)}.");
     }
 }

@@ -23,6 +23,15 @@ internal sealed record PumpResult(NoeSessionCommandResult Receipt, string Output
 
 public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerable<ILiveSessionEventObserver> observers)
 {
+    // Some command failures precede the first run. Deliver those to the live transcript only.
+    internal async ValueTask ReportFailureAsync(ProviderSession session, CommandId commandId, string? code, CancellationToken ct)
+    {
+        var error = new NoeSessionEvent(default, session.NativeSessionId.Value, DateTimeOffset.UtcNow,
+            "error", Detail: code ?? "command_failed");
+        foreach (var observer in observers)
+            await observer.OnEventAsync(new(session, commandId, error, null), ct);
+    }
+
     // One subscription per in-flight turn. Concurrent controls share that subscription.
     internal async Task<PumpResult> RunAsync(INoeSessionActorBridge bridge, ProviderSession session,
         CommandId commandId, Func<CancellationToken, Task<NoeSessionCommandResult>> execute, CancellationToken ct,
@@ -38,6 +47,7 @@ public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerab
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var work = execute(operation.Token);
         var overBudget = false;
+        var reportedFailure = false;
         RunId? described = null;
         try
         {
@@ -48,6 +58,7 @@ public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerab
                 if (!next.IsCompleted || !await next) break;
                 var item = reader.Current;
                 var mapped = projection.Translate(item);
+                reportedFailure |= item.Kind == "error" || mapped is ProviderEvent.TurnFailed;
                 if (mapped is not null)
                 {
                     if (described != mapped.RunId && sink is ExecutionEventSink kernel && model is not null)
@@ -71,6 +82,8 @@ public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerab
             }
             var receipt = await work;
             if (overBudget) receipt = receipt with { Status = NoeSessionCommandStatus.Failed, Code = "branch_budget_exceeded" };
+            if (!reportedFailure && model is not null && receipt.Status is NoeSessionCommandStatus.Failed or NoeSessionCommandStatus.NotFound)
+                await ReportFailureAsync(session, commandId, receipt.Code, ct);
             return new(receipt with { RunId = receipt.RunId ?? projection.Run }, projection.Output, projection.Usage);
         }
         finally

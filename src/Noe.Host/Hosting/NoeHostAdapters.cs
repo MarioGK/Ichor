@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
@@ -102,20 +103,37 @@ internal sealed class UnconfiguredVaultHealthProbe : IVaultHealthProbe
     public bool IsReady => false;
 }
 
-/// <summary>The configured name references an instance secret. Never use the reference itself as an HMAC key.</summary>
-internal sealed class VaultGitHubWebhookSecretSource(NoeConfig config, IVaultService? vault = null) : IGitHubWebhookSecretSource
+/// <summary>Resolve instance secrets on use so onboarding and rotation work after host startup.</summary>
+internal sealed class VaultIntegrationSecrets(NoeConfig config, IVaultService? vault = null)
+    : IGitHubWebhookSecretSource, IGitHubAppPrivateKeySource
 {
     public async ValueTask<IReadOnlyList<byte[]>> GetSecretsAsync(CancellationToken ct)
     {
-        if (vault is null) return [];
+        var secret = await ReadAsync(config.GitHub.WebhookSecret ?? "GITHUB_WEBHOOK_SECRET", bytes => bytes.ToArray(), ct);
+        return secret is { Length: > 0 } ? [secret] : [];
+    }
+
+    public async ValueTask<string> GetPrivateKeyPemAsync(CancellationToken ct) =>
+        await ReadAsync(config.GitHub.PrivateKeySecret ?? "GITHUB_APP_PRIVATE_KEY", Encoding.UTF8.GetString, ct)
+            is { Length: > 0 } pem ? pem : throw new GitHubAppAuthenticationException("GitHub App private key is not configured.");
+
+    // Agent37ClientOptions accepts a synchronous, per-request key provider.
+    public string GetAgent37Key()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return ReadAsync("AGENT37_MANAGEMENT_TOKEN", Encoding.UTF8.GetString, timeout.Token)
+            .AsTask().WaitAsync(timeout.Token).GetAwaiter().GetResult() ?? string.Empty;
+    }
+
+    private async ValueTask<T?> ReadAsync<T>(string name, Func<ReadOnlySpan<byte>, T> decode, CancellationToken ct) where T : class
+    {
+        if (vault is null) return null;
         var actor = new Principal(PrincipalKind.System);
         var entries = await vault.ListAsync(actor, SecretScope.Global, null, ct);
-        if (!entries.IsSuccess || entries.Value.FirstOrDefault(m => m.Name == config.GitHub.WebhookSecret) is not { } key)
-            return [];
-
-        byte[]? secret = null;
-        var read = await vault.ReadAsync(actor, key.Scope, key.ScopeId, key.SecretId, bytes => secret = bytes.ToArray(), ct);
-        return read.IsSuccess && secret is { Length: > 0 } ? [secret] : [];
+        if (!entries.IsSuccess || entries.Value.FirstOrDefault(m => m.Name == name) is not { } key) return null;
+        T? value = null;
+        var read = await vault.ReadAsync(actor, key.Scope, key.ScopeId, key.SecretId, bytes => value = decode(bytes), ct);
+        return read.IsSuccess ? value : null;
     }
 }
 

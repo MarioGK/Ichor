@@ -10,26 +10,32 @@ namespace Noe.CodeAlta.Bridge;
 
 public sealed class CodeAltaProviderConfiguration(CodeAltaBridgeOptions options, IVaultService? vault = null)
 {
-    private sealed record Provider(string Key, string Type, string[] Names, string? Url = null);
+    private sealed record Provider(string Key, string Type, string[] Names, string Model, string? Url = null);
 
+    // The API adapters have no descriptor default and listing models can require network access.
+    // Supply a chat model in memory, leaving discovery and per-turn model overrides enabled.
     private static readonly Provider[] Providers =
     [
-        new("openai", "openai-responses", ["OPENAI_API_KEY"]),
-        new("anthropic", "anthropic", ["ANTHROPIC_API_KEY"]),
-        new("gemini", "google-genai", ["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
-        new("xai", "xai", ["XAI_API_KEY"]),
-        new("mistral", "mistral", ["MISTRAL_API_KEY"]),
-        new("zai", "openai-chat", ["ZAI_API_KEY"], "https://api.z.ai/api/paas/v4/"),
-        new("deepseek", "openai-chat", ["DEEPSEEK_API_KEY"], "https://api.deepseek.com/v1/"),
-        new("openrouter", "openai-chat", ["OPENROUTER_API_KEY"], "https://openrouter.ai/api/v1/"),
+        new("openai", "openai-responses", ["OPENAI_API_KEY"], "gpt-5.4-mini"),
+        new("anthropic", "anthropic", ["ANTHROPIC_API_KEY"], "claude-sonnet-4-6"),
+        new("gemini", "google-genai", ["GEMINI_API_KEY", "GOOGLE_API_KEY"], "gemini-2.5-flash"),
+        new("xai", "xai", ["XAI_API_KEY"], "grok-4.3"),
+        new("mistral", "mistral", ["MISTRAL_API_KEY"], "mistral-small-latest"),
+        new("zai", "openai-chat", ["ZAI_API_KEY"], "glm-5", "https://api.z.ai/api/paas/v4/"),
+        new("deepseek", "openai-chat", ["DEEPSEEK_API_KEY"], "deepseek-v4-flash", "https://api.deepseek.com/v1/"),
+        new("openrouter", "openai-chat", ["OPENROUTER_API_KEY"], "openrouter/auto", "https://openrouter.ai/api/v1/"),
     ];
 
     internal static string? Canonical(string? id) => id?.Trim().ToLowerInvariant() switch
     {
         "google" or "google-genai" => "gemini",
+        "z.ai" => "zai",
         null or "" => null,
         var other => other
     };
+
+    internal static bool HasApiDefault(ModelProviderDescriptor descriptor) => Providers.Any(p =>
+        p.Key == descriptor.ProviderId.Value && p.Type == descriptor.ProviderType && p.Model == descriptor.DefaultModelId);
 
     internal static string Missing(string? provider) =>
         Providers.FirstOrDefault(p => p.Key == provider) is { } known
@@ -57,8 +63,7 @@ public sealed class CodeAltaProviderConfiguration(CodeAltaBridgeOptions options,
             }
             else
             {
-                var lookup = options.EnvironmentLookup ?? Environment.GetEnvironmentVariable;
-                key = provider.Names.Select(lookup).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+                key = provider.Names.Select(options.Lookup).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
             }
 
             if (string.IsNullOrWhiteSpace(key)) continue;
@@ -68,14 +73,24 @@ public sealed class CodeAltaProviderConfiguration(CodeAltaBridgeOptions options,
                 ProviderType = provider.Type,
                 ApiKey = key.Trim(),
                 ApiUrl = provider.Url,
-                Model = Canonical(options.DefaultProvider) == provider.Key ? options.DefaultModel : null
+                Model = options.DefaultProvider == provider.Key ? options.DefaultModel ?? provider.Model : provider.Model
+            });
+        }
+
+        if (options.DefaultProvider == "claude-code")
+        {
+            definitions.Add(new()
+            {
+                ProviderKey = "claude-code", ProviderType = "claude-code",
+                ConfigDir = options.ReadsUserHome ? null : Path.Combine(options.Root, "claude")
             });
         }
 
         return registry =>
         {
             // The upstream builder automatically masks references but not literal credentials.
-            foreach (var definition in definitions) registry.SecretIssued?.Invoke(definition.ApiKey!);
+            foreach (var definition in definitions)
+                if (definition.ApiKey is { } key) registry.SecretIssued?.Invoke(key);
             ConfiguredModelProviderRegistryBuilder.RegisterOrReplaceConfiguredProviders(registry, definitions, options.Root);
             options.ConfigureModelProviders?.Invoke(registry);
         };

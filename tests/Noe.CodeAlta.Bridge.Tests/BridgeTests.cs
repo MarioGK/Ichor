@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using CodeAlta.Agent;
 using CodeAlta.Agent.Runtime;
+using CodeAlta.Catalog;
 using CodeAlta.Orchestration.NoeBridge;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -20,6 +21,7 @@ using Noe.Providers.Routing;
 using Noe.Secrets.Crypto;
 using Noe.Secrets.Service;
 using NSubstitute;
+using ProjectId = Noe.Primitives.ProjectId;
 using static Noe.Execution.Admission.SessionBridgeStatus;
 
 namespace Noe.CodeAlta.Bridge.Tests;
@@ -62,6 +64,109 @@ public sealed class BridgeTests : IDisposable
         var command = ThreadCommand.Create(CommandId.New(), _thread, _epoch, kind, delivery, true,
             JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
         return new(command, _epoch, new(3), command.Lane, 1, null, command.IssuedAt);
+    }
+
+    [Theory]
+    [InlineData("OPENAI_API_KEY", "openai", "gpt-5.4-mini")]
+    [InlineData("ANTHROPIC_API_KEY", "anthropic", "claude-sonnet-4-6")]
+    [InlineData("GOOGLE_API_KEY", "gemini", "gemini-2.5-flash")]
+    [InlineData("GEMINI_API_KEY", "gemini", "gemini-2.5-flash")]
+    [InlineData("XAI_API_KEY", "xai", "grok-4.3")]
+    [InlineData("MISTRAL_API_KEY", "mistral", "mistral-small-latest")]
+    [InlineData("ZAI_API_KEY", "zai", "glm-5")]
+    [InlineData("DEEPSEEK_API_KEY", "deepseek", "deepseek-v4-flash")]
+    [InlineData("OPENROUTER_API_KEY", "openrouter", "openrouter/auto")]
+    public async Task BuiltInFirstTurnUsesTheConfiguredProviderWithoutAnExplicitModel(string variable, string key, string model)
+    {
+        await using var services = Services(new()
+        {
+            DataDir = _root, EnvironmentLookup = name => name == variable ? "offline-test-key" : null,
+            // Keep the real in-memory descriptor. Replace only the executor to avoid external requests.
+            ConfigureModelProviders = registry => _executor.Register(registry, Assert.Single(registry.ListProviders()))
+        });
+        var result = await services.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(), Token);
+        Assert.True(result.Status == Accepted, result.ToString());
+        var ready = services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness();
+        Assert.True(ready.ChatReady);
+        Assert.Equal(key, ready.DefaultProvider);
+        Assert.Equal(model, ready.DefaultModel);
+        Assert.Equal(model, _executor.Last!.ModelId);
+        Assert.Equal(model, (await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(_thread, Token))!.ModelId);
+    }
+
+    [Theory]
+    [InlineData("claude-code", "sonnet")]
+    [InlineData("codex-cli", "codex-test")]
+    [InlineData("openai-compatible", "local-chat")]
+    public async Task CatalogProvidesFirstModelWhenDescriptorHasNone(string key, string model)
+    {
+        _executor.Models = [new(model), new("second")];
+        await using var services = Services(new()
+        {
+            DataDir = _root, EnvironmentLookup = _ => null,
+            ConfigureModelProviders = registry => _executor.Register(registry, new(new(key), key))
+        });
+        var result = await services.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(), Token);
+        Assert.True(result.Status == Accepted, result.ToString());
+        Assert.Equal(model, services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().DefaultModel);
+        Assert.Equal(model, _executor.Last!.ModelId);
+    }
+
+    [Fact]
+    public async Task EmptyCatalogDoesNotMakeChatReadyAndRejectionReachesObserver()
+    {
+        await using var services = Services(new()
+        {
+            DataDir = _root, DefaultProvider = "empty", EnvironmentLookup = _ => null,
+            ConfigureModelProviders = registry => _executor.Register(registry, new(new("empty"), "Empty"))
+        });
+        var result = await services.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(), Token);
+        Assert.Equal(Failed, result.Status);
+        Assert.False(services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().ChatReady);
+        Assert.Equal("error", Assert.Single(_events.Live).Event.Kind);
+        Assert.Equal(0, _executor.Calls);
+        var explicitModel = await services.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(model: "manual"), Token);
+        Assert.Equal(Accepted, explicitModel.Status);
+        Assert.Equal("manual", _executor.Last!.ModelId);
+    }
+
+    [Fact]
+    public async Task FirstTurnPrefersTheProviderCatalogWhenTheFallbackIsNotOffered()
+    {
+        _executor.Models = [new("available-chat")];
+        await using var services = Services(new()
+        {
+            DataDir = _root, EnvironmentLookup = name => name == "ZAI_API_KEY" ? "offline-test-key" : null,
+            ConfigureModelProviders = registry => _executor.Register(registry, Assert.Single(registry.ListProviders()))
+        });
+        var result = await services.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(), Token);
+        Assert.Equal(Accepted, result.Status);
+        Assert.Equal("available-chat", _executor.Last!.ModelId);
+        Assert.Equal("available-chat", services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().DefaultModel);
+    }
+
+    [Fact]
+    public async Task EnvironmentDefaultsSelectTheRequestedProviderAndModel()
+    {
+        await using var services = Services(new()
+        {
+            DataDir = _root,
+            EnvironmentLookup = name => name switch
+            {
+                "OPENAI_API_KEY" or "GOOGLE_API_KEY" => "offline-test-key",
+                "NOE_DEFAULT_PROVIDER" => "google-genai",
+                "NOE_DEFAULT_MODEL" => " custom-model ",
+                _ => null
+            },
+            ConfigureModelProviders = registry =>
+            {
+                foreach (var provider in registry.ListProviders()) _executor.Register(registry, provider);
+            }
+        });
+        var result = await services.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(), Token);
+        Assert.Equal(Accepted, result.Status);
+        Assert.Equal("gemini", (await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(_thread, Token))!.ProviderId);
+        Assert.Equal("custom-model", _executor.Last!.ModelId);
     }
 
     [Fact]
@@ -153,6 +258,61 @@ public sealed class BridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task ResumeReopensTheMappedJournalAndRejectsForeignSessionIds()
+    {
+        await using var services = Services();
+        var dispatcher = services.GetRequiredService<CodeAltaSessionDispatcher>();
+        var first = await dispatcher.SubmitAsync(Command(), Token);
+        var store = services.GetRequiredService<CodeAltaThreadSessionStore>();
+        Assert.Equal(_thread, await store.FindNoeThreadIdBySessionId(Guid.Parse(first.SessionId), Token));
+        Assert.Null(await store.FindNoeThreadIdBySessionId(Guid.NewGuid(), Token));
+        Assert.Equal(Accepted, (await dispatcher.SubmitAsync(Command(ThreadCommandKind.Detach), Token)).Status);
+
+        AdmittedCommand Resume(string session)
+        {
+            var resume = new UpstreamResumeRecord(session, "resume-id", DateTimeOffset.UtcNow, "test", 1, "test:offline", "limit");
+            var input = ThreadCommand.Create(UpstreamResumeImporter.CommandIdFor(session, resume.ResumeId), _thread, _epoch,
+                ThreadCommandKind.Turn, DeliveryMode.Queue, false, JsonSerializer.Serialize(resume, NoeJsonConventions.Options), resume.ResumeAt);
+            return new(input, _epoch, new(3), input.Lane, 1, null, input.IssuedAt);
+        }
+        Assert.Equal(NotFound, (await dispatcher.SubmitAsync(Resume(Guid.NewGuid().ToString("D")), Token)).Status);
+        var completed = await dispatcher.SubmitAsync(Resume(first.SessionId), Token);
+        Assert.True(completed.Status == Accepted, completed.ToString());
+        Assert.Equal(first.SessionId, completed.SessionId);
+        Assert.Equal(2, _executor.Calls);
+        Assert.Contains(_executor.Last!.Conversation, m => m.Role == AgentConversationRole.Assistant);
+        Assert.Contains(_executor.Last.Conversation.SelectMany(m => m.Parts).OfType<AgentMessagePart.Text>(),
+            part => part.Value.Contains("[CodeAlta resume]"));
+    }
+
+    [Fact]
+    public async Task PendingResumeUsesTheOwningNoeThreadForAdmissionAfterRestart()
+    {
+        string session;
+        await using (var original = Services())
+            session = (await original.GetRequiredService<ISessionBridgeDispatcher>().SubmitAsync(Command(), Token)).SessionId;
+        var catalog = new CatalogOptions { GlobalRoot = Path.Combine(_root, "codealta") };
+        await using (var db = ApplicationDatabase.Create(catalog))
+        {
+            var pending = new SessionResumeRecord(session, "scheduled", DateTimeOffset.UtcNow.AddMinutes(-1),
+                "test", 1, "test:offline", "limit");
+            Assert.True(await new SessionResumeStore(db).SaveAsync(pending, Token));
+        }
+
+        await using var restarted = Services();
+        var dispatcher = restarted.GetRequiredService<ISessionBridgeDispatcher>();
+        var resume = Assert.Single(await dispatcher.ExportPendingResumesAsync(Token));
+        Assert.Equal(_thread.Value, resume.SessionId);
+        var input = ThreadCommand.Create(UpstreamResumeImporter.CommandIdFor(resume.SessionId, resume.ResumeId),
+            new(resume.SessionId), _epoch, ThreadCommandKind.Turn, DeliveryMode.Queue, false,
+            JsonSerializer.Serialize(resume, NoeJsonConventions.Options), resume.ResumeAt);
+        var result = await dispatcher.SubmitAsync(new(input, _epoch, new(3), input.Lane, 1, null, input.IssuedAt), Token);
+        Assert.Equal(Accepted, result.Status);
+        Assert.Equal(session, result.SessionId);
+        Assert.Equal(resume, Assert.Single(await dispatcher.ExportPendingResumesAsync(Token)));
+    }
+
+    [Fact]
     public async Task RequestedModelAndRunReachTheExecutionKernel()
     {
         var attempts = new InMemoryRunAttemptStore();
@@ -209,6 +369,18 @@ public sealed class BridgeTests : IDisposable
             FanOutIsolation.Fresh, null, [], [], false, 1);
         var context = new BranchRunContext(RequestId.New(), WorkItemId.New(), ProjectId.New(), spec, ThreadId.New(),
             _root, null, route, new([], [], [], 0), spec.Prompt, false, 1, 1, _epoch, 1, null);
+        var runtime = services.GetRequiredService<CodeAltaRuntimeHostedService>();
+        var mappings = services.GetRequiredService<CodeAltaThreadSessionStore>();
+        var compaction = services.GetRequiredService<ICompactionSessionSource>();
+        for (var i = 0; i < 5; i++)
+        {
+            var branch = context with { ThreadId = ThreadId.New() };
+            var completed = await runner.RunAsync(branch, Token);
+            Assert.True(completed.Succeeded, completed.ErrorMessage);
+            Assert.Equal(0, runtime.GetReadiness().ActiveSessionCount);
+            Assert.Null(await compaction.GetCurrentAsync(branch.ThreadId, Token));
+            Assert.NotNull((await mappings.GetAsync(branch.ThreadId, Token))?.LastRunId);
+        }
         var answer = await runner.RunAsync(context, Token);
         Assert.True(answer.Succeeded, answer.ErrorMessage);
         Assert.Equal("answer", answer.OutputText);
@@ -231,6 +403,7 @@ public sealed class BridgeTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(Token));
         Assert.True(_executor.Stopped.Task.IsCompleted);
         var store = services.GetRequiredService<CodeAltaThreadSessionStore>();
+        Assert.Equal(0, runtime.GetReadiness().ActiveSessionCount);
         Assert.NotEqual((await store.GetAsync(child.ThreadId, Token))!.SessionId, (await store.GetAsync(context.ThreadId, Token))!.SessionId);
     }
 
@@ -271,7 +444,7 @@ public sealed class BridgeTests : IDisposable
         Assert.Equal(Failed, response.Status);
         Assert.Contains("OPENAI_API_KEY", response.Code);
         Assert.Null(await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(_thread, Token));
-        Assert.Empty(_events.Live);
+        Assert.Equal("error", Assert.Single(_events.Live).Event.Kind);
     }
 
     [Fact]
@@ -345,7 +518,7 @@ public sealed class BridgeTests : IDisposable
         public ValueTask RecordFactAsync(RunFact fact, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private sealed class Executor : IModelProviderTurnExecutor
+    private sealed class Executor : IModelProviderTurnExecutor, IModelProviderModelCatalog
     {
         public bool Hold;
         public bool Fail;
@@ -354,12 +527,19 @@ public sealed class BridgeTests : IDisposable
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal void Register(ModelProviderRegistry registry)
+        internal IReadOnlyList<AgentModelInfo> Models { get; set; } = [];
+
+        public Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(ModelProviderRuntimeDescriptor provider,
+            CancellationToken cancellationToken = default) => Task.FromResult(Models);
+
+        internal void Register(ModelProviderRegistry registry) =>
+            Register(registry, new(new("test"), "Test") { DefaultModelId = "offline" });
+
+        internal void Register(ModelProviderRegistry registry, ModelProviderDescriptor descriptor)
         {
-            var descriptor = new ModelProviderDescriptor(new("test"), "Test") { DefaultModelId = "offline" };
             registry.RegisterOrReplace(descriptor, () => new AgentModelProviderRuntime(descriptor, new()
             {
-                ProtocolFamily = "test", ProviderKey = "test", DisplayName = "Test",
+                ProtocolFamily = "test", ProviderKey = descriptor.ProviderId.Value, DisplayName = descriptor.DisplayName,
                 TransportKind = AgentTransportKind.OpenAIResponses
             }, this));
         }

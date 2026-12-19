@@ -23,7 +23,7 @@ public sealed class CodeAltaBranchRunner(CodeAltaSessionDispatcher dispatcher, F
         var prompt = context.ScopedContext.Render() + context.Prompt;
         var result = await dispatcher.SendAsync(new(context.ThreadId, context.OwnerEpoch, prompt, route.Endpoint,
             route.Wire.WireModelId, Foreground: false), default, folder, lifetime.Token,
-            new(null, route.Limits.MaxTokens, limits.MaxTotalCostUsd, limits.DefaultBranchTimeout));
+            new(null, route.Limits.MaxTokens, limits.MaxTotalCostUsd, limits.DefaultBranchTimeout), isolated: true);
         var usage = result.Usage;
         var overBudget = usage.Output > route.Limits.MaxTokens || usage.CostUsd > limits.MaxTotalCostUsd;
         var success = result.Receipt.Status == Accepted && !overBudget;

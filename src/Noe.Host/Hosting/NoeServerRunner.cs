@@ -105,7 +105,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     public const string IncarnationFileName = "node-incarnation";
 
     private static readonly string[] RootStaticAssetPrefixes =
-        ["/css/", "/js/", "/fonts/", "/icons/", "/manifest.webmanifest", "/sw.js", "/offline.html"];
+        ["/css/", "/js/", "/fonts/", "/icons/", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
     private static readonly string[] LoopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
 
@@ -230,6 +230,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             services.AddNoeIdentitySessions(configureGuards: guards =>
             {
                 guards.AllowAnonymousLoopbackDemo = true;
+                guards.StaticPathPrefixes.Add("/favicon.ico");
                 AddLoopbackHosts(guards, privateEndpoint.Port);
             });
             services.AddNoeMultiplayer();
@@ -399,18 +400,21 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         getEnvironmentVariable ??= Environment.GetEnvironmentVariable;
         var paths = NoePaths.FromConfig(config);
         var webhookSecret = getEnvironmentVariable("NOE_GITHUB_WEBHOOK_SECRET");
-        var gitHubEnabled = IsGitHubEnabled(config) || !string.IsNullOrWhiteSpace(webhookSecret);
+        var agent37ApiKey = getEnvironmentVariable(Agent37ApiKeyVariable);
 
         var app = NoeHostBuilder.CreateWebApplication(args ?? [], config, services =>
-            AddProductionServices(services, config, paths, identity, gitHubEnabled, webhookSecret,
+            AddProductionServices(services, config, paths, identity, agent37ApiKey, webhookSecret,
                 getEnvironmentVariable, configureModelProviders));
+
+        if (string.IsNullOrWhiteSpace(agent37ApiKey) && app.Services.GetService<Agent37ClientOptions>() is { } agent37)
+            agent37.ApiKeyProvider = app.Services.GetRequiredService<VaultIntegrationSecrets>().GetAgent37Key;
 
         foreach (var warning in GetHostAllowListWarnings(config))
         {
             LogHostAllowListWarning(app.Logger, warning);
         }
 
-        MapPipeline(app, mapGitHubWebhook: gitHubEnabled);
+        MapPipeline(app, mapGitHubWebhook: app.Services.GetService<GitHubIngressOptions>() is not null);
         return app;
     }
 
@@ -440,10 +444,9 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     }
 
     private static void AddProductionServices(IServiceCollection services, NoeConfig config, NoePaths paths,
-        NoeNodeIdentity identity, bool gitHubEnabled, string? webhookSecret, Func<string, string?> getEnvironmentVariable,
+        NoeNodeIdentity identity, string? agent37ApiKey, string? webhookSecret, Func<string, string?> getEnvironmentVariable,
         Action<ModelProviderRegistry>? configureModelProviders)
     {
-        var agent37ApiKey = getEnvironmentVariable(Agent37ApiKeyVariable);
         var root = paths.Root;
         var localPeer = identity.PeerId;
         var incarnation = identity.ToPeerIncarnation();
@@ -477,7 +480,9 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         var masterKey = getEnvironmentVariable("NOE_VAULT_MASTER_KEY");
         var auto = getEnvironmentVariable("NOE_VAULT_AUTO_KEY");
         var autoKey = auto == "1" || string.Equals(auto, "true", StringComparison.OrdinalIgnoreCase);
-        if (autoKey || !string.IsNullOrWhiteSpace(keyFile) || !string.IsNullOrWhiteSpace(masterKey))
+        var hasVault = autoKey || !string.IsNullOrWhiteSpace(keyFile) || !string.IsNullOrWhiteSpace(masterKey);
+        services.AddSingleton<VaultIntegrationSecrets>();
+        if (hasVault)
         {
             services.AddSingleton<ISecretRedactor, VaultServiceSecretRedactor>();
             services.AddNoeProductionVault(o =>
@@ -499,10 +504,12 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             DataDir = root,
             DefaultWorkspaceRoot = Path.Combine(root, "workspaces"),
             EnvironmentLookup = getEnvironmentVariable,
+            DefaultProvider = getEnvironmentVariable("NOE_DEFAULT_PROVIDER"),
+            DefaultModel = getEnvironmentVariable("NOE_DEFAULT_MODEL"),
             ReadsUserHome = string.Equals(getEnvironmentVariable("NOE_CODEALTA_READ_USER_HOME"), "1", StringComparison.OrdinalIgnoreCase),
             ConfigureModelProviders = configureModelProviders,
         });
-        CodeAltaWebBridgeAdapter.Register(services, gitHubEnabled, !string.IsNullOrWhiteSpace(agent37ApiKey));
+        CodeAltaWebBridgeAdapter.Register(services);
         services.AddNoeLiveProjections(paths.MainDatabase);
         services.AddNoeProductionShareSnapshots(root);
         services.AddNoeIdentitySessions(configureGuards: guards => ConfigureProductionGuards(guards, config));
@@ -560,7 +567,8 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         services.AddNoeSqlitePlacementPersistence();
         services.AddNoeSandboxSnapshotsSqlite();
         services.TryAddSingleton<ISandboxDrainHook, UnconfiguredSandboxDrainHook>();
-        if (string.IsNullOrWhiteSpace(agent37ApiKey))
+        var enableAgent37 = hasVault || !string.IsNullOrWhiteSpace(agent37ApiKey);
+        if (!enableAgent37)
         {
             // No Agent 37: the lifecycle arbiter still needs a managed provider and a heartbeat; both refuse everything.
             services.TryAddKeyedSingleton<ISandboxProvider>("managed", static (_, _) => new UnconfiguredSandboxProvider());
@@ -568,13 +576,13 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         }
 
         services.AddNoeSandboxLifecycle(agent37Provider);
-        if (!string.IsNullOrWhiteSpace(agent37ApiKey))
+        if (enableAgent37)
         {
-            var apiKey = agent37ApiKey;
             services.AddNoeAgent37(o =>
             {
                 o.Provider = agent37Provider;
-                o.ApiKeyProvider = () => apiKey;
+                // A vault-backed delegate is bound to the application service provider after Build.
+                o.ApiKeyProvider = () => agent37ApiKey ?? string.Empty;
             });
         }
 
@@ -599,12 +607,13 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         services.AddNoeProviders();
 
         // GitHub (conditional).
-        if (gitHubEnabled)
+        if (hasVault || IsGitHubEnabled(config) || !string.IsNullOrWhiteSpace(webhookSecret))
         {
             services.TryAddSingleton<IFreezeStateProvider, HostFreezeStateProvider>();
             services.TryAddSingleton<IMergeContextProvider, HostMergeContextProvider>();
-            if (string.IsNullOrWhiteSpace(webhookSecret) && !string.IsNullOrWhiteSpace(config.GitHub.WebhookSecret))
-                services.AddSingleton<IGitHubWebhookSecretSource, VaultGitHubWebhookSecretSource>();
+            if (string.IsNullOrWhiteSpace(webhookSecret))
+                services.AddSingleton<IGitHubWebhookSecretSource>(sp => sp.GetRequiredService<VaultIntegrationSecrets>());
+            services.AddSingleton<IGitHubAppPrivateKeySource>(sp => sp.GetRequiredService<VaultIntegrationSecrets>());
             services.AddNoeGitHubIngress(
                 ingress =>
                 {
@@ -616,7 +625,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
                     ingress.RequirePublicListener = !string.IsNullOrEmpty(config.Web.PublicListen);
                     ingress.IsPublicListener = static context => context.TryGetNoeListener() == NoeListenerKind.PublicWebhook;
 
-                    // No App private key source is wired yet, so a startup pass could only fail against the API.
+                    // The onboarding wizard may supply the credentials after startup.
                     ingress.ReconcileOnStartup = false;
                 },
                 client =>
@@ -756,6 +765,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// </summary>
     private static void ConfigureProductionGuards(NoeHostGuardOptions guards, NoeConfig config)
     {
+        guards.StaticPathPrefixes.Add("/favicon.ico");
         var web = config.Web;
         var privateEndpoint = NoeListenEndpoint.Parse(web.PrivateListen);
         AddHost(guards.AllowedHosts, web.PrivateHostname);
@@ -904,6 +914,12 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         {
             StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
         }
+
+        app.MapMethods("/favicon.ico", [HttpMethods.Get, HttpMethods.Head], () =>
+        {
+            var icon = app.Environment.WebRootFileProvider.GetFileInfo(WebStaticAssetsBase + "/icons/icon.svg");
+            return Results.Stream(icon.CreateReadStream(), "image/svg+xml");
+        });
 
         app.UseStaticFiles(new StaticFileOptions
         {
