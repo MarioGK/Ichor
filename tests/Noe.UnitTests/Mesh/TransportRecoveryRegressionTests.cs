@@ -111,7 +111,7 @@ public sealed partial class PeerTransportAndReplicationTests
             await resume.Task.WaitAsync(stop.Token);
         });
         await using var sender = new LogicalPeerTransport(local, remote, network.RegisterNode(local),
-            options: new PeerTransportOptions { InitialReconnectDelay = TimeSpan.FromMilliseconds(1) });
+            options: new PeerTransportOptions { InitialReconnectDelay = TimeSpan.FromMilliseconds(50) });
         var (client, server) = network.CreateChannelPair(local, remote, 1);
         Assert.True(await sender.AttachChannelAsync(client));
         await sender.SendAsync(MakeEnvelope(local, 1, PeerStream.Rpc, "pending"), stop.Token);

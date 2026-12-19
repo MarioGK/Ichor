@@ -1223,6 +1223,17 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 sendAck = ReferenceEquals(_activeSession, session);
             }
 
+            if (!alreadySeen)
+            {
+                if (frame.TraceParent is not null)
+                {
+                    Volatile.Write(ref _lastReceivedTraceParent, frame.TraceParent);
+                    RecordTraceParent(frame.DedupeKey, frame.TraceParent);
+                }
+
+                Interlocked.Increment(ref _receivedFrames);
+            }
+
             inboundWaiter?.TrySetResult();
 
             // Re-ack duplicates on the active session so the sender can clear its window.
@@ -1245,13 +1256,6 @@ public sealed class LogicalPeerTransport : IPeerTransport
                 return;
             }
 
-            if (frame.TraceParent is not null)
-            {
-                Volatile.Write(ref _lastReceivedTraceParent, frame.TraceParent);
-                RecordTraceParent(frame.DedupeKey, frame.TraceParent);
-            }
-
-            Interlocked.Increment(ref _receivedFrames);
             // Non-blocking diagnostic fan-out: an undrained wire-frame consumer must never stall receive/ACK loops.
             _inboundWireFrames.Writer.TryWrite(frame);
         }

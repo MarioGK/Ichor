@@ -253,6 +253,8 @@ public sealed class ModeBRaftAuthorityTests
 
         foreach (var voter in cluster.Voters)
         {
+            while (voter.Projection.Applied.Count < commits.Count)
+                await Task.Delay(5, ct);
             Assert.Equal(commits.Select(c => c.Index), voter.Projection.Applied);
             Assert.Equal(commits[^1].Index, voter.Log.AppliedProjectionIndex);
         }

@@ -158,13 +158,13 @@ jobs:
         run: dotnet test tests/Noe.CodeAlta.Bridge.Tests/Noe.CodeAlta.Bridge.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=bridge-tests.trx"
 
       - name: Run Unit tests
-        run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build --logger "trx;LogFileName=unit-tests.trx"
+        run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build --logger "trx;LogFileName=unit-tests.trx" -- xUnit.MaxParallelThreads=2
 
       - name: Run Web tests
-        run: dotnet test tests/Noe.Web.Tests/Noe.Web.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=web-tests.trx"
+        run: dotnet test tests/Noe.Web.Tests/Noe.Web.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=web-tests.trx" -- xUnit.MaxParallelThreads=2
 
       - name: Run Events tests
-        run: dotnet test tests/Noe.Events.Tests/Noe.Events.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=events-tests.trx"
+        run: dotnet test tests/Noe.Events.Tests/Noe.Events.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=events-tests.trx" -- xUnit.MaxParallelThreads=2
 
       - name: Run Replay tests
         run: dotnet test tests/Noe.ReplayTests/Noe.ReplayTests.csproj --configuration Release --no-build --logger "trx;LogFileName=replay-tests.trx"
