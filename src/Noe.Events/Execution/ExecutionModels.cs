@@ -67,6 +67,10 @@ public sealed record HandlerVersionRecord
         DefaultRouting, TypeChecked, 0, UpdatedAt);
 
     /// <summary>Compile <paramref name="scriptSource"/> and derive the version's digests, manifest and subscriptions.</summary>
+    /// <param name="limits">
+    /// The limits registration runs under (the executor's configured <see cref="DurableEventsOptions.Limits"/>);
+    /// <see cref="EventRuntimeLimits.Default"/> when omitted.
+    /// </param>
     /// <exception cref="EventScriptCompileException">The script does not compile.</exception>
     /// <exception cref="ResourceLimitExceededException">Registering the script's handlers exceeded a runtime limit.</exception>
     public static HandlerVersionRecord FromScript(
@@ -77,10 +81,11 @@ public sealed record HandlerVersionRecord
         EventHandlerStatus status,
         DateTimeOffset now,
         EventHandlerSource source = EventHandlerSource.Repository,
+        EventRuntimeLimits? limits = null,
         CancellationToken cancellationToken = default)
     {
         var script = ExecutionScripts.Compile(scriptSource);
-        var registrations = ExecutionScripts.Register(script, cancellationToken);
+        var registrations = ExecutionScripts.Register(script, limits, cancellationToken);
         var filters = new List<EventFilter>();
         foreach (var registration in registrations.Registrations)
         {
@@ -457,6 +462,10 @@ public sealed class DurableEventsOptions
         ArgumentOutOfRangeException.ThrowIfLessThan(ForeignItemRetryAfter, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(WorkerIdleDelay, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(WorkerFaultBackoff, TimeSpan.Zero);
+
+        // The hosted worker sleeps with Task.Delay, which takes at most uint.MaxValue - 1 milliseconds (FX-EVSEC4 L2).
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(WorkerIdleDelay, EventRuntimeLimits.MaxTimerDelay);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(WorkerFaultBackoff, EventRuntimeLimits.MaxTimerDelay);
     }
 }
 
@@ -687,7 +696,11 @@ internal static class ExecutionScripts
 {
     private const int MaxCachedScripts = 256;
     private static readonly ConcurrentDictionary<string, CompiledEventScript> Cache = new(StringComparer.Ordinal);
-    private static readonly NoeEventRuntime Registrar = new(new RegistrationOnlyBridge(), new DurableCallLedger(new InMemoryCallStore()));
+    private static readonly RegistrationOnlyBridge RegistrationBridge = new();
+
+    // Registration makes no host call and opens no ledger session: one ledger serves every registrar.
+    private static readonly DurableCallLedger RegistrationLedger = new(new InMemoryCallStore());
+    private static readonly NoeEventRuntime DefaultRegistrar = new(RegistrationBridge, RegistrationLedger);
 
     /// <summary>Compile a registered handler version's script (cached by source digest).</summary>
     public static CompiledEventScript Compile(string source)
@@ -708,9 +721,14 @@ internal static class ExecutionScripts
         return Cache.GetOrAdd(digest, compiled);
     }
 
-    /// <summary>Collect registrations without any host call (bounded like a run: limits, wall time, cancellation).</summary>
-    public static HandlerRegistrationSet Register(CompiledEventScript script, CancellationToken cancellationToken = default) =>
-        Registrar.Register(script, cancellationToken);
+    /// <summary>
+    /// Collect registrations without any host call, bounded like a run by <paramref name="limits"/> (the executor's
+    /// configured <see cref="DurableEventsOptions.Limits"/>; <see cref="EventRuntimeLimits.Default"/> when null): slices,
+    /// statements, memory, CPU, <see cref="EventRuntimeLimits.MaxRegistrationTime"/> and cancellation (FX-EVSEC4 L1).
+    /// </summary>
+    public static HandlerRegistrationSet Register(CompiledEventScript script, EventRuntimeLimits? limits, CancellationToken cancellationToken = default) =>
+        (limits is null || ReferenceEquals(limits, EventRuntimeLimits.Default) ? DefaultRegistrar : new NoeEventRuntime(RegistrationBridge, RegistrationLedger, limits))
+            .Register(script, cancellationToken);
 
     public static Sha256Digest ScriptDigest(CompiledEventScript script) => new(script.ScriptSha256);
 

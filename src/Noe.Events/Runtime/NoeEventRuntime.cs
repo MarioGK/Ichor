@@ -358,8 +358,10 @@ public sealed class NoeEventRuntime
             engine.SetValue("__noe_ops__", OpsJson);
 
             // The largest single allocation a guarded intrinsic may make (FX-EVSEC3 M1): one no slice of this run could
-            // ever hold is refused with a RangeError before anything is allocated.
-            engine.SetValue("__noe_alloc_limit__", (double)Math.Min(_limits.MemoryBytesPerSlice, _limits.MaxAllocatedBytes));
+            // ever hold is refused with a RangeError before anything is allocated. The most values a metered native
+            // iteration may collect (FX-EVSEC4 B1), and the host halves of the guards (FX-EVSEC4 M1). The prelude captures
+            // them and deletes the globals before any script runs.
+            FacadePrelude.Install(engine, Math.Min(_limits.MemoryBytesPerSlice, _limits.MaxAllocatedBytes), _limits.MaxArraySize);
             return engine;
         }
 
@@ -717,7 +719,9 @@ public sealed class NoeEventRuntime
             return SaturatingAdd(_sliceAllocCarried, Math.Max(0, current - _sliceAllocBase));
         }
 
-        // Called on the engine thread before every statement (an exact, never amortized constraint).
+        // Called on the engine thread before every statement (an exact, never amortized constraint). The prelude makes
+        // every native loop over an iterator step through a script function (FX-EVSEC4 B1), so this also runs between
+        // any two steps of Promise.all, a typed array built from an iterable, a Set method and the like.
         private void CheckActivity()
         {
             if (_pendingAbort is { } pending)

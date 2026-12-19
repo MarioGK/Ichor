@@ -1211,6 +1211,51 @@ on("custom.trigger", async () => {
     }
 
     [Fact]
+    public async Task PublishingAStatementFreePromiseLoop_HonorsTheConfiguredRegistrationTime()
+    {
+        // FX-EVSEC4 L1: registration ran under EventRuntimeLimits.Default whatever DurableEventsOptions.Limits said, so the
+        // default slice cap stopped this loop instead of the configured 300 ms registration bound.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(configure: options =>
+        {
+            options.Limits = options.Limits with
+            {
+                MaxSlicesPerRun = int.MaxValue,
+                MaxCpuTime = TimeSpan.FromHours(1),
+                MaxAllocatedBytes = long.MaxValue,
+                MaxRegistrationTime = TimeSpan.FromMilliseconds(300),
+            };
+        });
+
+        var ex = await Assert.ThrowsAsync<ResourceLimitExceededException>(() =>
+            Task.Run(() => Executor.PublishVersionAsync(Release, Project, ReleaseScript(extra: PromiseLoop), activate: true).AsTask()).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal("MaxRegistrationTime", ex.Limit);
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_versions"));
+    }
+
+    [Fact]
+    public async Task PublishingWithATightConfiguredSliceCap_IsRefusedByThatCap()
+    {
+        // FX-EVSEC4 L1: a registration pass that queues more promise jobs than the configured MaxSlicesPerRun is refused.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync(configure: options => options.Limits = options.Limits with { MaxSlicesPerRun = 5 });
+        const string awaits = "for (let i = 0; i < 20; i++) { Promise.resolve(i).then((v) => v); }";
+
+        var ex = await Assert.ThrowsAsync<ResourceLimitExceededException>(() =>
+            Task.Run(() => Executor.PublishVersionAsync(Release, Project, ReleaseScript(extra: awaits), activate: true).AsTask()).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal("MaxSlicesPerRun", ex.Limit);
+        Assert.Equal(0L, await CountAsync("SELECT count(*) FROM handler_versions"));
+
+        // Under the default cap the same script registers.
+        await _stack.DisposeAsync();
+        _stack = await OpenAsync();
+        await Executor.PublishVersionAsync(Release, Project, ReleaseScript(extra: awaits), activate: true);
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM handler_versions"));
+    }
+
+    [Fact]
     public async Task HostStoppingDuringTheItemsLastAttempt_InterruptsTheRunVisibly()
     {
         // M2: the cancel path nacked the last attempt (which dead-letters it) and left the run Running with nothing to move it.
@@ -1469,6 +1514,10 @@ on("custom.trigger", async () => {
     [InlineData("limits-slices-zero", "MaxSlicesPerRun")]
     [InlineData("limits-statements-max", "MaxStatementsPerSlice")]
     [InlineData("limits-regex-zero", "RegexTimeout")]
+    [InlineData("limits-wall-60-days", "MaxWallTime")]
+    [InlineData("limits-registration-60-days", "MaxRegistrationTime")]
+    [InlineData("worker-idle-60-days", "WorkerIdleDelay")]
+    [InlineData("worker-backoff-60-days", "WorkerFaultBackoff")]
     public void InvalidOptions_AreRefusedWhenTheExecutorIsRegistered(string invalid, string parameter)
     {
         // L3: a lease shorter than an execution and its drain re-delivers an item to a second worker mid-run.
@@ -1493,6 +1542,21 @@ on("custom.trigger", async () => {
                     break;
                 case "limits-regex-zero":
                     options.Limits = options.Limits with { RegexTimeout = TimeSpan.Zero };
+                    break;
+
+                // FX-EVSEC4 L2: past uint.MaxValue - 1 ms, CancelAfter and Task.Delay throw at run time instead of here.
+                case "limits-wall-60-days":
+                    options.Limits = options.Limits with { MaxWallTime = TimeSpan.FromDays(60) };
+                    options.LeaseVisibility = TimeSpan.FromDays(70);
+                    break;
+                case "limits-registration-60-days":
+                    options.Limits = options.Limits with { MaxRegistrationTime = TimeSpan.FromDays(60) };
+                    break;
+                case "worker-idle-60-days":
+                    options.WorkerIdleDelay = TimeSpan.FromDays(60);
+                    break;
+                case "worker-backoff-60-days":
+                    options.WorkerFaultBackoff = TimeSpan.FromDays(60);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(invalid), invalid, null);
