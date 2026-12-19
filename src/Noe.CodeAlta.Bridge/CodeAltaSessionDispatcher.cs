@@ -54,8 +54,15 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
     {
         var host = await runtime.GetHostAsync(ct);
         var resumes = await host.NoeBridge!.ExportPendingResumesAsync(ct);
-        return resumes.Select(r => new UpstreamResumeRecord(r.SessionId, r.ResumeId, r.ResumeAt,
-            r.ProviderKey, r.Attempt, r.From, r.Reason)).ToArray();
+        // The importer uses SessionId as the Noe ownership/ordering key. Never admit a journal under another thread.
+        var mapped = new List<UpstreamResumeRecord>();
+        foreach (var resume in resumes)
+        {
+            if (!Guid.TryParse(resume.SessionId, out var id) || await store.FindNoeThreadIdBySessionId(id, ct) is not { } thread)
+                throw new InvalidOperationException("Pending CodeAlta resume has no Noe thread mapping.");
+            mapped.Add(new(thread.Value, resume.ResumeId, resume.ResumeAt, resume.ProviderKey, resume.Attempt, resume.From, resume.Reason));
+        }
+        return mapped;
     }
 
     public async Task<SessionBridgeResult> SubmitAsync(AdmittedCommand command, CancellationToken ct)
@@ -77,8 +84,22 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             _ => input.Kind
         } : input.Kind;
         var text = payload.Text ?? payload.Prompt ?? payload.Message;
-        if (kind is ThreadCommandKind.Turn or ThreadCommandKind.Steer && string.IsNullOrWhiteSpace(text))
-            return Reject("prompt_required");
+        if (kind == ThreadCommandKind.Turn && string.IsNullOrWhiteSpace(text))
+        {
+            UpstreamResumeRecord? resume;
+            try { resume = JsonSerializer.Deserialize<UpstreamResumeRecord>(input.PayloadJson, NoeJsonConventions.Options); }
+            catch (JsonException) { return Reject("invalid_payload"); }
+            if (string.IsNullOrWhiteSpace(resume?.ResumeId)) return Reject("prompt_required");
+            var mapped = await store.GetAsync(input.ThreadId, ct);
+            if (mapped is null || (resume.SessionId != mapped.SessionId && resume.SessionId != input.ThreadId.Value))
+                return Reject("resume_session_mismatch") with { Status = SessionBridgeStatus.NotFound };
+            if (CodeAltaProviderConfiguration.Canonical(resume.ProviderKey) != mapped.ProviderId)
+                return Reject("thread_provider_mismatch");
+            // C08b has no resume command. Like CodeAlta's timer, continue in the existing journal with a new send.
+            text = "[CodeAlta resume] Continue the interrupted task from the last completed step. Check prior results before repeating any work.";
+            payload = new(ProviderId: mapped.ProviderId);
+        }
+        if (kind == ThreadCommandKind.Steer && string.IsNullOrWhiteSpace(text)) return Reject("prompt_required");
         if (kind == ThreadCommandKind.Turn)
         {
             var result = await SendAsync(new(input.ThreadId, command.OwnerEpoch, text!, payload.ProviderId, payload.ModelId,
@@ -105,6 +126,8 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         if (action is NoeSessionCommand.Steer or NoeSessionCommand.Interrupt)
         {
             var control = await bridge.SubmitAsync(envelope, ct);
+            if (action is NoeSessionCommand.Interrupt && control.Status == Accepted)
+                await host.RuntimeService.WhenSettledAsync(row.SessionId, ct);
             return Convert(control) with { RunId = control.RunId ?? target!.RunId };
         }
 
@@ -115,7 +138,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             var state = await bridge.GetStateAsync(row.SessionId, ct);
             if (state.Target is null || target is not null && state.Target != target)
                 return new(input.CommandId.Value, row.SessionId, command.OwnerEpoch.Value, SessionBridgeStatus.NotFound, "target_unavailable");
-            var session = Session(row, command.OwnerEpoch);
+            var session = Session(row.ThreadId, row.ProviderId!, row.SessionId, command.OwnerEpoch);
             var result = await pump.RunAsync(bridge, session, input.CommandId, token => bridge.SubmitAsync(envelope, token), ct);
             if (result.Receipt.Status == Accepted && action is NoeSessionCommand.Close) compaction.Detach(input.ThreadId);
             return Convert(result.Receipt);
@@ -124,7 +147,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
     }
 
     internal async Task<PumpResult> SendAsync(CodeAltaPromptRequest request, AuthorityTerm term, string? branchFolder,
-        CancellationToken ct, TurnBudget? budget = null)
+        CancellationToken ct, TurnBudget? budget = null, bool isolated = false)
     {
         ct.ThrowIfCancellationRequested();
         var id = request.CommandId ?? CommandId.New();
@@ -134,6 +157,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         PumpResult Reject(string code, NoeSessionCommandStatus status = Failed) =>
             new(new(id.Value, sessionId, epoch, status, code), "", default);
 
+        CodeAltaHost? branchHost = null;
         if (!_inFlight.TryAdd(thread, id)) return Reject("session_busy", Busy);
         try
         {
@@ -141,22 +165,26 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             var bridge = host.NoeBridge!;
             var stored = await store.GetAsync(thread, ct);
             sessionId = stored?.SessionId ?? Guid.CreateVersion7().ToString("D");
-            var key = CodeAltaProviderConfiguration.Canonical(request.ProviderId ?? stored?.ProviderId ?? options.DefaultProvider);
-            var providers = host.ModelProviderRegistry.ListProviders();
-            if (key is null && providers.Count == 1) key = providers[0].ProviderId.Value;
+            var key = CodeAltaProviderConfiguration.Canonical(request.ProviderId) ?? stored?.ProviderId ??
+                options.DefaultProvider ?? runtime.GetReadiness().DefaultProvider;
+            var session = Session(thread, key ?? "unconfigured", sessionId, request.OwnerEpoch);
+            async Task<PumpResult> FailAsync(string code)
+            {
+                await pump.ReportFailureAsync(session, id, code, ct);
+                return Reject(code);
+            }
             if (key is null || !host.ModelProviderRegistry.TryGetProvider(new(key), out var provider) || !provider.IsEnabled)
-                return Reject(CodeAltaProviderConfiguration.Missing(key));
-            if (stored is not null && stored.ProviderId != key) return Reject("thread_provider_mismatch");
-            if (key == "codex-cli" && options.EnableCodexCliPlugin && !File.Exists(Path.Combine(options.CodexHome, "auth.json")))
-                return Reject("Sign in to Codex CLI using the Noe-managed codealta/codex home.");
-            var preferred = options.DefaultProvider is null || CodeAltaProviderConfiguration.Canonical(options.DefaultProvider) == key;
-            var model = request.ModelId ?? stored?.ModelId ?? (preferred ? options.DefaultModel : null) ?? provider.DefaultModelId;
-            if (string.IsNullOrWhiteSpace(model)) return Reject("Configure a default model or supply modelId.");
+                return await FailAsync(CodeAltaProviderConfiguration.Missing(key));
+            if (stored is not null && stored.ProviderId != key) return await FailAsync("thread_provider_mismatch");
+            if (runtime.NeedsCodexLogin(key))
+                return await FailAsync("Sign in to Codex CLI using the Noe-managed codealta/codex home.");
+            var model = request.ModelId?.Trim() is { Length: > 0 } requested ? requested :
+                stored?.ModelId ?? await runtime.ResolveModelAsync(host, provider, ct);
+            if (string.IsNullOrWhiteSpace(model)) return await FailAsync("Configure a default model or supply modelId.");
             var directory = branchFolder ?? workspaces?.GetWorkingDirectory(thread) ?? stored?.WorkingDirectory ?? options.Workspace;
-            if (stored is not null && stored.WorkingDirectory != directory) return Reject("thread_workspace_mismatch");
-            if (!Directory.Exists(directory)) return Reject("workspace_missing");
+            if (stored is not null && stored.WorkingDirectory != directory) return await FailAsync("thread_workspace_mismatch");
+            if (!Directory.Exists(directory)) return await FailAsync("workspace_missing");
             var row = new CodeAltaThreadSession(thread, sessionId, directory, key, model, stored?.LastRunId, DateTimeOffset.UtcNow);
-            var session = Session(row, request.OwnerEpoch);
 
             async Task<NoeSessionCommandResult> ExecuteAsync(CancellationToken operation)
             {
@@ -179,12 +207,14 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
 
                     var opened = await bridge.SubmitAsync(new(Guid.NewGuid().ToString("D"), sessionId, epoch, attach));
                     if (opened.Status != Accepted) return opened with { CommandId = id.Value };
+                    if (isolated) branchHost = host;
                     if (stored is null) await store.SaveAsync(row);
                     state = await bridge.GetStateAsync(sessionId, ct);
                 }
                 if (state.Target is null || state.ProviderKey != key) return Reject("attachment_mismatch").Receipt;
                 if (state.Target.RunId is not null || state.Transitioning || state.QueueDraining)
                     return Reject("session_busy", Busy).Receipt;
+                if (isolated) branchHost = host;
                 if (state.ModelId != model)
                 {
                     // Owned sends read the persisted selection. SetActiveSessionModelAsync only affects queue drains.
@@ -223,14 +253,30 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                 await store.SaveAsync(row with { LastRunId = run, UpdatedAt = DateTimeOffset.UtcNow });
             return pumped;
         }
-        finally { _inFlight.TryRemove(thread, out _); }
+        finally
+        {
+            try
+            {
+                // Release the isolated attachment before another command can claim the thread. Keep its journal mapping.
+                if (branchHost is not null)
+                {
+                    compaction.Detach(thread);
+                    await branchHost.RuntimeService.WhenSettledAsync(sessionId, CancellationToken.None);
+                    var closed = await branchHost.NoeBridge!.SubmitAsync(new(Guid.NewGuid().ToString("D"), sessionId,
+                        epoch, new NoeSessionCommand.Close()));
+                    if (closed.Status is not (Accepted or NotFound))
+                        throw new InvalidOperationException($"Could not close isolated CodeAlta session ({closed.Status}).");
+                }
+            }
+            finally { _inFlight.TryRemove(thread, out _); }
+        }
     }
 
-    private static ProviderSession Session(CodeAltaThreadSession row, OwnerEpoch epoch)
+    private static ProviderSession Session(ThreadId thread, string provider, string sessionId, OwnerEpoch epoch)
     {
         var version = typeof(CodeAltaHost).Assembly.GetName().Version!.ToString();
-        var generation = row.ProviderId == "codex-cli" ? ProviderGeneration.Codex(CodexPinnedRelease.Version) : ProviderGeneration.DirectApi(version);
-        return new(new(row.ProviderId!), generation, row.ThreadId, epoch, new(row.SessionId), null, DateTimeOffset.UtcNow);
+        var generation = provider == "codex-cli" ? ProviderGeneration.Codex(CodexPinnedRelease.Version) : ProviderGeneration.DirectApi(version);
+        return new(new(provider), generation, thread, epoch, new(sessionId), null, DateTimeOffset.UtcNow);
     }
 
     private static SessionBridgeResult Convert(NoeSessionCommandResult result) =>

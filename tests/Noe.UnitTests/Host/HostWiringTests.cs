@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Policy;
@@ -480,6 +481,7 @@ public sealed partial class HostWiringTests : IDisposable
                          config, environment.GetValueOrDefault, ["--environment", "Development"], Ct))
         {
             var services = app.Services;
+            var inventory = StubProbe(services, Agent37ManagementClient.HttpClientName, HttpStatusCode.Unauthorized);
 
             // Never anonymous in production.
             Assert.False(services.GetRequiredService<HostOriginCsrfGuard>().Options.AllowAnonymousLoopbackDemo);
@@ -533,8 +535,11 @@ public sealed partial class HostWiringTests : IDisposable
 
                 var report = await chat.CheckAsync(Ct);
                 Assert.True(report.Onboarding.Sqlite);
-                Assert.True(report.Onboarding.Agent37);
-                Assert.True(report.Onboarding.GitHub);
+                Assert.False(report.Onboarding.Agent37);
+                Assert.False(report.Onboarding.GitHub);
+                Assert.Contains("Agent 37 inventory configured (verification failed)", report.ChatStatus);
+                Assert.Contains("GitHub delivery API not configured", report.ChatStatus);
+                Assert.EndsWith("/instances", inventory.RequestPath);
                 Assert.False(report.Onboarding.Vault);
                 Assert.False(report.ChatConfigured);
                 Assert.True(services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().Started);
@@ -599,6 +604,15 @@ public sealed partial class HostWiringTests : IDisposable
                 using var response = await http.GetAsync(new Uri(new Uri(address), NoeHostBuilder.ReadinessPath), Ct);
                 statuses.Add(response.StatusCode);
                 if (!response.IsSuccessStatusCode) continue;
+                var icon = await http.GetByteArrayAsync(new Uri(new Uri(address), "/icons/icon.svg"), Ct);
+                foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+                {
+                    using var request = new HttpRequestMessage(method, new Uri(new Uri(address), "/favicon.ico"));
+                    using var favicon = await http.SendAsync(request, Ct);
+                    Assert.Equal(HttpStatusCode.OK, favicon.StatusCode);
+                    Assert.Equal("image/svg+xml", favicon.Content.Headers.ContentType?.MediaType);
+                    Assert.Equal(method == HttpMethod.Get ? icon : Array.Empty<byte>(), await favicon.Content.ReadAsByteArrayAsync(Ct));
+                }
                 foreach (var path in FontPaths.Concat(["/auth/setup", "/auth/login"]))
                 {
                     using var resource = await http.GetAsync(new Uri(new Uri(address), path), Ct);
@@ -648,16 +662,105 @@ public sealed partial class HostWiringTests : IDisposable
         var env = new Dictionary<string, string?>
         {
             [name] = value, ["NOE_GITHUB_WEBHOOK_SECRET"] = "test-webhook-value", ["NOE_CODEALTA_READ_USER_HOME"] = "1",
+            ["NOE_DEFAULT_PROVIDER"] = "google-genai", ["NOE_DEFAULT_MODEL"] = "test-model",
         };
         await using var app = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct);
         var services = app.Services;
-        Assert.True(services.GetRequiredService<CodeAltaBridgeOptions>().ReadsUserHome);
+        var options = services.GetRequiredService<CodeAltaBridgeOptions>();
+        Assert.True(options.ReadsUserHome);
+        Assert.Equal("gemini", options.DefaultProvider);
+        Assert.Equal("test-model", options.DefaultModel);
         Assert.True(services.GetRequiredService<IVaultHealthProbe>().IsReady);
         Assert.IsType<VaultServiceSecretRedactor>(services.GetRequiredService<ISecretRedactor>());
         Assert.True(services.GetRequiredService<ShareSnapshotFreezer>().CanFreeze);
         Assert.Equal("test-webhook-value", Assert.Single(services.GetRequiredService<GitHubIngressOptions>().WebhookSecrets));
         Assert.Equal("test-webhook-value"u8.ToArray(), Assert.Single(
             await services.GetRequiredService<IGitHubWebhookSecretSource>().GetSecretsAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task OnboardingSecretsEnableClientsAndOnlySuccessfulProbesReportVerified()
+    {
+        var config = ProductionConfig(Path.Combine(_root, "onboarding"), gitHub: false);
+        config.GitHub.AppId = 12345;
+        var env = new Dictionary<string, string?> { ["NOE_VAULT_AUTO_KEY"] = "1" };
+        await using (var app = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct))
+        {
+            var services = app.Services;
+            var inventory = StubProbe(services, Agent37ManagementClient.HttpClientName, HttpStatusCode.OK);
+            var deliveries = StubProbe(services, GitHubAppClient.HttpClientName, HttpStatusCode.OK);
+            await app.StartAsync(Ct);
+            try
+            {
+                var readiness = services.GetRequiredService<INoeRuntimeReadinessProvider>();
+                var empty = await readiness.CheckAsync(Ct);
+                Assert.Contains("Agent 37 inventory not configured", empty.ChatStatus);
+                Assert.Contains("GitHub delivery API not configured", empty.ChatStatus);
+                Assert.Null(inventory.RequestPath);
+                Assert.Null(deliveries.RequestPath);
+
+                var vault = services.GetRequiredService<IVaultService>();
+                async Task Save(string name, string value)
+                {
+                    var saved = await vault.WriteAsync(new(PrincipalKind.System), SecretScope.Global, null, name,
+                        System.Text.Encoding.UTF8.GetBytes(value), Ct);
+                    Assert.True(saved.IsSuccess);
+                }
+
+                await Save("AGENT37_MANAGEMENT_TOKEN", "initial-token");
+                var options = services.GetRequiredService<Agent37ClientOptions>();
+                Assert.Equal("initial-token", options.RequireApiKey());
+                await Save("AGENT37_MANAGEMENT_TOKEN", "rotated-token");
+                Assert.Equal("rotated-token", options.RequireApiKey());
+                await Save("GITHUB_WEBHOOK_SECRET", "hook-secret");
+                using var key = RSA.Create(2048);
+                await Save("GITHUB_APP_PRIVATE_KEY", key.ExportPkcs8PrivateKeyPem());
+                var hooks = services.GetRequiredService<IGitHubWebhookSecretSource>();
+                Assert.Equal("hook-secret"u8.ToArray(), Assert.Single(await hooks.GetSecretsAsync(Ct)));
+
+                var verified = await readiness.CheckAsync(Ct);
+                Assert.True(verified.Onboarding.Agent37, verified.ChatStatus);
+                Assert.True(verified.Onboarding.GitHub, verified.ChatStatus);
+                Assert.EndsWith("/instances", inventory.RequestPath);
+                Assert.Equal("/app/hook/deliveries?per_page=1", deliveries.RequestPath);
+                Assert.Contains("Agent 37 inventory verified", verified.ChatStatus);
+                Assert.Contains("GitHub delivery API verified", verified.ChatStatus);
+                Assert.DoesNotContain("rotated-token", verified.ChatStatus);
+
+                deliveries.Status = HttpStatusCode.Forbidden;
+                var failed = await readiness.CheckAsync(Ct);
+                Assert.False(failed.Onboarding.GitHub);
+                Assert.Contains("GitHub delivery API configured (verification failed)", failed.ChatStatus);
+            }
+            finally { await app.StopAsync(Ct); }
+        }
+
+        await using (var restarted = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct))
+            Assert.Equal("rotated-token", restarted.Services.GetRequiredService<Agent37ClientOptions>().RequireApiKey());
+        env["AGENT37_API_KEY"] = "operator-key";
+        await using var overridden = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct);
+        Assert.Equal("operator-key", overridden.Services.GetRequiredService<Agent37ClientOptions>().RequireApiKey());
+    }
+
+    private static ProbeHandler StubProbe(IServiceProvider services, string name, HttpStatusCode status)
+    {
+        var handler = new ProbeHandler(status);
+        services.GetRequiredService<IOptionsMonitor<HttpClientFactoryOptions>>().Get(name)
+            .HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = handler);
+        return handler;
+    }
+
+    private sealed class ProbeHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        internal HttpStatusCode Status { get; set; } = status;
+        internal string? RequestPath { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RequestPath = request.RequestUri!.PathAndQuery;
+            return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent("[]", null, "application/json") });
+        }
     }
 
     [Fact]

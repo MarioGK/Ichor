@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- CodeAlta is outside Noe.slnx. Keep the solution configuration across this edge and its transitive references. -->
+    <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../upstream/codealta/CodeAlta.Orchestration/CodeAlta.Orchestration.csproj" />
@@ -10,6 +12,7 @@
     <ProjectReference Include="../upstream/codealta/CodeAlta.Plugin.Mcp/CodeAlta.Plugin.Mcp.csproj" />
     <ProjectReference Include="../upstream/codealta/CodeAlta.Plugin.CodexCli/CodeAlta.Plugin.CodexCli.csproj" />
     <ProjectReference Include="../upstream/codealta/CodeAlta.Acp/CodeAlta.Acp.csproj" />
+    <ProjectReference Update="../upstream/codealta/*/*.csproj" PrivateAssets="compile;contentfiles;build;analyzers" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Execution/Noe.Execution.csproj" />
@@ -19,4 +22,17 @@
     <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
+  <Target Name="PropagateCodeAltaConfiguration" AfterTargets="IncludeTransitiveProjectReferences">
+    <ItemGroup>
+      <ProjectReference Condition="$([System.String]::Copy('%(ProjectReference.Filename)').StartsWith('CodeAlta.'))"
+                        AdditionalProperties="ShouldUnsetParentConfigurationAndPlatform=false" />
+    </ItemGroup>
+  </Target>
+  <!-- Consumers use the already-built assemblies instead of independently rebuilding the projects as Debug. -->
+  <Target Name="ExposeCodeAltaContracts" AfterTargets="GetTargetPathWithTargetPlatformMoniker">
+    <ItemGroup>
+      <TargetPathWithTargetPlatformMoniker Include="@(_ResolvedProjectReferencePaths)"
+          Condition="$([System.String]::Copy('%(_ResolvedProjectReferencePaths.Filename)').StartsWith('CodeAlta.'))" />
+    </ItemGroup>
+  </Target>
 </Project>

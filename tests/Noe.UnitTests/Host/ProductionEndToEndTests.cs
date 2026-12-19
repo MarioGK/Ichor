@@ -265,6 +265,23 @@ public sealed class ProductionEndToEndTests : IDisposable
     }, vault: false);
 
     [Fact]
+    public Task AuthenticationFailureIsVisibleInTheTranscriptWithoutExceptionDetails() => RunHostAsync(async (http, services) =>
+    {
+        using var setup = await http.PostAsJsonAsync("/auth/setup", Owner, Ct);
+        Assert.Equal(HttpStatusCode.Redirect, setup.StatusCode);
+        var project = await PostAsync(http, "/cmd/projects", new { name = "Failure" });
+        string id = project.GetProperty("threadId").GetString()!;
+        _provider.Fail = true;
+        await PostAsync(http, $"/cmd/threads/{id}/messages", new { text = "Begin review" });
+        Assert.Equal(SessionBridgeStatus.Failed, (await WaitForReceiptAsync(services, id, "turn")).Status);
+        var reader = services.GetRequiredService<INoeProjectionReader>();
+        var chat = await reader.GetChatPageAsync(new(project.GetProperty("projectId").GetString()!), new(id), ct: Ct);
+        Assert.NotNull(chat);
+        Assert.Single(chat.Blocks, block => block.ContentMarkdown.Contains("authentication failed", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(chat.Blocks, block => block.IsStreaming || block.ContentMarkdown.Contains(Secret));
+    }, vault: false);
+
+    [Fact]
     public Task ActiveTurn_ReceivesSteerAndInterrupt_ThenIdleCompaction() => RunHostAsync(async (http, services) =>
     {
         using var setup = await http.PostAsJsonAsync("/auth/setup", Owner, Ct);
@@ -282,6 +299,9 @@ public sealed class ProductionEndToEndTests : IDisposable
             Assert.Equal(SessionBridgeStatus.Accepted, steer.Status);
             Assert.NotNull(steer.RunId);
             await PostAsync(http, route + "/interrupt", new { });
+            Assert.True(_provider.Stopped.Task.IsCompleted);
+            var state = await services.GetRequiredService<CodeAltaSessionDispatcher>().GetStateAsync(new(id), Ct);
+            Assert.Null(state!.Target!.RunId);
             var interrupt = await WaitForReceiptAsync(services, id, "interrupt");
             Assert.Equal(SessionBridgeStatus.Accepted, interrupt.Status);
             Assert.Equal(steer.RunId, interrupt.RunId);
@@ -334,6 +354,7 @@ public sealed class ProductionEndToEndTests : IDisposable
     {
         public string? WorkingDirectory { get; private set; }
         public bool Hold { get; set; }
+        public bool Fail { get; set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -352,6 +373,7 @@ public sealed class ProductionEndToEndTests : IDisposable
             Func<AgentTurnDelta, CancellationToken, ValueTask> onUpdate, CancellationToken cancellationToken = default)
         {
             WorkingDirectory = request.WorkingDirectory;
+            if (Fail) throw new AgentProviderFailureException(Secret, new(AgentFailureKind.Auth));
             if (Hold)
             {
                 Started.TrySetResult();

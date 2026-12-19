@@ -51,6 +51,19 @@ public sealed class CodeAltaThreadSessionStore(ISqliteWriteExecutor writer)
         }, ct);
     }
 
+    public async ValueTask<ThreadId?> FindNoeThreadIdBySessionId(Guid sessionId, CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct);
+        return await writer.ExecuteAsync((unit, _) =>
+        {
+            using var command = Command(unit, """
+                SELECT noe_thread_id FROM codealta_thread_sessions WHERE codealta_session_id = $session
+                """);
+            command.Parameters.AddWithValue("$session", sessionId.ToString("D"));
+            return ValueTask.FromResult<ThreadId?>(command.ExecuteScalar() is string thread ? new ThreadId(thread) : null);
+        }, ct);
+    }
+
     internal async ValueTask SaveAsync(CodeAltaThreadSession session)
     {
         await EnsureSchemaAsync(CancellationToken.None);

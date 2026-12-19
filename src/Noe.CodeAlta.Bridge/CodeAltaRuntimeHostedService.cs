@@ -12,7 +12,11 @@ using Microsoft.Extensions.Hosting;
 
 namespace Noe.CodeAlta.Bridge;
 
-public sealed record CodeAltaReadiness(bool Started, IReadOnlyList<string> ConfiguredProviders, int ActiveSessionCount);
+public sealed record CodeAltaReadiness(bool Started, IReadOnlyList<string> ConfiguredProviders, int ActiveSessionCount,
+    string? DefaultProvider = null, string? DefaultModel = null)
+{
+    public bool ChatReady => Started && DefaultProvider is not null && !string.IsNullOrWhiteSpace(DefaultModel);
+}
 
 public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, CodeAltaProviderConfiguration providers)
     : IHostedService, IAsyncDisposable
@@ -24,10 +28,50 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
 
     internal CodeAltaHost? Current => _host;
 
-    public CodeAltaReadiness GetReadiness() => Current is { } host
-        ? new(true, host.ModelProviderRegistry.ListProviders().Select(p => p.ProviderId.Value).ToArray(),
-            host.RuntimeService.ListOverview().Count)
-        : new(false, [], 0);
+    internal bool NeedsCodexLogin(string key) => key == "codex-cli" && options.UseCodexCli &&
+        !File.Exists(Path.Combine(options.CodexHome, "auth.json"));
+
+    internal async Task<string?> ResolveModelAsync(CodeAltaHost host, ModelProviderDescriptor provider, CancellationToken ct)
+    {
+        // Only query a remote API catalog on first use. The upstream service caches the result per registration.
+        if (CodeAltaProviderConfiguration.HasApiDefault(provider) && PreferredModel(provider.ProviderId.Value) is null)
+            await host.ModelProviderInitializationService.GetModelsAsync(provider.ProviderId, ct);
+        return ResolveModel(host, provider);
+    }
+
+    private string? PreferredModel(string key) =>
+        options.DefaultProvider is null || options.DefaultProvider == key ? options.DefaultModel : null;
+
+    private string? ResolveModel(CodeAltaHost host, ModelProviderDescriptor provider)
+    {
+        var key = provider.ProviderId.Value;
+        if (provider.WaitsFor is not null || NeedsCodexLogin(key)) return null;
+        var state = host.ModelProviderInitializationService.CurrentStates.FirstOrDefault(s => s.ProviderId == provider.ProviderId);
+        if (state?.Availability is ModelProviderAvailability.Unsupported or ModelProviderAvailability.Disabled) return null;
+        // Some API keys allow chat but cannot list models. CLI sign-in failures have no such fallback.
+        if (state?.Availability == ModelProviderAvailability.Failed && !CodeAltaProviderConfiguration.HasApiDefault(provider))
+            return null;
+        if (PreferredModel(key) is { } preferred) return preferred;
+        if (state is { Models.Count: > 0 })
+            return AgentModelDefaults.ResolveModelId(state.Models, provider.DefaultModelId ?? state.SelectedModelId);
+        return provider.DefaultModelId ?? state?.SelectedModelId;
+    }
+
+    public CodeAltaReadiness GetReadiness()
+    {
+        if (Current is not { } host) return new(false, [], 0);
+        var registered = host.ModelProviderRegistry.ListProviders();
+        var keys = registered.Select(p => p.ProviderId.Value).ToArray();
+        foreach (var provider in registered)
+        {
+            var key = provider.ProviderId.Value;
+            if (options.DefaultProvider is { } selected && selected != key) continue;
+            if (ResolveModel(host, provider) is { } model && !string.IsNullOrWhiteSpace(model))
+                return new(true, keys, host.RuntimeService.ListOverview().Count, key, model);
+        }
+        // A direct caller may still supply an explicit model for a single provider with an empty catalog.
+        return new(true, keys, host.RuntimeService.ListOverview().Count, options.DefaultProvider ?? (keys.Length == 1 ? keys[0] : null));
+    }
 
     public Task StartAsync(CancellationToken cancellationToken) => GetHostAsync(cancellationToken);
 
@@ -42,7 +86,7 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
             Directory.CreateDirectory(options.Root);
             Directory.CreateDirectory(options.Workspace);
             var configure = await providers.PrepareAsync(ct);
-            _host = await CodeAltaHost.CreateAsync(new()
+            var host = await CodeAltaHost.CreateAsync(new()
             {
                 NoeBridge = new NoeOrchestrationBridgeOptions(),
                 GlobalRoot = options.Root,
@@ -55,9 +99,24 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
                 PluginFrontend = PluginFrontends.Cli,
                 PluginBuiltIns = Plugins(),
                 ConfigureModelProviders = configure,
-                ConfigurePluginModelProviders = options.EnableCodexCliPlugin ? RegisterCodex : null
+                ConfigurePluginModelProviders = options.UseCodexCli ? RegisterCodex : null
             }, ct);
-            return _host;
+            try
+            {
+                // The hosted service owns discovery. Readiness and first dispatch use the same upstream snapshot.
+                foreach (var provider in host.ModelProviderRegistry.ListProviders())
+                {
+                    if (provider.WaitsFor is not null || NeedsCodexLogin(provider.ProviderId.Value)) continue;
+                    if (string.IsNullOrWhiteSpace(provider.DefaultModelId))
+                        await host.ModelProviderInitializationService.GetModelsAsync(provider.ProviderId, ct);
+                }
+                return _host = host;
+            }
+            catch
+            {
+                await host.DisposeAsync();
+                throw;
+            }
         }
         finally { _gate.Release(); }
     }
@@ -67,7 +126,7 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
         var plugins = new List<BuiltInPluginDefinition>();
         if (options.EnableGitPlugin) Add("git", "Git", () => new GitPlugin());
         if (options.EnableMcpPlugin) Add("mcp", "MCP", () => new McpPlugin(new McpPluginOptions { CodeAltaRoot = options.Root }));
-        if (options.EnableCodexCliPlugin) Add(CodexCliPlugin.PluginId, "Codex CLI", () => new CodexCliPlugin());
+        if (options.UseCodexCli) Add(CodexCliPlugin.PluginId, "Codex CLI", () => new CodexCliPlugin());
         return plugins;
 
         void Add<T>(string id, string name, Func<T> factory) where T : PluginBase =>
