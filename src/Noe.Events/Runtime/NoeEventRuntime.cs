@@ -78,6 +78,10 @@ public sealed class NoeEventRuntime
         {
             throw new EventScriptCompileException("Registration failed: " + ex.Message, ex);
         }
+        catch (Exception ex) when (ex is JsonException or (InvalidOperationException and not ObjectDisposedException))
+        {
+            throw new EventScriptCompileException("Registration metadata is invalid: " + ex.Message, ex);
+        }
         catch (Exception ex) when (run.Fatal is null && run.Translate(ex, cancellationToken) is { } translated && !ReferenceEquals(translated, ex))
         {
             throw translated;

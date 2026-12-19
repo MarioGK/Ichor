@@ -34,9 +34,14 @@ internal readonly struct CompiledPointerSegment
         var kind = current.ValueKind;
         if (kind == JsonValueKind.Object)
         {
-            return Utf8Bytes is not null
-                ? current.TryGetProperty(Utf8Bytes, out next)
-                : current.TryGetProperty(Text, out next);
+            if (Utf8Bytes is not null)
+            {
+                return current.TryGetProperty(Utf8Bytes, out next);
+            }
+
+            // A segment containing an unpaired UTF-16 surrogate cannot match any valid JSON property name.
+            next = default;
+            return false;
         }
 
         if (kind == JsonValueKind.Array)
@@ -595,6 +600,26 @@ public sealed class CompiledFilterRule
 
     internal CompiledPointerSegment[] Segments => _segments;
 
+    /// <summary>
+    /// Evaluates the compiled RFC 6901 pointer using last-wins object lookup (matching JS <c>JSON.parse</c>).
+    /// </summary>
+    internal bool TryEvaluate(in JsonElement root, out JsonElement value)
+    {
+        var current = root;
+        var segments = _segments;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (!segments[i].TryStep(in current, out current))
+            {
+                value = default;
+                return false;
+            }
+        }
+
+        value = current;
+        return true;
+    }
+
     internal bool HasEquivalentOperand(CompiledFilterRule other)
     {
         if (Operator != other.Operator || StringComparison != other.StringComparison)
@@ -728,7 +753,9 @@ public sealed class CompiledFilterRule
             return false;
         }
 
-        if (StringComparison == StringComparison.Ordinal && _utf8Value is not null)
+        if (StringComparison == StringComparison.Ordinal
+            && _utf8Value is not null
+            && System.Text.Unicode.Utf8.IsValid(JsonMarshal.GetRawUtf8Value(target)))
         {
             return target.ValueEquals(_utf8Value);
         }
@@ -775,15 +802,18 @@ public sealed class CompiledFilterRule
                     return false;
                 }
 
-                for (var i = 0; i < utf8Items.Length; i++)
+                if (System.Text.Unicode.Utf8.IsValid(JsonMarshal.GetRawUtf8Value(target)))
                 {
-                    if (target.ValueEquals(utf8Items[i]))
+                    for (var i = 0; i < utf8Items.Length; i++)
                     {
-                        return true;
+                        if (target.ValueEquals(utf8Items[i]))
+                        {
+                            return true;
+                        }
                     }
-                }
 
-                return false;
+                    return false;
+                }
             }
 
             if (StringComparison == StringComparison.OrdinalIgnoreCase
@@ -892,7 +922,7 @@ public sealed class CompiledFilterRule
         if (raw.Length >= 2 && raw[0] == (byte)'"' && raw[^1] == (byte)'"')
         {
             var inner = raw.Slice(1, raw.Length - 2);
-            if (inner.IndexOf((byte)'\\') < 0)
+            if (inner.IndexOf((byte)'\\') < 0 && System.Text.Unicode.Utf8.IsValid(inner))
             {
                 utf8 = inner;
                 return true;

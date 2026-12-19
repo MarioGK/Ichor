@@ -481,6 +481,40 @@ public sealed class O14FilterEquivalenceTests
         };
     }
 
+    [Fact]
+    public void DuplicateKeys_LoneSurrogatePointer_AndInvalidUtf8Bytes_MatchContract()
+    {
+        // M1: last-wins matches JS JSON.parse and ExecutionModels debugger Actual agrees with Matched.
+        using (var dupDoc = JsonDocument.Parse("{\"a\":\"first\",\"a\":\"last\"}"u8.ToArray()))
+        {
+            var lastRule = ScalarFilterRule.Exact("/a", "last");
+            var firstRule = ScalarFilterRule.Exact("/a", "first");
+            var compiledLast = JsonPointerFilterEngine.Compile("h-last", [lastRule]);
+            var compiledFirst = JsonPointerFilterEngine.Compile("h-first", [firstRule]);
+            Assert.True(compiledLast.Matches(dupDoc.RootElement));
+            Assert.False(compiledFirst.Matches(dupDoc.RootElement));
+        }
+
+        // L2: pointer containing a lone UTF-16 surrogate returns false rather than throwing.
+        using (var doc = JsonDocument.Parse("{\"a\":\"ok\"}"u8.ToArray()))
+        {
+            var compiled = JsonPointerFilterEngine.Compile("h-surr", [ScalarFilterRule.Exact("/\uD800", "ok")]);
+            Assert.False(compiled.Matches(doc.RootElement));
+        }
+
+        // L3: invalid raw UTF-8 string bytes throw instead of silently passing NotEqual/EndsWith/In/OrdinalIgnoreCase.
+        byte[] invalid = [.. "{\"a\":\""u8, 0xFF, .. "x\"}"u8];
+        using var badDoc = JsonDocument.Parse(invalid);
+        Assert.ThrowsAny<InvalidOperationException>(() =>
+            JsonPointerFilterEngine.Compile("h-ne", [ScalarFilterRule.NotEqual("/a", "zz")]).Matches(badDoc.RootElement));
+        Assert.ThrowsAny<InvalidOperationException>(() =>
+            JsonPointerFilterEngine.Compile("h-ew", [ScalarFilterRule.EndsWith("/a", "x")]).Matches(badDoc.RootElement));
+        Assert.ThrowsAny<InvalidOperationException>(() =>
+            JsonPointerFilterEngine.Compile("h-in", [ScalarFilterRule.In("/a", ["\uFFFDx"], StringComparison.OrdinalIgnoreCase)]).Matches(badDoc.RootElement));
+        Assert.ThrowsAny<InvalidOperationException>(() =>
+            JsonPointerFilterEngine.Compile("h-ic", [ScalarFilterRule.Exact("/a", "\uFFFDx", StringComparison.OrdinalIgnoreCase)]).Matches(badDoc.RootElement));
+    }
+
     private sealed class CaptureBridge(List<HostCall> calls) : IEventHostBridge
     {
         public ValueTask<JsonNode?> InvokeAsync(HostCall call, CancellationToken cancellationToken)

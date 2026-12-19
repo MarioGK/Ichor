@@ -5,7 +5,9 @@ namespace Noe.LoadTests;
 /// <summary>
 /// Opt-in, environment-gated JSON snapshot writer for load-test scenarios.
 /// Enabled only when <c>NOE_LOADTEST_SNAPSHOT_DIR</c> is set to a non-empty directory path;
-/// when unset, <see cref="TryWrite"/> returns immediately with zero allocations and zero I/O.
+/// when unset, <see cref="TryWrite"/> returns immediately with zero I/O (note callers still create the
+/// factory delegate after their measurement timers stop). When enabled, write/move errors propagate so
+/// requested snapshots are not silently dropped.
 /// </summary>
 internal static class LoadTestSnapshotWriter
 {
@@ -23,6 +25,15 @@ internal static class LoadTestSnapshotWriter
         if (string.IsNullOrWhiteSpace(dir))
             return;
 
+        if (string.IsNullOrWhiteSpace(scenarioId)
+            || scenarioId is "." or ".."
+            || scenarioId.Contains("..", StringComparison.Ordinal)
+            || scenarioId.IndexOfAny(['/', '\\']) >= 0
+            || scenarioId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            throw new ArgumentException($"Invalid load-test scenario identifier '{scenarioId}'.", nameof(scenarioId));
+        }
+
         Directory.CreateDirectory(dir);
         string targetPath = Path.Combine(dir, $"{scenarioId}.json");
         string tempPath = Path.Combine(dir, $".{scenarioId}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
@@ -38,7 +49,17 @@ internal static class LoadTestSnapshotWriter
         };
 
         string json = JsonSerializer.Serialize(envelope, SerializerOptions);
-        File.WriteAllText(tempPath, json);
-        File.Move(tempPath, targetPath, overwrite: true);
+        try
+        {
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 }

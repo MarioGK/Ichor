@@ -826,7 +826,7 @@ internal static class EventDocuments
         {
             var matched = rule.Matches(document.RootElement);
             all &= matched;
-            var actual = rule.Pointer.Evaluate(document.RootElement) is { } value ? value.GetRawText() : null;
+            var actual = rule.TryEvaluate(document.RootElement, out var value) ? value.GetRawText() : null;
             rules.Add((rule.RawPointer, matched, actual));
         }
 

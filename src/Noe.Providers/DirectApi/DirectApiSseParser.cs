@@ -172,7 +172,7 @@ public sealed class DirectApiSseParser
                     frameSizeError = ex.Message;
                     break;
                 }
-                catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+                catch (JsonException)
                 {
                     frameSizeError = $"Malformed JSON string in {wireProfile.Api} SSE frame.";
                     break;
@@ -1071,7 +1071,7 @@ public sealed class DirectApiSseParser
                     return (message, code);
                 }
             }
-            catch (Exception ex) when (ex is JsonException or (InvalidOperationException and not ObjectDisposedException))
+            catch (JsonException)
             {
                 // Fall back to sanitized status description below.
             }
@@ -1142,8 +1142,22 @@ public sealed class DirectApiSseParser
     private static long? TryParseLong(HttpResponseHeaders headers, string name) =>
         TryGetHeader(headers, name, out var text) && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : null;
 
-    private static string? GetString(JsonElement obj, ReadOnlySpan<byte> name) =>
-        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String ? prop.GetString() : null;
+    private static string? GetString(JsonElement obj, ReadOnlySpan<byte> name)
+    {
+        if (!obj.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        try
+        {
+            return prop.GetString();
+        }
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+        {
+            throw new JsonException("Malformed JSON string.", ex);
+        }
+    }
 
     private static int? GetInt(JsonElement obj, ReadOnlySpan<byte> name) =>
         obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var v) ? v : null;
