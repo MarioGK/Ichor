@@ -10,7 +10,6 @@ using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Projections.Live;
 using Noe.Web.Streaming;
-using Noe.Web.Sse;
 
 namespace Noe.Web.Endpoints;
 

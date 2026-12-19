@@ -8,8 +8,6 @@ using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 using Noe.Web.Projections.Live;
-using Noe.Web.Sse;
-using Noe.Web.Streaming;
 
 namespace Noe.Web.Endpoints;
 
@@ -65,11 +63,12 @@ public static class WorkboardEndpoints
     private static async Task<IResult> RunAsync<T>(HttpContext http,
         Func<INoeWorkboardService, ViewerContext, CancellationToken, Task<T>> action)
     {
-        if (http.RequestServices.GetRequiredService<NoeSseViewerResolver>().IsDemo(http)) return Results.Unauthorized();
-        if (await NoeAppEndpoints.WorkboardViewerAsync(http) is not { } viewer) return Results.Empty;
+        if (await NoeAppEndpoints.ResolveAccessAsync(http) is not { } access) return Results.Empty;
+        if (access.Demo) return Results.Unauthorized();
+        var viewer = access.Viewer;
         if (!HttpMethods.IsGet(http.Request.Method) &&
             (viewer.Role is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator) ||
-             !NoeCommandRequest.HasAntiForgeryHeader(http.Request)))
+             !NoeAppEndpoints.HasAntiForgeryHeader(http.Request)))
             return Results.Json(new { error = "forbidden" }, statusCode: 403);
         try
         {

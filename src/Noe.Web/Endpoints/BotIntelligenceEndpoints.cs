@@ -9,9 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
-using Noe.Web.Pages.Host;
 using Noe.Web.Projections.Live;
-using Noe.Web.Streaming;
+using Noe.Web.Realtime;
 
 namespace Noe.Web.Endpoints;
 
@@ -23,7 +22,7 @@ public sealed record UpdateBotRuleStateRequest(bool? Pinned = null, bool? Enable
 
 /// <summary>
 /// JSON API for Bot Soul &amp; Instructions, routines and learned skills. Every route resolves the viewer through
-/// <see cref="NoeSseViewerResolver"/> (401/403/503 like the rest of the app) and is scoped to the viewer's workspace:
+/// <see cref="NoeAppEndpoints.ResolveAccessAsync"/> (401/403/503 like the rest of the app) and is scoped to the viewer's workspace:
 /// a project of another workspace answers 404. Unsafe methods are additionally CSRF-guarded by the host middleware.
 /// Errors are <c>{"error":"code"}</c>.
 /// </summary>
@@ -181,25 +180,12 @@ public static class BotIntelligenceEndpoints
 
     private static async ValueTask<ResolvedViewer> ResolveViewerAsync(HttpContext http, CancellationToken ct)
     {
-        if (http.RequestServices.GetService<NoeSseViewerResolver>() is not { } resolver)
+        if (http.RequestServices.GetService<NoeCircuitContext>() is null)
             return new ResolvedViewer(null, Error(StatusCodes.Status503ServiceUnavailable, "identity_unavailable"));
-        var (access, denial) = await resolver.EvaluateAccessAsync(http, ct);
+        var access = await NoeAppEndpoints.ResolveAccessAsync(http).ConfigureAwait(false);
         if (access is null)
-        {
-            var (status, code) = denial switch
-            {
-                NoeSseViewerResolver.AccessDenial.Unavailable => (StatusCodes.Status503ServiceUnavailable, "identity_unavailable"),
-                NoeSseViewerResolver.AccessDenial.Forbidden => (StatusCodes.Status403Forbidden, "forbidden"),
-                _ => (StatusCodes.Status401Unauthorized, "unauthenticated"),
-            };
-            return new ResolvedViewer(null, Error(status, code));
-        }
-        http.Items[typeof(SqliteNoeProjectionReader)] = access.Actor; // same request scoping as the app's own endpoints
-        ViewerContext viewer = http.RequestServices.GetService<NoeAppViewComposer>() is { } composer
-            ? composer.CreateViewer(access, "oled")
-            : new ViewerContext(access.UserId, access.UserId.Value, access.UserId.Value, access.WorkspaceId,
-                access.Actor.WorkspaceRole ?? WorkspaceRole.Viewer);
-        return new ResolvedViewer(viewer, null);
+            return new ResolvedViewer(null, Results.Empty);
+        return new ResolvedViewer(access.Viewer, null);
     }
 
     private static IResult Ok<T>(T value, int status = StatusCodes.Status200OK) =>

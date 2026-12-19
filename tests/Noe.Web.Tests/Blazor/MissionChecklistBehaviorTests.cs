@@ -92,7 +92,7 @@ public sealed class MissionChecklistBehaviorTests
         Assert.Equal(["notify", "announce"], RowIds(upNext));
         Assert.Empty(StepNumbers(upNext));
         Assert.DoesNotContain("<ol", upNext);
-        Assert.Contains("id=\"noe-upnext-input\"", upNext);
+        Assert.Matches("id=\"noe-upnext-input-[a-f0-9]+\"", upNext);
         Assert.Equal(2, Regex.Matches(html, "1 step done").Count);
         Assert.Matches("""noe-checklist__completed[^>]*aria-expanded="false"[^>]*>\s*Show completed \(3\)""", html);
         Assert.Equal(["review", "deploy", "publish", "notify", "announce"], RowIds(html));

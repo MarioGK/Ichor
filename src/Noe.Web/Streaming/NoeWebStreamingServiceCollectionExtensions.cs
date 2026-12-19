@@ -1,22 +1,17 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
 using Noe.Abstractions.Queues;
-using Noe.Web.Pages.Host;
-using Noe.Web.Sse;
+using Noe.Web.Realtime;
 
 namespace Noe.Web.Streaming;
 
 public static class NoeWebStreamingServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the U05 streaming engine and page composition: the shared SSE frame cache, the coalescing
-    /// <see cref="NoeStreamPublisher"/>, tab focus tracking, the view composer, and the real
-    /// <see cref="INoeSseFrameWriter"/> / <see cref="IFatMorphProvider"/> / <see cref="INoeSseViewerResolver"/>, which
-    /// REPLACE the U01b defaults whether this runs before or after <c>AddNoeWebCore</c>.
-    /// The host must also call <c>AddRazorComponents()</c>, <c>AddNoeWebCore(...)</c>, register an
-    /// <see cref="IEventStream"/> (see <see cref="AddNoeInMemoryEventStream"/>) and an <c>INoeProjectionReader</c>
-    /// (<c>AddNoeSeededProjections()</c> in demo mode).
+    /// Registers the streaming engine: the coalescing <see cref="NoeStreamPublisher"/>, <see cref="NoeProjectDirectory"/>,
+    /// <see cref="NoeDemoState"/>, and <see cref="NoeCircuitContext"/>.
+    /// The host must also register an <see cref="IEventStream"/> (see <see cref="AddNoeInMemoryEventStream"/>) and an
+    /// <c>INoeProjectionReader</c> (<c>AddNoeSeededProjections()</c> in demo mode).
     /// </summary>
     public static IServiceCollection AddNoeWebStreaming(this IServiceCollection services, Action<NoeWebStreamingOptions>? configure = null)
     {
@@ -32,24 +27,10 @@ public static class NoeWebStreamingServiceCollectionExtensions
         });
 
         services.TryAddSingleton(TimeProvider.System);
-
-        services.TryAddSingleton<NoeTabRouteRegistry>();
         services.TryAddSingleton<NoeProjectDirectory>();
         services.TryAddSingleton<NoeDemoState>();
-        services.TryAddSingleton(static sp => new SharedSseFrameCache(sp.GetRequiredService<IOptions<NoeWebStreamingOptions>>()));
-        services.TryAddSingleton<NoeAppViewComposer>();
         services.TryAddSingleton<NoeStreamPublisher>();
-        services.TryAddSingleton<NoeSseFrameWriter>();
-        services.TryAddSingleton<NoeFatMorphProvider>();
-        services.TryAddSingleton<NoeSseViewerResolver>();
-
-        // Replace (not TryAdd): AddNoeWebCore's placeholders must never win, regardless of registration order.
-        services.RemoveAll<INoeSseFrameWriter>();
-        services.AddSingleton<INoeSseFrameWriter>(static sp => sp.GetRequiredService<NoeSseFrameWriter>());
-        services.RemoveAll<IFatMorphProvider>();
-        services.AddSingleton<IFatMorphProvider>(static sp => sp.GetRequiredService<NoeFatMorphProvider>());
-        services.RemoveAll<INoeSseViewerResolver>();
-        services.AddSingleton<INoeSseViewerResolver>(static sp => sp.GetRequiredService<NoeSseViewerResolver>());
+        services.TryAddScoped<NoeCircuitContext>();
 
         return services;
     }

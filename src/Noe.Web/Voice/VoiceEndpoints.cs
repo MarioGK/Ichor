@@ -8,8 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
-using Noe.Web.Sse;
-using Noe.Web.Streaming;
+using Noe.Web.Endpoints;
+using Noe.Web.Realtime;
 
 namespace Noe.Web.Voice;
 
@@ -33,23 +33,15 @@ public static class VoiceEndpoints
     {
         var http = invocation.HttpContext;
         http.Response.Headers.CacheControl = "private, no-store";
-        var resolver = http.RequestServices.GetRequiredService<INoeSseViewerResolver>();
         var writing = HttpMethods.IsPost(http.Request.Method);
-        ViewerContext viewer;
-        if (resolver is NoeSseViewerResolver production)
-        {
-            if (await production.ResolveAccessAsync(http, http.RequestAborted) is not { Demo: false } access)
-                return Results.Unauthorized();
-            var role = access.Actor.WorkspaceRole ?? WorkspaceRole.Viewer;
-            if (writing && role == WorkspaceRole.Viewer) return Results.StatusCode(403);
-            viewer = new(access.UserId, "", "", access.WorkspaceId, role);
-        }
-        else
-        {
-            if (http.User.Identity?.IsAuthenticated != true || await resolver.ResolveAsync(http, http.RequestAborted) is not { } identity)
-                return Results.Unauthorized();
-            viewer = new(identity.UserId, "", "", identity.WorkspaceId, WorkspaceRole.Viewer);
-        }
+        if (http.RequestServices.GetService<NoeCircuitContext>() is null)
+            return Results.Unauthorized();
+        if (await NoeAppEndpoints.ResolveAccessAsync(http) is not { } access)
+            return Results.Empty;
+        if (access.Demo)
+            return Results.Unauthorized();
+        var viewer = access.Viewer;
+        if (writing && viewer.Role == WorkspaceRole.Viewer) return Results.StatusCode(403);
         http.Items[typeof(VoiceEndpoints)] = viewer;
         if (writing)
         {

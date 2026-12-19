@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Primitives;
-using Noe.Web.Sse;
 
 namespace Noe.Web.Streaming;
 
@@ -17,10 +16,6 @@ public sealed record BadgeSignalFlush(IReadOnlyDictionary<string, SwarmBadge> Sw
 
     /// <summary><c>{"_swarm":{"t42":{"done":14,"running":6,"failed":0,"tok":183402,"usd":0.041}}}</c> (UTF-8).</summary>
     public byte[] ToSignalsJson() => FormatSignals(Swarm);
-
-    /// <summary>The complete <c>datastar-patch-signals</c> frame (shareable across viewers).</summary>
-    public byte[] FormatFrame(long? eventId = null) =>
-        DatastarSseFormatter.FormatPatchSignals(ToSignalsJson(), onlyIfMissing: false, eventId);
 
     public SwarmStatusPayload ToPayload() => new(Swarm);
 
@@ -58,8 +53,8 @@ public sealed record BadgeSignalFlush(IReadOnlyDictionary<string, SwarmBadge> Sw
 /// <summary>
 /// Producer-side badge coalescer (plan §18.6): background subagents (18–98 of them) report status, token and cost
 /// changes many times per second; this keeps only the latest <see cref="SwarmBadge"/> per thread and emits ONE
-/// <c>datastar-patch-signals {"_swarm":{…}}</c> update per 250–1000 ms window (default 500 ms) for all changed threads.
-/// Badges bind with <c>data-text</c>, so nothing is re-rendered. Thread-safe; sink calls are serialized.
+/// coalesced swarm status update per 250–1000 ms window (default 500 ms) for all changed threads.
+/// Thread-safe; sink calls are serialized.
 /// </summary>
 public sealed class BadgeSignalCoalescer : IAsyncDisposable
 {

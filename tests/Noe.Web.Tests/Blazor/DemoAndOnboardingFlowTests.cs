@@ -153,7 +153,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     {
         AssertZeroDatastar(html);
         Assert.Contains("<!DOCTYPE html>", html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("<script src=\"_framework/blazor.web.js\"></script>", html, StringComparison.Ordinal);
+        Assert.Contains("<script src=\"_framework/blazor.web.js\" autostart=\"false\"></script>", html, StringComparison.Ordinal);
         Assert.Contains("<!--Blazor:", html, StringComparison.Ordinal);
         Assert.Contains("\"type\":\"server\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"components-reconnect-modal\"", html, StringComparison.Ordinal);

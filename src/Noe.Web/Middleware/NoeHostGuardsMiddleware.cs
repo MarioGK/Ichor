@@ -38,7 +38,7 @@ public sealed class NoeHostGuardsMiddlewareOptions
 
 /// <summary>
 /// Request gate in front of every Noe endpoint: <c>Host</c> allow-list (DNS rebinding, 421), same-origin <c>Origin</c>
-/// and <c>Datastar-Request</c>/<c>X-Noe-Csrf</c> on unsafe methods (403), and the device-session cookie (401).
+/// and <c>X-Noe-Csrf</c> on unsafe methods (403), and the device-session cookie (401).
 /// A resolved session is attached to <see cref="HttpContext.Items"/>; read it with <see cref="NoeHostGuards.GetNoeSession"/>.
 /// Its principal (<see cref="NoeHostGuards.GetNoePrincipal"/>) is resolved through
 /// <see cref="IdentitySessionService.ResolvePrincipalAsync"/>: bound to a workspace (with the stored membership role) only
@@ -47,7 +47,6 @@ public sealed class NoeHostGuardsMiddlewareOptions
 /// </summary>
 public sealed partial class NoeHostGuardsMiddleware
 {
-    private const string DatastarRequestHeader = "Datastar-Request";
     private const string SecFetchSiteHeader = "Sec-Fetch-Site";
 
     private readonly RequestDelegate _next;
@@ -114,7 +113,6 @@ public sealed partial class NoeHostGuardsMiddleware
             NullIfEmpty(request.Headers.Origin.ToString()),
             _options.ResolveSurface?.Invoke(context) ?? NoeRequestSurface.Private,
             remote is not null && IPAddress.IsLoopback(remote),
-            NullIfEmpty(request.Headers[DatastarRequestHeader].ToString()),
             NullIfEmpty(request.Headers[guardOptions.CsrfHeaderName].ToString()),
             NullIfEmpty(request.Headers[SecFetchSiteHeader].ToString()),
             websocket,
@@ -253,7 +251,6 @@ public sealed partial class NoeHostGuardsMiddleware
 
     private static bool IsHtmlNavigation(HttpRequest request) =>
         HttpMethods.IsGet(request.Method)
-            && request.Headers[DatastarRequestHeader].Count == 0
             && !request.Path.StartsWithSegments("/cmd") && !request.Path.StartsWithSegments("/api")
             && !request.Path.StartsWithSegments("/stream") && !request.Path.StartsWithSegments("/frag")
             && !request.Path.StartsWithSegments("/_blazor") && !request.Path.StartsWithSegments("/hubs")

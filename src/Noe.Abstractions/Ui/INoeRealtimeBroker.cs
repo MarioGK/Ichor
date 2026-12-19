@@ -5,7 +5,7 @@ namespace Noe.Abstractions.Ui;
 
 /// <summary>
 /// Normalized real-time event pushed from the server event stream into Blazor Interactive Server
-/// circuits and authenticated SignalR hubs (replacing Datastar SSE).
+/// circuits and authenticated SignalR hubs.
 /// </summary>
 public sealed record NoeRealtimeEvent(
     long Sequence,

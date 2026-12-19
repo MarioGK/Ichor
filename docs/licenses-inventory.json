@@ -55,7 +55,7 @@
   "summary": {
     "nugetPackages": 85,
     "vendoredAndPortedRepos": 4,
-    "jsAssets": 12,
+    "jsAssets": 11,
     "nativeAndRuntimeAssets": 1,
     "operatorInstalledClis": 6,
     "excludedReferences": 1,
@@ -1746,25 +1746,6 @@
     }
   ],
   "jsAssets": [
-    {
-      "id": "datastar-1.0.5.js",
-      "package": "@starfederation/datastar",
-      "version": "1.0.5",
-      "path": "src/Noe.Web/wwwroot/js/datastar-1.0.5.js",
-      "bytes": 35673,
-      "sha256": "7380e0344b7f937d80ad70ededa1c28578173157ee4748be1850991491d911fd",
-      "vendored": true,
-      "redistributable": true,
-      "licenseExpression": "MIT",
-      "resolvedLicense": "MIT",
-      "licenseUrl": "https://raw.githubusercontent.com/starfederation/datastar/main/LICENSE.md",
-      "authors": "Star Federation",
-      "copyright": "Copyright \u00a9 Star Federation",
-      "projectUrl": "https://data-star.dev",
-      "licenseClassification": "permissive",
-      "disallowed": false,
-      "notes": "Datastar core client runtime only; SHA-256 verified byte-for-byte against official v1.0.5 core bundle; Datastar Pro is NOT used."
-    },
     {
       "id": "xterm.js",
       "package": "@xterm/xterm",

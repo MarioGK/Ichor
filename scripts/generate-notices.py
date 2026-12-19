@@ -44,7 +44,7 @@ REQUIRED_VENDORED_REPOS = {
 }
 
 REQUIRED_JS_ASSETS = {
-    "datastar-1.0.5.js",
+    "monaco-editor",
     "xterm.js",
 }
 

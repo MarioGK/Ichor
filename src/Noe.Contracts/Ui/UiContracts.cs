@@ -120,33 +120,6 @@ public sealed class PooledHtml : IDisposable
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(IsDisposed, this);
 }
 
-public sealed record PatchElements(
-    ReadOnlyMemory<byte> Html,
-    string? Selector = null,
-    PatchMode Mode = PatchMode.Outer,
-    bool UseViewTransition = false)
-{
-    public static PatchElements FromHtml(
-        string html,
-        string? selector = null,
-        PatchMode mode = PatchMode.Outer,
-        bool useViewTransition = false)
-    {
-        ArgumentNullException.ThrowIfNull(html);
-        return new PatchElements(Encoding.UTF8.GetBytes(html), selector, mode, useViewTransition);
-    }
-
-    public static PatchElements FromPooled(
-        PooledHtml html,
-        string? selector = null,
-        PatchMode mode = PatchMode.Outer,
-        bool useViewTransition = false)
-    {
-        ArgumentNullException.ThrowIfNull(html);
-        return new PatchElements(html.Memory, selector, mode, useViewTransition);
-    }
-}
-
 public sealed record PushNotificationMessage(
     string Title,
     string Body,

@@ -212,7 +212,7 @@ public sealed class LiveBotRuleEditorAdapterTests : IDisposable
     {
         var (rule, _) = _soulStore.AddRule(WsA, PrjA, "always", "Always check logs.", BotRuleSource.Manual, pinned: false, OwnerA.UserId.Value);
 
-        var unauthenticated = new ViewerContext(new UserId(""), "Anon", "anon", WsA, WorkspaceRole.Owner);
+        var unauthenticated = new ViewerContext(default(UserId), "Anon", "anon", WsA, WorkspaceRole.Owner);
         var authEx = await Assert.ThrowsAsync<BotIntelligenceException>(
             () => _adapter.UpdateRuleAsync(unauthenticated, PrjA, rule.RuleId, pinned: true, enabled: null));
         Assert.Equal(401, authEx.Status);

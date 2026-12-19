@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Noe.Primitives;
 using Noe.Web.Streaming;
-using Noe.Web.Sse;
 
 namespace Noe.Web.Projections.Live;
 

@@ -5,13 +5,12 @@ using Microsoft.Extensions.Options;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
 using Noe.Primitives;
-using Noe.Web.Sse;
 
 namespace Noe.Web.Streaming;
 
 /// <summary>
-/// Producer side of the streaming engine: appends UI stream entries to <see cref="IEventStream"/> with the payloads
-/// <see cref="NoeSseFrameWriter"/> renders, and owns the two coalescers so hot data is coalesced ONCE before it reaches
+/// Producer side of the streaming engine: appends UI stream entries to <see cref="IEventStream"/> for realtime
+/// fan-out, and owns the two coalescers so hot data is coalesced ONCE before it reaches
 /// <c>stream_events</c> (never per connection):
 /// <list type="bullet">
 /// <item><see cref="AppendDelta"/> → <see cref="TailDeltaCoalescer"/> → one <c>token.delta</c> entry per 30–60 ms window;</item>

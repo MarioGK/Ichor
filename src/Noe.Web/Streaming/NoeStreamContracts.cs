@@ -6,8 +6,8 @@ using System.Text.Json.Serialization;
 namespace Noe.Web.Streaming;
 
 /// <summary>
-/// <c>stream_events.kind</c> values the web streaming engine renders (plan §18.6). Producers append entries with these
-/// kinds and the camelCase JSON payload records below; <see cref="NoeSseFrameWriter"/> turns each entry into SSE frames.
+/// <c>stream_events.kind</c> values the web streaming engine publishes (plan §18.6). Producers append entries with these
+/// kinds and the camelCase JSON payload records below for realtime fan-out over SignalR and Blazor circuits.
 /// </summary>
 public static class NoeStreamKinds
 {

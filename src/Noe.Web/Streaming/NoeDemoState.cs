@@ -487,13 +487,13 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
 
     /// <summary>
     /// The cached outcome of an already-applied command (replayed instead of re-applied). Besides the JSON reply it keeps
-    /// what a Datastar retry needs to get the same patches (refresh, navigation, signals, script) and the theme cookie.
+    /// what a retry needs to get the same outcome and theme cookie.
     /// </summary>
     public sealed record CommandOutcome(int StatusCode, string? BodyJson)
     {
         public bool Refresh { get; init; }
 
-        /// <summary>Canonical path and query of the route a Datastar reply navigates to.</summary>
+        /// <summary>Canonical path and query of the route a command reply navigates to.</summary>
         public string? NavigatePathAndQuery { get; init; }
 
         public string? SignalsJson { get; init; }

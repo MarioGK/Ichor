@@ -23,7 +23,7 @@ public sealed class NoeHostGuardOptions
     /// <summary>Cookie carrying the device session token over plain-http loopback (§8.2).</summary>
     public const string DefaultSessionCookieName = "noe_session";
 
-    /// <summary>Header Web Components send instead of <c>Datastar-Request</c> (§18.4).</summary>
+    /// <summary>Custom CSRF header required on unsafe AJAX/fetch/SignalR requests (§18.4).</summary>
     public const string DefaultCsrfHeaderName = "X-Noe-Csrf";
 
     /// <summary>
@@ -95,7 +95,6 @@ public sealed class NoeHostGuardOptions
 /// <param name="Origin">Raw <c>Origin</c> header.</param>
 /// <param name="Surface">Listener that accepted the connection.</param>
 /// <param name="IsLoopbackConnection">The TCP peer address is loopback.</param>
-/// <param name="DatastarRequest">Raw <c>Datastar-Request</c> header.</param>
 /// <param name="CsrfToken">Raw value of <see cref="NoeHostGuardOptions.CsrfHeaderName"/>.</param>
 /// <param name="SecFetchSite">Raw <c>Sec-Fetch-Site</c> header.</param>
 /// <param name="IsWebSocketUpgrade">A WebSocket handshake (cross-site WebSocket hijacking needs the Origin check too).</param>
@@ -108,7 +107,6 @@ public sealed record HostGuardRequest(
     string? Origin,
     NoeRequestSurface Surface,
     bool IsLoopbackConnection,
-    string? DatastarRequest = null,
     string? CsrfToken = null,
     string? SecFetchSite = null,
     bool IsWebSocketUpgrade = false,
@@ -128,7 +126,7 @@ public enum HostGuardVerdict
     /// <summary><c>Origin</c> missing, opaque or cross-origin on an unsafe request. 403.</summary>
     CrossOrigin,
 
-    /// <summary>Neither <c>Datastar-Request: true</c> nor a non-empty CSRF header on an unsafe request. 403.</summary>
+    /// <summary>Missing or empty CSRF header on an unsafe request. 403.</summary>
     MissingCsrfHeader,
 }
 
@@ -363,8 +361,7 @@ public sealed class HostOriginCsrfGuard
     }
 
     private bool HasCsrfHeader(HostGuardRequest request) =>
-        string.Equals(request.DatastarRequest?.Trim(), "true", StringComparison.OrdinalIgnoreCase)
-        || !string.IsNullOrWhiteSpace(request.CsrfToken);
+        !string.IsNullOrWhiteSpace(request.CsrfToken);
 
     private static bool TryParseOrigin(string? value, out OriginParts origin)
     {

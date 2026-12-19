@@ -1,9 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Noe.Contracts.Ui;
 using Noe.Primitives;
-using Noe.Web.Sse;
 
 namespace Noe.Web.Streaming;
 
@@ -27,7 +25,7 @@ public enum TailFlushReason
 
 /// <summary>
 /// One coalesced tail append: N <c>token.delta</c>s for the same <c>(thread, block)</c> merged into a single
-/// <c>datastar-patch-elements</c> <c>append</c> of <c>&lt;span&gt;escaped text&lt;/span&gt;</c> (plan §18.6).
+/// coalesced <see cref="TailDeltaFlush"/> update (plan §18.6).
 /// </summary>
 public sealed record TailDeltaFlush(string ThreadId, string? BlockId, string Text, int DeltaCount, TailFlushReason Reason)
 {
@@ -45,12 +43,6 @@ public sealed record TailDeltaFlush(string ThreadId, string? BlockId, string Tex
     /// <summary>The HTML-escaped <c>&lt;span&gt;</c> payload (UTF-8). Model text never becomes markup.</summary>
     public byte[] RenderHtml() => NoeStreamDom.EncodeDeltaSpan(Text);
 
-    public PatchElements ToPatchElements() => new(RenderHtml(), Selector, PatchMode.Append);
-
-    /// <summary>The complete SSE frame (shareable across viewers).</summary>
-    public byte[] FormatFrame(long? eventId = null) =>
-        DatastarSseFormatter.FormatPatchElements(RenderHtml(), Selector, PatchMode.Append, useViewTransition: false, eventId);
-
     /// <summary>The payload a producer appends to <c>stream_events</c> for this flush.</summary>
     public TokenDeltaPayload ToPayload() => new(ThreadId, BlockId, Text, DeltaCount);
 }
@@ -63,8 +55,7 @@ public sealed record TailDeltaFlush(string ThreadId, string? BlockId, string Tex
 /// immutable block that replaces it.
 /// </summary>
 /// <remarks>
-/// Coalescing happens once, upstream of <c>stream_events</c>: SSE connections stay pull-based with no per-connection
-/// queue, and every coalesced entry is rendered at most once for all viewers (<see cref="SharedSseFrameCache"/>).
+/// Coalescing happens once, upstream of <c>stream_events</c>, before fan-out to realtime subscribers.
 /// Sink calls are serialized and ordered. Thread-safe.
 /// </remarks>
 public sealed class TailDeltaCoalescer : IAsyncDisposable

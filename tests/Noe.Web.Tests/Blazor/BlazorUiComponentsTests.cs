@@ -755,7 +755,7 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("<link rel=\"apple-touch-icon\" href=\"/icons/icon-192.png\" />", app, StringComparison.Ordinal);
         Assert.Contains("href=\"/favicon.ico\"", app, StringComparison.Ordinal);
         Assert.Contains("<meta name=\"noe-build-version\" content=\"@BuildVersion\" />", app, StringComparison.Ordinal);
-        Assert.Contains("<script src=\"_framework/blazor.web.js\"></script>", app, StringComparison.Ordinal);
+        Assert.Contains("<script src=\"_framework/blazor.web.js\" autostart=\"false\"></script>", app, StringComparison.Ordinal);
         foreach (var module in new[] { "noe-ui", "noe-monaco", "noe-voice", "noe-terminal" })
             Assert.Contains($"<script type=\"module\" src=\"/js/{module}.js\"></script>", app, StringComparison.Ordinal);
         Assert.Contains("@rendermode=\"InteractiveServer\"", app, StringComparison.Ordinal);

@@ -4,9 +4,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
-using Noe.Web.Pages.Host;
 using Noe.Web.Projections.Live;
-using Noe.Web.Streaming;
+using Noe.Web.Realtime;
 
 namespace Noe.Web.Endpoints;
 
@@ -19,17 +18,14 @@ public static class TeamSubscriptionEndpoints
         {
             var context = invocation.HttpContext;
             context.Response.Headers.CacheControl = "no-store";
-            var resolver = context.RequestServices.GetRequiredService<NoeSseViewerResolver>();
-            var (access, denial) = await resolver.EvaluateAccessAsync(context, context.RequestAborted);
-            if (access is not { Demo: false } || access.Actor.SessionId is null && context.User.Identity?.IsAuthenticated != true)
-                return Results.StatusCode(denial switch
-                {
-                    NoeSseViewerResolver.AccessDenial.Forbidden => 403,
-                    NoeSseViewerResolver.AccessDenial.Unavailable => 503,
-                    _ => 401
-                });
-            context.Items[typeof(TeamSubscriptionEndpoints)] = context.RequestServices
-                .GetRequiredService<NoeAppViewComposer>().CreateViewer(access, "oled");
+            if (context.RequestServices.GetService<NoeCircuitContext>() is null)
+                return Results.StatusCode(503);
+            var access = await NoeAppEndpoints.ResolveAccessAsync(context);
+            if (access is null)
+                return Results.Empty;
+            if (access.Demo || (access.Actor.SessionId is null && context.User.Identity?.IsAuthenticated != true))
+                return Results.StatusCode(401);
+            context.Items[typeof(TeamSubscriptionEndpoints)] = access.Viewer;
             try { return await next(invocation); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
             catch (LiveCommandException ex) { return Results.Json(new { error = ex.Message }, statusCode: ex.Status); }

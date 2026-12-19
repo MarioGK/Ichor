@@ -13,8 +13,8 @@ public sealed class NoeWebStreamingOptions
     /// <summary>Background swarm badge coalescing window, 250–1000 ms (plan §18.6).</summary>
     public TimeSpan BadgeWindow { get; set; } = BadgeSignalCoalescer.DefaultWindow;
 
-    public int FrameCacheMaxEntries { get; set; } = SharedSseFrameCache.DefaultMaxEntries;
-    public long FrameCacheMaxBytes { get; set; } = SharedSseFrameCache.DefaultMaxBytes;
+    public int FrameCacheMaxEntries { get; set; } = 512;
+    public long FrameCacheMaxBytes { get; set; } = 4L * 1024 * 1024;
 
     /// <summary>
     /// Workspace and user served to anonymous requests when <see cref="NoeWebOptions.AllowAnonymousLocalViewer"/> is on.
@@ -29,7 +29,7 @@ public sealed class NoeWebStreamingOptions
 
     /// <summary>
     /// <see cref="Microsoft.AspNetCore.Http.HttpContext.Items"/> key under which the host guards may place the
-    /// authenticated <see cref="Noe.Web.Sse.NoeSseViewer"/> or <see cref="Noe.Contracts.Policy.DeviceSession"/>.
+    /// authenticated <see cref="Noe.Contracts.Policy.DeviceSession"/>.
     /// </summary>
     public string ViewerItemKey { get; set; } = "noe.viewer";
 

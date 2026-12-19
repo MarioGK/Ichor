@@ -937,11 +937,10 @@ public sealed class IdentitySessionTests
         string scheme = "https",
         NoeRequestSurface surface = NoeRequestSurface.Private,
         bool loopback = false,
-        string? datastar = null,
         string? csrf = null,
         string? secFetchSite = null,
         bool webSocket = false) =>
-        new(method, path, scheme, host, origin, surface, loopback, datastar, csrf, secFetchSite, webSocket);
+        new(method, path, scheme, host, origin, surface, loopback, csrf, secFetchSite, webSocket);
 
     [Theory]
     [InlineData("noe.mesh.example:8443")]
@@ -994,7 +993,7 @@ public sealed class IdentitySessionTests
     {
         var guard = Guard();
         Assert.Equal(HostGuardVerdict.Allow, guard.Evaluate(Req("GET", "/", host, scheme: "http", surface: NoeRequestSurface.Loopback, loopback: true)).Verdict);
-        Assert.Equal(HostGuardVerdict.Allow, guard.Evaluate(Req("POST", "/cmd/send", host, origin, "http", NoeRequestSurface.Loopback, true, datastar: "true")).Verdict);
+        Assert.Equal(HostGuardVerdict.Allow, guard.Evaluate(Req("POST", "/cmd/send", host, origin, "http", NoeRequestSurface.Loopback, true, csrf: "1")).Verdict);
         Assert.Equal(HostGuardVerdict.UnknownHost, guard.Evaluate(Req(host: host.Replace("18400", "18401", StringComparison.Ordinal), scheme: "http")).Verdict);
         Assert.Equal(HostGuardVerdict.UnknownHost, Guard().Evaluate(Req(host: "127.0.0.1", scheme: "http")).Verdict);
     }
@@ -1009,7 +1008,7 @@ public sealed class IdentitySessionTests
     [InlineData("file://")]
     public void Guard_CrossOriginUnsafeRequests_Get403(string origin)
     {
-        var decision = Guard().Evaluate(Req("POST", "/cmd/threads/send", origin: origin, datastar: "true"));
+        var decision = Guard().Evaluate(Req("POST", "/cmd/threads/send", origin: origin, csrf: "1"));
         Assert.Equal(HostGuardVerdict.CrossOrigin, decision.Verdict);
         Assert.Equal(403, decision.StatusCode);
     }
@@ -1017,31 +1016,30 @@ public sealed class IdentitySessionTests
     [Fact]
     public void Guard_OriginRules_MissingOriginAndTrustedOrigins()
     {
-        Assert.Equal(HostGuardVerdict.CrossOrigin, Guard().Evaluate(Req("POST", "/cmd/x", datastar: "true")).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, Guard().Evaluate(Req("POST", "/cmd/x", csrf: "1")).Verdict);
 
         var lenient = Guard(o => o.RequireOriginOnUnsafeMethods = false);
-        Assert.Equal(HostGuardVerdict.Allow, lenient.Evaluate(Req("POST", "/cmd/x", datastar: "true")).Verdict);
-        Assert.Equal(HostGuardVerdict.CrossOrigin, lenient.Evaluate(Req("POST", "/cmd/x", datastar: "true", secFetchSite: "cross-site")).Verdict);
-        Assert.Equal(HostGuardVerdict.Allow, lenient.Evaluate(Req("POST", "/cmd/x", datastar: "true", secFetchSite: "same-origin")).Verdict);
+        Assert.Equal(HostGuardVerdict.Allow, lenient.Evaluate(Req("POST", "/cmd/x", csrf: "1")).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, lenient.Evaluate(Req("POST", "/cmd/x", csrf: "1", secFetchSite: "cross-site")).Verdict);
+        Assert.Equal(HostGuardVerdict.Allow, lenient.Evaluate(Req("POST", "/cmd/x", csrf: "1", secFetchSite: "same-origin")).Verdict);
 
         var proxied = Guard(o => o.TrustedOrigins.Add("https://noe.example.com"));
-        Assert.Equal(HostGuardVerdict.Allow, proxied.Evaluate(Req("POST", "/cmd/x", origin: "https://NOE.example.com:443", datastar: "true")).Verdict);
+        Assert.Equal(HostGuardVerdict.Allow, proxied.Evaluate(Req("POST", "/cmd/x", origin: "https://NOE.example.com:443", csrf: "1")).Verdict);
         Assert.Equal(HostGuardVerdict.Allow, proxied.Evaluate(Req("PATCH", "/cmd/x", origin: "https://noe.mesh.example:8443", csrf: "1")).Verdict);
     }
 
     [Theory]
-    [InlineData("POST", null, null, HostGuardVerdict.MissingCsrfHeader)]
-    [InlineData("PUT", "false", null, HostGuardVerdict.MissingCsrfHeader)]
-    [InlineData("DELETE", null, "   ", HostGuardVerdict.MissingCsrfHeader)]
-    [InlineData("post", null, null, HostGuardVerdict.MissingCsrfHeader)]
-    [InlineData("PROPFIND", null, null, HostGuardVerdict.MissingCsrfHeader)]
-    [InlineData("POST", "true", null, HostGuardVerdict.Allow)]
-    [InlineData("PATCH", "TRUE", null, HostGuardVerdict.Allow)]
-    [InlineData("POST", null, "1", HostGuardVerdict.Allow)]
-    [InlineData("DELETE", null, "0193f0c2-7a1e-7c3d-9b55-0d6b2f1f3a10", HostGuardVerdict.Allow)]
-    public void Guard_CommandsRequireDatastarOrCsrfHeader(string method, string? datastar, string? csrf, HostGuardVerdict expected)
+    [InlineData("POST", null, HostGuardVerdict.MissingCsrfHeader)]
+    [InlineData("PUT", "", HostGuardVerdict.MissingCsrfHeader)]
+    [InlineData("DELETE", "   ", HostGuardVerdict.MissingCsrfHeader)]
+    [InlineData("post", null, HostGuardVerdict.MissingCsrfHeader)]
+    [InlineData("PROPFIND", null, HostGuardVerdict.MissingCsrfHeader)]
+    [InlineData("POST", "1", HostGuardVerdict.Allow)]
+    [InlineData("PATCH", "1", HostGuardVerdict.Allow)]
+    [InlineData("DELETE", "0193f0c2-7a1e-7c3d-9b55-0d6b2f1f3a10", HostGuardVerdict.Allow)]
+    public void Guard_CommandsRequireCsrfHeader(string method, string? csrf, HostGuardVerdict expected)
     {
-        var decision = Guard().Evaluate(Req(method, "/cmd/threads/send", origin: "https://noe.mesh.example:8443", datastar: datastar, csrf: csrf));
+        var decision = Guard().Evaluate(Req(method, "/cmd/threads/send", origin: "https://noe.mesh.example:8443", csrf: csrf));
         Assert.Equal(expected, decision.Verdict);
     }
 
@@ -1154,7 +1152,7 @@ public sealed class IdentitySessionTests
 
         public async Task<HttpContext> SendAsync(
             string method, string path, string host = "127.0.0.1:18400", string scheme = "http",
-            string? cookie = null, string? origin = null, bool datastar = false, string? accept = null)
+            string? cookie = null, string? origin = null, bool csrf = false, string? accept = null)
         {
             Reached = null;
             var context = new DefaultHttpContext();
@@ -1168,8 +1166,8 @@ public sealed class IdentitySessionTests
                 context.Request.Headers.Cookie = cookie;
             if (origin is not null)
                 context.Request.Headers.Origin = origin;
-            if (datastar)
-                context.Request.Headers["Datastar-Request"] = "true";
+            if (csrf)
+                context.Request.Headers["X-Noe-Csrf"] = "1";
             if (accept is not null)
                 context.Request.Headers.Accept = accept;
             await Middleware.InvokeAsync(context);
@@ -1219,12 +1217,12 @@ public sealed class IdentitySessionTests
         Assert.Equal(issued.Session.SessionId, principal.SessionId);
         Assert.False(context.IsNoeAnonymousDemo());
 
-        var command = await pipeline.SendAsync("POST", "/cmd/threads/send", cookie: $"noe_session={issued.Token}", origin: "http://127.0.0.1:18400", datastar: true);
+        var command = await pipeline.SendAsync("POST", "/cmd/threads/send", cookie: $"noe_session={issued.Token}", origin: "http://127.0.0.1:18400", csrf: true);
         Assert.Same(command, pipeline.Reached);
         var noCsrf = await pipeline.SendAsync("POST", "/cmd/threads/send", cookie: $"noe_session={issued.Token}", origin: "http://127.0.0.1:18400");
         Assert.Equal(403, noCsrf.Response.StatusCode);
         Assert.Null(pipeline.Reached);
-        var crossSite = await pipeline.SendAsync("POST", "/cmd/threads/send", cookie: $"noe_session={issued.Token}", origin: "https://evil.com", datastar: true);
+        var crossSite = await pipeline.SendAsync("POST", "/cmd/threads/send", cookie: $"noe_session={issued.Token}", origin: "https://evil.com", csrf: true);
         Assert.Equal(403, crossSite.Response.StatusCode);
         Assert.Null(pipeline.Reached);
     }
@@ -1265,7 +1263,7 @@ public sealed class IdentitySessionTests
         var navigation = await redirecting.SendAsync("GET", "/p/x", accept: "text/html,application/xhtml+xml");
         Assert.Equal(302, navigation.Response.StatusCode);
         Assert.Equal("/auth/login?next=%2Fp%2Fx", navigation.Response.Headers.Location.ToString());
-        Assert.Equal(401, (await redirecting.SendAsync("GET", "/frag/p/x", accept: "text/html", datastar: true)).Response.StatusCode);
+        Assert.Equal(401, (await redirecting.SendAsync("GET", "/api/projects/x", accept: "text/html", csrf: true)).Response.StatusCode);
     }
 
     [Fact]
@@ -1398,18 +1396,18 @@ public sealed class IdentitySessionTests
 
         var h2Ws = guard.Evaluate(new HostGuardRequest(
             "CONNECT", "/ws/pty", "http", "127.0.0.1:18434", "http://127.0.0.1:18434",
-            NoeRequestSurface.Private, true, null, null, "same-origin", IsWebSocketUpgrade: true));
+            NoeRequestSurface.Private, true, null, "same-origin", IsWebSocketUpgrade: true));
         Assert.Equal(HostGuardVerdict.Allow, h2Ws.Verdict);
         Assert.Equal(SessionRequirement.Required, h2Ws.Session);
 
         var h2WsCrossOrigin = guard.Evaluate(new HostGuardRequest(
             "CONNECT", "/ws/pty", "http", "127.0.0.1:18434", "https://evil.example",
-            NoeRequestSurface.Private, true, null, null, "cross-site", IsWebSocketUpgrade: true));
+            NoeRequestSurface.Private, true, null, "cross-site", IsWebSocketUpgrade: true));
         Assert.Equal(HostGuardVerdict.CrossOrigin, h2WsCrossOrigin.Verdict);
 
         var postWithUpgrade = guard.Evaluate(new HostGuardRequest(
             "POST", "/cmd/secrets", "http", "127.0.0.1:18434", "http://127.0.0.1:18434",
-            NoeRequestSurface.Private, true, null, null, "same-origin", IsWebSocketUpgrade: true));
+            NoeRequestSurface.Private, true, null, "same-origin", IsWebSocketUpgrade: true));
         Assert.Equal(HostGuardVerdict.MissingCsrfHeader, postWithUpgrade.Verdict);
     }
 }
