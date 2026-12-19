@@ -934,6 +934,8 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         app.MapNoeVersionEndpoints();
         app.MapNoeRealtimeHub();
         app.MapNoeWorkboardEndpoints();
+        if (app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(INoeProjectThreadTreeService)))
+            app.MapNoeProjectThreadTreeEndpoints();
         app.MapNoeBotIntelligenceEndpoints();
         // Team subscriptions require a signed-in user. Demo has no team store and must reject these requests
         // before minimal APIs attempt to bind an unregistered service as a request body.

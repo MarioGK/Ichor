@@ -35,6 +35,8 @@ public static class LiveServices
         services.TryAddSingleton<LiveWorkboardStore>();
         services.TryAddSingleton<WorkboardOrchestrationService>();
         services.TryAddSingleton<INoeWorkboardService>(sp => sp.GetRequiredService<WorkboardOrchestrationService>());
+        services.TryAddSingleton<LiveProjectThreadTreeService>();
+        services.TryAddSingleton<INoeProjectThreadTreeService>(sp => sp.GetRequiredService<LiveProjectThreadTreeService>());
         services.TryAddSingleton<LiveBotSoulStore>();
         services.TryAddSingleton<LiveRoutineStore>();
         services.TryAddSingleton<LiveLearnedSkillStore>();

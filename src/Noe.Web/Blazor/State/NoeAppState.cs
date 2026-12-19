@@ -427,7 +427,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
         AutoCaptureResult? captures = null;
         try
         {
-            if (Svc<INoeLiveChatDispatcher>() is { IsConfigured: true } dispatcher)
+            var dispatcher = Svc<INoeLiveChatDispatcher>();
+            if (dispatcher is not null && await LiveDispatch.ReadyAsync(dispatcher, viewer.WorkspaceId, token).ConfigureAwait(false))
             {
                 if (viewer.Role == WorkspaceRole.Viewer)
                     return SendFailed("You need collaborator access to send messages.");
@@ -438,7 +439,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     // current primary repo_path and resolves workspace-owned snippets for admission.
                     var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
                     var posted = live.Post(viewer, project.BotThreadId.Value, messageId, messageId, mode, body,
-                        isAside, null, [], true, new LiveTurnOptions(VoiceSnippetIds: voiceSnippetIds));
+                        isAside, null, [], true, new LiveTurnOptions(VoiceSnippetIds: voiceSnippetIds, VoiceTier: voiceTier));
                     var command = messageId;
                     messageId = posted.BlockId;
                     at = posted.At;
