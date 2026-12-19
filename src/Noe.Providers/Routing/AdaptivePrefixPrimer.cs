@@ -220,8 +220,12 @@ public sealed class AdaptivePrefixPrimer
             var windowNet = state.Primed.Sum;
             if (state.DisabledUntil is null && state.Primed.Count >= Options.MinSamplesBeforeDisable && windowNet < 0)
             {
-                state.DisabledUntil = _time.GetUtcNow() + Options.CoolDown;
-                state.LastDisableNet = windowNet;
+                windowNet = state.Primed.RecomputeSum();
+                if (windowNet < 0)
+                {
+                    state.DisabledUntil = _time.GetUtcNow() + Options.CoolDown;
+                    state.LastDisableNet = windowNet;
+                }
             }
 
             return net;
@@ -298,7 +302,7 @@ public sealed class AdaptivePrefixPrimer
             _evictionsSinceRecompute = 0;
         }
 
-        private void RecomputeSum()
+        public double RecomputeSum()
         {
             var sum = 0d;
             foreach (var v in _values)
@@ -308,6 +312,7 @@ public sealed class AdaptivePrefixPrimer
 
             _sum = sum;
             _evictionsSinceRecompute = 0;
+            return sum;
         }
     }
 

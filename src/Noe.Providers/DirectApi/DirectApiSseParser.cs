@@ -236,15 +236,7 @@ public sealed class DirectApiSseParser
                 continue;
             }
 
-            JsonDocument? doc = null;
-            try
-            {
-                doc = JsonDocument.Parse(data);
-            }
-            catch (JsonException)
-            {
-                // Handled outside catch block.
-            }
+            JsonDocument? doc = TryParseUtf8Json(data);
 
             if (doc is null)
             {
@@ -495,15 +487,7 @@ public sealed class DirectApiSseParser
                 continue;
             }
 
-            JsonDocument? doc = null;
-            try
-            {
-                doc = JsonDocument.Parse(data);
-            }
-            catch (JsonException)
-            {
-                // Handled outside catch block.
-            }
+            JsonDocument? doc = TryParseUtf8Json(data);
 
             if (doc is null)
             {
@@ -784,15 +768,7 @@ public sealed class DirectApiSseParser
                 continue;
             }
 
-            JsonDocument? doc = null;
-            try
-            {
-                doc = JsonDocument.Parse(data);
-            }
-            catch (JsonException)
-            {
-                // Handled outside catch block.
-            }
+            JsonDocument? doc = TryParseUtf8Json(data);
 
             if (doc is null)
             {
@@ -1201,6 +1177,23 @@ public sealed class DirectApiSseParser
         public bool Started { get; set; }
     }
 
+    private static JsonDocument? TryParseUtf8Json(ReadOnlyMemory<byte> data)
+    {
+        if (!System.Text.Unicode.Utf8.IsValid(data.Span))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonDocument.Parse(data);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private sealed class SseFrameTooLargeException(string message) : IOException(message);
 
     /// <summary>
@@ -1211,6 +1204,7 @@ public sealed class DirectApiSseParser
     private sealed class Utf8SseFrameReader : IDisposable
     {
         private const int DefaultBufferSize = 8192;
+        private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
         private readonly Stream _stream;
         private readonly int _maxLineChars;
@@ -1218,6 +1212,8 @@ public sealed class DirectApiSseParser
         private byte[]? _readBuffer;
         private int _pos;
         private int _len;
+        private bool _bomChecked;
+        private int _bomMatched;
         private bool _pendingLfAfterCr;
         private bool _eof;
 
@@ -1304,6 +1300,16 @@ public sealed class DirectApiSseParser
                         if (_len == 0)
                         {
                             _eof = true;
+                            if (!_bomChecked)
+                            {
+                                _bomChecked = true;
+                                if (_bomMatched > 0)
+                                {
+                                    AppendToLineBuffer(Utf8Bom[.._bomMatched], isCompleteLine: true);
+                                    _bomMatched = 0;
+                                }
+                            }
+
                             if (_lineBufferLen > 0)
                             {
                                 var finalLine = _lineBuffer.AsSpan(0, _lineBufferLen);
@@ -1316,6 +1322,41 @@ public sealed class DirectApiSseParser
                             }
 
                             return _hasSingleDataInReadBuffer || _hasFrameInFrameBuffer;
+                        }
+
+                        if (!_bomChecked)
+                        {
+                            var bom = Utf8Bom;
+                            while (_pos < _len && _bomMatched < bom.Length)
+                            {
+                                if (_readBuffer![_pos] == bom[_bomMatched])
+                                {
+                                    _pos++;
+                                    _bomMatched++;
+                                }
+                                else
+                                {
+                                    _bomChecked = true;
+                                    if (_bomMatched > 0)
+                                    {
+                                        AppendToLineBuffer(bom[.._bomMatched], isCompleteLine: false);
+                                        _bomMatched = 0;
+                                    }
+
+                                    break;
+                                }
+                            }
+
+                            if (_bomMatched == bom.Length)
+                            {
+                                _bomChecked = true;
+                                _bomMatched = 0;
+                            }
+
+                            if (_pos >= _len)
+                            {
+                                continue;
+                            }
                         }
                     }
 

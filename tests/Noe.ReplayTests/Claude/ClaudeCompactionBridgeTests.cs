@@ -766,4 +766,33 @@ public sealed class ClaudeCompactionBridgeTests
         Assert.False(rendered[2].AsObject().ContainsKey("sourceToolAssistantUUID"));
         Assert.False(rendered[2].AsObject().ContainsKey("logicalParentUuid"));
     }
+
+    [Fact]
+    public async Task InvalidUtf8InTranscriptIsRejectedWithInvalidTranscript()
+    {
+        using var r = new Replay();
+        var validBytes = System.Text.Encoding.UTF8.GetBytes(Lines(r.Streams["source"]));
+        // Replace first ASCII letter inside the first message text with invalid UTF-8 byte 0xFF.
+        var badBytes = (byte[])validBytes.Clone();
+        var marker = "\"content\":\""u8;
+        var idx = badBytes.AsSpan().IndexOf(marker);
+        Assert.True(idx >= 0);
+        badBytes[idx + marker.Length] = 0xFF;
+
+        File.WriteAllBytes(r.SourcePath, badBytes);
+        var prepared = r.Bridge().Prepare(r.Version, r.Thread, r.Epoch, r.Source, r.Copy);
+        Assert.False(prepared.IsSuccess);
+        Assert.Equal(FallbackReason.InvalidTranscript, prepared.Reason);
+        Assert.False(File.Exists(r.CopyPath));
+
+        // Also reject invalid UTF-8 appended after fork during StageAsync live read.
+        using var r2 = new Replay();
+        r2.Ready();
+        var origSource = File.ReadAllBytes(r2.SourcePath);
+        byte[] appended = [.. origSource, .. "{\"invalid\":\""u8, 0xFF, .. "\"}\n"u8];
+        File.WriteAllBytes(r2.SourcePath, appended);
+        var staged = await r2.Bridge().StageAsync(r2.Copy, r2.Cursor, Exited);
+        Assert.False(staged.IsSuccess);
+        Assert.Equal(FallbackReason.InvalidTranscript, staged.Reason);
+    }
 }

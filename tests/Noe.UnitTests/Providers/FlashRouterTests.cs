@@ -996,4 +996,33 @@ public sealed class FlashRouterTests
         Assert.False(d.DeepSeekPeak);
         Assert.Equal(KnownModels.DeepSeekFlash, d.Model);
     }
+
+    [Fact]
+    public void AdaptivePrefixPrimer_recomputes_sum_before_disabling_on_zero_window_drift()
+    {
+        var primer = new AdaptivePrefixPrimer(new FakeTimeProvider(FlashRouterFixtures.FridayOffPeak));
+        var key = new PrefixKey("deepseek", "drift-prefix");
+        // Default CacheHitPriceRatio = 0.02 => siblingHit=1 gives 0.98, 50 gives 49, primerMiss=49 gives -49.
+        (long hit, long miss)[] samples =
+        [
+            (1, 0), (50, 0), (0, 49), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        ];
+
+        foreach (var (hit, miss) in samples)
+        {
+            primer.Record(key, new FanOutCacheObservation
+            {
+                Primed = true,
+                SiblingCacheHitTokens = hit,
+                SiblingCacheMissTokens = 0,
+                PrimerCacheMissTokens = miss,
+                PrimerOutputTokens = 0,
+            });
+        }
+
+        var stats = primer.GetStats(key);
+        Assert.True(stats.Enabled, "Floating-point eviction drift on a mathematically zero window must not disable priming.");
+        Assert.Equal(0d, stats.NetSavingsMissTokenEquivalents);
+        Assert.Null(stats.DisabledUntil);
+    }
 }

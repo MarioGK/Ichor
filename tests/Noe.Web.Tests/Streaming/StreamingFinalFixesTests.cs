@@ -332,6 +332,44 @@ public sealed class StreamingFinalFixesTests
         Assert.Contains($"/frag/needs-you?filter=resolved&cid={cid}'", frame, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task L3_TokenDelta_MismatchedThreadMetadataFallsBackToCursorSignal_AndNullMetadataStillRenders()
+    {
+        await using var host = await AppTestHost.StartAsync();
+        NoeTabRouteRegistry tabs = host.Services.GetRequiredService<NoeTabRouteRegistry>();
+        NoeSseFrameWriter writer = host.Services.GetRequiredService<NoeSseFrameWriter>();
+        var viewer = new NoeSseViewer(SeededIds.Workspace, SeededIds.UserMario, TopicSet.All);
+        string cid = NoeConnectionIds.New();
+        Assert.True(NoeAppRoute.TryParse("/p/noe", null, out NoeAppRoute route));
+        Assert.True(tabs.Record(SeededIds.UserMario, cid, route, null, new ThreadId("thr-a")));
+
+        var mismatched = new StreamEntry(
+            401,
+            NoeTopics.Workspace(SeededIds.Workspace),
+            SeededIds.Workspace,
+            NoeStreamKinds.TokenDelta,
+            JsonSerializer.Serialize(new TokenDeltaPayload("thr-b", null, "leak"), NoeStreamingJsonContext.Default.TokenDeltaPayload),
+            DateTimeOffset.UnixEpoch,
+            ThreadId: new ThreadId("thr-a"));
+        string mismatchedFrame = await CaptureFrameAsync(host.Services, writer, mismatched, new NoeSseFrameContext(cid, viewer));
+        Assert.DoesNotContain("thr-b", mismatchedFrame, StringComparison.Ordinal);
+        Assert.DoesNotContain("leak", mismatchedFrame, StringComparison.Ordinal);
+        Assert.Contains("datastar-patch-signals", mismatchedFrame, StringComparison.Ordinal);
+
+        // Untracked tab with null StreamEntry.ThreadId still renders normally (no null dereference).
+        string untrackedCid = NoeConnectionIds.New();
+        var nullMeta = new StreamEntry(
+            402,
+            NoeTopics.Workspace(SeededIds.Workspace),
+            SeededIds.Workspace,
+            NoeStreamKinds.TokenDelta,
+            JsonSerializer.Serialize(new TokenDeltaPayload("thr-a", null, "hello"), NoeStreamingJsonContext.Default.TokenDeltaPayload),
+            DateTimeOffset.UnixEpoch,
+            ThreadId: null);
+        string nullMetaFrame = await CaptureFrameAsync(host.Services, writer, nullMeta, new NoeSseFrameContext(untrackedCid, viewer));
+        Assert.Contains("hello", nullMetaFrame, StringComparison.Ordinal);
+    }
+
     // ---- M10: DismissNeedsYou is part of the mutator seam ---------------------------------------------------------
 
     [Fact]

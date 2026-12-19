@@ -146,6 +146,8 @@ public sealed class NoeSseFrameWriter(
             return cache.GetOrRenderAsync(new SseFrameKey(entry.Seq, "tail"), entry, static (e, _) =>
             {
                 TokenDeltaPayload payload = Parse(e, NoeStreamingJsonContext.Default.TokenDeltaPayload);
+                if (!string.Equals(e.ThreadId!.Value.Value, payload.ThreadId, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"TokenDelta entry {e.Seq} thread metadata '{e.ThreadId.Value.Value}' does not match payload threadId '{payload.ThreadId}'.");
                 return ValueTask.FromResult<ReadOnlyMemory<byte>>(FormatTokenDeltaFrame(e.Seq, payload));
             }, ct);
         }

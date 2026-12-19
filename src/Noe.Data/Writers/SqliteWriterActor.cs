@@ -650,7 +650,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 }
 
                 _pendingWait = wait;
-                wait.GetAwaiter().UnsafeOnCompleted(_onChannelReady);
+                wait.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(_onChannelReady);
             }
 
             if (delay != Timeout.InfiniteTimeSpan)

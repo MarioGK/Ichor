@@ -226,5 +226,38 @@ public sealed class GitEvidenceTests : IDisposable
         Assert.Equal(124, timed.ExitCode);
     }
 
+    [Fact]
+    public async Task CleanFastPathRequiresMatchingPorcelainV2HeadAndHandlesUnbornRepo()
+    {
+        await InitAsync(Repo, commit: false);
+        var snapshots = new GitEvidenceSnapshotter(_runner);
+        var unborn = await snapshots.CaptureAsync(Repo);
+        Assert.Null(unborn.HeadSha);
+
+        await CommitAsync(Repo, "v1");
+        var head = await GitAsync(Repo, "rev-parse", "HEAD");
+        var clean = await snapshots.CaptureAsync(Repo);
+        Assert.Equal(head, clean.HeadSha);
+
+        var method = typeof(GitEvidenceSnapshotter).GetMethod(
+            "TryGetCleanStatusHeadSha",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        bool Invoke(string stdout, out string sha)
+        {
+            object?[] args = [stdout, null];
+            var ok = (bool)method.Invoke(null, args)!;
+            sha = (string)args[1]!;
+            return ok;
+        }
+
+        Assert.True(Invoke($"# branch.oid {head}\0# branch.head main\0", out var parsed));
+        Assert.Equal(head, parsed);
+        Assert.False(Invoke("# branch.oid (initial)\0# branch.head main\0", out _));
+        Assert.False(Invoke($"# branch.oid {head}\0? untracked.txt\0", out _));
+        Assert.False(Invoke($"# branch.oid {head}\0# branch.oid {head}\0", out _));
+        Assert.False(Invoke($"# branch.oid {head}", out _));
+        Assert.False(Invoke(string.Empty, out _));
+    }
+
     public void Dispose() => _temp.Delete(recursive: true);
 }

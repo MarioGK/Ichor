@@ -347,6 +347,11 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
             {
                 CollectBucketMatchesUnlocked(_allWaiters, commitSeq, ref notifyHead);
             }
+
+            if (_prefixNodes.Count > HistoryLimit && _prefixEvictionQueue.Count > 0)
+            {
+                EvictExcessInactivePrefixesUnlocked();
+            }
         }
 
         while (notifyHead is not null)

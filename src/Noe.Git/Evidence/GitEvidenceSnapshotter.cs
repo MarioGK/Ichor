@@ -23,7 +23,7 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
     [
         "-c", "core.fsmonitor=false",
         "-c", "core.splitIndex=false",
-        "status", "--porcelain=v1", "-z", "--untracked-files=normal",
+        "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal",
         "--ignore-submodules=none", "--no-renames"
     ];
 
@@ -38,7 +38,7 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
     public async Task<GitCheckedRevision> CaptureAsync(string repo, CancellationToken cancellationToken = default)
     {
         var status = await runner.RunAsync(repo, CleanStatusArgs, ReadOnlyEnvironment, cancellationToken: cancellationToken);
-        if (status.ExitCode == 0 && !status.StdoutTruncated && status.Stdout.Length == 0)
+        if (status.ExitCode == 0 && !status.StdoutTruncated && TryGetCleanStatusHeadSha(status.Stdout, out var statusHeadSha))
         {
             var rev = await runner.RunAsync(repo, CleanRevParseArgs, ReadOnlyEnvironment, cancellationToken: cancellationToken);
             if (rev.ExitCode == 0 && !rev.StdoutTruncated)
@@ -50,7 +50,9 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
                     var gitCommonDir = lines[1].TrimEnd('\r');
                     var cleanHeadSha = lines[2].TrimEnd('\r');
                     var cleanTreeSha = lines[3].TrimEnd('\r');
-                    if (Path.IsPathFullyQualified(gitDir) && Path.IsPathFullyQualified(gitCommonDir))
+                    if (string.Equals(cleanHeadSha, statusHeadSha, StringComparison.Ordinal)
+                        && Path.IsPathFullyQualified(gitDir)
+                        && Path.IsPathFullyQualified(gitCommonDir))
                     {
                         GitArgGuard.RequireObjectId(cleanHeadSha, nameof(cleanHeadSha));
                         GitArgGuard.RequireObjectId(cleanTreeSha, nameof(cleanTreeSha));
@@ -73,6 +75,46 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
         var treeSha = tree.RequireOutput().Trim();
         GitArgGuard.RequireObjectId(treeSha, nameof(treeSha));
         return new(headSha, treeSha, linked, DateTimeOffset.UtcNow);
+    }
+
+    private static bool TryGetCleanStatusHeadSha(string stdout, out string headSha)
+    {
+        headSha = string.Empty;
+        if (stdout.Length == 0 || stdout[^1] != '\0')
+            return false;
+
+        string? found = null;
+        int start = 0;
+        while (start < stdout.Length)
+        {
+            int nul = stdout.IndexOf('\0', start);
+            if (nul < 0)
+                return false;
+
+            var record = stdout.AsSpan(start, nul - start);
+            start = nul + 1;
+            if (!record.StartsWith("# ", StringComparison.Ordinal))
+                return false;
+
+            const string branchOidPrefix = "# branch.oid ";
+            if (record.StartsWith(branchOidPrefix, StringComparison.Ordinal))
+            {
+                if (found is not null)
+                    return false;
+
+                var value = record[branchOidPrefix.Length..];
+                if (value.IsEmpty || value.SequenceEqual("(initial)"))
+                    return false;
+
+                found = value.ToString();
+            }
+        }
+
+        if (found is null)
+            return false;
+
+        headSha = found;
+        return true;
     }
 
     public async Task<GitMutationResult<T>> RunWithMutationGuardAsync<T>(string repo,

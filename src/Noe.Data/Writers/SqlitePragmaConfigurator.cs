@@ -103,10 +103,10 @@ public sealed class SqlitePragmaConfigurator
         Execute(connection, _readerSql);
     }
 
-    internal static void EnsureReaderQueryOnly(SqliteConnection connection, SQLitePCL.sqlite3 handle)
+    internal void ConfigureReader(SqliteConnection connection, SQLitePCL.sqlite3 handle)
     {
         connection.DefaultTimeout = 5;
-        int rc = SQLitePCL.raw.sqlite3_exec(handle, ReaderQueryOnlySql);
+        int rc = SQLitePCL.raw.sqlite3_exec(handle, _readerSql);
         if (rc != SQLitePCL.raw.SQLITE_OK)
             SqliteException.ThrowExceptionForRC(rc, handle);
     }

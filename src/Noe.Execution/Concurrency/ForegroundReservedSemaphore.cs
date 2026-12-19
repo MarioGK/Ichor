@@ -413,34 +413,44 @@ public sealed class ForegroundReservedSemaphore
 
         var waiterTask = waiter.Completion.Task;
         CancellationTokenRegistration ctReg = default;
-        if (ct.CanBeCanceled)
-        {
-            ctReg = ct.Register(
-                static state =>
-                {
-                    var (semaphore, targetWaiter, token) = ((ForegroundReservedSemaphore, Waiter, CancellationToken))state!;
-                    semaphore.CancelOrReclaimWaiter(targetWaiter, token, reclaimIfAlreadyGranted: false);
-                },
-                (this, waiter, ct));
-        }
-
-        using var timer = _timeProvider.CreateTimer(
-            static state =>
-            {
-                var (semaphore, targetWaiter) = ((ForegroundReservedSemaphore, Waiter))state!;
-                semaphore.TimeoutWaiter(targetWaiter);
-            },
-            (this, waiter),
-            timeout,
-            Timeout.InfiniteTimeSpan);
-
+        ITimer? timer = null;
         SemaphoreLease? lease;
         try
         {
+            try
+            {
+                if (ct.CanBeCanceled)
+                {
+                    ctReg = ct.Register(
+                        static state =>
+                        {
+                            var (semaphore, targetWaiter, token) = ((ForegroundReservedSemaphore, Waiter, CancellationToken))state!;
+                            semaphore.CancelOrReclaimWaiter(targetWaiter, token, reclaimIfAlreadyGranted: false);
+                        },
+                        (this, waiter, ct));
+                }
+
+                timer = _timeProvider.CreateTimer(
+                    static state =>
+                    {
+                        var (semaphore, targetWaiter) = ((ForegroundReservedSemaphore, Waiter))state!;
+                        semaphore.TimeoutWaiter(targetWaiter);
+                    },
+                    (this, waiter),
+                    timeout,
+                    Timeout.InfiniteTimeSpan);
+            }
+            catch
+            {
+                CancelOrReclaimWaiter(waiter, ct, reclaimIfAlreadyGranted: true);
+                throw;
+            }
+
             lease = await waiterTask.ConfigureAwait(false);
         }
         finally
         {
+            timer?.Dispose();
             ctReg.Unregister();
         }
 

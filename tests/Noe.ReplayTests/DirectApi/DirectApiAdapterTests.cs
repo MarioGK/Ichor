@@ -1494,4 +1494,101 @@ public sealed class DirectApiAdapterTests
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task DirectApiSseParser_StripsSingleLeadingUtf8BomSplitAcrossReads()
+    {
+        var parser = new DirectApiSseParser();
+        var profile = EndpointWireCatalog.CreateDefault()
+            .Resolve(KnownModels.DeepSeekFlash, "deepseek", new DateOnly(2026, 12, 18));
+        byte[] payload =
+        [
+            0xEF, 0xBB, 0xBF,
+            .. "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n"u8,
+            .. "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"u8,
+            .. "data: [DONE]\n\n"u8,
+        ];
+
+        await using var stream = new OneByteReadStream(payload);
+        var transcript = new DirectApiTurnTranscript();
+        var events = new List<ProviderEvent>();
+        await foreach (var ev in parser.ParseStreamAsync(
+            stream, profile, new("i"), new("t"), new(1), new("r"), transcript, 8192, CancellationToken.None))
+        {
+            events.Add(ev);
+        }
+
+        Assert.True(transcript.Completed);
+        Assert.False(transcript.Failed);
+        Assert.Contains(events.OfType<ProviderEvent.TextDelta>(), d => d.Text == "hi");
+
+        // Second BOM after the first must NOT be stripped.
+        byte[] doubleBom =
+        [
+            0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF,
+            .. "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"dropped\"},\"finish_reason\":null}]}\n\n"u8,
+            .. "data: [DONE]\n\n"u8,
+        ];
+        await using var stream2 = new OneByteReadStream(doubleBom);
+        var events2 = new List<ProviderEvent>();
+        await foreach (var ev in parser.ParseStreamAsync(
+            stream2, profile, new("i"), new("t"), new(1), new("r"), new DirectApiTurnTranscript(), 8192, CancellationToken.None))
+        {
+            events2.Add(ev);
+        }
+        Assert.DoesNotContain(events2.OfType<ProviderEvent.TextDelta>(), d => d.Text == "dropped");
+    }
+
+    [Theory]
+    [InlineData(WireApi.ChatCompletions, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"bad")]
+    [InlineData(WireApi.Responses, "event: response.output_text.delta\ndata: {\"delta\":\"bad")]
+    [InlineData(WireApi.AnthropicMessages, "event: content_block_delta\ndata: {\"delta\":{\"type\":\"text_delta\",\"text\":\"bad")]
+    public async Task DirectApiSseParser_MalformedUtf8RoutesToProtocolTurnFailed(WireApi api, string prefix)
+    {
+        var parser = new DirectApiSseParser();
+        var baseProfile = EndpointWireCatalog.CreateDefault()
+            .Resolve(KnownModels.DeepSeekFlash, "deepseek", new DateOnly(2026, 12, 18));
+        var profile = baseProfile with { Api = api };
+        string suffix = api == WireApi.ChatCompletions ? "\"}}]}\n\n"
+            : api == WireApi.Responses ? "\"}\n\n"
+            : "\"}}\n\n";
+        byte[] payload = [.. Encoding.UTF8.GetBytes(prefix), 0xFF, .. Encoding.UTF8.GetBytes(suffix)];
+
+        await using var stream = new MemoryStream(payload);
+        var transcript = new DirectApiTurnTranscript();
+        var events = new List<ProviderEvent>();
+        await foreach (var ev in parser.ParseStreamAsync(
+            stream, profile, new("i"), new("t"), new(1), new("r"), transcript, 8192, CancellationToken.None))
+        {
+            events.Add(ev);
+        }
+
+        Assert.True(transcript.Failed);
+        Assert.False(transcript.Completed);
+        var failed = Assert.Single(events.OfType<ProviderEvent.TurnFailed>());
+        Assert.Equal(ProviderFailureKind.Protocol, failed.Failure);
+    }
+
+    private sealed class OneByteReadStream(byte[] data) : Stream
+    {
+        private int _offset;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => data.Length;
+        public override long Position { get => _offset; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(Span<byte> buffer)
+        {
+            if (_offset >= data.Length || buffer.Length == 0) return 0;
+            buffer[0] = data[_offset++];
+            return 1;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            new(Read(buffer.Span));
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }

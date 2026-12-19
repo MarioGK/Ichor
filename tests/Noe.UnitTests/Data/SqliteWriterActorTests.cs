@@ -558,6 +558,111 @@ public sealed class SqliteWriterActorTests(ITestOutputHelper output) : IDisposab
         command.ExecuteNonQuery();
     }
 
+    [Fact]
+    public async Task Writer_constructed_on_blocking_sync_context_does_not_deadlock()
+    {
+        var posted = 0;
+        var prior = SynchronizationContext.Current;
+        var ctx = new CountingBlockingSyncContext(() => Interlocked.Increment(ref posted));
+        await Task.Factory.StartNew(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(ctx);
+            try
+            {
+                var notifier = new CommitNotifier();
+                var writer = new MainSqliteWriterActor(Database, notifier);
+                try
+                {
+                    var writeTask = writer.ExecuteAsync((unit, _) =>
+                    {
+                        Execute(unit.Connection, "CREATE TABLE sc_ok(id INT);", unit.Transaction);
+                        return ValueTask.FromResult(42);
+                    }).AsTask();
+                    Assert.True(writeTask.Wait(TimeSpan.FromSeconds(5)), "Writer actor stalled on constructor SynchronizationContext.");
+                    Assert.Equal(42, writeTask.Result);
+                }
+                finally
+                {
+                    SynchronizationContext.SetSynchronizationContext(prior);
+                    Assert.True(writer.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5)));
+                }
+            }
+            catch
+            {
+                SynchronizationContext.SetSynchronizationContext(prior);
+                throw;
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.Equal(0, Volatile.Read(ref posted));
+    }
+
+    [Fact]
+    public async Task Read_pool_restores_all_reader_pragmas_across_leases_and_pools()
+    {
+        await using (var writer = new MainSqliteWriterActor(Database, new CommitNotifier()))
+        {
+            await writer.ExecuteAsync((unit, _) =>
+            {
+                Execute(unit.Connection, "CREATE TABLE t(id INT);", unit.Transaction);
+                return ValueTask.FromResult(0);
+            });
+        }
+
+        await using var pool64 = new SqliteReadConnectionPool(Database, new SqliteWriterOptions { CacheSizeMb = 64 });
+        await using var pool8 = new SqliteReadConnectionPool(Database, new SqliteWriterOptions { CacheSizeMb = 8 });
+
+        await using (var lease = await pool64.OpenAsync())
+        {
+            Execute(lease, "PRAGMA foreign_keys=OFF; PRAGMA busy_timeout=200; PRAGMA query_only=OFF; PRAGMA temp_store=FILE;");
+        }
+
+        await using (var lease = await pool64.OpenAsync())
+        {
+            Assert.Equal(1L, Scalar(lease, "PRAGMA foreign_keys"));
+            Assert.Equal(5000L, Scalar(lease, "PRAGMA busy_timeout"));
+            Assert.Equal(1L, Scalar(lease, "PRAGMA query_only"));
+            Assert.Equal(2L, Scalar(lease, "PRAGMA temp_store"));
+            Assert.Equal(-65536L, Scalar(lease, "PRAGMA cache_size"));
+        }
+
+        await using (var lease = await pool8.OpenAsync())
+        {
+            Assert.Equal(-8192L, Scalar(lease, "PRAGMA cache_size"));
+        }
+
+        await using (var lease = await pool64.OpenAsync())
+        {
+            Assert.Equal(-65536L, Scalar(lease, "PRAGMA cache_size"));
+        }
+    }
+
+    [Fact]
+    public async Task CommitNotifier_evicts_excess_inactive_prefix_nodes_after_publish()
+    {
+        var notifier = new CommitNotifier();
+        var waits = new ValueTask<long>[5_000];
+        for (int i = 0; i < waits.Length; i++)
+        {
+            waits[i] = notifier.WaitAsync(TopicSet.From(Jobs, new TopicKey($"p{i}.*")), 0, CancellationToken.None);
+        }
+
+        notifier.Publish([Jobs], 1);
+        for (int i = 0; i < waits.Length; i++)
+        {
+            Assert.True(waits[i].IsCompletedSuccessfully);
+            Assert.Equal(1L, await waits[i]);
+        }
+
+        var field = typeof(CommitNotifier).GetField("_prefixNodes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var prefixNodes = (System.Collections.ICollection)field.GetValue(notifier)!;
+        Assert.True(prefixNodes.Count <= 4_096, $"Expected <= 4096 inactive prefix nodes after publish, got {prefixNodes.Count}.");
+    }
+
+    private sealed class CountingBlockingSyncContext(Action onPost) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => onPost();
+    }
+
     private sealed class ObservedCommits : ICommitNotifier
     {
         public Func<long>? ReadCount { get; set; }

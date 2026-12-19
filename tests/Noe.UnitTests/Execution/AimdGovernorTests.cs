@@ -828,4 +828,36 @@ public sealed class AimdGovernorTests
         Assert.Equal(150, grantedCount + concurrencyDeniedCount + rpmDeniedCount);
         Assert.Equal(0, broker.GetSnapshot("shared-concurrent").ActiveConcurrent);
     }
+
+    [Fact]
+    public async Task ForegroundReservedSemaphore_OversizedTimeoutThrow_ReleasesWaiterAndCancellationRegistration()
+    {
+        using var cts = new CancellationTokenSource();
+        var weakRef = await RunOversizedTimeoutAsync(cts.Token);
+
+        for (int i = 0; i < 6 && weakRef.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        Assert.False(weakRef.IsAlive, "CancellationTokenRegistration retained the semaphore after CreateTimer threw.");
+        GC.KeepAlive(cts);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> RunOversizedTimeoutAsync(CancellationToken ct)
+    {
+        var semaphore = new ForegroundReservedSemaphore(maxPermits: 1, reservedForForeground: 1, timeProvider: TimeProvider.System);
+        var weakRef = new WeakReference(semaphore);
+        using (await semaphore.AcquireAsync(TurnPriority.Foreground, CancellationToken.None))
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+                await semaphore.TryAcquireAsync(TurnPriority.Foreground, TimeSpan.FromDays(60), ct));
+        }
+
+        Assert.Equal(0, semaphore.ActiveTotal);
+        return weakRef;
+    }
 }

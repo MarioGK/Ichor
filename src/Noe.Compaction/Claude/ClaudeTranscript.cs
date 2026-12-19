@@ -1432,6 +1432,7 @@ internal sealed partial class ClaudeTranscript
     {
         _rawUtf8 = utf8Jsonl;
         var span = utf8Jsonl.Span;
+        Require(System.Text.Unicode.Utf8.IsValid(span), FallbackReason.InvalidTranscript);
         int initialCap = Math.Clamp(span.Length / 512, 16, 4096);
         Rows = new List<ClaudeRow>(initialCap);
         var byId = new Dictionary<Guid, ClaudeRow>(initialCap);
