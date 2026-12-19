@@ -95,11 +95,19 @@ public sealed class ProductionEndToEndTests : IDisposable
         await git.WaitForExitAsync(Ct);
         Assert.Equal(0, git.ExitCode);
 
-        string thread = "", share = "";
+        string projectId = "", thread = "", share = "";
         long head = 0;
         await RunHostAsync(async (http, services) =>
         {
-            foreach (string path in new[] { "/_noe/livez", "/_noe/readyz", "/fonts/jetbrains-mono-latin-wght-normal.woff2" })
+            foreach (string path in new[]
+            {
+                "/_noe/livez",
+                "/_noe/readyz",
+                "/_noe/version",
+                "/manifest.webmanifest",
+                "/vendor/monaco/vs/loader.js",
+                "/fonts/jetbrains-mono-latin-wght-normal.woff2"
+            })
             {
                 using var response = await http.GetAsync(path, Ct);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -125,6 +133,8 @@ public sealed class ProductionEndToEndTests : IDisposable
                 return member.WorkspaceId;
             }, Ct);
             string home = await http.GetStringAsync("/", Ct);
+            Assert.Contains("_framework/blazor.web.js", home, StringComparison.Ordinal);
+            Assert.DoesNotContain("/sse/app", home, StringComparison.Ordinal);
             Assert.DoesNotContain("karaziaki-lab", home);
             Assert.DoesNotContain("sbx-us-01", home);
             var readiness = await http.GetFromJsonAsync<LiveRuntimeReadiness>("/api/doctor", Ct);
@@ -135,9 +145,10 @@ public sealed class ProductionEndToEndTests : IDisposable
 
             var project = await PostAsync(http, "/cmd/projects", new { name = "Solar Wind", repoPath = repo });
             Assert.Equal("solar-wind", project.GetProperty("projectSlug").GetString());
+            projectId = project.GetProperty("projectId").GetString()!;
             var created = await PostAsync(http, "/cmd/projects/solar-wind/threads", new { title = "Review" });
             thread = created.GetProperty("threadId").GetString()!;
-            await StreamTurnAsync(http, services, thread);
+            await StreamTurnAsync(http, services, new ProjectId(projectId), thread);
             Assert.Equal(repo, _provider.WorkingDirectory);
             var reader = services.GetRequiredService<INoeProjectionReader>();
             var chat = await reader.GetChatPageAsync(new(project.GetProperty("projectId").GetString()!), new(thread), ct: Ct);
@@ -160,11 +171,18 @@ public sealed class ProductionEndToEndTests : IDisposable
         {
             Assert.True(services.GetRequiredService<INoeStreamPosition>().HeadSeq >= head);
             await LoginAsync(http);
-            Assert.Contains("Solar Wind", await http.GetStringAsync("/", Ct));
-            var chat = await http.GetStringAsync("/p/solar-wind/t/" + thread, Ct);
-            Assert.Contains("Review", chat);
-            Assert.Contains(Prompt, chat);
-            Assert.Contains("Repository reviewed", chat);
+            string homeAfterRestart = await http.GetStringAsync("/", Ct);
+            Assert.Contains("_framework/blazor.web.js", homeAfterRestart, StringComparison.Ordinal);
+            Assert.Contains("Solar Wind", homeAfterRestart);
+            var threadPage = await http.GetStringAsync("/p/solar-wind/t/" + thread, Ct);
+            Assert.Contains("_framework/blazor.web.js", threadPage, StringComparison.Ordinal);
+            Assert.DoesNotContain("/sse/app", threadPage, StringComparison.Ordinal);
+            var restartedReader = services.GetRequiredService<INoeProjectionReader>();
+            var persistedChat = await restartedReader.GetChatPageAsync(new(projectId), new(thread), ct: Ct);
+            Assert.NotNull(persistedChat);
+            Assert.Equal("Review", persistedChat.Title);
+            Assert.Contains(persistedChat.Blocks, b => b.ContentMarkdown.Contains(Prompt, StringComparison.Ordinal));
+            Assert.Contains(persistedChat.Blocks, b => b.ContentMarkdown.Contains("Repository reviewed", StringComparison.Ordinal));
             var session = await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(new(thread), Ct);
             Assert.Equal(repo, session?.WorkingDirectory);
             Assert.NotNull(session?.LastRunId);
@@ -195,23 +213,18 @@ public sealed class ProductionEndToEndTests : IDisposable
         });
     }
 
-    private async Task StreamTurnAsync(HttpClient http, IServiceProvider services, string thread)
+    private async Task StreamTurnAsync(HttpClient http, IServiceProvider services, ProjectId projectId, string thread)
     {
         var page = await http.GetStringAsync("/p/solar-wind/t/" + thread, Ct);
-        const string prefix = "/sse/app?cid=";
-        int start = page.IndexOf(prefix, StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        string url = WebUtility.HtmlDecode(page[start..page.IndexOf('"', start)]);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Accept.ParseAdd("text/event-stream");
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
-        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
+        Assert.Contains("_framework/blazor.web.js", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("/sse/app", page, StringComparison.Ordinal);
+
         var sent = await PostAsync(http, $"/cmd/threads/{thread}/messages", new { text = Prompt, clientCommandId = "send-once" });
         var command = new CommandId(sent.GetProperty("blockId").GetString()!);
         var admission = services.GetRequiredService<ICommandAdmissionService>();
         var receipt = await admission.GetReceiptAsync(command, Ct);
         Assert.NotNull(receipt);
+        var reader = services.GetRequiredService<INoeProjectionReader>();
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         wait.CancelAfter(TimeSpan.FromSeconds(25));
         try
@@ -224,13 +237,21 @@ public sealed class ProductionEndToEndTests : IDisposable
             var result = JsonSerializer.Deserialize<SessionBridgeResult>(receipt.ResultJson, NoeJsonConventions.Options)!;
             Assert.True(result.Status == SessionBridgeStatus.Accepted, result.ToString());
             Assert.NotNull(result.RunId);
-            while (await reader.ReadLineAsync(wait.Token) is { } line)
-                if (line.Contains("Repository reviewed", StringComparison.Ordinal)) return;
-            Assert.Fail("The SSE stream closed before assistant output arrived.");
+            while (true)
+            {
+                var chat = await reader.GetChatPageAsync(projectId, new(thread), ct: wait.Token);
+                if (chat is not null && chat.Blocks.Any(b => b.AuthorRole == "assistant"
+                    && !b.IsStreaming
+                    && b.ContentMarkdown.Contains("Repository reviewed", StringComparison.Ordinal)))
+                {
+                    return;
+                }
+                await Task.Delay(50, wait.Token);
+            }
         }
         catch (OperationCanceledException) when (wait.IsCancellationRequested)
         {
-            Assert.Fail(receipt?.ResultJson is null ? "The outbox did not complete the turn." : "No assistant output over SSE.");
+            Assert.Fail(receipt?.ResultJson is null ? "The outbox did not complete the turn." : "Assistant output did not persist to the transcript.");
         }
     }
 

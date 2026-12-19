@@ -420,12 +420,7 @@ public sealed class EventUiContractsTests
         Assert.Equal([typeof(IComponent)], renderAsync!.GetGenericArguments()[0].GetGenericParameterConstraints());
         Assert.Equal([typeof(IComponent)], renderBuf!.GetGenericArguments()[0].GetGenericParameterConstraints());
 
-        var patchComponent = typeof(IDatastarStream)
-            .GetMethods()
-            .Single(m => m.Name == nameof(IDatastarStream.PatchElementsAsync) && m.IsGenericMethodDefinition);
-        Assert.Equal(typeof(PatchMode), patchComponent.GetParameters()[1].ParameterType);
-        Assert.Equal(typeof(ParameterView), patchComponent.GetParameters()[2].ParameterType);
-
+        Assert.NotNull(typeof(INoeRealtimeBroker).GetMethod(nameof(INoeRealtimeBroker.SubscribeAsync)));
         Assert.NotNull(typeof(ITopicConnectionManager).GetMethod(nameof(ITopicConnectionManager.UpdateFocus)));
         Assert.NotNull(typeof(IPushNotificationService).GetMethod(nameof(IPushNotificationService.ScheduleEscalationAsync)));
         Assert.NotNull(typeof(INoeProjectionReader).GetMethod(nameof(INoeProjectionReader.GetShellAsync)));
@@ -438,7 +433,7 @@ public sealed class EventUiContractsTests
         {
             typeof(PatchMode).Assembly,
             typeof(PatchElements).Assembly,
-            typeof(IDatastarStream).Assembly
+            typeof(INoeRealtimeBroker).Assembly
         };
 
         var patchModeTypes = assemblies

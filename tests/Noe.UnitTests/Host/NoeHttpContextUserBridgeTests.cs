@@ -130,7 +130,7 @@ public sealed class NoeHttpContextUserBridgeTests
         });
 
         RequestDelegate pipeline = app.Build();
-        DefaultHttpContext context = CreateLoopbackContext(sp, "/sse/app", cookie: $"noe_session={issued.Token}");
+        DefaultHttpContext context = CreateLoopbackContext(sp, "/hubs/noe", cookie: $"noe_session={issued.Token}");
 
         await pipeline(context);
 

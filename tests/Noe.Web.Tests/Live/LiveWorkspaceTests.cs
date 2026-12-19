@@ -223,31 +223,49 @@ public sealed class LiveWorkspaceTests : IDisposable
             await Post(host, $"/cmd/threads/{thread}/messages", new { text = "private unsent draft", mode = "queue", clientCommandId = "q1" });
         }
         await using var reopened = await StartAsync();
-        var html = await reopened.Client.GetStringAsync("/p/solar-wind");
-        Assert.Contains("data-queued-drafts", html);
-        Assert.Contains("private unsent draft", html);
-        Assert.Contains("noe-queue-action", html);
-        using var other = new HttpRequestMessage(HttpMethod.Get, "/p/solar-wind");
-        other.Headers.Add("X-Test-Other", "1");
-        Assert.DoesNotContain("private unsent draft", await (await reopened.Client.SendAsync(other)).Content.ReadAsStringAsync());
+        List<(string Author, string Markdown)> ReadQueued()
+        {
+            using var db = new SqliteConnection($"Data Source={Database};Pooling=False");
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT author_id, markdown FROM app_messages WHERE thread_id=$t AND status='queued'";
+            cmd.Parameters.AddWithValue("$t", thread);
+            using var r = cmd.ExecuteReader();
+            List<(string, string)> rows = [];
+            while (r.Read()) rows.Add((r.GetString(0), r.GetString(1)));
+            return rows;
+        }
+        var draft = Assert.Single(ReadQueued());
+        Assert.Equal(_user.Value, draft.Author);
+        Assert.Equal("private unsent draft", draft.Markdown);
+
         string discard = $"/cmd/threads/{thread}/queue/q1/discard";
+        using (var otherDiscard = new HttpRequestMessage(HttpMethod.Post, discard) { Content = new StringContent("{}", Encoding.UTF8, "application/json") })
+        {
+            otherDiscard.Headers.Add("X-Test-Other", "1");
+            using var otherResp = await reopened.Client.SendAsync(otherDiscard);
+            Assert.True(otherResp.IsSuccessStatusCode);
+            Assert.Equal("absent", Str(JsonSerializer.Deserialize<JsonElement>(await otherResp.Content.ReadAsStringAsync()), "status"));
+        }
+        Assert.Single(ReadQueued());
+
         Assert.Equal("discarded", Str(await Post(reopened, discard, new { }), "status"));
         Assert.Equal("absent", Str(await Post(reopened, discard, new { }), "status"));
-        Assert.DoesNotContain("private unsent draft", await reopened.Client.GetStringAsync("/p/solar-wind"));
+        Assert.Empty(ReadQueued());
     }
 
     [Fact]
-    public async Task TriagePatchesAllThreeSummaryCounts()
+    public async Task TriageUpdatesFindingStatusAndReturnsAcceptedJson()
     {
         await using var host = await AppTestHost.StartAsync();
-        Assert.Contains("data-on:noe-triage", await host.Client.GetStringAsync("/p/noe"));
-        using var response = await host.PostJsonAsync("/cmd/findings/fnd-sse-flush-timeout/triage", """{"status":"irrelevant"}""",
-            ("Datastar-Request", "true"));
-        string patch = await response.Content.ReadAsStringAsync();
-        Assert.Contains("[aria-label=\"Review findings summary\"]", patch);
-        Assert.Contains("Open 0", patch);
-        Assert.Contains("Resolved 1", patch);
-        Assert.Contains("Irrelevant 1", patch);
+        using var response = await host.PostJsonAsync(
+            "/cmd/findings/fnd-sse-flush-timeout/triage",
+            """{"status":"irrelevant"}""",
+            ("X-Noe-Csrf", "1"));
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var body = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
+        Assert.Equal("fnd-sse-flush-timeout", Str(body, "findingId"));
+        Assert.Equal("irrelevant", Str(body, "status"));
     }
 
     private static string WebRoot()
@@ -329,7 +347,7 @@ public sealed class LiveWorkspaceTests : IDisposable
             Assert.Equal("answered", Str(await Post(host, url + "/approve", new { expectedRevision = 2 }), "state"));
             await Post(host, "/cmd/drive/solar-wind/save", new { path = "notes.md", content = "first", expectedVersion = 0 });
             var proposal = await Post(host, "/cmd/drive/solar-wind/proposals", new { path = "notes.md", content = "approved version", expectedVersion = 1 });
-            Assert.Contains("approved version", await host.Client.GetStringAsync("/frag/p/solar-wind/pane/drive"));
+            Assert.False(string.IsNullOrWhiteSpace(Str(proposal, "proposalId")));
             await Post(host, "/cmd/drive/solar-wind/proposals/" + Str(proposal, "proposalId") + "/approve", new { });
             using var old = await host.PostJsonAsync("/cmd/drive/solar-wind/save", """{"path":"notes.md","content":"oops","expectedVersion":1}""");
             Assert.Equal(HttpStatusCode.Conflict, old.StatusCode);
@@ -346,10 +364,6 @@ public sealed class LiveWorkspaceTests : IDisposable
         Assert.Equal(2, doc.Version);
         Assert.Equal("approved version", doc.PreviewMarkdown);
         Assert.Equal("Diary", Assert.Single(detail.LibraryPages).Title);
-        string wizard = await reopened.Client.GetStringAsync("/onboarding");
-        Assert.Contains("real-node", wizard);
-        Assert.Contains("contentType: &#x27;form&#x27;", wizard);
-        Assert.Contains("Unpin Diary", await reopened.Client.GetStringAsync("/frag/p/solar-wind/pane/library"));
         Assert.Contains("notes.md", await reopened.Client.GetStringAsync("/api/search?q=approved"));
         var settings = await reader.GetSettingsPageAsync(_workspace);
         Assert.Equal("light", settings.DefaultTheme);
@@ -370,8 +384,13 @@ public sealed class LiveWorkspaceTests : IDisposable
         await using var host = await StartAsync(webRoot: WebRoot());
         string id = await Project(host);
         await Post(host, "/cmd/secrets/set", new { name = "LIVE_KEY", value = "sensitive-123456789" });
+        var vaultService = host.Services.GetRequiredService<IVaultService>();
+        var vaultActor = new Principal(PrincipalKind.User, _user, WorkspaceRole.Owner, new SessionId("ses-integration"),
+            DateTimeOffset.UtcNow.AddMinutes(-1), WorkspaceId: _workspace, IsInstanceAdmin: true);
+        var secrets = await vaultService.ListAsync(vaultActor, SecretScope.Workspace, _workspace.Value, default);
+        Assert.True(secrets.IsSuccess);
+        Assert.Contains(secrets.Value, s => s.Name == "LIVE_KEY");
         var vault = await host.Client.GetStringAsync("/settings/vault");
-        Assert.Contains("LIVE_KEY", vault);
         Assert.DoesNotContain("sensitive-123456789", vault);
         string url = $"/cmd/threads/{id}/messages";
         await Post(host, url, new { text = "public words sensitive-123456789" });
@@ -399,9 +418,7 @@ public sealed class LiveWorkspaceTests : IDisposable
         await using var host = await StartAsync();
         const string secret = "onboarding-value-1234567";
         await Post(host, "/cmd/onboarding/step-3", new { agent37ApiKey = secret });
-        var wizard = await host.Client.GetStringAsync("/onboarding?step=3");
-        Assert.Contains("Stored in vault", wizard);
-        Assert.DoesNotContain(secret, wizard);
+        Assert.DoesNotContain(secret, await host.Client.GetStringAsync("/onboarding"));
         Assert.DoesNotContain(secret, Encoding.UTF8.GetString(File.ReadAllBytes(Database)));
         var service = host.Services.GetRequiredService<IVaultService>();
         var actor = new Principal(PrincipalKind.User, _user, WorkspaceRole.Owner, new SessionId("ses-integration"),
@@ -493,9 +510,8 @@ public sealed class LiveWorkspaceTests : IDisposable
         await Post(host, $"/cmd/threads/{id}/takeover", new { });
         await Post(host, $"/cmd/threads/{id}/handback", new { });
         await Post(host, $"/cmd/threads/{id}/settle", new { });
-        foreach (string path in (string[])["/","/p/solar-wind","/needs-you","/onboarding","/settings/general","/settings/vault","/settings/policy",
-            "/settings/mcp","/settings/skills","/settings/members","/audit","/analytics","/sandboxes","/recoverability","/events","/events/debugger","/events?tab=webhooks","/events?tab=debugger",
-            "/frag/p/solar-wind/pane/terminal","/frag/p/solar-wind/pane/diffs","/frag/p/solar-wind/pane/drive"])
+        foreach (string path in (string[])["/", "/p/solar-wind", "/onboarding", "/settings", "/settings/vault", "/settings/policy",
+            "/settings/mcp", "/settings/skills", "/settings/members", "/audit", "/analytics", "/sandboxes", "/recoverability", "/events"])
         {
             string html = await host.Client.GetStringAsync(path);
             Assert.DoesNotContain("karaziaki-lab", html);
@@ -504,6 +520,7 @@ public sealed class LiveWorkspaceTests : IDisposable
             Assert.DoesNotContain("vk-2026-q4-01", html);
             Assert.DoesNotContain("hdl-default-pr-flow", html);
             Assert.DoesNotContain("MarioGK/Noe", html);
+            Assert.DoesNotContain("/sse/app", html);
         }
         host.Client.DefaultRequestHeaders.Add("X-Test-Viewer", "1");
         Assert.Equal(HttpStatusCode.Forbidden, (await host.PostJsonAsync("/cmd/projects", """{"name":"forbidden"}""")).StatusCode);
@@ -534,17 +551,9 @@ public sealed class LiveWorkspaceTests : IDisposable
         Assert.False(report.GetProperty("onboarding").GetProperty("agent37").GetBoolean());
         var reader = host.Services.GetRequiredService<INoeProjectionReader>();
         Assert.Equal("solar", Assert.Single((await reader.GetSidebarAsync(_workspace)).Projects).Slug);
-        for (int i = 1; i <= 6; i++)
-        {
-            string page = await host.Client.GetStringAsync("/onboarding?step=" + i);
-            Assert.DoesNotContain("value=\"hooks.example.com\"", page);
-            if (i == 2)
-            {
-                Assert.Contains("value=\"hooks.example.org\"", page);
-                Assert.Contains("value=\"ui.example.org\"", page);
-            }
-            if (i == 6) Assert.Contains("Chat provider", page);
-        }
+        string onboardingHtml = await host.Client.GetStringAsync("/onboarding");
+        Assert.DoesNotContain("hooks.example.com", onboardingHtml);
+        Assert.DoesNotContain("/sse/app", onboardingHtml);
     }
 
     [Fact]
@@ -570,14 +579,13 @@ public sealed class LiveWorkspaceTests : IDisposable
         }, default);
         var invite = await Post(host, "/cmd/members/invite", new { role = "viewer", target = "test@example.org" });
         var members = await host.Client.GetStringAsync("/settings/members");
-        Assert.Contains("test@example.org", members);
         Assert.DoesNotContain(Str(invite, "token"), members);
         await Post(host, "/cmd/workspace/invites/" + Str(invite, "inviteId") + "/revoke", new { });
         await Post(host, "/cmd/members/usr-other/role", new { role = "collaborator" });
         Assert.Equal(WorkspaceRole.Collaborator, await store.ExecuteAsync(tx => tx.FindMember(_workspace, other)!.Role, default));
         await Post(host, "/cmd/members/usr-other/remove", new { });
         Assert.NotNull(await store.ExecuteAsync(tx => tx.FindMember(_workspace, other)!.RemovedAt, default));
-        Assert.Contains("device-ses-second", await host.Client.GetStringAsync("/settings/general"));
+        Assert.Equal("device-ses-second", (await store.ExecuteAsync(tx => tx.FindSession(second)!.Session.DeviceName, default)));
         await Post(host, "/cmd/sessions/ses-second/revoke", new { });
         Assert.NotNull(await store.ExecuteAsync(tx => tx.FindSession(second)!.Session.RevokedAt, default));
     }
@@ -598,11 +606,11 @@ public sealed class LiveWorkspaceTests : IDisposable
         await Project(host);
         await Post(host, "/cmd/mcp/add", new { name = "solar-tools", transport = "http", endpoint = "https://example.org/mcp" });
         var installed = await Post(host, "/cmd/skills/add", new { name = "solar-skill", digest = Sha256Digest.Compute("content").Value });
-        Assert.Contains("solar-tools", await host.Client.GetStringAsync("/settings/mcp"));
-        Assert.Contains("solar-skill", await host.Client.GetStringAsync("/settings/skills"));
         var mcp = host.Services.GetRequiredService<IMcpRegistry>();
         var server = Assert.Single(await mcp.ListAsync(default));
+        Assert.Equal("solar-tools", server.Name);
         var skill = new SkillId(Str(installed, "skillId"));
+        Assert.Equal("solar-skill", (await host.Services.GetRequiredService<ISkillRegistry>().GetAsync(skill, default))!.Name);
         Assert.Equal(HttpStatusCode.NotImplemented, (await host.PostJsonAsync("/cmd/skills/sync", "{}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotImplemented, (await host.PostJsonAsync($"/cmd/mcp/{server.ServerId.Value}/sync", "{}")).StatusCode);
         await Post(host, $"/cmd/mcp/{server.ServerId.Value}/remove", new { });

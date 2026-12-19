@@ -1,17 +1,14 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Noe.Abstractions.Policy;
 using Noe.Contracts.Policy;
-using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Components.Models;
-using Noe.Web.Pages.Pane;
 using Noe.Web.Projections;
 using Noe.Web.Projections.Live;
-using Noe.Web.Pty;
-using Noe.Web.Tests.Components;
 using Noe.Web.Tests.Streaming;
 
 namespace Noe.Web.Tests.Pages;
@@ -24,32 +21,6 @@ public sealed class BrowserQaTests
     [InlineData("@", "?")]
     public void InitialsSkipHandlePrefix(string label, string expected) =>
         Assert.Equal(expected, NoeDisplayHelpers.GetInitials(label));
-
-    [Fact]
-    public async Task EmptyDriveOffersCreateOnlyToWriters()
-    {
-        var args = new Dictionary<string, object?> { ["ProjectSlug"] = "test-project" };
-        var html = await RazorTestHarness.RenderAsync<PaneDriveTab>(args);
-        Assert.Contains("Drive is empty", html);
-        Assert.Contains("New document", html);
-        Assert.Contains("action=\"/cmd/drive/test-project/save\" data-create-form", html);
-        Assert.Contains("name=\"expectedVersion\" value=\"0\"", html);
-        Assert.Contains("name=\"path\"", html);
-        Assert.Contains("name=\"title\"", html);
-        Assert.Contains("name=\"content\"", html);
-        args["ViewerRole"] = WorkspaceRole.Viewer;
-        Assert.DoesNotContain("data-create-form", await RazorTestHarness.RenderAsync<PaneDriveTab>(args));
-    }
-
-    [Fact]
-    public async Task DemoTerminalReflectsForcedReadOnlyTickets()
-    {
-        await using var host = await AppTestHost.StartAsync(s => s.AddNoeDemoWebPty());
-        var html = await host.Client.GetStringAsync("/frag/p/noe/pane/terminal");
-        Assert.Contains("Read-only", html);
-        Assert.Contains("readonly=\"\"", html);
-        Assert.DoesNotContain("Interactive", html);
-    }
 
     [Theory]
     [InlineData("", "light", "light")]
@@ -73,23 +44,30 @@ public sealed class BrowserQaTests
         var dir = Directory.CreateTempSubdirectory("noe-queue-");
         try
         {
+            string dbPath = Path.Combine(dir.FullName, "test.db");
             await using var host = await StartLiveProjectAsync(dir);
             using var thread = await host.PostJsonAsync("/cmd/projects/test/threads", """{"title":"Side"}""");
             thread.EnsureSuccessStatusCode();
             using var body = JsonDocument.Parse(await thread.Content.ReadAsStringAsync());
-            string? id = body.RootElement.GetProperty("threadId").GetString();
+            string id = body.RootElement.GetProperty("threadId").GetString()!;
             using var queued = await host.PostJsonAsync($"/cmd/threads/{id}/messages",
                 """{"text":"private draft","mode":"queue","clientCommandId":"draft-1"}""");
             queued.EnsureSuccessStatusCode();
-            Assert.DoesNotContain("private draft", await host.Client.GetStringAsync("/p/test"));
-            string url = $"/p/test/t/{id}";
-            string html = await host.Client.GetStringAsync(url);
-            Assert.Contains("data-queued-drafts=", html);
-            Assert.Contains("private draft", html);
-            Assert.Contains("draft-1", html);
+
+            long CountQueued(string threadId)
+            {
+                using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT count(*) FROM app_messages WHERE thread_id=$t AND status='queued' AND client_command_id='draft-1'";
+                cmd.Parameters.AddWithValue("$t", threadId);
+                return Convert.ToInt64(cmd.ExecuteScalar());
+            }
+
+            Assert.Equal(1L, CountQueued(id));
             using var discard = await host.PostJsonAsync($"/cmd/threads/{id}/queue/draft-1/discard", """{"clientCommandId":"discard-1"}""");
             discard.EnsureSuccessStatusCode();
-            Assert.DoesNotContain("private draft", await host.Client.GetStringAsync(url));
+            Assert.Equal(0L, CountQueued(id));
         }
         finally
         {
@@ -104,8 +82,10 @@ public sealed class BrowserQaTests
         try
         {
             await using var host = await StartLiveProjectAsync(dir);
-            const string pane = "/frag/p/test/pane/drive";
-            Assert.Contains("New document", await host.Client.GetStringAsync(pane));
+            var reader = host.Services.GetRequiredService<SqliteNoeProjectionReader>();
+            var project = Assert.Single((await reader.GetSidebarAsync(SeededIds.Workspace)).Projects);
+            Assert.Empty(reader.GetSidePaneDetail(project.BotThreadId).DriveDocs);
+
             const string save = "/cmd/drive/test/save";
             using var created = await host.PostJsonAsync(save,
                 """{"clientCommandId":"create-1","path":"docs/guide.md","title":"My guide","content":"# First","expectedVersion":"0"}""");
@@ -113,7 +93,9 @@ public sealed class BrowserQaTests
             using var duplicate = await host.PostJsonAsync(save,
                 """{"clientCommandId":"create-2","path":"docs/guide.md","title":"Replacement","content":"# Second","expectedVersion":"0"}""");
             Assert.Equal(System.Net.HttpStatusCode.Conflict, duplicate.StatusCode);
-            Assert.Contains("My guide", await host.Client.GetStringAsync(pane));
+            var doc = Assert.Single(reader.GetSidePaneDetail(project.BotThreadId).DriveDocs);
+            Assert.Equal("My guide", doc.Title);
+            Assert.Equal("docs/guide.md", doc.Path);
         }
         finally
         {
@@ -125,7 +107,7 @@ public sealed class BrowserQaTests
     {
         var host = await AppTestHost.StartAsync(s =>
         {
-            s.AddSingleton(StreamingAndPagesEndpointTests.MembershipAuthority());
+            s.AddSingleton(AppTestHost.MembershipAuthority());
             var policy = Substitute.For<IPolicyEngine>();
             policy.AuthorizeAsync(Arg.Any<Principal>(), Arg.Any<Capability>(), Arg.Any<ResourceRef>(), Arg.Any<CancellationToken>())
                 .Returns(ValueTask.FromResult(new Decision(true, "test")));

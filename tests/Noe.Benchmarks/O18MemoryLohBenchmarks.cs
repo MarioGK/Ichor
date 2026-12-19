@@ -11,15 +11,13 @@ using Noe.GitHub.Ingress;
 using Noe.Primitives;
 using Noe.Queues.Engine;
 using Noe.Queues.Stream;
-using Noe.Web.Rendering;
-using Noe.Web.Sse;
 using Noe.Web.Streaming;
 
 namespace Noe.Benchmarks;
 
 /// <summary>
 /// Phase D Packet O18: allocation, Gen2/LOH (&gt;= 85,000 bytes), and GC telemetry benchmarks across Noe's
-/// primary runtime hot paths (SSE frame formatting, stream ring append, SQLite queue enqueue, streaming
+/// primary runtime hot paths (stream ring append, SQLite queue enqueue, streaming
 /// GitHub JSON extraction, and runtime GC memory introspection).
 /// </summary>
 [MemoryDiagnoser]
@@ -35,13 +33,6 @@ public class O18MemoryLohBenchmarks
             AddJob(Job.Default.WithToolchain(InProcessEmitToolchain.Instance));
         }
     }
-    private const int SmallHtmlBytes = 4 * 1024;
-    private const int LohHtmlBytes = 96 * 1024; // > 85,000-byte .NET LOH threshold
-
-    private byte[] _html4KiB = null!;
-    private byte[] _html96KiB = null!;
-    private string _delta128Chars = null!;
-    private PooledByteBufferWriter _reusableSseWriter = null!;
 
     private InMemoryNoeEventStream _inMemoryStream = null!;
     private StreamAppend _streamAppend = null!;
@@ -68,11 +59,6 @@ public class O18MemoryLohBenchmarks
     [GlobalSetup]
     public void GlobalSetup()
     {
-        _html4KiB = BuildHtmlPayload(SmallHtmlBytes);
-        _html96KiB = BuildHtmlPayload(LohHtmlBytes);
-        _delta128Chars = new string('x', 96) + " <delta> & \"line\"\nnext-token-chunk";
-        _reusableSseWriter = new PooledByteBufferWriter(8 * 1024);
-
         var workspaceId = new WorkspaceId("ws-o18");
         var projectId = new ProjectId("proj-o18");
         var threadId = new ThreadId("thr-o18");
@@ -178,7 +164,6 @@ public class O18MemoryLohBenchmarks
 
         _smallWebhookStream.Dispose();
         _largeWebhookStream.Dispose();
-        _reusableSseWriter.Dispose();
         _queueEngine.Dispose();
         _deadlineScheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _streamReadPool.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -189,51 +174,6 @@ public class O18MemoryLohBenchmarks
         {
             _tempDir.Delete(recursive: true);
         }
-    }
-
-    [Benchmark(Description = "SSE WritePatchElements 4KiB (pooled IBufferWriter)")]
-    public int SseFormatPatchElements_4KiB_PooledWriter()
-    {
-        _reusableSseWriter.Clear();
-        DatastarSseFormatter.WritePatchElements(
-            _reusableSseWriter,
-            _html4KiB,
-            selector: "#main",
-            mode: PatchMode.Outer,
-            useViewTransition: false,
-            eventId: 42_001);
-        return _reusableSseWriter.WrittenCount;
-    }
-
-    [Benchmark(Description = "SSE FormatPatchElements 4KiB (alloc byte[])")]
-    public int SseFormatPatchElements_4KiB_AllocArray()
-    {
-        byte[] frame = DatastarSseFormatter.FormatPatchElements(
-            _html4KiB,
-            selector: "#main",
-            mode: PatchMode.Outer,
-            useViewTransition: false,
-            eventId: 42_001);
-        return frame.Length;
-    }
-
-    [Benchmark(Description = "SSE FormatPatchElements 96KiB (LOH >= 85KiB)")]
-    public int SseFormatPatchElements_96KiB_LohFrame()
-    {
-        byte[] frame = DatastarSseFormatter.FormatPatchElements(
-            _html96KiB,
-            selector: "#main",
-            mode: PatchMode.Outer,
-            useViewTransition: false,
-            eventId: 42_002);
-        return frame.Length;
-    }
-
-    [Benchmark(Description = "SSE EncodeDeltaSpan 128B")]
-    public int SseEncodeDeltaSpan_128B()
-    {
-        byte[] span = NoeStreamDom.EncodeDeltaSpan(_delta128Chars);
-        return span.Length;
     }
 
     [Benchmark(Description = "StreamRing InMemory Append")]
@@ -286,21 +226,6 @@ public class O18MemoryLohBenchmarks
         return info.HeapSizeBytes ^ info.TotalAvailableMemoryBytes ^ allocated;
     }
 
-    private static byte[] BuildHtmlPayload(int targetBytes)
-    {
-        var sb = new StringBuilder(targetBytes + 256);
-        sb.Append("<div id=\"main\" data-o18=\"1\">\n");
-        int row = 0;
-        while (sb.Length < targetBytes - 16)
-        {
-            sb.Append("<article class=\"msg\" data-row=\"")
-              .Append(row++)
-              .Append("\"><p>Noe runtime memory allocation audit line for LOH and SOH pressure measurement.</p></article>\n");
-        }
-        sb.Append("</div>");
-        return Encoding.UTF8.GetBytes(sb.ToString());
-    }
-
     private static byte[] BuildGitHubWebhookPayload(int commitCount)
     {
         var sb = new StringBuilder(commitCount * 850 + 2048);
@@ -319,7 +244,7 @@ public class O18MemoryLohBenchmarks
             sb.Append("{\"id\":\"commit-").Append(i)
               .Append("\",\"message\":\"Bench commit payload padding to simulate realistic multi-kilobyte GitHub push and pull_request payloads without allocating a DOM.\",")
               .Append("\"added\":[\"src/Noe.Host/File").Append(i).Append(".cs\",\"tests/Noe.UnitTests/Test").Append(i).Append(".cs\"],")
-              .Append("\"modified\":[\"docs/perf/memory.md\",\"src/Noe.Web/Streaming/NoeSseFrameWriter.cs\",\"src/Noe.Queues/Engine/SqliteQueueEngine.cs\"],")
+              .Append("\"modified\":[\"docs/perf/memory.md\",\"src/Noe.Web/Realtime/NoeRealtimeBroker.cs\",\"src/Noe.Queues/Engine/SqliteQueueEngine.cs\"],")
               .Append("\"removed\":[],\"author\":{\"name\":\"Mario\",\"email\":\"mario@example.com\",\"username\":\"mario\"},")
               .Append("\"committer\":{\"name\":\"Mario\",\"email\":\"mario@example.com\",\"username\":\"mario\"},")
               .Append("\"timestamp\":\"2026-12-18T12:00:00Z\",\"url\":\"https://github.com/octo/noe/commit/").Append(i)

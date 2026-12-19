@@ -63,20 +63,53 @@ public sealed partial class SpriteAndArchitectureTests
     }
 
     [Fact]
-    public void ComponentsContainNoInteractiveRenderModesOrLegacyBlazorPatterns()
+    public void WebPlatformUsesBlazorInteractiveServerAndSelfHostedMonacoWithZeroDatastar()
     {
-        var componentsDir = Path.Combine(FindRepoRoot(), "src", "Noe.Web", "Components");
-        var files = Directory.EnumerateFiles(componentsDir, "*.razor", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(componentsDir, "*.cs", SearchOption.AllDirectories));
+        var root = FindRepoRoot();
+        var webRoot = Path.Combine(root, "src", "Noe.Web");
+        var forbiddenDatastarAsset = string.Concat("datastar", "-1.0.5.js");
 
-        foreach (var file in files)
+        // Confirm Blazor Interactive Server root component and self-hosted Monaco assets exist.
+        Assert.Equal("Noe.Web.Blazor.App", typeof(Noe.Web.Blazor.App).FullName);
+
+        var appRazorPath = Path.Combine(webRoot, "Blazor", "App.razor");
+        Assert.True(File.Exists(appRazorPath), "Missing Blazor root component App.razor.");
+        var appRazor = File.ReadAllText(appRazorPath);
+        Assert.Contains("_framework/blazor.web.js", appRazor, StringComparison.Ordinal);
+        Assert.Contains("@rendermode=\"InteractiveServer\"", appRazor, StringComparison.Ordinal);
+
+        var monacoLoaderPath = Path.Combine(webRoot, "wwwroot", "vendor", "monaco", "vs", "loader.js");
+        Assert.True(File.Exists(monacoLoaderPath), "Missing self-hosted Monaco loader at wwwroot/vendor/monaco/vs/loader.js.");
+        Assert.False(File.Exists(Path.Combine(webRoot, "wwwroot", "js", forbiddenDatastarAsset)),
+            "Legacy Datastar script must not exist in wwwroot/js.");
+
+        // Guard Blazor UI, shared Components, and client JS against any Datastar or legacy /sse/app references.
+        string[] guardedDirs =
+        [
+            Path.Combine(webRoot, "Components"),
+            Path.Combine(webRoot, "Blazor"),
+            Path.Combine(webRoot, "wwwroot", "js"),
+        ];
+
+        foreach (var dir in guardedDirs)
         {
-            var text = File.ReadAllText(file);
-            Assert.DoesNotContain("@rendermode", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("@onclick", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("blazor.web.js", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("RazorSlices", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("SignalR", text, StringComparison.OrdinalIgnoreCase);
+            if (!Directory.Exists(dir))
+                continue;
+
+            foreach (var file in Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories))
+            {
+                if (!(file.EndsWith(".razor", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".js", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var text = File.ReadAllText(file);
+                Assert.DoesNotContain(forbiddenDatastarAsset, text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("data-on:", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("/sse/app", text, StringComparison.OrdinalIgnoreCase);
+            }
         }
     }
 

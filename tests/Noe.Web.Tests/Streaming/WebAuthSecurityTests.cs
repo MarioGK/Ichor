@@ -18,9 +18,7 @@ using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Secrets.Service;
-using Noe.Web.Pages.Host;
 using Noe.Web.Projections;
-using Noe.Web.Sse;
 using Noe.Web.Streaming;
 
 namespace Noe.Web.Tests.Streaming;
@@ -51,7 +49,7 @@ public sealed class WebAuthSecurityTests
 
     private static Action<IServiceCollection> Authority(WorkspaceRole role = WorkspaceRole.Owner, Action<IServiceCollection>? more = null) => s =>
     {
-        s.AddSingleton(StreamingAndPagesEndpointTests.MembershipAuthority(role));
+        s.AddSingleton(AppTestHost.MembershipAuthority(role));
         more?.Invoke(s);
     };
 
@@ -77,11 +75,6 @@ public sealed class WebAuthSecurityTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, command.StatusCode);
         Assert.Contains("identity_unavailable", await BodyAsync(command), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.PostJsonAsync("/cmd/settings/theme", """{"theme":"light"}""")).StatusCode);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.Client.GetAsync("/")).StatusCode);
-
-        // No replay for an unverified viewer either.
-        using var sse = await host.Client.GetAsync("/sse/app?cid=" + NoeConnectionIds.New() + "&rev=0", HttpCompletionOption.ResponseHeadersRead);
-        Assert.Equal(HttpStatusCode.Unauthorized, sse.StatusCode);
         Assert.Equal(0, host.Events.HeadSeq);
     }
 
@@ -280,8 +273,10 @@ public sealed class WebAuthSecurityTests
         Assert.Equal(HttpStatusCode.Accepted, retry.StatusCode);
         Assert.Equal(await BodyAsync(first), await BodyAsync(retry));
 
-        string page = await host.Client.GetStringAsync("/p/noe");
-        Assert.Equal(1, Regex.Count(page, "Committed exactly once"));
+        var reader = host.Services.GetRequiredService<INoeProjectionReader>();
+        var chat = await reader.GetChatPageAsync(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, limit: 100);
+        Assert.NotNull(chat);
+        Assert.Single(chat.Blocks, b => b.ContentMarkdown.Contains("Committed exactly once", StringComparison.Ordinal));
         Assert.Equal(0, host.Events.HeadSeq); // the retry replayed; it did not append or publish again
     }
 
@@ -299,9 +294,11 @@ public sealed class WebAuthSecurityTests
         Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
         Assert.Contains("idempotency_key_reused", await BodyAsync(other), StringComparison.Ordinal);
 
-        string page = await host.Client.GetStringAsync("/p/noe");
-        Assert.Equal(1, Regex.Count(page, "First payload"));
-        Assert.DoesNotContain("Second payload", page, StringComparison.Ordinal);
+        var reader = host.Services.GetRequiredService<INoeProjectionReader>();
+        var chat = await reader.GetChatPageAsync(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, limit: 100);
+        Assert.NotNull(chat);
+        Assert.Single(chat.Blocks, b => b.ContentMarkdown.Contains("First payload", StringComparison.Ordinal));
+        Assert.DoesNotContain(chat.Blocks, b => b.ContentMarkdown.Contains("Second payload", StringComparison.Ordinal));
         Assert.Equal(1, host.Events.HeadSeq);
     }
 
@@ -317,27 +314,24 @@ public sealed class WebAuthSecurityTests
     }
 
     [Fact]
-    public async Task H9_ReplayedRetries_KeepDatastarPatches_AndTheThemeCookie()
+    public async Task H9_ReplayedRetries_KeepTheThemeCookie_AndEmitSingleEvent()
     {
         await using var host = await AppTestHost.StartAsync();
         host.Client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
-        host.Client.DefaultRequestHeaders.Add("Datastar-Request", "true");
 
         for (int attempt = 0; attempt < 2; attempt++)
         {
             using var theme = await host.PostJsonAsync("/cmd/settings/theme", """{"theme":"light"}""", ("Idempotency-Key", "theme-key"));
             Assert.Equal(HttpStatusCode.OK, theme.StatusCode);
-            Assert.Equal("text/event-stream", theme.Content.Headers.ContentType?.MediaType);
-            Assert.Contains("datastar-patch-signals", await BodyAsync(theme), StringComparison.Ordinal);
+            Assert.Contains("light", await BodyAsync(theme), StringComparison.Ordinal);
             Assert.Contains(theme.Headers.GetValues("Set-Cookie"), c => c.StartsWith("noe_theme=light", StringComparison.Ordinal));
         }
 
         for (int attempt = 0; attempt < 2; attempt++)
         {
             using var claim = await host.PostJsonAsync("/cmd/needs-you/req-noe-auth-freeze/claim", "{}", ("Idempotency-Key", "claim-key"));
-            Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
-            Assert.Equal("text/event-stream", claim.Content.Headers.ContentType?.MediaType);
-            Assert.Contains("#needs-you-drawer", await BodyAsync(claim), StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.Accepted, claim.StatusCode);
+            Assert.Contains("claimed", await BodyAsync(claim), StringComparison.Ordinal);
         }
 
         Assert.Equal(1, host.Events.HeadSeq);
@@ -450,32 +444,6 @@ public sealed class WebAuthSecurityTests
         Assert.Equal(0, host.Events.HeadSeq);
     }
 
-    [Fact]
-    public async Task M14_RevisionIsOmitted_WhenTheStreamHasNoPosition()
-    {
-        static JsonElement Signals(string html)
-        {
-            Match match = Regex.Match(html, "<body data-signals=\"([^\"]*)\"");
-            Assert.True(match.Success);
-            return JsonDocument.Parse(WebUtility.HtmlDecode(match.Groups[1].Value)).RootElement.Clone();
-        }
-
-        await using (var known = await AppTestHost.StartAsync())
-            Assert.True(Signals(await known.Client.GetStringAsync("/p/noe")).TryGetProperty("_rev", out _));
-
-        await using var unknown = await AppTestHost.StartAsync(Flaky());
-        Assert.False(Signals(await unknown.Client.GetStringAsync("/p/noe")).TryGetProperty("_rev", out _));
-    }
-
-    [Fact]
-    public async Task M15_PaneHistory_TargetsThePaneTranscriptOfThatThread()
-    {
-        await using var host = await AppTestHost.StartAsync();
-        string pane = await host.Client.GetStringAsync("/frag/threads/thr-noe-settled-01/history?limit=1&target=pane");
-        Assert.Contains("data: selector #pane [role=\"feed\"][data-thread-id=\"thr-noe-settled-01\"]", pane, StringComparison.Ordinal);
-        Assert.DoesNotContain("data: selector #messages", pane, StringComparison.Ordinal);
-    }
-
     private sealed class ManualTime(DateTimeOffset now) : TimeProvider
     {
         private DateTimeOffset _now = now;
@@ -563,28 +531,6 @@ public sealed class WebAuthSecurityTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("unsupported_tile", await BodyAsync(response), StringComparison.Ordinal);
         Assert.Equal(0, host.Events.HeadSeq);
-    }
-
-    [Fact]
-    public async Task M18_FatMorph_RendersWithTheVerifiedRole()
-    {
-        foreach (var (role, owner) in new[] { (WorkspaceRole.Owner, true), (WorkspaceRole.Viewer, false) })
-        {
-            await using var host = await AppTestHost.StartAsync(Authority(role), demo: false);
-            var tabs = host.Services.GetRequiredService<NoeTabRouteRegistry>();
-            Assert.True(NoeAppRoute.TryParse("/p/noe", null, out NoeAppRoute route));
-            tabs.Record(SeededIds.UserMario, "tab-role", route, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot);
-            var http = new DefaultHttpContext { RequestServices = host.Services };
-            http.Connection.RemoteIpAddress = IPAddress.Loopback;
-            SignIn(http);
-            var context = new FatMorphContext(http, "tab-role", new NoeSseViewer(SeededIds.Workspace, SeededIds.UserMario, TopicSet.All),
-                TopicSet.All, FatMorphReason.LagExceeded, 1, 5, 1);
-
-            string frame = Encoding.UTF8.GetString(await host.Services.GetRequiredService<NoeFatMorphProvider>().RenderAsync(context, 5, CancellationToken.None));
-
-            // Only an owner may release a request another member claimed (req-noe-protected-path is Elena's).
-            Assert.Equal(owner, frame.Contains("/cmd/needs-you/req-noe-protected-path/release", StringComparison.Ordinal));
-        }
     }
 
     [Fact]

@@ -3,7 +3,6 @@ using Noe.Primitives;
 using Noe.Web.Components.Domain;
 using Noe.Web.Components.Models;
 using Noe.Web.Components.Primitives;
-using Noe.Web.Pages.Chat;
 using Noe.Web.Pages.Host;
 using Noe.Web.Projections;
 using Noe.Web.Tests.Components;
@@ -12,13 +11,6 @@ namespace Noe.Web.Tests.Pages;
 
 public sealed class UiCssHardeningTests
 {
-    private static readonly ViewerContext MarioViewer = new(
-        SeededIds.UserMario,
-        "Mario Karaziaki",
-        "mario",
-        SeededIds.Workspace,
-        WorkspaceRole.Owner);
-
     [Fact]
     public async Task NoeNeedsYouCard_DefaultIdsUnchanged_AndDomIdPrefixAppliesToAllIdsAndLabels()
     {
@@ -66,33 +58,6 @@ public sealed class UiCssHardeningTests
         Assert.Contains("for=\"drawer-secret-sec-1\"", prefixedSecretHtml, StringComparison.Ordinal);
         Assert.Contains("id=\"drawer-secret-sec-1\"", prefixedSecretHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"secret-sec-1\"", prefixedSecretHtml, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task NeedsYouDrawerFragment_PrefixesCardIdsWithDrawerPrefix()
-    {
-        var reader = new SeededNoeProjectionReader();
-        var shell = await reader.GetShellAsync(SeededIds.Workspace);
-        var metas = shell.Sidebar.NeedsYou
-            .Select(n => reader.GetNeedsYouMeta(n.RequestId))
-            .Where(static m => m is not null)
-            .ToDictionary(static m => m!.RequestId, static m => m!);
-        var accents = shell.Sidebar.Projects.ToDictionary(static p => p.Slug, static p => p.AccentColor);
-
-        var html = await RazorTestHarness.RenderAsync<NeedsYouDrawerFragment>(new Dictionary<string, object?>
-        {
-            [nameof(NeedsYouDrawerFragment.Items)] = shell.Sidebar.NeedsYou,
-            [nameof(NeedsYouDrawerFragment.MetaByRequest)] = metas,
-            [nameof(NeedsYouDrawerFragment.AccentByProjectSlug)] = accents,
-            [nameof(NeedsYouDrawerFragment.Filter)] = "all",
-            [nameof(NeedsYouDrawerFragment.Viewer)] = MarioViewer,
-            [nameof(NeedsYouDrawerFragment.Open)] = true
-        });
-
-        Assert.Contains("id=\"drawer-ny-", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"ny-", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"answer-", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"secret-", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -181,74 +146,5 @@ public sealed class UiCssHardeningTests
 
         Assert.Contains("href=\"/onboarding\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("/projects/new", html, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task PageArtifactCard_PageRoutesToEscapedLibraryPaneUrl()
-    {
-        var page = new SeededLibraryPage(
-            "pg-sse-spec",
-            "SSE Spec",
-            "Mario",
-            DateTimeOffset.UtcNow,
-            "Streaming protocol notes");
-
-        var html = await RazorTestHarness.RenderAsync<PageArtifactCard>(new Dictionary<string, object?>
-        {
-            [nameof(PageArtifactCard.ProjectSlug)] = "my project",
-            [nameof(PageArtifactCard.Page)] = page
-        });
-        var decoded = RazorTestHarness.Decode(html);
-
-        Assert.Contains("@get('/frag/p/my%20project/pane/library?page=pg-sse-spec')", decoded, StringComparison.Ordinal);
-        Assert.DoesNotContain("/pane/drive?page=", decoded, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task PageArtifactCard_DocumentRoutesToEscapedDrivePaneUrl()
-    {
-        var doc = new SeededDriveDocument(
-            "docs/spec.md",
-            "Spec Doc",
-            1,
-            Sha256Digest.Compute("spec"),
-            "Mario",
-            HasConflictCopy: false,
-            DateTimeOffset.UtcNow,
-            "Preview text");
-
-        var html = await RazorTestHarness.RenderAsync<PageArtifactCard>(new Dictionary<string, object?>
-        {
-            [nameof(PageArtifactCard.ProjectSlug)] = "my project",
-            [nameof(PageArtifactCard.Document)] = doc
-        });
-        var decoded = RazorTestHarness.Decode(html);
-
-        Assert.Contains("@get('/frag/p/my%20project/pane/drive?path=docs%2Fspec.md')", decoded, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ThreadView_RemovesDuplicateHeaderExtraTakeoverButtonWhileKeepingStatusBadge()
-    {
-        var reader = new SeededNoeProjectionReader();
-        var chat = await reader.GetChatPageAsync(SeededIds.ProjectNoe, SeededIds.ThreadNoeSettled);
-        Assert.NotNull(chat);
-
-        var html = await RazorTestHarness.RenderAsync<ThreadView>(new Dictionary<string, object?>
-        {
-            [nameof(ThreadView.Chat)] = chat,
-            [nameof(ThreadView.ProjectName)] = "Noe",
-            [nameof(ThreadView.ParentBotName)] = "Noe",
-            [nameof(ThreadView.SpecialistRole)] = NoeSpecialistRole.Qa,
-            [nameof(ThreadView.ModelLabel)] = "Meta Muse Ember 1.1",
-            [nameof(ThreadView.ViewerHasTakenOver)] = true
-        });
-        var decoded = RazorTestHarness.Decode(html);
-
-        Assert.Contains("Human takeover active", decoded, StringComparison.Ordinal);
-        Assert.DoesNotContain("Hand back to bot", decoded, StringComparison.Ordinal);
-        Assert.DoesNotContain("Take over thread", decoded, StringComparison.Ordinal);
-        var handbackOccurrences = decoded.Split("/handback')", StringSplitOptions.None).Length - 1;
-        Assert.Equal(1, handbackOccurrences);
     }
 }
