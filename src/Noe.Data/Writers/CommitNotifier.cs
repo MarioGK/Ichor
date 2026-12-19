@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
 using Noe.Primitives;
@@ -15,6 +17,16 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
     // All producers sharing a notifier must advance the same cursor, including custom
     // notifiers that do not allocate sequences themselves.
     private static readonly ConditionalWeakTable<ICommitNotifier, StrongBox<long>> FallbackSequences = new();
+
+    // TopicSet instances are immutable; cache parsed exact/prefix keys to eliminate
+    // per-WaitAsync LINQ/enumerator allocations.
+    private static readonly ConditionalWeakTable<TopicSet, CompiledTopicSet> CompiledTopics = new();
+
+    private static readonly Action<object?, CancellationToken> CancellationCallback = static (state, token) =>
+    {
+        var waiter = (Waiter)state!;
+        waiter.Owner.CancelWaiter(waiter, token);
+    };
 
     public static long AllocateSequence(ICommitNotifier notifier)
     {
@@ -36,15 +48,218 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         }
     }
 
-    private sealed class Waiter(TopicSet topics, long afterSeq)
+    private sealed class CompiledTopicSet
     {
-        public TopicSet Topics { get; } = topics;
-        public TaskCompletionSource<long> Signal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public static readonly CompiledTopicSet All = new(matchAll: true, [], []);
 
-        public void Notify(long seq)
+        public readonly bool MatchAll;
+        public readonly TopicKey[] ExactKeys;
+        public readonly string[] Prefixes;
+
+        private CompiledTopicSet(bool matchAll, TopicKey[] exactKeys, string[] prefixes)
         {
-            if (seq > afterSeq)
-                Signal.TrySetResult(seq);
+            MatchAll = matchAll;
+            ExactKeys = exactKeys;
+            Prefixes = prefixes;
+        }
+
+        public static CompiledTopicSet Compile(TopicSet topics)
+        {
+            if (topics.MatchAll)
+                return All;
+
+            int count = topics.Count;
+            if (count == 1)
+            {
+                foreach (var key in topics)
+                {
+                    string value = key.Value;
+                    if (value.EndsWith('*'))
+                    {
+                        if (value.Length == 1)
+                            return All;
+
+                        return new CompiledTopicSet(false, [], [value[..^1]]);
+                    }
+
+                    return new CompiledTopicSet(false, [key], []);
+                }
+            }
+
+            List<TopicKey>? exact = null;
+            List<string>? prefixes = null;
+
+            foreach (var key in topics)
+            {
+                string value = key.Value;
+                if (value.EndsWith('*'))
+                {
+                    if (value.Length == 1)
+                        return All;
+
+                    prefixes ??= [];
+                    prefixes.Add(value[..^1]);
+                }
+                else
+                {
+                    exact ??= new List<TopicKey>(count);
+                    exact.Add(key);
+                }
+            }
+
+            return new CompiledTopicSet(
+                matchAll: false,
+                exactKeys: exact is not null ? exact.ToArray() : [],
+                prefixes: prefixes is not null ? prefixes.ToArray() : []);
+        }
+    }
+
+    private struct WaiterBucket
+    {
+        public Waiter? Single;
+        public HashSet<Waiter>? Many;
+
+        public readonly bool IsEmpty => Single is null && (Many is null || Many.Count == 0);
+
+        public void Add(Waiter waiter)
+        {
+            if (Many is not null)
+            {
+                Many.Add(waiter);
+                return;
+            }
+
+            if (Single is null)
+            {
+                Single = waiter;
+                return;
+            }
+
+            Many = [Single, waiter];
+            Single = null;
+        }
+
+        public bool Remove(Waiter waiter)
+        {
+            if (Many is not null)
+                return Many.Remove(waiter);
+
+            if (ReferenceEquals(Single, waiter))
+            {
+                Single = null;
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    private sealed class PrefixNode(PrefixNode? parent, char edgeChar)
+    {
+        public readonly PrefixNode? Parent = parent;
+        public readonly char EdgeChar = edgeChar;
+
+        private char _singleChar;
+        private PrefixNode? _singleChild;
+        private Dictionary<char, PrefixNode>? _children;
+
+        public bool IsRegistered;
+        public bool InEvictionQueue;
+        public string? Prefix;
+        public long LatestSeq = long.MinValue;
+        public WaiterBucket Waiters;
+
+        public int ChildCount => _children is not null ? _children.Count : (_singleChild is not null ? 1 : 0);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGetChild(char c, [NotNullWhen(true)] out PrefixNode? child)
+        {
+            if (_children is not null)
+                return _children.TryGetValue(c, out child);
+
+            if (_singleChild is not null && _singleChar == c)
+            {
+                child = _singleChild;
+                return true;
+            }
+
+            child = null;
+            return false;
+        }
+
+        public PrefixNode GetOrAddChild(char c)
+        {
+            if (_children is not null)
+            {
+                if (!_children.TryGetValue(c, out var existing))
+                {
+                    existing = new PrefixNode(this, c);
+                    _children.Add(c, existing);
+                }
+
+                return existing;
+            }
+
+            if (_singleChild is null)
+            {
+                _singleChar = c;
+                _singleChild = new PrefixNode(this, c);
+                return _singleChild;
+            }
+
+            if (_singleChar == c)
+                return _singleChild;
+
+            var next = new PrefixNode(this, c);
+            _children = new Dictionary<char, PrefixNode>(4)
+            {
+                [_singleChar] = _singleChild,
+                [c] = next
+            };
+            _singleChild = null;
+            _singleChar = '\0';
+            return next;
+        }
+
+        public void RemoveChild(char c)
+        {
+            if (_children is not null)
+            {
+                _children.Remove(c);
+                return;
+            }
+
+            if (_singleChild is not null && _singleChar == c)
+            {
+                _singleChild = null;
+                _singleChar = '\0';
+            }
+        }
+    }
+
+    private sealed class Waiter(CommitNotifier owner, CompiledTopicSet topics, long afterSeq)
+        : TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously)
+    {
+        public readonly CommitNotifier Owner = owner;
+        public readonly CompiledTopicSet Topics = topics;
+        public readonly long AfterSeq = afterSeq;
+
+        public PrefixNode? SinglePrefix;
+        public PrefixNode[]? ExtraPrefixes;
+        public Waiter? NextToNotify;
+        public bool IsDetached;
+
+        private CancellationTokenRegistration _registration;
+
+        public void SetRegistration(CancellationTokenRegistration registration) => _registration = registration;
+
+        public void ClearRegistration() => _registration = default;
+
+        public void CompleteSuccess(long commitSeq)
+        {
+            _registration.Unregister();
+            _registration = default;
+            TrySetResult(commitSeq);
         }
     }
 
@@ -54,8 +269,11 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
     private readonly Lock _gate = new();
     private readonly Dictionary<TopicKey, long> _topics = [];
     private readonly Queue<TopicKey> _order = new();
-    private readonly Dictionary<TopicKey, HashSet<Waiter>> _exact = [];
-    private readonly HashSet<Waiter> _patterns = [];
+    private readonly Dictionary<TopicKey, WaiterBucket> _exact = [];
+    private readonly Dictionary<string, PrefixNode> _prefixNodes = new(StringComparer.Ordinal);
+    private readonly Queue<string> _prefixEvictionQueue = new();
+    private readonly PrefixNode _prefixRoot = new(parent: null, edgeChar: '\0');
+    private WaiterBucket _allWaiters;
     private long _evictedThrough = long.MinValue;
     private long _latestPublished = long.MinValue;
     private long _sequence;
@@ -80,35 +298,63 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         if (topics.IsEmpty)
             return;
 
+        Waiter? notifyHead = null;
+
         lock (_gate)
         {
             ObserveSequence(commitSeq);
-            _latestPublished = Math.Max(_latestPublished, commitSeq);
+            if (commitSeq > _latestPublished)
+                _latestPublished = commitSeq;
+
+            bool hasPrefixes = _prefixNodes.Count > 0;
+
             foreach (var topic in topics)
             {
-                if (_topics.TryGetValue(topic, out var previous))
-                    _topics[topic] = Math.Max(previous, commitSeq);
+                ref long existingSeq = ref CollectionsMarshal.GetValueRefOrNullRef(_topics, topic);
+                if (!Unsafe.IsNullRef(ref existingSeq))
+                {
+                    if (commitSeq > existingSeq)
+                        existingSeq = commitSeq;
+                }
                 else
                 {
                     if (_order.Count == HistoryLimit)
                     {
                         _topics.Remove(_order.Dequeue(), out long evicted);
-                        _evictedThrough = Math.Max(_evictedThrough, evicted);
+                        if (evicted > _evictedThrough)
+                            _evictedThrough = evicted;
                     }
+
                     _topics.Add(topic, commitSeq);
                     _order.Enqueue(topic);
                 }
 
-                if (_exact.TryGetValue(topic, out var waiters))
-                    foreach (var waiter in waiters)
-                        waiter.Notify(commitSeq);
+                ref var exactBucket = ref CollectionsMarshal.GetValueRefOrNullRef(_exact, topic);
+                if (!Unsafe.IsNullRef(ref exactBucket))
+                {
+                    CollectBucketMatchesUnlocked(exactBucket, commitSeq, ref notifyHead);
+                }
+
+                if (hasPrefixes)
+                {
+                    NotifyMatchingPrefixesUnlocked(topic, commitSeq, ref notifyHead);
+                }
             }
 
             // Writers can publish in reverse sequence order. Match this publication
             // even if another topic already advanced the global high-water mark.
-            foreach (var waiter in _patterns)
-                if (waiter.Topics.MatchesAny(topics))
-                    waiter.Notify(commitSeq);
+            if (!_allWaiters.IsEmpty)
+            {
+                CollectBucketMatchesUnlocked(_allWaiters, commitSeq, ref notifyHead);
+            }
+        }
+
+        while (notifyHead is not null)
+        {
+            var waiter = notifyHead;
+            notifyHead = waiter.NextToNotify;
+            waiter.NextToNotify = null;
+            waiter.CompleteSuccess(commitSeq);
         }
     }
 
@@ -125,76 +371,322 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         }
     }
 
-    private long Latest(TopicSet topics, bool pattern)
+    private long LatestUnlocked(CompiledTopicSet compiled, out PrefixNode? singlePrefixNode)
     {
-        if (topics.MatchAll)
+        singlePrefixNode = null;
+        if (compiled.MatchAll)
             return _latestPublished;
 
         // An older cursor may have missed an evicted topic. Conservatively ask the
         // caller to recheck durable state once, using only actually published sequences.
         long latest = _evictedThrough;
-        if (pattern)
+
+        var exactKeys = compiled.ExactKeys;
+        for (int i = 0; i < exactKeys.Length; i++)
         {
-            foreach (var pair in _topics)
-                if (topics.Matches(pair.Key))
-                    latest = Math.Max(latest, pair.Value);
+            if (_topics.TryGetValue(exactKeys[i], out long seq) && seq > latest)
+                latest = seq;
         }
-        else
+
+        var prefixes = compiled.Prefixes;
+        if (prefixes.Length == 1)
         {
-            foreach (var key in topics)
-                if (_topics.TryGetValue(key, out long seq))
-                    latest = Math.Max(latest, seq);
+            var node = GetOrAddPrefixNodeUnlocked(prefixes[0]);
+            singlePrefixNode = node;
+            if (node.LatestSeq > latest)
+                latest = node.LatestSeq;
         }
+        else if (prefixes.Length > 1)
+        {
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                var node = GetOrAddPrefixNodeUnlocked(prefixes[i]);
+                if (node.LatestSeq > latest)
+                    latest = node.LatestSeq;
+            }
+        }
+
         return latest;
     }
 
-    public async ValueTask<long> WaitAsync(TopicSet topics, long afterSeq, CancellationToken ct = default)
+    private PrefixNode GetOrAddPrefixNodeUnlocked(string prefix)
+    {
+        if (_prefixNodes.TryGetValue(prefix, out var node))
+            return node;
+
+        PrefixNode current = _prefixRoot;
+        for (int i = 0; i < prefix.Length; i++)
+            current = current.GetOrAddChild(prefix[i]);
+
+        // Seed from retained history once; subsequent Publish calls maintain LatestSeq in O(prefix length).
+        // Any matching topic already evicted from _topics is bounded above by _evictedThrough.
+        long latest = long.MinValue;
+        foreach (var pair in _topics)
+        {
+            if (pair.Key.Value.StartsWith(prefix, StringComparison.Ordinal) && pair.Value > latest)
+                latest = pair.Value;
+        }
+
+        current.IsRegistered = true;
+        current.Prefix = prefix;
+        current.LatestSeq = latest;
+        _prefixNodes.Add(prefix, current);
+
+        if (!current.InEvictionQueue)
+        {
+            _prefixEvictionQueue.Enqueue(prefix);
+            current.InEvictionQueue = true;
+        }
+
+        return current;
+    }
+
+    private void NotifyMatchingPrefixesUnlocked(TopicKey topic, long commitSeq, ref Waiter? notifyHead)
+    {
+        string value = topic.Value;
+        PrefixNode? current = _prefixRoot;
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (!current.TryGetChild(value[i], out current))
+                break;
+
+            if (current.IsRegistered)
+            {
+                if (commitSeq > current.LatestSeq)
+                    current.LatestSeq = commitSeq;
+
+                if (!current.Waiters.IsEmpty)
+                    CollectBucketMatchesUnlocked(current.Waiters, commitSeq, ref notifyHead);
+            }
+        }
+    }
+
+    private void CollectBucketMatchesUnlocked(WaiterBucket bucket, long commitSeq, ref Waiter? notifyHead)
+    {
+        if (bucket.Single is not null)
+        {
+            var waiter = bucket.Single;
+            if (!waiter.IsDetached && commitSeq > waiter.AfterSeq)
+            {
+                DetachUnlocked(waiter);
+                waiter.NextToNotify = notifyHead;
+                notifyHead = waiter;
+            }
+
+            return;
+        }
+
+        var many = bucket.Many;
+        if (many is null || many.Count == 0)
+            return;
+
+        Waiter? bucketWoken = null;
+        foreach (var waiter in many)
+        {
+            if (!waiter.IsDetached && commitSeq > waiter.AfterSeq)
+            {
+                waiter.NextToNotify = bucketWoken;
+                bucketWoken = waiter;
+            }
+        }
+
+        while (bucketWoken is not null)
+        {
+            var waiter = bucketWoken;
+            bucketWoken = waiter.NextToNotify;
+            DetachUnlocked(waiter);
+            waiter.NextToNotify = notifyHead;
+            notifyHead = waiter;
+        }
+    }
+
+    private void AttachUnlocked(Waiter waiter, PrefixNode? singlePrefixNode)
+    {
+        var compiled = waiter.Topics;
+        if (compiled.MatchAll)
+        {
+            _allWaiters.Add(waiter);
+            return;
+        }
+
+        var exactKeys = compiled.ExactKeys;
+        for (int i = 0; i < exactKeys.Length; i++)
+        {
+            ref var bucket = ref CollectionsMarshal.GetValueRefOrAddDefault(_exact, exactKeys[i], out _);
+            bucket.Add(waiter);
+        }
+
+        var prefixes = compiled.Prefixes;
+        if (prefixes.Length == 1)
+        {
+            var node = singlePrefixNode ?? GetOrAddPrefixNodeUnlocked(prefixes[0]);
+            waiter.SinglePrefix = node;
+            node.Waiters.Add(waiter);
+        }
+        else if (prefixes.Length > 1)
+        {
+            var nodes = new PrefixNode[prefixes.Length];
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                var node = GetOrAddPrefixNodeUnlocked(prefixes[i]);
+                nodes[i] = node;
+                node.Waiters.Add(waiter);
+            }
+
+            waiter.ExtraPrefixes = nodes;
+        }
+    }
+
+    private void DetachUnlocked(Waiter waiter)
+    {
+        if (waiter.IsDetached)
+            return;
+
+        waiter.IsDetached = true;
+        var compiled = waiter.Topics;
+        if (compiled.MatchAll)
+        {
+            _allWaiters.Remove(waiter);
+            return;
+        }
+
+        var exactKeys = compiled.ExactKeys;
+        for (int i = 0; i < exactKeys.Length; i++)
+        {
+            ref var bucket = ref CollectionsMarshal.GetValueRefOrNullRef(_exact, exactKeys[i]);
+            if (!Unsafe.IsNullRef(ref bucket))
+            {
+                bucket.Remove(waiter);
+                if (bucket.IsEmpty)
+                    _exact.Remove(exactKeys[i]);
+            }
+        }
+
+        if (waiter.SinglePrefix is not null)
+        {
+            DetachFromPrefixNodeUnlocked(waiter.SinglePrefix, waiter);
+            waiter.SinglePrefix = null;
+        }
+        else if (waiter.ExtraPrefixes is not null)
+        {
+            var nodes = waiter.ExtraPrefixes;
+            for (int i = 0; i < nodes.Length; i++)
+                DetachFromPrefixNodeUnlocked(nodes[i], waiter);
+            waiter.ExtraPrefixes = null;
+        }
+    }
+
+    private void DetachFromPrefixNodeUnlocked(PrefixNode node, Waiter waiter)
+    {
+        node.Waiters.Remove(waiter);
+        if (node.Waiters.IsEmpty && node.IsRegistered && !node.InEvictionQueue && node.Prefix is not null)
+        {
+            _prefixEvictionQueue.Enqueue(node.Prefix);
+            node.InEvictionQueue = true;
+        }
+    }
+
+    private void EvictExcessInactivePrefixesUnlocked()
+    {
+        while (_prefixNodes.Count > HistoryLimit && _prefixEvictionQueue.Count > 0)
+        {
+            string candidate = _prefixEvictionQueue.Dequeue();
+            if (!_prefixNodes.TryGetValue(candidate, out var node))
+                continue;
+
+            node.InEvictionQueue = false;
+            if (!node.Waiters.IsEmpty)
+                continue;
+
+            _prefixNodes.Remove(candidate);
+            node.IsRegistered = false;
+            node.Prefix = null;
+            node.LatestSeq = long.MinValue;
+
+            PrefixNode? cur = node;
+            while (cur is not null && cur != _prefixRoot && !cur.IsRegistered && cur.ChildCount == 0)
+            {
+                PrefixNode? parent = cur.Parent;
+                parent?.RemoveChild(cur.EdgeChar);
+                cur = parent;
+            }
+        }
+    }
+
+    private void CancelWaiter(Waiter waiter, CancellationToken token)
+    {
+        bool shouldCancel = false;
+        lock (_gate)
+        {
+            if (!waiter.IsDetached)
+            {
+                DetachUnlocked(waiter);
+                waiter.ClearRegistration();
+                EvictExcessInactivePrefixesUnlocked();
+                shouldCancel = true;
+            }
+        }
+
+        if (shouldCancel)
+            waiter.TrySetCanceled(token);
+    }
+
+    private static CompiledTopicSet GetCompiledTopicSet(TopicSet topics) =>
+        topics.MatchAll
+            ? CompiledTopicSet.All
+            : CompiledTopics.GetValue(topics, static set => CompiledTopicSet.Compile(set));
+
+    private static async ValueTask<long> WaitEmptyAsync(CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+        return 0;
+    }
+
+    public ValueTask<long> WaitAsync(TopicSet topics, long afterSeq, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(topics);
         if (topics.IsEmpty)
-            await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+            return WaitEmptyAsync(ct);
 
-        bool pattern = topics.MatchAll || topics.Any(static key => key.Value.EndsWith('*'));
+        if (ct.IsCancellationRequested)
+            return ValueTask.FromCanceled<long>(ct);
+
+        CompiledTopicSet compiled = GetCompiledTopicSet(topics);
         Waiter waiter;
+
         // Check history and register atomically with respect to publication and eviction.
         lock (_gate)
         {
-            ct.ThrowIfCancellationRequested();
-            long latest = Latest(topics, pattern);
+            if (ct.IsCancellationRequested)
+                return ValueTask.FromCanceled<long>(ct);
+
+            long latest = LatestUnlocked(compiled, out var singlePrefixNode);
             if (latest > afterSeq)
-                return latest;
+            {
+                EvictExcessInactivePrefixesUnlocked();
+                return ValueTask.FromResult(latest);
+            }
 
-            waiter = new(topics, afterSeq);
-            if (pattern)
-                _patterns.Add(waiter);
-            else
-                foreach (var key in topics)
-                {
-                    if (!_exact.TryGetValue(key, out var waiters))
-                        _exact.Add(key, waiters = []);
-                    waiters.Add(waiter);
-                }
+            waiter = new(this, compiled, afterSeq);
+            AttachUnlocked(waiter, singlePrefixNode);
+            EvictExcessInactivePrefixesUnlocked();
         }
 
-        try
+        if (ct.CanBeCanceled)
         {
-            return await waiter.Signal.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
+            var registration = ct.UnsafeRegister(CancellationCallback, waiter);
+            bool alreadyDetached;
             lock (_gate)
             {
-                if (pattern)
-                    _patterns.Remove(waiter);
-                else
-                    foreach (var key in topics)
-                    {
-                        var waiters = _exact[key];
-                        waiters.Remove(waiter);
-                        if (waiters.Count == 0)
-                            _exact.Remove(key);
-                    }
+                alreadyDetached = waiter.IsDetached;
+                if (!alreadyDetached)
+                    waiter.SetRegistration(registration);
             }
+
+            if (alreadyDetached)
+                registration.Unregister();
         }
+
+        return new ValueTask<long>(waiter.Task);
     }
 }
