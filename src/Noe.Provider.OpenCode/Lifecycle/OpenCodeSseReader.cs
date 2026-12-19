@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
@@ -307,6 +309,12 @@ public sealed class OpenCodeSseReader : IDisposable
     {
     }
 
+    internal OpenCodeSseReader(HttpClient httpClient, TimeProvider timeProvider)
+    {
+        _httpClient = httpClient;
+        TimeProvider = timeProvider;
+    }
+
     public OpenCodeSseReader(
         HttpMessageHandler handler,
         bool disposeHandler = false,
@@ -456,266 +464,299 @@ public sealed class OpenCodeSseReader : IDisposable
         Action<TimeSpan>? onRetryUpdated,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
-        var lineReader = new BoundedLineReader(reader, MaxLineChars);
-
-        var dataBuilder = new StringBuilder();
-        var hasData = false;
-        string? eventType = null;
-        string? currentEventId = initialLastEventId;
-        TimeSpan? frameRetry = null;
-
-        while (true)
+        var reader = PipeReader.Create(stream, PipeOptions);
+        var parser = new FrameParser(initialLastEventId, onLastEventIdUpdated, onRetryUpdated);
+        var remaining = stallTimeout;
+        Task<ReadResult>? pending = null;
+        try
         {
-            var line = await ReadLineWithStallTimeoutAsync(
-                lineReader,
-                stallTimeout,
-                currentEventId,
-                cancellationToken).ConfigureAwait(false);
-
-            if (line is null)
+            while (true)
             {
-                yield break;
-            }
-
-            if (line.Length == 0)
-            {
-                if (hasData)
+                cancellationToken.ThrowIfCancellationRequested();
+                var start = TimeProvider.GetTimestamp();
+                var read = reader.ReadAsync(cancellationToken);
+                ReadResult result;
+                if (read.IsCompletedSuccessfully || stallTimeout <= TimeSpan.Zero)
                 {
-                    var frame = new OpenCodeSseFrame(
-                        Event: eventType,
-                        Data: dataBuilder.ToString(),
-                        Id: currentEventId,
-                        Retry: frameRetry);
-
-                    dataBuilder.Clear();
-                    hasData = false;
-                    eventType = null;
-                    frameRetry = null;
-
-                    yield return frame;
+                    result = await read.ConfigureAwait(false);
                 }
                 else
                 {
-                    // Blank line with no data resets pending event type per WHATWG SSE spec.
-                    eventType = null;
-                    frameRetry = null;
+                    // Only arm a timeout when waiting for I/O, never for buffered lines.
+                    pending = read.AsTask();
+                    try
+                    {
+                        result = await pending.WaitAsync(remaining, TimeProvider, cancellationToken).ConfigureAwait(false);
+                        pending = null;
+                    }
+                    catch (TimeoutException)
+                    {
+                        throw new OpenCodeSseStallException(stallTimeout, parser.LastEventId);
+                    }
                 }
 
-                continue;
-            }
+                var elapsed = TimeProvider.GetElapsedTime(start);
+                parser.SawLine = false;
+                foreach (var segment in result.Buffer)
+                {
+                    var chunk = segment;
+                    while (!chunk.IsEmpty)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (parser.ReadLine(ref chunk) is { } frame)
+                        {
+                            yield return frame;
+                        }
+                    }
+                }
 
-            // Comment lines (e.g. ": keepalive") do not emit frames, but receiving them resets the stall timer.
-            if (line[0] == ':')
-            {
-                continue;
-            }
+                reader.AdvanceTo(result.Buffer.End);
+                if (result.IsCompleted)
+                {
+                    parser.Finish();
+                    yield break;
+                }
 
-            var colonIndex = line.IndexOf(':');
-            string field;
-            string value;
-            if (colonIndex < 0)
+                // A partial line does not count as a heartbeat. Exclude time spent in the consumer.
+                if (stallTimeout > TimeSpan.Zero)
+                {
+                    remaining = parser.SawLine ? stallTimeout : remaining - elapsed;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        throw new OpenCodeSseStallException(stallTimeout, parser.LastEventId);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (pending is { IsCompleted: false })
             {
-                field = line;
-                value = string.Empty;
+                // A custom stream may ignore cancellation. Never return a pooled buffer while
+                // the underlying read could still be writing into it.
+                reader.CancelPendingRead();
+                _ = CompleteAfterReadAsync(reader, pending);
             }
             else
             {
-                field = line[..colonIndex];
-                var valueStart = colonIndex + 1;
-                if (valueStart < line.Length && line[valueStart] == ' ')
-                {
-                    valueStart++;
-                }
-
-                value = line[valueStart..];
-            }
-
-            switch (field)
-            {
-                case "data":
-                    var needed = (long)(hasData ? 1 : 0) + value.Length;
-                    if (dataBuilder.Length + needed > MaxFrameDataChars)
-                    {
-                        throw new OpenCodeSseProtocolException(
-                            $"OpenCode SSE frame data exceeded maximum allowed length of {MaxFrameDataChars} characters.");
-                    }
-
-                    if (hasData)
-                    {
-                        dataBuilder.Append('\n');
-                    }
-
-                    dataBuilder.Append(value);
-                    hasData = true;
-                    break;
-
-                case "event":
-                    eventType = value;
-                    break;
-
-                case "id":
-                    // WHATWG SSE spec ignores id fields containing U+0000 NULL.
-                    if (!value.Contains('\0'))
-                    {
-                        currentEventId = value;
-                        onLastEventIdUpdated?.Invoke(currentEventId);
-                    }
-
-                    break;
-
-                case "retry":
-                    if (TryParseAsciiNonNegativeInt64(value, out var retryMs))
-                    {
-                        var retrySpan = retryMs > MaxRetryMilliseconds
-                            ? TimeSpan.MaxValue
-                            : TimeSpan.FromTicks(retryMs * TimeSpan.TicksPerMillisecond);
-                        frameRetry = retrySpan;
-                        onRetryUpdated?.Invoke(retrySpan);
-                    }
-
-                    break;
+                await reader.CompleteAsync().ConfigureAwait(false);
             }
         }
     }
 
-    private async Task<string?> ReadLineWithStallTimeoutAsync(
-        BoundedLineReader reader,
-        TimeSpan stallTimeout,
-        string? lastEventId,
-        CancellationToken cancellationToken)
+    private static readonly StreamPipeReaderOptions PipeOptions = new(leaveOpen: true);
+
+    private static async Task CompleteAfterReadAsync(PipeReader reader, Task<ReadResult> pending)
     {
-        if (stallTimeout <= TimeSpan.Zero || stallTimeout == Timeout.InfiniteTimeSpan)
-        {
-            return await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        using var timeoutCts = new CancellationTokenSource(stallTimeout, TimeProvider);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
         try
         {
-            return await reader.ReadLineAsync(linkedCts.Token)
-                .AsTask()
-                .WaitAsync(stallTimeout, TimeProvider, cancellationToken)
-                .ConfigureAwait(false);
+            await pending.ConfigureAwait(false);
         }
-        catch (TimeoutException)
+        catch (Exception)
         {
-            throw new OpenCodeSseStallException(stallTimeout, lastEventId);
+            // The consumer has already observed cancellation or a stall.
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-        {
-            throw new OpenCodeSseStallException(stallTimeout, lastEventId);
-        }
+
+        await reader.CompleteAsync().ConfigureAwait(false);
     }
 
-    private sealed class BoundedLineReader(TextReader reader, int maxLineChars)
+    private sealed class FrameParser(
+        string? initialLastEventId,
+        Action<string?>? onLastEventIdUpdated,
+        Action<TimeSpan>? onRetryUpdated)
     {
-        private readonly char[] _buffer = new char[8192];
-        private int _pos;
-        private int _length;
-        private bool _skipNextLf;
-        private bool _eof;
+        private static readonly SearchValues<byte> Newlines = SearchValues.Create("\r\n"u8);
+        private readonly ArrayBufferWriter<byte> _partial = new();
+        private readonly ArrayBufferWriter<byte> _data = new();
+        private bool _firstLine = true;
+        private bool _skipLf;
+        private int _nextLineCheck = MaxLineChars;
+        private string? _event;
+        private TimeSpan? _retry;
+        private int _dataChars = -1;
 
-        public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
+        public bool SawLine { get; set; }
+        public string? LastEventId { get; private set; } = initialLastEventId;
+
+        public OpenCodeSseFrame? ReadLine(ref ReadOnlyMemory<byte> chunk)
         {
-            StringBuilder? sb = null;
-            while (true)
+            if (_skipLf)
             {
-                if (_pos >= _length)
+                _skipLf = false;
+                if (chunk.Span[0] == '\n')
                 {
-                    if (_eof)
+                    chunk = chunk[1..];
+                    if (chunk.IsEmpty)
                     {
-                        return sb is { Length: > 0 } ? sb.ToString() : null;
-                    }
-
-                    _pos = 0;
-                    _length = await reader.ReadAsync(_buffer.AsMemory(), ct).ConfigureAwait(false);
-                    if (_length == 0)
-                    {
-                        _eof = true;
-                        return sb is { Length: > 0 } ? sb.ToString() : null;
+                        return null;
                     }
                 }
+            }
 
-                if (_skipNextLf)
+            var bytes = chunk.Span;
+            var end = bytes.IndexOfAny(Newlines);
+            if (end < 0)
+            {
+                _partial.Write(bytes);
+                chunk = default;
+                if (_partial.WrittenCount > _nextLineCheck)
                 {
-                    _skipNextLf = false;
-                    if (_buffer[_pos] == '\n')
-                    {
-                        _pos++;
-                        continue;
-                    }
+                    // Count only when the byte length could exceed the UTF-16 character limit.
+                    // Skip further checks until enough new bytes could exhaust the remaining space.
+                    var chars = CheckLineLength(StripBom(_partial.WrittenSpan));
+                    _nextLineCheck = _partial.WrittenCount + MaxLineChars - chars;
                 }
 
-                var span = _buffer.AsSpan(_pos, _length - _pos);
-                var newlineIdx = span.IndexOfAny('\r', '\n');
-                if (newlineIdx >= 0)
+                return null;
+            }
+
+            SawLine = true;
+            var line = bytes[..end];
+            var consumed = end + 1;
+            if (bytes[end] == '\r')
+            {
+                if (consumed == bytes.Length)
                 {
-                    var segment = span[..newlineIdx];
-                    var ch = span[newlineIdx];
-                    _pos += newlineIdx + 1;
-                    if (ch == '\r')
-                    {
-                        if (_pos < _length)
-                        {
-                            if (_buffer[_pos] == '\n')
-                            {
-                                _pos++;
-                            }
-                        }
-                        else
-                        {
-                            _skipNextLf = true;
-                        }
-                    }
-
-                    if (sb is null)
-                    {
-                        if (segment.Length > maxLineChars)
-                        {
-                            throw new OpenCodeSseProtocolException(
-                                $"OpenCode SSE line exceeded maximum allowed length of {maxLineChars} characters.");
-                        }
-
-                        return segment.ToString();
-                    }
-
-                    if ((long)sb.Length + segment.Length > maxLineChars)
-                    {
-                        throw new OpenCodeSseProtocolException(
-                            $"OpenCode SSE line exceeded maximum allowed length of {maxLineChars} characters.");
-                    }
-
-                    sb.Append(segment);
-                    return sb.ToString();
+                    _skipLf = true;
                 }
-
-                sb ??= new StringBuilder(Math.Min(span.Length, maxLineChars));
-                if ((long)sb.Length + span.Length > maxLineChars)
+                else if (bytes[consumed] == '\n')
                 {
-                    throw new OpenCodeSseProtocolException(
-                        $"OpenCode SSE line exceeded maximum allowed length of {maxLineChars} characters.");
+                    consumed++;
                 }
+            }
 
-                sb.Append(span);
-                _pos = _length;
+            chunk = chunk[consumed..];
+            if (_partial.WrittenCount != 0)
+            {
+                _partial.Write(line);
+                line = _partial.WrittenSpan;
+            }
+
+            // The usual single data line followed by a blank line can be decoded directly.
+            var frame = ParseLine(line, ref chunk);
+            _partial.ResetWrittenCount();
+            _nextLineCheck = MaxLineChars;
+            return frame;
+        }
+
+        public void Finish()
+        {
+            // Process trailing id/retry directives, but EOF does not dispatch incomplete events.
+            if (_partial.WrittenCount != 0)
+            {
+                ReadOnlyMemory<byte> empty = default;
+                ParseLine(_partial.WrittenSpan, ref empty);
             }
         }
+
+        private ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> line) =>
+            _firstLine && line.StartsWith(Encoding.UTF8.Preamble) ? line[Encoding.UTF8.Preamble.Length..] : line;
+
+        private static int CheckLineLength(ReadOnlySpan<byte> line)
+        {
+            var chars = Encoding.UTF8.GetCharCount(line);
+            if (chars > MaxLineChars)
+            {
+                throw new OpenCodeSseProtocolException(
+                    $"OpenCode SSE line exceeded maximum allowed length of {MaxLineChars} characters.");
+            }
+
+            return chars;
+        }
+
+        private OpenCodeSseFrame? ParseLine(ReadOnlySpan<byte> line, ref ReadOnlyMemory<byte> remaining)
+        {
+            line = StripBom(line);
+            _firstLine = false;
+            if (line.Length > MaxLineChars)
+            {
+                CheckLineLength(line);
+            }
+
+            if (line.IsEmpty)
+            {
+                return Dispatch(_dataChars < 0 ? null : Encoding.UTF8.GetString(_data.WrittenSpan));
+            }
+
+            if (line[0] == ':')
+            {
+                return null;
+            }
+
+            var colon = line.IndexOf((byte)':');
+            var field = colon < 0 ? line : line[..colon];
+            var value = colon < 0 ? default : line[(colon + 1)..];
+            if (!value.IsEmpty && value[0] == ' ')
+            {
+                value = value[1..];
+            }
+
+            if (field.SequenceEqual("data"u8))
+            {
+                if (_dataChars < 0 && !remaining.IsEmpty && Newlines.Contains(remaining.Span[0]))
+                {
+                    _skipLf = remaining.Span[0] == '\r';
+                    remaining = remaining[1..];
+                    return Dispatch(Encoding.UTF8.GetString(value));
+                }
+
+                var length = _dataChars + 1 + Encoding.UTF8.GetCharCount(value);
+                if (length > MaxFrameDataChars)
+                {
+                    throw new OpenCodeSseProtocolException(
+                        $"OpenCode SSE frame data exceeded maximum allowed length of {MaxFrameDataChars} characters.");
+                }
+
+                if (_dataChars >= 0)
+                {
+                    _data.Write("\n"u8);
+                }
+
+                _data.Write(value);
+                _dataChars = length;
+            }
+            else if (field.SequenceEqual("event"u8))
+            {
+                _event = Encoding.UTF8.GetString(value);
+            }
+            else if (field.SequenceEqual("id"u8) && !value.Contains((byte)0))
+            {
+                LastEventId = Encoding.UTF8.GetString(value);
+                onLastEventIdUpdated?.Invoke(LastEventId);
+            }
+            else if (field.SequenceEqual("retry"u8) && TryParseAsciiNonNegativeInt64(value, out var retryMs))
+            {
+                _retry = retryMs > MaxRetryMilliseconds
+                    ? TimeSpan.MaxValue
+                    : TimeSpan.FromTicks(retryMs * TimeSpan.TicksPerMillisecond);
+                onRetryUpdated?.Invoke(_retry.Value);
+            }
+
+            return null;
+        }
+
+        private OpenCodeSseFrame? Dispatch(string? data)
+        {
+            var frame = data is null ? null : new OpenCodeSseFrame(_event, data, LastEventId, _retry);
+            _event = null;
+            _retry = null;
+            _dataChars = -1;
+            _data.ResetWrittenCount();
+            return frame;
+        }
     }
 
-    private static bool TryParseAsciiNonNegativeInt64(string value, out long result)
+    private static bool TryParseAsciiNonNegativeInt64(ReadOnlySpan<byte> value, out long result)
     {
         result = 0;
-        if (string.IsNullOrEmpty(value))
+        if (value.IsEmpty)
         {
             return false;
         }
 
         foreach (var ch in value)
         {
-            if (ch is < '0' or > '9')
+            if (ch is < (byte)'0' or > (byte)'9')
             {
                 return false;
             }
