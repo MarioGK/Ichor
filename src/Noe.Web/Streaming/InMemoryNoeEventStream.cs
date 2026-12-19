@@ -75,7 +75,7 @@ public sealed class InMemoryNoeEventStream(int capacity = InMemoryNoeEventStream
         {
             ct.ThrowIfCancellationRequested();
             Task signal;
-            List<StreamEntry> batch = [];
+            List<StreamEntry>? batch = null;
             long floor;
             long scannedTo;
             lock (_gate)
@@ -91,6 +91,7 @@ public sealed class InMemoryNoeEventStream(int capacity = InMemoryNoeEventStream
                     scannedTo = entry.Seq;
                     if (entry.WorkspaceId == subscription.WorkspaceId && subscription.Topics.Matches(entry.Topic))
                     {
+                        batch ??= new List<StreamEntry>(Math.Min(max, _entries.Count - i));
                         batch.Add(entry);
                         if (batch.Count == max)
                             break;
@@ -102,15 +103,15 @@ public sealed class InMemoryNoeEventStream(int capacity = InMemoryNoeEventStream
             if (behind && floor > lastReportedFloor)
             {
                 lastReportedFloor = floor;
-                yield return new StreamBatch(batch, scannedTo + 1, BehindRetentionFloor: true, floor);
+                yield return new StreamBatch(batch ?? (IReadOnlyList<StreamEntry>)[], scannedTo + 1, BehindRetentionFloor: true, floor);
                 cursor = scannedTo;
                 continue;
             }
 
-            if (batch.Count > 0 || scannedTo > cursor)
+            if (batch is { Count: > 0 } || scannedTo > cursor)
             {
                 cursor = scannedTo;
-                if (batch.Count > 0)
+                if (batch is { Count: > 0 })
                 {
                     yield return new StreamBatch(batch, cursor + 1, BehindRetentionFloor: false, floor);
                     continue;

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 
 namespace Noe.Web.Streaming;
@@ -15,9 +16,11 @@ public readonly record struct SseFrameKey(long StreamSeq, string Kind);
 /// await the same render, and the cached bytes are immutable.
 /// </summary>
 /// <remarks>
-/// Eviction is oldest-inserted first once <c>maxEntries</c> or <c>maxBytes</c> is exceeded; live viewers sit near the
-/// head of the stream, so old sequence numbers are the cheapest to drop (a replaying viewer simply re-renders). Failed
-/// renders are never cached. A render is cancelled only after its last waiter disconnects.
+/// Completed cache hits take a lock-free <see cref="ConcurrentDictionary{TKey,TValue}"/> fast path; the eviction lock
+/// is acquired only for misses, in-flight waiter registration/cancellation, completion, and eviction. Eviction is
+/// oldest-inserted first once <c>maxEntries</c> or <c>maxBytes</c> is exceeded; live viewers sit near the head of the
+/// stream, so old sequence numbers are the cheapest to drop (a replaying viewer simply re-renders). Failed renders are
+/// never cached. A render is cancelled only after its last waiter disconnects.
 /// </remarks>
 public sealed class SharedSseFrameCache
 {
@@ -26,12 +29,13 @@ public sealed class SharedSseFrameCache
     public const int DefaultMaxInFlight = 256;
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<SseFrameKey, Entry> _entries = [];
+    private readonly ConcurrentDictionary<SseFrameKey, Entry> _entries = new(SseFrameKeyComparer.Instance);
     private readonly LinkedList<SseFrameKey> _order = new();
     private readonly SemaphoreSlim _inFlightGate;
     private readonly int _maxEntries;
     private readonly long _maxBytes;
     private readonly int _maxInFlight;
+    private int _count;
     private long _bytes;
     private long _renders;
     private long _hits;
@@ -66,34 +70,14 @@ public sealed class SharedSseFrameCache
     /// <summary>Lookups served by a cached or in-flight render.</summary>
     public long Hits => Interlocked.Read(ref _hits);
 
-    public int Count
-    {
-        get
-        {
-            lock (_gate)
-                return _entries.Count;
-        }
-    }
+    public int Count => Volatile.Read(ref _count);
 
-    public long Bytes
-    {
-        get
-        {
-            lock (_gate)
-                return _bytes;
-        }
-    }
+    public long Bytes => Volatile.Read(ref _bytes);
 
     public bool TryGet(SseFrameKey key, out ReadOnlyMemory<byte> frame)
     {
-        lock (_gate)
-        {
-            if (_entries.TryGetValue(key, out Entry? entry) && entry.Task.IsCompletedSuccessfully)
-            {
-                frame = entry.Task.Result;
-                return true;
-            }
-        }
+        if (key.Kind is not null && _entries.TryGetValue(key, out Entry? entry) && entry.TryGetCompleted(out frame))
+            return true;
 
         frame = default;
         return false;
@@ -119,13 +103,20 @@ public sealed class SharedSseFrameCache
         ArgumentNullException.ThrowIfNull(key.Kind);
         ArgumentNullException.ThrowIfNull(render);
 
+        // Lock-free fast path for already-rendered frames: N-1 fan-out viewers never contend on _gate.
+        if (_entries.TryGetValue(key, out Entry? fast) && fast.TryGetCompleted(out ReadOnlyMemory<byte> fastFrame))
+        {
+            Interlocked.Increment(ref _hits);
+            return ValueTask.FromResult(fastFrame);
+        }
+
         lock (_gate)
         {
             if (_entries.TryGetValue(key, out Entry? existing))
             {
                 Interlocked.Increment(ref _hits);
-                if (existing.Task.IsCompletedSuccessfully)
-                    return ValueTask.FromResult(existing.Task.Result);
+                if (existing.TryGetCompleted(out ReadOnlyMemory<byte> completedFrame))
+                    return ValueTask.FromResult(completedFrame);
 
                 existing.Waiters++;
                 return WaitForEntryAsync(existing, ct);
@@ -140,15 +131,17 @@ public sealed class SharedSseFrameCache
         List<CancellationTokenSource>? toCancel = null;
         lock (_gate)
         {
-            foreach (Entry entry in _entries.Values)
+            foreach (KeyValuePair<SseFrameKey, Entry> pair in _entries)
             {
+                Entry entry = pair.Value;
                 if (!entry.Completed && entry.Waiters == 0)
                     (toCancel ??= []).Add(entry.RenderCts);
             }
 
             _entries.Clear();
             _order.Clear();
-            _bytes = 0;
+            Volatile.Write(ref _count, 0);
+            Volatile.Write(ref _bytes, 0);
         }
 
         if (toCancel is not null)
@@ -180,8 +173,8 @@ public sealed class SharedSseFrameCache
                 {
                     releaseSlotImmediately = true;
                     Interlocked.Increment(ref _hits);
-                    if (existing.Task.IsCompletedSuccessfully)
-                        return existing.Task.Result;
+                    if (existing.TryGetCompleted(out ReadOnlyMemory<byte> completedFrame))
+                        return completedFrame;
 
                     existing.Waiters++;
                     entry = existing;
@@ -191,7 +184,10 @@ public sealed class SharedSseFrameCache
                     // Make room within _maxEntries before admitting the new in-flight slot.
                     EvictForAdmissionUnsafe();
                     entry = new Entry(_order.AddLast(key)) { Waiters = 1 };
-                    _entries.Add(key, entry);
+                    if (_entries.TryAdd(key, entry))
+                        Volatile.Write(ref _count, _count + 1);
+                    else
+                        _entries[key] = entry;
                     owner = true;
                     Interlocked.Increment(ref _renders);
                 }
@@ -230,7 +226,8 @@ public sealed class SharedSseFrameCache
                     // Clear may already have detached this node and admitted a replacement.
                     if (entry.Node.List is not null)
                     {
-                        _entries.Remove(entry.Node.Value);
+                        if (_entries.TryRemove(entry.Node.Value, out _))
+                            Volatile.Write(ref _count, _count - 1);
                         _order.Remove(entry.Node);
                     }
                     toCancel = entry.RenderCts;
@@ -292,14 +289,16 @@ public sealed class SharedSseFrameCache
                     if (frame.Length > _maxBytes)
                     {
                         // Oversized single frame: deliver to waiters without violating _maxBytes.
-                        _entries.Remove(key);
+                        if (_entries.TryRemove(key, out _))
+                            Volatile.Write(ref _count, _count - 1);
                         _order.Remove(entry.Node);
                     }
                     else
                     {
                         entry.Size = frame.Length;
-                        _bytes += frame.Length;
+                        Volatile.Write(ref _bytes, _bytes + frame.Length);
                         EvictUnsafe();
+                        entry.PublishFrame(frame);
                     }
                 }
             }
@@ -320,10 +319,11 @@ public sealed class SharedSseFrameCache
             entry.Completed = true;
             if (_entries.TryGetValue(key, out Entry? current) && ReferenceEquals(current, entry))
             {
-                _entries.Remove(key);
+                if (_entries.TryRemove(key, out _))
+                    Volatile.Write(ref _count, _count - 1);
                 _order.Remove(entry.Node);
                 if (entry.Size > 0)
-                    _bytes -= entry.Size;
+                    Volatile.Write(ref _bytes, _bytes - entry.Size);
             }
         }
     }
@@ -331,14 +331,15 @@ public sealed class SharedSseFrameCache
     private void EvictForAdmissionUnsafe()
     {
         LinkedListNode<SseFrameKey>? node = _order.First;
-        while (node is not null && _entries.Count >= _maxEntries)
+        while (node is not null && _count >= _maxEntries)
         {
             LinkedListNode<SseFrameKey>? next = node.Next;
             if (_entries.TryGetValue(node.Value, out Entry? victim) && victim.Size >= 0)
             {
-                _entries.Remove(node.Value);
+                if (_entries.TryRemove(node.Value, out _))
+                    Volatile.Write(ref _count, _count - 1);
                 _order.Remove(node);
-                _bytes -= victim.Size;
+                Volatile.Write(ref _bytes, _bytes - victim.Size);
             }
 
             node = next;
@@ -348,22 +349,37 @@ public sealed class SharedSseFrameCache
     private void EvictUnsafe()
     {
         LinkedListNode<SseFrameKey>? node = _order.First;
-        while (node is not null && (_entries.Count > _maxEntries || _bytes > _maxBytes))
+        while (node is not null && (_count > _maxEntries || _bytes > _maxBytes))
         {
             LinkedListNode<SseFrameKey>? next = node.Next;
             if (_entries.TryGetValue(node.Value, out Entry? victim) && victim.Size >= 0)
             {
-                _entries.Remove(node.Value);
+                if (_entries.TryRemove(node.Value, out _))
+                    Volatile.Write(ref _count, _count - 1);
                 _order.Remove(node);
-                _bytes -= victim.Size;
+                Volatile.Write(ref _bytes, _bytes - victim.Size);
             }
 
             node = next; // in-flight renders (Size < 0) are skipped, not evicted
         }
     }
 
+    private sealed class SseFrameKeyComparer : IEqualityComparer<SseFrameKey>
+    {
+        public static readonly SseFrameKeyComparer Instance = new();
+
+        public bool Equals(SseFrameKey x, SseFrameKey y) =>
+            x.StreamSeq == y.StreamSeq && string.Equals(x.Kind, y.Kind, StringComparison.Ordinal);
+
+        public int GetHashCode(SseFrameKey obj) =>
+            HashCode.Combine(obj.StreamSeq, obj.Kind is null ? 0 : string.GetHashCode(obj.Kind, StringComparison.Ordinal));
+    }
+
     private sealed class Entry(LinkedListNode<SseFrameKey> node)
     {
+        private ReadOnlyMemory<byte> _frame;
+        private int _hasFrame;
+
         public TaskCompletionSource<ReadOnlyMemory<byte>> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<ReadOnlyMemory<byte>> Task => Completion.Task;
         public LinkedListNode<SseFrameKey> Node { get; } = node;
@@ -371,5 +387,23 @@ public sealed class SharedSseFrameCache
         public int Waiters { get; set; }
         public bool Completed { get; set; }
         public int Size { get; set; } = -1;
+
+        public void PublishFrame(ReadOnlyMemory<byte> frame)
+        {
+            _frame = frame;
+            Volatile.Write(ref _hasFrame, 1);
+        }
+
+        public bool TryGetCompleted(out ReadOnlyMemory<byte> frame)
+        {
+            if (Volatile.Read(ref _hasFrame) != 0)
+            {
+                frame = _frame;
+                return true;
+            }
+
+            frame = default;
+            return false;
+        }
     }
 }
