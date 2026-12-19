@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -18,6 +19,8 @@ using Noe.Web.Pages.Pane;
 using Noe.Web.Pages.Sandboxes;
 using Noe.Web.Pages.Settings;
 using Noe.Web.Projections;
+using Noe.Web.Projections.Live;
+using Noe.Web.Pty;
 using Noe.Web.Sse;
 using Noe.Web.Streaming;
 
@@ -270,6 +273,7 @@ public sealed class NoeAppViewComposer(
     public RenderFragment ComposeSidebar(ShellProjection shell, NoeAppRoute route, ViewerContext viewer) =>
         NoeFragments.Component<SidebarFragment>(
             (nameof(SidebarFragment.Shell), shell),
+            (nameof(NoeSidebar.ShowSignOut), reader is not ISeededDemoMutator),
             (nameof(SidebarFragment.ActivePath), route.Path),
             (nameof(SidebarFragment.ActiveProjectSlug), route.ProjectSlug),
             (nameof(SidebarFragment.ActiveThreadId), route.ThreadId),
@@ -403,6 +407,8 @@ public sealed class NoeAppViewComposer(
             IsTakenOver: demo.IsTakenOver(thread, out _),
             Messages: chat.Blocks.Select(static b => ProjectionViewModelMapper.ToMessageModel(b)).ToArray());
         var detail = Rich?.GetSidePaneDetail(thread);
+        if (detail?.Terminal is { ReadOnly: false } session && services.GetService<PtyTicketOptions>()?.ForceReadOnly == true)
+            detail = detail with { Terminal = session with { ReadOnly = true } };
         var terminalState = detail?.Terminal is { } terminal && SidePaneTabs.Normalize(tab) == SidePaneTabs.Terminal
             ? (await FindSandboxAsync(viewer.WorkspaceId, terminal.SandboxId, ct).ConfigureAwait(false))?.State
             : null;
@@ -534,6 +540,26 @@ public sealed class NoeAppViewComposer(
         return page.Sandboxes.FirstOrDefault(s => s.SandboxId == id);
     }
 
+    // The shared transcript excludes private drafts. Read only this viewer's queue for the authorized thread.
+    private string? ReadQueuedDrafts(ViewerContext viewer, ThreadId thread)
+    {
+        if (reader is not SqliteNoeProjectionReader)
+            return null;
+
+        using var db = services.GetRequiredService<SqliteLiveWorkspaceStore>().Open();
+        var drafts = db.Query("""
+            SELECT coalesce(client_command_id, message_id), message_id, markdown, kind FROM app_messages
+            WHERE workspace_id=$0 AND thread_id=$1 AND author_id=$2 AND status='queued' ORDER BY seq
+            """, row => new
+            {
+                clientCommandId = row.GetString(0),
+                messageId = row.GetString(1),
+                text = row.GetString(2),
+                aside = row.GetString(3) == "aside"
+            }, viewer.WorkspaceId.Value, thread.Value, viewer.UserId.Value);
+        return JsonSerializer.Serialize(drafts);
+    }
+
     private async ValueTask<NoeMainModel> ComposeChatAsync(NoeAppRoute route, ViewerContext viewer, CancellationToken ct)
     {
         ProjectBotSummary? project = await projects.FindBySlugAsync(viewer.WorkspaceId, route.ProjectSlug, ct).ConfigureAwait(false);
@@ -585,9 +611,12 @@ public sealed class NoeAppViewComposer(
             }
         }
 
+        // ThreadView forwards unmatched parameters to its ProjectChatView.
+        string? queuedDrafts = ReadQueuedDrafts(viewer, thread);
         RenderFragment content = specialist
             ? NoeFragments.Component<ThreadView>(
                 (nameof(ThreadView.Chat), chat),
+                (nameof(ProjectChatView.QueuedDraftsJson), queuedDrafts),
                 (nameof(ThreadView.Enrichment), enrichment),
                 (nameof(ThreadView.WorkspaceSlug), options.Value.WorkspaceSlug),
                 (nameof(ThreadView.ProjectName), project.Name),
@@ -603,6 +632,7 @@ public sealed class NoeAppViewComposer(
                 (nameof(ThreadView.ViewerHasTakenOver), takenOver))
             : NoeFragments.Component<ProjectChatView>(
                 (nameof(ProjectChatView.Chat), chat),
+                (nameof(ProjectChatView.QueuedDraftsJson), queuedDrafts),
                 (nameof(ProjectChatView.Enrichment), enrichment),
                 (nameof(ProjectChatView.WorkspaceSlug), options.Value.WorkspaceSlug),
                 (nameof(ProjectChatView.ProjectName), project.Name),

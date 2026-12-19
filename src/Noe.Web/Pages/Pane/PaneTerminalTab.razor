@@ -8,7 +8,7 @@
                 <NoeBadge Variant="@ConnectionBadgeVariant" Text="@SandboxStateLabel" />
                 @if (EffectiveReadOnly)
                 {
-                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Read-only" Title="Output only — input requires worktree lease" />
+                    <NoeBadge Variant="NoeBadgeVariant.Outline" Icon="lock" Text="Read-only" Title="Input is disabled for this session" />
                 }
                 else
                 {
@@ -88,7 +88,7 @@
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
     private bool IsViewer => ViewerRole == WorkspaceRole.Viewer;
-    private bool EffectiveReadOnly => IsViewer || (Terminal?.ReadOnly ?? true);
+    private bool EffectiveReadOnly => IsViewer || SandboxState != SandboxState.Running || Terminal is not { ReadOnly: false };
     private bool IsWaking => SandboxState is SandboxState.Waking or SandboxState.Starting or SandboxState.Provisioning;
     private string SafePtyDomId => SidePaneFormatting.SafeDomId(Terminal?.PtyId, "pty");
     private string? SafeTicket => string.IsNullOrWhiteSpace(Ticket) ? null : Ticket.Trim();

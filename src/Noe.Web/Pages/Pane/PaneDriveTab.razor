@@ -79,6 +79,28 @@
         </section>
     }
 
+    @if (!IsViewer)
+    {
+        <details open="@(ResolvedDocs.Count == 0)" data-preserve-attr="open">
+            <summary class="noe-btn noe-btn--secondary noe-btn--sm">New document</summary>
+            <form method="post" action="@($"/cmd/drive/{EscSlug}/save")" data-create-form
+                  style="display:grid;gap:var(--noe-space-2);margin-top:var(--noe-space-2);">
+                <input type="hidden" name="expectedVersion" value="0" />
+                <label class="noe-field">Path
+                    <input class="noe-input noe-mono" name="path" maxlength="512" placeholder="docs/guide.md" required />
+                </label>
+                <label class="noe-field">Title
+                    <input class="noe-input" name="title" placeholder="Project guide" required />
+                </label>
+                <label class="noe-field">Markdown content
+                    <textarea class="noe-textarea noe-mono" name="content" rows="5" required></textarea>
+                </label>
+                <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">Create document</button>
+                <span role="status" class="noe-help"></span>
+            </form>
+        </details>
+    }
+
     @if (ResolvedDocs.Count == 0)
     {
         <NoeEmptyState Title="Drive is empty"

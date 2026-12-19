@@ -14,14 +14,7 @@
     <title>@Title</title>
     @foreach (var sheet in Stylesheets)
     {
-        if (sheet.InlineCss is { } css)
-        {
-            <style data-href="@sheet.Href">@((MarkupString)css)</style>
-        }
-        else
-        {
-            <link rel="stylesheet" href="@sheet.Href" />
-        }
+        <style data-href="@sheet.Href">@((MarkupString)SnapshotCss(sheet))</style>
     }
 </head>
 <body class="noe-snapshot" data-snapshot="@Snapshot?.SnapshotId.Value">
@@ -32,7 +25,7 @@
     {
         @((MarkupString)inlineSprite)
     }
-    <CascadingValue Name="NoeInlineSvgSprite" Value="@(inlineSprite is not null)" IsFixed="true">
+    <CascadingValue Name="NoeInlineSvgSprite" Value="true" IsFixed="true">
         <main id="main" class="noe-main noe-snapshot__main">
             @if (Snapshot is not null)
             {
@@ -68,7 +61,20 @@
     [Parameter] public string Theme { get; set; } = "oled";
     [Parameter] public IReadOnlyList<Stylesheet> Stylesheets { get; set; } = [new("/css/tokens.css", null), new("/css/noe.css", null)];
 
-    private string EffectiveTheme => Theme is "light" ? "light" : "oled";
+    private static string SnapshotCss(Stylesheet sheet)
+    {
+        if (sheet.Href != "/css/tokens.css")
+            return sheet.InlineCss ?? "body{font:1rem/1.5 system-ui;max-width:54rem;margin:auto;padding:1rem;overflow-wrap:anywhere}";
+
+        // The bundled token sheet starts with external font faces. Use system fallbacks under the snapshot CSP.
+        const string fallback = ":root{color-scheme:dark;--noe-bg:#000;--noe-text:#ededed}[data-theme=light]{color-scheme:light;--noe-bg:#fff;--noe-text:#111}";
+        if (sheet.InlineCss is not { } tokens)
+            return fallback;
+        int start = tokens.IndexOf(":root", StringComparison.Ordinal);
+        return start >= 0 ? tokens[start..] : tokens;
+    }
+
+    private string EffectiveTheme => NoeAppViewComposer.NormalizeTheme(Theme);
 
     private string Title => Snapshot is { Revoked: false } s ? $"{s.Title} · Noe snapshot" : "Noe snapshot";
 

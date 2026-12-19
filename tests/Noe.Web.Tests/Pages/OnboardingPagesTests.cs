@@ -92,7 +92,6 @@ public sealed partial class OnboardingPagesTests
         {
             ["Step"] = 3,
             ["Agent37KeyConfigured"] = true,
-            ["VaultPassphraseConfigured"] = true,
             ["MonthlyBudgetUsd"] = 60m,
             ["Agent37TestMessage"] = "Connected to Agent 37 management API (US region)."
         });
@@ -106,7 +105,8 @@ public sealed partial class OnboardingPagesTests
         Assert.Contains("Agent 37 &amp; Vault", html, StringComparison.Ordinal);
         Assert.Contains("type=\"password\"", html, StringComparison.Ordinal);
         Assert.Contains("name=\"agent37ApiKey\"", html, StringComparison.Ordinal);
-        Assert.Contains("name=\"vaultPassphrase\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("vaultPassphrase", html, StringComparison.Ordinal);
+        Assert.Contains("NOE_VAULT_KEY_FILE", html, StringComparison.Ordinal);
         Assert.Contains("Stored in vault", decoded, StringComparison.Ordinal);
         Assert.Contains("4×16", decoded, StringComparison.Ordinal);
         Assert.Contains("40 GB", decoded, StringComparison.Ordinal);

@@ -257,6 +257,7 @@ public sealed partial class SandboxesPagesTests
         }));
 
         AssertCleanStaticSsr(htmlBefore);
+        Assert.Contains("2 blocked", htmlBefore, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-page\"", htmlBefore, StringComparison.Ordinal);
         Assert.Contains("1 item needs attention before retry", htmlBefore, StringComparison.Ordinal);
         Assert.Contains("Reconcile", htmlBefore, StringComparison.Ordinal);

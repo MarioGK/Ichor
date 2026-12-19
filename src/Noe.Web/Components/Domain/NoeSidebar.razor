@@ -200,13 +200,19 @@
         }
     </div>
 
-    @if (!string.IsNullOrWhiteSpace(Model.FooterLabel) || !string.IsNullOrWhiteSpace(Model.FooterMeta))
+    @if (ShowSignOut || !string.IsNullOrWhiteSpace(Model.FooterLabel) || !string.IsNullOrWhiteSpace(Model.FooterMeta))
     {
         <footer class="noe-list__footer">
-            <span class="noe-muted noe-truncate" style="font-size:var(--noe-text-xs);">@Model.FooterLabel</span>
-            @if (!string.IsNullOrWhiteSpace(Model.FooterMeta))
-            {
+            <div style="display:grid;min-width:0;">
+                <span class="noe-muted noe-truncate" style="font-size:var(--noe-text-xs);">@Model.FooterLabel</span>
                 <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);">@Model.FooterMeta</span>
+            </div>
+            @if (ShowSignOut)
+            {
+                <form method="post" action="/auth/logout" data-create-form>
+                    <button type="submit" class="noe-btn noe-btn--ghost noe-btn--sm">Sign out</button>
+                    <span role="status" class="noe-help"></span>
+                </form>
             }
         </footer>
     }
@@ -215,6 +221,7 @@
 
 @code {
     [Parameter, EditorRequired] public NoeSidebarModel Model { get; set; } = new("Noe", []);
+    [Parameter] public bool ShowSignOut { get; set; } = true;
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }

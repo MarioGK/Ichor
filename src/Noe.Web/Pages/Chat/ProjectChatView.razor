@@ -358,13 +358,13 @@
                          style="gap:var(--noe-space-2);">
                     @foreach (var doc in VisibleDriveDocs)
                     {
-                        <PageArtifactCard Document="@doc"
+                        <PageArtifactCard Class="noe-page-card" Document="@doc"
                                           ProjectSlug="@Chat.ProjectSlug"
                                           AccentHex="@AccentHex" />
                     }
                     @foreach (var libraryPage in VisibleLibraryPages)
                     {
-                        <PageArtifactCard Page="@libraryPage"
+                        <PageArtifactCard Class="noe-page-card" Page="@libraryPage"
                                           ProjectSlug="@Chat.ProjectSlug"
                                           AccentHex="@AccentHex" />
                     }
@@ -388,6 +388,7 @@
         <noe-composer data-ignore-morph=""
                       thread-id="@Chat.ThreadId.Value"
                       workspace-id="@WorkspaceSlug"
+                      data-queued-drafts="@QueuedDraftsJson"
                       placeholder="@ComposerPlaceholder"></noe-composer>
     </div>
 </div>
@@ -395,6 +396,7 @@
 @code {
     [Parameter, EditorRequired] public ChatPageProjection Chat { get; set; } = default!;
     [Parameter] public SeededChatEnrichment? Enrichment { get; set; }
+    [Parameter] public string? QueuedDraftsJson { get; set; }
     [Parameter] public string WorkspaceSlug { get; set; } = "karaziaki-lab";
     [Parameter] public string? ProjectName { get; set; }
     [Parameter] public string? RepoName { get; set; }

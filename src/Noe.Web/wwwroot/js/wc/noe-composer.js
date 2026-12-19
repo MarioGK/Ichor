@@ -1,3 +1,4 @@
+import { postCommand } from "../noe-nav.js";
 import { uuidv7 } from "../noe-uuid.js";
 
 const DEFAULT_UPLOAD_URL = "/api/uploads";
@@ -961,6 +962,14 @@ export class NoeComposerElement extends HTMLElement {
     if (!this._mountedOnce || !this._els.textarea.value) {
       this._loadDraft(nextWs, nextThread);
     }
+    if (!this._mountedOnce && this.dataset.queuedDrafts) {
+      try {
+        const drafts = JSON.parse(this.dataset.queuedDrafts);
+        if (Array.isArray(drafts)) this.setQueuedMessages(drafts);
+      } catch {
+        this._showError("Could not restore queued messages.");
+      }
+    }
     this._mountedOnce = true;
     this._renderAsideState();
     this._renderAttachments();
@@ -1095,7 +1104,7 @@ export class NoeComposerElement extends HTMLElement {
             };
           })
       : [];
-    this._queuesByThread.set(threadId, normalized);
+    this._queuesByThread.set(threadId, normalized.filter((item) => item.threadId === threadId));
     this._renderQueue();
   }
 
@@ -1871,7 +1880,7 @@ export class NoeComposerElement extends HTMLElement {
       edit.type = "button";
       edit.className = "pill-btn";
       edit.textContent = "Edit";
-      edit.disabled = item.status === "sending";
+      edit.disabled = item.status !== "queued" && item.status !== "failed";
       edit.setAttribute("aria-label", "Edit queued message");
       edit.addEventListener("click", () => this._editQueued(item.clientCommandId));
 
@@ -1879,7 +1888,7 @@ export class NoeComposerElement extends HTMLElement {
       discard.type = "button";
       discard.className = "pill-btn danger";
       discard.textContent = "Discard";
-      discard.disabled = item.status === "sending";
+      discard.disabled = edit.disabled;
       discard.setAttribute("aria-label", "Discard queued message");
       discard.addEventListener("click", () => this._discardQueued(item.clientCommandId));
 
@@ -1955,11 +1964,26 @@ export class NoeComposerElement extends HTMLElement {
     );
   }
 
-  _discardQueued(commandId) {
+  async _discardQueued(commandId) {
     const queue = this._getQueue(this.threadId);
-    const idx = queue.findIndex((item) => item.clientCommandId === commandId);
-    if (idx < 0) return;
-    const [item] = queue.splice(idx, 1);
+    const item = queue.find((draft) => draft.clientCommandId === commandId);
+    if (!item || (item.status !== "queued" && item.status !== "failed")) return;
+
+    const previous = item.status;
+    item.status = "discarding";
+    this._renderQueue();
+    const thread = encodeURIComponent(item.threadId);
+    const draft = encodeURIComponent(item.messageId || commandId);
+    const result = await postCommand(`/cmd/threads/${thread}/queue/${draft}/discard`);
+    if (!result.ok) {
+      item.status = previous;
+      item.error = "Discard failed. Try again.";
+      this._renderQueue();
+      return;
+    }
+
+    const index = queue.indexOf(item);
+    if (index >= 0) queue.splice(index, 1);
     this._renderQueue();
 
     this.dispatchEvent(

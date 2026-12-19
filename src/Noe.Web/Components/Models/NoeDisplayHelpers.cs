@@ -286,7 +286,7 @@ public static partial class NoeDisplayHelpers
             return "?";
         }
 
-        var parts = label.Split([' ', '-', '_', '.'], StringSplitOptions.RemoveEmptyEntries);
+        var parts = label.TrimStart().TrimStart('@').Split([' ', '-', '_', '.'], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0)
         {
             return "?";

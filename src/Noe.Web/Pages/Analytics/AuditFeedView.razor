@@ -303,7 +303,7 @@ else
         else
         {
             <div class="noe-table-wrap">
-                <table class="noe-table noe-table--compact" aria-label="Chronological audit log entries">
+                <table class="noe-table noe-table--compact noe-audit-table" aria-label="Chronological audit log entries">
                     <caption class="noe-sr-only">Audit and activity feed entries</caption>
                     <thead>
                         <tr>
@@ -326,7 +326,7 @@ else
                                 : string.Empty;
 
                             <tr id="aud-@row.EntryId" class="noe-audit-entry">
-                                <td class="is-mono" style="white-space:nowrap;">
+                                <td class="is-mono">
                                     <time datetime="@row.OccurredAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)"
                                           title="@row.RelativeAgeLabel"
                                           style="color:var(--noe-text-muted);">
@@ -351,7 +351,7 @@ else
                                         </span>
                                     </a>
                                 </td>
-                                <td style="white-space:nowrap;">
+                                <td>
                                     @if (row.RunAs is { } runAsPrincipal)
                                     {
                                         <NoeBadge Variant="NoeBadgeVariant.Coding"
@@ -367,12 +367,12 @@ else
                                                   Title="Executed directly as acting user" />
                                     }
                                 </td>
-                                <td class="is-mono" style="white-space:nowrap;">
+                                <td class="is-mono">
                                     <NoeBadge Variant="NoeBadgeVariant.Mono"
                                               Text="@($"term {row.AuthorityTermValue.ToString(CultureInfo.InvariantCulture)}")"
                                               Title="@($"authorityTerm: {row.AuthorityTermValue.ToString(CultureInfo.InvariantCulture)}")" />
                                 </td>
-                                <td class="is-mono" style="white-space:nowrap;">
+                                <td class="is-mono">
                                     <a href="@FilterHref(ActorFilter, row.ProjectSlug, KindFilter)"
                                        data-nav
                                        data-frag="@AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, ActorFilter, row.ProjectSlug, KindFilter)"
@@ -381,7 +381,7 @@ else
                                         @row.ProjectSlug
                                     </a>
                                 </td>
-                                <td style="white-space:nowrap;">
+                                <td>
                                     <a href="@FilterHref(ActorFilter, ProjectFilter, row.Action)"
                                        data-nav
                                        data-frag="@AnalyticsDisplayDefaults.BuildAuditQueryUrl(FragEndpoint, ActorFilter, ProjectFilter, row.Action)"
@@ -396,7 +396,7 @@ else
                                         <NoeBadge Variant="@row.OutcomeVariant" Text="@row.Outcome" />
                                     </div>
                                 </td>
-                                <td class="is-num" style="white-space:nowrap;">
+                                <td class="is-num">
                                     @if (safeDeepLink is not null)
                                     {
                                         <a class="noe-btn noe-btn--ghost noe-btn--sm"
