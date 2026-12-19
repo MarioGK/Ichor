@@ -1,0 +1,129 @@
+@page "/p/{Slug}"
+@page "/p/{Slug}/t/{WorkerThreadId}"
+@* Bot-first Project screen: one eternal Project Bot per Project. Sticky Live Mission Checklist, Smart Bot Stream,
+   3-tier Voice Composer and the side pane (Code / Diffs / Workers / Terminal / Soul / Routines). *@
+<PageTitle>@(Project?.Name ?? Slug) Bot · Noe</PageTitle>
+
+@if (!_loaded && Project is null)
+{
+    <section class="noe-blz-page noe-blz-empty" aria-busy="true"><p class="noe-muted">Opening the Project Bot…</p></section>
+}
+else if (Project is null)
+{
+    <section class="noe-blz-page noe-blz-empty" aria-labelledby="noe-pb-missing">
+        <h1 id="noe-pb-missing">No project “@Slug”</h1>
+        <p class="noe-muted">It may belong to another team, or it was archived.</p>
+        <a class="noe-btn noe-btn--accent" href="/">Back to Home</a>
+    </section>
+}
+else
+{
+    var digest = State.DigestFor(Project.ProjectId);
+    <div class="noe-botpage" data-pane-open="@(PaneOpen ? "true" : "false")" data-project="@Project.Slug"
+         style="--noe-project-accent:@NoeUiFormat.SafeAccent(Project.AccentColor)">
+        <div class="noe-botpage__main">
+            <header class="noe-botpage__head">
+                <span class="noe-projlist__mono noe-botpage__mono" aria-hidden="true">@NoeUiFormat.Monogram(Project.Name)</span>
+                <div class="noe-botpage__titles">
+                    <h1 class="noe-botpage__title">@Project.Name Bot</h1>
+                    <p class="noe-botpage__meta">
+                        <span><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@(State.Workboard?.Repositories.Count ?? digest?.RepositoryCount ?? 0) repos</span>
+                        <span>@(State.Checklist.ActiveWorkers) workers active</span>
+                        @if (State.Workboard?.LastCompactedAt is { } compacted)
+                        {
+                            <span>compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
+                        }
+                        @if (State.LatestPow is { } pow)
+                        {
+                            <span class="noe-botpage__pow" data-state="@pow.State.ToString().ToLowerInvariant()">
+                                PR #@pow.PrNumber · <span class="noe-blz-mono">@NoeUiFormat.ShortSha(pow.HeadSha.Value)</span> · @pow.PassedChecks/@pow.TotalChecks checks
+                            </span>
+                        }
+                    </p>
+                </div>
+                <nav class="noe-botpage__tools" aria-label="Project tools">
+                    @foreach (var (tab, label, icon) in Tools)
+                    {
+                        var active = PaneOpen && State.SidePaneTab == tab;
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch @(active ? "is-active" : null)"
+                                aria-pressed="@(active ? "true" : "false")" @onclick="() => TogglePane(tab)">
+                            <NoeIcon Name="@icon" Size="NoeSize.Xs" /><span class="noe-botpage__toollabel">@label</span>
+                        </button>
+                    }
+                </nav>
+            </header>
+
+            <MissionChecklistDrawer Docked="false" OnDock="DockAsync" />
+
+            <BotStream />
+
+            <div class="noe-botpage__composer">
+                <VoiceComposer />
+            </div>
+        </div>
+
+        @if (PaneOpen)
+        {
+            <SidePane SelectedWorkerThreadId="@WorkerThreadId" />
+        }
+    </div>
+}
+
+@code {
+    private static readonly (NoeSidePaneTab Tab, string Label, string Icon)[] Tools =
+    [
+        (NoeSidePaneTab.Code, "Code", "file-code"),
+        (NoeSidePaneTab.Diffs, "Diffs", "git-pull-request"),
+        (NoeSidePaneTab.Workers, "Workers", "users"),
+        (NoeSidePaneTab.Terminal, "Terminal", "terminal"),
+        (NoeSidePaneTab.Soul, "Soul", "sparkles"),
+        (NoeSidePaneTab.Routines, "Routines", "clock")
+    ];
+
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Navigation, NoeStateArea.Editor, NoeStateArea.Workboard, NoeStateArea.Shell
+    };
+
+    private bool _loaded;
+    private string? _focused;
+
+    [Parameter] public string Slug { get; set; } = string.Empty;
+    [Parameter] public string? WorkerThreadId { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private ProjectBotSummary? Project => State.FocusedProject is { } p && string.Equals(p.Slug, Slug, StringComparison.OrdinalIgnoreCase) ? p : null;
+
+    private bool PaneOpen => State.IsSidePaneOpen;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.Equals(_focused, Slug, StringComparison.OrdinalIgnoreCase))
+        {
+            _focused = Slug;
+            await State.FocusProjectAsync(Slug);
+        }
+
+        if (WorkerThreadId is not null && !(State.IsSidePaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers))
+            State.OpenSidePane(NoeSidePaneTab.Workers);
+        _loaded = true;
+    }
+
+    private void TogglePane(NoeSidePaneTab tab)
+    {
+        if (State.IsSidePaneOpen && State.SidePaneTab == tab)
+            State.CloseSidePane();
+        else
+            State.OpenSidePane(tab);
+    }
+
+    private Task DockAsync(bool dock)
+    {
+        if (dock)
+            State.OpenSidePane(NoeSidePaneTab.Checklist);
+        else
+            State.CloseSidePane();
+        return Task.CompletedTask;
+    }
+}

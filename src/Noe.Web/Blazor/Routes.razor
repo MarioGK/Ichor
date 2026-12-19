@@ -1,0 +1,8 @@
+@inherits ComponentBase
+@* Router for the Blazor Interactive Server app. Every page renders inside MainLayout (project rail + team switcher). *@
+<Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFoundPage)">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+</Router>

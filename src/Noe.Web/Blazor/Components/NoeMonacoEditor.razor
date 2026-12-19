@@ -1,0 +1,178 @@
+@* Self-hosted Monaco Editor 0.58.0 (/vendor/monaco/vs, zero CDN) with JetBrains Mono, noe-oled / noe-light themes,
+   language switcher, word wrap, dirty indicator and Ctrl+S save. *@
+<div class="noe-monaco @Class" data-noe-monaco="editor" data-language="@_language" data-dirty="@(_dirty ? "true" : "false")">
+    @if (ShowToolbar)
+    {
+        <div class="noe-monaco__toolbar">
+            <span class="noe-monaco__path noe-blz-mono" title="@Path">@(Path ?? "untitled")</span>
+            <span class="noe-monaco__dirty" hidden="@(!_dirty)" aria-live="polite">
+                <span class="noe-monaco__dirtydot" aria-hidden="true"></span>Unsaved
+            </span>
+            <span class="noe-monaco__spacer"></span>
+            <label class="noe-monaco__langpick">
+                <span class="noe-sr-only">Language</span>
+                <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Editor language">
+                    @foreach (var (id, label) in NoeLanguages.All)
+                    {
+                        <option value="@id">@label</option>
+                    }
+                </select>
+            </label>
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-pressed="@(_wordWrap ? "true" : "false")"
+                    @onclick="ToggleWrapAsync" title="Toggle word wrap (Alt+Z)">Wrap</button>
+            @if (!ReadOnly)
+            {
+                <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch" disabled="@(!_dirty || _saving)"
+                        @onclick="SaveAsync" title="Save (Ctrl+S)">
+                    @(_saving ? "Saving…" : "Save")<kbd class="noe-kbd noe-monaco__kbd">Ctrl S</kbd>
+                </button>
+            }
+        </div>
+    }
+    <div class="noe-monaco__surface" style="@($"height:{Height}")">
+        <div class="noe-monaco__host" @ref="_host" role="presentation"></div>
+        <pre class="noe-monaco__fallback" aria-label="@(AriaLabel ?? "Code")"><code class="@($"language-{_language}")">@Value</code></pre>
+    </div>
+</div>
+
+@code {
+    private ElementReference _host;
+    private DotNetObjectReference<NoeMonacoEditor>? _self;
+    private string? _editorId;
+    private string _language = "csharp";
+    private string? _appliedValue;
+    private string? _appliedLanguage;
+    private bool _wordWrap;
+    private bool _dirty;
+    private bool _saving;
+
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Theme };
+
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public string Language { get; set; } = "csharp";
+    [Parameter] public string? Path { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool WordWrap { get; set; }
+    [Parameter] public bool ShowToolbar { get; set; } = true;
+    [Parameter] public string Height { get; set; } = "420px";
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public EventCallback<string> OnSave { get; set; }
+    [Parameter] public EventCallback<bool> OnDirtyChanged { get; set; }
+    [Parameter] public EventCallback<string> OnLanguageChanged { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    protected override void OnParametersSet()
+    {
+        if (!string.Equals(_appliedLanguage, Language, StringComparison.Ordinal))
+            _language = string.IsNullOrWhiteSpace(Language) ? "plaintext" : Language;
+        _wordWrap = _editorId is null ? WordWrap : _wordWrap;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            _editorId = await InvokeModuleAsync<string>("/js/noe-monaco.js", "createEditor", _host, _self, new
+            {
+                value = Value ?? string.Empty,
+                language = _language,
+                readOnly = ReadOnly,
+                wordWrap = _wordWrap,
+                theme = State.Theme,
+                ariaLabel = AriaLabel ?? Path ?? "Code editor"
+            });
+            _appliedValue = Value;
+            _appliedLanguage = Language;
+            return;
+        }
+
+        if (_editorId is null)
+            return;
+
+        if (!string.Equals(_appliedValue, Value, StringComparison.Ordinal))
+        {
+            _appliedValue = Value;
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setValue", _editorId, Value ?? string.Empty);
+            _dirty = false;
+        }
+
+        if (!string.Equals(_appliedLanguage, Language, StringComparison.Ordinal))
+        {
+            _appliedLanguage = Language;
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setLanguage", _editorId, _language);
+        }
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) =>
+        _editorId is null ? Task.CompletedTask : InvokeModuleVoidAsync("/js/noe-monaco.js", "setTheme", State.Theme);
+
+    /// <summary>Current editor text (falls back to <see cref="Value"/> before Monaco loads).</summary>
+    public async Task<string> GetValueAsync() =>
+        _editorId is null ? Value ?? string.Empty
+            : await InvokeModuleAsync<string>("/js/noe-monaco.js", "getValue", _editorId) ?? Value ?? string.Empty;
+
+    private async Task ChangeLanguageAsync(ChangeEventArgs e)
+    {
+        _language = e.Value?.ToString() ?? "plaintext";
+        if (_editorId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setLanguage", _editorId, _language);
+        await OnLanguageChanged.InvokeAsync(_language);
+    }
+
+    private async Task ToggleWrapAsync()
+    {
+        _wordWrap = !_wordWrap;
+        if (_editorId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setWordWrap", _editorId, _wordWrap);
+    }
+
+    private async Task SaveAsync()
+    {
+        var value = await GetValueAsync();
+        await OnMonacoSave(value);
+    }
+
+    [JSInvokable]
+    public async Task OnMonacoSave(string value)
+    {
+        if (ReadOnly || _saving)
+            return;
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            await OnSave.InvokeAsync(value);
+            _appliedValue = Value;
+            if (_editorId is not null)
+                await InvokeModuleVoidAsync("/js/noe-monaco.js", "markSaved", _editorId);
+            await OnMonacoDirty(false);
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnMonacoDirty(bool dirty)
+    {
+        if (_dirty == dirty)
+            return;
+
+        _dirty = dirty;
+        await OnDirtyChanged.InvokeAsync(dirty);
+        StateHasChanged();
+    }
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        if (_editorId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "dispose", _editorId);
+        _self?.Dispose();
+    }
+}

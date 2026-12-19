@@ -1,0 +1,120 @@
+@* Monaco DiffEditor (monaco.editor.createDiffEditor) with side-by-side / inline toggle and full syntax highlighting. *@
+<div class="noe-monaco noe-monaco--diff @Class" data-noe-monaco="diff" data-language="@_language" data-layout="@(_sideBySide ? "side-by-side" : "inline")">
+    <div class="noe-monaco__toolbar">
+        <span class="noe-monaco__path noe-blz-mono" title="@Path">@(Path ?? "diff")</span>
+        @if (Additions is not null || Deletions is not null)
+        {
+            <span class="noe-blz-diffstat noe-blz-mono">
+                <span class="noe-blz-diffstat__add">+@(Additions ?? 0)</span>
+                <span class="noe-blz-diffstat__del">−@(Deletions ?? 0)</span>
+            </span>
+        }
+        <span class="noe-monaco__spacer"></span>
+        <label>
+            <span class="noe-sr-only">Language</span>
+            <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Diff language">
+                @foreach (var (id, label) in NoeLanguages.All)
+                {
+                    <option value="@id">@label</option>
+                }
+            </select>
+        </label>
+        <div class="noe-blz-segmented" role="group" aria-label="Diff layout">
+            <button type="button" class="noe-blz-segmented__btn" aria-pressed="@(_sideBySide ? "true" : "false")" @onclick="() => SetLayoutAsync(true)">Side by side</button>
+            <button type="button" class="noe-blz-segmented__btn" aria-pressed="@(!_sideBySide ? "true" : "false")" @onclick="() => SetLayoutAsync(false)">Inline</button>
+        </div>
+    </div>
+    <div class="noe-monaco__surface" style="@($"height:{Height}")">
+        <div class="noe-monaco__host" @ref="_host" role="presentation"></div>
+        <div class="noe-monaco__fallback noe-monaco__fallback--diff">
+            <pre aria-label="Original"><code class="@($"language-{_language}")">@Original</code></pre>
+            <pre aria-label="Modified"><code class="@($"language-{_language}")">@Modified</code></pre>
+        </div>
+    </div>
+</div>
+
+@code {
+    private ElementReference _host;
+    private string? _diffId;
+    private string _language = "csharp";
+    private bool _sideBySide = true;
+    private string? _appliedOriginal;
+    private string? _appliedModified;
+    private string? _appliedLanguage;
+
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Theme };
+
+    [Parameter] public string? Original { get; set; }
+    [Parameter] public string? Modified { get; set; }
+    [Parameter] public string Language { get; set; } = "csharp";
+    [Parameter] public string? Path { get; set; }
+    [Parameter] public bool SideBySide { get; set; } = true;
+    [Parameter] public bool ReadOnly { get; set; } = true;
+    [Parameter] public string Height { get; set; } = "460px";
+    [Parameter] public int? Additions { get; set; }
+    [Parameter] public int? Deletions { get; set; }
+    [Parameter] public string? Class { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    protected override void OnParametersSet()
+    {
+        if (_diffId is null)
+            _sideBySide = SideBySide;
+        if (!string.Equals(_appliedLanguage, Language, StringComparison.Ordinal))
+            _language = string.IsNullOrWhiteSpace(Language) ? "plaintext" : Language;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _diffId = await InvokeModuleAsync<string>("/js/noe-monaco.js", "createDiffEditor", _host, new
+            {
+                original = Original ?? string.Empty,
+                modified = Modified ?? string.Empty,
+                language = _language,
+                renderSideBySide = _sideBySide,
+                readOnly = ReadOnly,
+                theme = State.Theme
+            });
+            _appliedOriginal = Original;
+            _appliedModified = Modified;
+            _appliedLanguage = Language;
+            return;
+        }
+
+        if (_diffId is not null && (!string.Equals(_appliedOriginal, Original, StringComparison.Ordinal)
+            || !string.Equals(_appliedModified, Modified, StringComparison.Ordinal)
+            || !string.Equals(_appliedLanguage, Language, StringComparison.Ordinal)))
+        {
+            _appliedOriginal = Original;
+            _appliedModified = Modified;
+            _appliedLanguage = Language;
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "updateDiff", _diffId, Original ?? string.Empty, Modified ?? string.Empty, _language);
+        }
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) =>
+        _diffId is null ? Task.CompletedTask : InvokeModuleVoidAsync("/js/noe-monaco.js", "setTheme", State.Theme);
+
+    private async Task SetLayoutAsync(bool sideBySide)
+    {
+        _sideBySide = sideBySide;
+        if (_diffId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setDiffLayout", _diffId, sideBySide);
+    }
+
+    private async Task ChangeLanguageAsync(ChangeEventArgs e)
+    {
+        _language = e.Value?.ToString() ?? "plaintext";
+        if (_diffId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "updateDiff", _diffId, Original ?? string.Empty, Modified ?? string.Empty, _language);
+    }
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        if (_diffId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "disposeDiff", _diffId);
+    }
+}

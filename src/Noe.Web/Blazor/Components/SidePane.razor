@@ -1,0 +1,303 @@
+@using Noe.Web.Projections
+@* Project Bot side pane: Checklist · Code / Drive · Diffs · Workers · Terminal · Soul & Rules · Routines & Skills. *@
+<aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()" aria-label="Project side pane">
+    <div class="noe-sidepane__tabs" role="tablist" aria-label="Side pane">
+        @foreach (var (tab, label) in Tabs)
+        {
+            var selected = tab == Tab;
+            <button type="button" role="tab" id="@($"noe-sp-tab-{tab}")" class="noe-sidepane__tab @(selected ? "is-active" : null)"
+                    aria-selected="@(selected ? "true" : "false")" aria-controls="noe-sp-panel" tabindex="@(selected ? 0 : -1)"
+                    @onclick="() => State.OpenSidePane(tab)">@label</button>
+        }
+        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-sidepane__close" aria-label="Close side pane"
+                @onclick="State.CloseSidePane">
+            <NoeIcon Name="x" Size="NoeSize.Sm" />
+        </button>
+    </div>
+    <div id="noe-sp-panel" class="noe-sidepane__panel" role="tabpanel" aria-labelledby="@($"noe-sp-tab-{Tab}")">
+        @switch (Tab)
+        {
+            case NoeSidePaneTab.Checklist:
+                <MissionChecklistDrawer Docked="true" Expanded="true" />
+                break;
+
+            case NoeSidePaneTab.Code:
+                <div class="noe-drive">
+                    <nav class="noe-drive__tree" aria-label="Files">
+                        <div class="noe-drive__treehead">
+                            <span class="noe-label">Files</span>
+                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => _newFileOpen = !_newFileOpen">
+                                <NoeIcon Name="plus" Size="NoeSize.Xs" />New file
+                            </button>
+                        </div>
+                        @if (_newFileOpen)
+                        {
+                            <form class="noe-drive__new" @onsubmit="CreateFile" @onsubmit:preventDefault>
+                                <input class="noe-input noe-blz-mono" aria-label="New file path" placeholder="docs/NOTES.md" required @bind="_newFilePath" />
+                                <button type="submit" class="noe-btn noe-btn--accent noe-btn--sm">Create</button>
+                            </form>
+                        }
+                        <ul role="list">
+                            @foreach (var path in Files)
+                            {
+                                <li>
+                                    <button type="button" class="noe-drive__file noe-blz-mono @(State.ActiveDocument?.Path == path ? "is-active" : null)"
+                                            @onclick="() => OpenFileAsync(path)" title="@path">@path</button>
+                                </li>
+                            }
+                        </ul>
+                    </nav>
+                    <div class="noe-drive__editor">
+                        @if (State.ActiveDocument is { } doc)
+                        {
+                            <NoeMonacoEditor Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" Height="calc(100dvh - 220px)" OnSave="SaveFileAsync" />
+                        }
+                        else
+                        {
+                            <p class="noe-soulpanel__empty">Pick a file, open a code block from the chat, or create a new file.</p>
+                        }
+                    </div>
+                </div>
+                break;
+
+            case NoeSidePaneTab.Diffs:
+                @if (Detail?.DiffFiles is { Count: > 0 } diffs)
+                {
+                    var file = diffs.FirstOrDefault(d => d.Path == _diffPath) ?? diffs[0];
+                    var (original, modified) = NoeDiffText.Reconstruct(file);
+                    <div class="noe-diffs">
+                        <ul class="noe-diffs__files" role="list">
+                            @foreach (var diff in diffs)
+                            {
+                                <li>
+                                    <button type="button" class="noe-drive__file noe-blz-mono @(diff.Path == file.Path ? "is-active" : null)" @onclick="() => _diffPath = diff.Path">
+                                        @diff.Path <span class="noe-blz-diffstat__add">+@diff.Additions</span> <span class="noe-blz-diffstat__del">−@diff.Deletions</span>
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                        <NoeMonacoDiffEditor Original="@original" Modified="@modified" Language="@NoeLanguages.FromPath(file.Path)" Path="@file.Path"
+                                             Additions="file.Additions" Deletions="file.Deletions" Height="calc(100dvh - 360px)" />
+                        @if (file.Findings.Count > 0)
+                        {
+                            <section class="noe-findings" aria-label="Review findings">
+                                <h3 class="noe-upnext__title">Findings</h3>
+                                @foreach (var finding in file.Findings)
+                                {
+                                    <article class="noe-finding" data-severity="@finding.Severity.ToString().ToLowerInvariant()" data-triage="@finding.Triage.ToString().ToLowerInvariant()">
+                                        <header>
+                                            <span class="noe-finding__sev">@finding.Severity</span>
+                                            <span class="noe-blz-mono">@finding.FilePath:@finding.LineNumber</span>
+                                            <span class="noe-finding__triage">@finding.Triage</span>
+                                        </header>
+                                        <strong>@finding.Title</strong>
+                                        <NoeMarkdownCodeView Markdown="@finding.Body" />
+                                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => AskFixAsync(finding)">Ask the bot to fix</button>
+                                    </article>
+                                }
+                            </section>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="noe-soulpanel__empty">No diffs yet. Changes from workers appear here for review.</p>
+                }
+                break;
+
+            case NoeSidePaneTab.Workers:
+                <div class="noe-workers">
+                    @if (Workers.Count == 0 && (Detail?.Subagents.Count ?? 0) == 0)
+                    {
+                        <p class="noe-soulpanel__empty">No workers running. The Project Bot spawns workers for mission steps.</p>
+                    }
+                    @foreach (var item in Workers)
+                    {
+                        var selected = _worker == item.WorkerThreadId?.Value;
+                        <article class="noe-worker @(selected ? "is-selected" : null)" data-state="@NoeMissionChecklist.StateToken(item.Status)">
+                            <button type="button" class="noe-worker__head noe-blz-touch" aria-expanded="@(selected ? "true" : "false")"
+                                    @onclick="() => _worker = selected ? null : item.WorkerThreadId?.Value">
+                                <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(item.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(item.Status)</span>
+                                <span class="noe-worker__title">@item.Title</span>
+                                <span class="noe-faint">@NoeMissionChecklist.StatusLabel(item.Status)</span>
+                            </button>
+                            @if (item.LiveStatusLine is { Length: > 0 } line)
+                            {
+                                <div class="noe-mstep__heartbeat"><span class="noe-blz-pulse" aria-hidden="true"></span><span class="noe-mstep__heartbeattext">@line</span></div>
+                            }
+                            @if (selected)
+                            {
+                                <dl class="noe-worker__detail">
+                                    <dt>Thread</dt><dd class="noe-blz-mono">@item.WorkerThreadId</dd>
+                                    <dt>Repos</dt><dd class="noe-blz-mono">@string.Join(", ", item.TargetRepoAliases)</dd>
+                                    <dt>Goal</dt><dd>@item.Goal</dd>
+                                    @if (item.TaskFolderId is { } folder)
+                                    {
+                                        <dt>Task folder</dt><dd class="noe-blz-mono">@folder</dd>
+                                    }
+                                </dl>
+                                <a class="noe-btn noe-btn--sm noe-blz-touch" href="@($"/p/{State.FocusedProject?.Slug}/t/{item.WorkerThreadId}")">Open worker thread</a>
+                            }
+                        </article>
+                    }
+                    @foreach (var sub in Detail?.Subagents ?? [])
+                    {
+                        <article class="noe-worker" data-state="@sub.Status.ToString().ToLowerInvariant()">
+                            <div class="noe-worker__head">
+                                <span class="noe-worker__title">@sub.Label</span>
+                                <span class="noe-blz-mono noe-faint">@sub.Model</span>
+                            </div>
+                            <div class="noe-mstep__heartbeat"><span class="noe-mstep__heartbeattext">@sub.CurrentTask</span></div>
+                        </article>
+                    }
+                </div>
+                break;
+
+            case NoeSidePaneTab.Terminal:
+                @if (Detail?.Terminal is { } term)
+                {
+                    <TerminalPane SandboxId="@term.SandboxId.Value" PtyId="@term.PtyId" ReadOnly="term.ReadOnly"
+                                  Title="@($"{term.SandboxName} · {term.Shell} · {term.WorkingDirectory}")" />
+                }
+                else
+                {
+                    <p class="noe-soulpanel__empty">No sandbox terminal is attached to this Project Bot yet.</p>
+                }
+                break;
+
+            case NoeSidePaneTab.Soul:
+                <SoulRoutinesPanel Section="soul" />
+                break;
+
+            case NoeSidePaneTab.Routines:
+                <SoulRoutinesPanel Section="routines" />
+                break;
+        }
+    </div>
+</aside>
+
+@code {
+    private static readonly (NoeSidePaneTab Tab, string Label)[] Tabs =
+    [
+        (NoeSidePaneTab.Checklist, "Checklist"),
+        (NoeSidePaneTab.Code, "Code / Drive"),
+        (NoeSidePaneTab.Diffs, "Diffs"),
+        (NoeSidePaneTab.Workers, "Workers"),
+        (NoeSidePaneTab.Terminal, "Terminal"),
+        (NoeSidePaneTab.Soul, "Soul & Rules"),
+        (NoeSidePaneTab.Routines, "Routines & Skills")
+    ];
+
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Editor, NoeStateArea.Navigation, NoeStateArea.Workboard, NoeStateArea.Stream
+    };
+
+    private SeededSidePaneDetail? _detail;
+    private ThreadId? _detailFor;
+    private IReadOnlyList<string>? _files;
+    private string? _diffPath;
+    private string? _worker;
+    private bool _newFileOpen;
+    private string _newFilePath = string.Empty;
+
+    [Parameter] public NoeSidePaneTab? InitialTab { get; set; }
+    [Parameter] public string? SelectedWorkerThreadId { get; set; }
+    [Parameter] public bool ForceOpen { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private NoeSidePaneTab Tab => State.IsSidePaneOpen || InitialTab is null ? State.SidePaneTab : InitialTab.Value;
+    private bool Open => ForceOpen || State.IsSidePaneOpen;
+    private SeededSidePaneDetail? Detail => _detail;
+
+    private IReadOnlyList<WorkItemSummary> Workers => (State.Workboard?.Items ?? [])
+        .Where(static i => i.WorkerThreadId is not null && i.Status != WorkItemStatus.Archived)
+        .OrderBy(static i => i.Status == WorkItemStatus.Done)
+        .ToArray();
+
+    private IReadOnlyList<string> Files => _files
+        ?? State.ChangedFiles.Concat(_detail?.DriveDocs.Select(static d => d.Path) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (SelectedWorkerThreadId is not null)
+            _worker = SelectedWorkerThreadId;
+        await LoadDetailAsync();
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) =>
+        change.Area == NoeStateArea.Navigation ? LoadDetailAsync() : Task.CompletedTask;
+
+    private async Task LoadDetailAsync()
+    {
+        if (State.FocusedProject is not { } project || _detailFor == project.BotThreadId)
+            return;
+
+        _detailFor = project.BotThreadId;
+        _files = null;
+        if (Optional<INoeRichProjectionReader>() is { } rich)
+        {
+            try
+            {
+                _detail = rich.GetSidePaneDetail(project.BotThreadId);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+            {
+                _detail = null;
+            }
+        }
+
+        if (State.Viewer is { } viewer && Optional<INoeProjectFileService>() is { } files)
+        {
+            try
+            {
+                _files = await files.ListFilesAsync(viewer, project.ProjectId);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                _files = null;
+            }
+        }
+    }
+
+    private async Task OpenFileAsync(string path)
+    {
+        string? content = null;
+        if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } files)
+            content = await files.ReadFileAsync(viewer, project.ProjectId, path);
+        content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown ?? string.Empty;
+        State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), content, "drive"));
+    }
+
+    private void CreateFile()
+    {
+        var path = _newFilePath.Trim().TrimStart('/');
+        if (path.Length == 0 || path.Contains("..", StringComparison.Ordinal))
+            return;
+        _newFileOpen = false;
+        _newFilePath = string.Empty;
+        _files = [.. Files.Append(path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), string.Empty, "drive"));
+    }
+
+    private async Task SaveFileAsync(string content)
+    {
+        if (State.ActiveDocument is not { } doc)
+            return;
+        if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } files)
+        {
+            var ok = await files.WriteFileAsync(viewer, project.ProjectId, doc.Path, content);
+            State.ShowToast(ok ? "success" : "error", ok ? "Saved" : "Save failed", doc.Path);
+            if (ok)
+                State.OpenInEditor(doc with { Content = content });
+            return;
+        }
+
+        State.ShowToast("info", "Kept in this session", "File storage isn't enabled on this host; ask the bot to commit it.");
+        State.OpenInEditor(doc with { Content = content });
+    }
+
+    private Task AskFixAsync(SeededReviewFinding finding) =>
+        State.SendMessageAsync($"Please fix the review finding “{finding.Title}” in `{finding.FilePath}:{finding.LineNumber}`.");
+}

@@ -1,0 +1,37 @@
+@* Global Needs You queue: every open request across projects, answerable inline. *@
+<section id="needs-you" class="noe-needspanel" aria-labelledby="noe-needs-title">
+    <header class="noe-needspanel__head">
+        <h2 id="noe-needs-title">Needs You</h2>
+        <span class="noe-needspanel__count noe-num">@Open.Count</span>
+    </header>
+    @if (Open.Count == 0)
+    {
+        <p class="noe-needspanel__empty">You're all caught up. Bots will ask here when they need a decision.</p>
+    }
+    else
+    {
+        <div class="noe-needspanel__list">
+            @foreach (var request in Open)
+            {
+                <NeedsYouCard Request="request" ShowProject="ShowProject" @key="request.RequestId" />
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.NeedsYou, NoeStateArea.Shell };
+
+    [Parameter] public IReadOnlyList<NeedsYouSummary>? Requests { get; set; }
+    [Parameter] public ProjectId? ProjectFilter { get; set; }
+    [Parameter] public bool ShowProject { get; set; } = true;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private IReadOnlyList<NeedsYouSummary> Open => (Requests ?? State.NeedsYou)
+        .Where(r => r.State is NeedsYouState.Open or NeedsYouState.Claimed)
+        .Where(r => ProjectFilter is null || r.ProjectId == ProjectFilter)
+        .OrderByDescending(static r => r.Urgent)
+        .ThenBy(static r => r.CreatedAt)
+        .ToArray();
+}
