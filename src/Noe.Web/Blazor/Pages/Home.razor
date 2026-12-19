@@ -6,7 +6,7 @@
     <header class="noe-home__head">
         <div>
             <h1>@Greeting</h1>
-            <p class="noe-muted">@Summary</p>
+            <p class="noe-muted">@State.Projects.Count Project Bots</p>
         </div>
         <button type="button" class="noe-btn noe-btn--accent noe-blz-touch" @onclick="() => State.SetNewProjectOpen(true)">
             <NoeIcon Name="plus" Size="NoeSize.Sm" />New multi-repo project
@@ -17,6 +17,28 @@
     {
         <div class="noe-blz-alert" role="alert">Sign in to see your team's Project Bots.</div>
     }
+
+    @{ var activeBots = State.Projects.Count(static p => p.Status == ThreadStatus.Working); }
+    <div class="noe-home__fleet noe-motion-rise">
+        <a class="noe-home__fleettitle" href="/fleet">
+            <NoeIcon Name="activity" Size="NoeSize.Sm" />Fleet &amp; Spend
+        </a>
+        <span class="noe-home__metric">
+            @if (activeBots > 0)
+            {
+                <span class="noe-blz-pulse" aria-hidden="true"></span>
+            }
+            <strong class="noe-num">@activeBots</strong> @(activeBots == 1 ? "active bot" : "active bots")
+        </span>
+        <a class="noe-home__metric" href="#needs-you">
+            <span class="noe-blz-needs-pill__diamond" aria-hidden="true"></span>
+            <strong class="noe-num">@State.NeedsYouCount</strong> Needs You
+        </a>
+        <div class="noe-home__jumps">
+            <a href="/fleet#noe-fleet-servers-heading">Fleet Utilization</a>
+            <a href="/fleet#noe-fleet-spend-heading">Multi-Tool Spend</a>
+        </div>
+    </div>
 
     <div class="noe-home__grid">
         <section class="noe-home__projects" aria-labelledby="noe-home-projects">
@@ -32,7 +54,7 @@
                 @foreach (var project in State.Projects.OrderByDescending(static p => p.OpenNeedsYouCount).ThenBy(static p => p.Status).ThenByDescending(static p => p.UpdatedAt))
                 {
                     var digest = State.DigestFor(project.ProjectId);
-                    <li @key="project.ProjectId">
+                    <li class="noe-motion-rise" @key="project.ProjectId">
                         <a class="noe-homebot" href="@($"/p/{project.Slug}")" data-status="@project.Status.ToString().ToLowerInvariant()"
                            style="--noe-project-accent:@NoeUiFormat.SafeAccent(project.AccentColor)">
                             <span class="noe-projlist__mono" aria-hidden="true">@NoeUiFormat.Monogram(project.Name)</span>
@@ -64,7 +86,7 @@
             }
             @foreach (var (project, digest) in ActiveDigests)
             {
-                <article class="noe-home__mission" @key="project.ProjectId">
+                <article class="noe-home__mission noe-motion-rise" @key="project.ProjectId">
                     <header>
                         <a href="@($"/p/{project.Slug}")">@project.Name</a>
                         <span class="noe-num noe-faint">@digest.ActiveWorkItemCount active · @digest.RunningWorkerCount running@(digest.NeedsYouCount > 0 ? $" · {digest.NeedsYouCount} needs you" : null)</span>
@@ -84,15 +106,6 @@
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private string Greeting => State.Viewer is { } viewer ? $"Hi, {viewer.DisplayName.Split(' ')[0]}" : "Noe";
-
-    private string Summary
-    {
-        get
-        {
-            var working = State.Projects.Count(static p => p.Status == ThreadStatus.Working);
-            return $"{State.Projects.Count} Project Bots · {working} working · {State.NeedsYouCount} need you";
-        }
-    }
 
     private IReadOnlyList<(ProjectBotSummary Project, ProjectBotDigest Digest)> ActiveDigests => State.Projects
         .Select(p => (Project: p, Digest: State.DigestFor(p.ProjectId)))
