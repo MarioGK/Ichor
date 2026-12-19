@@ -4,6 +4,7 @@ using Noe.Agents.Orchestration;
 using Noe.Compaction.Background;
 using Noe.Data.Writers;
 using Noe.Execution.Admission;
+using Noe.Primitives;
 
 namespace Noe.CodeAlta.Bridge;
 
@@ -19,6 +20,10 @@ public static class NoeCodeAltaBridgeServiceCollectionExtensions
         services.TryAddSingleton<CodeAltaRuntimeHostedService>();
         services.AddHostedService(sp => sp.GetRequiredService<CodeAltaRuntimeHostedService>());
         services.TryAddSingleton<CodeAltaThreadSessionStore>();
+        services.TryAddSingleton<CodeAltaAudioCapabilityService>();
+        // Noe.Web has no dependency on the upstream assemblies.
+        services.TryAddSingleton<Func<ThreadId?, CancellationToken, Task<(string?, string?, bool)>>>(
+            sp => sp.GetRequiredService<CodeAltaAudioCapabilityService>().GetActiveAsync);
         services.TryAddSingleton<CodeAltaSessionEventPump>();
         services.TryAddSingleton<CodeAltaCompactionSessionSource>();
         services.TryAddSingleton<ICompactionSessionSource>(sp => sp.GetRequiredService<CodeAltaCompactionSessionSource>());
