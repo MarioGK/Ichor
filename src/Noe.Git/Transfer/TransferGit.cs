@@ -16,7 +16,11 @@ internal sealed class TransferGit(GitProcessRunner runner, CancellationToken tok
     public Task<GitProcessResult> RunAsync(string repo, params string[] args) =>
         RunWithAsync(repo, null, args);
 
-    public Task<GitProcessResult> RunWithAsync(string repo, Dictionary<string, string?>? extra, params string[] args)
+    public Task<GitProcessResult> RunWithAsync(string repo, Dictionary<string, string?>? extra, params string[] args) =>
+        RunWithInputAsync(repo, ReadOnlyMemory<byte>.Empty, extra, args);
+
+    public Task<GitProcessResult> RunWithInputAsync(string repo, ReadOnlyMemory<byte> standardInput,
+        Dictionary<string, string?>? extra, params string[] args)
     {
         GitArgGuard.RejectLeadingDash(args[0], nameof(args));
         var env = new Dictionary<string, string?>
@@ -32,7 +36,8 @@ internal sealed class TransferGit(GitProcessRunner runner, CancellationToken tok
             foreach (var (key, value) in extra) env[key] = value;
         return runner.RunAsync(repo, ["-c", "core.hooksPath=" + Path.Combine(Temp, "no-hooks"),
             "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "pack.threads=1",
-            "-c", "commit.gpgSign=false", "-c", "submodule.recurse=false", .. args], env, cancellationToken: token);
+            "-c", "commit.gpgSign=false", "-c", "submodule.recurse=false", .. args],
+            standardInput, env, cancellationToken: token);
     }
 
     public async Task<string> OutputAsync(string repo, params string[] args) =>

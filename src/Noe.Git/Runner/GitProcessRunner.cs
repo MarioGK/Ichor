@@ -18,6 +18,13 @@ public sealed record GitProcessResult(int ExitCode, string Stdout, string Stderr
 
 public sealed class GitProcessRunner
 {
+    private static readonly string[] ClearedEnvironmentVariables =
+    [
+        "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+        "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_PREFIX"
+    ];
+
     private readonly int _maxOutputBytes;
 
     public GitProcessRunner(int maxOutputBytes = 4 * 1024 * 1024)
@@ -26,9 +33,14 @@ public sealed class GitProcessRunner
         _maxOutputBytes = maxOutputBytes;
     }
 
-    public async Task<GitProcessResult> RunAsync(string repo, IReadOnlyList<string> arguments,
+    public Task<GitProcessResult> RunAsync(string repo, IReadOnlyList<string> arguments,
         IReadOnlyDictionary<string, string?>? environment = null, TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunAsync(repo, arguments, ReadOnlyMemory<byte>.Empty, environment, timeout, cancellationToken);
+
+    public async Task<GitProcessResult> RunAsync(string repo, IReadOnlyList<string> arguments,
+        ReadOnlyMemory<byte> standardInput, IReadOnlyDictionary<string, string?>? environment = null,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo("git")
@@ -47,9 +59,7 @@ public sealed class GitProcessRunner
         }
 
         // A parent Git hook, for example, may have exported paths for a different worktree.
-        foreach (var name in new[] { "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
-            "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_PREFIX" })
+        foreach (var name in ClearedEnvironmentVariables)
             start.Environment.Remove(name);
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
         if (environment != null)
@@ -59,11 +69,17 @@ public sealed class GitProcessRunner
         using var deadline = new CancellationTokenSource(timeout ?? TimeSpan.FromMinutes(2));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Git.");
-        process.StandardInput.Close();
+        Task? writeInput = null;
+        if (standardInput.IsEmpty)
+            process.StandardInput.Close();
         var stdout = DrainAsync(process.StandardOutput.BaseStream, stop.Token);
         var stderr = DrainAsync(process.StandardError.BaseStream, stop.Token);
+        if (!standardInput.IsEmpty)
+            writeInput = WriteInputAsync(process.StandardInput.BaseStream, standardInput, stop.Token);
         var exit = process.WaitForExitAsync();
-        var completion = Task.WhenAll(stdout, stderr, exit);
+        var completion = writeInput == null
+            ? Task.WhenAll(stdout, stderr, exit)
+            : Task.WhenAll(writeInput, stdout, stderr, exit);
         int code;
         try
         {
@@ -82,6 +98,26 @@ public sealed class GitProcessRunner
         var output = await stdout;
         var error = await stderr;
         return new(code, output.Text, error.Text, output.Truncated, error.Truncated);
+    }
+
+    private static async Task WriteInputAsync(Stream stream, ReadOnlyMemory<byte> input, CancellationToken token)
+    {
+        try
+        {
+            await stream.WriteAsync(input, token);
+        }
+        catch (IOException)
+        {
+            // Git may exit early on error before reading all of stdin.
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            try { stream.Close(); }
+            catch (IOException) { }
+        }
     }
 
     private async Task<(string Text, bool Truncated)> DrainAsync(Stream stream, CancellationToken token)
