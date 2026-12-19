@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Noe.Providers.Claude.Transport;
@@ -12,15 +13,13 @@ public sealed class ClaudeLineSplitter
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private readonly int _maxLineBytes;
-    private byte[] _buffer;
-    private int _length;
+    private readonly ArrayBufferWriter<byte> _partial = new();
     private long _discarded = -1;
 
     public ClaudeLineSplitter(int maxLineBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxLineBytes);
         _maxLineBytes = maxLineBytes;
-        _buffer = new byte[Math.Min(maxLineBytes, 16 * 1024)];
     }
 
     /// <summary>Consumes <paramref name="chunk"/> and appends every completed line to <paramref name="output"/>.</summary>
@@ -31,10 +30,21 @@ public sealed class ClaudeLineSplitter
         {
             int newline = chunk.IndexOf((byte)'\n');
             var segment = newline < 0 ? chunk : chunk[..newline];
-            Append(segment);
-            if (newline < 0)
-                return;
-            Complete(output);
+            // Decode complete lines directly from the caller's read buffer.
+            if (newline >= 0 && _partial.WrittenCount == 0 && _discarded < 0)
+            {
+                if (segment.Length > _maxLineBytes)
+                    output.Add(ClaudeStreamLine.TooLong(segment.Length));
+                else
+                    Emit(segment, output);
+            }
+            else
+            {
+                Append(segment);
+                if (newline < 0)
+                    return;
+                Complete(output);
+            }
             chunk = chunk[(newline + 1)..];
         }
     }
@@ -43,7 +53,7 @@ public sealed class ClaudeLineSplitter
     public void Finish(List<ClaudeStreamLine> output)
     {
         ArgumentNullException.ThrowIfNull(output);
-        if (_length > 0 || _discarded >= 0)
+        if (_partial.WrittenCount > 0 || _discarded >= 0)
             Complete(output);
     }
 
@@ -56,16 +66,13 @@ public sealed class ClaudeLineSplitter
             _discarded += segment.Length;
             return;
         }
-        if ((long)_length + segment.Length > _maxLineBytes)
+        if ((long)_partial.WrittenCount + segment.Length > _maxLineBytes)
         {
-            _discarded = (long)_length + segment.Length;
-            _length = 0;
+            _discarded = (long)_partial.WrittenCount + segment.Length;
+            _partial.ResetWrittenCount();
             return;
         }
-        if (_length + segment.Length > _buffer.Length)
-            Array.Resize(ref _buffer, Math.Min(_maxLineBytes, Math.Max(_buffer.Length * 2, _length + segment.Length)));
-        segment.CopyTo(_buffer.AsSpan(_length));
-        _length += segment.Length;
+        _partial.Write(segment);
     }
 
     private void Complete(List<ClaudeStreamLine> output)
@@ -74,15 +81,17 @@ public sealed class ClaudeLineSplitter
         {
             output.Add(ClaudeStreamLine.TooLong(_discarded));
             _discarded = -1;
-            _length = 0;
             return;
         }
-        int length = _length;
-        if (length > 0 && _buffer[length - 1] == (byte)'\r')
-            length--;
-        _length = 0;
-        if (length == 0)
-            return;
-        output.Add(new ClaudeStreamLine(Utf8.GetString(_buffer, 0, length), length, false));
+        Emit(_partial.WrittenSpan, output);
+        _partial.ResetWrittenCount();
+    }
+
+    private static void Emit(ReadOnlySpan<byte> line, List<ClaudeStreamLine> output)
+    {
+        if (!line.IsEmpty && line[^1] == (byte)'\r')
+            line = line[..^1];
+        if (!line.IsEmpty)
+            output.Add(new ClaudeStreamLine(Utf8.GetString(line), line.Length, false));
     }
 }

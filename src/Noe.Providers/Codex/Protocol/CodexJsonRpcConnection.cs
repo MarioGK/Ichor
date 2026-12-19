@@ -13,6 +13,7 @@ namespace Noe.Providers.Codex.Protocol;
 /// </summary>
 public sealed class CodexJsonRpcConnection : IAsyncDisposable
 {
+    private const int SubscriberCapacity = 8192;
     private const int MaxTrackedCompletedResponseIds = 4096;
 
     private readonly ICodexAppServerTransport _transport;
@@ -56,13 +57,17 @@ public sealed class CodexJsonRpcConnection : IAsyncDisposable
 
     public long NextRequestId() => Interlocked.Increment(ref _nextRequestId);
 
-    /// <summary>Subscribes to inbound notifications and diagnostics BEFORE issuing an RPC command.</summary>
+    /// <summary>
+    /// Subscribe before issuing an RPC command. A stalled reader exceeding <see cref="SubscriberCapacity"/>
+    /// queued events receives a <see cref="CodexProtocolException"/> after draining the buffered events.
+    /// </summary>
     public EventSubscription Subscribe()
     {
-        var channel = Channel.CreateUnbounded<CodexRpcEvent>(new UnboundedChannelOptions
+        var channel = Channel.CreateBounded<CodexRpcEvent>(new BoundedChannelOptions(SubscriberCapacity)
         {
             SingleReader = true,
             SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
         });
 
         lock (_subscribersLock)
@@ -350,9 +355,17 @@ public sealed class CodexJsonRpcConnection : IAsyncDisposable
     {
         lock (_subscribersLock)
         {
-            foreach (var subscriber in _subscribers)
+            // A subscriber can be awaiting an RPC response on this same pump before it starts
+            // draining events. Never block that response or silently drop a delta on overflow.
+            for (int i = _subscribers.Count - 1; i >= 0; i--)
             {
-                subscriber.Writer.TryWrite(item);
+                var writer = _subscribers[i].Writer;
+                if (!writer.TryWrite(item))
+                {
+                    _subscribers.RemoveAt(i);
+                    writer.TryComplete(new CodexProtocolException(
+                        $"Codex subscription exceeded {SubscriberCapacity} buffered events."));
+                }
             }
         }
     }

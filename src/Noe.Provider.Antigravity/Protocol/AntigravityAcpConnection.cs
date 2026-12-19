@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Unicode;
 using Noe.Provider.Antigravity.Transport;
 
 namespace Noe.Provider.Antigravity.Protocol;
@@ -51,6 +52,7 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
     /// <summary>Largest accepted inbound line.</summary>
     public const int MaxLineChars = 8 * 1024 * 1024;
 
+    private static readonly JsonElement EmptyParameters = JsonElement.Parse("{}"u8);
     private readonly IAntigravityAcpTransport _transport;
     private readonly TimeSpan _responseTimeout;
     private readonly TimeProvider _timeProvider;
@@ -138,7 +140,7 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         var frame = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method };
         if (parameters is not null)
             frame["params"] = parameters;
-        return _transport.SendLineAsync(frame.ToJsonString(), ct);
+        return SendFrameAsync(frame, ct);
     }
 
     /// <summary>Disposes once; concurrent and repeated callers all await the same teardown (transport closed and disposed).</summary>
@@ -211,7 +213,7 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
 
         try
         {
-            await _transport.SendLineAsync(frame.ToJsonString(), ct).ConfigureAwait(false);
+            await SendFrameAsync(frame, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -221,6 +223,11 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
 
         return id;
     }
+
+    private ValueTask SendFrameAsync(JsonObject frame, CancellationToken ct) =>
+        _transport is ProcessAntigravityAcpTransport process
+            ? process.SendFrameAsync(frame, ct)
+            : _transport.SendLineAsync(frame.ToJsonString(), ct);
 
     private void ThrowIfUnusable()
     {
@@ -235,8 +242,16 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         Exception? fault = null;
         try
         {
-            await foreach (var line in _transport.ReadLinesAsync(_lifetime.Token).ConfigureAwait(false))
-                Dispatch(line);
+            if (_transport is ProcessAntigravityAcpTransport process)
+            {
+                await foreach (var bytes in process.ReadUtf8LinesAsync(_lifetime.Token).ConfigureAwait(false))
+                    Dispatch(null, bytes);
+            }
+            else
+            {
+                await foreach (var line in _transport.ReadLinesAsync(_lifetime.Token).ConfigureAwait(false))
+                    Dispatch(line);
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -259,15 +274,19 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         Complete(fault);
     }
 
-    private void Dispatch(string line)
+    private void Dispatch(string? line, ReadOnlyMemory<byte> utf8 = default)
     {
-        if (line.Length > MaxLineChars)
+        // Match StreamReader's replacement fallback for invalid sequences, including in JSON strings.
+        if (line is null && !Utf8.IsValid(utf8.Span))
+            line = System.Text.Encoding.UTF8.GetString(utf8.Span);
+        if (line?.Length > MaxLineChars)
             throw new AntigravityProtocolException($"ACP line exceeds {MaxLineChars} characters.");
 
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 64 });
+            var options = new JsonDocumentOptions { MaxDepth = 64 };
+            document = line is null ? JsonDocument.Parse(utf8, options) : JsonDocument.Parse(line, options);
         }
         catch (JsonException ex)
         {
@@ -279,16 +298,16 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 throw new AntigravityProtocolException("ACP frame is not a JSON object.");
-            if (!root.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String || version.GetString() != "2.0")
+            if (!root.TryGetProperty("jsonrpc"u8, out var version) || version.ValueKind != JsonValueKind.String || !version.ValueEquals("2.0"u8))
                 throw new AntigravityProtocolException("ACP frame is missing \"jsonrpc\":\"2.0\".");
 
-            bool hasId = root.TryGetProperty("id", out var id) && id.ValueKind is JsonValueKind.Number or JsonValueKind.String;
-            if (root.TryGetProperty("method", out var methodEl))
+            bool hasId = root.TryGetProperty("id"u8, out var id) && id.ValueKind is JsonValueKind.Number or JsonValueKind.String;
+            if (root.TryGetProperty("method"u8, out var methodEl))
             {
-                if (methodEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(methodEl.GetString()))
+                var method = methodEl.ValueKind == JsonValueKind.String ? methodEl.GetString() : null;
+                if (string.IsNullOrWhiteSpace(method))
                     throw new AntigravityProtocolException("ACP frame has an invalid \"method\".");
-                var method = methodEl.GetString()!;
-                var parameters = root.TryGetProperty("params", out var p) ? p.Clone() : EmptyObject();
+                var parameters = root.TryGetProperty("params"u8, out var p) ? p.Clone() : EmptyParameters;
                 if (parameters.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
                     throw new AntigravityProtocolException($"ACP '{method}' params must be structured.");
 
@@ -300,8 +319,8 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
             }
 
             // "error": null means no error; a null result beside a real error is tolerated as absent.
-            bool hasError = root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null;
-            bool hasResult = root.TryGetProperty("result", out var result) && !(hasError && result.ValueKind == JsonValueKind.Null);
+            bool hasError = root.TryGetProperty("error"u8, out var error) && error.ValueKind != JsonValueKind.Null;
+            bool hasResult = root.TryGetProperty("result"u8, out var result) && !(hasError && result.ValueKind == JsonValueKind.Null);
             if (!hasId || hasResult == hasError)
                 throw new AntigravityProtocolException("ACP frame is neither a request, a notification nor a response.");
 
@@ -313,10 +332,10 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
             {
                 if (error.ValueKind != JsonValueKind.Object)
                     throw new AntigravityProtocolException("ACP error response is not an object.");
-                int code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var parsed)
+                int code = error.TryGetProperty("code"u8, out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var parsed)
                     ? parsed
                     : AcpErrorCodes.InternalError;
-                string message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "Unknown ACP error.";
+                string message = error.TryGetProperty("message"u8, out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "Unknown ACP error.";
                 response = new AcpResponse(null, new AcpRpcError(code, message), null);
             }
             else
@@ -343,7 +362,7 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         try
         {
             var result = await _handler.OnRequestAsync(method, parameters, _lifetime.Token).ConfigureAwait(false);
-            frame = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = JsonNode.Parse(id.GetRawText()), ["result"] = result ?? new JsonObject() };
+            frame = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = JsonValue.Create(id), ["result"] = result ?? new JsonObject() };
         }
         catch (AcpMethodException ex)
         {
@@ -362,7 +381,7 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
             return;
         try
         {
-            await _transport.SendLineAsync(frame.ToJsonString(), _lifetime.Token).ConfigureAwait(false);
+            await SendFrameAsync(frame, _lifetime.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
         {
@@ -372,7 +391,7 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
     private static JsonObject ErrorFrame(JsonElement id, int code, string message) => new()
     {
         ["jsonrpc"] = "2.0",
-        ["id"] = JsonNode.Parse(id.GetRawText()),
+        ["id"] = JsonValue.Create(id),
         ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
     };
 
@@ -400,12 +419,6 @@ public sealed class AntigravityAcpConnection : IAsyncDisposable
         {
             // Never let transport close failures prevent Complete(fault) from failing pending prompts.
         }
-    }
-
-    private static JsonElement EmptyObject()
-    {
-        using var empty = JsonDocument.Parse("{}");
-        return empty.RootElement.Clone();
     }
 
     private sealed record PendingRequest(
