@@ -61,6 +61,7 @@ public interface IIdentityTransaction
 
     IdentityBootstrapCodeRecord? FindBootstrapCodeByHash(Sha256Digest codeHash);
     void PutBootstrapCode(IdentityBootstrapCodeRecord code);
+    void DeleteBootstrapCodesForUser(UserId user);
 
     /// <summary>Deletes bootstrap codes whose expiry is before <paramref name="cutoff"/>; returns how many.</summary>
     int DeleteBootstrapCodesExpiredBefore(DateTimeOffset cutoff);

@@ -42,11 +42,11 @@ public sealed class NoeHostGuardOptions
     public IList<string> TrustedOrigins { get; } = [];
 
     /// <summary>Private-surface paths reachable without a session (any method; Origin and CSRF checks still apply).</summary>
-    public IList<string> AnonymousPathPrefixes { get; } = ["/auth/bootstrap", "/auth/login", "/auth/invite"];
+    public IList<string> AnonymousPathPrefixes { get; } = ["/auth/bootstrap", "/auth/login", "/auth/setup", "/auth/invite"];
 
     /// <summary>Static assets reachable without a session by <c>GET</c>/<c>HEAD</c>.</summary>
     public IList<string> StaticPathPrefixes { get; } =
-        ["/css", "/js", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html"];
+        ["/fonts", "/css", "/js", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
     /// <summary>Health endpoints: <c>GET</c>/<c>HEAD</c> bypass every check, so probes work with any <c>Host</c>.</summary>
     public IList<string> HealthPaths { get; } = ["/_noe/livez", "/_noe/readyz"];
@@ -99,6 +99,7 @@ public sealed class NoeHostGuardOptions
 /// <param name="CsrfToken">Raw value of <see cref="NoeHostGuardOptions.CsrfHeaderName"/>.</param>
 /// <param name="SecFetchSite">Raw <c>Sec-Fetch-Site</c> header.</param>
 /// <param name="IsWebSocketUpgrade">A WebSocket handshake (cross-site WebSocket hijacking needs the Origin check too).</param>
+/// <param name="ValidatesFormToken">The selected endpoint validates a native form token after session resolution.</param>
 public sealed record HostGuardRequest(
     string Method,
     string Path,
@@ -110,7 +111,8 @@ public sealed record HostGuardRequest(
     string? DatastarRequest = null,
     string? CsrfToken = null,
     string? SecFetchSite = null,
-    bool IsWebSocketUpgrade = false);
+    bool IsWebSocketUpgrade = false,
+    bool ValidatesFormToken = false);
 
 public enum HostGuardVerdict
 {
@@ -220,7 +222,7 @@ public sealed class HostOriginCsrfGuard
         {
             if (!OriginAllowed(request, host, effectivePort))
                 return Deny(HostGuardVerdict.CrossOrigin);
-            if (!safe && !HasCsrfHeader(request))
+            if (!safe && !request.ValidatesFormToken && !HasCsrfHeader(request))
                 return Deny(HostGuardVerdict.MissingCsrfHeader);
         }
 

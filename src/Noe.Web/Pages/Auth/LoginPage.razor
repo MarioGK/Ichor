@@ -1,0 +1,132 @@
+@namespace Noe.Web.Pages.Auth
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Antiforgery
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@Title · Noe</title>
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <style>
+        * { box-sizing: border-box }
+        body { margin: 0; background: var(--noe-bg,#000000); color: var(--noe-text,#ededed);
+            font: 16px/1.45 "Instrument Sans",system-ui,sans-serif; color-scheme: dark;
+            min-height: 100svh; display: grid; place-items: center; padding: 24px 16px }
+        main { width: min(100%,26rem); min-width: 0; background: var(--noe-surface-1,#080808);
+            border: 1px solid var(--noe-border,#1f1f1f); border-radius: 16px; padding: clamp(22px,6vw,36px) }
+        header { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 650 }
+        h1 { font-size: 27px; letter-spacing: -.035em; line-height: 1.2; margin: 28px 0 8px }
+        p, small { color: #aaa; margin: 0; font-size: 14px }
+        form, label { display: grid; gap: 7px; min-width: 0 }
+        form { margin-top: 24px; gap: 17px }
+        label { font-size: 14px; font-weight: 500 }
+        input, button { width: 100%; min-width: 0; min-height: 46px; border: 1px solid #383838;
+            border-radius: 8px; font: 400 16px "Instrument Sans",system-ui,sans-serif; padding: 10px 12px }
+        input { background: #101010; color: inherit }
+        input[name=handle], input[name=token] { font-family: "JetBrains Mono",monospace }
+        button { cursor: pointer; background: #3d9cff; border: none; color: #000; font-weight: 650; margin-top: 5px }
+        button:hover { background: #65b1ff }
+        :focus-visible { outline: 2px solid #3d9cff; outline-offset: 3px }
+        [role=alert] { color: #ff9f94; overflow-wrap: anywhere }
+        a { color: #acd4ff; font-size: 14px; text-underline-offset: 3px; display: inline-block; margin-top: 20px }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none">
+            <path d="M4 22V2l16 20V2" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" />
+        </svg>
+        Noe
+    </header>
+    <h1>@Title</h1>
+    @if (Action == "setup")
+    {
+        <p>This account will administer Noe and own your first workspace.</p>
+    }
+    else if (Action == "step-up")
+    {
+        <p>Enter your passphrase again to continue.</p>
+    }
+    <form method="post" action="@($"/auth/{Action}")">
+        <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
+        <input type="hidden" name="next" value="@Next" />
+        @if (Action == "invite")
+        {
+            <label>Invitation token
+                <input type="password" name="token" value="@InviteToken" required autocomplete="off" />
+            </label>
+        }
+        @if (Action != "step-up")
+        {
+            <label>Handle
+                <input name="handle" value="@Handle" required autocomplete="username" autocapitalize="none"
+                       maxlength="32" minlength="2" spellcheck="false" />
+            </label>
+        }
+        @if (NewAccount)
+        {
+            <label>Display name
+                <input name="displayName" value="@DisplayName" required autocomplete="name" maxlength="64" />
+            </label>
+        }
+        @if (Action == "setup")
+        {
+            <label>Workspace name
+                <input name="workspace" value="@Workspace" required autocomplete="organization" maxlength="80" />
+            </label>
+        }
+        <label>Passphrase
+            <input type="password" name="passphrase" autocomplete="@(NewAccount ? "new-password" : "current-password")"
+                   required minlength="@(NewAccount ? 12 : 1)" maxlength="1024" />
+            @if (NewAccount)
+            {
+                <small>Use at least 12 characters.</small>
+            }
+        </label>
+        @if (Error is not null)
+        {
+            <p role="alert">@Error</p>
+        }
+        <button type="submit">@Submit</button>
+    </form>
+    @if (Action == "login")
+    {
+        <a href="/auth/invite">Use an invitation</a>
+    }
+    else if (Action == "invite")
+    {
+        <a href="/auth/login">Back to sign in</a>
+    }
+</main>
+</body>
+</html>
+
+@code {
+    [Parameter] public string Action { get; set; } = "login";
+    [Parameter] public string Next { get; set; } = "/";
+    [Parameter] public string? Handle { get; set; }
+    [Parameter] public string? DisplayName { get; set; }
+    [Parameter] public string? Workspace { get; set; }
+    [Parameter] public string? InviteToken { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter, EditorRequired] public AntiforgeryTokenSet Csrf { get; set; } = default!;
+
+    private bool NewAccount => Action is "setup" or "invite";
+    private string Title => Action switch
+    {
+        "setup" => "Set up Noe",
+        "invite" => "Join a workspace",
+        "step-up" => "Confirm your identity",
+        _ => "Sign in",
+    };
+    private string Submit => Action switch
+    {
+        "setup" => "Create owner account",
+        "invite" => "Accept invitation",
+        "step-up" => "Confirm passphrase",
+        _ => "Sign in",
+    };
+}

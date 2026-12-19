@@ -6,6 +6,7 @@ namespace Noe.Host.Config;
 /// </summary>
 public sealed class NoePaths
 {
+    public const string DataDirEnvironmentVariable = "NOE_DATA_DIR";
     public const string HomeEnvironmentVariable = "NOE_HOME";
     public const string DefaultHomeDirectoryName = ".noe";
     public const string ConfigFileName = "noe.toml";
@@ -120,7 +121,9 @@ public sealed class NoePaths
     {
         environment ??= Environment.GetEnvironmentVariable;
         userHome ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var fromEnvironment = environment(HomeEnvironmentVariable);
+        var fromEnvironment = environment(DataDirEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(fromEnvironment))
+            fromEnvironment = environment(HomeEnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(fromEnvironment))
         {
             return System.IO.Path.GetFullPath(ExpandHome(fromEnvironment.Trim(), userHome));

@@ -67,9 +67,10 @@ public static class NoeHttpContextUserBridge
 
         DeviceSession? session = context.GetNoeSession();
 
+        // Only project a cookie selection after the guard has verified its membership.
         WorkspaceId? workspaceId = principal.WorkspaceId is { } boundWorkspace && !string.IsNullOrWhiteSpace(boundWorkspace.Value)
             ? boundWorkspace
-            : webOptions is not null && WorkspaceId.TryParse(webOptions.LocalWorkspaceId, out WorkspaceId configuredWorkspace)
+            : NoeHostGuards.SelectedWorkspace(context) is null && webOptions is not null && WorkspaceId.TryParse(webOptions.LocalWorkspaceId, out WorkspaceId configuredWorkspace)
                 ? configuredWorkspace
                 : null;
 

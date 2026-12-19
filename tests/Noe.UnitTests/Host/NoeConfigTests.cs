@@ -9,6 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Noe.Host.Config;
 using Noe.Host.Hosting;
+using Noe.Identity.Sessions;
+using Noe.Web.Middleware;
 using OpenTelemetry.Instrumentation.AspNetCore;
 
 namespace Noe.UnitTests.Host;
@@ -208,6 +210,42 @@ public sealed class NoeConfigTests : IDisposable
     }
 
     // ---- defaults ----------------------------------------------------------------------------
+
+    [Fact]
+    public void ProxyConfigurationRoundTripsAndEnvironmentOverridesListeners()
+    {
+        var path = Path.Combine(_root, "custom.toml");
+        File.WriteAllText(path, """
+            [web]
+            trusted_proxies = ["10.11.99.0/24", "::1"]
+            allowed_hosts = ["noe.example"]
+            public_base_url = "https://noe.example"
+            """);
+        _env["NOE_CONFIG"] = path;
+        var config = Loader().Load().GetValidConfigOrThrow();
+        var web = Loader().Parse(NoeConfigWriter.Write(config)).GetValidConfigOrThrow().Web;
+        Assert.Equal(config.Web.TrustedProxies, web.TrustedProxies);
+        Assert.Equal("noe.example", Assert.Single(web.AllowedHosts));
+        Assert.Equal("https://noe.example", web.PublicBaseUrl);
+        _env["NOE_DATA_DIR"] = _root;
+        _env["NOE_PRIVATE_LISTEN"] = "http://0.0.0.0:8420";
+        _env["NOE_PUBLIC_LISTEN"] = "http://0.0.0.0:8421";
+        _env["NOE_UI_PORT"] = "9000";
+        _env["NOE_TRUSTED_PROXIES"] = "127.0.0.1, 10.11.99.0/24";
+        _env["NOE_ALLOWED_HOSTS"] = "app.example, localhost";
+        _env["NOE_PUBLIC_BASE_URL"] = "https://app.example";
+        config = Loader().Load().GetValidConfigOrThrow();
+        Assert.Equal(_root, config.Node.DataDir);
+        Assert.Equal("http://0.0.0.0:9000", config.Web.PrivateListen);
+        Assert.Equal("http://0.0.0.0:8421", config.Web.PublicListen);
+        Assert.Equal(["127.0.0.1", "10.11.99.0/24"], config.Web.TrustedProxies);
+        Assert.Equal(["app.example", "localhost"], config.Web.AllowedHosts);
+        Assert.Equal("https://app.example", config.Web.PublicBaseUrl);
+        _env["NOE_TRUSTED_PROXIES"] = "bad";
+        _env["NOE_ALLOWED_HOSTS"] = "*";
+        _env["NOE_PUBLIC_BASE_URL"] = "https://app.example/path";
+        Assert.Equal(3, Loader().Load().Errors.Count);
+    }
 
     [Fact]
     public void Defaults_AreValidAndResolveHome()
@@ -764,6 +802,40 @@ public sealed class NoeConfigTests : IDisposable
         private_listen = "http://127.0.0.1:0"
         public_listen = "http://127.0.0.1:0"
         """);
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.OK)]
+    [InlineData(false, HttpStatusCode.MisdirectedRequest)]
+    public async Task HostBuilder_TrustsForwardedOriginOnlyForConfiguredProxies(bool trust, HttpStatusCode expected)
+    {
+        var config = HostConfig(Path.Combine(_root, "proxy"));
+        config.Web.PublicListen = "";
+        config.Web.PublicBaseUrl = "https://noe.example";
+        if (!trust)
+            config.Web.TrustedProxies.Clear();
+        await using var app = NoeHostBuilder.CreateWebApplication([], config, services => services.AddNoeIdentitySessions());
+        app.UseNoeHostGuards();
+        app.MapPost("/auth/login", (HttpContext context) => Results.Text(context.Request.Scheme));
+        await app.StartAsync(Ct);
+        try
+        {
+            var address = Assert.Single(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.Add("X-Forwarded-Host", "noe.example");
+            http.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+            http.DefaultRequestHeaders.Add("X-Forwarded-For", "192.0.2.1");
+            http.DefaultRequestHeaders.Add("Origin", "https://noe.example");
+            http.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
+            using var response = await http.PostAsync(address + "/auth/login", null, Ct);
+            Assert.Equal(expected, response.StatusCode);
+            if (trust)
+                Assert.Equal("https", await response.Content.ReadAsStringAsync(Ct));
+        }
+        finally
+        {
+            await app.StopAsync(Ct);
+        }
+    }
 
     [Fact]
     public async Task HostBuilder_ServesReadyzOnPrivateListenerOnly_AndCapsWebhookBodies()

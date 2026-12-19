@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
+using Noe.Identity.Sessions;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
@@ -96,6 +98,16 @@ public static class NoeHostBuilder
 
         var services = builder.Services;
         services.AddSingleton(config);
+        services.PostConfigure<NoeHostGuardOptions>(guards =>
+        {
+            foreach (var host in config.Web.AllowedHosts)
+                guards.AllowedHosts.Add(host);
+            if (config.Web.PublicBaseUrl is { } url)
+            {
+                var uri = new Uri(url);
+                guards.AllowedHosts.Add($"{uri.Host}:{uri.Port}");
+            }
+        });
         services.AddSingleton(paths);
         services.AddSingleton<NoeReadiness>();
         services.AddHostedService<NoeLifecycleService>();
@@ -125,6 +137,7 @@ public static class NoeHostBuilder
 
         var scope = NoeListeners.ScopeMiddleware;
         app.Use(next => scope(next, config, listeners));
+        app.UseNoeForwardedHeaders(config);
         if (config.Web.ResponseCompression)
         {
             app.UseResponseCompression();
@@ -132,6 +145,32 @@ public static class NoeHostBuilder
 
         MapHealthEndpoints(app);
         return app;
+    }
+
+    /// <summary>Apply proxy metadata once, before any middleware checks the peer, Host or scheme.</summary>
+    public static IApplicationBuilder UseNoeForwardedHeaders(this IApplicationBuilder app, NoeConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(config);
+        // Empty Known* collections mean "trust everyone" in ASP.NET. Disable forwarding instead.
+        if (config.Web.TrustedProxies.Count == 0 || !app.Properties.TryAdd("Noe.ForwardedHeaders", true))
+            return app;
+
+        var options = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost,
+            ForwardLimit = 2,
+        };
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+        foreach (var proxy in config.Web.TrustedProxies)
+        {
+            if (System.Net.IPAddress.TryParse(proxy, out var address))
+                options.KnownProxies.Add(address);
+            else
+                options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(proxy));
+        }
+        return app.UseForwardedHeaders(options);
     }
 
     /// <summary>

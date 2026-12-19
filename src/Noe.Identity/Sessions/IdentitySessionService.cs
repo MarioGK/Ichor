@@ -859,7 +859,7 @@ public sealed partial class IdentitySessionService : IIdentitySessionService, ID
         return await _store.ExecuteAsync(tx =>
         {
             // Re-read: the account may have been disabled while PBKDF2 ran.
-            if (tx.FindUser(userId) is not { Account.DisabledAt: null })
+            if (tx.FindUser(userId) is not { Account.DisabledAt: null } current || current.PassphraseVerifier != verifier)
                 return Fail<IssuedDeviceSession>(NoeErrorCode.PolicyDenied, IdentitySessionErrors.InvalidCredentials);
 
             var (record, token) = CreateSession(tx, userId, deviceId, userAgentDigest, meshPeer, Now);

@@ -26,7 +26,7 @@ public sealed class NoeHostGuardsMiddlewareOptions
     public bool ResolveMeshPeer { get; set; }
 
     /// <summary>When set, unauthenticated top-level HTML navigations are redirected here instead of receiving 401.</summary>
-    public string? LoginPath { get; set; }
+    public string? LoginPath { get; set; } = "/auth/login";
 
     /// <summary>
     /// The workspace a session request acts in (for example from the listener, the route or the host's single
@@ -96,6 +96,12 @@ public sealed partial class NoeHostGuardsMiddleware
 
         var guardOptions = _guard.Options;
 
+        // Only marked POST endpoints can validate a native form instead of a CSRF header.
+        // The endpoint must do this after the claims bridge has populated HttpContext.User.
+        bool nativeForm = request.HasFormContentType && HttpMethods.IsPost(request.Method)
+            && context.GetEndpoint()?.Metadata.GetMetadata<NoeAuthForm>() is not null;
+        bool websocket = context.WebSockets.IsWebSocketRequest
+            || request.Headers.Upgrade.Any(value => string.Equals(value, "websocket", StringComparison.OrdinalIgnoreCase));
         var decision = _guard.Evaluate(new HostGuardRequest(
             request.Method,
             string.IsNullOrEmpty(request.Path.Value) ? "/" : request.Path.Value,
@@ -107,7 +113,8 @@ public sealed partial class NoeHostGuardsMiddleware
             NullIfEmpty(request.Headers[DatastarRequestHeader].ToString()),
             NullIfEmpty(request.Headers[guardOptions.CsrfHeaderName].ToString()),
             NullIfEmpty(request.Headers[SecFetchSiteHeader].ToString()),
-            context.WebSockets.IsWebSocketRequest));
+            websocket,
+            nativeForm));
 
         if (!decision.Allowed)
         {
@@ -155,7 +162,7 @@ public sealed partial class NoeHostGuardsMiddleware
         }
         else if (decision.Session == SessionRequirement.Required)
         {
-            Unauthenticated(context);
+            await UnauthenticatedAsync(context);
             return;
         }
         else if (decision.AnonymousDemo)
@@ -178,7 +185,7 @@ public sealed partial class NoeHostGuardsMiddleware
 
         WorkspaceId? target = _options.ResolveWorkspace is { } resolve
             ? resolve(context, session)
-            : await SoleActiveWorkspaceAsync(session.UserId, ct);
+            : NoeHostGuards.SelectedWorkspace(context) ?? await SoleActiveWorkspaceAsync(session.UserId, ct);
         if (target is { } workspace && workspace != default)
         {
             var scoped = await _identity.ResolvePrincipalAsync(session, workspace, ct);
@@ -241,21 +248,28 @@ public sealed partial class NoeHostGuardsMiddleware
         }
     }
 
-    private void Unauthenticated(HttpContext context)
+    private async Task UnauthenticatedAsync(HttpContext context)
     {
         var request = context.Request;
         bool navigation = _options.LoginPath is { Length: > 0 }
             && HttpMethods.IsGet(request.Method)
             && request.Headers[DatastarRequestHeader].Count == 0
-            && request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
+            && !request.Path.StartsWithSegments("/cmd") && !request.Path.StartsWithSegments("/api")
+            && !request.Path.StartsWithSegments("/stream") && !request.Path.StartsWithSegments("/frag")
+            && !context.WebSockets.IsWebSocketRequest
+            && request.GetTypedHeaders().Accept?.Any(a => a.Quality != 0 && a.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)) == true;
         if (navigation)
         {
             context.Response.Headers.CacheControl = "no-store";
-            context.Response.Redirect(_options.LoginPath!);
+            var setup = _identity is not null && !await _identity.HasUsersAsync(context.RequestAborted);
+            var next = (request.PathBase + request.Path).ToUriComponent() + request.QueryString.ToUriComponent();
+            context.Response.Redirect(setup ? "/auth/setup" : _options.LoginPath + QueryString.Create("next", next));
             return;
         }
 
         EndWith(context, StatusCodes.Status401Unauthorized);
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync("""{"error":"authentication_required"}""", context.RequestAborted);
     }
 
     private static void EndWith(HttpContext context, int statusCode)
@@ -290,6 +304,25 @@ public static class NoeHostGuards
     internal static readonly object AnonymousDemoKey = new();
 
     private const string HostPrefix = "__Host-";
+
+    private static string WorkspaceCookie(HttpContext context) =>
+        context.Request.IsHttps ? "__Host-noe_workspace" : "noe_workspace";
+
+    public static WorkspaceId? SelectedWorkspace(HttpContext context) =>
+        context.Request.Cookies.TryGetValue(WorkspaceCookie(context), out var raw)
+            && WorkspaceId.TryParse(raw, out var id) ? id : null;
+
+    internal static void SelectWorkspace(HttpContext context, WorkspaceId? workspace)
+    {
+        var options = new CookieOptions
+        {
+            HttpOnly = true, Secure = context.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true,
+        };
+        if (workspace is { } id)
+            context.Response.Cookies.Append(WorkspaceCookie(context), id.Value, options);
+        else if (context.Request.Cookies.ContainsKey(WorkspaceCookie(context)))
+            context.Response.Cookies.Delete(WorkspaceCookie(context), options);
+    }
 
     /// <summary>The session resolved for this request, or <see langword="null"/> when anonymous.</summary>
     public static DeviceSession? GetNoeSession(this HttpContext context)
@@ -328,6 +361,7 @@ public static class NoeHostGuards
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(issued);
+        SelectWorkspace(context, issued.WorkspaceId);
         bool https = context.Request.IsHttps;
         context.Response.Cookies.Append(SessionCookieNameFor(https, options), issued.Token, new CookieOptions
         {
@@ -345,6 +379,7 @@ public static class NoeHostGuards
     public static void DeleteSessionCookie(HttpContext context, NoeHostGuardOptions options)
     {
         ArgumentNullException.ThrowIfNull(context);
+        SelectWorkspace(context, null);
         bool https = context.Request.IsHttps;
         context.Response.Cookies.Delete(SessionCookieNameFor(https, options), new CookieOptions
         {
@@ -355,6 +390,9 @@ public static class NoeHostGuards
         });
     }
 }
+
+/// <summary>POST endpoints which validate ASP.NET antiforgery tokens for native forms.</summary>
+internal sealed class NoeAuthForm;
 
 public static class NoeHostGuardsApplicationBuilderExtensions
 {

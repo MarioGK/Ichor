@@ -90,7 +90,9 @@ RUN set -eux; \
 COPY --from=build --chown=noe:noe /app/publish/ /app/
 COPY --chmod=0755 docker/anchor-entrypoint.sh /usr/local/bin/anchor-entrypoint.sh
 
-ENV NOE_HOME=/data \
+ENV PATH="/app:${PATH}" \
+    NOE_HOME=/data \
+    NOE_ALLOWED_HOSTS="localhost,127.0.0.1,[::1]" \
     NOE_ROLE=anchor \
     NOE_PRIVATE_LISTEN=http://0.0.0.0:8420 \
     NOE_PUBLIC_LISTEN=http://0.0.0.0:8421 \
@@ -109,7 +111,7 @@ USER noe
 
 # Never use /health (reserved by the Agent 37 edge across Noe surfaces).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8420/_noe/readyz || exit 1
+    CMD curl -fsS "http://127.0.0.1:${NOE_UI_PORT:-8420}/_noe/livez" || exit 1
 
 STOPSIGNAL SIGTERM
 
