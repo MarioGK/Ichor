@@ -1,6 +1,7 @@
 @using Microsoft.AspNetCore.Components.Forms
 @* 3-Tier Voice Composer: 1. Model Audio → 2. Browser STT → 3. HomeLab STT Proxy. Text input with Enter to send /
-   Shift+Enter newline, file & code snippet attach, active model badge, Stop / Steer / Compact. *@
+   Shift+Enter newline, file & code snippet attach, interactive Model & Effort Picker, Quick Command / Context Bar
+   (/commands, @repos, $skills), Stop / Steer / Compact. *@
 <form class="noe-vcomposer" data-noe-composer data-recording="@(_recording ? "true" : "false")" data-tier="@NoeUiFormat.TierToken(ActiveTier)"
       @onsubmit="SubmitAsync" @onsubmit:preventDefault>
     <div class="noe-vcomposer__voicebar">
@@ -57,6 +58,163 @@
         </p>
     }
 
+    @if (_pickerOpen)
+    {
+        var models = AvailableModels;
+        <div id="@_pickerId" class="noe-vcomposer__popover noe-motion-rise" role="menu" aria-label="Model and reasoning effort"
+             @onkeydown="OnPickerKeyDown"
+             style="display:flex;flex-direction:column;gap:var(--noe-space-2);padding:var(--noe-space-3);border:1px solid var(--noe-border-strong);border-radius:var(--noe-radius-md);background:var(--noe-surface-3);box-shadow:var(--noe-shadow-overlay)">
+            <div class="noe-vcomposer__pickhead" style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2)">
+                <span class="noe-vcomposer__picklabel" style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text)">Model &amp; reasoning effort</span>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close model picker"
+                        @onclick="ClosePicker">
+                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                </button>
+            </div>
+
+            <div class="noe-vcomposer__effortgroup" role="group" aria-label="Reasoning effort"
+                 style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1)">
+                <span class="noe-faint" style="font-size:var(--noe-text-2xs);margin-right:var(--noe-space-1)">Effort</span>
+                @foreach (var level in EffortLevels)
+                {
+                    var selectedEffort = string.Equals(_effort, level, StringComparison.OrdinalIgnoreCase);
+                    <button type="button"
+                            role="menuitemradio"
+                            aria-checked="@(selectedEffort ? "true" : "false")"
+                            class="noe-btn noe-btn--sm noe-blz-touch noe-vcomposer__effortopt @(selectedEffort ? "noe-btn--accent is-active" : "noe-btn--ghost")"
+                            data-effort="@level.ToLowerInvariant()"
+                            @onclick="() => SelectEffort(level)">
+                        @level
+                    </button>
+                }
+            </div>
+
+            <div class="noe-vcomposer__modellist" role="group" aria-label="Enabled models"
+                 style="display:flex;flex-direction:column;gap:2px;max-height:220px;overflow-y:auto">
+                @foreach (var option in models)
+                {
+                    var selected = IsSelectedModel(option);
+                    <button type="button"
+                            role="menuitemradio"
+                            aria-checked="@(selected ? "true" : "false")"
+                            class="noe-vcomposer__pickitem noe-blz-touch @(selected ? "is-active" : null)"
+                            data-model="@option.ModelId"
+                            @onclick="() => SelectModel(option)"
+                            style="@(selected
+                                ? "display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);width:100%;padding:var(--noe-space-1-5) var(--noe-space-2);border-radius:var(--noe-radius-sm);border:1px solid var(--noe-action-border);background:var(--noe-action-soft);color:var(--noe-text);text-align:left"
+                                : "display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);width:100%;padding:var(--noe-space-1-5) var(--noe-space-2);border-radius:var(--noe-radius-sm);border:1px solid transparent;background:transparent;color:var(--noe-text);text-align:left")">
+                        <span style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);min-width:0">
+                            <NoeIcon Name="cpu" Size="NoeSize.Xs" />
+                            <span class="noe-blz-mono" style="font-weight:600;font-size:var(--noe-text-xs)">@option.DisplayName</span>
+                            <span class="noe-faint" style="font-size:var(--noe-text-2xs)">@option.ProviderKey</span>
+                            @if (option.SupportsAudioInput)
+                            {
+                                <span class="noe-vcomposer__audiobadge">audio</span>
+                            }
+                            @if (option.IsDefault)
+                            {
+                                <span class="noe-chip">default</span>
+                            }
+                            else if (option.IsCodingDefault)
+                            {
+                                <span class="noe-chip">coding</span>
+                            }
+                        </span>
+                        @if (selected)
+                        {
+                            <NoeIcon Name="check" Size="NoeSize.Xs" />
+                        }
+                    </button>
+                }
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;padding-top:var(--noe-space-1);border-top:1px solid var(--noe-border)">
+                <span class="noe-faint" style="font-size:var(--noe-text-2xs)">@(State.Catalog?.TeamName ?? "Default models")</span>
+                <a class="noe-vcomposer__picklink" href="/settings/team" style="font-size:var(--noe-text-xs);color:var(--noe-action)">Manage models</a>
+            </div>
+        </div>
+    }
+
+    @if (ShowQuickBar)
+    {
+        var triggerState = DetectQuickTrigger();
+        var commands = MatchingCommands(triggerState);
+        var repos = MatchingRepos(triggerState);
+        var skills = MatchingSkills(triggerState);
+        <div id="@_quickBarId" class="noe-vcomposer__quickbar noe-motion-rise" role="region" aria-label="Quick commands and context"
+             data-trigger="@QuickTriggerToken(triggerState.Kind)"
+             style="display:flex;flex-direction:column;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-3);border:1px solid var(--noe-border-strong);border-radius:var(--noe-radius-md);background:var(--noe-surface-3)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2)">
+                <span class="noe-faint" style="font-size:var(--noe-text-2xs);font-weight:600">@QuickBarHeading(triggerState.Kind)</span>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Dismiss quick bar"
+                        @onclick="DismissQuickBar">
+                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                </button>
+            </div>
+
+            @if (commands.Count > 0)
+            {
+                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Commands"
+                     style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1)">
+                    @foreach (var cmd in commands)
+                    {
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__qchip"
+                                title="@cmd.Description"
+                                @onclick="() => InsertQuickTokenAsync(cmd.Token)">
+                            <NoeIcon Name="@cmd.Icon" Size="NoeSize.Xs" />
+                            <span class="noe-blz-mono">@cmd.Token</span>
+                            <span class="noe-faint">@cmd.Description</span>
+                        </button>
+                    }
+                </div>
+            }
+
+            @if (repos.Count > 0)
+            {
+                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Project repositories"
+                     style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1)">
+                    @foreach (var repo in repos)
+                    {
+                        var token = "@" + repo.Alias;
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__qchip"
+                                title="@repo.LocalPath"
+                                @onclick="() => InsertQuickTokenAsync(token)">
+                            <NoeIcon Name="git-branch" Size="NoeSize.Xs" />
+                            <span class="noe-blz-mono">@token</span>
+                            <span class="noe-faint">@repo.DefaultBranch</span>
+                        </button>
+                    }
+                </div>
+            }
+            else if (triggerState.Kind == QuickTriggerKind.Repo)
+            {
+                <span class="noe-faint" style="font-size:var(--noe-text-2xs)">No matching repositories attached to this project.</span>
+            }
+
+            @if (skills.Count > 0)
+            {
+                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Learned skills"
+                     style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1)">
+                    @foreach (var skill in skills)
+                    {
+                        var token = "$" + skill.Slug;
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__qchip"
+                                title="@skill.Description"
+                                @onclick="() => InsertQuickTokenAsync(token)">
+                            <NoeIcon Name="sparkles" Size="NoeSize.Xs" />
+                            <span class="noe-blz-mono">@token</span>
+                            <span class="noe-faint">@skill.Name</span>
+                        </button>
+                    }
+                </div>
+            }
+            else if (triggerState.Kind == QuickTriggerKind.Skill)
+            {
+                <span class="noe-faint" style="font-size:var(--noe-text-2xs)">No matching learned skills yet.</span>
+            }
+        </div>
+    }
+
     <div class="noe-vcomposer__box">
         <label class="noe-sr-only" for="@_inputId">Message the Project Bot</label>
         <textarea id="@_inputId" class="noe-vcomposer__input" rows="1" @ref="_textarea" placeholder="@Placeholder"
@@ -81,21 +239,32 @@
                     <InputFile OnChange="AttachFilesAsync" multiple class="noe-sr-only" />
                 }
             </label>
-            @if (State.ActiveModel is { } model)
-            {
-                <span class="noe-vcomposer__model" title="@($"{model.ProviderKey} · {model.ModelId}")">
-                    <NoeIcon Name="cpu" Size="NoeSize.Xs" />
-                    <span class="noe-blz-mono">@model.DisplayName</span>
-                    @if (model.SupportsAudioInput)
-                    {
-                        <span class="noe-vcomposer__audiobadge">audio</span>
-                    }
-                </span>
-            }
-            else if (Capabilities?.ActiveModelId is { } modelId)
-            {
-                <span class="noe-vcomposer__model"><NoeIcon Name="cpu" Size="NoeSize.Xs" /><span class="noe-blz-mono">@modelId</span></span>
-            }
+            <button type="button"
+                    class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-vcomposer__cmdbtn @(_quickBarPinned ? "is-active" : null)"
+                    aria-expanded="@(ShowQuickBar ? "true" : "false")"
+                    aria-controls="@_quickBarId"
+                    aria-label="Quick commands, repositories, and skills"
+                    title="Commands (/), repos (@@), skills ($)"
+                    @onclick="ToggleQuickBar">
+                <span class="noe-blz-mono" aria-hidden="true">/</span>
+            </button>
+            <button type="button"
+                    class="noe-vcomposer__model noe-vcomposer__modelbtn noe-blz-touch"
+                    aria-haspopup="menu"
+                    aria-expanded="@(_pickerOpen ? "true" : "false")"
+                    aria-controls="@_pickerId"
+                    data-effort="@_effort.ToLowerInvariant()"
+                    title="@($"{ActiveProviderKey} · {ActiveModelId} · {_effort} effort")"
+                    @onclick="TogglePicker">
+                <NoeIcon Name="cpu" Size="NoeSize.Xs" />
+                <span class="noe-blz-mono noe-vcomposer__modelname">@ActiveModelLabel</span>
+                <span class="noe-vcomposer__effort noe-faint" data-effort="@_effort.ToLowerInvariant()">· @_effort</span>
+                @if (ActiveModelSupportsAudio)
+                {
+                    <span class="noe-vcomposer__audiobadge">audio</span>
+                }
+                <span class="noe-vcomposer__caret" aria-hidden="true">▾</span>
+            </button>
             <span class="noe-vcomposer__spacer"></span>
             <div class="noe-vcomposer__controls" role="group" aria-label="Bot controls">
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="StopAsync" title="Stop the current turn">
@@ -123,16 +292,38 @@
         </div>
     </div>
     <p id="@($"{_inputId}-hint")" class="noe-vcomposer__hint">
-        <kbd class="noe-kbd">Enter</kbd> send · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · hold the mic to talk
+        <kbd class="noe-kbd">Enter</kbd> send · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · <kbd class="noe-kbd">/</kbd> commands · <kbd class="noe-kbd">@@</kbd> repos · <kbd class="noe-kbd">$</kbd> skills · hold the mic to talk
     </p>
 </form>
 
 @code {
     private static readonly VoiceInputTier[] TierOrder = [VoiceInputTier.ModelAudio, VoiceInputTier.BrowserStt, VoiceInputTier.HomeLabSttProxy];
-    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Teams, NoeStateArea.Navigation };
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Teams,
+        NoeStateArea.Navigation,
+        NoeStateArea.Workboard,
+        NoeStateArea.Soul
+    };
+    private static readonly string[] EffortLevels = ["Low", "Medium", "High", "XHigh"];
+    private static readonly TeamModelOptionDto[] FallbackModels =
+    [
+        new("openai", "gpt-5.5-audio", "GPT-5.5 Audio", true, true, true),
+        new("anthropic", "claude-opus-5-5", "Claude Opus 5.5", true, false, false, IsCodingDefault: true),
+        new("openai", "gpt-5.5-mini", "GPT-5.5 mini", true, false, false, IsCompactionDefault: true)
+    ];
+    private static readonly QuickCommandOption[] BuiltInCommands =
+    [
+        new("/compact", "Compact context", "layers"),
+        new("/mission", "Plan or update mission", "zap"),
+        new("/soul", "Open Bot Soul & rules", "sparkles"),
+        new("/fleet", "Fleet & Spend view", "activity")
+    ];
     private const long MaxSnippetBytes = 256 * 1024;
 
     private readonly string _inputId = "noe-composer-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly string _pickerId = "noe-model-picker-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly string _quickBarId = "noe-quickbar-" + Guid.NewGuid().ToString("N")[..8];
     private readonly List<NoeComposerAttachment> _attachments = [];
     private ElementReference _textarea;
     private ElementReference _meter;
@@ -148,6 +339,11 @@
     private long _pressedAt;
     private bool _holdStarted;
     private VoiceInputTier? _transcribedBy;
+    private bool _pickerOpen;
+    private bool _quickBarPinned;
+    private string? _quickBarDismissedText;
+    private TeamModelOptionDto? _selectedModel;
+    private string _effort = "Medium";
 
     public string Text { get; set; } = string.Empty;
 
@@ -157,17 +353,96 @@
     [Parameter] public bool AutoSendVoice { get; set; }
     [Parameter] public string Placeholder { get; set; } = "Message the Project Bot…";
     [Parameter] public EventCallback<NoeSendResult> OnSent { get; set; }
+    [Parameter] public bool PickerInitiallyOpen { get; set; }
+    [Parameter] public string DefaultEffort { get; set; } = "Medium";
+
+    public string SelectedEffort => _effort;
+    public TeamModelOptionDto? SelectedModel => _selectedModel ?? State.ActiveModel;
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private bool CanSend => !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
+
+    private IReadOnlyList<TeamModelOptionDto> AvailableModels
+    {
+        get
+        {
+            if (State.Catalog?.EnabledModels is { Count: > 0 } catalogModels)
+            {
+                var enabled = catalogModels.Where(static m => m.Enabled).ToArray();
+                return enabled.Length > 0 ? enabled : catalogModels;
+            }
+
+            if (Capabilities?.ActiveModelId is { Length: > 0 } activeId)
+            {
+                var list = new List<TeamModelOptionDto>(FallbackModels.Length + 1)
+                {
+                    new(Capabilities.ActiveProviderId ?? "default", activeId, activeId, true, true, Capabilities.ModelSupportsAudio)
+                };
+                foreach (var fallback in FallbackModels)
+                {
+                    if (!string.Equals(fallback.ModelId, activeId, StringComparison.OrdinalIgnoreCase))
+                        list.Add(fallback);
+                }
+
+                return list;
+            }
+
+            return FallbackModels;
+        }
+    }
+
+    private string ActiveModelLabel =>
+        _selectedModel is { } chosen
+            ? (string.IsNullOrWhiteSpace(chosen.DisplayName) ? chosen.ModelId : chosen.DisplayName)
+            : State.ActiveModel is { } active
+                ? (string.IsNullOrWhiteSpace(active.DisplayName) ? active.ModelId : active.DisplayName)
+                : Capabilities?.ActiveModelId is { Length: > 0 } capId
+                    ? capId
+                    : FallbackModels[0].DisplayName;
+
+    private string ActiveModelId =>
+        _selectedModel?.ModelId
+        ?? State.ActiveModel?.ModelId
+        ?? Capabilities?.ActiveModelId
+        ?? FallbackModels[0].ModelId;
+
+    private string ActiveProviderKey =>
+        _selectedModel?.ProviderKey
+        ?? State.ActiveModel?.ProviderKey
+        ?? Capabilities?.ActiveProviderId
+        ?? FallbackModels[0].ProviderKey;
+
+    private bool ActiveModelSupportsAudio =>
+        _selectedModel?.SupportsAudioInput
+        ?? State.ActiveModel?.SupportsAudioInput
+        ?? Capabilities?.ModelSupportsAudio
+        ?? false;
+
+    private bool IsSelectedModel(TeamModelOptionDto option) =>
+        string.Equals(option.ModelId, ActiveModelId, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(option.ProviderKey, ActiveProviderKey, StringComparison.OrdinalIgnoreCase);
+
+    private bool ShowQuickBar
+    {
+        get
+        {
+            if (_recording)
+                return false;
+            if (_quickBarPinned)
+                return true;
+            if (_quickBarDismissedText is not null && string.Equals(_quickBarDismissedText, Text, StringComparison.Ordinal))
+                return false;
+            return DetectQuickTrigger().Kind != QuickTriggerKind.None;
+        }
+    }
 
     /// <summary>Strict 1 → 2 → 3 resolution: model audio, then browser STT, then the HomeLab proxy.</summary>
     public VoiceInputTier ActiveTier
     {
         get
         {
-            if (Capabilities is null && _browserStt is null && BrowserSttAvailable is null)
+            if (_selectedModel is null && Capabilities is null && _browserStt is null && BrowserSttAvailable is null)
                 return State.ActiveModel?.SupportsAudioInput == true ? VoiceInputTier.ModelAudio : VoiceInputTier.Unavailable;
             foreach (var tier in TierOrder)
             {
@@ -181,7 +456,10 @@
 
     private bool IsTierAvailable(VoiceInputTier tier) => tier switch
     {
-        VoiceInputTier.ModelAudio => Capabilities?.ModelSupportsAudio ?? State.ActiveModel?.SupportsAudioInput ?? false,
+        VoiceInputTier.ModelAudio => _selectedModel?.SupportsAudioInput
+            ?? Capabilities?.ModelSupportsAudio
+            ?? State.ActiveModel?.SupportsAudioInput
+            ?? false,
         VoiceInputTier.BrowserStt => BrowserSttAvailable ?? _browserStt
             ?? Capabilities?.RecommendedTier == VoiceInputTier.BrowserStt,
         VoiceInputTier.HomeLabSttProxy => Capabilities?.HomeLabProxyConfigured ?? false,
@@ -192,6 +470,10 @@
     {
         _scope = State.ProjectScope;
         _autoSend = AutoSendVoice;
+        _pickerOpen = PickerInitiallyOpen;
+        if (EffortLevels.Contains(DefaultEffort, StringComparer.OrdinalIgnoreCase))
+            _effort = EffortLevels.First(e => string.Equals(e, DefaultEffort, StringComparison.OrdinalIgnoreCase));
+
         if (Capabilities is null && State.Viewer is { } viewer && Optional<INoeVoiceCapabilityService>() is { } voice)
         {
             try
@@ -202,6 +484,19 @@
             {
             }
         }
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change)
+    {
+        if (change.Area == NoeStateArea.Teams && _selectedModel is { } chosen
+            && State.Catalog?.EnabledModels is { Count: > 0 } catalogModels
+            && !catalogModels.Any(m => string.Equals(m.ModelId, chosen.ModelId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(m.ProviderKey, chosen.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            _selectedModel = null;
+        }
+
+        return Task.CompletedTask;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -234,6 +529,13 @@
         if (!IsCurrent || !CanSend)
             return;
 
+        _pickerOpen = false;
+        _quickBarPinned = false;
+        _quickBarDismissedText = null;
+
+        if (_attachments.Count == 0 && await TryExecuteQuickCommandAsync(Text.Trim()))
+            return;
+
         _sending = true;
         var text = Text;
         var attachments = _attachments.ToArray();
@@ -257,6 +559,46 @@
         }
     }
 
+    private async Task<bool> TryExecuteQuickCommandAsync(string trimmed)
+    {
+        if (string.Equals(trimmed, "/compact", StringComparison.OrdinalIgnoreCase))
+        {
+            if (await State.ControlAsync("compact"))
+            {
+                Text = string.Empty;
+                await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            }
+
+            return true;
+        }
+
+        if (string.Equals(trimmed, "/fleet", StringComparison.OrdinalIgnoreCase) && Nav is not null)
+        {
+            Text = string.Empty;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            Nav.NavigateTo("/fleet");
+            return true;
+        }
+
+        if (string.Equals(trimmed, "/soul", StringComparison.OrdinalIgnoreCase) && State.FocusedProject is not null)
+        {
+            Text = string.Empty;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            State.OpenSidePane(NoeSidePaneTab.Soul);
+            return true;
+        }
+
+        if (string.Equals(trimmed, "/mission", StringComparison.OrdinalIgnoreCase) && State.FocusedProject is not null)
+        {
+            Text = string.Empty;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            State.OpenSidePane(NoeSidePaneTab.Checklist);
+            return true;
+        }
+
+        return false;
+    }
+
     private Task StopAsync() => State.ControlAsync("interrupt");
 
     private async Task SteerAsync()
@@ -268,6 +610,166 @@
     }
 
     private Task CompactAsync() => State.ControlAsync("compact");
+
+    // ------------------------------------------------------------------ model & effort picker
+
+    private void TogglePicker()
+    {
+        _pickerOpen = !_pickerOpen;
+        if (_pickerOpen)
+            _quickBarPinned = false;
+    }
+
+    private void ClosePicker() => _pickerOpen = false;
+
+    private void SelectModel(TeamModelOptionDto option)
+    {
+        _selectedModel = option;
+        _pickerOpen = false;
+    }
+
+    private void SelectEffort(string level)
+    {
+        _effort = level;
+    }
+
+    private void OnPickerKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _pickerOpen = false;
+    }
+
+    // ------------------------------------------------------------------ quick command / context bar
+
+    private void ToggleQuickBar()
+    {
+        _quickBarPinned = !_quickBarPinned;
+        _quickBarDismissedText = null;
+        if (_quickBarPinned)
+            _pickerOpen = false;
+    }
+
+    private void DismissQuickBar()
+    {
+        _quickBarPinned = false;
+        _quickBarDismissedText = Text;
+    }
+
+    private QuickTrigger DetectQuickTrigger()
+    {
+        if (string.IsNullOrEmpty(Text))
+            return default;
+
+        var trimmedStart = Text.TrimStart();
+        if (trimmedStart.StartsWith('/'))
+        {
+            var firstWs = trimmedStart.IndexOfAny([' ', '\t', '\r', '\n']);
+            if (firstWs < 0)
+            {
+                var startIdx = Text.Length - trimmedStart.Length;
+                return new QuickTrigger(QuickTriggerKind.Command, trimmedStart[1..], startIdx);
+            }
+        }
+
+        if (char.IsWhiteSpace(Text[^1]))
+            return default;
+
+        var lastWs = Text.LastIndexOfAny([' ', '\t', '\r', '\n']);
+        var tokenStart = lastWs + 1;
+        var token = Text[tokenStart..];
+        if (token.Length > 0)
+        {
+            if (token[0] == '@')
+                return new QuickTrigger(QuickTriggerKind.Repo, token[1..], tokenStart);
+            if (token[0] == '$')
+                return new QuickTrigger(QuickTriggerKind.Skill, token[1..], tokenStart);
+        }
+
+        return default;
+    }
+
+    private IReadOnlyList<QuickCommandOption> MatchingCommands(QuickTrigger trigger)
+    {
+        if (trigger.Kind is QuickTriggerKind.Repo or QuickTriggerKind.Skill)
+            return [];
+        if (trigger.Kind == QuickTriggerKind.Command && !string.IsNullOrEmpty(trigger.Query))
+            return BuiltInCommands.Where(c => c.Token[1..].Contains(trigger.Query, StringComparison.OrdinalIgnoreCase)
+                || c.Description.Contains(trigger.Query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return BuiltInCommands;
+    }
+
+    private IReadOnlyList<ProjectRepoSummary> MatchingRepos(QuickTrigger trigger)
+    {
+        if (trigger.Kind is QuickTriggerKind.Command or QuickTriggerKind.Skill)
+            return [];
+        var repos = State.Workboard?.Repositories;
+        if (repos is not { Count: > 0 })
+            return [];
+        if (trigger.Kind == QuickTriggerKind.Repo && !string.IsNullOrEmpty(trigger.Query))
+            return repos.Where(r => r.Alias.Contains(trigger.Query, StringComparison.OrdinalIgnoreCase)
+                || r.DefaultBranch.Contains(trigger.Query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return repos;
+    }
+
+    private IReadOnlyList<LearnedSkillSummary> MatchingSkills(QuickTrigger trigger)
+    {
+        if (trigger.Kind is QuickTriggerKind.Command or QuickTriggerKind.Repo)
+            return [];
+        var enabled = State.Skills.Where(static s => s.Enabled).ToArray();
+        if (enabled.Length == 0)
+            return [];
+        if (trigger.Kind == QuickTriggerKind.Skill && !string.IsNullOrEmpty(trigger.Query))
+            return enabled.Where(s => s.Slug.Contains(trigger.Query, StringComparison.OrdinalIgnoreCase)
+                || s.Name.Contains(trigger.Query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return enabled;
+    }
+
+    private static string QuickTriggerToken(QuickTriggerKind kind) => kind switch
+    {
+        QuickTriggerKind.Command => "command",
+        QuickTriggerKind.Repo => "repo",
+        QuickTriggerKind.Skill => "skill",
+        _ => "all"
+    };
+
+    private static string QuickBarHeading(QuickTriggerKind kind) => kind switch
+    {
+        QuickTriggerKind.Command => "Commands",
+        QuickTriggerKind.Repo => "Project repositories",
+        QuickTriggerKind.Skill => "Learned skills",
+        _ => "Quick commands, repos & skills"
+    };
+
+    private async Task InsertQuickTokenAsync(string token)
+    {
+        var trigger = DetectQuickTrigger();
+        if (trigger.Kind != QuickTriggerKind.None && trigger.StartIndex >= 0 && trigger.StartIndex <= Text.Length)
+        {
+            Text = string.Concat(Text[..trigger.StartIndex], token, " ");
+        }
+        else if (string.IsNullOrWhiteSpace(Text))
+        {
+            Text = token + " ";
+        }
+        else if (char.IsWhiteSpace(Text[^1]))
+        {
+            Text = string.Concat(Text, token, " ");
+        }
+        else
+        {
+            Text = string.Concat(Text, " ", token, " ");
+        }
+
+        _quickBarPinned = false;
+        _quickBarDismissedText = null;
+        try
+        {
+            await _textarea.FocusAsync();
+        }
+        catch (Exception ex) when (IsInteropUnavailable(ex))
+        {
+        }
+    }
 
     private async Task AttachFilesAsync(InputFileChangeEventArgs e)
     {
@@ -327,6 +829,8 @@
         if (tier == VoiceInputTier.Unavailable)
             return false;
 
+        _pickerOpen = false;
+        _quickBarPinned = false;
         _self ??= DotNetObjectReference.Create(this);
         var started = await InvokeModuleAsync<bool>("/js/noe-ui.js", "voiceStart", _self, new
         {
@@ -424,4 +928,7 @@
     }
 
     private sealed record VoiceProbe(bool SpeechRecognition, bool MediaRecorder, bool SecureContext);
+    private sealed record QuickCommandOption(string Token, string Description, string Icon);
+    private enum QuickTriggerKind { None, Command, Repo, Skill }
+    private readonly record struct QuickTrigger(QuickTriggerKind Kind, string Query, int StartIndex);
 }

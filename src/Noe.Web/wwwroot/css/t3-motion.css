@@ -7,10 +7,9 @@
 :root {
   --noe-t3-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --noe-t3-ease-spring: cubic-bezier(0.18, 1.12, 0.32, 1);
-  --noe-t3-dur-fast: 140ms;
+  --noe-t3-dur-fast: 120ms;
   --noe-t3-dur-mid: 180ms;
-  --noe-t3-dur-panel: 220ms;
-  --noe-t3-dur-bar: 260ms;
+  --noe-t3-dur-panel: 200ms;
 }
 
 /* ============================================================================
@@ -20,7 +19,7 @@
 @keyframes noe-slide-up-fade {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -72,25 +71,27 @@
   }
 }
 
-@keyframes noe-t3-ring-pulse {
-  0% {
-    transform: scale(0.75);
-    opacity: 0.72;
-  }
-  70% {
-    transform: scale(1.75);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.75);
-    opacity: 0;
-  }
+@keyframes noe-t3-running {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@keyframes noe-t3-check-draw {
+  0% { clip-path: inset(80% 100% 0 0); }
+  35% { clip-path: inset(80% 0 0 0); }
+  100% { clip-path: inset(0); }
+}
+
+@keyframes noe-t3-search-pulse {
+  0%, 100% { outline-color: transparent; }
+  30% { outline-color: var(--noe-action); }
 }
 
 /* ============================================================================
  * 2. Message stream, checklist steps, Needs You cards & toasts
  * ========================================================================= */
 
+.noe-motion-rise,
 .noe-bmsg,
 .noe-bpulse,
 .noe-soulchip,
@@ -114,11 +115,35 @@
 }
 
 /* ============================================================================
- * 3. Active worker pulse ring & smooth progress bar transitions
+ * 3. Running and completed steps, progress bars
  * ========================================================================= */
 
 .noe-blz-pulse::after {
-  animation: noe-t3-ring-pulse 1.5s var(--noe-t3-ease) infinite;
+  content: none;
+}
+
+.noe-blz-pulse,
+.noe-mstep__box[data-state="running"],
+.noe-fleet__dot[data-active="true"] {
+  animation: noe-t3-running 2s ease-in-out infinite;
+}
+
+/* Checklist markers are text. Draw the two strokes in place of the glyph. */
+@media (prefers-reduced-motion: no-preference) {
+  .noe-mstep__box[data-state="done"] {
+    font-size: 0;
+  }
+
+  .noe-mstep__box[data-state="done"]::before {
+    content: "";
+    grid-area: 1 / 1;
+    width: 5px;
+    height: 10px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+    animation: noe-t3-check-draw 200ms ease-out;
+  }
 }
 
 .noe-mstep__box[data-state="running"] {
@@ -143,6 +168,14 @@
  * 4. Sidebar project pills, nav links, command palette & modals
  * ========================================================================= */
 
+.noe-btn,
+.noe-btn:hover:not(:disabled),
+.noe-btn:active:not(:disabled),
+.noe-blz-touch,
+.noe-voice__mic,
+button.noe-mstep__box,
+.noe-home__fleet a,
+.noe-projgroup__count,
 .noe-projlist__item,
 .noe-app__link,
 .noe-app__needs,
@@ -154,7 +187,7 @@
     background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
     border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
     color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
+    transform 90ms var(--noe-t3-ease);
 }
 
 .noe-projlist__item:hover,
@@ -162,9 +195,14 @@
   transform: translateX(2px);
 }
 
+button.noe-blz-touch:active:not(:disabled),
+button.noe-mstep__box:active:not(:disabled),
+.noe-voice__mic:active:not(:disabled),
+.noe-btn:active:not(:disabled),
 .noe-projlist__item:active,
-.noe-app__link:active {
-  transform: scale(0.99);
+.noe-app__link:active,
+.noe-settings__tab:active {
+  transform: scale(0.98);
 }
 
 .noe-projlist__item.is-active {
@@ -201,11 +239,11 @@
 }
 
 .noe-sidepane__panel {
-  animation: noe-slide-up-fade var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
+  animation: noe-slide-up-fade var(--noe-t3-dur-panel) var(--noe-t3-ease) both;
 }
 
 .noe-checklist__panel {
-  animation: noe-t3-drawer-in var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
+  animation: noe-t3-drawer-in var(--noe-t3-dur-panel) var(--noe-t3-ease) both;
 }
 
 .noe-checklist__chevron,
@@ -220,8 +258,7 @@
   will-change: width, transform;
 }
 
-.noe-voice__tier,
-.noe-voice__mic {
+.noe-voice__tier {
   transition:
     background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
     border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
@@ -229,8 +266,16 @@
     transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
 }
 
-.noe-voice__mic:active:not(:disabled) {
-  transform: scale(0.95);
+@media (max-width: 900px) {
+  .noe-app__nav {
+    opacity: 0;
+    transition: transform 200ms var(--noe-t3-ease), opacity 200ms ease, visibility 0s linear 200ms;
+  }
+
+  .noe-app[data-nav-open="true"] .noe-app__nav {
+    opacity: 1;
+    transition: transform 200ms var(--noe-t3-ease), opacity 200ms ease;
+  }
 }
 
 /* ============================================================================
@@ -423,16 +468,6 @@
 
 .noe-fleet__dot[data-status="offline"] {
   background: var(--noe-status-failed);
-}
-
-.noe-fleet__dot[data-active="true"]::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 2px solid var(--noe-action);
-  opacity: 0;
-  animation: noe-t3-ring-pulse 1.6s var(--noe-t3-ease) infinite;
 }
 
 .noe-fleet__host {
@@ -690,67 +725,202 @@
 }
 
 /* ============================================================================
- * 7. Strict prefers-reduced-motion override
+ * 7. Project groups, Home fleet summary and settings search
+ * ========================================================================= */
+
+[data-theme="oled"] :is(.noe-app__nav, .noe-home__fleet, .noe-settings) {
+  --noe-surface-1: #0a0a0a;
+  --noe-needs-you: #f59e0b;
+  --noe-verified: #22c55e;
+  --noe-status-failed: #ef4444;
+}
+
+.noe-projgroup__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+}
+
+.noe-app__needs:hover,
+.noe-projgroup__toggle:hover {
+  color: var(--noe-text);
+  background-color: var(--noe-surface-2);
+}
+
+.noe-projgroup__chevron {
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-projgroup__toggle[aria-expanded="true"] .noe-projgroup__chevron {
+  transform: rotate(45deg);
+}
+
+.noe-projgroup__count,
+.noe-projlist__workers {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-2);
+}
+
+.noe-projgroup__count {
+  margin-inline-start: auto;
+}
+
+.noe-projgroup__toggle:hover .noe-projgroup__count,
+.noe-projgroup__toggle[aria-expanded="false"] .noe-projgroup__count {
+  background-color: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-projlist__workers {
+  color: var(--noe-action);
+  background: color-mix(in oklab, var(--noe-action) 12%, transparent);
+}
+
+.noe-projlist__meta {
+  flex-wrap: wrap;
+}
+
+.noe-projlist__item .noe-projlist__needs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  padding-inline: var(--noe-space-2);
+  color: var(--noe-needs-you);
+  background: color-mix(in oklab, var(--noe-needs-you) 14%, transparent);
+}
+
+.noe-projlist__needs .noe-blz-needs-pill__diamond {
+  width: 6px;
+  height: 6px;
+}
+
+.noe-home__fleet,
+.noe-home__jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-2) var(--noe-space-4);
+}
+
+.noe-home__fleet {
+  margin-bottom: var(--noe-space-5);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-block: 1px solid var(--noe-border);
+  background: var(--noe-surface-1);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-home__fleettitle,
+.noe-home__metric {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-home__fleettitle,
+.noe-home__metric strong {
+  color: var(--noe-text);
+  font-size: var(--noe-text-sm);
+  font-weight: 600;
+}
+
+.noe-home__jumps {
+  margin-inline-start: auto;
+}
+
+.noe-home__fleet a {
+  line-height: 2;
+}
+
+.noe-home__fleettitle .noe-icon {
+  color: var(--noe-action);
+}
+
+.noe-home__fleet a:hover {
+  color: var(--noe-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.noe-settings__search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--noe-space-3);
+}
+
+.noe-settings__search .noe-icon {
+  position: absolute;
+  inset-inline-start: var(--noe-space-3);
+  color: var(--noe-text-muted);
+  pointer-events: none;
+}
+
+.noe-settings__search input {
+  width: 100%;
+  min-height: 38px;
+  padding-inline-start: 36px;
+}
+
+.noe-search-hit:not(:focus-visible) {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  animation: noe-t3-search-pulse 650ms ease-in-out 2;
+}
+
+@media (max-width: 720px) {
+  .noe-home__jumps {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .noe-home__fleet a,
+  .noe-projgroup__toggle {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+/* ============================================================================
+ * 8. Strict prefers-reduced-motion override
  * ========================================================================= */
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
-    --noe-t3-dur-fast: 0ms;
-    --noe-t3-dur-mid: 0ms;
-    --noe-t3-dur-panel: 0ms;
-    --noe-t3-dur-bar: 0ms;
-  }
-
-  .noe-bmsg,
-  .noe-bpulse,
-  .noe-soulchip,
-  .noe-mstep,
-  .noe-needscard,
-  .noe-blz-toast,
-  .noe-blz-pulse::after,
-  .noe-blz-overlay,
-  .noe-blz-modal,
-  .noe-palette,
-  .noe-team__popover,
-  .noe-sidepane,
-  .noe-sidepane__panel,
-  .noe-checklist__panel,
-  .noe-fleet__kpi,
-  .noe-fleet__server,
-  .noe-fleet__dot::after {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
-  }
-
-  .noe-mstep,
-  .noe-needscard,
-  .noe-mstep__box,
-  .noe-checklist__bar,
-  .noe-mission__progress span,
-  .noe-projlist__item,
-  .noe-app__link,
-  .noe-app__needs,
-  .noe-team__current,
-  .noe-homebot,
-  .noe-sidepane__tab,
-  .noe-settings__tab,
-  .noe-palette__item,
-  .noe-checklist__chevron,
-  .noe-team__chevron,
-  .noe-voice__level,
-  .noe-voice__tier,
-  .noe-voice__mic,
-  .noe-fleet__kpi,
-  .noe-fleet__server,
-  .noe-fleet__meterfill,
-  .noe-fleet__hbarfill {
     transition: none !important;
+    scroll-behavior: auto !important;
   }
 
+  .noe-app button:active,
+  .noe-btn:active,
   .noe-projlist__item:hover,
   .noe-projlist__item:active,
   .noe-app__link:hover,
   .noe-app__link:active,
-  .noe-voice__mic:active,
+  .noe-settings__tab:active,
   .noe-fleet__kpi:hover,
   .noe-fleet__server:hover {
     transform: none !important;

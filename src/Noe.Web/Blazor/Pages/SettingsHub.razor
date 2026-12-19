@@ -7,26 +7,82 @@
 
 <div class="noe-blz-page noe-settings">
     <header class="noe-settings__head">
-        <h1>Settings</h1>
-        <p class="noe-muted">@(State.CurrentTeam?.Name ?? State.Catalog?.TeamName ?? "Workspace") · @(State.Viewer?.Role.ToString() ?? "Signed out")</p>
+        <div>
+            <h1>Settings</h1>
+            <p class="noe-muted">@(State.CurrentTeam?.Name ?? State.Catalog?.TeamName ?? "Workspace") · @(State.Viewer?.Role.ToString() ?? "Signed out")</p>
+        </div>
+        <a class="noe-btn noe-btn--ghost noe-blz-touch" href="/fleet">
+            <NoeIcon Name="activity" Size="NoeSize.Sm" />Fleet &amp; Multi-Tool Spend
+        </a>
     </header>
 
-    <nav class="noe-settings__tabs" aria-label="Settings sections">
-        @foreach (var (key, label) in Sections)
+    <div class="noe-settings__search">
+        <NoeIcon Name="search" Size="NoeSize.Sm" />
+        <input type="search" class="noe-input" aria-label="Filter settings" placeholder="Filter settings, models, voice, skills, MCP…"
+               @bind="_filter" @bind:event="oninput" @bind:after="LoadSearchDataAsync" />
+    </div>
+
+    @{
+        var teams = FilterRows(State.Teams, "Teams create team switch", t => $"{t.Name} {t.MyRole}");
+        var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL",
+            s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
+        var models = FilterRows(State.Catalog?.EnabledModels, "Team & Models enabled models & defaults bot coding compaction",
+            m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
+        var repos = FilterRows(State.Workboard?.Repositories, "Project repositories mission checklist",
+            r => $"{r.Alias} {r.LocalPath} {r.DefaultBranch}");
+        var secrets = FilterRows(Workspace?.Secrets, "Vault secrets scope version rotated last used by",
+            s => $"{s.Name} {s.Scope} {s.LastUsedBy}");
+        var skills = FilterRows(Workspace?.Skills, "Installed skills",
+            s => $"{s.Name} {s.Origin} {s.Version} {s.ShortDigest} {string.Join(" ", s.Permissions)}");
+        var servers = FilterRows(Workspace?.McpServers, "MCP servers tools", s => $"{s.Name} {s.Transport} {(s.Enabled ? "enabled" : "disabled")}");
+        var members = FilterRows(Workspace?.Members, "Members", m => $"{m.DisplayName} {m.Handle} {m.Role}");
+        var invites = FilterRows(Workspace?.Invites, "Members invites pending", i => $"{i.HandleOrEmail} {i.CreatedBy} {i.Role}");
+        var shares = FilterRows(Workspace?.ShareLinks, "Members & Shares share links", s => $"{s.Title} {s.PublicPath} {(s.Revoked ? "revoked" : "active")}");
+        var rules = FilterRows(Workspace?.PolicyRules, "Policy rules", r => r);
+        var authority = Matches($"Policy authority {_settings?.AuthorityMode}");
+        var merge = Matches("Policy auto-merge");
+        var paths = Matches($"Policy protected paths {string.Join(", ", _settings?.DefaultProtectedPaths ?? [])}");
+        var audio = Matches($"Voice input order model audio {_voice?.ActiveModelId}");
+        var browser = Matches("Voice input order browser STT web speech recognition");
+        var proxy = Matches($"Voice input order HomeLab STT proxy {_voice?.HomeLabProxyModel}");
+
+        var sections = Sections.Where(s => s.Key switch
         {
-            <a class="noe-settings__tab @(key == Current ? "is-active" : null)" href="@($"/settings/{key}")" aria-current="@(key == Current ? "page" : null)">@label</a>
+            "team" => teams.Show || providers.Show || models.Show,
+            "voice" => audio || browser || proxy,
+            "repositories" => repos.Show,
+            "vault" => secrets.Show,
+            "policy" => rules.Show || authority || merge || paths,
+            "skills" => skills.Show,
+            "mcp" => servers.Show,
+            "members" => members.Show || invites.Show || shares.Show,
+            _ => false
+        }).ToArray();
+        var current = Current;
+        var selected = sections.FirstOrDefault(s => s.Key == current, sections.FirstOrDefault());
+    }
+
+    <nav class="noe-settings__tabs" aria-label="Settings sections">
+        @foreach (var (key, label) in sections)
+        {
+            <a class="noe-settings__tab @(key == selected.Key ? "is-active" : null) @SearchHit" href="@($"/settings/{key}")"
+               aria-current="@(key == selected.Key ? "page" : null)" @key="key">@label</a>
         }
     </nav>
 
-    <section class="noe-settings__body" aria-label="@SectionLabel">
-        @switch (Current)
+    <section class="noe-settings__body" aria-label="@(selected.Label ?? "Settings results")">
+        @switch (selected.Key)
         {
+            case null:
+                <p class="noe-muted" role="status">No matching settings. Try a different term or clear the filter.</p>
+                break;
+
             case "team":
                 <div class="noe-settings__grid">
-                    <article class="noe-card">
+                    <article class="noe-card @(teams.Show ? SearchHit : null)" hidden="@(!teams.Show)">
                         <header class="noe-card__header"><h2 class="noe-card__title">Teams</h2></header>
                         <ul class="noe-settings__list" role="list">
-                            @foreach (var team in State.Teams)
+                            @foreach (var team in teams.Rows)
                             {
                                 <li class="noe-settings__row" @key="team.TeamId">
                                     <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
@@ -51,7 +107,7 @@
                         </form>
                     </article>
 
-                    <article class="noe-card">
+                    <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)">
                         <header class="noe-card__header">
                             <div>
                                 <h2 class="noe-card__title">Provider subscriptions</h2>
@@ -66,7 +122,7 @@
                             <p class="noe-faint">No subscriptions yet. Add an API key, an OpenAI-compatible URL, or a Codex / Claude Code CLI login.</p>
                         }
                         <ul class="noe-settings__list" role="list">
-                            @foreach (var sub in Subscriptions)
+                            @foreach (var sub in providers.Rows)
                             {
                                 <li class="noe-settings__row" data-enabled="@(sub.Enabled ? "true" : "false")" @key="sub.SubscriptionId">
                                     <span class="noe-settings__rowmain">
@@ -135,13 +191,13 @@
                         }
                     </article>
 
-                    <article class="noe-card noe-settings__wide">
+                    <article class="noe-card noe-settings__wide @(models.Show ? SearchHit : null)" hidden="@(!models.Show)">
                         <header class="noe-card__header"><h2 class="noe-card__title">Enabled models &amp; defaults</h2></header>
                         <div class="noe-table-wrap">
                             <table class="noe-table noe-table--compact">
                                 <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Capabilities</th><th scope="col">Role</th></tr></thead>
                                 <tbody>
-                                    @foreach (var model in State.Catalog?.EnabledModels ?? [])
+                                    @foreach (var model in models.Rows)
                                     {
                                         <tr>
                                             <td class="is-mono">@model.DisplayName</td>
@@ -180,7 +236,7 @@
                 break;
 
             case "voice":
-                <article class="noe-card">
+                <article class="noe-card @SearchHit">
                     <header class="noe-card__header">
                         <div>
                             <h2 class="noe-card__title">Voice input order</h2>
@@ -188,7 +244,7 @@
                         </div>
                     </header>
                     <ol class="noe-voiceorder" role="list">
-                        <li class="noe-voiceorder__item" data-tier="model-audio" data-available="@(_voice?.ModelSupportsAudio == true ? "true" : "false")">
+                        <li class="noe-voiceorder__item" hidden="@(!audio)" data-tier="model-audio" data-available="@(_voice?.ModelSupportsAudio == true ? "true" : "false")">
                             <span class="noe-voice__tiernum noe-num">1</span>
                             <span class="noe-settings__rowmain">
                                 <strong>Model Audio</strong>
@@ -198,14 +254,14 @@
                                 </span>
                             </span>
                         </li>
-                        <li class="noe-voiceorder__item" data-tier="browser-stt" data-available="@(_browserStt == true ? "true" : "false")">
+                        <li class="noe-voiceorder__item" hidden="@(!browser)" data-tier="browser-stt" data-available="@(_browserStt == true ? "true" : "false")">
                             <span class="noe-voice__tiernum noe-num">2</span>
                             <span class="noe-settings__rowmain">
                                 <strong>Browser STT</strong>
                                 <span class="noe-faint">@(_browserStt switch { true => "Web Speech recognition available in this browser", false => "Not available in this browser", _ => "Checking this browser…" })</span>
                             </span>
                         </li>
-                        <li class="noe-voiceorder__item" data-tier="homelab-proxy" data-available="@(_voice?.HomeLabProxyConfigured == true ? "true" : "false")">
+                        <li class="noe-voiceorder__item" hidden="@(!proxy)" data-tier="homelab-proxy" data-available="@(_voice?.HomeLabProxyConfigured == true ? "true" : "false")">
                             <span class="noe-voice__tiernum noe-num">3</span>
                             <span class="noe-settings__rowmain">
                                 <strong>HomeLab STT Proxy</strong>
@@ -219,7 +275,7 @@
                             </button>
                         </li>
                     </ol>
-                    @if (_proxy is { } status)
+                    @if (proxy && _proxy is { } status)
                     {
                         <p class="noe-voiceorder__result" data-healthy="@(status.Healthy ? "true" : "false")" role="status">
                             @(status.Healthy ? "Healthy" : "Unhealthy")
@@ -236,12 +292,16 @@
                 break;
 
             case "repositories":
-                <article class="noe-card">
+                <article class="noe-card @SearchHit">
                     <header class="noe-card__header">
                         <h2 class="noe-card__title">Project repositories</h2>
                         <label class="noe-field">
                             <span class="noe-sr-only">Project</span>
-                            <select class="noe-select" value="@_repoProject" @onchange="SelectRepoProjectAsync" aria-label="Project">
+                            <select class="noe-select" value="@(_repoProject ?? State.FocusedProject?.Slug)" @onchange="SelectRepoProjectAsync" aria-label="Project">
+                                @if (_repoProject is null && State.FocusedProject is null)
+                                {
+                                    <option value="">Select project</option>
+                                }
                                 @foreach (var project in State.Projects)
                                 {
                                     <option value="@project.Slug">@project.Name</option>
@@ -250,7 +310,7 @@
                         </label>
                     </header>
                     <ul class="noe-settings__list" role="list">
-                        @foreach (var repo in State.Workboard?.Repositories ?? [])
+                        @foreach (var repo in repos.Rows)
                         {
                             <li class="noe-settings__row" @key="repo.RepoId">
                                 <span class="noe-settings__rowmain">
@@ -267,13 +327,13 @@
                 break;
 
             case "vault":
-                <article class="noe-card">
+                <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">Vault</h2><span class="noe-faint">Secret values are never displayed</span></header>
                     <div class="noe-table-wrap">
                         <table class="noe-table noe-table--compact">
                             <thead><tr><th scope="col">Name</th><th scope="col">Scope</th><th scope="col">Version</th><th scope="col">Rotated</th><th scope="col">Last used by</th></tr></thead>
                             <tbody>
-                                @foreach (var secret in Workspace?.Secrets ?? [])
+                                @foreach (var secret in secrets.Rows)
                                 {
                                     <tr><td class="is-mono">@secret.Name</td><td>@secret.Scope</td><td class="is-num">v@(secret.Version)</td><td>@secret.RotatedDaysAgo d ago</td><td>@secret.LastUsedBy</td></tr>
                                 }
@@ -284,15 +344,24 @@
                 break;
 
             case "policy":
-                <article class="noe-card">
+                <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">Policy</h2></header>
                     <dl class="noe-settings__facts">
-                        <dt>Authority</dt><dd>@(_settings?.AuthorityMode.ToString() ?? "—")</dd>
-                        <dt>Auto-merge</dt><dd>@(_settings is null ? "—" : _settings.AutoMergeFrozen ? "Frozen" : _settings.AutoMergeEnabled ? "Enabled" : "Off")</dd>
-                        <dt>Protected paths</dt><dd class="noe-blz-mono">@string.Join(", ", _settings?.DefaultProtectedPaths ?? [])</dd>
+                        @if (authority)
+                        {
+                            <dt>Authority</dt><dd>@(_settings?.AuthorityMode.ToString() ?? "—")</dd>
+                        }
+                        @if (merge)
+                        {
+                            <dt>Auto-merge</dt><dd>@(_settings is null ? "—" : _settings.AutoMergeFrozen ? "Frozen" : _settings.AutoMergeEnabled ? "Enabled" : "Off")</dd>
+                        }
+                        @if (paths)
+                        {
+                            <dt>Protected paths</dt><dd class="noe-blz-mono">@string.Join(", ", _settings?.DefaultProtectedPaths ?? [])</dd>
+                        }
                     </dl>
                     <ul class="noe-settings__list" role="list">
-                        @foreach (var rule in Workspace?.PolicyRules ?? [])
+                        @foreach (var rule in rules.Rows)
                         {
                             <li class="noe-settings__row noe-blz-mono">@rule</li>
                         }
@@ -301,10 +370,10 @@
                 break;
 
             case "skills":
-                <article class="noe-card">
+                <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">Installed skills</h2></header>
                     <ul class="noe-settings__list" role="list">
-                        @foreach (var skill in Workspace?.Skills ?? [])
+                        @foreach (var skill in skills.Rows)
                         {
                             <li class="noe-settings__row">
                                 <span class="noe-settings__rowmain">
@@ -319,10 +388,10 @@
                 break;
 
             case "mcp":
-                <article class="noe-card">
+                <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">MCP servers</h2></header>
                     <ul class="noe-settings__list" role="list">
-                        @foreach (var server in Workspace?.McpServers ?? [])
+                        @foreach (var server in servers.Rows)
                         {
                             <li class="noe-settings__row" data-enabled="@(server.Enabled ? "true" : "false")">
                                 <span class="noe-settings__rowmain">
@@ -338,10 +407,10 @@
 
             case "members":
                 <div class="noe-settings__grid">
-                    <article class="noe-card">
+                    <article class="noe-card @(members.Show || invites.Show ? SearchHit : null)" hidden="@(!(members.Show || invites.Show))">
                         <header class="noe-card__header"><h2 class="noe-card__title">Members</h2></header>
                         <ul class="noe-settings__list" role="list">
-                            @foreach (var member in Workspace?.Members ?? [])
+                            @foreach (var member in members.Rows)
                             {
                                 <li class="noe-settings__row">
                                     <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(member.DisplayName)</span>
@@ -349,7 +418,7 @@
                                     <span class="noe-chip">@member.Role</span>
                                 </li>
                             }
-                            @foreach (var invite in Workspace?.Invites ?? [])
+                            @foreach (var invite in invites.Rows)
                             {
                                 <li class="noe-settings__row">
                                     <span class="noe-settings__rowmain"><strong>@invite.HandleOrEmail</strong><span class="noe-faint">Invited by @invite.CreatedBy</span></span>
@@ -358,10 +427,10 @@
                             }
                         </ul>
                     </article>
-                    <article class="noe-card">
+                    <article class="noe-card @(shares.Show ? SearchHit : null)" hidden="@(!shares.Show)">
                         <header class="noe-card__header"><h2 class="noe-card__title">Shares</h2></header>
                         <ul class="noe-settings__list" role="list">
-                            @foreach (var share in Workspace?.ShareLinks ?? [])
+                            @foreach (var share in shares.Rows)
                             {
                                 <li class="noe-settings__row" data-revoked="@(share.Revoked ? "true" : "false")">
                                     <span class="noe-settings__rowmain">
@@ -396,6 +465,21 @@
 
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Teams, NoeStateArea.Shell, NoeStateArea.Workboard };
 
+    private string _filter = string.Empty;
+    private Task? _searchData;
+    private bool Filtering => !string.IsNullOrWhiteSpace(_filter);
+    private string? SearchHit => Filtering ? "noe-search-hit" : null;
+    private bool Matches(string text) => text.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private (bool Show, IReadOnlyList<T> Rows) FilterRows<T>(IReadOnlyList<T>? rows, string heading, Func<T, string> describe)
+    {
+        if (Matches(heading))
+            return (true, rows ?? []);
+
+        var matches = rows?.Where(row => Matches(describe(row))).ToArray() ?? [];
+        return (matches.Length > 0, matches);
+    }
+
     private string _newTeam = string.Empty;
     private SubscriptionDraft? _sub;
     private readonly Dictionary<string, string> _defaults = new(StringComparer.Ordinal) { ["bot"] = "", ["coding"] = "", ["compaction"] = "" };
@@ -412,7 +496,6 @@
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private string Current => Sections.Any(s => s.Key == Tab) ? Tab! : "team";
-    private string SectionLabel => Sections.First(s => s.Key == Current).Label;
     private IReadOnlyList<TeamSubscriptionSummaryDto> Subscriptions => State.Catalog?.Subscriptions ?? [];
     private SeededWorkspaceDetail? Workspace => _workspace;
 
@@ -423,8 +506,8 @@
         SyncDefaults();
         switch (Current)
         {
-            case "voice" when _voice is null && State.Viewer is { } viewer && Optional<INoeVoiceCapabilityService>() is { } voice:
-                _voice = await voice.GetCapabilitiesAsync(viewer, State.FocusedProject?.BotThreadId);
+            case "voice":
+                await LoadVoiceAsync();
                 break;
             case "repositories" when _repoProject is null:
                 _repoProject = State.FocusedProject?.Slug ?? State.Projects.FirstOrDefault()?.Slug;
@@ -432,17 +515,38 @@
                     await State.FocusProjectAsync(_repoProject);
                 break;
             case "vault" or "policy" or "skills" or "mcp" or "members":
-                if (_workspace is null && Optional<INoeRichProjectionReader>() is { } rich)
-                    _workspace = rich.GetWorkspaceDetail();
-                if (_settings is null && State.Viewer is { } v && Optional<INoeProjectionReader>() is { } reader)
-                    _settings = await reader.GetSettingsPageAsync(v.WorkspaceId);
+                await LoadWorkspaceAsync();
                 break;
         }
     }
 
+    // Share the initial metadata load across keystrokes. Typing never changes the focused project.
+    private Task LoadSearchDataAsync() => Filtering
+        ? _searchData ??= LoadMetadataAsync()
+        : Task.CompletedTask;
+
+    private async Task LoadMetadataAsync()
+    {
+        await LoadWorkspaceAsync();
+        await LoadVoiceAsync();
+    }
+
+    private async Task LoadWorkspaceAsync()
+    {
+        if (_settings is null && State.Viewer is { } viewer && Optional<INoeProjectionReader>() is { } reader)
+            _settings = await reader.GetSettingsPageAsync(viewer.WorkspaceId);
+        _workspace ??= Optional<INoeRichProjectionReader>()?.GetWorkspaceDetail();
+    }
+
+    private async Task LoadVoiceAsync()
+    {
+        if (_voice is null && State.Viewer is { } viewer && Optional<INoeVoiceCapabilityService>() is { } voice)
+            _voice = await voice.GetCapabilitiesAsync(viewer, State.FocusedProject?.BotThreadId);
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Current == "voice" && _browserStt is null)
+        if ((Current == "voice" || Filtering) && _browserStt is null)
         {
             var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
             if (probe is not null)
