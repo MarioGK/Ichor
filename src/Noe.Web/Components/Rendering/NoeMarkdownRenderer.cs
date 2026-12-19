@@ -1,5 +1,4 @@
 using Markdig;
-using Markdig.Renderers;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -34,51 +33,85 @@ public static class NoeMarkdownRenderer
         var document = Markdown.Parse(markdown, Pipeline);
         SanitizeLinks(document);
 
-        using var writer = new StringWriter();
-        var renderer = new HtmlRenderer(writer);
-        Pipeline.Setup(renderer);
-        renderer.Render(document);
-        writer.Flush();
-        return writer.ToString();
+        // Uses Markdig's built-in pooled HtmlRenderer + StringWriter cache attached to Pipeline.
+        return Markdown.ToHtml(document, Pipeline);
     }
 
     public static MarkupString RenderToMarkupString(string? markdown) =>
         new(RenderToHtml(markdown));
 
-    private static void SanitizeLinks(MarkdownDocument document)
-    {
-        foreach (var link in document.Descendants<LinkInline>())
-        {
-            var sanitized = NoeDisplayHelpers.SanitizeUrl(link.Url);
-            if (sanitized is null)
-            {
-                link.Url = "#";
-                continue;
-            }
+    private static void SanitizeLinks(MarkdownDocument document) =>
+        SanitizeBlock(document);
 
-            link.Url = sanitized;
-            if (!link.IsImage && IsExternalHttpLink(sanitized))
+    private static void SanitizeBlock(ContainerBlock container)
+    {
+        int count = container.Count;
+        for (int i = 0; i < count; i++)
+        {
+            Block block = container[i];
+            if (block is ContainerBlock nested)
             {
-                var attrs = link.GetAttributes();
-                attrs.AddPropertyIfNotExist("rel", "noopener noreferrer");
+                SanitizeBlock(nested);
+            }
+            else if (block is LeafBlock { Inline: { } inline })
+            {
+                SanitizeInline(inline);
             }
         }
+    }
 
-        foreach (var autoLink in document.Descendants<AutolinkInline>())
+    private static void SanitizeInline(ContainerInline container)
+    {
+        for (Inline? child = container.FirstChild; child is not null; child = child.NextSibling)
         {
-            var sanitized = NoeDisplayHelpers.SanitizeUrl(autoLink.Url);
-            if (sanitized is null)
+            if (child is LinkInline link)
             {
-                autoLink.Url = "#";
-                continue;
+                SanitizeLinkInline(link);
+                if (link.FirstChild is not null)
+                    SanitizeInline(link);
             }
+            else if (child is AutolinkInline autoLink)
+            {
+                SanitizeAutolinkInline(autoLink);
+            }
+            else if (child is ContainerInline nested)
+            {
+                SanitizeInline(nested);
+            }
+        }
+    }
 
-            autoLink.Url = sanitized;
-            if (IsExternalHttpLink(sanitized))
-            {
-                var attrs = autoLink.GetAttributes();
-                attrs.AddPropertyIfNotExist("rel", "noopener noreferrer");
-            }
+    private static void SanitizeLinkInline(LinkInline link)
+    {
+        var sanitized = NoeDisplayHelpers.SanitizeUrl(link.Url);
+        if (sanitized is null)
+        {
+            link.Url = "#";
+            return;
+        }
+
+        link.Url = sanitized;
+        if (!link.IsImage && IsExternalHttpLink(sanitized))
+        {
+            var attrs = link.GetAttributes();
+            attrs.AddPropertyIfNotExist("rel", "noopener noreferrer");
+        }
+    }
+
+    private static void SanitizeAutolinkInline(AutolinkInline autoLink)
+    {
+        var sanitized = NoeDisplayHelpers.SanitizeUrl(autoLink.Url);
+        if (sanitized is null)
+        {
+            autoLink.Url = "#";
+            return;
+        }
+
+        autoLink.Url = sanitized;
+        if (IsExternalHttpLink(sanitized))
+        {
+            var attrs = autoLink.GetAttributes();
+            attrs.AddPropertyIfNotExist("rel", "noopener noreferrer");
         }
     }
 

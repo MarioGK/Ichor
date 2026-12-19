@@ -21,6 +21,15 @@ public sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
         _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
     }
 
+    private PooledByteBufferWriter(bool rentBuffer)
+    {
+        if (rentBuffer)
+            _buffer = ArrayPool<byte>.Shared.Rent(1024);
+    }
+
+    /// <summary>Creates a reusable writer with no initial rented array; call <see cref="Prepare"/> before writing.</summary>
+    internal static PooledByteBufferWriter CreateReusable() => new(rentBuffer: false);
+
     public int WrittenCount => _written;
 
     public ReadOnlySpan<byte> WrittenSpan => Buffer.AsSpan(0, _written);
@@ -28,6 +37,36 @@ public sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
     public ReadOnlyMemory<byte> WrittenMemory => Buffer.AsMemory(0, _written);
 
     public void Clear() => _written = 0;
+
+    /// <summary>Resets the write cursor and ensures a rented buffer of at least <paramref name="initialCapacity"/> bytes.</summary>
+    internal void Prepare(int initialCapacity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(initialCapacity);
+        _written = 0;
+
+        byte[]? buffer = _buffer;
+        if (buffer is null)
+        {
+            _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        }
+        else if (buffer.Length < initialCapacity)
+        {
+            _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>Resets the write cursor and returns the backing array to the pool if it exceeds <paramref name="maxRetainedCapacity"/>.</summary>
+    internal void ResetOrShed(int maxRetainedCapacity)
+    {
+        _written = 0;
+        byte[]? buffer = _buffer;
+        if (buffer is not null && buffer.Length > maxRetainedCapacity)
+        {
+            _buffer = null;
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
 
     public void Advance(int count)
     {
@@ -67,7 +106,11 @@ public sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
     }
 
     /// <summary>Copies the written bytes into a new exact-size array (for long-lived immutable caching).</summary>
-    public byte[] ToArray() => WrittenSpan.ToArray();
+    public byte[] ToArray()
+    {
+        ReadOnlySpan<byte> span = WrittenSpan;
+        return span.IsEmpty ? [] : span.ToArray();
+    }
 
     public void Dispose()
     {
