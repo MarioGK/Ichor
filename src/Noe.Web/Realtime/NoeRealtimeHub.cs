@@ -1,0 +1,257 @@
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
+using Noe.Primitives;
+
+namespace Noe.Web.Realtime;
+
+/// <summary>Answer of <see cref="NoeRealtimeHub.Heartbeat"/>.</summary>
+/// <param name="ServerUtc">The server clock.</param>
+/// <param name="HeadSequence">The newest committed stream sequence (<see cref="INoeRealtimeBroker.CurrentHeadSequence"/>).</param>
+/// <param name="SubscriptionId">The connection's live stream, if one is running.</param>
+/// <param name="LastSequence">The last committed sequence that stream delivered (the resume cursor).</param>
+public sealed record NoeRealtimeHeartbeat(DateTimeOffset ServerUtc, long HeadSequence, string? SubscriptionId, long? LastSequence);
+
+/// <summary>
+/// Authenticated SignalR hub at <see cref="DefaultPath"/>. A connection without a viewer (see
+/// <see cref="NoeCircuitContext"/>) is aborted in <see cref="OnConnectedAsync"/>. Each connection runs at most one
+/// <see cref="StreamEvents"/> server-to-client stream over a broker subscription; <see cref="SetFocus"/> retargets it
+/// without reconnecting, and the subscription is disposed when the stream ends or the connection drops.
+/// </summary>
+public sealed partial class NoeRealtimeHub(
+    INoeRealtimeBroker broker,
+    NoeCircuitContext circuit,
+    TimeProvider timeProvider,
+    IOptions<NoeRealtimeOptions> options,
+    ILogger<NoeRealtimeHub>? logger = null) : Hub
+{
+    public const string DefaultPath = "/hubs/noe";
+
+    public const string UnauthorizedMessage = "unauthorized";
+
+    internal static readonly object StateKey = new();
+
+    private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
+
+    public override async Task OnConnectedAsync()
+    {
+        HttpContext? http = Context.GetHttpContext();
+        ViewerContext? viewer = http is null ? null : await circuit.CaptureAsync(http, Context.ConnectionAborted).ConfigureAwait(false);
+        if (viewer is null)
+        {
+            Log.Rejected(_logger, Context.ConnectionId);
+            Context.Abort();
+            throw new HubException(UnauthorizedMessage);
+        }
+
+        Context.Items[StateKey] = new ConnectionState(circuit);
+        await base.OnConnectedAsync().ConfigureAwait(false);
+    }
+
+    public override async Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (Context.Items.TryGetValue(StateKey, out object? value) && value is ConnectionState state)
+        {
+            Context.Items.Remove(StateKey);
+            if (state.Close() is { } subscription)
+                await subscription.DisposeAsync().ConfigureAwait(false);
+        }
+
+        await base.OnDisconnectedAsync(exception).ConfigureAwait(false);
+    }
+
+    /// <summary>Moves the connection's stream to another project / thread (both optional) without reconnecting.</summary>
+    public async Task SetFocus(string? projectId, string? threadId)
+    {
+        ConnectionState state = RequireState();
+        await RequireViewerAsync(state, Context.ConnectionAborted).ConfigureAwait(false);
+        ProjectId? project = ParseProject(projectId);
+        ThreadId? thread = ParseThread(threadId);
+        if (state.SetFocus(project, thread) is { } subscription)
+            await subscription.UpdateFocusAsync(project, thread, Context.ConnectionAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>Server clock and stream head, for liveness and drift checks.</summary>
+    public NoeRealtimeHeartbeat Heartbeat()
+    {
+        ConnectionState state = RequireState();
+        if (state.Circuit.IsRevoked)
+            Unauthorized();
+        INoeRealtimeSubscription? subscription = state.Subscription;
+        return new NoeRealtimeHeartbeat(timeProvider.GetUtcNow(), broker.CurrentHeadSequence, subscription?.SubscriptionId, subscription?.LastSequence);
+    }
+
+    /// <summary>
+    /// Streams the viewer's workspace events (plus thread-scoped events of the focused thread), first replaying committed
+    /// events after <paramref name="fromSequence"/> when given. Starting a new stream ends the connection's previous one.
+    /// </summary>
+    public async IAsyncEnumerable<NoeRealtimeEvent> StreamEvents(
+        long? fromSequence,
+        string? projectId,
+        string? threadId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        ConnectionState state = RequireState();
+        ViewerContext viewer = await RequireViewerAsync(state, cancellationToken).ConfigureAwait(false);
+        ProjectId? project = ParseProject(projectId);
+        ThreadId? thread = ParseThread(threadId);
+        state.SetFocus(project, thread);
+
+        INoeRealtimeSubscription subscription = await broker.SubscribeAsync(
+            new NoeRealtimeSubscriptionFilter(viewer.WorkspaceId, viewer.UserId, project, thread, fromSequence),
+            cancellationToken).ConfigureAwait(false);
+        if (state.Attach(subscription) is { } previous)
+            await previous.DisposeAsync().ConfigureAwait(false);
+
+        using var stream = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        HubCallerContext connection = Context;
+        Task revalidation = RevalidateAsync(state, connection, options.Value.RevalidateInterval, stream);
+        try
+        {
+            await foreach (NoeRealtimeEvent evt in subscription.ReadAllAsync(stream.Token).ConfigureAwait(false))
+                yield return evt;
+        }
+        finally
+        {
+            await stream.CancelAsync().ConfigureAwait(false);
+            await revalidation.ConfigureAwait(false);
+            state.Detach(subscription);
+            await subscription.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task RevalidateAsync(ConnectionState state, HubCallerContext connection, TimeSpan interval, CancellationTokenSource stream)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(interval, timeProvider);
+            while (await timer.WaitForNextTickAsync(stream.Token).ConfigureAwait(false))
+            {
+                if (await state.Circuit.RefreshAndValidateAsync(stream.Token).ConfigureAwait(false) is null)
+                {
+                    Log.Revoked(_logger, connection.ConnectionId);
+                    await stream.CancelAsync().ConfigureAwait(false);
+                    connection.Abort();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The stream ended.
+        }
+    }
+
+    private ConnectionState RequireState()
+    {
+        if (Context.Items.TryGetValue(StateKey, out object? value) && value is ConnectionState state)
+            return state;
+        Unauthorized();
+        return null!;
+    }
+
+    private async ValueTask<ViewerContext> RequireViewerAsync(ConnectionState state, CancellationToken ct)
+    {
+        if (state.Circuit.IsRevoked)
+        {
+            Context.Abort();
+            Unauthorized();
+        }
+
+        if (await state.Circuit.RefreshAndValidateAsync(ct).ConfigureAwait(false) is { } viewer)
+            return viewer;
+        Log.Revoked(_logger, Context.ConnectionId);
+        Context.Abort();
+        Unauthorized();
+        return null!;
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static void Unauthorized() => throw new HubException(UnauthorizedMessage);
+
+    private static ProjectId? ParseProject(string? value) =>
+        Primitives.ProjectId.TryParse(value, out ProjectId id) ? id : null;
+
+    private static ThreadId? ParseThread(string? value) =>
+        Primitives.ThreadId.TryParse(value, out ThreadId id) ? id : null;
+
+    private static partial class Log
+    {
+        [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Realtime hub connection {ConnectionId} rejected: no authenticated viewer.")]
+        public static partial void Rejected(ILogger logger, string connectionId);
+
+        [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Realtime hub connection {ConnectionId} aborted: the viewer failed revalidation.")]
+        public static partial void Revoked(ILogger logger, string connectionId);
+    }
+
+    /// <summary>Per-connection state kept in <see cref="HubCallerContext.Items"/> (invocations and the stream run concurrently).</summary>
+    internal sealed class ConnectionState(NoeCircuitContext circuit)
+    {
+        private readonly Lock _lock = new();
+        private INoeRealtimeSubscription? _subscription;
+        private bool _closed;
+
+        public NoeCircuitContext Circuit { get; } = circuit;
+
+        public ProjectId? FocusedProjectId { get; private set; }
+
+        public ThreadId? FocusedThreadId { get; private set; }
+
+        public INoeRealtimeSubscription? Subscription
+        {
+            get
+            {
+                lock (_lock)
+                    return _subscription;
+            }
+        }
+
+        public INoeRealtimeSubscription? SetFocus(ProjectId? project, ThreadId? thread)
+        {
+            lock (_lock)
+            {
+                FocusedProjectId = project;
+                FocusedThreadId = thread;
+                return _subscription;
+            }
+        }
+
+        /// <summary>Installs the connection's live stream; returns the one it replaces (or the new one if closed).</summary>
+        public INoeRealtimeSubscription? Attach(INoeRealtimeSubscription subscription)
+        {
+            lock (_lock)
+            {
+                if (_closed)
+                    return subscription;
+                INoeRealtimeSubscription? previous = _subscription;
+                _subscription = subscription;
+                return previous;
+            }
+        }
+
+        public void Detach(INoeRealtimeSubscription subscription)
+        {
+            lock (_lock)
+            {
+                if (ReferenceEquals(_subscription, subscription))
+                    _subscription = null;
+            }
+        }
+
+        public INoeRealtimeSubscription? Close()
+        {
+            lock (_lock)
+            {
+                _closed = true;
+                INoeRealtimeSubscription? current = _subscription;
+                _subscription = null;
+                return current;
+            }
+        }
+    }
+}
