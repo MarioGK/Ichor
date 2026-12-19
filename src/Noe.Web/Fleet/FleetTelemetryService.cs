@@ -12,6 +12,12 @@ public sealed class FleetTelemetryService
 {
     private const string LocalId = "local";
     private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromMinutes(2);
+    private static readonly Lock CpuLock = new();
+    private static long _lastCpuTotal;
+    private static long _lastCpuIdle;
+    private static long _lastCpuSampleMs;
+    private static double _lastCpuPercent;
+    private static bool _hasCpuBaseline;
     private readonly SqliteLiveWorkspaceStore _store;
     private readonly INoeRealtimeBroker? _broker;
     private readonly Dictionary<WorkspaceId, DateTimeOffset> _lastHeartbeatPublish = new();
@@ -263,10 +269,52 @@ public sealed class FleetTelemetryService
 
     private static async Task<double> SampleCpuAsync(CancellationToken ct)
     {
-        if (!OperatingSystem.IsLinux() || ReadCpu() is not { } start) return 0;
-        await Task.Delay(100, ct);
-        if (ReadCpu() is not { } end || end.Total <= start.Total) return 0;
-        return Math.Clamp(100d * (1 - (double)(end.Idle - start.Idle) / (end.Total - start.Total)), 0, 100);
+        if (!OperatingSystem.IsLinux()) return 0;
+        long nowMs = Environment.TickCount64;
+        lock (CpuLock)
+        {
+            if (_hasCpuBaseline && nowMs - _lastCpuSampleMs < 500)
+                return _lastCpuPercent;
+        }
+
+        if (ReadCpu() is not { } current) return 0;
+
+        lock (CpuLock)
+        {
+            if (_hasCpuBaseline)
+            {
+                if (current.Total > _lastCpuTotal)
+                {
+                    _lastCpuPercent = Math.Clamp(
+                        100d * (1 - (double)(current.Idle - _lastCpuIdle) / (current.Total - _lastCpuTotal)), 0, 100);
+                    _lastCpuTotal = current.Total;
+                    _lastCpuIdle = current.Idle;
+                }
+                _lastCpuSampleMs = nowMs;
+                return _lastCpuPercent;
+            }
+        }
+
+        // Cold first sample only: brief 25 ms delta so the first snapshot is immediately meaningful.
+        await Task.Delay(25, ct);
+        var end = ReadCpu();
+        lock (CpuLock)
+        {
+            if (end is { } e && e.Total > current.Total)
+            {
+                _lastCpuPercent = Math.Clamp(100d * (1 - (double)(e.Idle - current.Idle) / (e.Total - current.Total)), 0, 100);
+                _lastCpuTotal = e.Total;
+                _lastCpuIdle = e.Idle;
+            }
+            else
+            {
+                _lastCpuTotal = current.Total;
+                _lastCpuIdle = current.Idle;
+            }
+            _lastCpuSampleMs = Environment.TickCount64;
+            _hasCpuBaseline = true;
+            return _lastCpuPercent;
+        }
 
         static (long Total, long Idle)? ReadCpu()
         {
