@@ -1,8 +1,12 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Queues;
 using Noe.Data.Writers;
@@ -72,7 +76,9 @@ public static class QueueSqlStatements
           ORDER BY q.priority DESC, q.seq ASC
           LIMIT @batch
         )
-        RETURNING *;
+        RETURNING id, seq, priority, ordering_key, idempotency_key,
+                  payload_json, payload_digest, attempts, max_attempts,
+                  authority_term, actor_user_id, run_as, correlation_id;
         """;
 
     public const string Ack = """
@@ -235,8 +241,28 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     private const int LeaseTokenTimeShift = 20;
     private const long LeaseTokenBlockSize = 65_536L;
     private const long MaxShiftableTimeMs = (long.MaxValue - LeaseTokenBlockSize) >> LeaseTokenTimeShift;
+    private const int PayloadUtf8StackAllocThreshold = 512;
+    private const int PayloadUtf8SinglePassMaxChars = 169; // UTF8Encoding.GetMaxByteCount(169) == 510 <= 512
+    private const int MaxCachedQueueTopics = 256;
+
+    // Compile-time ordinals matching QueueSqlStatements.Dequeue RETURNING projection.
+    private const int DequeueOrdId = 0;
+    private const int DequeueOrdSeq = 1;
+    private const int DequeueOrdPriority = 2;
+    private const int DequeueOrdOrderingKey = 3;
+    private const int DequeueOrdIdempotencyKey = 4;
+    private const int DequeueOrdPayloadJson = 5;
+    private const int DequeueOrdPayloadDigest = 6;
+    private const int DequeueOrdAttempts = 7;
+    private const int DequeueOrdMaxAttempts = 8;
+    private const int DequeueOrdAuthorityTerm = 9;
+    private const int DequeueOrdActorUserId = 10;
+    private const int DequeueOrdRunAs = 11;
+    private const int DequeueOrdCorrelationId = 12;
+
     private static readonly byte[] LeaseTokenMetaDigest = new byte[32];
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly ConcurrentDictionary<(string Queue, QueueLane Lane), TopicKey> QueueTopicCache = new();
 
     private readonly ISqliteWriteExecutor _writeExecutor;
     private readonly ICommitNotifier _commitNotifier;
@@ -248,6 +274,7 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     private readonly Lock _leaseTokenLock = new();
     private readonly SemaphoreSlim _leaseTokenReserveGate = new(1, 1);
     private readonly IDisposable _deadlineRegistration;
+    private readonly ConditionalWeakTable<DbConnection, SqliteQueueCommandCache> _commandCaches = new();
 
     private long _seq;
     private bool _seqInitialized;
@@ -282,7 +309,19 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     public static TopicKey QueueTopic(QueueName queue, QueueLane lane)
     {
         ValidateQueueName(queue);
-        return new TopicKey($"queue:{queue.Value}:{LaneToDb(lane)}");
+        var key = (queue.Value, lane);
+        if (QueueTopicCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var topic = new TopicKey($"queue:{queue.Value}:{LaneToDb(lane)}");
+        if (QueueTopicCache.Count < MaxCachedQueueTopics)
+        {
+            QueueTopicCache.TryAdd(key, topic);
+        }
+
+        return topic;
     }
 
     public void Dispose()
@@ -290,8 +329,17 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             _deadlineRegistration.Dispose();
+            foreach (var (_, cache) in _commandCaches)
+            {
+                cache.Dispose();
+            }
+
+            _commandCaches.Clear();
         }
     }
+
+    private SqliteQueueCommandCache GetCommandCache(DbConnection connection) =>
+        _commandCaches.GetOrCreateValue(connection);
 
     public async ValueTask SeedDeadlinesAsync(CancellationToken ct = default)
     {
@@ -486,40 +534,9 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         ArgumentNullException.ThrowIfNull(lease);
 
         var (acked, futureDeadline) = await _writeExecutor.ExecuteAsync(
-            async (unit, token) =>
-            {
-                long nowMs = NowMs();
-                QueueName queue;
-                string? orderingKey;
-
-                await using (var cmd = unit.Connection.CreateCommand())
-                {
-                    cmd.Transaction = unit.Transaction;
-                    cmd.CommandText = QueueSqlStatements.Ack;
-                    AddParam(cmd, "@now", nowMs);
-                    AddParam(cmd, "@id", lease.Id);
-                    AddParam(cmd, "@token", lease.LeaseToken);
-
-                    await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false))
-                    {
-                        return (false, ((long DeadlineMs, TopicKey Topic)?)null);
-                    }
-
-                    queue = new QueueName(reader.GetString(1));
-                    orderingKey = reader.IsDBNull(2) ? null : reader.GetString(2);
-                }
-
-                (long DeadlineMs, TopicKey Topic)? deadline = null;
-                if (orderingKey is not null)
-                {
-                    var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, token)
-                        .ConfigureAwait(false);
-                    deadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
-                }
-
-                return (true, deadline);
-            },
+            (unit, token) => unit.Connection is SqliteConnection
+                ? ValueTask.FromResult(AckCoreSync(unit, lease, token))
+                : AckCoreAsync(unit, lease, token),
             ct).ConfigureAwait(false);
 
         if (futureDeadline is { } scheduled)
@@ -528,6 +545,113 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         }
 
         return acked;
+    }
+
+    private (bool Acked, (long DeadlineMs, TopicKey Topic)? FutureDeadline) AckCoreSync(
+        IWriteUnit unit,
+        QueueLease lease,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        long nowMs = NowMs();
+        QueueName queue;
+        string? orderingKey;
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentAck(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(nowMs, lease.Id, lease.LeaseToken);
+
+            using var reader = cached.Command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return (false, null);
+            }
+
+            queue = new QueueName(reader.GetString(1));
+            orderingKey = reader.IsDBNull(2) ? null : reader.GetString(2);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnAck(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+
+        (long DeadlineMs, TopicKey Topic)? deadline = null;
+        if (orderingKey is not null)
+        {
+            var head = QueryEligibleGroupHeadSync(cache, unit.Connection, unit.Transaction, queue, orderingKey);
+            deadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
+        }
+
+        return (true, deadline);
+    }
+
+    private async ValueTask<(bool Acked, (long DeadlineMs, TopicKey Topic)? FutureDeadline)> AckCoreAsync(
+        IWriteUnit unit,
+        QueueLease lease,
+        CancellationToken ct)
+    {
+        long nowMs = NowMs();
+        QueueName queue;
+        string? orderingKey;
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentAck(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(nowMs, lease.Id, lease.LeaseToken);
+
+            await using var reader = await cached.Command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return (false, null);
+            }
+
+            queue = new QueueName(reader.GetString(1));
+            orderingKey = reader.IsDBNull(2) ? null : reader.GetString(2);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnAck(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+
+        (long DeadlineMs, TopicKey Topic)? deadline = null;
+        if (orderingKey is not null)
+        {
+            var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, ct)
+                .ConfigureAwait(false);
+            deadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
+        }
+
+        return (true, deadline);
     }
 
     public async ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct)
@@ -539,63 +663,9 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         string formattedError = FormatFailure(failure);
 
         var (outcome, futureDeadline) = await _writeExecutor.ExecuteAsync(
-            async (unit, token) =>
-            {
-                long nowMs = NowMs();
-                long visibleAtMs = checked(nowMs + backoffMs);
-                string newStatus;
-                QueueName queue;
-                QueueLane lane;
-                string? orderingKey;
-
-                await using (var cmd = unit.Connection.CreateCommand())
-                {
-                    cmd.Transaction = unit.Transaction;
-                    cmd.CommandText = QueueSqlStatements.Nack;
-                    AddParam(cmd, "@permanent", failure.Permanent ? 1 : 0);
-                    AddParam(cmd, "@visible_at_ms", visibleAtMs);
-                    AddParam(cmd, "@error", formattedError);
-                    AddParam(cmd, "@now", nowMs);
-                    AddParam(cmd, "@id", lease.Id);
-                    AddParam(cmd, "@token", lease.LeaseToken);
-
-                    await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false))
-                    {
-                        return (NackOutcome.LeaseLost, ((long DeadlineMs, TopicKey Topic)?)null);
-                    }
-
-                    newStatus = reader.GetString(1);
-                    queue = new QueueName(reader.GetString(2));
-                    lane = LaneFromDb(reader.GetString(3));
-                    orderingKey = reader.IsDBNull(4) ? null : reader.GetString(4);
-                }
-
-                bool deadLettered = string.Equals(newStatus, "dead", StringComparison.Ordinal);
-                NackOutcome nackOutcome = deadLettered ? NackOutcome.DeadLettered : NackOutcome.Requeued;
-
-                if (orderingKey is not null)
-                {
-                    var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, token)
-                        .ConfigureAwait(false);
-                    var headDeadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
-                    return (nackOutcome, headDeadline);
-                }
-
-                if (deadLettered)
-                {
-                    return (NackOutcome.DeadLettered, ((long DeadlineMs, TopicKey Topic)?)null);
-                }
-
-                var topic = QueueTopic(queue, lane);
-                if (visibleAtMs <= nowMs)
-                {
-                    RegisterTopic(unit, topic);
-                    return (NackOutcome.Requeued, ((long DeadlineMs, TopicKey Topic)?)null);
-                }
-
-                return (NackOutcome.Requeued, ((long DeadlineMs, TopicKey Topic)?)(visibleAtMs, topic));
-            },
+            (unit, token) => unit.Connection is SqliteConnection
+                ? ValueTask.FromResult(NackCoreSync(unit, lease, failure.Permanent, backoffMs, formattedError, token))
+                : NackCoreAsync(unit, lease, failure.Permanent, backoffMs, formattedError, token),
             ct).ConfigureAwait(false);
 
         if (futureDeadline is { } deadline)
@@ -604,6 +674,159 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         }
 
         return outcome;
+    }
+
+    private (NackOutcome Outcome, (long DeadlineMs, TopicKey Topic)? FutureDeadline) NackCoreSync(
+        IWriteUnit unit,
+        QueueLease lease,
+        bool permanent,
+        long backoffMs,
+        string formattedError,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        long nowMs = NowMs();
+        long visibleAtMs = checked(nowMs + backoffMs);
+        string newStatus;
+        QueueName queue;
+        QueueLane lane;
+        string? orderingKey;
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentNack(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(permanent, visibleAtMs, formattedError, nowMs, lease.Id, lease.LeaseToken);
+
+            using var reader = cached.Command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return (NackOutcome.LeaseLost, null);
+            }
+
+            newStatus = reader.GetString(1);
+            queue = new QueueName(reader.GetString(2));
+            lane = LaneFromDb(reader.GetString(3));
+            orderingKey = reader.IsDBNull(4) ? null : reader.GetString(4);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnNack(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+
+        bool deadLettered = string.Equals(newStatus, "dead", StringComparison.Ordinal);
+        NackOutcome nackOutcome = deadLettered ? NackOutcome.DeadLettered : NackOutcome.Requeued;
+
+        if (orderingKey is not null)
+        {
+            var head = QueryEligibleGroupHeadSync(cache, unit.Connection, unit.Transaction, queue, orderingKey);
+            var headDeadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
+            return (nackOutcome, headDeadline);
+        }
+
+        if (deadLettered)
+        {
+            return (NackOutcome.DeadLettered, null);
+        }
+
+        var topic = QueueTopic(queue, lane);
+        if (visibleAtMs <= nowMs)
+        {
+            RegisterTopic(unit, topic);
+            return (NackOutcome.Requeued, null);
+        }
+
+        return (NackOutcome.Requeued, (visibleAtMs, topic));
+    }
+
+    private async ValueTask<(NackOutcome Outcome, (long DeadlineMs, TopicKey Topic)? FutureDeadline)> NackCoreAsync(
+        IWriteUnit unit,
+        QueueLease lease,
+        bool permanent,
+        long backoffMs,
+        string formattedError,
+        CancellationToken ct)
+    {
+        long nowMs = NowMs();
+        long visibleAtMs = checked(nowMs + backoffMs);
+        string newStatus;
+        QueueName queue;
+        QueueLane lane;
+        string? orderingKey;
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentNack(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(permanent, visibleAtMs, formattedError, nowMs, lease.Id, lease.LeaseToken);
+
+            await using var reader = await cached.Command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return (NackOutcome.LeaseLost, null);
+            }
+
+            newStatus = reader.GetString(1);
+            queue = new QueueName(reader.GetString(2));
+            lane = LaneFromDb(reader.GetString(3));
+            orderingKey = reader.IsDBNull(4) ? null : reader.GetString(4);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnNack(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+
+        bool deadLettered = string.Equals(newStatus, "dead", StringComparison.Ordinal);
+        NackOutcome nackOutcome = deadLettered ? NackOutcome.DeadLettered : NackOutcome.Requeued;
+
+        if (orderingKey is not null)
+        {
+            var head = await QueryEligibleGroupHeadAsync(unit.Connection, unit.Transaction, queue, orderingKey, ct)
+                .ConfigureAwait(false);
+            var headDeadline = HandleEligibleGroupHead(unit, queue, head, nowMs);
+            return (nackOutcome, headDeadline);
+        }
+
+        if (deadLettered)
+        {
+            return (NackOutcome.DeadLettered, null);
+        }
+
+        var topic = QueueTopic(queue, lane);
+        if (visibleAtMs <= nowMs)
+        {
+            RegisterTopic(unit, topic);
+            return (NackOutcome.Requeued, null);
+        }
+
+        return (NackOutcome.Requeued, (visibleAtMs, topic));
     }
 
     public async ValueTask<bool> ExtendAsync(QueueLease lease, TimeSpan visibility, CancellationToken ct)
@@ -617,23 +840,9 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         long visibilityMs = ToPositiveMilliseconds(visibility);
 
         var (extended, leaseExpiresMs) = await _writeExecutor.ExecuteAsync(
-            async (unit, token) =>
-            {
-                long nowMs = NowMs();
-                long expiresMs = checked(nowMs + visibilityMs);
-
-                await using var cmd = unit.Connection.CreateCommand();
-                cmd.Transaction = unit.Transaction;
-                cmd.CommandText = QueueSqlStatements.Extend;
-                AddParam(cmd, "@lease_expires_ms", expiresMs);
-                AddParam(cmd, "@now", nowMs);
-                AddParam(cmd, "@id", lease.Id);
-                AddParam(cmd, "@token", lease.LeaseToken);
-
-                object? returned = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                bool ok = returned is not null && returned is not DBNull;
-                return (ok, expiresMs);
-            },
+            (unit, token) => unit.Connection is SqliteConnection
+                ? ValueTask.FromResult(ExtendCoreSync(unit, lease, visibilityMs, token))
+                : ExtendCoreAsync(unit, lease, visibilityMs, token),
             ct).ConfigureAwait(false);
 
         if (extended)
@@ -642,6 +851,84 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         }
 
         return extended;
+    }
+
+    private (bool Extended, long LeaseExpiresMs) ExtendCoreSync(
+        IWriteUnit unit,
+        QueueLease lease,
+        long visibilityMs,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        long nowMs = NowMs();
+        long expiresMs = checked(nowMs + visibilityMs);
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentExtend(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(expiresMs, nowMs, lease.Id, lease.LeaseToken);
+
+            using var reader = cached.Command.ExecuteReader();
+            bool ok = reader.Read() && !reader.IsDBNull(0);
+            return (ok, expiresMs);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnExtend(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+    }
+
+    private async ValueTask<(bool Extended, long LeaseExpiresMs)> ExtendCoreAsync(
+        IWriteUnit unit,
+        QueueLease lease,
+        long visibilityMs,
+        CancellationToken ct)
+    {
+        long nowMs = NowMs();
+        long expiresMs = checked(nowMs + visibilityMs);
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentExtend(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(expiresMs, nowMs, lease.Id, lease.LeaseToken);
+
+            await using var reader = await cached.Command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            bool ok = await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0);
+            return (ok, expiresMs);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnExtend(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
     }
 
     public async ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct)
@@ -1068,14 +1355,17 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     {
         long nowMs = NowMs();
         long visibleAtMs = request.NotBefore?.ToUnixTimeMilliseconds() ?? nowMs;
-        byte[] digestBytes = SHA256.HashData(Utf8.GetBytes(request.PayloadJson));
+        Span<byte> digestBytes = stackalloc byte[SHA256.HashSizeInBytes];
+        ComputePayloadDigest(request.PayloadJson, digestBytes);
         var digest = DigestFromBytes(digestBytes);
+
+        var cache = GetCommandCache(unit.Connection);
 
         // If an idempotency key is provided, first check active dedupe_receipts
         // (covers completed/cancelled rows that were already purged from queue_items).
         if (request.IdempotencyKey is not null)
         {
-            var receiptResult = CheckActiveDedupeReceipt(unit, queue, request, digestBytes, digest, nowMs, throwOnConflict);
+            var receiptResult = CheckActiveDedupeReceipt(cache, unit, queue, request, digestBytes, digest, nowMs, throwOnConflict);
             if (receiptResult is not null)
             {
                 return (receiptResult, null);
@@ -1085,27 +1375,28 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         long seq = NextSeq(unit.Connection, unit.Transaction);
         string laneDb = LaneToDb(request.Lane);
 
-        using (var cmd = unit.Connection.CreateCommand())
+        var cachedEnqueue = cache.RentEnqueue(unit.Connection, unit.Transaction);
+        bool returnEnqueueToCache = true;
+        try
         {
-            cmd.Transaction = unit.Transaction;
-            cmd.CommandText = QueueSqlStatements.Enqueue;
-            AddParam(cmd, "@seq", seq);
-            AddParam(cmd, "@q", queue.Value);
-            AddParam(cmd, "@lane", laneDb);
-            AddParam(cmd, "@prio", request.Priority);
-            AddParam(cmd, "@okey", (object?)request.OrderingKey ?? DBNull.Value);
-            AddParam(cmd, "@idem", (object?)request.IdempotencyKey ?? DBNull.Value);
-            AddParam(cmd, "@payload", request.PayloadJson);
-            AddParam(cmd, "@digest", digestBytes);
-            AddParam(cmd, "@visible", visibleAtMs);
-            AddParam(cmd, "@max", request.MaxAttempts);
-            AddParam(cmd, "@term", request.AuthorityTerm.Value);
-            AddParam(cmd, "@actor", request.ActorUserId is { } actor ? actor.Value : DBNull.Value);
-            AddParam(cmd, "@runAs", (object?)request.RunAs ?? DBNull.Value);
-            AddParam(cmd, "@corr", (object?)request.CorrelationId ?? DBNull.Value);
-            AddParam(cmd, "@now", nowMs);
+            cachedEnqueue.Bind(
+                seq: seq,
+                queueName: queue.Value,
+                laneDb: laneDb,
+                priority: request.Priority,
+                orderingKey: request.OrderingKey,
+                idempotencyKey: request.IdempotencyKey,
+                payloadJson: request.PayloadJson,
+                digestBytes: digestBytes,
+                visibleAtMs: visibleAtMs,
+                maxAttempts: request.MaxAttempts,
+                authorityTerm: request.AuthorityTerm.Value,
+                actorUserId: request.ActorUserId is { } actor ? actor.Value : null,
+                runAs: request.RunAs,
+                correlationId: request.CorrelationId,
+                nowMs: nowMs);
 
-            using var reader = cmd.ExecuteReader();
+            using var reader = cachedEnqueue.Command.ExecuteReader();
             if (reader.Read())
             {
                 long insertedId = reader.GetInt64(0);
@@ -1138,6 +1429,22 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
                 return (enqueued, futureDeadline);
             }
         }
+        catch
+        {
+            returnEnqueueToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnEnqueueToCache)
+            {
+                cache.ReturnEnqueue(cachedEnqueue);
+            }
+            else
+            {
+                cachedEnqueue.Dispose();
+            }
+        }
 
         // Conflict on (queue_name, idempotency_key): read existing row via ux_queue_idem.
         if (request.IdempotencyKey is null)
@@ -1145,23 +1452,45 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
             throw new InvalidOperationException("Queue insert returned no row without an idempotency key.");
         }
 
-        using var lookupCmd = unit.Connection.CreateCommand();
-        lookupCmd.Transaction = unit.Transaction;
-        lookupCmd.CommandText = QueueSqlStatements.LookupByIdempotencyKey;
-        AddParam(lookupCmd, "@q", queue.Value);
-        AddParam(lookupCmd, "@idem", request.IdempotencyKey);
-
-        using var lookupReader = lookupCmd.ExecuteReader();
-        if (!lookupReader.Read())
+        var cachedLookup = cache.RentLookupByIdempotencyKey(unit.Connection, unit.Transaction);
+        bool returnLookupToCache = true;
+        long existingId;
+        long existingSeq;
+        QueueLane existingLane;
+        byte[] existingDigestBytes;
+        try
         {
-            throw new InvalidOperationException(
-                $"Idempotency conflict detected on queue '{queue.Value}' for key '{request.IdempotencyKey}', but existing row was not found.");
+            cachedLookup.Bind(queue.Value, request.IdempotencyKey);
+
+            using var lookupReader = cachedLookup.Command.ExecuteReader();
+            if (!lookupReader.Read())
+            {
+                throw new InvalidOperationException(
+                    $"Idempotency conflict detected on queue '{queue.Value}' for key '{request.IdempotencyKey}', but existing row was not found.");
+            }
+
+            existingId = lookupReader.GetInt64(0);
+            existingSeq = lookupReader.GetInt64(1);
+            existingLane = LaneFromDb(lookupReader.GetString(2));
+            existingDigestBytes = ReadBlob(lookupReader, 3);
+        }
+        catch
+        {
+            returnLookupToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnLookupToCache)
+            {
+                cache.ReturnLookupByIdempotencyKey(cachedLookup);
+            }
+            else
+            {
+                cachedLookup.Dispose();
+            }
         }
 
-        long existingId = lookupReader.GetInt64(0);
-        long existingSeq = lookupReader.GetInt64(1);
-        QueueLane existingLane = LaneFromDb(lookupReader.GetString(2));
-        byte[] existingDigestBytes = ReadBlob(lookupReader, 3);
         var existingDigest = DigestFromBytes(existingDigestBytes);
 
         if (existingDigestBytes.AsSpan().SequenceEqual(digestBytes))
@@ -1191,34 +1520,53 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
     }
 
     private static EnqueueResult? CheckActiveDedupeReceipt(
+        SqliteQueueCommandCache cache,
         IWriteUnit unit,
         QueueName queue,
         EnqueueRequest request,
-        byte[] digestBytes,
+        ReadOnlySpan<byte> digestBytes,
         Sha256Digest digest,
         long nowMs,
         bool throwOnConflict)
     {
-        using var cmd = unit.Connection.CreateCommand();
-        cmd.Transaction = unit.Transaction;
-        cmd.CommandText = QueueSqlStatements.LookupActiveDedupeReceipt;
-        AddParam(cmd, "@scope", queue.Value);
-        AddParam(cmd, "@key", request.IdempotencyKey!);
-        AddParam(cmd, "@now", nowMs);
-
-        using var reader = cmd.ExecuteReader();
-        if (!reader.Read())
-        {
-            return null;
-        }
-
-        byte[] receiptDigestBytes = ReadBlob(reader, 0);
-        var receiptDigest = DigestFromBytes(receiptDigestBytes);
+        var cached = cache.RentLookupActiveDedupeReceipt(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        byte[] receiptDigestBytes;
         long itemId = 0;
-        if (!reader.IsDBNull(2))
+        try
         {
-            _ = long.TryParse(reader.GetString(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId);
+            cached.Bind(queue.Value, request.IdempotencyKey!, nowMs);
+
+            using var reader = cached.Command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return null;
+            }
+
+            receiptDigestBytes = ReadBlob(reader, 0);
+            if (!reader.IsDBNull(2))
+            {
+                _ = long.TryParse(reader.GetString(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId);
+            }
         }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnLookupActiveDedupeReceipt(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+
+        var receiptDigest = DigestFromBytes(receiptDigestBytes);
 
         if (receiptDigestBytes.AsSpan().SequenceEqual(digestBytes))
         {
@@ -1266,91 +1614,9 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         long leaseToken = await AllocateLeaseTokenAsync(NowMs(), ct).ConfigureAwait(false);
 
         var (leases, leaseExpiresMs) = await _writeExecutor.ExecuteAsync(
-            async (unit, token) =>
-            {
-                long nowMs = NowMs();
-                long expiresMs = checked(nowMs + visibilityMs);
-
-                await using var cmd = unit.Connection.CreateCommand();
-                cmd.Transaction = unit.Transaction;
-                cmd.CommandText = QueueSqlStatements.Dequeue;
-                AddParam(cmd, "@owner", leaseOwner);
-                AddParam(cmd, "@token", leaseToken);
-                AddParam(cmd, "@lease_expires_ms", expiresMs);
-                AddParam(cmd, "@now", nowMs);
-                AddParam(cmd, "@q", queue.Value);
-                AddParam(cmd, "@lane", laneDb);
-                AddParam(cmd, "@batch", max);
-
-                var rows = new List<(int Priority, QueueLease Lease)>();
-                await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
-                if (await reader.ReadAsync(token).ConfigureAwait(false))
-                {
-                    int ordId = reader.GetOrdinal("id");
-                    int ordSeq = reader.GetOrdinal("seq");
-                    int ordQueue = reader.GetOrdinal("queue_name");
-                    int ordLane = reader.GetOrdinal("lane");
-                    int ordPriority = reader.GetOrdinal("priority");
-                    int ordOrderingKey = reader.GetOrdinal("ordering_key");
-                    int ordIdemKey = reader.GetOrdinal("idempotency_key");
-                    int ordPayload = reader.GetOrdinal("payload_json");
-                    int ordDigest = reader.GetOrdinal("payload_digest");
-                    int ordLeaseOwner = reader.GetOrdinal("lease_owner");
-                    int ordLeaseToken = reader.GetOrdinal("lease_token");
-                    int ordLeaseExpires = reader.GetOrdinal("lease_expires_ms");
-                    int ordAttempts = reader.GetOrdinal("attempts");
-                    int ordMaxAttempts = reader.GetOrdinal("max_attempts");
-                    int ordAuthorityTerm = reader.GetOrdinal("authority_term");
-                    int ordActorUserId = reader.GetOrdinal("actor_user_id");
-                    int ordRunAs = reader.GetOrdinal("run_as");
-                    int ordCorrelationId = reader.GetOrdinal("correlation_id");
-
-                    do
-                    {
-                        var lease = new QueueLease(
-                            Id: reader.GetInt64(ordId),
-                            Seq: reader.GetInt64(ordSeq),
-                            Queue: new QueueName(reader.GetString(ordQueue)),
-                            Lane: LaneFromDb(reader.GetString(ordLane)),
-                            PayloadJson: reader.GetString(ordPayload),
-                            PayloadDigest: DigestFromBytes(ReadBlob(reader, ordDigest)),
-                            Attempt: reader.GetInt32(ordAttempts),
-                            MaxAttempts: reader.GetInt32(ordMaxAttempts),
-                            LeaseToken: reader.GetInt64(ordLeaseToken),
-                            LeaseOwner: reader.GetString(ordLeaseOwner),
-                            LeaseExpiresAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(ordLeaseExpires)),
-                            OrderingKey: reader.IsDBNull(ordOrderingKey) ? null : reader.GetString(ordOrderingKey),
-                            IdempotencyKey: reader.IsDBNull(ordIdemKey) ? null : reader.GetString(ordIdemKey),
-                            AuthorityTerm: new AuthorityTerm(reader.GetInt64(ordAuthorityTerm)),
-                            ActorUserId: reader.IsDBNull(ordActorUserId) ? null : new UserId(reader.GetString(ordActorUserId)),
-                            RunAs: reader.IsDBNull(ordRunAs) ? null : reader.GetString(ordRunAs),
-                            CorrelationId: reader.IsDBNull(ordCorrelationId) ? null : reader.GetString(ordCorrelationId));
-
-                        rows.Add((reader.GetInt32(ordPriority), lease));
-                    }
-                    while (await reader.ReadAsync(token).ConfigureAwait(false));
-                }
-
-                if (rows.Count == 0)
-                {
-                    return ((IReadOnlyList<QueueLease>)Array.Empty<QueueLease>(), (long?)null);
-                }
-
-                // RETURNING * order is unspecified in SQLite: re-sort by (priority DESC, seq ASC).
-                rows.Sort(static (left, right) =>
-                {
-                    int prioCompare = right.Priority.CompareTo(left.Priority);
-                    return prioCompare != 0 ? prioCompare : left.Lease.Seq.CompareTo(right.Lease.Seq);
-                });
-
-                var result = new QueueLease[rows.Count];
-                for (int i = 0; i < rows.Count; i++)
-                {
-                    result[i] = rows[i].Lease;
-                }
-
-                return ((IReadOnlyList<QueueLease>)result, (long?)expiresMs);
-            },
+            (unit, token) => unit.Connection is SqliteConnection
+                ? ValueTask.FromResult(DequeueSync(unit, queue, lane, laneDb, max, visibilityMs, leaseOwner, leaseToken, token))
+                : DequeueAsyncFallback(unit, queue, lane, laneDb, max, visibilityMs, leaseOwner, leaseToken, token),
             ct).ConfigureAwait(false);
 
         if (leaseExpiresMs is { } deadlineMs)
@@ -1359,6 +1625,188 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         }
 
         return leases;
+    }
+
+    private (IReadOnlyList<QueueLease> Leases, long? LeaseExpiresMs) DequeueSync(
+        IWriteUnit unit,
+        QueueName queue,
+        QueueLane lane,
+        string laneDb,
+        int max,
+        long visibilityMs,
+        string leaseOwner,
+        long leaseToken,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        long nowMs = NowMs();
+        long expiresMs = checked(nowMs + visibilityMs);
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentDequeue(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(leaseOwner, leaseToken, expiresMs, nowMs, queue.Value, laneDb, max);
+
+            using var reader = cached.Command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return (Array.Empty<QueueLease>(), null);
+            }
+
+            var leaseExpiresAt = DateTimeOffset.FromUnixTimeMilliseconds(expiresMs);
+            var first = ReadDequeuedRow(reader, queue, lane, leaseOwner, leaseToken, leaseExpiresAt);
+
+            if (!reader.Read())
+            {
+                return ([first.Lease], expiresMs);
+            }
+
+            var rows = new List<(int Priority, QueueLease Lease)>(Math.Min(max, 16))
+            {
+                first,
+                ReadDequeuedRow(reader, queue, lane, leaseOwner, leaseToken, leaseExpiresAt)
+            };
+
+            while (reader.Read())
+            {
+                rows.Add(ReadDequeuedRow(reader, queue, lane, leaseOwner, leaseToken, leaseExpiresAt));
+            }
+
+            return (SortAndExtractLeases(rows), expiresMs);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnDequeue(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+    }
+
+    private async ValueTask<(IReadOnlyList<QueueLease> Leases, long? LeaseExpiresMs)> DequeueAsyncFallback(
+        IWriteUnit unit,
+        QueueName queue,
+        QueueLane lane,
+        string laneDb,
+        int max,
+        long visibilityMs,
+        string leaseOwner,
+        long leaseToken,
+        CancellationToken ct)
+    {
+        long nowMs = NowMs();
+        long expiresMs = checked(nowMs + visibilityMs);
+
+        var cache = GetCommandCache(unit.Connection);
+        var cached = cache.RentDequeue(unit.Connection, unit.Transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(leaseOwner, leaseToken, expiresMs, nowMs, queue.Value, laneDb, max);
+
+            await using var reader = await cached.Command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return (Array.Empty<QueueLease>(), null);
+            }
+
+            var leaseExpiresAt = DateTimeOffset.FromUnixTimeMilliseconds(expiresMs);
+            var first = ReadDequeuedRow(reader, queue, lane, leaseOwner, leaseToken, leaseExpiresAt);
+
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return ([first.Lease], expiresMs);
+            }
+
+            var rows = new List<(int Priority, QueueLease Lease)>(Math.Min(max, 16))
+            {
+                first,
+                ReadDequeuedRow(reader, queue, lane, leaseOwner, leaseToken, leaseExpiresAt)
+            };
+
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                rows.Add(ReadDequeuedRow(reader, queue, lane, leaseOwner, leaseToken, leaseExpiresAt));
+            }
+
+            return (SortAndExtractLeases(rows), expiresMs);
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnDequeue(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+    }
+
+    private static (int Priority, QueueLease Lease) ReadDequeuedRow(
+        DbDataReader reader,
+        QueueName queue,
+        QueueLane lane,
+        string leaseOwner,
+        long leaseToken,
+        DateTimeOffset leaseExpiresAt)
+    {
+        var lease = new QueueLease(
+            Id: reader.GetInt64(DequeueOrdId),
+            Seq: reader.GetInt64(DequeueOrdSeq),
+            Queue: queue,
+            Lane: lane,
+            PayloadJson: reader.GetString(DequeueOrdPayloadJson),
+            PayloadDigest: DigestFromBytes(ReadBlob(reader, DequeueOrdPayloadDigest)),
+            Attempt: reader.GetInt32(DequeueOrdAttempts),
+            MaxAttempts: reader.GetInt32(DequeueOrdMaxAttempts),
+            LeaseToken: leaseToken,
+            LeaseOwner: leaseOwner,
+            LeaseExpiresAt: leaseExpiresAt,
+            OrderingKey: reader.IsDBNull(DequeueOrdOrderingKey) ? null : reader.GetString(DequeueOrdOrderingKey),
+            IdempotencyKey: reader.IsDBNull(DequeueOrdIdempotencyKey) ? null : reader.GetString(DequeueOrdIdempotencyKey),
+            AuthorityTerm: new AuthorityTerm(reader.GetInt64(DequeueOrdAuthorityTerm)),
+            ActorUserId: reader.IsDBNull(DequeueOrdActorUserId) ? null : new UserId(reader.GetString(DequeueOrdActorUserId)),
+            RunAs: reader.IsDBNull(DequeueOrdRunAs) ? null : reader.GetString(DequeueOrdRunAs),
+            CorrelationId: reader.IsDBNull(DequeueOrdCorrelationId) ? null : reader.GetString(DequeueOrdCorrelationId));
+
+        return (reader.GetInt32(DequeueOrdPriority), lease);
+    }
+
+    private static QueueLease[] SortAndExtractLeases(List<(int Priority, QueueLease Lease)> rows)
+    {
+        // RETURNING order is unspecified in SQLite: re-sort by (priority DESC, seq ASC).
+        rows.Sort(static (left, right) =>
+        {
+            int prioCompare = right.Priority.CompareTo(left.Priority);
+            return prioCompare != 0 ? prioCompare : left.Lease.Seq.CompareTo(right.Lease.Seq);
+        });
+
+        var result = new QueueLease[rows.Count];
+        for (int i = 0; i < rows.Count; i++)
+        {
+            result[i] = rows[i].Lease;
+        }
+
+        return result;
     }
 
     private async ValueTask<long> WaitForWorkAsync(
@@ -1513,31 +1961,93 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         return new LeaseRecoveryResult(recovered, registeredTopics, futureDeadlines);
     }
 
-    private static async ValueTask<EligibleGroupHead?> QueryEligibleGroupHeadAsync(
+    private static EligibleGroupHead? QueryEligibleGroupHeadSync(
+        SqliteQueueCommandCache cache,
+        DbConnection connection,
+        DbTransaction transaction,
+        QueueName queue,
+        string orderingKey)
+    {
+        var cached = cache.RentSelectEligibleGroupHead(connection, transaction);
+        bool returnToCache = true;
+        try
+        {
+            cached.Bind(queue.Value, orderingKey);
+
+            using var reader = cached.Command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return null;
+            }
+
+            return new EligibleGroupHead(
+                Id: reader.GetInt64(0),
+                Seq: reader.GetInt64(1),
+                Lane: LaneFromDb(reader.GetString(2)),
+                Status: reader.GetString(3),
+                VisibleAtMs: reader.GetInt64(4));
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnSelectEligibleGroupHead(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
+    }
+
+    private async ValueTask<EligibleGroupHead?> QueryEligibleGroupHeadAsync(
         DbConnection connection,
         DbTransaction transaction,
         QueueName queue,
         string orderingKey,
         CancellationToken ct)
     {
-        await using var cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = QueueSqlStatements.SelectEligibleGroupHead;
-        AddParam(cmd, "@q", queue.Value);
-        AddParam(cmd, "@okey", orderingKey);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        var cache = GetCommandCache(connection);
+        var cached = cache.RentSelectEligibleGroupHead(connection, transaction);
+        bool returnToCache = true;
+        try
         {
-            return null;
-        }
+            cached.Bind(queue.Value, orderingKey);
 
-        return new EligibleGroupHead(
-            Id: reader.GetInt64(0),
-            Seq: reader.GetInt64(1),
-            Lane: LaneFromDb(reader.GetString(2)),
-            Status: reader.GetString(3),
-            VisibleAtMs: reader.GetInt64(4));
+            await using var reader = await cached.Command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            return new EligibleGroupHead(
+                Id: reader.GetInt64(0),
+                Seq: reader.GetInt64(1),
+                Lane: LaneFromDb(reader.GetString(2)),
+                Status: reader.GetString(3),
+                VisibleAtMs: reader.GetInt64(4));
+        }
+        catch
+        {
+            returnToCache = false;
+            throw;
+        }
+        finally
+        {
+            if (returnToCache)
+            {
+                cache.ReturnSelectEligibleGroupHead(cached);
+            }
+            else
+            {
+                cached.Dispose();
+            }
+        }
     }
 
     private (long DeadlineMs, TopicKey Topic)? HandleEligibleGroupHead(
@@ -1859,7 +2369,43 @@ public sealed class SqliteQueueEngine : INoeQueue, IQueueMaintenance, IQueueDead
         return buffer;
     }
 
-    private static Sha256Digest DigestFromBytes(byte[] bytes) =>
+    private static void ComputePayloadDigest(string payloadJson, Span<byte> destination)
+    {
+        ReadOnlySpan<char> chars = payloadJson.AsSpan();
+
+        if (chars.Length <= PayloadUtf8SinglePassMaxChars)
+        {
+            Span<byte> utf8Buffer = stackalloc byte[PayloadUtf8StackAllocThreshold];
+            int bytesWritten = Utf8.GetBytes(chars, utf8Buffer);
+            bool hashed = SHA256.TryHashData(utf8Buffer[..bytesWritten], destination, out _);
+            Debug.Assert(hashed);
+            return;
+        }
+
+        int byteCount = Utf8.GetByteCount(chars);
+        if (byteCount <= PayloadUtf8StackAllocThreshold)
+        {
+            Span<byte> utf8Buffer = stackalloc byte[PayloadUtf8StackAllocThreshold];
+            int bytesWritten = Utf8.GetBytes(chars, utf8Buffer);
+            bool hashed = SHA256.TryHashData(utf8Buffer[..bytesWritten], destination, out _);
+            Debug.Assert(hashed);
+            return;
+        }
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            int bytesWritten = Utf8.GetBytes(chars, rented);
+            bool hashed = SHA256.TryHashData(rented.AsSpan(0, bytesWritten), destination, out _);
+            Debug.Assert(hashed);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static Sha256Digest DigestFromBytes(ReadOnlySpan<byte> bytes) =>
         new(Convert.ToHexStringLower(bytes));
 
     internal static string LaneToDb(QueueLane lane) => lane switch
