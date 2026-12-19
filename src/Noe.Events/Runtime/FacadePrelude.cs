@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Jint;
@@ -310,10 +311,14 @@ internal static class FacadePrelude
   };
   const nativeRevocable = NativeProxy.revocable;
   // A constructor without a prototype property, like Proxy: a bound function of a script function.
+  // Clear the wrapped function's prototype so `({}) instanceof Proxy` throws TypeError like native Proxy (L-1).
+  // Note (L-2): wrapping with all 13 forwarding traps means nested proxies (a proxy wrapping another script proxy)
+  // trigger the inner proxy's spec invariant-check traps (getOwnPropertyDescriptor/isExtensible) as metered calls.
   const proxyImplementation = function Proxy(target, handler) {
     if (new.target === undefined) throw new TypeErr("Constructor Proxy requires 'new'");
     return new NativeProxy(target, proxyArguments(target, handler));
   };
+  defineProperty(proxyImplementation, 'prototype', { value: undefined });
   const GuardedProxy = apply(bind, proxyImplementation, [undefined]);
   defineProperty(GuardedProxy, 'name', { value: 'Proxy', writable: false, enumerable: false, configurable: true });
   defineProperty(GuardedProxy, 'length', { value: 2, writable: false, enumerable: false, configurable: true });
@@ -438,11 +443,13 @@ internal static class FacadePrelude
   // elementKinds(O): -1 unless O is an array whose elements the host reads directly; otherwise what they are. A native
   // that converts or compares an element in O(1) reads plain ones natively; a long string (or BigInt) converts or
   // compares in O(n), an object runs its conversion (possibly a native one), and a hole reads the prototype chain.
-  const HOLE = 1, LONG = 2, OBJECT = 4;
+  const HOLE = 1, LONG = 2, OBJECT = 4, EMPTY_LIKE = 8;
   const plainElements = (O) => {
     const kinds = elementKinds(O);
-    return kinds >= 0 && (kinds & (HOLE | LONG | OBJECT)) === 0;
+    return kinds >= 0 && (kinds & (HOLE | LONG | OBJECT | EMPTY_LIKE)) === 0;
   };
+  const isEmptyArrayLike = (O) => elementKinds(O) === EMPTY_LIKE;
+  const nativeArraySlice = arrayProto.slice;
 
   const NativePromise = Promise;
   for (const name of ['all', 'allSettled', 'any', 'race']) {
@@ -791,7 +798,9 @@ internal static class FacadePrelude
     const room = allocLimit - fixed;
     if (room < perMatch) return false;
     const most = trunc(room / perMatch);
-    return S.length + 1 <= most || regExpCount(rx, S, most) <= most;
+    if (S.length + 1 <= most && S.length < 1024) return true;
+    const count = regExpCount(rx, S, most);
+    return count >= 0 && count <= most;
   };
   const NativeRegExp = RegExp, regExpProto = NativeRegExp.prototype, nativeExec = regExpProto.exec;
   const replaceKey = Symbol.replace, matchKey = Symbol.match, matchAllKey = Symbol.matchAll, splitKey = Symbol.split;
@@ -1132,8 +1141,10 @@ internal static class FacadePrelude
       // match and its groups per match (about 400 bytes, 160 more per group), and the pieces and captures (outside a
       // lookaround, each group's at most S). A primitive limit converts without script.
       const kind = info & (SPECIES | DOTNET | UNICODE | CASEFOLD | CAPTURES);
-      if ((limit === undefined || typeof limit === 'number') && (kind === (SPECIES | DOTNET) || (kind === (SPECIES | DOTNET | CAPTURES)
-        && !unbounded(info) && matchesFit(rx, S, 400 + (160 * captureCountOf(info)), 2 * S.length * (1 + captureCountOf(info)))))) {
+      if ((limit === undefined || typeof limit === 'number') && (
+        (kind === (SPECIES | DOTNET) && (limit === 0 || S.length < 1024 || matchesFit(rx, S, 1, 0)))
+        || (kind === (SPECIES | DOTNET | CAPTURES)
+          && !unbounded(info) && matchesFit(rx, S, 400 + (160 * captureCountOf(info)), 2 * S.length * (1 + captureCountOf(info)))))) {
         return apply(nativeRegExpSplit, rx, [S, limit]);
       }
 
@@ -1300,8 +1311,17 @@ internal static class FacadePrelude
 
   const TypedArray = getPrototypeOf(Int8Array), typedArrayProto = TypedArray.prototype;
   const typedLengthOf = getOwnPropertyDescriptor(typedArrayProto, 'length').get;
+  const typedBufferOf = getOwnPropertyDescriptor(typedArrayProto, 'buffer').get;
+  const typedTagOf = getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag).get;
+  const nativeTypedFill = typedArrayProto.fill;
+  const bufferDetachedDesc = getOwnPropertyDescriptor(arrayBufferProto, 'detached');
+  const bufferDetachedOf = bufferDetachedDesc !== undefined ? bufferDetachedDesc.get : undefined;
   const isTypedArray = (v) => {
     try { apply(typedLengthOf, v, []); return true; } catch (e) { return false; }
+  };
+  const isDetachedTypedArray = (ta) => {
+    if (typeof bufferDetachedOf !== 'function') return false;
+    try { return !!apply(bufferDetachedOf, apply(typedBufferOf, ta, noArgs), noArgs); } catch (e) { return false; }
   };
 
   // An array-like read through its prototype chain with its length read once and pinned, and no @@iterator.
@@ -1319,6 +1339,19 @@ internal static class FacadePrelude
   // O(1) is read natively.
   const converterOf = (bigint) => (bigint ? (v) => apply(asIntN, undefined, [64, v]) : (v) => +v);
   const isBigIntArray = (name) => name === 'BigInt64Array' || name === 'BigUint64Array';
+  const initEmptyTypedArray = (target, length) => {
+    if (length > 0) {
+      const tag = apply(typedTagOf, target, noArgs);
+      if (tag === 'Float16Array' || tag === 'Float32Array' || tag === 'Float64Array') {
+        apply(nativeTypedFill, target, [NaN, 0, length]);
+      } else if (isBigIntArray(tag)) {
+        target[0] = undefined;
+      } else {
+        apply(nativeTypedFill, target, [0, 0, length]);
+      }
+    }
+    return target;
+  };
   const guardTypedArray = (Native) => {
     const what = Native.name, bytesPerElement = Native.BYTES_PER_ELEMENT, convert = converterOf(isBigIntArray(what));
     const Guarded = function (...args) {
@@ -1332,11 +1365,20 @@ internal static class FacadePrelude
             const usingIterator = source[iteratorKey];
             if (usingIterator !== undefined && usingIterator !== null) {
               if (typeof usingIterator !== 'function') throw new TypeErr('Symbol.iterator is not a function');
-              if (usingIterator === arrayValues && arrayIterationIntact() && plainElements(source)) {
+              if (usingIterator === arrayValues && arrayIterationIntact() && plainElements(source)
+                && (new.target === Guarded || arrayFromLength(source) >= 0)) {
                 // The original iterator over a dense array of plain data reads exactly its elements, in order.
+                // When subclassing (new.target !== Guarded), snapshot into an unreachable null-prototype array so a
+                // custom new.target.prototype getter cannot swap expensive elements into source before native copy.
                 const length = toLength(source.length);
                 refuse(what, length * bytesPerElement);
-                args[0] = pinnedArrayLike(source, length);
+                if (new.target === Guarded) {
+                  args[0] = pinnedArrayLike(source, length);
+                } else {
+                  const copy = apply(nativeArraySlice, source, noArgs);
+                  setPrototypeOf(copy, null);
+                  args[0] = copy;
+                }
               } else {
                 // Iterated once, through the method read here, one metered step at a time, refusing (before the
                 // native allocates the array) more elements than the single allocation limit holds; then converted.
@@ -1347,12 +1389,15 @@ internal static class FacadePrelude
             } else {
               const length = toLength(source.length);
               refuse(what, length * bytesPerElement);
-              if (plainElements(source)) {
+              if (new.target === Guarded && plainElements(source)) {
                 args[0] = pinnedArrayLike(source, length);
+              } else if (isEmptyArrayLike(source)) {
+                return initEmptyTypedArray(construct(Native, [length], new.target), length);
               } else {
-                const values = newList();
-                for (let k = 0; k < length; k++) values[k] = convert(source[k]);
-                args[0] = values;
+                // Allocate the target directly (no scratch list) and assign element-by-element in metered script.
+                const target = construct(Native, [length], new.target);
+                for (let k = 0; k < length; k++) target[k] = source[k];
+                return target;
               }
             }
           }
@@ -1387,15 +1432,30 @@ internal static class FacadePrelude
       if (mapFn !== undefined && typeof mapFn !== 'function') throw new TypeErr(what + ': the map function is not a function');
       coercible(source, what);
       const usingIterator = source[iteratorKey];
-      let items, plain = false;
       if (usingIterator !== undefined && usingIterator !== null) {
-        items = meteredIterable(source, what, allocLimit, 1, usingIterator);
-        plain = arrayIterationIntact() && (usingIterator === typedValues ? isTypedArray(source) : usingIterator === arrayValues && plainElements(source));
-      } else {
-        items = pinnedArrayLike(toObjectOf(source), toLength(source.length));
+        const items = meteredIterable(source, what, allocLimit, 1, usingIterator);
+        const plain = arrayIterationIntact() && (usingIterator === typedValues ? isTypedArray(source) : usingIterator === arrayValues && plainElements(source));
+        return apply(nativeTypedFrom, this, [items, mapFn !== undefined ? stepped(mapFn, 2) : (plain ? undefined : identity), thisArg]);
       }
 
-      return apply(nativeTypedFrom, this, [items, mapFn !== undefined ? stepped(mapFn, 2) : (plain ? undefined : identity), thisArg]);
+      const obj = toObjectOf(source);
+      const len = toLength(obj.length);
+      if (mapFn === undefined && len <= allocLimit && isEmptyArrayLike(obj)) {
+        if (!isConstructor(this)) throw new TypeErr(what + ': this is not a constructor');
+        const target = construct(this, [len]);
+        if (apply(typedLengthOf, target, noArgs) < len) throw new TypeErr(what + ': the constructor made a typed array shorter than ' + len);
+        return initEmptyTypedArray(target, len);
+      }
+      if (!isConstructor(this)) throw new TypeErr(what + ': this is not a constructor');
+      const target = construct(this, [len]);
+      if (apply(typedLengthOf, target, noArgs) < len) throw new TypeErr(what + ': the constructor made a typed array shorter than ' + len);
+      if (mapFn !== undefined) {
+        const mapping = stepped(mapFn, 2);
+        for (let k = 0; k < len; k++) target[k] = apply(mapping, thisArg, [obj[k], k]);
+      } else {
+        for (let k = 0; k < len; k++) target[k] = obj[k];
+      }
+      return target;
     },
     of(...items) {
       const what = '%TypedArray%.of', len = items.length;
@@ -1412,11 +1472,15 @@ internal static class FacadePrelude
   if (typeof nativeTypedOf === 'function') replaceMethod(TypedArray, 'of', typedStatics.of, 0);
   const typedSetGuards = {
     set(source, offset) {
-      if (!isObject(source) || isTypedArray(source) || plainElements(source)) return apply(nativeTypedSet, this, arguments);
       const what = '%TypedArray%.prototype.set';
-      const targetLength = apply(typedLengthOf, this, noArgs);
+      apply(typedLengthOf, this, noArgs);
       const targetOffset = toIntegerOrInfinity(offset);
       if (targetOffset < 0) throw new RangeErr(what + ': offset is out of bounds');
+      if (!isObject(source) || isTypedArray(source) || plainElements(source)) {
+        return apply(nativeTypedSet, this, [source, targetOffset]);
+      }
+      if (isDetachedTypedArray(this)) throw new TypeErr(what + ': attempting to access detached ArrayBuffer');
+      const targetLength = apply(typedLengthOf, this, noArgs);
       const srcLength = toLength(source.length);
       if (targetOffset === Infinity || srcLength + targetOffset > targetLength) throw new RangeErr(what + ': offset is out of bounds');
       for (let k = 0; k < srcLength; k++) this[targetOffset + k] = source[k];
@@ -1426,7 +1490,6 @@ internal static class FacadePrelude
   if (typeof nativeTypedSet === 'function') replaceMethod(typedArrayProto, 'set', typedSetGuards.set, 1);
 
   const nativeTypedJoin = typedArrayProto.join, nativeTypedToLocaleString = typedArrayProto.toLocaleString;
-  const typedTagOf = getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag).get;
 
   // The longest text one element prints as: integers by their range, floating point (and anything else) at most 25.
   const elementChars = create(null);
@@ -1521,8 +1584,7 @@ internal static class FacadePrelude
     if (typeof native !== 'function') continue;
     replaceMethod(arrayProto, name, { [name](comparefn) {
       if (comparefn !== undefined) return apply(native, this, [stepped(comparefn, 2)]);
-      const kinds = elementKinds(this);
-      return apply(native, this, kinds >= 0 && (kinds & (HOLE | LONG | OBJECT)) === 0 ? noArgs : [defaultCompare]);
+      return apply(native, this, plainElements(this) ? noArgs : [defaultCompare]);
     } }[name], 1);
   }
 
@@ -1536,46 +1598,44 @@ internal static class FacadePrelude
   // most: a long numeric string costs O(n) to convert and a long string O(n) to compare. Past a couple of items, or
   // when an element can cost more than O(1), the loop runs here, one metered statement per item, converting each value
   // once and in order, and the native gets the converted values.
-  const toNumbers = (args) => {
-    const list = newList();
-    for (let i = 0; i < args.length; i++) list[i] = +args[i];
-    return list;
-  };
   for (const name of ['max', 'min', 'hypot']) {
     const native = Math[name];
     if (typeof native !== 'function') continue;
-    replaceMethod(Math, name, { [name](a, b) {
-      switch (arguments.length) {
-        case 0: return native();
-        case 1: return native(a);
-        case 2: return native(a, b);
-        default: return apply(native, undefined, toNumbers(arguments));
-      }
+    replaceMethod(Math, name, { [name](...args) {
+      const count = args.length;
+      if (count <= 2 || plainElements(args)) return apply(native, undefined, args);
+      setPrototypeOf(args, null);
+      for (let i = 0; i < count; i++) args[i] = +args[i];
+      return apply(native, undefined, args);
     } }[name], 2);
   }
 
   const nativeFromCharCode = String.fromCharCode, nativeFromCodePoint = String.fromCodePoint;
   const codeUnitGuards = {
-    fromCharCode(codeUnit) {
-      const count = arguments.length;
-      if (count <= 2) return apply(nativeFromCharCode, undefined, arguments);
+    fromCharCode(...args) {
+      const count = args.length;
+      if (count <= 2) return apply(nativeFromCharCode, undefined, args);
       refuse('String.fromCharCode', count * 2);
-      return apply(nativeFromCharCode, undefined, toNumbers(arguments));
+      if (plainElements(args)) return apply(nativeFromCharCode, undefined, args);
+      setPrototypeOf(args, null);
+      for (let i = 0; i < count; i++) args[i] = +args[i];
+      return apply(nativeFromCharCode, undefined, args);
     },
-    fromCodePoint(codePoint) {
-      const what = 'String.fromCodePoint', count = arguments.length;
-      if (count <= 2) return apply(nativeFromCodePoint, undefined, arguments);
-      const list = newList();
+    fromCodePoint(...args) {
+      const what = 'String.fromCodePoint', count = args.length;
+      if (count <= 2) return apply(nativeFromCodePoint, undefined, args);
+      if (count * 4 <= allocLimit && plainElements(args)) return apply(nativeFromCodePoint, undefined, args);
+      setPrototypeOf(args, null);
       let units = 0;
       for (let i = 0; i < count; i++) {
-        const next = +arguments[i];
+        const next = +args[i];
         if (next !== trunc(next) || next < 0 || next > 0x10FFFF) throw new RangeErr(what + ': invalid code point ' + next);
         units += next > 0xFFFF ? 2 : 1;
-        list[i] = next;
+        args[i] = next;
       }
 
       refuse(what, units * 2);
-      return apply(nativeFromCodePoint, undefined, list);
+      return apply(nativeFromCodePoint, undefined, args);
     },
   };
   replaceMethod(String, 'fromCharCode', codeUnitGuards.fromCharCode, 1);
@@ -1651,7 +1711,7 @@ internal static class FacadePrelude
 
     return arrayFromLength(items) >= 0 && arrayIterationIntact();
   };
-  const guardCollection = (Native, adderName, entries, hashed) => {
+  const guardCollection = (Native, adderName, entries) => {
     const what = Native.name, proto = Native.prototype, originalAdder = proto[adderName];
     const Guarded = function (iterable) {
       if (new.target === undefined) throw new TypeErr('Constructor ' + what + " requires 'new'");
@@ -1659,7 +1719,7 @@ internal static class FacadePrelude
       if (new.target === Guarded) {
         const adder = getOwnPropertyDescriptor(proto, adderName);
         if (adder !== undefined && adder.value === originalAdder) {
-          return construct(Native, [hashed && !plainIterable(iterable) ? meteredIterable(iterable, what, Infinity, 0) : iterable], Guarded);
+          return construct(Native, [!plainIterable(iterable) ? meteredIterable(iterable, what, Infinity, 0) : iterable], Guarded);
         }
       }
 
@@ -1688,15 +1748,15 @@ internal static class FacadePrelude
     };
     replaceConstructor(Native, Guarded, 0);
   };
-  guardCollection(Map, 'set', true, true);
-  guardCollection(NativeSet, 'add', false, true);
-  guardCollection(NativeWeakMap, 'set', true, false);
-  if (typeof WeakSet === 'function') guardCollection(WeakSet, 'add', false, false);
+  guardCollection(Map, 'set', true);
+  guardCollection(NativeSet, 'add', false);
+  guardCollection(NativeWeakMap, 'set', true);
+  if (typeof WeakSet === 'function') guardCollection(WeakSet, 'add', false);
 
   // Array.from: the map function is stepped. Array.from(array) of a genuine dense array of data elements, iterated by
   // the default iterator (FX-EVSEC4 made its next a script function: one statement and one result object per element),
   // is a copy of its elements: the native slice makes it in one pass, with no script to run.
-  const nativeArrayFrom = NativeArray.from, nativeArraySlice = arrayProto.slice;
+  const nativeArrayFrom = NativeArray.from;
   const arrayStatics = {
     from(items, mapFn, thisArg) {
       if (this === NativeArray && mapFn === undefined) {
@@ -2194,6 +2254,7 @@ internal static class FacadePrelude
         // elementKinds bits; the prelude's HOLE, LONG and OBJECT mirror them. A longer string converts or compares in
         // more than O(1) as far as a native loop checked every 10,000 elements is concerned.
         private const int KindHole = 1;
+        private const int KindEmptyLike = 8;
         private const int KindLong = 2;
         private const int KindObject = 4;
         private const int LongString = 256;
@@ -2376,18 +2437,24 @@ internal static class FacadePrelude
                 return -1;
             }
 
+            const long maxCountMs = 150;
             var max = arguments[2].IsNumber() ? arguments[2].AsNumber() : 0;
+            var deadline = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * maxCountMs / 1000);
             long count = 0;
             foreach (var _ in regex.Value.EnumerateMatches(arguments[1].AsString()))
             {
                 if (++count > max)
                 {
-                    break;
+                    return count;
                 }
 
-                if ((count & CheckMask) == 0)
+                if (count <= 64 || (count & 255) == 0)
                 {
                     _engine.Constraints.Check();
+                    if (Stopwatch.GetTimestamp() >= deadline)
+                    {
+                        return max + 1;
+                    }
                 }
             }
 
@@ -2605,7 +2672,17 @@ internal static class FacadePrelude
         /// </summary>
         public JsValue ElementKinds(JsValue self, JsValue[] arguments)
         {
-            if (arguments.Length == 0 || arguments[0] is not JsArray array || DenseElements(array) is not { } elements)
+            if (arguments.Length == 0)
+            {
+                return -1;
+            }
+
+            if (arguments[0] is not JsArray array)
+            {
+                return IsEmptyArrayLike(arguments[0]) ? KindEmptyLike : -1;
+            }
+
+            if (DenseElements(array) is not { } elements)
             {
                 return -1;
             }
@@ -2636,6 +2713,50 @@ internal static class FacadePrelude
             }
 
             return kinds;
+        }
+
+        private bool IsEmptyArrayLike(JsValue value)
+        {
+            if (value.GetType() != typeof(JsObject))
+            {
+                return false;
+            }
+
+            var obj = (JsObject)value;
+            var proto = obj.Prototype;
+            if (proto is not null)
+            {
+                if (!ReferenceEquals(proto, _objectPrototype) || _objectPrototype.Prototype is not null)
+                {
+                    return false;
+                }
+
+                var protoKeys = _objectPrototype.GetOwnPropertyKeys();
+                if (protoKeys.Count > 64)
+                {
+                    return false;
+                }
+
+                for (var i = 0; i < protoKeys.Count; i++)
+                {
+                    if (protoKeys[i].IsString())
+                    {
+                        var keyText = protoKeys[i].AsString();
+                        if (keyText.Length > 0 && char.IsAsciiDigit(keyText[0]))
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+
+            var keys = obj.GetOwnPropertyKeys();
+            if (keys.Count == 0)
+            {
+                return true;
+            }
+
+            return keys.Count == 1 && keys[0] == LengthKey && obj.GetOwnProperty(LengthKey).IsDataDescriptor();
         }
 
         // ArraySpeciesCreate(array, n) is new Array(n), reading only data properties.

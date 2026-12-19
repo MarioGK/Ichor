@@ -848,6 +848,14 @@ const digits = " " + "0".repeat(200_000) + "65 ";
 
         // B-H1: flat of a DAG that reaches Array.prototype, an array the host used to count as a leaf.
         "(() => { let d = []; for (let i = 0; i < 20; i++) { d = [d, d]; } Array.prototype.push(d); let a = Array.prototype; for (let i = 0; i < 10; i++) { a = [a, a]; } return a.flat(Infinity); })()",
+
+        // R-REEVSEC6A H-1: WeakSet/WeakMap custom O(n) native iterator.next must be metered.
+        "(() => { const big = Array(200_000).fill(0); big.value = {}; return new WeakSet({ [Symbol.iterator]() { return { next: Array.prototype.reverse.bind(big) }; } }); })()",
+
+        // R-REEVSEC6B H1/H3: TOCTOU via set offset valueOf and slow regex match/split.
+        "(() => { const arr = Array(3_000).fill(0); return new Float64Array(3_000).set(arr, { valueOf() { arr.fill(digits); return 0; } }); })()",
+        "('a'.repeat(200) + 'b'.repeat(2_000_000)).match(/a(?:(?:a|b|ab)*?d)?/g)",
+        "('a'.repeat(200) + 'b'.repeat(2_000_000)).split(/a(?:(?:a|b|ab)*?d)?/)",
     };
 
     [Theory]
@@ -1031,6 +1039,14 @@ on("custom.a", async () => {
 
         // A-M2: an HTML method whose escaped attribute fits.
         { "", "\"x\".anchor(\"a\".repeat(3_000_000)).length", "3000016" },
+
+        // R-REEVSEC6B M1 & H2: large plain-numeric apply/array-like workloads and snapshotted Reflect.construct stay under 32 MiB/slice.
+        { "const b = new Uint8Array(100_000).fill(65);", "String.fromCharCode.apply(null, b).length", "100000" },
+        { "const b = new Float64Array(300_000).fill(1.5);", "Math.max.apply(null, b)", "1.5" },
+        { "", "new Uint8Array({ length: 300_000 }).length", "300000" },
+        { "", "Uint8Array.from({ length: 900_000 }).length", "900000" },
+        { "", "String(Number.isNaN(Float64Array.from({ length: 1_000 })[999]))", "true" },
+        { "const arr = Array(3_000).fill(0); const digits = '1'.repeat(1_000_000); let n = 0;", "(() => { const t = Reflect.construct(Float64Array, [arr], new Proxy(function () {}, { get(tg, k) { if (k === 'prototype' && ++n === 2) arr.fill(digits); return Reflect.get(tg, k); } })); return Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Float64Array.prototype), 'length').get.call(t) + ':' + t[0]; })()", "3000:0" },
     };
 
     [Theory]
@@ -1181,6 +1197,7 @@ t('proxy-handler-proxy', () => { const log = []; const h = new Proxy({}, { get(t
 t('proxy-extends', () => { class X extends Proxy {} });
 t('proxy-set', () => { const o = {}; const p = new Proxy(o, {}); p.a = 3; return o; });
 t('proxy-has-trap', () => 'q' in new Proxy({}, { has(t, k) { return k === 'q'; } }));
+t('proxy-instanceof', () => ({}) instanceof Proxy);
 // JSON.parse
 t('parse-reviver', () => JSON.parse('{"a":[1,2],"b":{"c":3}}', function (k, v, c) { return typeof v === 'number' ? v * 10 : v; }));
 t('parse-reviver-args', () => { const seen = []; JSON.parse('[1]', function (k, v, c) { seen.push(arguments.length, typeof c, this === undefined); return v; }); return seen; });
@@ -1321,6 +1338,7 @@ proxy-handler-proxy = [1,true,["get","has"]]
 proxy-extends ! TypeError
 proxy-set = {"a":3}
 proxy-has-trap = true
+proxy-instanceof ! TypeError
 parse-reviver = {"a":[10,20],"b":{"c":30}}
 parse-reviver-args = [3,"object",false,3,"object",false]
 parse-reviver-native = ["",[["0",1,{"source":"1"}],["1",2,{"source":"2"}]],{}]
