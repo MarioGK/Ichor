@@ -36,7 +36,7 @@
 
             <span style="display:inline-flex;align-items:center;gap:4px;font-size:var(--noe-text-xs);color:var(--noe-text-muted);flex-shrink:0;">
                 <NoeStatusDot Status="@BotStatus" Size="NoeSize.Sm" />
-                <span>@NoeDisplayHelpers.StatusLabel(BotStatus)</span>
+                <span class="noe-topbar__status-label">@NoeDisplayHelpers.StatusLabel(BotStatus)</span>
             </span>
 
             @if (StackTotal > 1)
@@ -156,7 +156,10 @@
                         data-on:click="@NoeDisplayHelpers.BuildDatastarAction("get", threadFrag)">
                     <NoeStatusDot Status="@status" Size="NoeSize.Sm" Decorative="true" />
                     <NoeSpecialistBadge Role="@role" />
-                    <span>@member.DisplayLabel</span>
+                    @if (!string.Equals(member.DisplayLabel, NoeDisplayHelpers.SpecialistLabel(role), StringComparison.OrdinalIgnoreCase))
+                    {
+                        <span>@member.DisplayLabel</span>
+                    }
                     @if (count > 0)
                     {
                         <span class="noe-crew-chip__count">×@count.ToString(CultureInfo.InvariantCulture)</span>
@@ -305,7 +308,9 @@
 
             @foreach (var nyItem in InlineNeedsYouItems)
             {
+                var nyMeta = NeedsYouMeta is not null && NeedsYouMeta.TryGetValue(nyItem.RequestId, out var m) ? m : null;
                 <NeedsYouInlineCard Item="@nyItem"
+                                    Meta="@nyMeta"
                                     AccentHex="@AccentHex"
                                     Viewer="@Viewer" />
             }
@@ -360,6 +365,7 @@
     [Parameter] public IReadOnlyList<PresenceMember>? Presence { get; set; }
     [Parameter] public IReadOnlyList<SeededDriveDocument>? DriveDocs { get; set; }
     [Parameter] public IReadOnlyList<SeededLibraryPage>? LibraryPages { get; set; }
+    [Parameter] public IReadOnlyDictionary<RequestId, SeededNeedsYouMeta>? NeedsYouMeta { get; set; }
     [Parameter] public ViewerContext? Viewer { get; set; }
     [Parameter] public int OpenNeedsYouCount { get; set; }
     [Parameter] public bool SandboxSleeping { get; set; }

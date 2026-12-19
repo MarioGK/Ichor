@@ -102,6 +102,11 @@
         try
         {
             var info = files.GetFileInfo("icons/sprite.svg");
+            if (!info.Exists || info.IsDirectory)
+            {
+                info = files.GetFileInfo("_content/Noe.Web/icons/sprite.svg");
+            }
+
             if (!info.Exists || info.IsDirectory || info.Length == 0 || info.Length > MaxInlineSpriteBytes)
             {
                 return null;
@@ -149,6 +154,7 @@
         string[] candidates =
         [
             System.IO.Path.Combine(AppContext.BaseDirectory, "wwwroot", "icons", "sprite.svg"),
+            System.IO.Path.Combine(AppContext.BaseDirectory, "wwwroot", "_content", "Noe.Web", "icons", "sprite.svg"),
             System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "wwwroot", "icons", "sprite.svg")
         ];
 

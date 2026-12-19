@@ -9,6 +9,7 @@
                  Presence="@Presence"
                  DriveDocs="@DriveDocs"
                  LibraryPages="@LibraryPages"
+                 NeedsYouMeta="@NeedsYouMeta"
                  Viewer="@Viewer"
                  OpenNeedsYouCount="@OpenNeedsYouCount"
                  SandboxSleeping="@SandboxSleeping"
@@ -58,6 +59,7 @@
     [Parameter] public IReadOnlyList<PresenceMember>? Presence { get; set; }
     [Parameter] public IReadOnlyList<SeededDriveDocument>? DriveDocs { get; set; }
     [Parameter] public IReadOnlyList<SeededLibraryPage>? LibraryPages { get; set; }
+    [Parameter] public IReadOnlyDictionary<RequestId, SeededNeedsYouMeta>? NeedsYouMeta { get; set; }
     [Parameter] public ViewerContext? Viewer { get; set; }
     [Parameter] public int OpenNeedsYouCount { get; set; }
     [Parameter] public bool SandboxSleeping { get; set; }

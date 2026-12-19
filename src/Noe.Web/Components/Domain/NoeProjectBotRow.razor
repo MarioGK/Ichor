@@ -23,15 +23,13 @@
         <span class="noe-bot-row__name" style="display:block;">@Model.Name</span>
         <span class="noe-bot-row__meta">
             <span>@statusLabel</span>
-            @if (!string.IsNullOrWhiteSpace(Model.StatusDetail))
-            {
-                <span aria-hidden="true">·</span>
-                <span class="noe-truncate">@Model.StatusDetail</span>
+            @{
+                var detail = !string.IsNullOrWhiteSpace(Model.StatusDetail) ? Model.StatusDetail : Model.Subtitle;
             }
-            else if (!string.IsNullOrWhiteSpace(Model.Subtitle))
+            @if (!string.IsNullOrWhiteSpace(detail) && !string.Equals(detail.Trim(), statusLabel, StringComparison.OrdinalIgnoreCase))
             {
                 <span aria-hidden="true">·</span>
-                <span class="noe-truncate">@Model.Subtitle</span>
+                <span class="noe-truncate">@detail</span>
             }
         </span>
     </span>

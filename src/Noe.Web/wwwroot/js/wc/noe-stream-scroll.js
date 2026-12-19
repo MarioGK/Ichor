@@ -52,6 +52,15 @@ const STYLES = `
   scrollbar-gutter: stable;
 }
 
+@media (max-width: 640px) {
+  .scroller {
+    padding-left: 0;
+  }
+  .ticks-rail {
+    display: none;
+  }
+}
+
 .scroller:focus-visible {
   outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
   outline-offset: -2px;

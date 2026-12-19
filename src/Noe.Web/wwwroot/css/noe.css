@@ -419,8 +419,8 @@ html[data-sidebar="collapsed"] .noe-list,
 
 .noe-rail__badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: -2px;
+  right: -2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -753,7 +753,29 @@ html[data-sidebar="collapsed"] .noe-list,
 
 #pane::backdrop,
 .noe-pane::backdrop {
-  background: transparent;
+  background: color-mix(in oklab, var(--noe-overlay) 65%, transparent);
+}
+
+.noe-main {
+  transition: opacity var(--noe-dur) var(--noe-ease);
+}
+
+body:has(> #pane:is(:popover-open, .is-open)) .noe-main,
+body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
+  opacity: 0.45;
+}
+
+#pane .noe-tabs,
+.noe-pane .noe-tabs {
+  padding: 0 var(--noe-space-2);
+  flex-shrink: 0;
+}
+
+#pane .noe-tab,
+.noe-pane .noe-tab {
+  padding: 0 var(--noe-space-2);
+  font-size: var(--noe-text-xs);
+  gap: 5px;
 }
 
 .noe-pane__header {
@@ -1863,7 +1885,7 @@ html[data-sidebar="collapsed"] .noe-list,
 
 .noe-avatar-stack > .noe-avatar + .noe-avatar,
 .noe-avatar-stack > .noe-avatar-stack__overflow {
-  margin-left: -6px;
+  margin-left: -4px;
 }
 
 .noe-avatar-stack > .noe-avatar {
@@ -3826,7 +3848,27 @@ html[data-sidebar="collapsed"] .noe-list,
   }
 
   .noe-topbar__subtitle,
-  .noe-topbar__sep {
+  .noe-topbar__sep,
+  .noe-topbar__status-label,
+  .noe-topbar__left .noe-stack-chip,
+  .noe-topbar__actions .noe-presence {
+    display: none;
+  }
+
+  .noe-topbar__title {
+    min-width: 48px;
+  }
+
+  .noe-wake-banner {
+    flex-wrap: wrap;
+    gap: var(--noe-space-2);
+  }
+
+  .noe-wake-banner__text {
+    flex: 1 1 160px;
+  }
+
+  .noe-wake-banner__progress {
     display: none;
   }
 

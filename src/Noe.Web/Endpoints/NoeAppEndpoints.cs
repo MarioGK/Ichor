@@ -273,7 +273,10 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<string?> ReadInlineCssAsync(IFileProvider files, string href, CancellationToken ct)
     {
-        IFileInfo file = files.GetFileInfo(href.TrimStart('/'));
+        string relative = href.TrimStart('/');
+        IFileInfo file = files.GetFileInfo(relative);
+        if (!file.Exists || file.IsDirectory)
+            file = files.GetFileInfo("_content/Noe.Web/" + relative);
         if (!file.Exists || file.IsDirectory || file.Length is <= 0 or > MaxInlineCssBytes)
             return null;
 

@@ -45,7 +45,7 @@
             @if (NormalizedTab == "handlers")
             {
                 <div style="display:flex;flex-direction:column;gap:var(--noe-space-4);margin-top:var(--noe-space-3);">
-                    <div class="noe-kpi-grid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));">
+                    <div class="noe-kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));">
                         <div class="noe-kpi">
                             <span class="noe-kpi__label">Active handlers</span>
                             <span class="noe-kpi__value noe-num">@ActiveHandlerCount.ToString(CultureInfo.InvariantCulture)</span>

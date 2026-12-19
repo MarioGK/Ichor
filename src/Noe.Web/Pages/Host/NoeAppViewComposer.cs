@@ -544,6 +544,16 @@ public sealed class NoeAppViewComposer(
         bool sleeping = enrichment?.Wake is { IsWaking: false };
         bool specialist = thread != project.BotThreadId;
         string title = specialist ? chat.Title : project.Name;
+        Dictionary<RequestId, SeededNeedsYouMeta>? needsYouMeta = null;
+        if (Seeded is { } seeded && enrichment?.NeedsYouItems is { Count: > 0 } nyItems)
+        {
+            needsYouMeta = [];
+            foreach (NeedsYouSummary item in nyItems)
+            {
+                if (seeded.GetNeedsYouMeta(item.RequestId) is { } m)
+                    needsYouMeta[item.RequestId] = m;
+            }
+        }
 
         RenderFragment content = specialist
             ? NoeFragments.Component<ThreadView>(
@@ -556,6 +566,7 @@ public sealed class NoeAppViewComposer(
                 (nameof(ThreadView.Presence), presence),
                 (nameof(ThreadView.DriveDocs), pane?.DriveDocs),
                 (nameof(ThreadView.LibraryPages), pane?.LibraryPages),
+                (nameof(ThreadView.NeedsYouMeta), needsYouMeta),
                 (nameof(ThreadView.Viewer), viewer),
                 (nameof(ThreadView.OpenNeedsYouCount), project.OpenNeedsYouCount),
                 (nameof(ThreadView.SandboxSleeping), sleeping),
@@ -568,6 +579,7 @@ public sealed class NoeAppViewComposer(
                 (nameof(ProjectChatView.Presence), presence),
                 (nameof(ProjectChatView.DriveDocs), pane?.DriveDocs),
                 (nameof(ProjectChatView.LibraryPages), pane?.LibraryPages),
+                (nameof(ProjectChatView.NeedsYouMeta), needsYouMeta),
                 (nameof(ProjectChatView.Viewer), viewer),
                 (nameof(ProjectChatView.OpenNeedsYouCount), project.OpenNeedsYouCount),
                 (nameof(ProjectChatView.SandboxSleeping), sleeping),

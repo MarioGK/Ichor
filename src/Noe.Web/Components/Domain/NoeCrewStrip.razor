@@ -4,7 +4,10 @@
         <div class="noe-crew-chip" title="@member.Detail">
             <NoeStatusDot Status="@member.Status" Size="NoeSize.Sm" />
             <NoeSpecialistBadge Role="@member.Role" />
-            <span>@member.Label</span>
+            @if (!string.Equals(member.Label, NoeDisplayHelpers.SpecialistLabel(member.Role), StringComparison.OrdinalIgnoreCase))
+            {
+                <span>@member.Label</span>
+            }
             @if (member.ActiveCount > 1)
             {
                 <span class="noe-crew-chip__count">×@member.ActiveCount.ToString(CultureInfo.InvariantCulture)</span>
