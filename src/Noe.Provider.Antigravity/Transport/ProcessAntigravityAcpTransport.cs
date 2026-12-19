@@ -1,9 +1,12 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Noe.Provider.Antigravity.Protocol;
 
 namespace Noe.Provider.Antigravity.Transport;
@@ -35,6 +38,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     private readonly TaskCompletionSource<int> _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _stderrDrainTask;
     private readonly BoundedLineReader _stdout;
+    private FrameWriter? _writeBuffer;
     private readonly ITimer? _descendantTimer;
     private int _closed;
     private int _snapshotInFlight;
@@ -48,7 +52,7 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
         _process = process;
         _shutdownGracePeriod = shutdownGracePeriod;
         _timeProvider = timeProvider;
-        _stdout = new BoundedLineReader(process.StandardOutput, AntigravityAcpConnection.MaxLineChars);
+        _stdout = new BoundedLineReader(process.StandardOutput.BaseStream, AntigravityAcpConnection.MaxLineChars);
         _process.Exited += OnProcessExited;
         _stderrDrainTask = DrainStderrAsync();
         if (_process.HasExited)
@@ -126,26 +130,72 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     public async ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jsonLine);
-        if (jsonLine.IndexOfAny(['\r', '\n']) >= 0)
+        if (jsonLine.AsSpan().IndexOfAny('\r', '\n') >= 0)
             throw new ArgumentException("ACP frame must be a single line.", nameof(jsonLine));
+        await SendCoreAsync(jsonLine, null, ct).ConfigureAwait(false);
+    }
+
+    internal ValueTask SendFrameAsync(JsonObject frame, CancellationToken ct) => SendCoreAsync(null, frame, ct);
+
+    private sealed class FrameWriter
+    {
+        public readonly ArrayBufferWriter<byte> Buffer = new(1024);
+        public readonly Utf8JsonWriter Writer;
+
+        public FrameWriter() => Writer = new Utf8JsonWriter(Buffer);
+    }
+
+    private async ValueTask SendCoreAsync(string? jsonLine, JsonObject? frame, CancellationToken ct)
+    {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        // Snapshot mutable JSON before waiting for the write slot. The buffer stays leased through flush.
+        var lease = Interlocked.Exchange(ref _writeBuffer, null) ?? new FrameWriter();
+        var buffer = lease.Buffer;
         try
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
-            TryRecordDescendants(force: false);
-            await _process.StandardInput.WriteAsync(string.Concat(jsonLine, "\n").AsMemory(), ct).ConfigureAwait(false);
-            await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+            if (frame is not null)
+            {
+                frame.WriteTo(lease.Writer);
+                lease.Writer.Flush();
+                if (buffer.WrittenSpan.IndexOfAny((byte)'\r', (byte)'\n') >= 0)
+                    throw new ArgumentException("ACP frame must be a single line.", nameof(jsonLine));
+            }
+            else
+            {
+                int count = Utf8NoBom.GetByteCount(jsonLine!);
+                buffer.Advance(Utf8NoBom.GetBytes(jsonLine.AsSpan(), buffer.GetSpan(count + 1)));
+            }
+            buffer.GetSpan(1)[0] = (byte)'\n';
+            buffer.Advance(1);
+
+            await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
+                TryRecordDescendants(force: false);
+                var stdin = _process.StandardInput.BaseStream;
+                await stdin.WriteAsync(buffer.WrittenMemory, ct).ConfigureAwait(false);
+                await stdin.FlushAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                try
+                {
+                    _writeLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
         finally
         {
-            try
+            if (buffer.Capacity <= 64 * 1024)
             {
-                _writeLock.Release();
-            }
-            catch (ObjectDisposedException)
-            {
+                buffer.Clear();
+                lease.Writer.Reset(buffer);
+                Interlocked.CompareExchange(ref _writeBuffer, lease, null);
             }
         }
     }
@@ -156,9 +206,16 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     /// </summary>
     public async IAsyncEnumerable<string> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct)
     {
+        await foreach (var line in ReadUtf8LinesAsync(ct).ConfigureAwait(false))
+            yield return Utf8NoBom.GetString(line.Span);
+    }
+
+    // The memory is borrowed until the next MoveNextAsync. Dispatch clones only escaping JSON elements.
+    internal async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadUtf8LinesAsync([EnumeratorCancellation] CancellationToken ct)
+    {
         while (!ct.IsCancellationRequested)
         {
-            string? line;
+            ReadOnlyMemory<byte>? line;
             try
             {
                 line = await _stdout.ReadLineAsync(ct).ConfigureAwait(false);
@@ -175,9 +232,8 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
             if (line is null)
                 yield break;
             TryRecordDescendants(force: false);
-            if (line.Length == 0)
-                continue;
-            yield return line;
+            if (!line.Value.IsEmpty)
+                yield return line.Value;
         }
     }
 
@@ -478,85 +534,87 @@ public sealed class ProcessAntigravityAcpTransport : IAntigravityAcpTransport
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int PosixKill(int pid, int sig);
 
-    /// <summary>
-    /// Line reader over a <see cref="TextReader"/> that never holds more than <c>maxLineChars</c> characters of one
-    /// line (plus one read buffer): an oversize line fails closed instead of growing an unbounded string.
-    /// </summary>
-    private sealed class BoundedLineReader(TextReader reader, int maxLineChars)
+    /// <summary>Borrow complete lines from the pipe buffer. Only split frames need separate storage.</summary>
+    private sealed class BoundedLineReader(Stream reader, int maxLineChars)
     {
-        private readonly char[] _buffer = new char[8192];
-        private readonly StringBuilder _line = new();
+        private readonly byte[] _buffer = new byte[64 * 1024];
+        private readonly ArrayBufferWriter<byte> _partial = new();
         private int _pos;
         private int _length;
-        private bool _skipNextLf;
-        private bool _eof;
+        private bool _first = true;
 
-        public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
+        public async ValueTask<ReadOnlyMemory<byte>?> ReadLineAsync(CancellationToken ct)
         {
-            _line.Clear();
+            _partial.ResetWrittenCount();
+            Decoder? counter = null;
+            int chars = 0;
             while (true)
             {
-                if (_pos >= _length)
+                if (_pos == _length)
                 {
-                    if (_eof)
-                        return _line.Length > 0 ? Take() : null;
-
-                    _pos = 0;
-                    _length = 0;
+                    _pos = _length = 0;
                     _length = await reader.ReadAsync(_buffer.AsMemory(), ct).ConfigureAwait(false);
                     if (_length == 0)
                     {
-                        _eof = true;
-                        return _line.Length > 0 ? Take() : null;
+                        if (_partial.WrittenCount == 0)
+                            return null;
+                        if (counter is not null)
+                            CountChars(counter, [], true, ref chars);
+                        return Take(_partial.WrittenMemory);
                     }
                 }
 
-                if (_skipNextLf)
+                var available = _buffer.AsMemory(_pos, _length - _pos);
+                int end = available.Span.IndexOfAny((byte)'\r', (byte)'\n');
+                var segment = end < 0 ? available : available[..end];
+                _pos += segment.Length + (end < 0 ? 0 : 1);
+
+                // UTF-8 byte length bounds the UTF-16 length from above. Only very long lines
+                // need exact incremental counting, including a scalar split between pipe reads.
+                if (_partial.WrittenCount + segment.Length > maxLineChars)
                 {
-                    _skipNextLf = false;
-                    if (_buffer[_pos] == '\n')
+                    if (counter is null)
                     {
-                        _pos++;
-                        continue;
+                        counter = Utf8NoBom.GetDecoder();
+                        var prefix = _partial.WrittenSpan;
+                        if (_first && prefix.StartsWith(Encoding.UTF8.Preamble))
+                            prefix = prefix[Encoding.UTF8.Preamble.Length..];
+                        CountChars(counter, prefix, false, ref chars);
                     }
+                    CountChars(counter, segment.Span, end >= 0, ref chars);
                 }
 
-                var span = _buffer.AsSpan(_pos, _length - _pos);
-                var newline = span.IndexOfAny('\r', '\n');
-                var segment = newline >= 0 ? span[..newline] : span;
-                if ((long)_line.Length + segment.Length > maxLineChars)
-                    throw new AntigravityProtocolException($"ACP line exceeds {maxLineChars} characters.");
-                _line.Append(segment);
-
-                if (newline < 0)
-                {
-                    _pos = _length;
-                    continue;
-                }
-
-                _pos += newline + 1;
-                if (span[newline] == '\r')
-                {
-                    if (_pos < _length)
-                    {
-                        if (_buffer[_pos] == '\n')
-                            _pos++;
-                    }
-                    else
-                    {
-                        _skipNextLf = true;
-                    }
-                }
-
-                return Take();
+                if (end >= 0 && _partial.WrittenCount == 0)
+                    return Take(segment);
+                _partial.Write(segment.Span);
+                if (end >= 0)
+                    return Take(_partial.WrittenMemory);
             }
         }
 
-        private string Take()
+        private ReadOnlyMemory<byte> Take(ReadOnlyMemory<byte> line)
         {
-            var line = _line.ToString();
-            _line.Clear();
+            if (_first)
+            {
+                _first = false;
+                if (line.Span.StartsWith(Encoding.UTF8.Preamble))
+                    return line[Encoding.UTF8.Preamble.Length..];
+            }
             return line;
+        }
+
+        private void CountChars(Decoder decoder, ReadOnlySpan<byte> input, bool flush, ref int chars)
+        {
+            Span<char> scratch = stackalloc char[1024];
+            bool completed;
+            do
+            {
+                decoder.Convert(input, scratch, flush, out int used, out int count, out completed);
+                chars += count;
+                if (chars > maxLineChars)
+                    throw new AntigravityProtocolException($"ACP line exceeds {maxLineChars} characters.");
+                input = input[used..];
+            } while (!completed);
         }
     }
 

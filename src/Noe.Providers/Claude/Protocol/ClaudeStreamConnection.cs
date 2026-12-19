@@ -144,7 +144,8 @@ internal sealed class ClaudeStreamConnection : IAsyncDisposable
                     _ = AnswerControlRequestAsync(frame);
                     continue;
                 }
-                await BufferAsync(frame).ConfigureAwait(false);
+                if (!_discard.IsCancellationRequested && !_frames.Writer.TryWrite(frame))
+                    await BufferAsync(frame).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)

@@ -13,7 +13,7 @@ public enum CodexRpcFrameKind
     Malformed,
 }
 
-/// <summary>Parsed inbound JSON-RPC 2.0 frame carrying an immutable cloned JSON payload.</summary>
+/// <summary>Parsed inbound JSON-RPC 2.0 frame carrying an immutable, independently owned JSON payload.</summary>
 public sealed class CodexRpcFrame
 {
     public CodexRpcFrame(
@@ -62,12 +62,12 @@ public sealed class CodexRpcFrame
 
         if (err.ValueKind == JsonValueKind.Object)
         {
-            if (err.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
+            if (err.TryGetProperty("message"u8, out var msg) && msg.ValueKind == JsonValueKind.String)
             {
                 return msg.GetString() ?? "Unknown Codex JSON-RPC error.";
             }
 
-            if (err.TryGetProperty("code", out var code))
+            if (err.TryGetProperty("code"u8, out var code))
             {
                 return $"Codex JSON-RPC error code {code.GetRawText()}.";
             }
@@ -79,7 +79,7 @@ public sealed class CodexRpcFrame
     public int? GetErrorCode()
     {
         if (Error is { ValueKind: JsonValueKind.Object } err
-            && err.TryGetProperty("code", out var code)
+            && err.TryGetProperty("code"u8, out var code)
             && code.ValueKind == JsonValueKind.Number
             && code.TryGetInt32(out var value))
         {
@@ -202,10 +202,11 @@ public static class CodexJsonRpcProtocol
             return false;
         }
 
-        JsonDocument doc;
+        JsonElement root;
         try
         {
-            doc = JsonDocument.Parse(line);
+            // Own one document for the frame so payloads can outlive dispatch without cloning each subtree.
+            root = JsonElement.Parse(line);
         }
         catch (JsonException ex)
         {
@@ -214,80 +215,76 @@ public static class CodexJsonRpcProtocol
             return false;
         }
 
-        using (doc)
+        if (root.ValueKind != JsonValueKind.Object)
         {
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, null, null, null, null, null, null, null, line);
+            error = "JSON-RPC frame must be a JSON object.";
+            return false;
+        }
+
+        string? idKey = null;
+        long? numericId = null;
+        string? stringId = null;
+        var hasId = root.TryGetProperty("id"u8, out var idProp) && idProp.ValueKind != JsonValueKind.Null;
+        if (hasId)
+        {
+            if (idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt64(out var parsedLong))
             {
-                frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, null, null, null, null, null, null, null, line);
-                error = "JSON-RPC frame must be a JSON object.";
-                return false;
+                numericId = parsedLong;
+                idKey = parsedLong.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
-
-            string? idKey = null;
-            long? numericId = null;
-            string? stringId = null;
-            var hasId = root.TryGetProperty("id", out var idProp) && idProp.ValueKind != JsonValueKind.Null;
-            if (hasId)
+            else if (idProp.ValueKind == JsonValueKind.String)
             {
-                if (idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt64(out var parsedLong))
-                {
-                    numericId = parsedLong;
-                    idKey = parsedLong.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                }
-                else if (idProp.ValueKind == JsonValueKind.String)
-                {
-                    stringId = idProp.GetString();
-                    idKey = stringId;
-                }
-                else
-                {
-                    frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, null, null, null, null, null, null, null, line);
-                    error = "JSON-RPC 'id' must be an integer or string.";
-                    return false;
-                }
-            }
-
-            string? method = null;
-            if (root.TryGetProperty("method", out var methodProp))
-            {
-                if (methodProp.ValueKind != JsonValueKind.String)
-                {
-                    frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, idKey, numericId, stringId, null, null, null, null, line);
-                    error = "JSON-RPC 'method' must be a string.";
-                    return false;
-                }
-
-                method = methodProp.GetString();
-            }
-
-            JsonElement? result = root.TryGetProperty("result", out var resultProp) ? resultProp.Clone() : null;
-            JsonElement? rpcError = root.TryGetProperty("error", out var errorProp)
-                && errorProp.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined
-                ? errorProp.Clone()
-                : null;
-            JsonElement? @params = root.TryGetProperty("params", out var paramsProp) ? paramsProp.Clone() : null;
-
-            CodexRpcFrameKind kind;
-            if (!string.IsNullOrEmpty(method))
-            {
-                kind = hasId ? CodexRpcFrameKind.ServerRequest : CodexRpcFrameKind.Notification;
-            }
-            else if (hasId && (result is not null || rpcError is not null))
-            {
-                kind = CodexRpcFrameKind.Response;
+                stringId = idProp.GetString();
+                idKey = stringId;
             }
             else
             {
-                frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, idKey, numericId, stringId, method, result, rpcError, @params, line);
-                error = "JSON-RPC frame must contain either 'method' or 'id' with 'result'/'error'.";
+                frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, null, null, null, null, null, null, null, line);
+                error = "JSON-RPC 'id' must be an integer or string.";
+                return false;
+            }
+        }
+
+        string? method = null;
+        if (root.TryGetProperty("method"u8, out var methodProp))
+        {
+            if (methodProp.ValueKind != JsonValueKind.String)
+            {
+                frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, idKey, numericId, stringId, null, null, null, null, line);
+                error = "JSON-RPC 'method' must be a string.";
                 return false;
             }
 
-            frame = new CodexRpcFrame(kind, idKey, numericId, stringId, method, result, rpcError, @params, line);
-            error = null;
-            return true;
+            method = methodProp.GetString();
         }
+
+        JsonElement? result = root.TryGetProperty("result"u8, out var resultProp) ? resultProp : null;
+        JsonElement? rpcError = root.TryGetProperty("error"u8, out var errorProp)
+            && errorProp.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined
+            ? errorProp
+            : null;
+        JsonElement? @params = root.TryGetProperty("params"u8, out var paramsProp) ? paramsProp : null;
+
+        CodexRpcFrameKind kind;
+        if (!string.IsNullOrEmpty(method))
+        {
+            kind = hasId ? CodexRpcFrameKind.ServerRequest : CodexRpcFrameKind.Notification;
+        }
+        else if (hasId && (result is not null || rpcError is not null))
+        {
+            kind = CodexRpcFrameKind.Response;
+        }
+        else
+        {
+            frame = new CodexRpcFrame(CodexRpcFrameKind.Malformed, idKey, numericId, stringId, method, result, rpcError, @params, line);
+            error = "JSON-RPC frame must contain either 'method' or 'id' with 'result'/'error'.";
+            return false;
+        }
+
+        frame = new CodexRpcFrame(kind, idKey, numericId, stringId, method, result, rpcError, @params, line);
+        error = null;
+        return true;
     }
 
     public static string BuildInitialize(
@@ -297,8 +294,9 @@ public static class CodexJsonRpcProtocol
         string clientName,
         string clientTitle,
         string clientVersion) =>
-        WriteFrame(writer =>
+        WriteFrame((id, experimentalApi, optOutNotificationMethods, clientName, clientTitle, clientVersion), static (writer, state) =>
         {
+            var (id, experimentalApi, optOutNotificationMethods, clientName, clientTitle, clientVersion) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -327,18 +325,12 @@ public static class CodexJsonRpcProtocol
             writer.WriteEndObject();
         });
 
-    public static string BuildInitialized() =>
-        WriteFrame(writer =>
-        {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", JsonRpcVersion);
-            writer.WriteString("method", "initialized");
-            writer.WriteEndObject();
-        });
+    public static string BuildInitialized() => """{"jsonrpc":"2.0","method":"initialized"}""";
 
     public static string BuildConfigRead(long id, string cwd, bool includeLayers = false) =>
-        WriteFrame(writer =>
+        WriteFrame((id, cwd, includeLayers), static (writer, state) =>
         {
+            var (id, cwd, includeLayers) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -355,8 +347,9 @@ public static class CodexJsonRpcProtocol
         IReadOnlyList<KeyValuePair<string, CodexConfigValue>> config,
         string cwd,
         string? model) =>
-        WriteFrame(writer =>
+        WriteFrame((id, config, cwd, model), static (writer, state) =>
         {
+            var (id, config, cwd, model) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -389,8 +382,9 @@ public static class CodexJsonRpcProtocol
         string threadId,
         string cwd,
         IReadOnlyList<KeyValuePair<string, CodexConfigValue>> config) =>
-        WriteFrame(writer =>
+        WriteFrame((id, threadId, cwd, config), static (writer, state) =>
         {
+            var (id, threadId, cwd, config) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -423,8 +417,9 @@ public static class CodexJsonRpcProtocol
         string sandboxPolicyType,
         string? summary,
         string promptText) =>
-        WriteFrame(writer =>
+        WriteFrame((id, threadId, cwd, model, approvalPolicy, sandboxPolicyType, summary, promptText), static (writer, state) =>
         {
+            var (id, threadId, cwd, model, approvalPolicy, sandboxPolicyType, summary, promptText) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -462,8 +457,9 @@ public static class CodexJsonRpcProtocol
         string expectedTurnId,
         string clientUserMessageId,
         string messageText) =>
-        WriteFrame(writer =>
+        WriteFrame((id, threadId, expectedTurnId, clientUserMessageId, messageText), static (writer, state) =>
         {
+            var (id, threadId, expectedTurnId, clientUserMessageId, messageText) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -483,8 +479,9 @@ public static class CodexJsonRpcProtocol
         });
 
     public static string BuildTurnInterrupt(long id, string threadId, string turnId) =>
-        WriteFrame(writer =>
+        WriteFrame((id, threadId, turnId), static (writer, state) =>
         {
+            var (id, threadId, turnId) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -497,8 +494,9 @@ public static class CodexJsonRpcProtocol
         });
 
     public static string BuildThreadCompactStart(long id, string threadId) =>
-        WriteFrame(writer =>
+        WriteFrame((id, threadId), static (writer, state) =>
         {
+            var (id, threadId) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -510,8 +508,9 @@ public static class CodexJsonRpcProtocol
         });
 
     public static string BuildThreadFork(long id, string threadId) =>
-        WriteFrame(writer =>
+        WriteFrame((id, threadId), static (writer, state) =>
         {
+            var (id, threadId) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WriteNumber("id", id);
@@ -523,8 +522,9 @@ public static class CodexJsonRpcProtocol
         });
 
     public static string BuildServerRequestResult(CodexRpcFrame request, string resultJson) =>
-        WriteFrame(writer =>
+        WriteFrame((request, resultJson), static (writer, state) =>
         {
+            var (request, resultJson) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WritePropertyName("id");
@@ -539,8 +539,9 @@ public static class CodexJsonRpcProtocol
         });
 
     public static string BuildServerRequestError(CodexRpcFrame request, int code, string message) =>
-        WriteFrame(writer =>
+        WriteFrame((request, code, message), static (writer, state) =>
         {
+            var (request, code, message) = state;
             writer.WriteStartObject();
             writer.WriteString("jsonrpc", JsonRpcVersion);
             writer.WritePropertyName("id");
@@ -552,12 +553,33 @@ public static class CodexJsonRpcProtocol
             writer.WriteEndObject();
         });
 
-    private static string WriteFrame(Action<Utf8JsonWriter> write)
+    // Serialization is synchronous. Check the pair out for the entire call (including nested builders)
+    // and retain at most one modest buffer per thread. Never cache a failed or oversized write.
+    [ThreadStatic]
+    private static FrameWriter? s_cachedWriter;
+
+    private sealed class FrameWriter
     {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using var writer = new Utf8JsonWriter(buffer);
-        write(writer);
-        writer.Flush();
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        public readonly ArrayBufferWriter<byte> Buffer = new(256);
+        public readonly Utf8JsonWriter Writer;
+
+        public FrameWriter() => Writer = new Utf8JsonWriter(Buffer);
+    }
+
+    private static string WriteFrame<T>(T state, Action<Utf8JsonWriter, T> write)
+    {
+        var pair = s_cachedWriter ?? new FrameWriter();
+        s_cachedWriter = null;
+        write(pair.Writer, state);
+        pair.Writer.Flush();
+        // ICodexAppServerTransport.SendLineAsync and the public builders require a string.
+        var line = Encoding.UTF8.GetString(pair.Buffer.WrittenSpan);
+        if (pair.Buffer.Capacity <= 64 * 1024)
+        {
+            pair.Buffer.Clear();
+            pair.Writer.Reset(pair.Buffer);
+            s_cachedWriter = pair;
+        }
+        return line;
     }
 }
