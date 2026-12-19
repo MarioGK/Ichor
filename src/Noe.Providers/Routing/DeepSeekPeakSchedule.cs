@@ -35,7 +35,15 @@ public sealed class DeepSeekPeakSchedule
         }
 
         var time = TimeOnly.FromDateTime(utc);
-        return Windows.Any(w => time >= w.Start && time < w.End);
+        foreach (var (start, end) in Windows)
+        {
+            if (time >= start && time < end)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public string Describe(DateTimeOffset at) =>

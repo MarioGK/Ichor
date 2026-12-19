@@ -74,9 +74,25 @@ public sealed class EmberOutputGuard
         var effort = requestedEffort is { } e && e < effortCap ? e : effortCap;
         var clamped = requestedMaxTokens > tokenCap || requestedEffort > effortCap;
 
+        var suffix = clamped ? "; requested values were clamped" : "";
         var explanation =
-            $"Ember output guard ({kind}): max_tokens={maxTokens} (cap {tokenCap}), effort={effort.ToString().ToLowerInvariant()} (cap {effortCap.ToString().ToLowerInvariant()})"
-            + (clamped ? "; requested values were clamped" : "");
+            $"Ember output guard ({FormatTaskKind(kind)}): max_tokens={maxTokens} (cap {tokenCap}), effort={FormatEffort(effort)} (cap {FormatEffort(effortCap)}){suffix}";
         return new OutputLimits(maxTokens, effort, Capped: true, explanation);
     }
+
+    private static string FormatEffort(ReasoningEffort effort) => effort switch
+    {
+        ReasoningEffort.Minimal => "minimal",
+        ReasoningEffort.Low => "low",
+        ReasoningEffort.Medium => "medium",
+        ReasoningEffort.High => "high",
+        _ => effort.ToString().ToLowerInvariant(),
+    };
+
+    private static string FormatTaskKind(TaskKind kind) => kind switch
+    {
+        TaskKind.Subagent => "Subagent",
+        TaskKind.Coding => "Coding",
+        _ => kind.ToString(),
+    };
 }
