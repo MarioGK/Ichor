@@ -1,23 +1,35 @@
 @using Microsoft.AspNetCore.Components.Forms
-@* 3-Tier Voice Composer: 1. Model Audio → 2. Browser STT → 3. HomeLab STT Proxy. Text input with Enter to send /
-   Shift+Enter newline, file & code snippet attach, interactive Model & Effort Picker, Quick Command / Context Bar
-   (/commands, @repos, $skills), Stop / Steer / Compact. *@
-<form class="noe-vcomposer" data-noe-composer data-recording="@(_recording ? "true" : "false")" data-tier="@NoeUiFormat.TierToken(ActiveTier)"
-      @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+@* 3-Tier Voice Composer: 1. Model Audio → 2. Browser STT → 3. HomeLab STT Proxy. T3 Code-inspired floating composer
+   card with interactive Model & Effort Picker, Quick Command / Context Bar (/commands, @repos, $skills), compact
+   mobile controls menu (<= 640px), hold-to-talk mic, and Stop / Steer / Compact. *@
+<form class="noe-vcomposer"
+      data-noe-composer
+      data-composer-surface="floating"
+      data-recording="@(_recording ? "true" : "false")"
+      data-tier="@NoeUiFormat.TierToken(ActiveTier)"
+      data-streaming="@(IsBotStreaming ? "true" : "false")"
+      @onsubmit="SubmitAsync"
+      @onsubmit:preventDefault>
     <div class="noe-vcomposer__voicebar">
         <ol class="noe-voice__tiers" aria-label="Voice input fallback order">
             @foreach (var tier in TierOrder)
             {
                 var active = tier == ActiveTier;
                 var available = IsTierAvailable(tier);
-                <li class="noe-voice__tier" data-tier="@NoeUiFormat.TierToken(tier)" data-active="@(active ? "true" : "false")"
-                    data-available="@(available ? "true" : "false")" aria-current="@(active ? "true" : null)">
+                <li class="noe-voice__tier"
+                    data-tier="@NoeUiFormat.TierToken(tier)"
+                    data-active="@(active ? "true" : "false")"
+                    data-available="@(available ? "true" : "false")"
+                    aria-current="@(active ? "true" : null)">
                     <span class="noe-voice__tiernum noe-num">@((int)tier)</span>@NoeUiFormat.TierLabel(tier)
                 </li>
             }
         </ol>
-        <button type="button" role="switch" class="noe-vcomposer__autosend noe-blz-touch" aria-checked="@(_autoSend ? "true" : "false")"
-                @onclick="() => _autoSend = !_autoSend">
+        <button type="button"
+                role="switch"
+                class="noe-vcomposer__autosend noe-blz-touch"
+                aria-checked="@(_autoSend ? "true" : "false")"
+                @onclick="ToggleAutoSend">
             <span class="noe-switch @(_autoSend ? "is-on" : null)" aria-hidden="true"></span>
             <span>Auto-send voice</span>
         </button>
@@ -32,7 +44,7 @@
             }
             @foreach (var attachment in _attachments)
             {
-                <span class="noe-vcomposer__chip" data-kind="@attachment.Kind" @key="attachment.Id">
+                <span class="noe-vcomposer__chip noe-motion-rise" data-kind="@attachment.Kind" @key="attachment.Id">
                     @if (attachment.Kind == "audio")
                     {
                         <span class="noe-voice__snippetlabel">Voice snippet@(attachment.DurationSeconds is { } d ? $" · {d:0.#}s" : null)</span>
@@ -52,7 +64,7 @@
 
     @if (NoeSoulTriggers.Detect(Text) is { } trigger)
     {
-        <p class="noe-vcomposer__capture" aria-live="polite">
+        <p class="noe-vcomposer__capture noe-motion-rise" aria-live="polite">
             <span class="noe-soulpill" data-trigger="@trigger">@trigger</span>
             <span>This reads like a standing rule — it will be saved to the Bot Soul when sent.</span>
         </p>
@@ -61,36 +73,38 @@
     @if (_pickerOpen)
     {
         var models = AvailableModels;
-        <div id="@_pickerId" class="noe-vcomposer__popover noe-motion-rise" role="menu" aria-label="Model and reasoning effort"
-             @onkeydown="OnPickerKeyDown"
-             style="display:flex;flex-direction:column;gap:var(--noe-space-2);padding:var(--noe-space-3);border:1px solid var(--noe-border-strong);border-radius:var(--noe-radius-md);background:var(--noe-surface-3);box-shadow:var(--noe-shadow-overlay)">
-            <div class="noe-vcomposer__pickhead" style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2)">
-                <span class="noe-vcomposer__picklabel" style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text)">Model &amp; reasoning effort</span>
+        <div id="@_pickerId"
+             class="noe-vcomposer__popover noe-vcomposer__popover--model"
+             role="menu"
+             aria-label="Model and reasoning effort"
+             @onkeydown="OnPickerKeyDown">
+            <div class="noe-vcomposer__pickhead">
+                <span class="noe-vcomposer__picklabel">Model &amp; reasoning effort</span>
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close model picker"
                         @onclick="ClosePicker">
                     <NoeIcon Name="x" Size="NoeSize.Xs" />
                 </button>
             </div>
 
-            <div class="noe-vcomposer__effortgroup" role="group" aria-label="Reasoning effort"
-                 style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1)">
-                <span class="noe-faint" style="font-size:var(--noe-text-2xs);margin-right:var(--noe-space-1)">Effort</span>
-                @foreach (var level in EffortLevels)
-                {
-                    var selectedEffort = string.Equals(_effort, level, StringComparison.OrdinalIgnoreCase);
-                    <button type="button"
-                            role="menuitemradio"
-                            aria-checked="@(selectedEffort ? "true" : "false")"
-                            class="noe-btn noe-btn--sm noe-blz-touch noe-vcomposer__effortopt @(selectedEffort ? "noe-btn--accent is-active" : "noe-btn--ghost")"
-                            data-effort="@level.ToLowerInvariant()"
-                            @onclick="() => SelectEffort(level)">
-                        @level
-                    </button>
-                }
+            <div class="noe-vcomposer__effortgroup" role="radiogroup" aria-label="Reasoning effort">
+                <span class="noe-vcomposer__effortlabel noe-faint">Effort</span>
+                <div class="noe-vcomposer__effortseg">
+                    @foreach (var level in EffortLevels)
+                    {
+                        var selectedEffort = string.Equals(_effort, level, StringComparison.OrdinalIgnoreCase);
+                        <button type="button"
+                                role="menuitemradio"
+                                aria-checked="@(selectedEffort ? "true" : "false")"
+                                class="noe-vcomposer__effortopt noe-blz-touch @(selectedEffort ? "is-active" : null)"
+                                data-effort="@level.ToLowerInvariant()"
+                                @onclick="() => SelectEffort(level)">
+                            @level
+                        </button>
+                    }
+                </div>
             </div>
 
-            <div class="noe-vcomposer__modellist" role="group" aria-label="Enabled models"
-                 style="display:flex;flex-direction:column;gap:2px;max-height:220px;overflow-y:auto">
+            <div class="noe-vcomposer__modellist" role="group" aria-label="Enabled models">
                 @foreach (var option in models)
                 {
                     var selected = IsSelectedModel(option);
@@ -99,14 +113,11 @@
                             aria-checked="@(selected ? "true" : "false")"
                             class="noe-vcomposer__pickitem noe-blz-touch @(selected ? "is-active" : null)"
                             data-model="@option.ModelId"
-                            @onclick="() => SelectModel(option)"
-                            style="@(selected
-                                ? "display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);width:100%;padding:var(--noe-space-1-5) var(--noe-space-2);border-radius:var(--noe-radius-sm);border:1px solid var(--noe-action-border);background:var(--noe-action-soft);color:var(--noe-text);text-align:left"
-                                : "display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);width:100%;padding:var(--noe-space-1-5) var(--noe-space-2);border-radius:var(--noe-radius-sm);border:1px solid transparent;background:transparent;color:var(--noe-text);text-align:left")">
-                        <span style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);min-width:0">
+                            @onclick="() => SelectModel(option)">
+                        <span class="noe-vcomposer__pickmeta">
                             <NoeIcon Name="cpu" Size="NoeSize.Xs" />
-                            <span class="noe-blz-mono" style="font-weight:600;font-size:var(--noe-text-xs)">@option.DisplayName</span>
-                            <span class="noe-faint" style="font-size:var(--noe-text-2xs)">@option.ProviderKey</span>
+                            <span class="noe-blz-mono noe-vcomposer__pickname">@option.DisplayName</span>
+                            <span class="noe-faint noe-vcomposer__pickprovider">@option.ProviderKey</span>
                             @if (option.SupportsAudioInput)
                             {
                                 <span class="noe-vcomposer__audiobadge">audio</span>
@@ -122,15 +133,140 @@
                         </span>
                         @if (selected)
                         {
-                            <NoeIcon Name="check" Size="NoeSize.Xs" />
+                            <span class="noe-vcomposer__pickcheck" aria-hidden="true">
+                                <NoeIcon Name="check" Size="NoeSize.Xs" />
+                            </span>
                         }
                     </button>
                 }
             </div>
 
-            <div style="display:flex;align-items:center;justify-content:space-between;padding-top:var(--noe-space-1);border-top:1px solid var(--noe-border)">
-                <span class="noe-faint" style="font-size:var(--noe-text-2xs)">@(State.Catalog?.TeamName ?? "Default models")</span>
-                <a class="noe-vcomposer__picklink" href="/settings/team" style="font-size:var(--noe-text-xs);color:var(--noe-action)">Manage models</a>
+            <div class="noe-vcomposer__pickfoot">
+                <span class="noe-faint">@(State.Catalog?.TeamName ?? "Default models")</span>
+                <a class="noe-vcomposer__picklink" href="/settings/team">Manage models</a>
+            </div>
+        </div>
+    }
+
+    @if (_compactMenuOpen)
+    {
+        <div id="@_compactMenuId"
+             class="noe-vcomposer__popover noe-vcomposer__compactmenu"
+             role="menu"
+             aria-label="More composer controls"
+             data-compact-menu="true"
+             @onkeydown="OnCompactMenuKeyDown">
+            <div class="noe-vcomposer__pickhead">
+                <span class="noe-vcomposer__picklabel">Controls &amp; voice</span>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close controls menu"
+                        @onclick="CloseCompactMenu">
+                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                </button>
+            </div>
+
+            <div class="noe-vcomposer__menusection" role="group" aria-label="Turn actions">
+                <span class="noe-vcomposer__menutitle">Turn actions</span>
+                <div class="noe-vcomposer__menurow">
+                    <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
+                            @onclick="CompactStopAsync">
+                        <NoeIcon Name="square" Size="NoeSize.Xs" />
+                        <span>Stop</span>
+                    </button>
+                    <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
+                            disabled="@string.IsNullOrWhiteSpace(Text)"
+                            @onclick="CompactSteerAsync">
+                        <NoeIcon Name="zap" Size="NoeSize.Xs" />
+                        <span>Steer</span>
+                    </button>
+                    <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
+                            @onclick="CompactContextAsync">
+                        <NoeIcon Name="layers" Size="NoeSize.Xs" />
+                        <span>Compact</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="noe-vcomposer__menusection" role="group" aria-label="Voice pipeline">
+                <div class="noe-vcomposer__menuheadrow">
+                    <span class="noe-vcomposer__menutitle">Voice input tier</span>
+                    <button type="button"
+                            role="switch"
+                            class="noe-vcomposer__autosend noe-blz-touch"
+                            aria-checked="@(_autoSend ? "true" : "false")"
+                            @onclick="ToggleAutoSend">
+                        <span class="noe-switch @(_autoSend ? "is-on" : null)" aria-hidden="true"></span>
+                        <span>Auto-send</span>
+                    </button>
+                </div>
+
+                <div class="noe-vcomposer__tierlist" role="radiogroup" aria-label="Select voice input tier">
+                    <button type="button"
+                            role="menuitemradio"
+                            aria-checked="@(_preferredTier is null ? "true" : "false")"
+                            class="noe-vcomposer__pickitem noe-blz-touch @(_preferredTier is null ? "is-active" : null)"
+                            data-voice-choice="auto"
+                            @onclick="() => SelectVoiceTier(null)">
+                        <span class="noe-vcomposer__pickmeta">
+                            <span class="noe-voice__tiernum noe-num">A</span>
+                            <span class="noe-vcomposer__pickname">Auto fallback (1 → 2 → 3)</span>
+                        </span>
+                        @if (_preferredTier is null)
+                        {
+                            <span class="noe-vcomposer__pickcheck" aria-hidden="true">
+                                <NoeIcon Name="check" Size="NoeSize.Xs" />
+                            </span>
+                        }
+                    </button>
+                    @foreach (var tier in TierOrder)
+                    {
+                        var available = IsTierAvailable(tier);
+                        var selectedTier = _preferredTier == tier || (_preferredTier is null && tier == ActiveTier);
+                        <button type="button"
+                                role="menuitemradio"
+                                aria-checked="@(_preferredTier == tier ? "true" : "false")"
+                                disabled="@(!available)"
+                                class="noe-vcomposer__pickitem noe-blz-touch @(selectedTier ? "is-active" : null)"
+                                data-voice-choice="@NoeUiFormat.TierToken(tier)"
+                                @onclick="() => SelectVoiceTier(tier)">
+                            <span class="noe-vcomposer__pickmeta">
+                                <span class="noe-voice__tiernum noe-num">@((int)tier)</span>
+                                <span class="noe-vcomposer__pickname">@NoeUiFormat.TierLabel(tier)</span>
+                                @if (!available)
+                                {
+                                    <span class="noe-faint noe-vcomposer__pickprovider">unavailable</span>
+                                }
+                                else if (tier == ActiveTier)
+                                {
+                                    <span class="noe-chip">active</span>
+                                }
+                            </span>
+                            @if (_preferredTier == tier)
+                            {
+                                <span class="noe-vcomposer__pickcheck" aria-hidden="true">
+                                    <NoeIcon Name="check" Size="NoeSize.Xs" />
+                                </span>
+                            }
+                        </button>
+                    }
+                </div>
+            </div>
+
+            <div class="noe-vcomposer__menusection" role="group" aria-label="Quick triggers">
+                <span class="noe-vcomposer__menutitle">Insert context</span>
+                <div class="noe-vcomposer__menurow">
+                    <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
+                            @onclick="TriggerCommandPrefixAsync">
+                        <span class="noe-blz-mono">/</span><span>Commands</span>
+                    </button>
+                    <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
+                            @onclick="TriggerRepoPrefixAsync">
+                        <span class="noe-blz-mono">@@</span><span>Repos</span>
+                    </button>
+                    <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__menuact"
+                            @onclick="TriggerSkillPrefixAsync">
+                        <span class="noe-blz-mono">$</span><span>Skills</span>
+                    </button>
+                </div>
             </div>
         </div>
     }
@@ -141,11 +277,13 @@
         var commands = MatchingCommands(triggerState);
         var repos = MatchingRepos(triggerState);
         var skills = MatchingSkills(triggerState);
-        <div id="@_quickBarId" class="noe-vcomposer__quickbar noe-motion-rise" role="region" aria-label="Quick commands and context"
-             data-trigger="@QuickTriggerToken(triggerState.Kind)"
-             style="display:flex;flex-direction:column;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-3);border:1px solid var(--noe-border-strong);border-radius:var(--noe-radius-md);background:var(--noe-surface-3)">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2)">
-                <span class="noe-faint" style="font-size:var(--noe-text-2xs);font-weight:600">@QuickBarHeading(triggerState.Kind)</span>
+        <div id="@_quickBarId"
+             class="noe-vcomposer__popover noe-vcomposer__quickbar"
+             role="region"
+             aria-label="Quick commands and context"
+             data-trigger="@QuickTriggerToken(triggerState.Kind)">
+            <div class="noe-vcomposer__pickhead">
+                <span class="noe-vcomposer__menutitle">@QuickBarHeading(triggerState.Kind)</span>
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Dismiss quick bar"
                         @onclick="DismissQuickBar">
                     <NoeIcon Name="x" Size="NoeSize.Xs" />
@@ -154,8 +292,7 @@
 
             @if (commands.Count > 0)
             {
-                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Commands"
-                     style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1)">
+                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Commands">
                     @foreach (var cmd in commands)
                     {
                         <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-vcomposer__qchip"
@@ -171,8 +308,7 @@
 
             @if (repos.Count > 0)
             {
-                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Project repositories"
-                     style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1)">
+                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Project repositories">
                     @foreach (var repo in repos)
                     {
                         var token = "@" + repo.Alias;
@@ -188,13 +324,12 @@
             }
             else if (triggerState.Kind == QuickTriggerKind.Repo)
             {
-                <span class="noe-faint" style="font-size:var(--noe-text-2xs)">No matching repositories attached to this project.</span>
+                <span class="noe-faint noe-vcomposer__emptymsg">No matching repositories attached to this project.</span>
             }
 
             @if (skills.Count > 0)
             {
-                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Learned skills"
-                     style="display:flex;flex-wrap:wrap;gap:var(--noe-space-1)">
+                <div class="noe-vcomposer__quickgroup" role="group" aria-label="Learned skills">
                     @foreach (var skill in skills)
                     {
                         var token = "$" + skill.Slug;
@@ -210,7 +345,7 @@
             }
             else if (triggerState.Kind == QuickTriggerKind.Skill)
             {
-                <span class="noe-faint" style="font-size:var(--noe-text-2xs)">No matching learned skills yet.</span>
+                <span class="noe-faint noe-vcomposer__emptymsg">No matching learned skills yet.</span>
             }
         </div>
     }
@@ -231,41 +366,65 @@
         </div>
 
         <div class="noe-vcomposer__toolbar">
-            <label class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-vcomposer__attach" title="Attach file or code snippet">
-                <NoeIcon Name="plus" Size="NoeSize.Sm" />
-                <span class="noe-sr-only">Attach file or code snippet</span>
-                @if (Js is not null)
-                {
-                    <InputFile OnChange="AttachFilesAsync" multiple class="noe-sr-only" />
-                }
-            </label>
-            <button type="button"
-                    class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-vcomposer__cmdbtn @(_quickBarPinned ? "is-active" : null)"
-                    aria-expanded="@(ShowQuickBar ? "true" : "false")"
-                    aria-controls="@_quickBarId"
-                    aria-label="Quick commands, repositories, and skills"
-                    title="Commands (/), repos (@@), skills ($)"
-                    @onclick="ToggleQuickBar">
-                <span class="noe-blz-mono" aria-hidden="true">/</span>
-            </button>
-            <button type="button"
-                    class="noe-vcomposer__model noe-vcomposer__modelbtn noe-blz-touch"
-                    aria-haspopup="menu"
-                    aria-expanded="@(_pickerOpen ? "true" : "false")"
-                    aria-controls="@_pickerId"
-                    data-effort="@_effort.ToLowerInvariant()"
-                    title="@($"{ActiveProviderKey} · {ActiveModelId} · {_effort} effort")"
-                    @onclick="TogglePicker">
-                <NoeIcon Name="cpu" Size="NoeSize.Xs" />
-                <span class="noe-blz-mono noe-vcomposer__modelname">@ActiveModelLabel</span>
-                <span class="noe-vcomposer__effort noe-faint" data-effort="@_effort.ToLowerInvariant()">· @_effort</span>
-                @if (ActiveModelSupportsAudio)
-                {
-                    <span class="noe-vcomposer__audiobadge">audio</span>
-                }
-                <span class="noe-vcomposer__caret" aria-hidden="true">▾</span>
-            </button>
+            <div class="noe-vcomposer__left">
+                <label class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-vcomposer__attach" title="Attach file or code snippet">
+                    <NoeIcon Name="plus" Size="NoeSize.Sm" />
+                    <span class="noe-sr-only">Attach file or code snippet</span>
+                    @if (Js is not null)
+                    {
+                        <InputFile OnChange="AttachFilesAsync" multiple class="noe-sr-only" />
+                    }
+                </label>
+                <button type="button"
+                        class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-vcomposer__cmdbtn @(_quickBarPinned ? "is-active" : null)"
+                        aria-expanded="@(ShowQuickBar ? "true" : "false")"
+                        aria-controls="@_quickBarId"
+                        aria-label="Quick commands, repositories, and skills"
+                        title="Commands (/), repos (@@), skills ($)"
+                        @onclick="ToggleQuickBar">
+                    <span class="noe-blz-mono" aria-hidden="true">/</span>
+                </button>
+                <button type="button"
+                        class="noe-vcomposer__model noe-vcomposer__modelbtn noe-blz-touch @(_pickerOpen ? "is-open" : null)"
+                        aria-haspopup="menu"
+                        aria-expanded="@(_pickerOpen ? "true" : "false")"
+                        aria-controls="@_pickerId"
+                        data-effort="@_effort.ToLowerInvariant()"
+                        title="@($"{ActiveProviderKey} · {ActiveModelId} · {_effort} effort")"
+                        @onclick="TogglePicker">
+                    <NoeIcon Name="cpu" Size="NoeSize.Xs" />
+                    <span class="noe-blz-mono noe-vcomposer__modelname">@ActiveModelLabel</span>
+                    <span class="noe-vcomposer__effort noe-faint" data-effort="@_effort.ToLowerInvariant()">
+                        <span class="noe-vcomposer__effortfull">· @_effort</span>
+                        <span class="noe-vcomposer__effortshort" aria-hidden="true">· @ShortEffort(_effort)</span>
+                    </span>
+                    @if (ActiveModelSupportsAudio)
+                    {
+                        <span class="noe-vcomposer__audiobadge">audio</span>
+                    }
+                    <span class="noe-vcomposer__caret" aria-hidden="true">▾</span>
+                </button>
+                <button type="button"
+                        class="noe-vcomposer__morebtn noe-blz-touch @(_compactMenuOpen ? "is-open" : null)"
+                        data-compact-menu-trigger="true"
+                        data-tier="@NoeUiFormat.TierToken(ActiveTier)"
+                        aria-haspopup="menu"
+                        aria-expanded="@(_compactMenuOpen ? "true" : "false")"
+                        aria-controls="@_compactMenuId"
+                        aria-label="More composer controls and voice options"
+                        title="More controls & voice tier (@NoeUiFormat.TierLabel(ActiveTier))"
+                        @onclick="ToggleCompactMenu">
+                    <span class="noe-vcomposer__moretier noe-blz-mono" aria-hidden="true">@ActiveTierShort</span>
+                    <svg class="noe-icon noe-icon--xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor">
+                        <circle cx="5" cy="12" r="2" />
+                        <circle cx="12" cy="12" r="2" />
+                        <circle cx="19" cy="12" r="2" />
+                    </svg>
+                </button>
+            </div>
+
             <span class="noe-vcomposer__spacer"></span>
+
             <div class="noe-vcomposer__controls" role="group" aria-label="Bot controls">
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="StopAsync" title="Stop the current turn">
                     <NoeIcon Name="square" Size="NoeSize.Xs" />Stop
@@ -274,21 +433,48 @@
                         @onclick="SteerAsync" title="Steer the running turn with this text">Steer</button>
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="CompactAsync" title="Compact the context now">Compact</button>
             </div>
-            <button type="button" class="noe-voice__mic noe-blz-touch" data-recording="@(_recording ? "true" : "false")"
-                    disabled="@(ActiveTier == VoiceInputTier.Unavailable && !_recording)"
-                    aria-pressed="@(_recording ? "true" : "false")"
-                    aria-label="@(_recording ? "Stop recording" : $"Record voice ({NoeUiFormat.TierLabel(ActiveTier)}) — tap or hold")"
-                    @onpointerdown="MicDownAsync" @onpointerup="MicUpAsync" @onpointerleave="MicUpAsync" @onkeydown="MicKeyAsync">
-                <svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
-                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="9" y="2" width="6" height="12" rx="3" />
-                    <path d="M5 10a7 7 0 0 0 14 0" />
-                    <path d="M12 17v5" />
-                </svg>
-            </button>
-            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch noe-vcomposer__send" disabled="@(!CanSend)" aria-label="Send (Enter)">
-                <NoeIcon Name="send" Size="NoeSize.Sm" />
-            </button>
+
+            <div class="noe-vcomposer__actions">
+                <button type="button" class="noe-voice__mic noe-blz-touch" data-recording="@(_recording ? "true" : "false")"
+                        disabled="@(ActiveTier == VoiceInputTier.Unavailable && !_recording)"
+                        aria-pressed="@(_recording ? "true" : "false")"
+                        aria-label="@(_recording ? "Stop recording" : $"Record voice ({NoeUiFormat.TierLabel(ActiveTier)}) — tap or hold")"
+                        @onpointerdown="MicDownAsync" @onpointerup="MicUpAsync" @onpointerleave="MicUpAsync" @onkeydown="MicKeyAsync">
+                    <span class="noe-vcomposer__circle" aria-hidden="true">
+                        <svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
+                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="9" y="2" width="6" height="12" rx="3" />
+                            <path d="M5 10a7 7 0 0 0 14 0" />
+                            <path d="M12 17v5" />
+                        </svg>
+                    </span>
+                </button>
+                @if (ShowPrimaryStop)
+                {
+                    <button type="button"
+                            class="noe-btn noe-blz-touch noe-vcomposer__send noe-vcomposer__send--stop"
+                            data-action="stop"
+                            aria-label="Stop generation"
+                            title="Stop generation"
+                            @onclick="StopAsync">
+                        <span class="noe-vcomposer__circle" aria-hidden="true">
+                            <NoeIcon Name="square" Size="NoeSize.Xs" />
+                        </span>
+                    </button>
+                }
+                else
+                {
+                    <button type="submit"
+                            class="noe-btn noe-btn--accent noe-blz-touch noe-vcomposer__send"
+                            data-action="send"
+                            disabled="@(!CanSend)"
+                            aria-label="Send (Enter)">
+                        <span class="noe-vcomposer__circle" aria-hidden="true">
+                            <NoeIcon Name="send" Size="NoeSize.Sm" />
+                        </span>
+                    </button>
+                }
+            </div>
         </div>
     </div>
     <p id="@($"{_inputId}-hint")" class="noe-vcomposer__hint">
@@ -303,7 +489,8 @@
         NoeStateArea.Teams,
         NoeStateArea.Navigation,
         NoeStateArea.Workboard,
-        NoeStateArea.Soul
+        NoeStateArea.Soul,
+        NoeStateArea.Stream
     };
     private static readonly string[] EffortLevels = ["Low", "Medium", "High", "XHigh"];
     private static readonly TeamModelOptionDto[] FallbackModels =
@@ -324,6 +511,7 @@
     private readonly string _inputId = "noe-composer-" + Guid.NewGuid().ToString("N")[..8];
     private readonly string _pickerId = "noe-model-picker-" + Guid.NewGuid().ToString("N")[..8];
     private readonly string _quickBarId = "noe-quickbar-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly string _compactMenuId = "noe-compact-menu-" + Guid.NewGuid().ToString("N")[..8];
     private readonly List<NoeComposerAttachment> _attachments = [];
     private ElementReference _textarea;
     private ElementReference _meter;
@@ -339,11 +527,15 @@
     private long _pressedAt;
     private bool _holdStarted;
     private VoiceInputTier? _transcribedBy;
+    private VoiceInputTier? _preferredTier;
     private bool _pickerOpen;
+    private bool _compactMenuOpen;
     private bool _quickBarPinned;
     private string? _quickBarDismissedText;
     private TeamModelOptionDto? _selectedModel;
     private string _effort = "Medium";
+    private bool _lastStreaming;
+    private bool _suppressNextRender;
 
     public string Text { get; set; } = string.Empty;
 
@@ -354,6 +546,9 @@
     [Parameter] public string Placeholder { get; set; } = "Message the Project Bot…";
     [Parameter] public EventCallback<NoeSendResult> OnSent { get; set; }
     [Parameter] public bool PickerInitiallyOpen { get; set; }
+    [Parameter] public bool CompactMenuInitiallyOpen { get; set; }
+    [Parameter] public bool QuickBarInitiallyOpen { get; set; }
+    [Parameter] public bool? IsStreamingOverride { get; set; }
     [Parameter] public string DefaultEffort { get; set; } = "Medium";
 
     public string SelectedEffort => _effort;
@@ -362,6 +557,24 @@
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private bool CanSend => !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
+
+    private bool IsBotStreaming => IsStreamingOverride ?? State.Stream.Any(static e => e.IsStreaming);
+
+    private bool ShowPrimaryStop => IsBotStreaming && !CanSend;
+
+    private string ActiveTierShort => ActiveTier switch
+    {
+        VoiceInputTier.ModelAudio => "T1",
+        VoiceInputTier.BrowserStt => "T2",
+        VoiceInputTier.HomeLabSttProxy => "T3",
+        _ => "—"
+    };
+
+    private static string ShortEffort(string effort) => effort switch
+    {
+        "Medium" => "Med",
+        _ => effort
+    };
 
     private IReadOnlyList<TeamModelOptionDto> AvailableModels
     {
@@ -437,11 +650,14 @@
         }
     }
 
-    /// <summary>Strict 1 → 2 → 3 resolution: model audio, then browser STT, then the HomeLab proxy.</summary>
+    /// <summary>Strict 1 → 2 → 3 resolution: model audio, then browser STT, then the HomeLab proxy (with optional user preference).</summary>
     public VoiceInputTier ActiveTier
     {
         get
         {
+            if (_preferredTier is { } preferred && IsTierAvailable(preferred))
+                return preferred;
+
             if (_selectedModel is null && Capabilities is null && _browserStt is null && BrowserSttAvailable is null)
                 return State.ActiveModel?.SupportsAudioInput == true ? VoiceInputTier.ModelAudio : VoiceInputTier.Unavailable;
             foreach (var tier in TierOrder)
@@ -471,6 +687,9 @@
         _scope = State.ProjectScope;
         _autoSend = AutoSendVoice;
         _pickerOpen = PickerInitiallyOpen;
+        _compactMenuOpen = CompactMenuInitiallyOpen;
+        _quickBarPinned = QuickBarInitiallyOpen;
+        _lastStreaming = IsBotStreaming;
         if (EffortLevels.Contains(DefaultEffort, StringComparer.OrdinalIgnoreCase))
             _effort = EffortLevels.First(e => string.Equals(e, DefaultEffort, StringComparison.OrdinalIgnoreCase));
 
@@ -486,8 +705,30 @@
         }
     }
 
+    protected override bool ShouldRender()
+    {
+        if (!_suppressNextRender)
+            return true;
+
+        _suppressNextRender = false;
+        return false;
+    }
+
     protected override Task OnStateChangedAsync(NoeStateChange change)
     {
+        if (change.Area == NoeStateArea.Stream)
+        {
+            var streaming = IsBotStreaming;
+            if (streaming == _lastStreaming)
+            {
+                _suppressNextRender = true;
+                return Task.CompletedTask;
+            }
+
+            _lastStreaming = streaming;
+            return Task.CompletedTask;
+        }
+
         if (change.Area == NoeStateArea.Teams && _selectedModel is { } chosen
             && State.Catalog?.EnabledModels is { Count: > 0 } catalogModels
             && !catalogModels.Any(m => string.Equals(m.ModelId, chosen.ModelId, StringComparison.OrdinalIgnoreCase)
@@ -530,6 +771,7 @@
             return;
 
         _pickerOpen = false;
+        _compactMenuOpen = false;
         _quickBarPinned = false;
         _quickBarDismissedText = null;
 
@@ -611,13 +853,90 @@
 
     private Task CompactAsync() => State.ControlAsync("compact");
 
+    private void ToggleAutoSend() => _autoSend = !_autoSend;
+
+    // ------------------------------------------------------------------ compact mobile controls menu
+
+    private void ToggleCompactMenu()
+    {
+        _compactMenuOpen = !_compactMenuOpen;
+        if (_compactMenuOpen)
+        {
+            _pickerOpen = false;
+            _quickBarPinned = false;
+        }
+    }
+
+    private void CloseCompactMenu() => _compactMenuOpen = false;
+
+    private void OnCompactMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _compactMenuOpen = false;
+    }
+
+    private void SelectVoiceTier(VoiceInputTier? tier)
+    {
+        if (tier is { } requested && !IsTierAvailable(requested))
+            return;
+
+        _preferredTier = tier;
+        _compactMenuOpen = false;
+    }
+
+    private async Task CompactStopAsync()
+    {
+        _compactMenuOpen = false;
+        await StopAsync();
+    }
+
+    private async Task CompactSteerAsync()
+    {
+        _compactMenuOpen = false;
+        await SteerAsync();
+    }
+
+    private async Task CompactContextAsync()
+    {
+        _compactMenuOpen = false;
+        await CompactAsync();
+    }
+
+    private Task TriggerCommandPrefixAsync() => TriggerQuickPrefixAsync("/");
+    private Task TriggerRepoPrefixAsync() => TriggerQuickPrefixAsync("@");
+    private Task TriggerSkillPrefixAsync() => TriggerQuickPrefixAsync("$");
+
+    private async Task TriggerQuickPrefixAsync(string prefix)
+    {
+        _compactMenuOpen = false;
+        if (string.IsNullOrWhiteSpace(Text))
+            Text = prefix;
+        else if (char.IsWhiteSpace(Text[^1]))
+            Text = string.Concat(Text, prefix);
+        else
+            Text = string.Concat(Text, " ", prefix);
+
+        _quickBarPinned = false;
+        _quickBarDismissedText = null;
+        try
+        {
+            await _textarea.FocusAsync();
+        }
+        catch (Exception ex) when (IsInteropUnavailable(ex))
+        {
+        }
+    }
+
     // ------------------------------------------------------------------ model & effort picker
 
     private void TogglePicker()
     {
         _pickerOpen = !_pickerOpen;
         if (_pickerOpen)
+        {
             _quickBarPinned = false;
+            _compactMenuOpen = false;
+        }
     }
 
     private void ClosePicker() => _pickerOpen = false;
@@ -646,7 +965,10 @@
         _quickBarPinned = !_quickBarPinned;
         _quickBarDismissedText = null;
         if (_quickBarPinned)
+        {
             _pickerOpen = false;
+            _compactMenuOpen = false;
+        }
     }
 
     private void DismissQuickBar()
@@ -830,6 +1152,7 @@
             return false;
 
         _pickerOpen = false;
+        _compactMenuOpen = false;
         _quickBarPinned = false;
         _self ??= DotNetObjectReference.Create(this);
         var started = await InvokeModuleAsync<bool>("/js/noe-ui.js", "voiceStart", _self, new
