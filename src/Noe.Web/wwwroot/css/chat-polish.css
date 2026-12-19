@@ -75,7 +75,11 @@
 .noe-botpage .noe-sidepane__tabs { flex-shrink: 0; }
 .noe-botpage .noe-sidepane__tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; }
 .noe-botpage .noe-vcomposer[data-streaming="false"] .noe-vcomposer__controls { display: none; }
+.noe-vcomposer .noe-compact-commands { display: none; }
 @container conversation (max-width: 720px) {
+  .noe-botpage .noe-vcomposer :is(.noe-vcomposer__cmdbtn,.noe-vcomposer__moretier) { display: none; }
+  .noe-botpage .noe-vcomposer .noe-compact-commands { display: flex; gap: 8px; white-space: normal; text-align: left; }
+  .noe-botpage .noe-vcomposer .noe-vcomposer__modelname { max-width: 15ch; }
   .noe-vcomposer .noe-vcomposer__controls,
   .noe-vcomposer .noe-vcomposer__hint,
   .noe-vcomposer .noe-vcomposer__effortfull { display: none; }

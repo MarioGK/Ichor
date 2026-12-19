@@ -67,13 +67,6 @@
         var selected = sections.FirstOrDefault(s => s.Key == current, sections.FirstOrDefault());
     }
 
-    <select class="noe-select noe-settings-picker" aria-label="Settings section" value="@selected.Key"
-            disabled="@(sections.Length == 0)" @onchange="SelectSection">
-        @foreach (var (key, label) in sections)
-        {
-            <option value="@key">@label</option>
-        }
-    </select>
     <nav class="noe-settings__tabs" aria-label="Settings sections">
         @foreach (var (key, label) in sections)
         {
@@ -108,34 +101,6 @@
                 break;
             case "team":
                 <div class="noe-settings__grid">
-                    <article class="noe-card @(teams.Show ? SearchHit : null)" hidden="@(!teams.Show)">
-                        <header class="noe-card__header"><h2 class="noe-card__title">Teams</h2></header>
-                        <ul class="noe-settings__list" role="list">
-                            @foreach (var team in teams.Rows)
-                            {
-                                <li class="noe-settings__row" @key="team.TeamId">
-                                    <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
-                                    <span class="noe-settings__rowmain">
-                                        <strong>@team.Name</strong>
-                                        <span class="noe-faint">@team.MemberCount @(team.MemberCount == 1 ? "member" : "members") · @team.ProjectCount @(team.ProjectCount == 1 ? "project" : "projects") · @team.MyRole</span>
-                                    </span>
-                                    @if (team.IsCurrent)
-                                    {
-                                        <span class="noe-chip">Current</span>
-                                    }
-                                    else
-                                    {
-                                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => State.SwitchTeamAsync(team.TeamId)">Switch</button>
-                                    }
-                                </li>
-                            }
-                        </ul>
-                        <form class="noe-settings__inline" @onsubmit="() => RunAsync(CreateTeamAsync)" @onsubmit:preventDefault>
-                            <input class="noe-input" aria-label="New team name" placeholder="New team name" maxlength="80" @bind="_newTeam" @bind:event="oninput" />
-                            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newTeam)">Create team</button>
-                        </form>
-                    </article>
-
                     <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)">
                         <header class="noe-card__header">
                             <div>
@@ -283,6 +248,34 @@
                                 }
                             </div>
                             <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(!CanManage)">Save defaults</button>
+                        </form>
+                    </article>
+
+                    <article class="noe-card @(teams.Show ? SearchHit : null)" hidden="@(!teams.Show)">
+                        <header class="noe-card__header"><h2 class="noe-card__title">Teams</h2></header>
+                        <ul class="noe-settings__list" role="list">
+                            @foreach (var team in teams.Rows)
+                            {
+                                <li class="noe-settings__row" @key="team.TeamId">
+                                    <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
+                                    <span class="noe-settings__rowmain">
+                                        <strong>@team.Name</strong>
+                                        <span class="noe-faint">@team.MemberCount @(team.MemberCount == 1 ? "member" : "members") · @team.ProjectCount @(team.ProjectCount == 1 ? "project" : "projects") · @team.MyRole</span>
+                                    </span>
+                                    @if (team.IsCurrent)
+                                    {
+                                        <span class="noe-chip">Current</span>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => State.SwitchTeamAsync(team.TeamId)">Switch</button>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                        <form class="noe-settings__inline" @onsubmit="() => RunAsync(CreateTeamAsync)" @onsubmit:preventDefault>
+                            <input class="noe-input" aria-label="New team name" placeholder="New team name" maxlength="80" @bind="_newTeam" @bind:event="oninput" />
+                            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newTeam)">Create team</button>
                         </form>
                     </article>
                 </div>
@@ -609,12 +602,6 @@
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
-    private void SelectSection(ChangeEventArgs change)
-    {
-        if (change.Value is string key && Sections.Any(s => s.Key == key))
-            Nav?.NavigateTo($"/settings/{key}");
-    }
-
     private string Current => Sections.Any(s => s.Key == Tab) ? Tab! : "team";
     private IReadOnlyList<TeamSubscriptionSummaryDto> Subscriptions => State.Catalog?.Subscriptions ?? [];
     private SeededWorkspaceDetail? Workspace => _workspace;
@@ -723,8 +710,20 @@
         }
     }
 
+    private string? _visibleSection;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_visibleSection != Current && !Filtering)
+        {
+            _visibleSection = Current;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "revealSettingsTab");
+        }
+        else if (Filtering)
+        {
+            _visibleSection = null;
+        }
+
         if ((Current == "voice" || Filtering) && _browserStt is null)
         {
             var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");

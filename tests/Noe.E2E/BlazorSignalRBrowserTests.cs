@@ -502,18 +502,11 @@ public sealed class BlazorSignalRBrowserTests
 
             foreach (string section in settings)
             {
+                var tab = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" }).Locator($"a[href='/settings/{section}']");
+                await tab.ClickAsync();
+                await Assertions.Expect(tab).ToHaveAttributeAsync("aria-current", "page");
                 if (width == 390)
-                {
-                    var picker = page.GetByRole(AriaRole.Combobox, new() { Name = "Settings section", Exact = true });
-                    await picker.SelectOptionAsync(section);
-                    await Assertions.Expect(picker).ToHaveValueAsync(section);
-                }
-                else
-                {
-                    var tab = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" }).Locator($"a[href='/settings/{section}']");
-                    await tab.ClickAsync();
-                    await Assertions.Expect(tab).ToHaveAttributeAsync("aria-current", "page");
-                }
+                    await Assertions.Expect(tab).ToBeInViewportAsync(new() { Ratio = 0.95f });
                 await page.WaitForURLAsync($"**/settings/{section}");
                 if (section == "analytics")
                 {

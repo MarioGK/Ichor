@@ -163,6 +163,10 @@
                     <NoeIcon Name="chevron-right" Size="NoeSize.Xs" />
                 </button>
             </div>
+            <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-blz-touch noe-compact-commands"
+                    @onclick="ToggleQuickBar">
+                <NoeIcon Name="terminal" Size="NoeSize.Sm" />Commands, repositories and skills
+            </button>
             <div class="noe-vcomposer__menusection" role="group" aria-label="Turn actions">
                 <span class="noe-vcomposer__menutitle">Turn actions</span>
                 <div class="noe-vcomposer__menurow">
@@ -187,7 +191,7 @@
 
             <div class="noe-vcomposer__menusection" role="group" aria-label="Voice pipeline">
                 <div class="noe-vcomposer__menuheadrow">
-                    <span class="noe-vcomposer__menutitle">Voice input tier</span>
+                    <span class="noe-vcomposer__menutitle">Voice input tier · @ActiveVoiceMode</span>
                     <button type="button"
                             role="switch"
                             class="noe-vcomposer__autosend noe-blz-touch"

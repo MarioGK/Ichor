@@ -7,6 +7,11 @@ using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Tests.Live;
 
+// Wall-clock budgets should measure SQLite, not contention with concurrent test fixtures.
+[CollectionDefinition("SQLite performance", DisableParallelization = true)]
+public sealed class SqlitePerformanceCollection { }
+
+[Collection("SQLite performance")]
 public sealed class SqliteLivePerfTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("noe-sqlite-perf-");

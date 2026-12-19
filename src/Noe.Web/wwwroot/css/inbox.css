@@ -118,7 +118,7 @@
 .noe-settings .noe-settings-group { border: 0; background: none; }
 .noe-app h1[tabindex="-1"]:focus { outline: none; }
 
-.noe-settings-picker, .noe-vcomposer .noe-mobile-model { display: none; }
+.noe-vcomposer .noe-mobile-model { display: none; }
 .noe-needscard .noe-btn--accent:disabled { background: var(--noe-surface-3); color: var(--noe-text-muted); opacity: 1; }
 .noe-needscard .noe-btn--accent:enabled { background: var(--noe-action); color: var(--noe-action-contrast, #080808); opacity: 1; }
 .noe-cost { padding: 16px; margin: 16px 0; border: 1px solid var(--noe-border); border-radius: 10px; }
@@ -133,8 +133,12 @@
 .noe-cost-dates { padding-left: 54px; margin-top: 6px; }
 .noe-cost summary { cursor: pointer; padding-top: 12px; color: var(--noe-action); font-size: 13px; }
 @media (max-width: 768px) {
-  .noe-settings .noe-settings__tabs { display: none; }
-  .noe-settings .noe-settings-picker { display: block; grid-area: tabs; width: 100%; min-height: 44px; }
+  .noe-settings > .noe-settings__head h1 { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+  .noe-settings > .noe-settings__head { padding-bottom: 0; border: none; }
+  .noe-settings .noe-settings__tabs { padding-block: 4px; scrollbar-width: none; }
+  .noe-settings .noe-settings__tab { gap: 6px; padding-inline: 12px; }
+  .noe-settings .noe-settings__body .noe-settings__head button { grid-area: 1 / 2; padding-inline: 12px; }
+  .noe-settings .noe-settings__body .noe-settings__head p { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {
   .noe-botpage .noe-vcomposer__left .noe-vcomposer__modelbtn,

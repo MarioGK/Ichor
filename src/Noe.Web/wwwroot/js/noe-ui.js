@@ -148,6 +148,15 @@ function wireDrawer(container, signal) {
   }, { signal });
 }
 
+export function revealSettingsTab() {
+  const tab = document.querySelector('.noe-settings__tab[aria-current="page"]');
+  const rail = tab?.parentElement;
+  if (rail && rail.scrollWidth > rail.clientWidth) {
+    const offset = tab.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    rail.scrollLeft += offset - (rail.clientWidth - tab.offsetWidth) / 2;
+  }
+}
+
 export function syncSidePane() {
   const pane = document.querySelector(".noe-botpage .noe-sidepane");
   const tab = pane?.querySelector('[role="tab"][aria-selected="true"]');
