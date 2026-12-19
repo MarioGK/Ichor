@@ -411,31 +411,45 @@ public sealed class ForegroundReservedSemaphore
             waiter = EnqueueWaiterLocked(priority);
         }
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var delayTask = Task.Delay(timeout, _timeProvider, timeoutCts.Token);
         var waiterTask = waiter.Completion.Task;
-        var completed = await Task.WhenAny(waiterTask, delayTask).ConfigureAwait(false);
-
-        if (completed == waiterTask)
+        CancellationTokenRegistration ctReg = default;
+        if (ct.CanBeCanceled)
         {
-            await timeoutCts.CancelAsync().ConfigureAwait(false);
-            try
-            {
-                await delayTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected when permit arrived before timeout.
-            }
-
-            return await waiterTask.ConfigureAwait(false);
+            ctReg = ct.Register(
+                static state =>
+                {
+                    var (semaphore, targetWaiter, token) = ((ForegroundReservedSemaphore, Waiter, CancellationToken))state!;
+                    semaphore.CancelOrReclaimWaiter(targetWaiter, token, reclaimIfAlreadyGranted: false);
+                },
+                (this, waiter, ct));
         }
 
-        // Timed out or cancelled — remove waiter or reclaim if granted right at the race boundary.
-        CancelOrReclaimWaiter(waiter, ct, reclaimIfAlreadyGranted: true);
+        using var timer = _timeProvider.CreateTimer(
+            static state =>
+            {
+                var (semaphore, targetWaiter) = ((ForegroundReservedSemaphore, Waiter))state!;
+                semaphore.TimeoutWaiter(targetWaiter);
+            },
+            (this, waiter),
+            timeout,
+            Timeout.InfiniteTimeSpan);
 
-        ct.ThrowIfCancellationRequested();
-        return null;
+        SemaphoreLease? lease;
+        try
+        {
+            lease = await waiterTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            ctReg.Unregister();
+        }
+
+        if (lease is null)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+
+        return lease;
     }
 
     internal void ReleaseInternal(TurnPriority releasedPriority)
@@ -513,10 +527,10 @@ public sealed class ForegroundReservedSemaphore
     {
         if (!ct.CanBeCanceled)
         {
-            return await waiter.Completion.Task.ConfigureAwait(false);
+            return (await waiter.Completion.Task.ConfigureAwait(false))!;
         }
 
-        using var registration = ct.Register(
+        var registration = ct.Register(
             static state =>
             {
                 var (semaphore, targetWaiter, token) = ((ForegroundReservedSemaphore, Waiter, CancellationToken))state!;
@@ -524,7 +538,31 @@ public sealed class ForegroundReservedSemaphore
             },
             (this, waiter, ct));
 
-        return await waiter.Completion.Task.ConfigureAwait(false);
+        try
+        {
+            return (await waiter.Completion.Task.ConfigureAwait(false))!;
+        }
+        finally
+        {
+            registration.Unregister();
+        }
+    }
+
+    private void TimeoutWaiter(Waiter waiter)
+    {
+        lock (_gate)
+        {
+            if (!waiter.Granted && waiter.Node is { List: not null } node)
+            {
+                node.List.Remove(node);
+                waiter.Cancelled = true;
+            }
+        }
+
+        // Atomically race ReleaseInternal's TrySetResult(lease) and ct's TrySetCanceled(ct):
+        // - If TrySetResult(null) wins, ReleaseInternal sees TrySetResult(lease) == false and disposes the lease.
+        // - If TrySetResult(lease) already won, the caller receives the valid lease cleanly (zero leak).
+        waiter.Completion.TrySetResult(null);
     }
 
     private void CancelOrReclaimWaiter(Waiter waiter, CancellationToken ct, bool reclaimIfAlreadyGranted)
@@ -547,7 +585,7 @@ public sealed class ForegroundReservedSemaphore
 
         if (!cancelled && reclaimIfAlreadyGranted && waiter.Completion.Task.IsCompletedSuccessfully)
         {
-            waiter.Completion.Task.Result.Dispose();
+            waiter.Completion.Task.Result?.Dispose();
         }
     }
 
@@ -587,7 +625,7 @@ public sealed class ForegroundReservedSemaphore
     private sealed class Waiter(TurnPriority priority)
     {
         public TurnPriority Priority { get; } = priority;
-        public TaskCompletionSource<SemaphoreLease> Completion { get; } =
+        public TaskCompletionSource<SemaphoreLease?> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public LinkedListNode<Waiter>? Node { get; set; }
         public bool Granted { get; set; }

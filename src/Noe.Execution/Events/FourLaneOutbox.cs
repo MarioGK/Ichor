@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -51,6 +52,9 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     public const string SweepReleaseCode = "sweep_release";
     public const string UnroutedCommandCode = "unrouted_command";
     public const string ShutdownCode = "shutdown";
+    private const string MalformedEnvelopeError = $"{MalformedEnvelopeCode}: {MalformedEnvelopeCode}";
+    private const string RetiredStaleIncarnationError = $"{RetiredStaleIncarnationCode}: retired: produced by an earlier process incarnation";
+    private const string RetiredStaleEpochError = $"{RetiredStaleEpochCode}: retired: owner epoch superseded";
 
     public static readonly TimeSpan UnroutedCommandRetryDelay = TimeSpan.FromSeconds(1);
 
@@ -71,6 +75,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
     private readonly FrozenDictionary<QueueLane, LaneState> _lanes;
     private readonly ConcurrentDictionary<ThreadId, ThreadPending> _pending = new();
     private readonly ConcurrentDictionary<(long ItemId, long LeaseToken), InFlightEffect> _inFlight = new();
+    private readonly ConcurrentDictionary<ThreadId, object> _inFlightByThread = new();
 
     public FourLaneOutbox(
         INoeQueue queue,
@@ -320,47 +325,60 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                     }
 
                     bool notifyLane = false;
-                    foreach (var row in rows)
+                    DeadLetterStatement? deadLetterStmt = null;
+                    PersistRetirementStatement? persistRetirementStmt = null;
+                    try
                     {
-                        token.ThrowIfCancellationRequested();
-                        if (row.IdempotencyKey is not null && row.CorrelationId == $"command:{row.IdempotencyKey}")
+                        foreach (var row in rows)
                         {
+                            token.ThrowIfCancellationRequested();
+                            if (IsAdmittedCommandRow(row.IdempotencyKey, row.CorrelationId))
+                            {
+                                rel++;
+                                continue;
+                            }
+
+                            if (!OutboxEnvelope.TryParse(row.PayloadJson, out var envelope))
+                            {
+                                deadLetterStmt ??= DeadLetterStatement.Create(unit, nowMs);
+                                if (deadLetterStmt.Execute(row.Id, MalformedEnvelopeError))
+                                {
+                                    dead++;
+                                    notifyLane |= row.OrderingKey is not null;
+                                }
+                                continue;
+                            }
+
+                            if (FenceOf(envelope) is { } reason)
+                            {
+                                string error = reason == OutboxRetirementReason.StaleIncarnation
+                                    ? RetiredStaleIncarnationError
+                                    : RetiredStaleEpochError;
+                                deadLetterStmt ??= DeadLetterStatement.Create(unit, nowMs);
+                                if (deadLetterStmt.Execute(row.Id, error))
+                                {
+                                    // Defer in-memory untracking until after commit and persist the retirement record
+                                    // atomically in the same write unit so a rollback retains tracking and a later lane
+                                    // failure never loses retirement records for already-dead rows.
+                                    var retirement = new PersistedRetirement(
+                                        row.Id, envelope, reason, WasInFlight: false, DateTimeOffset.FromUnixTimeMilliseconds(nowMs));
+                                    persistRetirementStmt ??= PersistRetirementStatement.Create(unit);
+                                    persistRetirementStmt.Execute(retirement, row.PayloadJson);
+                                    untrack.Add((envelope, row.IdempotencyKey));
+                                    persisted.Add(retirement);
+                                    r++;
+                                    notifyLane |= row.OrderingKey is not null;
+                                }
+                                continue;
+                            }
+
                             rel++;
-                            continue;
                         }
-
-                        if (!OutboxEnvelope.TryParse(row.PayloadJson, out var envelope))
-                        {
-                            if (DeadLetterReadyRow(unit, row.Id, $"{MalformedEnvelopeCode}: {MalformedEnvelopeCode}", nowMs))
-                            {
-                                dead++;
-                                notifyLane |= row.OrderingKey is not null;
-                            }
-                            continue;
-                        }
-
-                        if (FenceOf(envelope) is { } reason)
-                        {
-                            string error = reason == OutboxRetirementReason.StaleIncarnation
-                                ? $"{RetiredStaleIncarnationCode}: retired: produced by an earlier process incarnation"
-                                : $"{RetiredStaleEpochCode}: retired: owner epoch superseded";
-                            if (DeadLetterReadyRow(unit, row.Id, error, nowMs))
-                            {
-                                // Defer in-memory untracking until after commit and persist the retirement record
-                                // atomically in the same write unit so a rollback retains tracking and a later lane
-                                // failure never loses retirement records for already-dead rows.
-                                var retirement = new PersistedRetirement(
-                                    row.Id, envelope, reason, WasInFlight: false, DateTimeOffset.FromUnixTimeMilliseconds(nowMs));
-                                PersistPendingRetirement(unit, retirement, row.PayloadJson);
-                                untrack.Add((envelope, row.IdempotencyKey));
-                                persisted.Add(retirement);
-                                r++;
-                                notifyLane |= row.OrderingKey is not null;
-                            }
-                            continue;
-                        }
-
-                        rel++;
+                    }
+                    finally
+                    {
+                        deadLetterStmt?.Dispose();
+                        persistRetirementStmt?.Dispose();
                     }
 
                     if (notifyLane)
@@ -462,35 +480,178 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         setup.ExecuteNonQuery();
     }
 
-    private static void PersistPendingRetirement(IWriteUnit unit, PersistedRetirement item, string envelopeJson)
+    private static bool IsAdmittedCommandRow(string? idempotencyKey, string? correlationId) =>
+        idempotencyKey is not null
+        && correlationId is not null
+        && correlationId.Length == 8 + idempotencyKey.Length
+        && correlationId.StartsWith("command:", StringComparison.Ordinal)
+        && correlationId.AsSpan(8).SequenceEqual(idempotencyKey.AsSpan());
+
+    private sealed class DeadLetterStatement : IDisposable
     {
-        using var insert = unit.Connection.CreateCommand();
-        insert.Transaction = unit.Transaction;
-        insert.CommandText = """
-            INSERT OR IGNORE INTO execution_pending_retirements (
-                queue_item_id, effect_id, effect_type, lane, thread_id, owner_epoch,
-                process_incarnation, run_id, attempt_id, reason, was_in_flight, envelope_json, retired_at_ms
-            )
-            VALUES (
-                $itemId, $effectId, $effectType, $lane, $threadId, $ownerEpoch,
-                $incarnation, $runId, $attemptId, $reason, $wasInFlight, $envelopeJson, $retiredAtMs
-            )
-            """;
-        AddParameter(insert, "$itemId", item.QueueItemId);
-        AddParameter(insert, "$effectId", item.Envelope.EffectId.Value);
-        AddParameter(insert, "$effectType", item.Envelope.EffectType);
-        AddParameter(insert, "$lane", OutboxEnvelope.LaneName(item.Envelope.Lane));
-        AddParameter(insert, "$threadId", item.Envelope.ThreadId.Value);
-        AddParameter(insert, "$ownerEpoch", item.Envelope.OwnerEpoch.Value);
-        AddParameter(insert, "$incarnation", item.Envelope.ProcessIncarnation.ToString("D"));
-        AddParameter(insert, "$runId", item.Envelope.RunId?.Value);
-        AddParameter(insert, "$attemptId", item.Envelope.AttemptId?.Value);
-        AddParameter(insert, "$reason", item.Reason == OutboxRetirementReason.StaleEpoch ? RetiredStaleEpochCode : RetiredStaleIncarnationCode);
-        AddParameter(insert, "$wasInFlight", item.WasInFlight ? 1 : 0);
-        AddParameter(insert, "$envelopeJson", envelopeJson);
-        AddParameter(insert, "$retiredAtMs", item.RetiredAt.ToUnixTimeMilliseconds());
-        insert.ExecuteNonQuery();
+        private readonly DbCommand _command;
+        private readonly DbParameter _errorParam;
+        private readonly DbParameter _idParam;
+
+        private DeadLetterStatement(DbCommand command, DbParameter errorParam, DbParameter idParam)
+        {
+            _command = command;
+            _errorParam = errorParam;
+            _idParam = idParam;
+        }
+
+        public static DeadLetterStatement Create(IWriteUnit unit, long nowMs)
+        {
+            var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = """
+                UPDATE queue_items
+                SET status = 'dead', last_error = $error, updated_at_ms = $now
+                WHERE id = $id AND status = 'ready'
+                """;
+            var errorParam = CreateParameter(command, "$error", DBNull.Value);
+            CreateParameter(command, "$now", nowMs);
+            var idParam = CreateParameter(command, "$id", 0L);
+            command.Prepare();
+            return new DeadLetterStatement(command, errorParam, idParam);
+        }
+
+        public bool Execute(long id, string error)
+        {
+            _errorParam.Value = error;
+            _idParam.Value = id;
+            return _command.ExecuteNonQuery() == 1;
+        }
+
+        public void Dispose() => _command.Dispose();
     }
+
+    private sealed class PersistRetirementStatement : IDisposable
+    {
+        private readonly DbCommand _command;
+        private readonly DbParameter _itemIdParam;
+        private readonly DbParameter _effectIdParam;
+        private readonly DbParameter _effectTypeParam;
+        private readonly DbParameter _laneParam;
+        private readonly DbParameter _threadIdParam;
+        private readonly DbParameter _ownerEpochParam;
+        private readonly DbParameter _incarnationParam;
+        private readonly DbParameter _runIdParam;
+        private readonly DbParameter _attemptIdParam;
+        private readonly DbParameter _reasonParam;
+        private readonly DbParameter _wasInFlightParam;
+        private readonly DbParameter _envelopeJsonParam;
+        private readonly DbParameter _retiredAtMsParam;
+
+        private PersistRetirementStatement(
+            DbCommand command,
+            DbParameter itemIdParam,
+            DbParameter effectIdParam,
+            DbParameter effectTypeParam,
+            DbParameter laneParam,
+            DbParameter threadIdParam,
+            DbParameter ownerEpochParam,
+            DbParameter incarnationParam,
+            DbParameter runIdParam,
+            DbParameter attemptIdParam,
+            DbParameter reasonParam,
+            DbParameter wasInFlightParam,
+            DbParameter envelopeJsonParam,
+            DbParameter retiredAtMsParam)
+        {
+            _command = command;
+            _itemIdParam = itemIdParam;
+            _effectIdParam = effectIdParam;
+            _effectTypeParam = effectTypeParam;
+            _laneParam = laneParam;
+            _threadIdParam = threadIdParam;
+            _ownerEpochParam = ownerEpochParam;
+            _incarnationParam = incarnationParam;
+            _runIdParam = runIdParam;
+            _attemptIdParam = attemptIdParam;
+            _reasonParam = reasonParam;
+            _wasInFlightParam = wasInFlightParam;
+            _envelopeJsonParam = envelopeJsonParam;
+            _retiredAtMsParam = retiredAtMsParam;
+        }
+
+        public static PersistRetirementStatement Create(IWriteUnit unit)
+        {
+            var command = unit.Connection.CreateCommand();
+            command.Transaction = unit.Transaction;
+            command.CommandText = """
+                INSERT OR IGNORE INTO execution_pending_retirements (
+                    queue_item_id, effect_id, effect_type, lane, thread_id, owner_epoch,
+                    process_incarnation, run_id, attempt_id, reason, was_in_flight, envelope_json, retired_at_ms
+                )
+                VALUES (
+                    $itemId, $effectId, $effectType, $lane, $threadId, $ownerEpoch,
+                    $incarnation, $runId, $attemptId, $reason, $wasInFlight, $envelopeJson, $retiredAtMs
+                )
+                """;
+            var itemIdParam = CreateParameter(command, "$itemId", 0L);
+            var effectIdParam = CreateParameter(command, "$effectId", string.Empty);
+            var effectTypeParam = CreateParameter(command, "$effectType", string.Empty);
+            var laneParam = CreateParameter(command, "$lane", string.Empty);
+            var threadIdParam = CreateParameter(command, "$threadId", string.Empty);
+            var ownerEpochParam = CreateParameter(command, "$ownerEpoch", 0L);
+            var incarnationParam = CreateParameter(command, "$incarnation", string.Empty);
+            var runIdParam = CreateParameter(command, "$runId", DBNull.Value);
+            var attemptIdParam = CreateParameter(command, "$attemptId", DBNull.Value);
+            var reasonParam = CreateParameter(command, "$reason", string.Empty);
+            var wasInFlightParam = CreateParameter(command, "$wasInFlight", 0);
+            var envelopeJsonParam = CreateParameter(command, "$envelopeJson", string.Empty);
+            var retiredAtMsParam = CreateParameter(command, "$retiredAtMs", 0L);
+            command.Prepare();
+            return new PersistRetirementStatement(
+                command,
+                itemIdParam,
+                effectIdParam,
+                effectTypeParam,
+                laneParam,
+                threadIdParam,
+                ownerEpochParam,
+                incarnationParam,
+                runIdParam,
+                attemptIdParam,
+                reasonParam,
+                wasInFlightParam,
+                envelopeJsonParam,
+                retiredAtMsParam);
+        }
+
+        public void Execute(PersistedRetirement item, string envelopeJson)
+        {
+            _itemIdParam.Value = item.QueueItemId;
+            _effectIdParam.Value = item.Envelope.EffectId.Value;
+            _effectTypeParam.Value = item.Envelope.EffectType;
+            _laneParam.Value = OutboxEnvelope.LaneName(item.Envelope.Lane);
+            _threadIdParam.Value = item.Envelope.ThreadId.Value;
+            _ownerEpochParam.Value = item.Envelope.OwnerEpoch.Value;
+            _incarnationParam.Value = item.Envelope.ProcessIncarnation.ToString("D");
+            _runIdParam.Value = (object?)item.Envelope.RunId?.Value ?? DBNull.Value;
+            _attemptIdParam.Value = (object?)item.Envelope.AttemptId?.Value ?? DBNull.Value;
+            _reasonParam.Value = item.Reason == OutboxRetirementReason.StaleEpoch ? RetiredStaleEpochCode : RetiredStaleIncarnationCode;
+            _wasInFlightParam.Value = item.WasInFlight ? 1 : 0;
+            _envelopeJsonParam.Value = envelopeJson;
+            _retiredAtMsParam.Value = item.RetiredAt.ToUnixTimeMilliseconds();
+            _command.ExecuteNonQuery();
+        }
+
+        public void Dispose() => _command.Dispose();
+    }
+
+    private static DbParameter CreateParameter(DbCommand command, string name, object? value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
+        return parameter;
+    }
+
+    private static void AddParameter(DbCommand command, string name, object? value) =>
+        _ = CreateParameter(command, name, value);
 
     private static ValueTask<bool> DeletePersistedRetirementAsync(ISqliteWriteExecutor writer, long queueItemId, CancellationToken ct) =>
         writer.ExecuteAsync((unit, _) =>
@@ -543,29 +704,6 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         bool WasInFlight,
         DateTimeOffset RetiredAt);
 
-    private static bool DeadLetterReadyRow(IWriteUnit unit, long id, string error, long nowMs)
-    {
-        using var update = unit.Connection.CreateCommand();
-        update.Transaction = unit.Transaction;
-        update.CommandText = """
-            UPDATE queue_items
-            SET status = 'dead', last_error = $error, updated_at_ms = $now
-            WHERE id = $id AND status = 'ready'
-            """;
-        AddParameter(update, "$error", error);
-        AddParameter(update, "$now", nowMs);
-        AddParameter(update, "$id", id);
-        return update.ExecuteNonQuery() == 1;
-    }
-
-    private static void AddParameter(System.Data.Common.DbCommand command, string name, object? value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.Value = value ?? DBNull.Value;
-        command.Parameters.Add(parameter);
-    }
-
     /// <summary>
     /// Ownership moved: raises the thread's epoch to <paramref name="currentEpoch"/>, cancels in-flight effects of older
     /// epochs, cancels still-ready ones by idempotency key and records each retirement. Leased items that could not be
@@ -576,10 +714,49 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         var current = _epochs.Advance(threadId, currentEpoch);
 
         int inFlightCancelled = 0;
-        foreach (var entry in _inFlight.Values)
+        if (_inFlightByThread.TryGetValue(threadId, out var active))
         {
-            if (entry.ThreadId == threadId && entry.OwnerEpoch < current && entry.TryRetireByEpoch())
-                inFlightCancelled++;
+            if (active is InFlightEffect single)
+            {
+                if (single.OwnerEpoch < current && single.TryRetireByEpoch())
+                    inFlightCancelled++;
+            }
+            else if (active is ThreadInFlight threadBucket)
+            {
+                InFlightEffect? singleToRetire = null;
+                List<InFlightEffect>? toRetire = null;
+                lock (threadBucket.Gate)
+                {
+                    foreach (var entry in threadBucket.Entries.Values)
+                    {
+                        if (entry.OwnerEpoch < current)
+                        {
+                            if (singleToRetire is null)
+                            {
+                                singleToRetire = entry;
+                            }
+                            else
+                            {
+                                toRetire ??= [singleToRetire];
+                                toRetire.Add(entry);
+                            }
+                        }
+                    }
+                }
+
+                if (toRetire is not null)
+                {
+                    for (int i = 0; i < toRetire.Count; i++)
+                    {
+                        if (toRetire[i].TryRetireByEpoch())
+                            inFlightCancelled++;
+                    }
+                }
+                else if (singleToRetire is not null && singleToRetire.TryRetireByEpoch())
+                {
+                    inFlightCancelled++;
+                }
+            }
         }
 
         int retired = 0, deferred = 0;
@@ -629,13 +806,16 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             return lane.Count(OutboxDispatchOutcome.LeaseLost);
 
         using var keeper = new LeaseKeeper(_queue.Value, lease, Options.VisibilityTimeout, _time);
-        using var dispatchCts = CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken);
+        using var linkedDispatchCts = ct.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken)
+            : null;
+        var dispatchToken = linkedDispatchCts?.Token ?? keeper.LostToken;
 
         SemaphoreLease permit;
         try
         {
             var priority = envelope.Foreground ? TurnPriority.Foreground : TurnPriority.Background;
-            permit = await AcquirePermitAsync(lane, priority, envelope.EffectId.Value, dispatchCts.Token).ConfigureAwait(false);
+            permit = await AcquirePermitAsync(lane, priority, envelope.EffectId.Value, dispatchToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (keeper.Lost)
         {
@@ -648,9 +828,9 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
         using (permit)
         {
-            var inFlight = new InFlightEffect(envelope.ThreadId, envelope.OwnerEpoch, dispatchCts.Token);
             var inFlightKey = (lease.Id, lease.LeaseToken);
-            _inFlight[inFlightKey] = inFlight;
+            var inFlight = new InFlightEffect(inFlightKey, envelope.ThreadId, envelope.OwnerEpoch, dispatchToken);
+            RegisterInFlight(inFlightKey, inFlight);
             try
             {
                 // Re-check after registration: ownership may have moved while the lease waited for a permit.
@@ -662,7 +842,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                 bool leaseValid;
                 try
                 {
-                    leaseValid = await keeper.EnsureValidBeforeDispatchAsync(dispatchCts.Token).ConfigureAwait(false);
+                    leaseValid = await keeper.EnsureValidBeforeDispatchAsync(dispatchToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (keeper.Lost)
                 {
@@ -716,7 +896,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             }
             finally
             {
-                _inFlight.TryRemove(new KeyValuePair<(long ItemId, long LeaseToken), InFlightEffect>(inFlightKey, inFlight));
+                UnregisterInFlight(inFlightKey, inFlight);
                 inFlight.Dispose();
             }
         }
@@ -763,7 +943,10 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             return lane?.Count(OutboxDispatchOutcome.LeaseLost) ?? OutboxDispatchOutcome.LeaseLost;
 
         using var keeper = new LeaseKeeper(_queue.Value, lease, Options.VisibilityTimeout, _time);
-        using var dispatchCts = CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken);
+        using var linkedDispatchCts = ct.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, keeper.LostToken)
+            : null;
+        var dispatchToken = linkedDispatchCts?.Token ?? keeper.LostToken;
         SemaphoreLease? permit = null;
         try
         {
@@ -771,21 +954,21 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             {
                 var priority = AdmittedCommandDispatcher.PriorityOf(lease);
                 permit = await AcquirePermitAsync(
-                        lane, priority, lease.IdempotencyKey ?? lease.Id.ToString(), dispatchCts.Token)
+                        lane, priority, lease.IdempotencyKey ?? lease.Id.ToString(), dispatchToken)
                     .ConfigureAwait(false);
             }
 
             using (permit)
             {
-                bool leaseValid = await keeper.EnsureValidBeforeDispatchAsync(dispatchCts.Token)
+                bool leaseValid = await keeper.EnsureValidBeforeDispatchAsync(dispatchToken)
                     .ConfigureAwait(false);
                 if (!leaseValid)
                     return lane?.Count(OutboxDispatchOutcome.LeaseLost) ?? OutboxDispatchOutcome.LeaseLost;
 
                 lane?.Increment(ref lane.Dispatched);
                 var cmdOutcome = lane is not null
-                    ? await commandDispatcher.DispatchWithHeldPermitAsync(lease, dispatchCts.Token).ConfigureAwait(false)
-                    : await commandDispatcher.DispatchAsync(lease, dispatchCts.Token).ConfigureAwait(false);
+                    ? await commandDispatcher.DispatchWithHeldPermitAsync(lease, dispatchToken).ConfigureAwait(false)
+                    : await commandDispatcher.DispatchAsync(lease, dispatchToken).ConfigureAwait(false);
                 var outcome = cmdOutcome switch
                 {
                     CommandDispatchOutcome.Completed => OutboxDispatchOutcome.Acked,
@@ -1139,18 +1322,105 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         }
     }
 
+    private void RegisterInFlight((long ItemId, long LeaseToken) key, InFlightEffect entry)
+    {
+        _inFlight[key] = entry;
+        while (true)
+        {
+            if (_inFlightByThread.TryAdd(entry.ThreadId, entry))
+                return;
+
+            if (!_inFlightByThread.TryGetValue(entry.ThreadId, out var existing))
+                continue;
+
+            if (existing is InFlightEffect single)
+            {
+                var bucket = new ThreadInFlight();
+                bucket.Entries[single.Key] = single;
+                bucket.Entries[key] = entry;
+                if (_inFlightByThread.TryUpdate(entry.ThreadId, bucket, single))
+                    return;
+                continue;
+            }
+
+            if (existing is ThreadInFlight existingBucket)
+            {
+                bool removed;
+                lock (existingBucket.Gate)
+                {
+                    removed = existingBucket.Removed;
+                    if (!removed)
+                    {
+                        existingBucket.Entries[key] = entry;
+                        return;
+                    }
+                }
+
+                if (removed)
+                    _inFlightByThread.TryRemove(new KeyValuePair<ThreadId, object>(entry.ThreadId, existingBucket));
+            }
+        }
+    }
+
+    private void UnregisterInFlight((long ItemId, long LeaseToken) key, InFlightEffect entry)
+    {
+        _inFlight.TryRemove(new KeyValuePair<(long ItemId, long LeaseToken), InFlightEffect>(key, entry));
+
+        while (true)
+        {
+            if (_inFlightByThread.TryRemove(new KeyValuePair<ThreadId, object>(entry.ThreadId, entry)))
+                return;
+
+            if (!_inFlightByThread.TryGetValue(entry.ThreadId, out var existing))
+                return;
+
+            if (existing is ThreadInFlight bucket)
+            {
+                bool removeBucket = false;
+                lock (bucket.Gate)
+                {
+                    if (bucket.Entries.TryGetValue(key, out var stored) && ReferenceEquals(stored, entry))
+                        bucket.Entries.Remove(key);
+
+                    if (bucket.Entries.Count == 0 && !bucket.Removed)
+                    {
+                        bucket.Removed = true;
+                        removeBucket = true;
+                    }
+                }
+
+                if (removeBucket)
+                    _inFlightByThread.TryRemove(new KeyValuePair<ThreadId, object>(entry.ThreadId, bucket));
+                return;
+            }
+
+            // Another single InFlightEffect replaced our entry (or we raced with promotion).
+            if (!ReferenceEquals(existing, entry))
+                return;
+        }
+    }
+
+    private sealed class ThreadInFlight
+    {
+        public readonly Lock Gate = new();
+        public readonly Dictionary<(long ItemId, long LeaseToken), InFlightEffect> Entries = new(2);
+        public bool Removed;
+    }
+
     private sealed class InFlightEffect : IDisposable
     {
         private readonly CancellationTokenSource _cts;
         private int _retired;
 
-        public InFlightEffect(ThreadId threadId, OwnerEpoch ownerEpoch, CancellationToken dispatchToken)
+        public InFlightEffect((long ItemId, long LeaseToken) key, ThreadId threadId, OwnerEpoch ownerEpoch, CancellationToken dispatchToken)
         {
+            Key = key;
             ThreadId = threadId;
             OwnerEpoch = ownerEpoch;
             _cts = CancellationTokenSource.CreateLinkedTokenSource(dispatchToken);
         }
 
+        public (long ItemId, long LeaseToken) Key { get; }
         public ThreadId ThreadId { get; }
         public OwnerEpoch OwnerEpoch { get; }
         public CancellationToken Token => _cts.Token;
@@ -1382,16 +1652,40 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
 
         public OutboxDispatchOutcome Count(OutboxDispatchOutcome outcome)
         {
+            string outcomeName;
             switch (outcome)
             {
-                case OutboxDispatchOutcome.Acked: Interlocked.Increment(ref Acked); break;
-                case OutboxDispatchOutcome.Requeued: Interlocked.Increment(ref Requeued); break;
-                case OutboxDispatchOutcome.DeadLettered: Interlocked.Increment(ref DeadLettered); break;
-                case OutboxDispatchOutcome.Retired: Interlocked.Increment(ref Retired); break;
-                case OutboxDispatchOutcome.Released: Interlocked.Increment(ref Released); break;
-                case OutboxDispatchOutcome.LeaseLost: Interlocked.Increment(ref LeaseLost); break;
+                case OutboxDispatchOutcome.Acked:
+                    Interlocked.Increment(ref Acked);
+                    outcomeName = nameof(OutboxDispatchOutcome.Acked);
+                    break;
+                case OutboxDispatchOutcome.Requeued:
+                    Interlocked.Increment(ref Requeued);
+                    outcomeName = nameof(OutboxDispatchOutcome.Requeued);
+                    break;
+                case OutboxDispatchOutcome.DeadLettered:
+                    Interlocked.Increment(ref DeadLettered);
+                    outcomeName = nameof(OutboxDispatchOutcome.DeadLettered);
+                    break;
+                case OutboxDispatchOutcome.Retired:
+                    Interlocked.Increment(ref Retired);
+                    outcomeName = nameof(OutboxDispatchOutcome.Retired);
+                    break;
+                case OutboxDispatchOutcome.Released:
+                    Interlocked.Increment(ref Released);
+                    outcomeName = nameof(OutboxDispatchOutcome.Released);
+                    break;
+                case OutboxDispatchOutcome.LeaseLost:
+                    Interlocked.Increment(ref LeaseLost);
+                    outcomeName = nameof(OutboxDispatchOutcome.LeaseLost);
+                    break;
+                default:
+                    outcomeName = outcome == OutboxDispatchOutcome.Abandoned
+                        ? nameof(OutboxDispatchOutcome.Abandoned)
+                        : outcome.ToString();
+                    break;
             }
-            ExecutionEventsTelemetry.EffectsOutcome.Add(1, ExecutionEventsTelemetry.Lane(Name, "outcome", outcome.ToString()));
+            ExecutionEventsTelemetry.EffectsOutcome.Add(1, ExecutionEventsTelemetry.Lane(Name, "outcome", outcomeName));
             return outcome;
         }
 
