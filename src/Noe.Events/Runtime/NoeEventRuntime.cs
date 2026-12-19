@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
@@ -100,9 +101,7 @@ public sealed class NoeEventRuntime
         {
             await run.EnsureSessionPinnedAsync(cts.Token).ConfigureAwait(false);
             var internals = run.Load();
-            var registrations = ReadRegistrations(internals);
-            if (request.HandlerIndex < 0 || request.HandlerIndex >= registrations.Count
-                || !string.Equals(registrations[request.HandlerIndex].Type, request.Event.Type, StringComparison.Ordinal))
+            if (!HasMatchingRegistration(internals, request.HandlerIndex, request.Event.Type))
             {
                 throw new ArgumentException($"Registration #{request.HandlerIndex} does not handle '{request.Event.Type}'.", nameof(request));
             }
@@ -121,15 +120,38 @@ public sealed class NoeEventRuntime
         return run.Finish(error, cancellationToken);
     }
 
+    private static bool HasMatchingRegistration(ObjectInstance internals, int handlerIndex, string expectedEventType)
+    {
+        var json = internals.Get("list").Call().AsString();
+        if (handlerIndex < 0)
+        {
+            return false;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (handlerIndex >= root.GetArrayLength())
+        {
+            return false;
+        }
+
+        return root[handlerIndex][0].ValueEquals(expectedEventType);
+    }
+
     private static IReadOnlyList<EventRegistration> ReadRegistrations(ObjectInstance internals)
     {
         var json = internals.Get("list").Call().AsString();
-        var list = new List<EventRegistration>();
-        foreach (var item in JsonNode.Parse(json)!.AsArray())
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var list = new List<EventRegistration>(root.GetArrayLength());
+        foreach (var item in root.EnumerateArray())
         {
-            var pair = item!.AsArray();
-            var options = pair[1] is JsonValue o && o.TryGetValue<string>(out var text) ? JsonNode.Parse(text) as JsonObject : null;
-            list.Add(new EventRegistration(list.Count, pair[0]!.GetValue<string>(), options));
+            var type = item[0].GetString()!;
+            var optionsElement = item[1];
+            var options = optionsElement.ValueKind == JsonValueKind.String
+                ? JsonNode.Parse(optionsElement.GetString()!) as JsonObject
+                : null;
+            list.Add(new EventRegistration(list.Count, type, options));
         }
 
         return list;
@@ -203,7 +225,7 @@ public sealed class NoeEventRuntime
             if (request is not null)
             {
                 var handlerVersion = request.HandlerVersion ?? $"{script.Meta.Name}@{script.Meta.Version}";
-                var manifestDigest = request.ManifestDigest ?? Hashing.Sha256Hex(Hashing.CanonicalJson(script.Meta.Raw));
+                var manifestDigest = request.ManifestDigest ?? ComputeCanonicalSha256Hex(script.Meta.Raw);
                 _session = runtime._ledger.OpenSession(
                     request.HandlerRunId,
                     script.ScriptSha256,
@@ -241,18 +263,25 @@ public sealed class NoeEventRuntime
         public string ContextJson()
         {
             var request = _request!;
-            var ctx = new JsonObject
+            using var buffer = new PooledByteBufferWriter(4096);
+            using (var writer = new Utf8JsonWriter(buffer))
             {
-                ["event"] = new JsonObject
-                {
-                    ["id"] = request.Event.Id,
-                    ["type"] = request.Event.Type,
-                    ["occurredAtMs"] = request.Event.OccurredAtMs,
-                    ["payload"] = request.Event.Payload.DeepClone(),
-                },
-                ["run"] = new JsonObject { ["handlerRunId"] = request.HandlerRunId, ["attempt"] = request.Attempt },
-            };
-            return ctx.ToJsonString();
+                writer.WriteStartObject();
+                writer.WriteStartObject("event"u8);
+                writer.WriteString("id"u8, request.Event.Id);
+                writer.WriteString("type"u8, request.Event.Type);
+                writer.WriteNumber("occurredAtMs"u8, request.Event.OccurredAtMs);
+                writer.WritePropertyName("payload"u8);
+                request.Event.Payload.WriteTo(writer);
+                writer.WriteEndObject();
+                writer.WriteStartObject("run"u8);
+                writer.WriteString("handlerRunId"u8, request.HandlerRunId);
+                writer.WriteNumber("attempt"u8, request.Attempt);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            return Encoding.UTF8.GetString(buffer.WrittenSpan);
         }
 
         public HandlerRunResult Finish(Exception? error, CancellationToken callerToken)
@@ -365,8 +394,30 @@ public sealed class NoeEventRuntime
             return engine;
         }
 
-        private static double Seed(string handlerRunId) =>
-            BinaryPrimitives.ReadUInt32BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes("noe-events-seed\0" + handlerRunId)));
+        private static double Seed(string handlerRunId)
+        {
+            ReadOnlySpan<byte> prefix = "noe-events-seed\0"u8;
+            var maxBytes = prefix.Length + Encoding.UTF8.GetMaxByteCount(handlerRunId.Length);
+            byte[]? rented = null;
+            var buffer = maxBytes <= 256
+                ? stackalloc byte[256]
+                : (rented = ArrayPool<byte>.Shared.Rent(maxBytes)).AsSpan(0, maxBytes);
+            try
+            {
+                prefix.CopyTo(buffer);
+                var written = prefix.Length + Encoding.UTF8.GetBytes(handlerRunId.AsSpan(), buffer[prefix.Length..]);
+                Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+                SHA256.HashData(buffer[..written], hash);
+                return BinaryPrimitives.ReadUInt32BigEndian(hash);
+            }
+            finally
+            {
+                if (rented is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+        }
 
         // ---- Host calls -------------------------------------------------------------------------------------------
 
@@ -902,6 +953,138 @@ public sealed class NoeEventRuntime
             public Task Task { get; set; } = Task.CompletedTask;
 
             public string Label => string.IsNullOrEmpty(StepKey) ? Operation : $"{Operation}:{StepKey}";
+        }
+    }
+
+    private static string ComputeCanonicalSha256Hex(JsonNode? node)
+    {
+        using var buffer = new PooledByteBufferWriter(512);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteCanonicalJson(writer, node);
+        }
+
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(buffer.WrittenSpan, hash);
+        return Convert.ToHexStringLower(hash);
+    }
+
+    private static void WriteCanonicalJson(Utf8JsonWriter writer, JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                writer.WriteNullValue();
+                break;
+            case JsonObject obj:
+                writer.WriteStartObject();
+                var count = obj.Count;
+                if (count == 1)
+                {
+                    foreach (var pair in obj)
+                    {
+                        writer.WritePropertyName(pair.Key);
+                        WriteCanonicalJson(writer, pair.Value);
+                    }
+                }
+                else if (count > 1)
+                {
+                    var rented = ArrayPool<KeyValuePair<string, JsonNode?>>.Shared.Rent(count);
+                    try
+                    {
+                        var idx = 0;
+                        foreach (var pair in obj)
+                        {
+                            rented[idx++] = pair;
+                        }
+
+                        Array.Sort(rented, 0, idx, OrdinalKeyComparer.Instance);
+                        for (var i = 0; i < idx; i++)
+                        {
+                            writer.WritePropertyName(rented[i].Key);
+                            WriteCanonicalJson(writer, rented[i].Value);
+                        }
+                    }
+                    finally
+                    {
+                        Array.Clear(rented, 0, count);
+                        ArrayPool<KeyValuePair<string, JsonNode?>>.Shared.Return(rented);
+                    }
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonArray array:
+                writer.WriteStartArray();
+                foreach (var item in array)
+                {
+                    WriteCanonicalJson(writer, item);
+                }
+
+                writer.WriteEndArray();
+                break;
+            case JsonValue value when value.TryGetValue<double>(out var number) && value.GetValueKind() == JsonValueKind.Number:
+                writer.WriteNumberValue(number);
+                break;
+            default:
+                node.WriteTo(writer);
+                break;
+        }
+    }
+
+    private sealed class OrdinalKeyComparer : IComparer<KeyValuePair<string, JsonNode?>>
+    {
+        public static readonly OrdinalKeyComparer Instance = new();
+
+        public int Compare(KeyValuePair<string, JsonNode?> x, KeyValuePair<string, JsonNode?> y) =>
+            string.CompareOrdinal(x.Key, y.Key);
+    }
+
+    private sealed class PooledByteBufferWriter(int initialCapacity) : IBufferWriter<byte>, IDisposable
+    {
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        private int _index;
+
+        public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _index);
+
+        public void Advance(int count) => _index += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsMemory(_index);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsSpan(_index);
+        }
+
+        private void EnsureCapacity(int sizeHint)
+        {
+            var required = sizeHint > 0 ? sizeHint : 256;
+            if (_buffer.Length - _index >= required)
+            {
+                return;
+            }
+
+            var newSize = Math.Max(_buffer.Length * 2, _index + required);
+            var replacement = ArrayPool<byte>.Shared.Rent(newSize);
+            _buffer.AsSpan(0, _index).CopyTo(replacement);
+            var old = _buffer;
+            _buffer = replacement;
+            ArrayPool<byte>.Shared.Return(old, clearArray: true);
+        }
+
+        public void Dispose()
+        {
+            var buffer = _buffer;
+            _buffer = [];
+            if (buffer.Length > 0)
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
         }
     }
 

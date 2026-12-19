@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -30,6 +31,7 @@ public static partial class WebhookPayloadHygiene
     private const string MarkerNeutralizedPrefix = "<!-- not-noe:";
     private const string DelimiterPrefix = "<<<NOE_UNTRUSTED_DATA_";
     private const string EscapedDelimiterPrefix = "<<<NOE_UNTRUSTED_DATA_ESCAPED_";
+    private static readonly SearchValues<char> HeaderUnsafeChars = SearchValues.Create("\r\n\"<>\\");
 
     /// <summary>
     /// Neutralizes spoofed <c>&lt;!-- noe:</c> HTML markers (including whitespace/case bypass variants)
@@ -40,7 +42,7 @@ public static partial class WebhookPayloadHygiene
     {
         ArgumentNullException.ThrowIfNull(content);
 
-        if (isTrustedBotAuthor || content.Length == 0)
+        if (isTrustedBotAuthor || content.Length == 0 || !content.Contains("<!--", StringComparison.Ordinal))
         {
             return content;
         }
@@ -79,7 +81,7 @@ public static partial class WebhookPayloadHygiene
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
 
         var effectiveNonce = string.IsNullOrWhiteSpace(nonce)
-            ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))
+            ? GenerateNonce()
             : ValidateNonce(nonce);
 
         var sanitizedSource = SanitizeHeaderValue(source);
@@ -180,10 +182,19 @@ public static partial class WebhookPayloadHygiene
         return trimmed;
     }
 
+    private static string GenerateNonce()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        RandomNumberGenerator.Fill(bytes);
+        return Convert.ToHexStringLower(bytes);
+    }
+
     private static string SanitizeHeaderValue(string value)
     {
         var trimmed = value.Trim();
-        return HeaderUnsafeCharsRegex().Replace(trimmed, "_");
+        return trimmed.AsSpan().IndexOfAny(HeaderUnsafeChars) < 0
+            ? trimmed
+            : HeaderUnsafeCharsRegex().Replace(trimmed, "_");
     }
 
     [GeneratedRegex(@"<!--\s*noe:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
