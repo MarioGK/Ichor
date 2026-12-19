@@ -35,6 +35,8 @@
 
 @code {
     private ElementReference _host;
+    private bool _disposed;
+    private Task? _creating;
     private string? _diffId;
     private string _language = "csharp";
     private bool _sideBySide = true;
@@ -69,18 +71,8 @@
     {
         if (firstRender)
         {
-            _diffId = await InvokeModuleAsync<string>("/js/noe-monaco.js", "createDiffEditor", _host, new
-            {
-                original = Original ?? string.Empty,
-                modified = Modified ?? string.Empty,
-                language = _language,
-                renderSideBySide = _sideBySide,
-                readOnly = ReadOnly,
-                theme = State.Theme
-            });
-            _appliedOriginal = Original;
-            _appliedModified = Modified;
-            _appliedLanguage = Language;
+            _creating = CreateAsync();
+            await _creating;
             return;
         }
 
@@ -93,6 +85,29 @@
             _appliedLanguage = Language;
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "updateDiff", _diffId, Original ?? string.Empty, Modified ?? string.Empty, _language);
         }
+    }
+
+    private async Task CreateAsync()
+    {
+        _diffId = await InvokeModuleAsync<string>("/js/noe-monaco.js", "createDiffEditor", _host, new
+        {
+            original = Original ?? string.Empty,
+            modified = Modified ?? string.Empty,
+            language = _language,
+            renderSideBySide = _sideBySide,
+            readOnly = ReadOnly,
+            theme = State.Theme
+        });
+        if (_disposed)
+        {
+            if (_diffId is { } lateId)
+                await InvokeModuleVoidAsync("/js/noe-monaco.js", "disposeEditor", lateId);
+            _diffId = null;
+            return;
+        }
+        _appliedOriginal = Original;
+        _appliedModified = Modified;
+        _appliedLanguage = Language;
     }
 
     protected override Task OnStateChangedAsync(NoeStateChange change) =>
@@ -114,7 +129,11 @@
 
     protected override async ValueTask DisposeCoreAsync()
     {
+        _disposed = true;
+        // Keep the module reference alive until a late creation has released its own instance.
+        if (_creating is not null)
+            await _creating;
         if (_diffId is not null)
-            await InvokeModuleVoidAsync("/js/noe-monaco.js", "disposeDiff", _diffId);
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "disposeEditor", _diffId);
     }
 }

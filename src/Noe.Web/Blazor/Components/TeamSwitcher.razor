@@ -28,7 +28,7 @@
                 {
                     <li role="option" aria-selected="@(team.IsCurrent ? "true" : "false")">
                         <button type="button" class="noe-team__option noe-blz-touch @(team.IsCurrent ? "is-current" : null)"
-                                @onclick="() => SwitchAsync(team.TeamId)">
+                                disabled="@(_busy || team.IsCurrent)" @onclick="() => SwitchAsync(team.TeamId)">
                             <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
                             <span class="noe-team__text">
                                 <span class="noe-team__name">@team.Name</span>
@@ -50,7 +50,7 @@
                 <label class="noe-sr-only" for="noe-team-new">New team name</label>
                 <input id="noe-team-new" class="noe-input" placeholder="New team name" autocomplete="off" maxlength="80"
                        @bind="_newTeam" @bind:event="oninput" />
-                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newTeam)">
+                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_busy || string.IsNullOrWhiteSpace(_newTeam))">
                     <NoeIcon Name="plus" Size="NoeSize.Sm" />Create
                 </button>
             </form>
@@ -63,6 +63,7 @@
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Teams, NoeStateArea.Shell };
 
     private bool _open;
+    private bool _busy;
     private string _newTeam = string.Empty;
 
     /// <summary>Render the team list expanded (tests, Settings).</summary>
@@ -93,7 +94,9 @@
     private async Task SwitchAsync(WorkspaceId teamId)
     {
         _open = false;
-        await State.SwitchTeamAsync(teamId);
+        _busy = true;
+        try { await State.SwitchTeamAsync(teamId); }
+        finally { _busy = false; }
     }
 
     private async Task CreateAsync()
@@ -104,6 +107,8 @@
         var name = _newTeam;
         _newTeam = string.Empty;
         _open = false;
-        await State.CreateTeamAsync(name);
+        _busy = true;
+        try { await State.CreateTeamAsync(name); }
+        finally { _busy = false; }
     }
 }

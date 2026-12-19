@@ -51,7 +51,7 @@
         </div>
     </dialog>
 
-    <script src="_framework/blazor.web.js"></script>
+    <script src="_framework/blazor.web.js" autostart="false"></script>
     <script type="module" src="/js/noe-ui.js"></script>
     <script type="module" src="/js/noe-monaco.js"></script>
     <script type="module" src="/js/noe-voice.js"></script>
@@ -62,14 +62,12 @@
 @code {
     [CascadingParameter] private Microsoft.AspNetCore.Http.HttpContext? HttpContext { get; set; }
 
-    /// <summary>Overrides the build identity rendered into <c>noe-build-version</c> (defaults to <see cref="NoeBuildInfo.Version"/>).</summary>
-    [Parameter] public string? BuildVersion { get; set; }
+    private static string BuildVersion => NoeBuildInfo.Version;
 
     private string Theme { get; set; } = "oled";
 
     protected override void OnParametersSet()
     {
-        BuildVersion ??= NoeBuildInfo.Version;
         var cookie = HttpContext?.Request.Cookies["noe-theme"];
         Theme = cookie is "light" ? "light" : "oled";
     }

@@ -24,6 +24,21 @@ function blankLine() {
   return [];
 }
 
+// Convert sRGB to the two chromatic Oklab axes. Neutral grays have no hue.
+function terminalColor(r, g, b) {
+  const rgb = `rgb(${r},${g},${b})`;
+  if (r === g && g === b) return rgb;
+  const linear = v => v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4;
+  const red = linear(r), green = linear(g), blue = linear(b);
+  const l = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
+  const m = Math.cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue);
+  const s = Math.cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue);
+  const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const axisB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  const hue = (Math.atan2(axisB, a) * 180 / Math.PI + 360) % 360;
+  return hue >= 270 && hue <= 330 ? "#3d9cff" : rgb;
+}
+
 function color256(n) {
   if (n < 16) return PALETTE[n];
   if (n >= 232) {
@@ -32,7 +47,7 @@ function color256(n) {
   }
   const i = n - 16;
   const scale = [0, 95, 135, 175, 215, 255];
-  return `rgb(${scale[Math.floor(i / 36)]},${scale[Math.floor(i / 6) % 6]},${scale[i % 6]})`;
+  return terminalColor(scale[Math.floor(i / 36)], scale[Math.floor(i / 6) % 6], scale[i % 6]);
 }
 
 class Screen {
@@ -147,7 +162,7 @@ class Screen {
         else this.style.bg = c;
         i += 2;
       } else if ((n === 38 || n === 48) && p[i + 1] === 2) {
-        const c = `rgb(${p[i + 2] ?? 0},${p[i + 3] ?? 0},${p[i + 4] ?? 0})`;
+        const c = terminalColor(p[i + 2] ?? 0, p[i + 3] ?? 0, p[i + 4] ?? 0);
         if (n === 38) this.style.fg = c;
         else this.style.bg = c;
         i += 4;

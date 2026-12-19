@@ -52,10 +52,8 @@ public sealed class LiveTeamSubscriptionStore
     internal Snapshot Read(WorkspaceId team)
     {
         using var db = _store.Open();
-        using var tx = db.Begin();
-        var snapshot = Read(db, team);
-        tx.Commit();
-        return snapshot;
+        using var read = new DeferredRead(db);
+        return Read(db, team);
     }
 
     private static Snapshot Read(Unit db, WorkspaceId team)

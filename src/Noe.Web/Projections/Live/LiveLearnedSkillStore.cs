@@ -42,7 +42,7 @@ public sealed partial class LiveLearnedSkillStore(SqliteLiveWorkspaceStore store
     public LearnedSkillSummary Save(WorkspaceId workspace, ProjectId project, SaveLearnedSkillRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return Upsert(workspace, project, request, overwriteUserOwned: true).Skill!;
+        return Upsert(workspace, project, request with { AutoLearned = false }, overwriteUserOwned: true).Skill!;
     }
 
     /// <summary>Routine upsert: skips skills owned by a person. Returns the skill and whether its content changed.</summary>

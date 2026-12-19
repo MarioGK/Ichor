@@ -68,12 +68,16 @@ public sealed partial class BotIntelligenceService(
         return Task.FromResult(soul.Get(viewer.WorkspaceId, projectId));
     }
 
-    public async Task<BotSoulSnapshot> UpdateSoulAsync(ViewerContext viewer, ProjectId projectId, UpdateBotSoulRequest request, CancellationToken ct = default)
+    public Task<BotSoulSnapshot> UpdateSoulAsync(ViewerContext viewer, ProjectId projectId, UpdateBotSoulRequest request, CancellationToken ct = default) =>
+        UpdateSoulAsync(viewer, projectId, request, expectedRevision: null, ct);
+
+    internal async Task<BotSoulSnapshot> UpdateSoulAsync(ViewerContext viewer, ProjectId projectId, UpdateBotSoulRequest request,
+        long? expectedRevision, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
         Write(viewer);
-        var snapshot = soul.Update(viewer.WorkspaceId, projectId, request.SoulMarkdown, request.InstructionsMarkdown, viewer.UserId.Value);
+        var snapshot = soul.Update(viewer.WorkspaceId, projectId, request.SoulMarkdown, request.InstructionsMarkdown, viewer.UserId.Value, expectedRevision);
         await PublishAsync(viewer.WorkspaceId, projectId, "soul.updated", w => w.WriteNumber("revision", snapshot.Revision), ct);
         return snapshot;
     }
@@ -302,6 +306,7 @@ public sealed partial class BotIntelligenceService(
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
         Write(viewer);
+        // Editors may echo the skill's old AutoLearned flag. Only SaveLearned can retain routine ownership.
         var saved = skills.Save(viewer.WorkspaceId, projectId, request);
         await PublishAsync(viewer.WorkspaceId, projectId, "skill.saved", w => w.WriteString("skillId", saved.SkillId), ct);
         return saved;

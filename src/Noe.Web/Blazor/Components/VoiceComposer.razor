@@ -139,6 +139,9 @@
     private ElementReference _timer;
     private DotNetObjectReference<VoiceComposer>? _self;
     private bool _recording;
+    private bool _disposed;
+    private string _scope = string.Empty;
+    private bool IsCurrent => !_disposed && _scope == State.ProjectScope;
     private bool _autoSend;
     private bool _sending;
     private bool? _browserStt;
@@ -187,6 +190,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _scope = State.ProjectScope;
         _autoSend = AutoSendVoice;
         if (Capabilities is null && State.Viewer is { } viewer && Optional<INoeVoiceCapabilityService>() is { } voice)
         {
@@ -206,8 +210,10 @@
             return;
 
         _self = DotNetObjectReference.Create(this);
-        var draft = await InvokeModuleAsync<string?>("/js/noe-ui.js", "bindComposer", _textarea, _self);
+        var draft = await InvokeModuleAsync<string?>("/js/noe-ui.js", "bindComposer", _textarea, _self, _scope);
         var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
+        if (!IsCurrent)
+            return;
         if (probe is not null)
             _browserStt = probe.SpeechRecognition;
         if (!string.IsNullOrEmpty(draft) && string.IsNullOrEmpty(Text))
@@ -225,7 +231,7 @@
 
     private async Task SubmitAsync()
     {
-        if (!CanSend)
+        if (!IsCurrent || !CanSend)
             return;
 
         _sending = true;
@@ -240,7 +246,7 @@
                 Text = string.Empty;
                 _attachments.Clear();
                 _transcribedBy = null;
-                await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft");
+                await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
             }
 
             await OnSent.InvokeAsync(result);
@@ -251,7 +257,7 @@
         }
     }
 
-    private Task StopAsync() => State.ControlAsync("stop");
+    private Task StopAsync() => State.ControlAsync("interrupt");
 
     private async Task SteerAsync()
     {
@@ -327,9 +333,16 @@
             tier = (int)tier,
             meter = _meter,
             timer = _timer,
-            maxBytes = Capabilities?.MaxAudioBytes ?? 10 * 1024 * 1024,
+            owner = _inputId,
+            proxyAvailable = Capabilities?.HomeLabProxyConfigured ?? false,
+            maxAudioBytes = Capabilities?.MaxAudioBytes ?? 10 * 1024 * 1024,
             threadId = State.FocusedProject?.BotThreadId.Value
         });
+        if (!IsCurrent)
+        {
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "voiceCancel", _inputId);
+            return false;
+        }
         _recording = started;
         if (!started)
             State.ShowToast("warning", "Microphone unavailable", "Allow microphone access or type your message.");
@@ -355,6 +368,8 @@
     /// <summary>Applies a finished recording: Tier 1 attaches a playable snippet, Tiers 2 / 3 fill the textarea.</summary>
     public async Task ApplyVoiceResultAsync(NoeVoiceResult? result)
     {
+        if (!IsCurrent)
+            return;
         if (result is null || result.Error is { Length: > 0 })
         {
             State.ShowToast("error", "Voice input failed", result?.Error ?? "No audio was captured.");
@@ -363,7 +378,12 @@
 
         if (result.Kind == "audio" && result.PlaybackUrl is { Length: > 0 } url)
         {
-            _attachments.Add(new NoeComposerAttachment(result.SnippetId ?? "voice-" + Guid.NewGuid().ToString("N")[..10],
+            if (string.IsNullOrWhiteSpace(result.SnippetId))
+            {
+                State.ShowToast("error", "Voice input failed", "The upload did not return a snippet ID.");
+                return;
+            }
+            _attachments.Add(new NoeComposerAttachment(result.SnippetId,
                 "voice snippet", "audio", null, url, result.MediaType, result.SizeBytes, result.DurationSeconds));
         }
         else if (result.Text is { Length: > 0 } text)
@@ -393,8 +413,12 @@
 
     protected override async ValueTask DisposeCoreAsync()
     {
-        if (_recording)
-            await InvokeModuleVoidAsync("/js/noe-ui.js", "voiceCancel");
+        _disposed = true;
+        _attachments.Clear();
+        Text = string.Empty;
+        if (State.ProjectScope != _scope)
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+        await InvokeModuleVoidAsync("/js/noe-ui.js", "voiceCancel", _inputId);
         await InvokeModuleVoidAsync("/js/noe-ui.js", "unbindComposer", _textarea);
         _self?.Dispose();
     }

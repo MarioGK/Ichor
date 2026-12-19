@@ -37,6 +37,8 @@
 
 @code {
     private ElementReference _host;
+    private bool _disposed;
+    private Task? _creating;
     private DotNetObjectReference<NoeMonacoEditor>? _self;
     private string? _editorId;
     private string _language = "csharp";
@@ -57,7 +59,7 @@
     [Parameter] public string Height { get; set; } = "420px";
     [Parameter] public string? Class { get; set; }
     [Parameter] public string? AriaLabel { get; set; }
-    [Parameter] public EventCallback<string> OnSave { get; set; }
+    [Parameter] public Func<string, Task<bool>>? OnSave { get; set; }
     [Parameter] public EventCallback<bool> OnDirtyChanged { get; set; }
     [Parameter] public EventCallback<string> OnLanguageChanged { get; set; }
 
@@ -74,25 +76,15 @@
     {
         if (firstRender)
         {
-            _self = DotNetObjectReference.Create(this);
-            _editorId = await InvokeModuleAsync<string>("/js/noe-monaco.js", "createEditor", _host, _self, new
-            {
-                value = Value ?? string.Empty,
-                language = _language,
-                readOnly = ReadOnly,
-                wordWrap = _wordWrap,
-                theme = State.Theme,
-                ariaLabel = AriaLabel ?? Path ?? "Code editor"
-            });
-            _appliedValue = Value;
-            _appliedLanguage = Language;
+            _creating = CreateAsync();
+            await _creating;
             return;
         }
 
         if (_editorId is null)
             return;
 
-        if (!string.Equals(_appliedValue, Value, StringComparison.Ordinal))
+        if (!_saving && !string.Equals(_appliedValue, Value, StringComparison.Ordinal))
         {
             _appliedValue = Value;
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "setValue", _editorId, Value ?? string.Empty);
@@ -104,6 +96,29 @@
             _appliedLanguage = Language;
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "setLanguage", _editorId, _language);
         }
+    }
+
+    private async Task CreateAsync()
+    {
+        _self = DotNetObjectReference.Create(this);
+        _editorId = await InvokeModuleAsync<string>("/js/noe-monaco.js", "createEditor", _host, _self, new
+        {
+            value = Value ?? string.Empty,
+            language = _language,
+            readOnly = ReadOnly,
+            wordWrap = _wordWrap,
+            theme = State.Theme,
+            ariaLabel = AriaLabel ?? Path ?? "Code editor"
+        });
+        if (_disposed)
+        {
+            if (_editorId is { } lateId)
+                await InvokeModuleVoidAsync("/js/noe-monaco.js", "disposeEditor", lateId);
+            _editorId = null;
+            return;
+        }
+        _appliedValue = Value;
+        _appliedLanguage = Language;
     }
 
     protected override Task OnStateChangedAsync(NoeStateChange change) =>
@@ -138,30 +153,35 @@
     [JSInvokable]
     public async Task OnMonacoSave(string value)
     {
-        if (ReadOnly || _saving)
+        if (_disposed || ReadOnly || _saving || OnSave is null)
             return;
 
         _saving = true;
         StateHasChanged();
         try
         {
-            await OnSave.InvokeAsync(value);
+            if (!await OnSave(value) || _disposed)
+                return;
             _appliedValue = Value;
-            if (_editorId is not null)
-                await InvokeModuleVoidAsync("/js/noe-monaco.js", "markSaved", _editorId);
-            await OnMonacoDirty(false);
+            if (_editorId is null || await InvokeModuleAsync<bool>("/js/noe-monaco.js", "markSaved", _editorId, value))
+                await OnMonacoDirty(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            State.ShowToast("error", "Save failed", Path);
         }
         finally
         {
             _saving = false;
-            StateHasChanged();
+            if (!_disposed)
+                StateHasChanged();
         }
     }
 
     [JSInvokable]
     public async Task OnMonacoDirty(bool dirty)
     {
-        if (_dirty == dirty)
+        if (_disposed || _dirty == dirty)
             return;
 
         _dirty = dirty;
@@ -171,8 +191,12 @@
 
     protected override async ValueTask DisposeCoreAsync()
     {
+        _disposed = true;
+        // Keep the module reference alive until a late creation has released its own instance.
+        if (_creating is not null)
+            await _creating;
         if (_editorId is not null)
-            await InvokeModuleVoidAsync("/js/noe-monaco.js", "dispose", _editorId);
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "disposeEditor", _editorId);
         _self?.Dispose();
     }
 }

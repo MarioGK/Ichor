@@ -53,18 +53,18 @@ else
                 </nav>
             </header>
 
-            <MissionChecklistDrawer Docked="false" OnDock="DockAsync" />
+            <MissionChecklistDrawer @key="State.ProjectScope" Docked="false" OnDock="DockAsync" />
 
-            <BotStream />
+            <BotStream @key="Project.BotThreadId" />
 
             <div class="noe-botpage__composer">
-                <VoiceComposer />
+                <VoiceComposer @key="State.ProjectScope" />
             </div>
         </div>
 
         @if (PaneOpen)
         {
-            <SidePane SelectedWorkerThreadId="@WorkerThreadId" />
+            <SidePane @key="State.ProjectScope" SelectedWorkerThreadId="@WorkerThreadId" />
         }
     </div>
 }
@@ -86,6 +86,7 @@ else
     };
 
     private bool _loaded;
+    private long _loadGeneration;
     private string? _focused;
 
     [Parameter] public string Slug { get; set; } = string.Empty;
@@ -101,8 +102,12 @@ else
     {
         if (!string.Equals(_focused, Slug, StringComparison.OrdinalIgnoreCase))
         {
+            var generation = ++_loadGeneration;
+            _loaded = false;
             _focused = Slug;
             await State.FocusProjectAsync(Slug);
+            if (generation != _loadGeneration)
+                return;
         }
 
         if (WorkerThreadId is not null && !(State.IsSidePaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers))

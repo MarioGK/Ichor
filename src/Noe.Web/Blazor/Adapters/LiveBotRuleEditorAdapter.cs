@@ -49,8 +49,7 @@ public sealed class LiveBotRuleEditorAdapter(
 
     private static void AuthorizeWrite(ViewerContext viewer)
     {
-        ArgumentNullException.ThrowIfNull(viewer);
-        if (string.IsNullOrEmpty(viewer.WorkspaceId.Value) || string.IsNullOrEmpty(viewer.UserId.Value))
+        if (viewer is null || string.IsNullOrWhiteSpace(viewer.WorkspaceId.Value) || string.IsNullOrWhiteSpace(viewer.UserId.Value))
             throw new BotIntelligenceException("unauthenticated", 401);
         if (viewer.Role is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator))
             throw new BotIntelligenceException("forbidden", 403);
