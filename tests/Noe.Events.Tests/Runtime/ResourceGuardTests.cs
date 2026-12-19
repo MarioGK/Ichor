@@ -1,13 +1,16 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Noe.Events.Runtime;
+using Xunit.Abstractions;
 
 namespace Noe.Events.Tests.Runtime;
 
 /// <summary>
 /// FX-EVSEC3: a promise loop that runs no statement (B1), single native allocations and the last statement of a slice
-/// (M1), and up-front validation of the runtime limits (L3).
+/// (M1), and up-front validation of the runtime limits (L3). FX-EVSEC4: native loops over an iterator (B1), the string,
+/// JSON and byte encodings that build one large result (M1), and timer-sized limits (L2).
 /// </summary>
-public sealed class ResourceGuardTests
+public sealed class ResourceGuardTests(ITestOutputHelper output)
 {
     /// <summary>
     /// The R-REEVSEC B1 reproducer: a thenable whose <c>then</c> is a bound native re-queues a thenable job and a reaction
@@ -150,6 +153,23 @@ Promise.resolve(obj);
     [InlineData("const big = \"x\".repeat(1_000_000); const parts = []; for (let i = 0; i < 200; i++) { parts.push(big); } const s = parts.join();", "Array.prototype.join")]
     [InlineData("const s = new Float64Array(1_000_000).join(\"--\");", "%TypedArray%.prototype.join")]
     [InlineData("const s = new Uint8Array(4_000_000).fill(255).join(\"ab\");", "%TypedArray%.prototype.join")]
+    [InlineData("const big = \"x\".repeat(10_000_000); const s = big.concat(big);", "String.prototype.concat")]
+    [InlineData("const big = \"x\".repeat(10_000_000); const s = \"\".concat(\"a\", big, \"b\", big);", "String.prototype.concat")]
+    [InlineData("const big = \"x\".repeat(10_000_000); const s = String.raw({ raw: [big, big] });", "String.raw")]
+    [InlineData("const big = \"x\".repeat(9_000_000); const s = String.raw({ raw: [\"\", \"\", \"\"] }, big, big);", "String.raw")]
+    [InlineData("const s = \"x\".repeat(1_000_000).replaceAll(\"x\", \"y\".repeat(100));", "String.prototype.replaceAll")]
+    [InlineData("const s = \"ab\".repeat(500_000).replaceAll(\"\", \"$`\");", "String.prototype.replaceAll")]
+    [InlineData("const big = \"x\".repeat(10_000_000); const s = big.replace(\"x\", \"$'$'\");", "String.prototype.replace")]
+    [InlineData("const s = \"x\".repeat(2_000).replace(/x/g, \"y\".repeat(10_000));", "RegExp.prototype[Symbol.replace]")]
+    [InlineData("const y = \"y\".repeat(10_000); const s = \"x\".repeat(2_000).replaceAll(/x/g, () => y);", "RegExp.prototype[Symbol.replace]")]
+    [InlineData("let a = \"x\".repeat(1_000_000); for (let i = 0; i < 10; i++) { a = [a, a]; } const s = JSON.stringify(a);", "JSON.stringify")]
+    [InlineData("let a = { v: \"x\".repeat(1_000_000) }; for (let i = 0; i < 10; i++) { a = { l: a, r: a }; } const s = JSON.stringify(a, null, 2);", "JSON.stringify")]
+    [InlineData("const big = \"x\".repeat(1_000_000); let a = { toJSON() { return big; } }; for (let i = 0; i < 10; i++) { a = [a, a]; } const s = JSON.stringify(a);", "JSON.stringify")]
+    [InlineData("const big = \"x\".repeat(1_000_000); let a = [big]; for (let i = 0; i < 10; i++) { a = [a, a]; } const s = JSON.stringify(a, (k, v) => v);", "JSON.stringify")]
+    [InlineData("const s = new Uint8Array(10_000_000).toHex();", "Uint8Array.prototype.toHex")]
+    [InlineData("const s = new Uint8Array(20_000_000).toBase64();", "Uint8Array.prototype.toBase64")]
+    [InlineData("const s = new Uint8Array(20_000_000).toBase64({ alphabet: \"base64url\", omitPadding: true });", "Uint8Array.prototype.toBase64")]
+    [InlineData("const big = \"x\".repeat(4_000_000); const s = new Intl.ListFormat(\"en\").format([big, big, big, big, big]);", "Intl.ListFormat.prototype.format")]
     public async Task OversizedSingleAllocation_IsRefusedBeforeAnythingIsAllocated(string statement, string intrinsic)
     {
         // As the handler's last statement: no later statement check could see it.
@@ -282,6 +302,11 @@ on("custom.a", async () => {
     [InlineData("memory-zero", "MemoryBytesPerSlice")]
     [InlineData("allocated-zero", "MaxAllocatedBytes")]
     [InlineData("registration-zero", "MaxRegistrationTime")]
+    [InlineData("wall-zero", "MaxWallTime")]
+    [InlineData("wall-60-days", "MaxWallTime")]
+    [InlineData("registration-60-days", "MaxRegistrationTime")]
+    [InlineData("drain-negative", "DrainTimeout")]
+    [InlineData("drain-60-days", "DrainTimeout")]
     public void InvalidLimits_AreRefusedWhenTheRuntimeIsCreated(string invalid, string parameter)
     {
         var limits = invalid switch
@@ -295,6 +320,13 @@ on("custom.a", async () => {
             "memory-zero" => new EventRuntimeLimits { MemoryBytesPerSlice = 0 },
             "allocated-zero" => new EventRuntimeLimits { MaxAllocatedBytes = 0 },
             "registration-zero" => new EventRuntimeLimits { MaxRegistrationTime = TimeSpan.Zero },
+
+            // FX-EVSEC4 L2: a CancelAfter/WaitAsync/Task.Delay timer takes at most uint.MaxValue - 1 ms (about 49.7 days).
+            "wall-zero" => new EventRuntimeLimits { MaxWallTime = TimeSpan.Zero },
+            "wall-60-days" => new EventRuntimeLimits { MaxWallTime = TimeSpan.FromDays(60) },
+            "registration-60-days" => new EventRuntimeLimits { MaxRegistrationTime = TimeSpan.FromDays(60) },
+            "drain-negative" => new EventRuntimeLimits { DrainTimeout = TimeSpan.FromMilliseconds(-1) },
+            "drain-60-days" => new EventRuntimeLimits { DrainTimeout = TimeSpan.FromDays(60) },
             _ => throw new ArgumentOutOfRangeException(nameof(invalid), invalid, null),
         };
 
@@ -315,5 +347,395 @@ on("custom.a", async () => {
         });
 
         Assert.Equal(int.MaxValue - 1, runtime.Limits.MaxStatementsPerSlice);
+    }
+
+    [Fact]
+    public async Task TimerLimits_UpToTheLongestTimerDelay_AreAccepted_AndARunStillCompletes()
+    {
+        // L2: the longest delay every timer the runtime arms takes; ExecuteAsync used to throw from CancelAfter above it.
+        var longest = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+        var (runtime, _, _) = Kit.Create(limits: new EventRuntimeLimits { MaxWallTime = longest, MaxRegistrationTime = longest, DrainTimeout = longest });
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script("on(\"custom.a\", async () => {});")), Kit.Event("custom.a", [])));
+        Assert.Equal(longest, runtime.Limits.MaxWallTime);
+    }
+
+    // ---- FX-EVSEC4 B1: native loops over an iterator --------------------------------------------------------------
+
+    /// <summary>
+    /// The iterators of the R-REEVSEC4 reproducers: <c>huge()</c> is an array iterator over a 2^53 − 1 long array-like and
+    /// <c>forever(v)</c> an iterator whose <c>next</c> is a bound native that never finishes. Jint steps both natively.
+    /// </summary>
+    private const string IteratorKit = """
+const huge = (kind) => Array.prototype[kind || "keys"].call({ length: 2 ** 53 - 1 });
+const forever = (value) => {
+  const step = { done: false, value };
+  const it = { next: Object.prototype.valueOf.bind(step) };
+  it[Symbol.iterator] = Object.prototype.valueOf.bind(it);
+  return it;
+};
+""";
+
+    // The default per-slice memory budget and single allocation limit, a tight statement budget and a short wall clock.
+    private static readonly EventRuntimeLimits IterationLimits = new()
+    {
+        MaxStatementsPerSlice = 1_000_000,
+        MaxWallTime = TimeSpan.FromSeconds(2),
+        MaxRegistrationTime = TimeSpan.FromSeconds(2),
+    };
+
+    private static readonly long IterationAllocationCeiling = 100L * 1024 * 1024;
+
+    // Each stopped loop takes well under a second; a regression loops natively until the 30 s Prompt fails the test.
+    private static readonly TimeSpan Stopped = TimeSpan.FromSeconds(10);
+
+    public static TheoryData<string> NativeIterationLoops => new()
+    {
+        // The reproducers: an array iterator over 2^53 - 1 keys.
+        "Promise.race(huge())",
+        "Promise.all(huge())",
+        "Promise.any(huge())",
+        "Promise.allSettled(huge())",
+        "Uint8Array.from(huge())",
+        "new Uint8Array(huge())",
+        "new Float64Array(huge())",
+        "new AggregateError(huge(), \"x\")",
+        "new Set().union({ size: 1, has: Set.prototype.has.bind(new Set()), keys: Array.prototype.keys.bind({ length: 2 ** 53 - 1 }) })",
+        "new Set(huge())",
+        "new Map(huge(\"entries\"))",
+        "Array.from(huge())",
+        "Object.fromEntries(huge(\"entries\"))",
+        "[...huge()]",
+        "huge().toArray()",
+        "huge().reduce((a) => a, 0)",
+        "huge().map((x) => x).filter(() => true).toArray()",
+        "Math.sumPrecise(huge())",
+        "Promise.all(\"x\".repeat(4_000_000))",
+
+        // An iterator whose next is a native: no script runs while Jint steps it.
+        "Promise.all(forever(1))",
+        "Promise.race(forever(1))",
+        "new Set(forever(1))",
+        "Array.from(forever(1))",
+        "[...forever(1)]",
+        "Iterator.from(forever(1)).toArray()",
+        "Iterator.from(forever(1)).forEach(Object)",
+        "Iterator.from(forever(1)).every(Object)",
+        "Iterator.from(forever(1)).reduce(Object.is)",
+        "Iterator.from(forever(1)).drop(Infinity).next()",
+        "Iterator.from(forever(1)).filter(() => false).next()",
+        "Iterator.from(forever(1)).flatMap(() => []).next()",
+        "Iterator.concat(forever(1)).toArray()",
+        "Iterator.zip([forever(1)]).toArray()",
+        "Math.sumPrecise(forever(1))",
+        "new Intl.ListFormat(\"en\").format(forever(\"a\"))",
+        "new Intl.ListFormat(\"en\").formatToParts(forever(\"a\"))",
+        "Object.groupBy(forever(1), Object)",
+        "new Uint8Array(forever(1))",
+        "Int32Array.from(forever(1), (x) => x)",
+        "new AggregateError(forever(1))",
+        "new Set([1]).union({ size: 1, has: Object.is, keys: () => forever(2) })",
+        "new Set([1]).isSupersetOf({ size: 1, has: Object.is, keys: () => forever(1) })",
+        "new Set([1]).isDisjointFrom({ size: 0, has: Object.is, keys: () => forever(2) })",
+        "Array.fromAsync(forever(1))",
+    };
+
+    [Theory]
+    [MemberData(nameof(NativeIterationLoops))]
+    public async Task NativeIterationLoop_InAHandler_StopsPromptly_WithinTheMemoryBudget(string expression)
+    {
+        var (runtime, bridge, _) = Kit.Create(limits: IterationLimits);
+        var script = EventScriptCompiler.Compile(Kit.Script(
+            "on(\"custom.a\", async () => {\n" + IteratorKit + "const result = " + expression + ";\n"
+            + "if (result instanceof Promise) { await result; }\n"
+            + "await bot.postSummary({ text: \"not stopped\", stepKey: \"after\" });\n});"));
+        runtime.Register(script);
+
+        var watch = Stopwatch.StartNew();
+        var result = await Task.Run(() => runtime.ExecuteAsync(script, Request())).WaitAsync(Prompt);
+        watch.Stop();
+
+        output.WriteLine($"{watch.ElapsedMilliseconds} ms, {result.Usage.AllocatedBytes / 1024 / 1024} MiB, {result.Usage.Slices} slices: {result.Error?.Message}");
+        Assert.Equal(HandlerRunStatus.Failed, result.Status);
+        Assert.True(watch.Elapsed < Stopped, $"stopped after {watch.Elapsed}");
+        Assert.True(result.Usage.AllocatedBytes < IterationAllocationCeiling, $"allocated {result.Usage.AllocatedBytes} bytes");
+        Assert.Empty(bridge.Calls);
+    }
+
+    [Theory]
+    [MemberData(nameof(NativeIterationLoops))]
+    public async Task NativeIterationLoop_DuringRegistration_StopsPromptly_WithinTheMemoryBudget(string expression)
+    {
+        // Register is what PublishVersionAsync (FromScript) and ScheduleAsync (Match) call synchronously.
+        var (runtime, bridge, _) = Kit.Create(limits: IterationLimits);
+        var script = EventScriptCompiler.Compile(Kit.Script("on(\"custom.a\", async () => {});\n" + IteratorKit + "const result = " + expression + ";"));
+
+        var watch = Stopwatch.StartNew();
+        var (error, allocated) = await Task.Run(() =>
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                runtime.Register(script);
+                return ((Exception?)null, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+            catch (Exception ex)
+            {
+                return (ex, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+        }).WaitAsync(Prompt);
+        watch.Stop();
+
+        output.WriteLine($"{watch.ElapsedMilliseconds} ms, {allocated / 1024 / 1024} MiB: {error?.GetType().Name}: {error?.Message}");
+        Assert.True(error is ResourceLimitExceededException or EventScriptCompileException, $"registration ended with {error}");
+        Assert.True(watch.Elapsed < Stopped, $"stopped after {watch.Elapsed}");
+        Assert.True(allocated < IterationAllocationCeiling, $"allocated {allocated} bytes");
+        Assert.Empty(bridge.Calls);
+    }
+
+    [Fact]
+    public async Task IterationGuards_KeepTheirStandardBehavior()
+    {
+        const string body = """
+on("custom.a", async () => {
+  const probe = {};
+  const rejected = async (p) => { try { await p; return "fulfilled"; } catch (e) { return e.constructor.name; } };
+  const nonIterable = Promise.all(123);
+  probe.allNonIterable = (nonIterable instanceof Promise) + "|" + await rejected(nonIterable) + "|" + await rejected(Promise.race(123))
+    + "|" + await rejected(Promise.any(123)) + "|" + await rejected(Promise.allSettled(123));
+  probe.all = (await Promise.all([1, Promise.resolve(2)])).join() + "|" + (await Promise.all(new Set([3, 4]))).join() + "|" + (await Promise.all("ab")).join();
+  probe.settled = (await Promise.allSettled([Promise.reject(new Error("x")), 1])).map((r) => r.status).join();
+  probe.any = await Promise.any([Promise.reject(1), Promise.resolve(2)]) + "|" + await rejected(Promise.any([]));
+  probe.race = await Promise.race([new Promise(() => {}), Promise.resolve(3)]);
+  class P extends Promise {}
+  probe.subclass = P.all([1]) instanceof P;
+  let closed = 0;
+  const closing = { [Symbol.iterator]() { return { next() { return { done: false, value: 1 }; }, return() { closed++; return {}; } }; } };
+  const Throwing = function (executor) { return new Promise(executor); };
+  Throwing.resolve = () => { throw new Error("boom"); };
+  probe.close = (await Promise.all.call(Throwing, closing).catch((e) => e.message)) + "|" + closed;
+
+  const agg = new AggregateError([new Error("a")], "msg", { cause: 7 });
+  probe.aggregate = [agg instanceof AggregateError, agg instanceof Error, Array.isArray(agg.errors), agg.errors.length,
+    agg.errors[0].message, agg.message, agg.cause, Object.getPrototypeOf(agg) === AggregateError.prototype,
+    AggregateError.prototype.constructor === AggregateError, Object.getPrototypeOf(AggregateError) === Error,
+    AggregateError([1]).errors.join(), new AggregateError(new Set([1, 2])).errors.join(), Object.keys(agg).length].join();
+  class MyAgg extends AggregateError {}
+  probe.aggregateSubclass = new MyAgg([1]) instanceof MyAgg;
+
+  const set = new Set([1, 2]);
+  const like = { size: 2, has: (x) => x === 2 || x === 5, keys: () => [2, 5].values() };
+  probe.sets = [[...set.union(new Set([2, 3]))].join(), [...set.intersection(new Set([2, 3]))].join(), [...set.difference(new Set([2, 3]))].join(),
+    [...set.symmetricDifference(new Set([2, 3]))].join(), set.isSubsetOf(new Set([1, 2, 3])), set.isSupersetOf(new Set([1])),
+    set.isDisjointFrom(new Set([3])), [...set.union(like)].join(), [...set.intersection(like)].join(), [...set.difference(like)].join(),
+    [...set.symmetricDifference(like)].join(), set.isSubsetOf(like), set.isSupersetOf(like), set.isDisjointFrom(like),
+    [...new Set([1]).union(new Map([[2, "x"]]))].join()].join("|");
+  const failure = (f) => { try { f(); return "none"; } catch (e) { return e.constructor.name; } };
+  probe.setErrors = [failure(() => new Set([1]).union([1])), failure(() => new Set().union({ size: -1, has() {}, keys() {} })),
+    failure(() => Set.prototype.union.call({}, new Set())), failure(() => new Set().union({ size: 1, has: 1, keys() {} })),
+    failure(() => new Set([1]).union({ size: 1, has() {}, keys: () => 1 }))].join();
+  class S extends Set {}
+  probe.setResult = (new S([1]).union(new Set([2])) instanceof S) + "|" + (new S([1]).union(new Set([2])) instanceof Set);
+
+  const it = [1, 2, 3];
+  probe.helpers = [it.values().map((x) => x * 2).toArray().join(), it.values().filter((x) => x > 1).toArray().join(),
+    it.values().take(2).toArray().join(), it.values().drop(1).toArray().join(), it.values().flatMap((x) => [x, x]).toArray().join(),
+    it.values().reduce((a, b) => a + b), it.values().some((x) => x === 2), it.values().every((x) => x > 0), it.values().find((x) => x > 1),
+    Iterator.prototype.toArray.call({ next() { return { done: true }; } }).length, JSON.stringify(Iterator.zip([[1, 2], [3, 4]]).toArray()),
+    Iterator.concat([1], [2]).toArray().join(), failure(() => Iterator.prototype.map.call(1, (x) => x))].join("|");
+  let seen = 0;
+  it.values().forEach((x) => { seen += x; });
+  let returned = 0;
+  const counter = { i: 0, next() { return { done: false, value: this.i++ }; }, return() { returned++; return {}; }, __proto__: Iterator.prototype };
+  probe.helperClose = [seen, counter.take(2).toArray().join(), returned, counter.find((x) => x === 5), returned].join();
+
+  probe.typed = [Uint8Array.from(new Set([1, 2]), (x) => x * 2).join(), Uint8Array.from({ length: 2, 0: 1, 1: 2 }).join(),
+    Uint8Array.from([1, 2], function (x) { return x + this.k; }, { k: 1 }).join(), Int16Array.from("12").join(),
+    new Uint8Array([1, 2].values()).join(), new Uint8Array([1, 2]).toLocaleString(), new Float64Array(0).toLocaleString(),
+    failure(() => Uint8Array.from.call(Object, [1])), failure(() => Uint8Array.from([1], 1))].join("|");
+  class B extends Uint8Array {}
+  probe.typedSubclass = B.from([1]) instanceof B;
+  probe.bytes = [new Uint8Array([1, 255]).toHex(), new Uint8Array([104, 105]).toBase64(),
+    new Uint8Array([251, 255]).toBase64({ alphabet: "base64url", omitPadding: true }), new Uint8Array([251, 255]).toBase64()].join("|");
+
+  probe.arrays = [JSON.stringify([...[1, 2].entries()]), [...Array.prototype.values.call({ length: 1, 0: "z" })].join(),
+    failure(() => [].values().next.call({})), Object.keys(Object.getPrototypeOf([].values())).length];
+  let sum = 0;
+  for (const [i, v] of ["a", "b"].entries()) { sum += i; }
+  probe.forOf = sum;
+  probe.sumPrecise = Math.sumPrecise([1, 2, 3]) + "|" + Math.sumPrecise([1e20, 1, -1e20]) + "|" + failure(() => Math.sumPrecise(1));
+  const lf = new Intl.ListFormat("en", { type: "conjunction" });
+  probe.listFormat = [lf.format(["a", "b", "c"]), lf.format(new Set(["x", "y"])), lf.formatToParts(["a", "b"]).length,
+    failure(() => lf.format([1])), failure(() => Intl.ListFormat.prototype.format.call({}, []))].join("|");
+  probe.names = [Promise.all.name, Promise.all.length, Promise.race.length, AggregateError.name, AggregateError.length,
+    Set.prototype.union.name, Set.prototype.union.length, Iterator.prototype.map.name, Iterator.prototype.map.length,
+    Uint8Array.from.name, Uint8Array.from.length, [].values().next.name, [].values().next.length, Math.sumPrecise.length,
+    Intl.ListFormat.prototype.format.length].join();
+  probe.enumerable = Object.keys(Promise).length + Object.keys(Set.prototype).length + Object.keys(Iterator.prototype).length
+    + Object.keys(Math).length + Object.keys(AggregateError).length + Object.keys(Uint8Array.prototype).length;
+  await bot.postSummary({ text: JSON.stringify(probe), stepKey: "probe" });
+});
+""";
+        var (runtime, bridge, _) = Kit.Create();
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", [])));
+
+        var probe = JsonNode.Parse(bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("true|TypeError|TypeError|TypeError|TypeError", probe["allNonIterable"]!.GetValue<string>());
+        Assert.Equal("1,2|3,4|a,b", probe["all"]!.GetValue<string>());
+        Assert.Equal("rejected,fulfilled", probe["settled"]!.GetValue<string>());
+        Assert.Equal("2|AggregateError", probe["any"]!.GetValue<string>());
+        Assert.Equal(3, probe["race"]!.GetValue<int>());
+        Assert.True(probe["subclass"]!.GetValue<bool>());
+        Assert.Equal("boom|1", probe["close"]!.GetValue<string>());
+        Assert.Equal("true,true,true,1,a,msg,7,true,true,true,1,1,2,0", probe["aggregate"]!.GetValue<string>());
+        Assert.True(probe["aggregateSubclass"]!.GetValue<bool>());
+        Assert.Equal("1,2,3|2|1|1,3|true|true|true|1,2,5|2|1|1,5|false|false|false|1,2", probe["sets"]!.GetValue<string>());
+        Assert.Equal("TypeError,RangeError,TypeError,TypeError,TypeError", probe["setErrors"]!.GetValue<string>());
+        Assert.Equal("false|true", probe["setResult"]!.GetValue<string>());
+        Assert.Equal("2,4,6|2,3|1,2|2,3|1,1,2,2,3,3|6|true|true|2|0|[[1,3],[2,4]]|1,2|TypeError", probe["helpers"]!.GetValue<string>());
+        Assert.Equal("6,0,1,1,5,2", probe["helperClose"]!.GetValue<string>());
+        Assert.Equal("2,4|1,2|2,3|1,2|1,2|1,2||TypeError|TypeError", probe["typed"]!.GetValue<string>());
+        Assert.True(probe["typedSubclass"]!.GetValue<bool>());
+        Assert.Equal("01ff|aGk=|-_8|+/8=", probe["bytes"]!.GetValue<string>());
+        Assert.Equal("[\"[[0,1],[1,2]]\",\"z\",\"TypeError\",0]", probe["arrays"]!.ToJsonString());
+        Assert.Equal(1, probe["forOf"]!.GetValue<int>());
+        Assert.Equal("6|1|TypeError", probe["sumPrecise"]!.GetValue<string>());
+        Assert.Equal("a, b, and c|x and y|3|TypeError|TypeError", probe["listFormat"]!.GetValue<string>());
+        Assert.Equal("all,1,1,AggregateError,2,union,1,map,1,from,1,next,0,1,1", probe["names"]!.GetValue<string>());
+        Assert.Equal(0, probe["enumerable"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task StringGuards_KeepTheirStandardBehavior()
+    {
+        const string body = """
+on("custom.a", async () => {
+  const failure = (f) => { try { f(); return "none"; } catch (e) { return e.constructor.name; } };
+  const probe = {
+    concat: "a".concat(1, null, undefined, [2, 3]) + "|" + "".concat() + "|" + String.prototype.concat.call(5, 6),
+    raw: [String.raw`a\n${1}b` === "a\\n1b", String.raw({ raw: ["x", "y", "z"] }, 1), String.raw({ raw: { length: 0 } }),
+      String.raw({ raw: "abc" }, "-", "+"), failure(() => String.raw({}))].join("|"),
+    stringReplace: ["aXbX".replaceAll("X", "[$&]"), "abc".replace("b", "$`|$'"), "abc".replace("b", "$$"), "abc".replace("b", "$"),
+      "abc".replace("b", "$1"), "aaa".replaceAll("", "-"), "abc".replace("", "_"), "".replaceAll("", "x"),
+      "abc".replaceAll("b", (m, i, s) => m.toUpperCase() + i + s.length), "xyx".replaceAll("x", "$'"), "xyx".replaceAll("x", "$`"),
+      "abc".replace("d", "$&$&"), "a1b".replace(1, "$&$&"), String.prototype.replace.call(123, 2, "$&$&"),
+      "x".replace({ [Symbol.replace](s, r) { return s + r; } }, "y"), failure(() => "a".replaceAll(/a/, "b")),
+      failure(() => String.prototype.replace.call(null, "a", "b"))].join("|"),
+    regExpReplace: ["2026-12-18".replace(/(\d+)-(\d+)-(?<d>\d+)/, "$<d>/$2/$1"), "abc".replace(/b/g, "$0"), "abc".replace(/(b)/, "$01$11"),
+      "abc".replace(/(b)/, "$2"), "abc".replace(/(?<x>b)/, "[$<x>][$<y>]"), "abc".replace(/b/, "[$<x>]"), "aaa".replace(/a/g, (m, i) => i),
+      "a-b-c".replaceAll(/-/g, "$`"), "aaa".replace(/(?:)/g, "-"), "\ud83d\ude00".replace(/(?:)/gu, "-"), "abc".replace(/b/, "$'$`$&$$"),
+      "AbAb".replace(/a/gi, "x"), "AbAb".replace(/a/giy, "x"), "abab".replace(/a/y, "x"), "a.b".replace(/./gs, "*"),
+      "aaaa".replace(/(a)(?=(a))/g, "[$2]"), "abcabc".replace(/(?<first>a)|(?<second>b)/g, "<$<first>|$<second>>"),
+      "test".replace(/(?<n>t)/g, (...args) => typeof args[args.length - 1]), "test".replace(/t/g, (...args) => args.length)].join("|"),
+    lastIndex: (() => { const g = /a/g, y = /a/y, n = /a/; g.lastIndex = 5; y.lastIndex = 1; n.lastIndex = 2;
+      return ["aaa".replace(g, "b") + g.lastIndex, "aaa".replace(y, "b") + y.lastIndex, "aaa".replace(n, "b") + n.lastIndex].join(); })(),
+    customExec: (() => { class R extends RegExp { exec() { return null; } } const own = /a/g; own.exec = () => null;
+      return "aaa".replace(new R("a", "g"), "b") + "|" + "aaa".replace(own, "b"); })(),
+    names: [String.raw.name, String.raw.length, "".concat.name, "".concat.length, "".replace.length, "".replaceAll.name, "".replaceAll.length,
+      RegExp.prototype[Symbol.replace].name, RegExp.prototype[Symbol.replace].length].join(),
+    enumerable: Object.keys(String).length + Object.keys(String.prototype).length + Object.keys(RegExp.prototype).length,
+  };
+  await bot.postSummary({ text: JSON.stringify(probe), stepKey: "probe" });
+});
+""";
+        var (runtime, bridge, _) = Kit.Create();
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", [])));
+
+        var probe = JsonNode.Parse(bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("a1nullundefined2,3||56", probe["concat"]!.GetValue<string>());
+        Assert.Equal("true|x1yz||a-b+c|TypeError", probe["raw"]!.GetValue<string>());
+        Assert.Equal("a[X]b[X]|aa|cc|a$c|a$c|a$1c|-a-a-a-|_abc|x|aB13c|yxy|yxy|abc|a11b|1223|xy|TypeError|TypeError", probe["stringReplace"]!.GetValue<string>());
+        Assert.Equal(
+            "18/12/2026|a$0c|abb1c|a$2c|a[b][]c|a[$<x>]c|012|aaba-bc|-a-a-a-|-\U0001F600-|acab$c|xbxb|xbAb|xbab|***|[a][a][a]a|<a|><|b>c<a|><|b>c|objectesobject|3es3",
+            probe["regExpReplace"]!.GetValue<string>());
+        Assert.Equal("bbb0,aba2,baa2", probe["lastIndex"]!.GetValue<string>());
+        Assert.Equal("aaa|aaa", probe["customExec"]!.GetValue<string>());
+        Assert.Equal("raw,1,concat,1,2,replaceAll,2,[Symbol.replace],2", probe["names"]!.GetValue<string>());
+        Assert.Equal(0, probe["enumerable"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task JsonStringify_KeepsItsStandardOutput()
+    {
+        const string body = """
+on("custom.a", async () => {
+  const failure = (f) => { try { f(); return "none"; } catch (e) { return e.constructor.name; } };
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const cyclicArray = [];
+  cyclicArray.push([cyclicArray]);
+  let deep = [];
+  for (let i = 0; i < 3000; i++) deep = [deep];
+  let deeper = {};
+  for (let i = 0; i < 12000; i++) deeper = { d: deeper };
+  const shared = { s: "x" };
+  class C { constructor() { this.x = 1; } }
+  const withPrototypeToJson = (() => { Object.prototype.toJSON = function () { return "P"; }; try { return JSON.stringify({ a: [1] }); } finally { delete Object.prototype.toJSON; } })();
+  const withArrayToJson = (() => { Array.prototype.toJSON = function () { return "A"; }; try { return JSON.stringify({ a: [1] }); } finally { delete Array.prototype.toJSON; } })();
+  const probe = {
+    indented: JSON.stringify({ a: [1, { b: 2 }], c: "x" }, null, 2),
+    propertyList: JSON.stringify({ a: 1, b: 2, c: 3, 1: "one" }, ["c", "a", 1, "c"]) + JSON.stringify({ a: { a: 1, b: 2 }, b: 3 }, ["a"]),
+    replacer: JSON.stringify({ a: 1, b: "x", c: [2] }, function (k, v) { return typeof v === "number" ? v * 10 : v; })
+      + JSON.stringify({ a: { b: 1 } }, function (k, v) { return k === "b" ? this.b + 1 : v; })
+      + JSON.stringify(5, function (k, v) { return k === "" && Object.keys(this).length === 1 ? v + 1 : "bad"; }),
+    replacerIndented: JSON.stringify({ a: [1, 2] }, function (k, v) { return Array.isArray(v) ? v.length : v; }, 1),
+    toJson: JSON.stringify({ d: new Date(0), t: { toJSON(key) { return "key:" + key; } } }) + withPrototypeToJson + withArrayToJson,
+    // The TypeScript transpiler rewrites `new Number(…)` and friends: Object(…) makes the same wrappers.
+    wrappers: JSON.stringify([Object(1), Object("s"), Object(false)]),
+    skipped: JSON.stringify({ a: undefined, b() {}, c: Symbol("s"), d: 1 }) + JSON.stringify([undefined, function () {}, Symbol("s")]),
+    topLevel: [JSON.stringify(undefined), JSON.stringify(() => 1), JSON.stringify(Symbol())].map((x) => typeof x).join()
+      + "|" + JSON.stringify("x") + JSON.stringify(1) + JSON.stringify(null) + JSON.stringify(true),
+    numbers: JSON.stringify([NaN, Infinity, -0, 1e21, null, 0.1, 1e-7, -2.5, 123456789012345680000]),
+    errors: [failure(() => JSON.stringify(cyclic)), failure(() => JSON.stringify(cyclicArray)), failure(() => JSON.stringify({ n: 1n }))].join(),
+    spaces: [JSON.stringify([1, [2]], null, "\t"), JSON.stringify({ a: 1 }, null, 20), JSON.stringify({ a: 1 }, null, "abcdefghijklmn"),
+      JSON.stringify({ a: 1 }, null, Object(2)), JSON.stringify({ a: 1 }, null, 0), JSON.stringify({ a: 1 }, null, Object("--")),
+      JSON.stringify({ a: [], b: {} }, null, 1)],
+    escapes: JSON.stringify("q\"\\\n\u0001\ud800") === '"q\\"\\\\\\n\\u0001\\ud800"' && JSON.stringify("\ud83d\ude00\u2028") === '"\ud83d\ude00\u2028"',
+    order: JSON.stringify({ b: 1, 2: "two", a: 2, 1: "one" }),
+    exotic: JSON.stringify(new Map([[1, 2]])) + JSON.stringify(new Set([1])) + JSON.stringify([1, , 3])
+      + JSON.stringify([new C(), new Error("e"), /re/g, new Uint8Array([1, 2])]),
+    rawJson: JSON.stringify({ n: JSON.rawJSON("1e1000"), a: [JSON.rawJSON('"x"')] }),
+    properties: JSON.stringify(Object.defineProperty({ a: 1, [Symbol("s")]: 2 }, "h", { value: 3, enumerable: false }))
+      + JSON.stringify({ get g() { return 4; } }) + JSON.stringify(Object.create({ inherited: 1 }, { own: { value: 2, enumerable: true } }))
+      + JSON.stringify(Object.assign(Object.create(null), { n: 1 })),
+    proxies: JSON.stringify(new Proxy({ a: 1 }, { get(t, k) { return k === "a" ? 9 : t[k]; } })) + JSON.stringify(new Proxy([1, 2], {})),
+    deep: JSON.stringify(deep).length + "|" + JSON.stringify(deeper).length,
+    shared: JSON.stringify([shared, shared, { a: shared }]),
+    names: JSON.stringify.name + "," + JSON.stringify.length + "," + Object.keys(JSON).length,
+  };
+  await bot.postSummary({ text: JSON.stringify(probe), stepKey: "probe" });
+});
+""";
+
+        // Past the host's depth the prelude serializes the 12,000 levels itself, one metered statement per value.
+        var (runtime, bridge, _) = Kit.Create(limits: new EventRuntimeLimits { MemoryBytesPerSlice = 256L * 1024 * 1024 });
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", [])));
+
+        var probe = JsonNode.Parse(bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ],\n  \"c\": \"x\"\n}", probe["indented"]!.GetValue<string>());
+        Assert.Equal("{\"c\":3,\"a\":1,\"1\":\"one\"}{\"a\":{\"a\":1}}", probe["propertyList"]!.GetValue<string>());
+        Assert.Equal("{\"a\":10,\"b\":\"x\",\"c\":[20]}{\"a\":{\"b\":2}}6", probe["replacer"]!.GetValue<string>());
+        Assert.Equal("{\n \"a\": 2\n}", probe["replacerIndented"]!.GetValue<string>());
+        Assert.Equal("{\"d\":\"1970-01-01T00:00:00.000Z\",\"t\":\"key:t\"}\"P\"{\"a\":\"A\"}", probe["toJson"]!.GetValue<string>());
+        Assert.Equal("[1,\"s\",false]", probe["wrappers"]!.GetValue<string>());
+        Assert.Equal("{\"d\":1}[null,null,null]", probe["skipped"]!.GetValue<string>());
+        Assert.Equal("undefined,undefined,undefined|\"x\"1nulltrue", probe["topLevel"]!.GetValue<string>());
+        Assert.Equal("[null,null,0,1e+21,null,0.1,1e-7,-2.5,123456789012345680000]", probe["numbers"]!.GetValue<string>());
+        Assert.Equal("TypeError,TypeError,TypeError", probe["errors"]!.GetValue<string>());
+        Assert.Equal(
+            ["[\n\t1,\n\t[\n\t\t2\n\t]\n]", "{\n          \"a\": 1\n}", "{\nabcdefghij\"a\": 1\n}", "{\n  \"a\": 1\n}", "{\"a\":1}", "{\n--\"a\": 1\n}", "{\n \"a\": [],\n \"b\": {}\n}"],
+            probe["spaces"]!.AsArray().Select(node => node!.GetValue<string>()));
+        Assert.True(probe["escapes"]!.GetValue<bool>());
+        Assert.Equal("{\"1\":\"one\",\"2\":\"two\",\"b\":1,\"a\":2}", probe["order"]!.GetValue<string>());
+        Assert.Equal("{}{}[1,null,3][{\"x\":1},{},{},{\"0\":1,\"1\":2}]", probe["exotic"]!.GetValue<string>());
+        Assert.Equal("{\"n\":1e1000,\"a\":[\"x\"]}", probe["rawJson"]!.GetValue<string>());
+        Assert.Equal("{\"a\":1}{\"g\":4}{\"own\":2}{\"n\":1}", probe["properties"]!.GetValue<string>());
+        Assert.Equal("{\"a\":9}[1,2]", probe["proxies"]!.GetValue<string>());
+        Assert.Equal("6002|72002", probe["deep"]!.GetValue<string>());
+        Assert.Equal("[{\"s\":\"x\"},{\"s\":\"x\"},{\"a\":{\"s\":\"x\"}}]", probe["shared"]!.GetValue<string>());
+        Assert.Equal("stringify,3,0", probe["names"]!.GetValue<string>());
     }
 }

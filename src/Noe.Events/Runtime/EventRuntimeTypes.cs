@@ -56,10 +56,25 @@ public sealed record EventRuntimeLimits
 
     public static EventRuntimeLimits Default { get; } = new();
 
-    /// <summary>Reject limits the runtime cannot enforce (FX-EVSEC3 L3).</summary>
+    /// <summary>
+    /// The longest delay a timer takes (<see cref="CancellationTokenSource.CancelAfter(TimeSpan)"/>,
+    /// <see cref="Task.WaitAsync(TimeSpan)"/>, <see cref="Task.Delay(TimeSpan)"/>): <see cref="uint.MaxValue"/> − 1
+    /// milliseconds, about 49.7 days.
+    /// </summary>
+    internal static TimeSpan MaxTimerDelay { get; } = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    /// <summary>Reject limits the runtime cannot enforce (FX-EVSEC3 L3, FX-EVSEC4 L2).</summary>
     /// <exception cref="ArgumentOutOfRangeException">A limit is out of range.</exception>
     internal void Validate()
     {
+        // Each run arms a CancelAfter timer with its wall-time bound and waits on in-flight calls for DrainTimeout: a
+        // value the timer cannot take would otherwise throw from ExecuteAsync or Register instead of here.
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(MaxWallTime, TimeSpan.Zero, nameof(MaxWallTime));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxWallTime, MaxTimerDelay, nameof(MaxWallTime));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxRegistrationTime, MaxTimerDelay, nameof(MaxRegistrationTime));
+        ArgumentOutOfRangeException.ThrowIfLessThan(DrainTimeout, TimeSpan.Zero, nameof(DrainTimeout));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(DrainTimeout, MaxTimerDelay, nameof(DrainTimeout));
+
         ArgumentOutOfRangeException.ThrowIfLessThan(MemoryBytesPerSlice, 1, nameof(MemoryBytesPerSlice));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxAllocatedBytes, 1, nameof(MaxAllocatedBytes));
 

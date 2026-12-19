@@ -103,7 +103,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         CancellationToken ct = default)
     {
         var status = activate ? EventHandlerStatus.Active : EventHandlerStatus.ApprovalRequired;
-        var record = HandlerVersionRecord.FromScript(handlerId, versionId ?? HandlerVersionId.New(), projectId, scriptSource, status, _time.GetUtcNow(), source, ct);
+        var record = HandlerVersionRecord.FromScript(handlerId, versionId ?? HandlerVersionId.New(), projectId, scriptSource, status, _time.GetUtcNow(), source, _options.Limits, ct);
         await _registry.RegisterVersionAsync(record, ct).ConfigureAwait(false);
         if (activate)
         {
@@ -183,7 +183,7 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
             throw new HandlerVersionDriftException(versionId, "ScriptDigest", version.ScriptDigest.Value, scriptDigest.Value);
         }
 
-        var matched = Match(script, evt, ct);
+        var matched = Match(script, evt, _options.Limits, ct);
         if (matched.Count == 0)
         {
             return [];
@@ -259,10 +259,10 @@ public sealed partial class DurableHandlerExecutor : IEventHandlerRuntime
         return records;
     }
 
-    private static List<EventRegistration> Match(CompiledEventScript script, EventEnvelope evt, CancellationToken ct)
+    private static List<EventRegistration> Match(CompiledEventScript script, EventEnvelope evt, EventRuntimeLimits limits, CancellationToken ct)
     {
         var matched = new List<EventRegistration>();
-        foreach (var registration in ExecutionScripts.Register(script, ct).For(evt.Type))
+        foreach (var registration in ExecutionScripts.Register(script, limits, ct).For(evt.Type))
         {
             if (string.Equals(registration.Routing, "react", StringComparison.Ordinal)
                 && EventDocuments.Evaluate(registration.Filter, evt, "registration-" + registration.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)).Matched)
