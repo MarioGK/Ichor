@@ -8,7 +8,9 @@ namespace Noe.Events.Tests.Runtime;
 /// <summary>
 /// FX-EVSEC3: a promise loop that runs no statement (B1), single native allocations and the last statement of a slice
 /// (M1), and up-front validation of the runtime limits (L3). FX-EVSEC4: native loops over an iterator (B1), the string,
-/// JSON and byte encodings that build one large result (M1), and timer-sized limits (L2).
+/// JSON and byte encodings that build one large result (M1), and timer-sized limits (L2). FX-EVSEC5: native loops that do
+/// O(n) work per element (H1), the registration list (H2), ordinary workloads under the default limits (M1), fixed-factor
+/// string expansions (M2) and the unmatched tail of a RegExp replace (L3).
 /// </summary>
 public sealed class ResourceGuardTests(ITestOutputHelper output)
 {
@@ -170,6 +172,14 @@ Promise.resolve(obj);
     [InlineData("const s = new Uint8Array(20_000_000).toBase64();", "Uint8Array.prototype.toBase64")]
     [InlineData("const s = new Uint8Array(20_000_000).toBase64({ alphabet: \"base64url\", omitPadding: true });", "Uint8Array.prototype.toBase64")]
     [InlineData("const big = \"x\".repeat(4_000_000); const s = new Intl.ListFormat(\"en\").format([big, big, big, big, big]);", "Intl.ListFormat.prototype.format")]
+    [InlineData("const s = \"\\ufdfa\".repeat(1_000_000).normalize(\"NFKD\");", "String.prototype.normalize")]
+    [InlineData("const s = \"\\ufb2c\".repeat(6_000_000).normalize();", "String.prototype.normalize")]
+    [InlineData("const s = \"\\u0390\".repeat(6_000_000).toUpperCase();", "String.prototype.toUpperCase")]
+    [InlineData("const s = \"\\u0130\".repeat(9_000_000).toLowerCase();", "String.prototype.toLowerCase")]
+    [InlineData("const s = \"\\u0390\".repeat(6_000_000).toLocaleUpperCase(\"en-US\");", "String.prototype.toLocaleUpperCase")]
+    [InlineData("const s = encodeURIComponent(\"\\u20ac\".repeat(2_000_000));", "encodeURIComponent")]
+    [InlineData("const s = encodeURI(\"\\u20ac\".repeat(2_000_000));", "encodeURI")]
+    [InlineData("const s = escape(\"\\u20ac\".repeat(3_000_000));", "escape")]
     public async Task OversizedSingleAllocation_IsRefusedBeforeAnythingIsAllocated(string statement, string intrinsic)
     {
         // As the handler's last statement: no later statement check could see it.
@@ -737,5 +747,275 @@ on("custom.a", async () => {
         Assert.Equal("6002|72002", probe["deep"]!.GetValue<string>());
         Assert.Equal("[{\"s\":\"x\"},{\"s\":\"x\"},{\"a\":{\"s\":\"x\"}}]", probe["shared"]!.GetValue<string>());
         Assert.Equal("stringify,3,0", probe["names"]!.GetValue<string>());
+    }
+
+    // ---- FX-EVSEC5 H1: per-element native work ------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every callback call does O(n) native work that runs no statement and no check of its own: <c>copyBig</c> trims
+    /// <c>padded</c> (two 400 KB copies) and <c>nanOfBig</c> converts it to a number (the same copies, then a falsy NaN,
+    /// so <c>some</c> and <c>find</c> go on). A native loop that calls such a callback per element allocates gigabytes
+    /// between two of its 10,000-element checks.
+    /// </summary>
+    private const string PerElementKit = """
+const padded = " " + "x".repeat(200_000) + " ";
+const copyBig = String.prototype.trim.bind(padded);
+const nanOfBig = Number.bind(null, padded);
+""";
+
+    public static TheoryData<string> PerElementNativeWork => new()
+    {
+        // Array and %TypedArray% callback methods, Map/Set forEach and groupBy with a bound native callback. (toSorted's
+        // comparer, groupBy and Array.from over an array already ran a check per element: kept to show they still do.)
+        "Array(2_000).fill(0).map(copyBig)",
+        "Array(2_000).fill(0).forEach(copyBig)",
+        "Array(2_000).fill(0).filter(copyBig)",
+        "Array(2_000).fill(0).every(copyBig)",
+        "Array(2_000).fill(0).some(nanOfBig)",
+        "Array(2_000).fill(0).find(nanOfBig)",
+        "Array(2_000).fill(0).findLastIndex(nanOfBig)",
+        "Array(2_000).fill(0).flatMap(copyBig)",
+        "Array(2_000).fill(0).reduce(copyBig, 0)",
+        "Array(2_000).fill(0).reduceRight(copyBig, 0)",
+        "Array(2_000).fill(0).toSorted(copyBig)",
+        "Array.from(Array(2_000).fill(0), copyBig)",
+        "Uint8Array.from(Array(2_000).fill(0), copyBig)",
+        "new Uint8Array(2_000).forEach(copyBig)",
+        "new Uint8Array(2_000).every(copyBig)",
+        "new Uint8Array(2_000).some(nanOfBig)",
+        "new Uint8Array(2_000).map(copyBig)",
+        "new Uint8Array(2_000).reduce(copyBig, 0)",
+        "new Uint8Array(2_000).sort(copyBig)",
+        "new Map(Array.from({ length: 2_000 }, (_, i) => [i, 0])).forEach(copyBig)",
+        "new Set(Array.from({ length: 2_000 }, (_, i) => i)).forEach(copyBig)",
+        "Map.groupBy(Array(2_000).fill(0), copyBig)",
+        "Object.groupBy(Array(2_000).fill(0), copyBig)",
+
+        // RegExp methods whose native loop copies an O(n) capture per match, or materializes every match first.
+        "new Set(\"a\".repeat(20_000).matchAll(/(?=(a*))/g))",
+        "[...\"a\".repeat(20_000).matchAll(/(?=(a*))/g)]",
+        "\"a\".repeat(20_000).split(/(?=(a*))/)",
+        "\"a\".repeat(20_000).split(/(?=(a*))/u)",
+        "\"a\".repeat(20_000).match(/(?=(a*))/gu)",
+        "\"a\".repeat(2_000_000).match(/(?:)/g)",
+        "\"a\".repeat(20_000).replace(/(?=(a*))/gu, \"\")",
+
+        // flat over a DAG of shared arrays: 2^24 visits of the same empty array.
+        "(() => { let a = []; for (let i = 0; i < 24; i++) { a = [a, a]; } return a.flat(Infinity); })()",
+    };
+
+    [Theory]
+    [MemberData(nameof(PerElementNativeWork))]
+    public async Task PerElementNativeWork_InAHandler_StopsPromptly_WithinTheMemoryBudget(string expression)
+    {
+        var (runtime, bridge, _) = Kit.Create(limits: IterationLimits);
+        var script = EventScriptCompiler.Compile(Kit.Script(
+            "on(\"custom.a\", async () => {\n" + PerElementKit + "const result = " + expression + ";\n"
+            + "await bot.postSummary({ text: \"not stopped\", stepKey: \"after\" });\n});"));
+        runtime.Register(script);
+
+        var watch = Stopwatch.StartNew();
+        var result = await Task.Run(() => runtime.ExecuteAsync(script, Request())).WaitAsync(Prompt);
+        watch.Stop();
+
+        output.WriteLine($"{watch.ElapsedMilliseconds} ms, {result.Usage.AllocatedBytes / 1024 / 1024} MiB, {result.Usage.Slices} slices: {result.Error?.Message}");
+        Assert.Equal(HandlerRunStatus.Failed, result.Status);
+        Assert.True(
+            result.Error is ResourceLimitExceededException || result.Error!.Message.Contains("RangeError", StringComparison.Ordinal),
+            $"stopped by {result.Error}");
+        Assert.True(watch.Elapsed < Stopped, $"stopped after {watch.Elapsed}");
+        Assert.True(result.Usage.AllocatedBytes < IterationAllocationCeiling, $"allocated {result.Usage.AllocatedBytes} bytes");
+        Assert.Empty(bridge.Calls);
+    }
+
+    [Fact]
+    public async Task PerElementGuards_KeepTheirStandardBehavior()
+    {
+        const string body = """
+on("custom.a", async () => {
+const failure = (f) => { try { f(); return "none"; } catch (e) { return e.constructor.name; } };
+const j = (v) => JSON.stringify(v);
+const probe = {
+  split: [j("a1b2c3".split(/(\d)/)), j("a1b2c3".split(/(\d)/, 3)), j("abc".split(/(?:)/u)), j("\ud83d\ude00x".split(/(?:)/u)),
+    j("\ud83d\ude00x".split(/(?:)/)), j("aaa".split(/a*?/)), j("test".split(/(?=s)/)), j("a-b_c".split(/(-)|(_)/)), j("".split(/(?:)/)),
+    j("xAyBz".split(/([ab])/i)), j("A\u212Ab".split(/k/i)), j("a1b2".split(/(\d)/, { valueOf() { return 2; } })),
+    j((() => { class R extends RegExp {} return "a1b2".split(new R("(\\d)", "u")); })())].join("|"),
+  match: [j("aaa".match(/(?=(a*))/g)), j("aaa".match(/(?=(a*))/gu)), j("\ud83d\ude00".match(/(?:)/gu)), j("aAa".match(/a/giy)),
+    j("xaa".match(/a/gy)), j("A\u212A".match(/(k)/gi)), j("abc".match(/x/g))].join("|"),
+  matchAll: [j([..."a1b2".matchAll(/(\d)/g)].map((m) => [m[0], m[1], m.index])), j(Array.from("aaa".matchAll(/(?=(a*))/gu), (m) => m[1])),
+    (() => { const it = "ab".matchAll(/./g); return [Object.prototype.toString.call(it), it[Symbol.iterator]() === it, it.next().value[0], it.next().value[0], it.next().done].join(); })(),
+    failure(() => "ab".matchAll(/./)), failure(() => Object.getPrototypeOf("a".matchAll(/a/g)).next.call({}))].join("|"),
+  replace: ["aaa".replace(/a/gy, "b"), "xaa".replace(/a/gy, "b"), "aaa".replace(/(?=(a*))/gu, "|"), "a1b2".replace(/(\d)/gu, "[$1$`$']"),
+    "aaa".replace(/(?=(a*))/g, (m, c, p) => c.length + ":" + p), "A\u212Ab".replace(/(k)/gi, "[$1]"), "abc".replace(/b/gu, function () { return arguments.length; }),
+    "abc".replace(/(?<x>b)/gu, function () { return typeof arguments[arguments.length - 1]; }), "abc".replace(/(b)/g, function () { return this === undefined; })].join("|"),
+  callbacks: [j([1, , 3].map(String)), j([1, 2, 3].map(function (x) { return this.k + x; }, { k: 10 })), j(["1", "2", "3"].map(parseInt)),
+    j([1, 2].map(Array.of)), j([1, , 3].reduce((a, b) => a + b)), j([1, 2, 3].reduce(Math.max)), failure(() => [].reduce(Math.max)), j([].reduce(Math.max, 7)),
+    j([0, 1, ""].filter(Boolean)), failure(() => [1].map(5)), j([[1], [2, [3]]].flatMap(Array.of)), j([3, 1, 2].sort()), j([2, 1, 3].toSorted(Math.max)),
+    j(Array.from([1, , 3])), j(Array.from([1, 2], String)), j(Array.from({ length: 2 }, Math.max)), j(Array.from([1, 2], function (x) { return this.k + x; }, { k: 1 })),
+    (() => { class A extends Array {} const x = A.from([1, 2]); return x instanceof A && x.length === 2; })(),
+    Uint8Array.from([1, 4], Math.sqrt).join(), new Uint8Array([3, 1, 2]).sort(Math.min).join(), j(Object.groupBy([1, -2, 3], Math.sign)),
+    (() => { const o = []; new Map([[1, "a"]]).forEach(Array.prototype.push.bind(o)); return j(o); })()].join("|"),
+  flat: [j([1, [2, [3, [4]]]].flat()), j([1, [2, [3, [4]]]].flat(Infinity)), j([1, , [2, , 3]].flat()), j([[1]].flat(-1)),
+    j(Array.prototype.flat.call({ length: 2, 0: [1], 1: 2 })), failure(() => Array.prototype.flat.call(null)),
+    j(Array.prototype.flat.call([new Proxy([1, [2]], {}), 3], 2)),
+    (() => { class A extends Array {} const f = A.of([1], [2]).flat(); return f instanceof A && f.length === 2; })(),
+    (() => { let a = []; for (let i = 0; i < 12; i++) a = [a, a]; return a.flat(Infinity).length; })()].join("|"),
+  expansions: ["\u01c4".normalize("NFKD"), failure(() => "x".normalize("bad")), String.prototype.normalize.call(12), "\u00df".toUpperCase(),
+    "\u0130".toLowerCase().length, "i".toLocaleUpperCase("en-US"), encodeURIComponent("a b\u20ac"), encodeURI("/a b"), escape("a b\u20ac"),
+    failure(() => encodeURIComponent("\ud800"))].join("|"),
+  names: [RegExp.prototype[Symbol.split].name, RegExp.prototype[Symbol.split].length, RegExp.prototype[Symbol.match].name,
+    RegExp.prototype[Symbol.matchAll].name, RegExp.prototype[Symbol.matchAll].length, Array.prototype.map.name, Array.prototype.map.length,
+    Array.prototype.reduce.length, Array.prototype.sort.length, Array.prototype.flat.length, Array.from.name, Array.from.length,
+    String.prototype.normalize.length, String.prototype.toLocaleUpperCase.length, encodeURIComponent.name, encodeURIComponent.length, escape.length].join(),
+  enumerable: Object.keys(Array.prototype).length + Object.keys(RegExp.prototype).length + Object.keys(String.prototype).length + Object.keys(globalThis).filter((k) => /^(encode|escape)/.test(k)).length,
+};
+  await bot.postSummary({ text: JSON.stringify(probe), stepKey: "probe" });
+});
+""";
+        var (runtime, bridge, _) = Kit.Create();
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", [])));
+
+        // The expected values are what unguarded Jint returns for the same expressions.
+        var probe = JsonNode.Parse(bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("[\"a\",\"1\",\"b\",\"2\",\"c\",\"3\",\"\"]|[\"a\",\"1\",\"b\"]|[\"a\",\"b\",\"c\"]|[\"\ud83d\ude00\",\"x\"]|[\"\\ud83d\",\"\\ude00\",\"x\"]|[\"a\",\"a\",\"a\"]|[\"te\",\"st\"]|[\"a\",\"-\",null,\"b\",null,\"_\",\"c\"]|[]|[\"x\",\"A\",\"y\",\"B\",\"z\"]|[\"A\u212ab\"]|[\"a\",\"1\"]|[\"a\",\"1\",\"b\",\"2\",\"\"]", probe["split"]!.GetValue<string>());
+        Assert.Equal("[\"\",\"\",\"\",\"\"]|[\"\",\"\",\"\",\"\"]|[\"\",\"\"]|[\"a\",\"A\",\"a\"]|null|null|null", probe["match"]!.GetValue<string>());
+        Assert.Equal("[[\"1\",\"1\",1],[\"2\",\"2\",3]]|[\"aaa\",\"aa\",\"a\",\"\"]|[object RegExp String Iterator],true,a,b,true|TypeError|TypeError", probe["matchAll"]!.GetValue<string>());
+        Assert.Equal("bbb|xaa||a|a|a||a[1ab2]b[2a1b]|3:0a2:1a1:2a0:3|A\u212ab|a3c|aobjectc|atruec", probe["replace"]!.GetValue<string>());
+        Assert.Equal("[\"1\",null,\"3\"]|[11,12,13]|[1,null,null]|[[1,0,[1,2]],[2,1,[1,2]]]|4|null|TypeError|7|[1]|TypeError|[[1],0,[[1],[2,[3]]],[2,[3]],1,[[1],[2,[3]]]]|[1,2,3]|[3,1,2]|[1,null,3]|[\"1\",\"2\"]|[null,null]|[2,3]|true|1,2|2,1,3|{\"1\":[1,3],\"-1\":[-2]}|[\"a\",1,{}]", probe["callbacks"]!.GetValue<string>());
+        Assert.Equal("[1,2,[3,[4]]]|[1,2,3,4]|[1,2,3]|[[1]]|[1,2]|TypeError|[1,2,3]|true|0", probe["flat"]!.GetValue<string>());
+        Assert.Equal("DZ\u030c|RangeError|12|SS|2|I|a%20b%E2%82%AC|/a%20b|a%20b%u20AC|URIError", probe["expansions"]!.GetValue<string>());
+        Assert.Equal("[Symbol.split],2,[Symbol.match],[Symbol.matchAll],1,map,1,1,1,0,from,1,0,0,encodeURIComponent,1,1", probe["names"]!.GetValue<string>());
+        Assert.Equal(0, probe["enumerable"]!.GetValue<int>());
+    }
+
+    // ---- FX-EVSEC5 H2: the registration list --------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Registrations_PastMaxArraySize_AreRefused()
+    {
+        var limits = new EventRuntimeLimits { MaxArraySize = 1_000 };
+        var (runtime, _, _) = Kit.Create(limits: limits);
+        var atLimit = EventScriptCompiler.Compile(Kit.Script("for (let i = 0; i < 1_000; i++) { on(\"custom.a\", async () => {}); }"));
+        var pastLimit = EventScriptCompiler.Compile(Kit.Script("for (let i = 0; i < 1_001; i++) { on(\"custom.a\", async () => {}); }"));
+
+        Assert.Equal(1_000, runtime.Register(atLimit).For("custom.a").Count());
+        var ex = await Assert.ThrowsAsync<EventScriptCompileException>(() => Task.Run(() => runtime.Register(pastLimit)).WaitAsync(Prompt));
+
+        Assert.Contains("on: more than 1000 registrations", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Registrations_WhoseListWouldExceedTheSingleAllocationLimit_AreRefused()
+    {
+        // 300 registrations of one 4 MB type: list() used to build their 2.4 GB JSON in one native call.
+        var (runtime, _, _) = Kit.Create();
+        var script = EventScriptCompiler.Compile(Kit.Script("const t = \"x\".repeat(4_000_000);\nfor (let i = 0; i < 300; i++) { on(t, async () => {}); }"));
+
+        var (error, allocated) = await Task.Run(() =>
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                runtime.Register(script);
+                return ((Exception?)null, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+            catch (Exception ex)
+            {
+                return (ex, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+        }).WaitAsync(Prompt);
+
+        var compile = Assert.IsType<EventScriptCompileException>(error);
+        Assert.Contains("on: invalid length", compile.Message, StringComparison.Ordinal);
+        Assert.True(allocated < AllocationCeiling, $"allocated {allocated} bytes");
+    }
+
+    [Fact]
+    public async Task Registrations_AreUnaffectedByTamperedPrototypes()
+    {
+        const string body = """
+Array.prototype.push = function () { throw new Error("push"); };
+Array.prototype.map = function () { return [["custom.a", null]]; };
+Array.prototype.join = function () { return "[]"; };
+JSON.stringify = function () { return "tampered"; };
+Object.defineProperty(Object.prototype, "callback", { set() { throw new Error("callback setter"); }, configurable: true });
+Object.defineProperty(Object.prototype, "options", { set() { throw new Error("options setter"); }, configurable: true });
+on("custom.b", { priority: 2, tags: ["x"] }, async () => {});
+on("custom.a", async () => {
+  await bot.postSummary({ text: "ran", stepKey: "ran" });
+});
+""";
+        var (runtime, bridge, _) = Kit.Create();
+        var script = EventScriptCompiler.Compile(Kit.Script(body));
+
+        var registrations = runtime.Register(script);
+
+        var b = Assert.Single(registrations.For("custom.b"));
+        Assert.Equal(0, b.Index);
+        Assert.Equal("{\"priority\":2,\"tags\":[\"x\"]}", b.Options!.ToJsonString());
+        var a = Assert.Single(registrations.For("custom.a"));
+        Assert.Equal(1, a.Index);
+        Assert.Null(a.Options);
+        Kit.AssertCompleted(await runtime.RunAsync(script, Kit.Event("custom.a", [])));
+        Assert.Equal("ran", bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>());
+    }
+
+    // ---- FX-EVSEC5 M1: ordinary workloads under the default limits ------------------------------------------------------
+
+    public static TheoryData<string, string, string> OrdinaryWorkloads => new()
+    {
+        { "", "\"a\".repeat(50_000).replace(/A/gi, \"b\").length", "50000" },
+        { "", "\"\\r\\n\".repeat(100_000).replace(/\\r\\n/gu, \"\\n\").length", "100000" },
+        { "", "\"a \".repeat(100_000).replace(/\\s+/gu, \" \").length", "200000" },
+        { "", "\"a\".repeat(100_000).replaceAll(\"a\", () => \"b\").length", "100000" },
+        { "", "\"a\".repeat(20_000).replace(/a/gy, \"b\").length", "20000" },
+        { "const arr = []; for (let i = 0; i < 20_000; i++) { arr.push({ id: i, at: new Date(i * 1000), name: \"n\" + i }); }", "JSON.stringify(arr).length", "1197781" },
+        { "const arr = []; for (let i = 0; i < 100_000; i++) { arr.push({ id: i, v: \"x\" }); }", "JSON.stringify(arr, null, 2).length", "3888892" },
+        { "const src = Array(300_000).fill(1);", "Array.from(src).length", "300000" },
+        { "", "\"a\".repeat(1_000_000).normalize(\"NFKD\").length", "1000000" },
+        { "", "encodeURIComponent(\"a\".repeat(2_000_000)).length", "2000000" },
+        { "const s = \"a\".repeat(6_000_000);", "s.toUpperCase().length", "6000000" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OrdinaryWorkloads))]
+    public async Task OrdinaryWorkload_CompletesUnderTheDefaultLimits(string setup, string expression, string expected)
+    {
+        // The setup runs in its own slice: the workload's slice holds only what the expression allocates.
+        var (runtime, bridge, _) = Kit.Create();
+        var script = EventScriptCompiler.Compile(Kit.Script(
+            "on(\"custom.a\", async () => {\n" + setup + "\nawait null;\nconst out = " + expression + ";\n"
+            + "await bot.postSummary({ text: String(out), stepKey: \"out\" });\n});"));
+
+        var result = await Task.Run(() => runtime.RunAsync(script, Kit.Event("custom.a", []))).WaitAsync(Prompt);
+
+        output.WriteLine($"{result.Usage.AllocatedBytes / 1024 / 1024} MiB, {result.Usage.Slices} slices: {result.Error?.Message}");
+        Kit.AssertCompleted(result);
+        Assert.Equal(expected, bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>());
+    }
+
+    // ---- FX-EVSEC5 L3: the unmatched tail of a RegExp replace -----------------------------------------------------------
+
+    [Theory]
+    [InlineData("/a/g", "y")]
+    [InlineData("/a/g", "() => y")]
+    [InlineData("/a/gu", "y")]
+    [InlineData("/a/gu", "() => y")]
+    public async Task RegExpReplace_CountsTheUnmatchedTail_BeforeItIsCopied(string pattern, string replacement)
+    {
+        // A 4 MB replacement and a 10 MB tail: each fits the 16 MiB limit, the 18 MB result does not.
+        var (runtime, bridge, _) = Kit.Create(limits: new EventRuntimeLimits { MemoryBytesPerSlice = 16L * 1024 * 1024 });
+        var script = EventScriptCompiler.Compile(Kit.Script(
+            "on(\"custom.a\", async () => {\nconst tail = \"x\".repeat(5_000_000);\nawait null;\nconst y = \"y\".repeat(4_000_000);\nawait null;\n"
+            + "const s = (\"a\" + tail).replace(" + pattern + ", " + replacement + ");\n"
+            + "await bot.postSummary({ text: String(s.length), stepKey: \"out\" });\n});"));
+
+        var result = await Task.Run(() => runtime.RunAsync(script, Kit.Event("custom.a", []))).WaitAsync(Prompt);
+
+        Assert.Equal(HandlerRunStatus.Failed, result.Status);
+        var message = result.Error!.Message;
+        Assert.True(message.Contains("RegExp.prototype[Symbol.replace]: invalid length", StringComparison.Ordinal), message);
+        Assert.Empty(bridge.Calls);
     }
 }
