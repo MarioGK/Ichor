@@ -30,6 +30,16 @@ public static class NoeWebPtyServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>Opt in to a host process. Writable host access requires a verified instance administrator.</summary>
+    public static IServiceCollection AddNoeLocalWebPty(this IServiceCollection services, Action<PtyTicketOptions>? configure = null)
+    {
+        services.AddNoeWebPty(configure);
+        services.TryAddSingleton<DefaultPtyAccessAuthorizer>();
+        services.Replace(ServiceDescriptor.Singleton<IPtyAccessAuthorizer, LocalPtyAccessAuthorizer>());
+        services.Replace(ServiceDescriptor.Singleton<IPtySessionBridge, LocalHostPtySessionBridge>());
+        return services;
+    }
+
     /// <summary>
     /// Registers PTY ticket services with <see cref="DemoReadOnlyPtySessionBridge"/> (deterministic ANSI OLED banner,
     /// zero OS process execution, anonymous loopback demo enabled, strictly read-only).

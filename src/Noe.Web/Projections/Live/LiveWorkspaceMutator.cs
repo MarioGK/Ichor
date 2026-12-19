@@ -1,0 +1,207 @@
+using Noe.Contracts.Ui;
+using Noe.Primitives;
+using Noe.Web.Pages.Onboarding;
+using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
+
+namespace Noe.Web.Projections.Live;
+
+public sealed partial class LiveWorkspaceMutator(SqliteLiveWorkspaceStore store)
+{
+    internal static string Id(string prefix) => prefix + "-" + Guid.CreateVersion7().ToString("N");
+    internal static string Required(string? value, string field, int max = 200) =>
+        value?.Trim() is { Length: > 0 } text && text.Length <= max && !text.Any(char.IsControl)
+            ? text : throw new LiveCommandException("invalid_" + field);
+
+    internal static string Slug(string? supplied, string name)
+    {
+        string slug = string.IsNullOrWhiteSpace(supplied)
+            ? new string(name.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray()).Trim('-')
+            : supplied.Trim().ToLowerInvariant();
+        if (slug.Length is < 1 or > 80 || slug.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
+            throw new LiveCommandException("invalid_slug");
+        return slug;
+    }
+
+    internal static LiveThread RequireThread(Unit db, ViewerContext actor, string threadId) =>
+        db.Thread(threadId, actor.WorkspaceId) ?? throw new KeyNotFoundException();
+
+    private static string? Receipt(Unit db, ViewerContext actor, string op, string? command, string fingerprint)
+    {
+        if (command is null) return null;
+        var prior = db.Query("""
+            SELECT fingerprint,result_id FROM app_receipts WHERE workspace_id=$0 AND user_id=$1 AND operation=$2 AND command_id=$3
+            """, r => new { Hash = r.GetString(0), Id = r.GetString(1) }, actor.WorkspaceId.Value, actor.UserId.Value, op, command).SingleOrDefault();
+        if (prior is not null && prior.Hash != fingerprint) throw new LiveCommandException("idempotency_key_reused", 409);
+        return prior?.Id;
+    }
+
+    private static void SaveReceipt(Unit db, ViewerContext actor, string op, string? command, string fingerprint, string result)
+    {
+        if (command is not null)
+            db.Execute("INSERT INTO app_receipts VALUES($0,$1,$2,$3,$4,$5)", actor.WorkspaceId.Value, actor.UserId.Value, op, command, fingerprint, result);
+    }
+
+    internal LiveThread CreateProject(ViewerContext actor, string? name, string? slug, string? repo, string? accent,
+        string? command, string fingerprint) => store.Write(db =>
+    {
+        if (Receipt(db, actor, "project", command, fingerprint) is { } prior) return RequireThread(db, actor, prior);
+        string title = Required(name, "name", 120);
+        string key = Slug(slug, title);
+        if (string.IsNullOrWhiteSpace(repo)) repo = null;
+        else
+        {
+            if (actor.Role != WorkspaceRole.Owner) throw new LiveCommandException("owner_required_for_local_path", 403);
+            if (!Path.IsPathFullyQualified(repo) || !Directory.Exists(repo)) throw new LiveCommandException("invalid_repo_path");
+            repo = Path.GetFullPath(repo);
+        }
+        if (db.Text("SELECT project_id FROM app_projects WHERE workspace_id=$0 AND slug=$1", actor.WorkspaceId.Value, key) is not null)
+            throw new LiveCommandException("slug_taken", 409);
+        string color = OnboardingCatalog.AccentSwatches.FirstOrDefault(a => a.Key == accent)?.Hex
+            ?? (accent is { Length: 7 } && accent[0] == '#' && accent.Skip(1).All(char.IsAsciiHexDigit) ? accent : "#3d9cff");
+        string project = Id("prj");
+        db.Execute("INSERT INTO app_projects VALUES($0,$1,$2,$3,$4,$5,'active',$6,$6)",
+            actor.WorkspaceId.Value, project, key, title, repo, color, store.Now);
+        var thread = InsertThread(db, actor, project, title + " · Bot", ThreadKind.Bot);
+        SaveReceipt(db, actor, "project", command, fingerprint, thread.Id.Value);
+        db.Audit(actor, "project.created", project, store.Now);
+        return thread;
+    });
+
+    internal LiveThread CreateThread(ViewerContext actor, string slug, string? title, string? command, string fingerprint) => store.Write(db =>
+    {
+        string op = "thread/" + slug;
+        if (Receipt(db, actor, op, command, fingerprint) is { } prior) return RequireThread(db, actor, prior);
+        string project = db.Text("SELECT project_id FROM app_projects WHERE workspace_id=$0 AND slug=$1", actor.WorkspaceId.Value, slug)
+            ?? throw new KeyNotFoundException();
+        var thread = InsertThread(db, actor, project, Required(title, "title"), ThreadKind.Side);
+        SaveReceipt(db, actor, op, command, fingerprint, thread.Id.Value);
+        return thread;
+    });
+
+    private LiveThread InsertThread(Unit db, ViewerContext actor, string project, string title, ThreadKind kind)
+    {
+        string id = Id("thr");
+        db.Execute("""
+            INSERT INTO app_threads(thread_id,workspace_id,project_id,slug,title,kind,status,created_at_ms,updated_at_ms)
+            VALUES($0,$1,$2,$0,$3,$4,'Idle',$5,$5)
+            """, id, actor.WorkspaceId.Value, project, title, kind.ToString(), store.Now);
+        db.Audit(actor, "thread.created", id, store.Now);
+        return RequireThread(db, actor, id);
+    }
+
+    internal sealed record Posted(LiveThread Thread, string BlockId, long Seq, string Text, bool Aside, bool Fresh, DateTimeOffset At);
+
+    internal Posted Post(ViewerContext actor, string threadId, string? command, string fingerprint, string mode, string text,
+        bool aside, string? promote) => store.Write(db =>
+    {
+        var t = RequireThread(db, actor, threadId);
+        bool queue = mode is "queue" or "queued";
+        string op = (queue ? "queue/" : "post/") + threadId;
+        if (Receipt(db, actor, op, command, fingerprint) is { } prior)
+            return db.Query("SELECT seq,markdown,kind,created_at_ms FROM app_messages WHERE thread_id=$0 AND message_id=$1",
+                r => new Posted(t, prior, r.GetInt64(0), r.GetString(1), r.GetString(2) == "aside", false, r.Date(3)), threadId, prior).Single();
+        if (!queue && t.Holder is not null && t.Holder != actor.UserId.Value && !aside)
+            throw new LiveCommandException("taken_over", 409);
+        if (!queue && (promote ?? command) is { } from)
+        {
+            var draft = db.Query("""
+                SELECT message_id,markdown,kind FROM app_messages
+                WHERE thread_id=$0 AND author_id=$1 AND status='queued' AND (client_command_id=$2 OR message_id=$2)
+                """, r => new { Id = r.GetString(0), Text = r.GetString(1), Aside = r.GetString(2) == "aside" }, threadId, actor.UserId.Value, from).FirstOrDefault();
+            if (draft is null && promote is not null) throw new LiveCommandException("not_queued", 409);
+            if (draft is not null)
+            {
+                if (text.Length == 0) text = draft.Text;
+                aside |= draft.Aside;
+                db.Execute("UPDATE app_messages SET status='promoted',client_command_id=NULL WHERE message_id=$0", draft.Id);
+            }
+        }
+        if (text.Length == 0) throw new LiveCommandException("empty_message");
+        if (db.Text("SELECT message_id FROM app_messages WHERE thread_id=$0 AND client_command_id=$1", threadId, command) is not null)
+            throw new LiveCommandException("idempotency_key_reused", 409);
+        string block = Id("blk");
+        long now = store.Now;
+        db.Execute("""
+            INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,client_command_id,created_at_ms,updated_at_ms)
+            VALUES($0,$1,$2,'user',$3,$4,$5,$6,$7,$8,$9,$9)
+            """, block, threadId, t.Workspace.Value, actor.UserId.Value, actor.DisplayName, text, aside ? "aside" : mode, queue ? "queued" : "complete", command, now);
+        long seq = db.Number("SELECT last_insert_rowid()");
+        if (!queue)
+        {
+            db.Execute("UPDATE app_threads SET visibility='Active',updated_at_ms=$1 WHERE thread_id=$0", threadId, now);
+            db.Execute("UPDATE app_projects SET updated_at_ms=$1 WHERE project_id=$0", t.Project.Value, now);
+        }
+        SaveReceipt(db, actor, op, command, fingerprint, block);
+        db.Audit(actor, queue ? "message.queued" : "message.sent", threadId, now);
+        return new Posted(t, block, seq, text, aside, true, DateTimeOffset.FromUnixTimeMilliseconds(now));
+    });
+
+    internal bool Discard(ViewerContext actor, string threadId, string message) => store.Write(db =>
+    {
+        RequireThread(db, actor, threadId);
+        int changed = db.Execute("""
+            UPDATE app_messages SET status='discarded',markdown='',updated_at_ms=$3
+            WHERE thread_id=$0 AND author_id=$1 AND (client_command_id=$2 OR message_id=$2) AND status='queued'
+            """, threadId, actor.UserId.Value, message, store.Now);
+        if (changed > 0) db.Audit(actor, "queue.discarded", threadId, store.Now);
+        return changed > 0;
+    });
+
+    internal LiveThread ChangeThread(ViewerContext actor, string threadId, string action) => store.Write(db =>
+    {
+        var t = RequireThread(db, actor, threadId);
+        if (t.Holder is not null && t.Holder != actor.UserId.Value && actor.Role != WorkspaceRole.Owner)
+            throw new LiveCommandException("taken_over", 409);
+        if (action == "settle" && t.Status == ThreadStatus.Working) throw new LiveCommandException("thread_busy", 409);
+        db.Execute("""
+            UPDATE app_threads SET takeover_by=CASE $1 WHEN 'takeover' THEN $2 WHEN 'handback' THEN NULL ELSE takeover_by END,
+              visibility=CASE WHEN $1='settle' THEN 'Settled' ELSE visibility END,
+              status=CASE WHEN $1 IN ('interrupt','cancel') THEN 'Idle' ELSE status END,updated_at_ms=$3 WHERE thread_id=$0
+            """, threadId, action, actor.UserId.Value, store.Now);
+        db.Audit(actor, "thread." + action, threadId, store.Now);
+        return t;
+    });
+
+    internal RequestId CreateRequest(ViewerContext actor, ProjectBotSummary project, string? thread, NeedsYouKind kind,
+        string? title, string? body, bool urgent) => store.Write(db =>
+    {
+        if (thread is not null && RequireThread(db, actor, thread).Project != project.ProjectId) throw new KeyNotFoundException();
+        var id = new RequestId(Id("req"));
+        db.Execute("""
+            INSERT INTO app_needs_you(id,workspace_id,project_id,thread_id,kind,title,body,urgency,status,revision,created_at_ms,updated_at_ms)
+            VALUES($0,$1,$2,$3,$4,$5,$6,$7,'Open',1,$8,$8)
+            """, id.Value, actor.WorkspaceId.Value, project.ProjectId.Value, thread, kind.ToString(), Required(title, "title"), body ?? "", urgent, store.Now);
+        db.Audit(actor, "needs_you.created", id.Value, store.Now);
+        return id;
+    });
+
+    internal NeedsYouSummary UpdateRequest(ViewerContext actor, NeedsYouSummary current, string action, string? answer) => store.Write(db =>
+    {
+        if (current.ClaimedByUserId is { } other && other != actor.UserId && !(action == "release" && actor.Role == WorkspaceRole.Owner))
+            throw new LiveCommandException("claimed_by_other", 409);
+        if (action == "release" && current.State != NeedsYouState.Claimed) throw new LiveCommandException("not_claimed", 409);
+        var state = action switch
+        {
+            "claim" => NeedsYouState.Claimed,
+            "release" => NeedsYouState.Open,
+            "dismiss" => NeedsYouState.Dismissed,
+            _ => NeedsYouState.Answered
+        };
+        bool claimed = state == NeedsYouState.Claimed;
+        if (db.Execute("""
+            UPDATE app_needs_you SET status=$3,claimed_by=$4,claimed_by_name=$5,resolution=$6,revision=revision+1,updated_at_ms=$7
+            WHERE workspace_id=$0 AND id=$1 AND revision=$2 AND status IN ('Open','Claimed')
+            """, actor.WorkspaceId.Value, current.RequestId.Value, current.Revision, state.ToString(), claimed ? actor.UserId.Value : null,
+            claimed ? actor.DisplayName : null, action == "approve" ? "Approved." : answer, store.Now) != 1)
+            throw new LiveCommandException("stale_revision", 409);
+        db.Audit(actor, "needs_you." + action, current.RequestId.Value, store.Now);
+        return current with { State = state, Revision = current.Revision + 1, ClaimedByUserId = claimed ? actor.UserId : null };
+    });
+
+    internal void Set(ViewerContext actor, string key, string value) => store.Write(db =>
+    {
+        db.Set(actor.WorkspaceId, key, value, store.Now);
+        db.Audit(actor, "settings.updated", key, store.Now);
+        return true;
+    });
+}

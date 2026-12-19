@@ -1,0 +1,36 @@
+using Noe.Web.Pages.Onboarding;
+
+namespace Noe.Web.Projections.Live;
+
+public sealed record LiveChatTurnRequest(
+    string WorkspaceId, string ProjectId, string ProjectSlug, string ThreadId, string UserId,
+    string UserName, string Text, string MessageId, string? ClientCommandId, string? RepoPath, string Mode = "send");
+
+public sealed record LiveChatDispatchResult(bool Accepted, string? Error = null, string? TurnId = null);
+
+public interface INoeLiveChatDispatcher
+{
+    bool IsConfigured { get; }
+    string StatusSummary { get; }
+    Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct);
+    Task<bool> ControlThreadAsync(string threadId, string action, string? text, CancellationToken ct);
+}
+
+/// <summary>Use the same provider message id for all deltas and completion. Pass null final text
+/// to finalize the durable accumulated text. Error and tool summaries must be safe for viewers.</summary>
+public interface INoeLiveTranscriptRecorder
+{
+    Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default);
+    Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default);
+    Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default);
+    Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
+        decimal costUsd = 0, CancellationToken ct = default);
+    Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default);
+}
+
+public sealed record LiveRuntimeReadiness(OnboardingReadiness Onboarding, bool ChatConfigured, string ChatStatus);
+
+public interface INoeRuntimeReadinessProvider
+{
+    Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct = default);
+}
