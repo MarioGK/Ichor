@@ -1,0 +1,196 @@
+@* Ctrl+K command palette: jump to any Project Bot, page or command. *@
+@if (State.IsPaletteOpen)
+{
+    <div class="noe-blz-overlay" @onclick="Close"></div>
+    <div class="noe-palette" role="dialog" aria-modal="true" aria-labelledby="noe-palette-title">
+        <h2 id="noe-palette-title" class="noe-sr-only">Command palette</h2>
+        <div class="noe-palette__search">
+            <NoeIcon Name="search" Size="NoeSize.Sm" />
+            <input class="noe-palette__input" type="search" placeholder="Jump to a Project Bot, page or command…" autocomplete="off"
+                   aria-controls="noe-palette-results" aria-activedescendant="@ActiveId" role="combobox" aria-expanded="true"
+                   @ref="_input" @bind="Query" @bind:event="oninput" @bind:after="SearchAsync" @onkeydown="OnKeyDown" />
+            <kbd class="noe-kbd">Esc</kbd>
+        </div>
+        <ul id="noe-palette-results" class="noe-palette__list" role="listbox" aria-label="Results">
+            @if (_items.Count == 0)
+            {
+                <li class="noe-palette__empty">No matches for “@Query”.</li>
+            }
+            @for (var i = 0; i < _items.Count; i++)
+            {
+                var index = i;
+                var item = _items[i];
+                <li id="@($"noe-pal-{index}")" role="option" aria-selected="@(index == _selected ? "true" : "false")"
+                    class="noe-palette__item @(index == _selected ? "is-selected" : null)"
+                    @onclick="() => ActivateAsync(item)" @onmouseenter="() => _selected = index">
+                    <span class="noe-palette__cat">@item.Category</span>
+                    <span class="noe-palette__label">@item.Label</span>
+                    @if (item.Shortcut is { Length: > 0 } shortcut)
+                    {
+                        <kbd class="noe-kbd">@shortcut</kbd>
+                    }
+                </li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Palette, NoeStateArea.Shell, NoeStateArea.Teams };
+
+    private ElementReference _input;
+    private List<CommandPaletteItem> _items = [];
+    private int _selected;
+    private bool _focusPending;
+    private bool _wasOpen;
+    private CancellationTokenSource? _searchCts;
+
+    public string Query { get; set; } = string.Empty;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private string? ActiveId => _items.Count > 0 ? $"noe-pal-{_selected}" : null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (State.IsPaletteOpen)
+            await SearchAsync();
+    }
+
+    protected override async Task OnStateChangedAsync(NoeStateChange change)
+    {
+        if (change.Area == NoeStateArea.Palette && State.IsPaletteOpen && !_wasOpen)
+        {
+            Query = string.Empty;
+            _focusPending = true;
+            await SearchAsync();
+        }
+
+        _wasOpen = State.IsPaletteOpen;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusPending && State.IsPaletteOpen)
+        {
+            _focusPending = false;
+            try
+            {
+                await _input.FocusAsync();
+            }
+            catch (Exception ex) when (IsInteropUnavailable(ex))
+            {
+            }
+        }
+    }
+
+    private IEnumerable<CommandPaletteItem> BuiltIns()
+    {
+        yield return new("home", "Home", "Go to", "G H", "/");
+        foreach (var project in State.Projects)
+            yield return new("p-" + project.Slug, project.Name + " Bot", "Project Bot", null, $"/p/{project.Slug}");
+        yield return new("needs", "Needs You queue", "Go to", null, "/#needs-you");
+        yield return new("sandboxes", "Sandboxes", "Go to", null, "/sandboxes");
+        yield return new("recover", "Recoverability", "Go to", null, "/recoverability");
+        yield return new("events", "Events", "Go to", null, "/events");
+        yield return new("analytics", "Analytics", "Go to", null, "/analytics");
+        yield return new("audit", "Audit log", "Go to", null, "/audit");
+        yield return new("settings", "Settings", "Go to", "G S", "/settings");
+        yield return new("team", "Team subscriptions & models", "Settings", null, "/settings/team");
+        yield return new("voice", "Voice input tiers", "Settings", null, "/settings/voice");
+        yield return new("new-project", "New multi-repo project", "Command", null, "#new-project");
+        yield return new("theme", State.Theme == "light" ? "Switch to OLED theme" : "Switch to light theme", "Command", null, "#theme");
+        foreach (var team in State.Teams.Where(static t => !t.IsCurrent))
+            yield return new("team-" + team.TeamId.Value, "Switch to team " + team.Name, "Team", null, "#team:" + team.TeamId.Value);
+    }
+
+    private async Task SearchAsync()
+    {
+        _searchCts?.Cancel();
+        _searchCts = new CancellationTokenSource();
+        var ct = _searchCts.Token;
+        var query = Query.Trim();
+
+        var results = BuiltIns()
+            .Where(i => query.Length == 0 || i.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || i.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (query.Length > 1 && State.Viewer is { } viewer && Optional<INoeProjectionReader>() is { } reader)
+        {
+            try
+            {
+                var remote = await reader.SearchCommandPaletteAsync(viewer.WorkspaceId, query, 12, ct);
+                foreach (var item in remote)
+                {
+                    if (!results.Any(r => r.Href == item.Href))
+                        results.Add(item);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+            {
+            }
+        }
+
+        _items = results.Take(30).ToList();
+        _selected = 0;
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _selected = _items.Count == 0 ? 0 : (_selected + 1) % _items.Count;
+                break;
+            case "ArrowUp":
+                _selected = _items.Count == 0 ? 0 : (_selected - 1 + _items.Count) % _items.Count;
+                break;
+            case "Enter" when _items.Count > 0:
+                await ActivateAsync(_items[Math.Clamp(_selected, 0, _items.Count - 1)]);
+                break;
+            case "Escape":
+                Close();
+                break;
+        }
+    }
+
+    private async Task ActivateAsync(CommandPaletteItem item)
+    {
+        State.SetPaletteOpen(false);
+        if (item.Href == "#new-project")
+        {
+            State.SetNewProjectOpen(true);
+            return;
+        }
+
+        if (item.Href == "#theme")
+        {
+            var next = State.Theme == "light" ? "oled" : "light";
+            State.SetTheme(next);
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "setTheme", next);
+            return;
+        }
+
+        if (item.Href.StartsWith("#team:", StringComparison.Ordinal) && WorkspaceId.TryParse(item.Href[6..], out var teamId))
+        {
+            await State.SwitchTeamAsync(teamId);
+            return;
+        }
+
+        Nav?.NavigateTo(item.Href);
+    }
+
+    private void Close() => State.SetPaletteOpen(false);
+
+    protected override ValueTask DisposeCoreAsync()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

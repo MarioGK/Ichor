@@ -1,0 +1,41 @@
+@* Polite live region for transient confirmations (attached, answered, captured, verified). *@
+<div class="noe-blz-toasts" role="status" aria-live="polite">
+    @foreach (var toast in State.Toasts)
+    {
+        <div class="noe-blz-toast" data-kind="@toast.Kind" @key="toast.Id">
+            <div class="noe-blz-toast__text">
+                <strong>@toast.Title</strong>
+                @if (toast.Body is { Length: > 0 } body)
+                {
+                    <span>@body</span>
+                }
+            </div>
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm" aria-label="Dismiss" @onclick="() => State.DismissToast(toast.Id)">
+                <NoeIcon Name="x" Size="NoeSize.Xs" />
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Toast };
+    private readonly HashSet<string> _scheduled = new(StringComparer.Ordinal);
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        foreach (var toast in State.Toasts)
+        {
+            if (_scheduled.Add(toast.Id))
+                _ = DismissLaterAsync(toast.Id, toast.Kind == "error" ? 9000 : 5000);
+        }
+    }
+
+    private async Task DismissLaterAsync(string id, int delayMs)
+    {
+        await Task.Delay(delayMs);
+        _scheduled.Remove(id);
+        await InvokeAsync(() => State.DismissToast(id));
+    }
+}

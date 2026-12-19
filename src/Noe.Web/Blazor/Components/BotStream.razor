@@ -1,0 +1,105 @@
+@* Smart Bot Stream: live transcript (token.delta over SignalR) with sticky auto-scroll, Monaco-highlighted code,
+   inline worker milestone pulses, inline Needs You cards and "Saved to Bot Soul" capture chips. *@
+<div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="Project Bot conversation">
+    <div class="noe-stream__inner">
+        @if (Entries.Count == 0)
+        {
+            <div class="noe-stream__empty">
+                <h2>@(State.FocusedProject?.Name ?? "Project") Bot</h2>
+                <p>Tell the bot what you want. It plans missions, spawns workers across the attached repositories and asks you only when it must.</p>
+            </div>
+        }
+        @foreach (var entry in Entries)
+        {
+            switch (entry.Kind)
+            {
+                case NoeStreamEntryKind.Message:
+                    <article class="noe-bmsg" data-role="@(entry.IsUser ? "user" : "bot")" data-streaming="@(entry.IsStreaming ? "true" : "false")"
+                             data-aside="@(entry.IsAside ? "true" : null)" @key="entry.EntryId">
+                        <header class="noe-bmsg__head">
+                            <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(entry.AuthorLabel)</span>
+                            <span class="noe-bmsg__author">@entry.AuthorLabel</span>
+                            <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@entry.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                            @if (entry.VoiceTier is { } tier)
+                            {
+                                <span class="noe-bmsg__voice">via @tier</span>
+                            }
+                        </header>
+                        @if (entry.AudioUrl is { Length: > 0 } audio)
+                        {
+                            <audio class="noe-bmsg__audio" controls preload="none" src="@audio"></audio>
+                        }
+                        <NoeMarkdownCodeView Markdown="@entry.ContentMarkdown" Streaming="entry.IsStreaming" />
+                        @if (entry.IsStreaming)
+                        {
+                            <span class="noe-bmsg__caret" aria-hidden="true"></span>
+                        }
+                    </article>
+                    break;
+                case NoeStreamEntryKind.WorkerPulse when entry.WorkItem is { } item:
+                    <div class="noe-bpulse" data-state="@NoeMissionChecklist.StateToken(item.Status)" @key="entry.EntryId">
+                        <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(item.Status)" aria-hidden="true">@NoeMissionChecklist.Marker(item.Status)</span>
+                        <span><strong>@item.Title</strong> · @NoeMissionChecklist.StatusLabel(item.Status)</span>
+                        @if ((item.ProofSummary ?? item.LiveStatusLine) is { Length: > 0 } detail)
+                        {
+                            <span class="noe-bpulse__detail">@detail</span>
+                        }
+                    </div>
+                    break;
+                case NoeStreamEntryKind.NeedsYou when entry.NeedsYou is { } request:
+                    <div class="noe-stream__needs" @key="entry.EntryId"><NeedsYouCard Request="request" /></div>
+                    break;
+                case NoeStreamEntryKind.SoulCapture when entry.Rule is { } rule:
+                    <div class="noe-soulchip" role="status" @key="entry.EntryId">
+                        <span class="noe-soulchip__label">Saved to Bot Soul</span>
+                        @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
+                        {
+                            <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
+                        }
+                        <span class="noe-soulchip__text">@rule.RuleText</span>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => State.UndoCaptureAsync(rule.RuleId)">
+                            <NoeIcon Name="undo-2" Size="NoeSize.Xs" />Undo
+                        </button>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="EditSoul">Edit in Monaco</button>
+                    </div>
+                    break;
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Stream, NoeStateArea.Navigation };
+    private ElementReference _scroller;
+    private bool _attached;
+
+    /// <summary>Explicit entries (tests); defaults to the focused Project Bot's live stream.</summary>
+    [Parameter] public IReadOnlyList<NoeStreamEntry>? Items { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private IReadOnlyList<NoeStreamEntry> Entries => Items ?? State.Stream;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_attached)
+        {
+            _attached = true;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "attachStickyScroll", _scroller);
+        }
+    }
+
+    private void EditSoul()
+    {
+        var soul = State.Soul;
+        State.OpenInEditor(new NoeEditorDocument("INSTRUCTIONS.md", "markdown", soul?.InstructionsMarkdown ?? string.Empty, "soul"));
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change) => Task.CompletedTask;
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        if (_attached)
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "detachStickyScroll", _scroller);
+    }
+}

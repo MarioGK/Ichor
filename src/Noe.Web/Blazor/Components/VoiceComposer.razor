@@ -1,0 +1,403 @@
+@using Microsoft.AspNetCore.Components.Forms
+@* 3-Tier Voice Composer: 1. Model Audio → 2. Browser STT → 3. HomeLab STT Proxy. Text input with Enter to send /
+   Shift+Enter newline, file & code snippet attach, active model badge, Stop / Steer / Compact. *@
+<form class="noe-vcomposer" data-noe-composer data-recording="@(_recording ? "true" : "false")" data-tier="@NoeUiFormat.TierToken(ActiveTier)"
+      @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+    <div class="noe-vcomposer__voicebar">
+        <ol class="noe-voice__tiers" aria-label="Voice input fallback order">
+            @foreach (var tier in TierOrder)
+            {
+                var active = tier == ActiveTier;
+                var available = IsTierAvailable(tier);
+                <li class="noe-voice__tier" data-tier="@NoeUiFormat.TierToken(tier)" data-active="@(active ? "true" : "false")"
+                    data-available="@(available ? "true" : "false")" aria-current="@(active ? "true" : null)">
+                    <span class="noe-voice__tiernum noe-num">@((int)tier)</span>@NoeUiFormat.TierLabel(tier)
+                </li>
+            }
+        </ol>
+        <button type="button" role="switch" class="noe-vcomposer__autosend noe-blz-touch" aria-checked="@(_autoSend ? "true" : "false")"
+                @onclick="() => _autoSend = !_autoSend">
+            <span class="noe-switch @(_autoSend ? "is-on" : null)" aria-hidden="true"></span>
+            <span>Auto-send voice</span>
+        </button>
+    </div>
+
+    @if (_attachments.Count > 0 || _transcribedBy is not null)
+    {
+        <div class="noe-vcomposer__attachments">
+            @if (_transcribedBy is { } by)
+            {
+                <span class="noe-voice__transcribed" data-tier="@NoeUiFormat.TierToken(by)">Transcribed by @NoeUiFormat.TierLabel(by)</span>
+            }
+            @foreach (var attachment in _attachments)
+            {
+                <span class="noe-vcomposer__chip" data-kind="@attachment.Kind" @key="attachment.Id">
+                    @if (attachment.Kind == "audio")
+                    {
+                        <span class="noe-voice__snippetlabel">Voice snippet@(attachment.DurationSeconds is { } d ? $" · {d:0.#}s" : null)</span>
+                        <audio controls preload="metadata" src="@attachment.PlaybackUrl"></audio>
+                    }
+                    else
+                    {
+                        <NoeIcon Name="file-code" Size="NoeSize.Xs" />
+                        <span class="noe-blz-mono">@attachment.Name</span>
+                        <span class="noe-faint">@NoeUiFormat.Bytes(attachment.SizeBytes)</span>
+                    }
+                    <button type="button" class="noe-vcomposer__remove" aria-label="@($"Remove {attachment.Name}")" @onclick="() => Remove(attachment.Id)">×</button>
+                </span>
+            }
+        </div>
+    }
+
+    @if (NoeSoulTriggers.Detect(Text) is { } trigger)
+    {
+        <p class="noe-vcomposer__capture" aria-live="polite">
+            <span class="noe-soulpill" data-trigger="@trigger">@trigger</span>
+            <span>This reads like a standing rule — it will be saved to the Bot Soul when sent.</span>
+        </p>
+    }
+
+    <div class="noe-vcomposer__box">
+        <label class="noe-sr-only" for="@_inputId">Message the Project Bot</label>
+        <textarea id="@_inputId" class="noe-vcomposer__input" rows="1" @ref="_textarea" placeholder="@Placeholder"
+                  @bind="Text" @bind:event="oninput" disabled="@_recording" aria-describedby="@($"{_inputId}-hint")"></textarea>
+
+        <div class="noe-voice__rec" hidden="@(!_recording)" aria-live="polite">
+            <span class="noe-voice__recdot" aria-hidden="true"></span>
+            <span class="noe-voice__meter" @ref="_meter" role="meter" aria-label="Input level" aria-valuemin="0" aria-valuemax="100">
+                <span class="noe-voice__level"></span>
+            </span>
+            <span class="noe-voice__timer noe-blz-mono" @ref="_timer"></span>
+            <span class="noe-voice__rectier">@NoeUiFormat.TierLabel(ActiveTier)</span>
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="CancelRecordingAsync">Cancel</button>
+        </div>
+
+        <div class="noe-vcomposer__toolbar">
+            <label class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-vcomposer__attach" title="Attach file or code snippet">
+                <NoeIcon Name="plus" Size="NoeSize.Sm" />
+                <span class="noe-sr-only">Attach file or code snippet</span>
+                @if (Js is not null)
+                {
+                    <InputFile OnChange="AttachFilesAsync" multiple class="noe-sr-only" />
+                }
+            </label>
+            @if (State.ActiveModel is { } model)
+            {
+                <span class="noe-vcomposer__model" title="@($"{model.ProviderKey} · {model.ModelId}")">
+                    <NoeIcon Name="cpu" Size="NoeSize.Xs" />
+                    <span class="noe-blz-mono">@model.DisplayName</span>
+                    @if (model.SupportsAudioInput)
+                    {
+                        <span class="noe-vcomposer__audiobadge">audio</span>
+                    }
+                </span>
+            }
+            else if (Capabilities?.ActiveModelId is { } modelId)
+            {
+                <span class="noe-vcomposer__model"><NoeIcon Name="cpu" Size="NoeSize.Xs" /><span class="noe-blz-mono">@modelId</span></span>
+            }
+            <span class="noe-vcomposer__spacer"></span>
+            <div class="noe-vcomposer__controls" role="group" aria-label="Bot controls">
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="StopAsync" title="Stop the current turn">
+                    <NoeIcon Name="square" Size="NoeSize.Xs" />Stop
+                </button>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(Text)"
+                        @onclick="SteerAsync" title="Steer the running turn with this text">Steer</button>
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="CompactAsync" title="Compact the context now">Compact</button>
+            </div>
+            <button type="button" class="noe-voice__mic noe-blz-touch" data-recording="@(_recording ? "true" : "false")"
+                    disabled="@(ActiveTier == VoiceInputTier.Unavailable && !_recording)"
+                    aria-pressed="@(_recording ? "true" : "false")"
+                    aria-label="@(_recording ? "Stop recording" : $"Record voice ({NoeUiFormat.TierLabel(ActiveTier)}) — tap or hold")"
+                    @onpointerdown="MicDownAsync" @onpointerup="MicUpAsync" @onpointerleave="MicUpAsync" @onkeydown="MicKeyAsync">
+                <svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="2" width="6" height="12" rx="3" />
+                    <path d="M5 10a7 7 0 0 0 14 0" />
+                    <path d="M12 17v5" />
+                </svg>
+            </button>
+            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch noe-vcomposer__send" disabled="@(!CanSend)" aria-label="Send (Enter)">
+                <NoeIcon Name="send" Size="NoeSize.Sm" />
+            </button>
+        </div>
+    </div>
+    <p id="@($"{_inputId}-hint")" class="noe-vcomposer__hint">
+        <kbd class="noe-kbd">Enter</kbd> send · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · hold the mic to talk
+    </p>
+</form>
+
+@code {
+    private static readonly VoiceInputTier[] TierOrder = [VoiceInputTier.ModelAudio, VoiceInputTier.BrowserStt, VoiceInputTier.HomeLabSttProxy];
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Teams, NoeStateArea.Navigation };
+    private const long MaxSnippetBytes = 256 * 1024;
+
+    private readonly string _inputId = "noe-composer-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly List<NoeComposerAttachment> _attachments = [];
+    private ElementReference _textarea;
+    private ElementReference _meter;
+    private ElementReference _timer;
+    private DotNetObjectReference<VoiceComposer>? _self;
+    private bool _recording;
+    private bool _autoSend;
+    private bool _sending;
+    private bool? _browserStt;
+    private long _pressedAt;
+    private bool _holdStarted;
+    private VoiceInputTier? _transcribedBy;
+
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>Explicit capabilities (tests); otherwise loaded from <see cref="INoeVoiceCapabilityService"/>.</summary>
+    [Parameter] public VoiceCapabilitiesDto? Capabilities { get; set; }
+    [Parameter] public bool? BrowserSttAvailable { get; set; }
+    [Parameter] public bool AutoSendVoice { get; set; }
+    [Parameter] public string Placeholder { get; set; } = "Message the Project Bot…";
+    [Parameter] public EventCallback<NoeSendResult> OnSent { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private bool CanSend => !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
+
+    /// <summary>Strict 1 → 2 → 3 resolution: model audio, then browser STT, then the HomeLab proxy.</summary>
+    public VoiceInputTier ActiveTier
+    {
+        get
+        {
+            if (Capabilities is null && _browserStt is null && BrowserSttAvailable is null)
+                return State.ActiveModel?.SupportsAudioInput == true ? VoiceInputTier.ModelAudio : VoiceInputTier.Unavailable;
+            foreach (var tier in TierOrder)
+            {
+                if (IsTierAvailable(tier))
+                    return tier;
+            }
+
+            return VoiceInputTier.Unavailable;
+        }
+    }
+
+    private bool IsTierAvailable(VoiceInputTier tier) => tier switch
+    {
+        VoiceInputTier.ModelAudio => Capabilities?.ModelSupportsAudio ?? State.ActiveModel?.SupportsAudioInput ?? false,
+        VoiceInputTier.BrowserStt => BrowserSttAvailable ?? _browserStt
+            ?? Capabilities?.RecommendedTier == VoiceInputTier.BrowserStt,
+        VoiceInputTier.HomeLabSttProxy => Capabilities?.HomeLabProxyConfigured ?? false,
+        _ => false
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _autoSend = AutoSendVoice;
+        if (Capabilities is null && State.Viewer is { } viewer && Optional<INoeVoiceCapabilityService>() is { } voice)
+        {
+            try
+            {
+                Capabilities = await voice.GetCapabilitiesAsync(viewer, State.FocusedProject?.BotThreadId);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+            {
+            }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _self = DotNetObjectReference.Create(this);
+        var draft = await InvokeModuleAsync<string?>("/js/noe-ui.js", "bindComposer", _textarea, _self);
+        var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
+        if (probe is not null)
+            _browserStt = probe.SpeechRecognition;
+        if (!string.IsNullOrEmpty(draft) && string.IsNullOrEmpty(Text))
+            Text = draft;
+        if (probe is not null || !string.IsNullOrEmpty(draft))
+            StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task SubmitFromKeyboard(string value)
+    {
+        Text = value;
+        await SubmitAsync();
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (!CanSend)
+            return;
+
+        _sending = true;
+        var text = Text;
+        var attachments = _attachments.ToArray();
+        var tier = _transcribedBy ?? (attachments.Any(static a => a.Kind == "audio") ? VoiceInputTier.ModelAudio : null);
+        try
+        {
+            var result = await State.SendMessageAsync(text, attachments, tier is { } t ? NoeUiFormat.TierLabel(t) : null);
+            if (result.Accepted)
+            {
+                Text = string.Empty;
+                _attachments.Clear();
+                _transcribedBy = null;
+                await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft");
+            }
+
+            await OnSent.InvokeAsync(result);
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+
+    private Task StopAsync() => State.ControlAsync("stop");
+
+    private async Task SteerAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+            return;
+        if (await State.ControlAsync("steer", Text.Trim()))
+            Text = string.Empty;
+    }
+
+    private Task CompactAsync() => State.ControlAsync("compact");
+
+    private async Task AttachFilesAsync(InputFileChangeEventArgs e)
+    {
+        foreach (var file in e.GetMultipleFiles(8))
+        {
+            if (file.Size > MaxSnippetBytes)
+            {
+                State.ShowToast("warning", "File too large", $"{file.Name} is over {NoeUiFormat.Bytes(MaxSnippetBytes)}; attach a smaller snippet.");
+                continue;
+            }
+
+            await using var stream = file.OpenReadStream(MaxSnippetBytes);
+            using var reader = new StreamReader(stream);
+            var text = await reader.ReadToEndAsync();
+            _attachments.Add(new NoeComposerAttachment("att-" + Guid.NewGuid().ToString("N")[..10], file.Name, "file", text,
+                MediaType: file.ContentType, SizeBytes: file.Size));
+        }
+    }
+
+    private void Remove(string id) => _attachments.RemoveAll(a => a.Id == id);
+
+    // ------------------------------------------------------------------ voice
+
+    private async Task MicDownAsync(PointerEventArgs e)
+    {
+        if (_recording)
+        {
+            await StopRecordingAsync();
+            return;
+        }
+
+        _pressedAt = Environment.TickCount64;
+        _holdStarted = await StartRecordingAsync();
+    }
+
+    private async Task MicUpAsync(PointerEventArgs e)
+    {
+        // Hold-to-talk: releasing after a deliberate hold stops; a quick tap keeps recording until the next tap.
+        if (_recording && _holdStarted && Environment.TickCount64 - _pressedAt > 350)
+            await StopRecordingAsync();
+        _holdStarted = false;
+    }
+
+    private async Task MicKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key is not ("Enter" or " "))
+            return;
+        if (_recording)
+            await StopRecordingAsync();
+        else
+            await StartRecordingAsync();
+    }
+
+    private async Task<bool> StartRecordingAsync()
+    {
+        var tier = ActiveTier;
+        if (tier == VoiceInputTier.Unavailable)
+            return false;
+
+        _self ??= DotNetObjectReference.Create(this);
+        var started = await InvokeModuleAsync<bool>("/js/noe-ui.js", "voiceStart", _self, new
+        {
+            tier = (int)tier,
+            meter = _meter,
+            timer = _timer,
+            maxBytes = Capabilities?.MaxAudioBytes ?? 10 * 1024 * 1024,
+            threadId = State.FocusedProject?.BotThreadId.Value
+        });
+        _recording = started;
+        if (!started)
+            State.ShowToast("warning", "Microphone unavailable", "Allow microphone access or type your message.");
+        return started;
+    }
+
+    private async Task StopRecordingAsync()
+    {
+        if (!_recording)
+            return;
+
+        _recording = false;
+        var result = await InvokeModuleAsync<NoeVoiceResult?>("/js/noe-ui.js", "voiceStop");
+        await ApplyVoiceResultAsync(result);
+    }
+
+    private async Task CancelRecordingAsync()
+    {
+        _recording = false;
+        await InvokeModuleVoidAsync("/js/noe-ui.js", "voiceCancel");
+    }
+
+    /// <summary>Applies a finished recording: Tier 1 attaches a playable snippet, Tiers 2 / 3 fill the textarea.</summary>
+    public async Task ApplyVoiceResultAsync(NoeVoiceResult? result)
+    {
+        if (result is null || result.Error is { Length: > 0 })
+        {
+            State.ShowToast("error", "Voice input failed", result?.Error ?? "No audio was captured.");
+            return;
+        }
+
+        if (result.Kind == "audio" && result.PlaybackUrl is { Length: > 0 } url)
+        {
+            _attachments.Add(new NoeComposerAttachment(result.SnippetId ?? "voice-" + Guid.NewGuid().ToString("N")[..10],
+                "voice snippet", "audio", null, url, result.MediaType, result.SizeBytes, result.DurationSeconds));
+        }
+        else if (result.Text is { Length: > 0 } text)
+        {
+            Text = string.IsNullOrWhiteSpace(Text) ? text.Trim() : $"{Text.TrimEnd()} {text.Trim()}";
+            _transcribedBy = result.Tier;
+        }
+        else
+        {
+            State.ShowToast("info", "Nothing heard", "Try again a little closer to the microphone.");
+            return;
+        }
+
+        if (_autoSend)
+            await SubmitAsync();
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public Task OnVoiceEnded(NoeVoiceResult? result) => InvokeAsync(async () =>
+    {
+        if (!_recording)
+            return;
+        _recording = false;
+        await ApplyVoiceResultAsync(result);
+    });
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        if (_recording)
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "voiceCancel");
+        await InvokeModuleVoidAsync("/js/noe-ui.js", "unbindComposer", _textarea);
+        _self?.Dispose();
+    }
+
+    private sealed record VoiceProbe(bool SpeechRecognition, bool MediaRecorder, bool SecureContext);
+}

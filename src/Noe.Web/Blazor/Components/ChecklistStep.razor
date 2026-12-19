@@ -1,0 +1,70 @@
+@* One Live Mission Checklist row: [✓] / [▶] / [!] / [ ] marker, target repo chips, live 1-line worker heartbeat,
+   1-click jump to the worker thread or approve a Needs You gate. *@
+<li class="noe-mstep" data-state="@NoeMissionChecklist.StateToken(Item.Status)" data-work-item-id="@Item.WorkItemId">
+    <button type="button" class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(Item.Status)"
+            aria-label="@($"{NoeMissionChecklist.StatusLabel(Item.Status)}: {Item.Title}")"
+            aria-pressed="@(Item.Status == WorkItemStatus.Done ? "true" : "false")"
+            disabled="@(!OnToggleDone.HasDelegate || Item.Status is WorkItemStatus.Running)"
+            @onclick="() => OnToggleDone.InvokeAsync(Item)">@NoeMissionChecklist.Marker(Item.Status)</button>
+    <div class="noe-mstep__main">
+        <div class="noe-mstep__line">
+            @if (Number is { } n)
+            {
+                <span class="noe-mstep__num noe-num">@n.</span>
+            }
+            <span class="noe-mstep__title">@Item.Title</span>
+            @foreach (var alias in Item.TargetRepoAliases)
+            {
+                <span class="noe-mstep__repo noe-blz-mono">@alias</span>
+            }
+        </div>
+        @if (Item.Status == WorkItemStatus.Running)
+        {
+            <div class="noe-mstep__heartbeat" data-noe-heartbeat>
+                <span class="noe-blz-pulse" aria-hidden="true"></span>
+                <span class="noe-mstep__heartbeattext">@(Item.LiveStatusLine ?? "Worker starting…")</span>
+                @if (Item.LastHeartbeatAt is { } beat)
+                {
+                    <span class="noe-mstep__ago">@NoeUiFormat.Relative(beat, Now)</span>
+                }
+            </div>
+        }
+        else if (Item.Status == WorkItemStatus.NeedsYou)
+        {
+            <div class="noe-mstep__needs">
+                <span class="noe-mstep__reason">@(Item.ApprovalReason ?? Item.LiveStatusLine ?? "Waiting for your approval.")</span>
+                @if (OnApprove.HasDelegate)
+                {
+                    <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch" @onclick="() => OnApprove.InvokeAsync(Item)">Approve</button>
+                }
+            </div>
+        }
+        else if (Item.Status == WorkItemStatus.Failed && Item.LiveStatusLine is { Length: > 0 } failure)
+        {
+            <div class="noe-mstep__failed">@failure</div>
+        }
+        else if (Item.Status == WorkItemStatus.Done && Item.ProofSummary is { Length: > 0 } proof)
+        {
+            <div class="noe-mstep__proof">@proof</div>
+        }
+    </div>
+    @if (Item.WorkerThreadId is { } worker && ProjectSlug is { Length: > 0 })
+    {
+        <a class="noe-mstep__jump noe-blz-touch" href="@($"/p/{ProjectSlug}/t/{worker.Value}")" aria-label="@($"Open worker thread for {Item.Title}")">
+            <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+        </a>
+    }
+</li>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    [Parameter, EditorRequired] public WorkItemSummary Item { get; set; } = default!;
+    [Parameter] public int? Number { get; set; }
+    [Parameter] public string? ProjectSlug { get; set; }
+    [Parameter] public EventCallback<WorkItemSummary> OnApprove { get; set; }
+    [Parameter] public EventCallback<WorkItemSummary> OnToggleDone { get; set; }
+    [Parameter] public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+}

@@ -1,0 +1,659 @@
+// Noe Blazor UI helpers (ES module, Blazor interop only): Ctrl+K palette shortcut, theme persistence (data-theme),
+// sticky stream scroll, clipboard copy, mobile nav focus trap, composer Enter-to-send + draft persistence,
+// Blazor reconnect modal wiring, auto-refresh on new server build, service worker registration and the
+// voice bridge onto /js/noe-voice.js (1. Model Audio -> 2. Browser STT -> 3. HomeLab STT proxy).
+
+const THEME_KEY = "noe-theme";
+const DRAFT_PREFIX = "noe-draft:";
+const VERSION_ENDPOINT = "/_noe/version";
+const VERSION_POLL_MS = 60_000;
+const STICKY_THRESHOLD_PX = 96;
+
+let paletteRef = null;
+let keyHandlerInstalled = false;
+
+// ---------------------------------------------------------------------------- theme
+
+function normalizeTheme(value) {
+  return value === "light" ? "light" : "oled";
+}
+
+function readStoredTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return stored === "light" || stored === "oled" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getTheme() {
+  return normalizeTheme(document.documentElement.getAttribute("data-theme"));
+}
+
+export function setTheme(theme) {
+  const next = normalizeTheme(theme);
+  document.documentElement.setAttribute("data-theme", next);
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch {
+    // Storage may be unavailable (private mode); the cookie still carries the choice.
+  }
+  document.cookie = `${THEME_KEY}=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", next === "light" ? "#ffffff" : "#000000");
+  document.dispatchEvent(new CustomEvent("noe:theme", { detail: { theme: next } }));
+  return next;
+}
+
+function applyStoredTheme() {
+  const stored = readStoredTheme();
+  if (stored && stored !== getTheme()) setTheme(stored);
+}
+
+// ---------------------------------------------------------------------------- shortcuts
+
+function onGlobalKeyDown(event) {
+  const key = event.key;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "k" || key === "K")) {
+    event.preventDefault();
+    paletteRef?.invokeMethodAsync("OpenCommandPalette").catch(() => {});
+    return;
+  }
+  if (key === "Escape" && !event.defaultPrevented) {
+    paletteRef?.invokeMethodAsync("CloseOverlays").catch(() => {});
+  }
+}
+
+/** Called by MainLayout after first render. Returns the effective theme. */
+export function init(dotnetRef) {
+  paletteRef = dotnetRef ?? null;
+  if (!keyHandlerInstalled) {
+    document.addEventListener("keydown", onGlobalKeyDown);
+    keyHandlerInstalled = true;
+  }
+  applyStoredTheme();
+  return getTheme();
+}
+
+// ---------------------------------------------------------------------------- clipboard
+
+export async function copyText(text) {
+  const value = String(text ?? "");
+  try {
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall back to a hidden textarea below.
+  }
+  const area = document.createElement("textarea");
+  area.value = value;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+// ---------------------------------------------------------------------------- sticky scroll
+
+const sticky = new WeakMap();
+
+function isNearBottom(el) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= STICKY_THRESHOLD_PX;
+}
+
+export function attachStickyScroll(el) {
+  if (!el || sticky.has(el)) return;
+  const state = { pinned: true, raf: 0 };
+  const onScroll = () => {
+    state.pinned = isNearBottom(el);
+  };
+  const scrollToEnd = () => {
+    if (state.raf) return;
+    state.raf = requestAnimationFrame(() => {
+      state.raf = 0;
+      if (state.pinned) el.scrollTop = el.scrollHeight;
+    });
+  };
+  const observer = new MutationObserver(scrollToEnd);
+  observer.observe(el, { childList: true, subtree: true, characterData: true });
+  const resize = typeof ResizeObserver === "function" ? new ResizeObserver(scrollToEnd) : null;
+  resize?.observe(el);
+  el.addEventListener("scroll", onScroll, { passive: true });
+  sticky.set(el, { observer, resize, onScroll, state });
+  el.scrollTop = el.scrollHeight;
+}
+
+export function detachStickyScroll(el) {
+  const entry = el && sticky.get(el);
+  if (!entry) return;
+  entry.observer.disconnect();
+  entry.resize?.disconnect();
+  el.removeEventListener("scroll", entry.onScroll);
+  if (entry.state.raf) cancelAnimationFrame(entry.state.raf);
+  sticky.delete(el);
+}
+
+export function scrollToBottom(el) {
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+// ---------------------------------------------------------------------------- focus trap (mobile nav)
+
+let trap = null;
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function trapFocus(container) {
+  releaseFocus();
+  if (!container) return;
+  const previous = document.activeElement;
+  const onKey = (event) => {
+    if (event.key !== "Tab") return;
+    const items = Array.from(container.querySelectorAll(FOCUSABLE)).filter((n) => n.offsetParent !== null);
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  container.addEventListener("keydown", onKey);
+  trap = { container, onKey, previous };
+  const firstFocusable = container.querySelector(FOCUSABLE);
+  firstFocusable?.focus({ preventScroll: true });
+}
+
+export function releaseFocus() {
+  if (!trap) return;
+  trap.container.removeEventListener("keydown", trap.onKey);
+  const previous = trap.previous;
+  trap = null;
+  if (previous && typeof previous.focus === "function" && document.contains(previous)) previous.focus({ preventScroll: true });
+}
+
+export function focusElement(el) {
+  el?.focus?.({ preventScroll: false });
+}
+
+// ---------------------------------------------------------------------------- composer
+
+const composers = new WeakMap();
+
+function draftKey() {
+  return DRAFT_PREFIX + location.pathname;
+}
+
+function autosize(area) {
+  area.style.height = "auto";
+  area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+}
+
+/** Enter sends, Shift+Enter inserts a newline. Returns a restored draft (after an auto-update reload), if any. */
+export function bindComposer(area, dotnetRef) {
+  if (!area || composers.has(area)) return null;
+  const onKey = (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.altKey) return;
+    event.preventDefault();
+    if (!area.value.trim()) return;
+    dotnetRef?.invokeMethodAsync("SubmitFromKeyboard", area.value).catch(() => {});
+  };
+  const onInput = () => {
+    autosize(area);
+    try {
+      if (area.value) sessionStorage.setItem(draftKey(), area.value);
+      else sessionStorage.removeItem(draftKey());
+    } catch {
+      // Ignore storage failures.
+    }
+  };
+  area.addEventListener("keydown", onKey);
+  area.addEventListener("input", onInput);
+  composers.set(area, { onKey, onInput });
+  let draft = null;
+  try {
+    draft = sessionStorage.getItem(draftKey());
+  } catch {
+    draft = null;
+  }
+  requestAnimationFrame(() => autosize(area));
+  return draft;
+}
+
+export function unbindComposer(area) {
+  const entry = area && composers.get(area);
+  if (!entry) return;
+  area.removeEventListener("keydown", entry.onKey);
+  area.removeEventListener("input", entry.onInput);
+  composers.delete(area);
+}
+
+export function clearDraft() {
+  try {
+    sessionStorage.removeItem(draftKey());
+  } catch {
+    // Ignore storage failures.
+  }
+  document.querySelectorAll("[data-noe-composer] textarea").forEach((area) => {
+    area.style.height = "auto";
+  });
+}
+
+function saveComposerDrafts() {
+  document.querySelectorAll("[data-noe-composer] textarea").forEach((area) => {
+    if (!area.value) return;
+    try {
+      sessionStorage.setItem(draftKey(), area.value);
+    } catch {
+      // Ignore storage failures.
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------- voice bridge
+
+let voiceModule;
+let voiceSession = null;
+
+async function loadVoice() {
+  if (voiceModule !== undefined) return voiceModule;
+  try {
+    voiceModule = await import("/js/noe-voice.js");
+  } catch {
+    voiceModule = null;
+  }
+  return voiceModule;
+}
+
+function hasSpeechRecognition() {
+  return typeof window.SpeechRecognition === "function" || typeof window.webkitSpeechRecognition === "function";
+}
+
+export async function voiceProbe() {
+  const voice = await loadVoice();
+  let caps = null;
+  try {
+    caps = voice?.getBrowserCapabilities ? await voice.getBrowserCapabilities() : null;
+  } catch {
+    caps = null;
+  }
+  return {
+    speechRecognition: Boolean(caps?.speechRecognition ?? caps?.browserStt ?? hasSpeechRecognition()),
+    mediaRecorder: Boolean(caps?.mediaRecorder ?? typeof window.MediaRecorder === "function"),
+    secureContext: Boolean(window.isSecureContext),
+  };
+}
+
+function formatElapsed(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function startIndicators(session, meter, timer) {
+  const started = performance.now();
+  const tick = () => {
+    if (voiceSession !== session) return;
+    if (timer) timer.textContent = formatElapsed(performance.now() - started);
+    if (meter && session.analyser) {
+      const data = new Uint8Array(session.analyser.fftSize);
+      session.analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      session.level = Math.max(rms, session.level * 0.85);
+      const pct = Math.min(100, Math.round(session.level * 260));
+      meter.style.setProperty("--noe-level", `${pct}%`);
+      meter.setAttribute("aria-valuenow", String(pct));
+    } else if (meter && typeof session.level === "number") {
+      meter.style.setProperty("--noe-level", `${Math.min(100, Math.round(session.level * 100))}%`);
+    }
+    session.raf = requestAnimationFrame(tick);
+  };
+  session.raf = requestAnimationFrame(tick);
+  session.started = started;
+}
+
+function stopIndicators(session) {
+  if (session.raf) cancelAnimationFrame(session.raf);
+  session.meter?.style.removeProperty("--noe-level");
+  if (session.timer) session.timer.textContent = "";
+}
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    body,
+    credentials: "same-origin",
+    headers: { "X-Noe-Csrf": "1" },
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function normalizeResult(raw, tier, session) {
+  if (!raw) return { kind: "none", tier, error: "No audio was captured." };
+  if (raw.error) return { kind: "none", tier, error: String(raw.error) };
+  const text = raw.text ?? raw.transcript ?? null;
+  const snippet = raw.snippet ?? null;
+  let playbackUrl = raw.playbackUrl ?? snippet?.playbackUrl ?? null;
+  if (!playbackUrl && raw.blob instanceof Blob) playbackUrl = URL.createObjectURL(raw.blob);
+  const kind = raw.kind ?? (tier === 1 && playbackUrl ? "audio" : text ? "text" : "none");
+  return {
+    kind,
+    tier: Number(raw.tier ?? tier),
+    text,
+    playbackUrl,
+    snippetId: raw.snippetId ?? snippet?.snippetId ?? null,
+    mediaType: raw.mediaType ?? snippet?.mediaType ?? raw.blob?.type ?? null,
+    sizeBytes: Number(raw.sizeBytes ?? snippet?.sizeBytes ?? raw.blob?.size ?? 0),
+    durationSeconds: raw.durationSeconds ?? snippet?.durationSeconds ?? (session ? (performance.now() - session.started) / 1000 : null),
+    error: null,
+  };
+}
+
+async function startFallbackRecorder(session, options) {
+  if (options.tier === 2 && hasSpeechRecognition()) {
+    const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new Ctor();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = false;
+    recognition.continuous = true;
+    session.transcript = "";
+    recognition.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) session.transcript += event.results[i][0].transcript + " ";
+      }
+      session.level = 0.6;
+    };
+    recognition.onerror = (event) => {
+      session.error = event.error || "speech recognition failed";
+    };
+    session.recognition = recognition;
+    recognition.start();
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  session.stream = stream;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    session.audioContext = ctx;
+    session.analyser = analyser;
+  } catch {
+    session.analyser = null;
+  }
+  if (options.tier !== 2 && typeof window.MediaRecorder === "function") {
+    const recorder = new MediaRecorder(stream);
+    session.chunks = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data?.size) session.chunks.push(event.data);
+    };
+    session.recorder = recorder;
+    recorder.start(250);
+  }
+}
+
+async function stopFallbackRecorder(session, tier) {
+  let blob = null;
+  if (session.recorder && session.recorder.state !== "inactive") {
+    await new Promise((resolve) => {
+      session.recorder.addEventListener("stop", resolve, { once: true });
+      session.recorder.stop();
+    });
+    blob = new Blob(session.chunks ?? [], { type: session.recorder.mimeType || "audio/webm" });
+  }
+  if (session.recognition) {
+    await new Promise((resolve) => {
+      session.recognition.addEventListener("end", resolve, { once: true });
+      try {
+        session.recognition.stop();
+      } catch {
+        resolve();
+      }
+      setTimeout(resolve, 1500);
+    });
+  }
+  releaseMedia(session);
+  if (session.error) return { error: session.error };
+  if (tier === 2) return { kind: "text", text: (session.transcript ?? "").trim() };
+  if (!blob || blob.size === 0) return { error: "No audio was captured." };
+  if (session.maxBytes && blob.size > session.maxBytes) return { error: "Recording is too long; keep it shorter." };
+  const form = new FormData();
+  form.append("audio", blob, `voice-${Date.now()}.webm`);
+  if (session.threadId) form.append("threadId", session.threadId);
+  if (tier === 1) {
+    try {
+      const snippet = await postJson("/api/voice/snippets", form);
+      return { kind: "audio", snippet, blob };
+    } catch {
+      return { kind: "audio", blob };
+    }
+  }
+  const result = await postJson("/api/voice/transcribe", form);
+  return { kind: "text", text: result?.text ?? "" };
+}
+
+function releaseMedia(session) {
+  session.stream?.getTracks().forEach((track) => track.stop());
+  session.audioContext?.close().catch(() => {});
+  session.stream = null;
+  session.audioContext = null;
+}
+
+export async function voiceStart(dotnetRef, options) {
+  if (voiceSession) await voiceCancel();
+  const opts = options ?? {};
+  const tier = Number(opts.tier ?? 0);
+  if (tier < 1 || tier > 3) return false;
+  const session = { tier, dotnetRef, meter: opts.meter ?? null, timer: opts.timer ?? null, level: 0, maxBytes: opts.maxBytes, threadId: opts.threadId };
+  voiceSession = session;
+  try {
+    const voice = await loadVoice();
+    if (voice?.startRecording) {
+      session.external = true;
+      await voice.startRecording({
+        tier,
+        threadId: opts.threadId,
+        maxBytes: opts.maxBytes,
+        onLevel: (rms) => {
+          session.level = Number(rms) || 0;
+        },
+        onEnd: (raw) => {
+          if (voiceSession !== session) return;
+          stopIndicators(session);
+          voiceSession = null;
+          dotnetRef?.invokeMethodAsync("OnVoiceEnded", normalizeResult(raw, tier, session)).catch(() => {});
+        },
+      });
+    } else {
+      await startFallbackRecorder(session, { tier });
+    }
+    startIndicators(session, session.meter, session.timer);
+    return true;
+  } catch {
+    releaseMedia(session);
+    voiceSession = null;
+    return false;
+  }
+}
+
+export async function voiceStop() {
+  const session = voiceSession;
+  if (!session) return null;
+  voiceSession = null;
+  stopIndicators(session);
+  try {
+    if (session.external) {
+      const voice = await loadVoice();
+      return normalizeResult(await voice.stopRecording(), session.tier, session);
+    }
+    return normalizeResult(await stopFallbackRecorder(session, session.tier), session.tier, session);
+  } catch (error) {
+    releaseMedia(session);
+    return { kind: "none", tier: session.tier, error: String(error?.message ?? error ?? "Voice input failed") };
+  }
+}
+
+export async function voiceCancel() {
+  const session = voiceSession;
+  voiceSession = null;
+  if (!session) return;
+  stopIndicators(session);
+  try {
+    if (session.external) {
+      const voice = await loadVoice();
+      await voice?.cancelRecording?.();
+    } else {
+      if (session.recorder && session.recorder.state !== "inactive") session.recorder.stop();
+      session.recognition?.abort?.();
+    }
+  } catch {
+    // Cancellation is best effort.
+  }
+  releaseMedia(session);
+}
+
+// ---------------------------------------------------------------------------- reconnect modal
+
+function wireReconnectModal() {
+  const modal = document.getElementById("components-reconnect-modal");
+  if (!modal || modal.dataset.noeWired) return;
+  modal.dataset.noeWired = "true";
+  modal.addEventListener("components-reconnect-state-changed", (event) => {
+    const state = event.detail?.state ?? "hide";
+    modal.dataset.state = state;
+    if (state === "hide" || state === "resumed") {
+      if (modal.open) modal.close();
+      checkVersion("reconnect");
+    } else if (!modal.open && typeof modal.showModal === "function") {
+      modal.showModal();
+    }
+  });
+  modal.addEventListener("click", async (event) => {
+    const action = event.target?.closest?.("[data-noe-reconnect]")?.getAttribute("data-noe-reconnect");
+    if (!action) return;
+    const blazor = window.Blazor;
+    try {
+      if (action === "retry" && blazor?.reconnect) {
+        const ok = await blazor.reconnect();
+        if (!ok && blazor.resumeCircuit) await blazor.resumeCircuit();
+      } else if (action === "resume" && blazor?.resumeCircuit) {
+        const ok = await blazor.resumeCircuit();
+        if (!ok) location.reload();
+      } else {
+        saveComposerDrafts();
+        location.reload();
+      }
+    } catch {
+      saveComposerDrafts();
+      location.reload();
+    }
+  });
+  modal.addEventListener("cancel", (event) => event.preventDefault());
+}
+
+// ---------------------------------------------------------------------------- auto-refresh on new build
+
+let checking = false;
+let reloading = false;
+
+function pageVersion() {
+  return document.querySelector('meta[name="noe-build-version"]')?.getAttribute("content") ?? "";
+}
+
+function showUpdateBanner() {
+  const banner = document.getElementById("noe-update-banner");
+  if (banner) banner.hidden = false;
+}
+
+function reloadForUpdate() {
+  if (reloading) return;
+  reloading = true;
+  saveComposerDrafts();
+  showUpdateBanner();
+  setTimeout(() => location.reload(), 600);
+}
+
+export async function checkVersion(reason = "poll") {
+  const current = pageVersion();
+  if (!current || checking || reloading || !navigator.onLine) return false;
+  checking = true;
+  try {
+    const response = await fetch(VERSION_ENDPOINT, { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!response.ok) return false;
+    const data = await response.json();
+    const version = data?.version ? String(data.version) : "";
+    if (version && version !== current) {
+      document.dispatchEvent(new CustomEvent("noe:update", { detail: { from: current, to: version, reason } }));
+      reloadForUpdate();
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    checking = false;
+  }
+}
+
+function startVersionWatcher() {
+  if (!pageVersion()) return;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkVersion("visible");
+  });
+  window.addEventListener("online", () => checkVersion("online"));
+  setInterval(() => {
+    if (document.visibilityState === "visible") checkVersion("poll");
+  }, VERSION_POLL_MS);
+}
+
+// ---------------------------------------------------------------------------- PWA
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    // Only reload when a new build takes over an already-controlled page (not on first install).
+    if (hadController) reloadForUpdate();
+  });
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------- boot
+
+function boot() {
+  applyStoredTheme();
+  wireReconnectModal();
+  startVersionWatcher();
+  registerServiceWorker();
+  if (!keyHandlerInstalled) {
+    document.addEventListener("keydown", onGlobalKeyDown);
+    keyHandlerInstalled = true;
+  }
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+}

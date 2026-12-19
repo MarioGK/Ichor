@@ -1,0 +1,197 @@
+@* Live Mission Checklist (numbered steps, no columns): slim sticky progress header + expandable / dockable panel with numbered
+   Missions, live 1-line worker heartbeats, flat Up Next todos, collapsed Completed and the attached repositories. *@
+<section class="noe-checklist @(Docked ? "noe-checklist--docked" : null)" data-noe-checklist data-expanded="@(_expanded ? "true" : "false")"
+         aria-labelledby="noe-checklist-title">
+    <header class="noe-checklist__head">
+        <button type="button" class="noe-checklist__toggle noe-blz-touch" aria-expanded="@(_expanded ? "true" : "false")"
+                aria-controls="noe-checklist-panel" @onclick="ToggleExpanded">
+            <span id="noe-checklist-title" class="noe-checklist__title">Mission checklist</span>
+            <span class="noe-checklist__summary noe-num">@View.Summary</span>
+            <span class="noe-checklist__chevron" aria-hidden="true"></span>
+        </button>
+        <div class="noe-checklist__progress" role="progressbar" aria-label="Checklist progress"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="@View.ProgressPercent">
+            <span class="noe-checklist__bar" style="@($"width:{View.ProgressPercent}%")"></span>
+        </div>
+        @if (OnDock.HasDelegate)
+        {
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-checklist__dock"
+                    aria-label="@(Docked ? "Undock checklist" : "Dock checklist to the right panel")" @onclick="() => OnDock.InvokeAsync(!Docked)">
+                <NoeIcon Name="panel-right" Size="NoeSize.Sm" />
+            </button>
+        }
+    </header>
+
+    @if (_expanded)
+    {
+        <div id="noe-checklist-panel" class="noe-checklist__panel">
+            @if (View.TotalCount == 0)
+            {
+                <p class="noe-checklist__empty">Nothing planned yet. Tell the Project Bot what you want done, or add a quick todo below.</p>
+            }
+
+            @foreach (var mission in View.Missions)
+            {
+                var showDone = _showCompleted;
+                var hiddenDone = showDone ? 0 : mission.DoneCount;
+                <article class="noe-mission" data-mission-id="@mission.MissionId" @key="mission.MissionId">
+                    <header class="noe-mission__head">
+                        <h3 class="noe-mission__title">@mission.Title</h3>
+                        <span class="noe-mission__count noe-num">@mission.DoneCount/@mission.Total</span>
+                    </header>
+                    <div class="noe-mission__progress" aria-hidden="true"><span style="@($"width:{mission.ProgressPercent}%")"></span></div>
+                    <ol class="noe-mission__steps" role="list">
+                        @for (var i = 0; i < mission.Steps.Count; i++)
+                        {
+                            var step = mission.Steps[i];
+                            var number = i + 1;
+                            if (step.Status == WorkItemStatus.Done && !showDone)
+                                continue;
+                            <ChecklistStep Item="step" Number="number" ProjectSlug="@Slug" OnApprove="ApproveAsync" OnToggleDone="ToggleDoneAsync" Now="Now" />
+                        }
+                    </ol>
+                    @if (hiddenDone > 0)
+                    {
+                        <button type="button" class="noe-mission__donecollapsed" @onclick="() => _showCompleted = true">
+                            <span class="noe-mstep__box" data-state="done" aria-hidden="true">✓</span>
+                            @hiddenDone @(hiddenDone == 1 ? "step" : "steps") done
+                        </button>
+                    }
+                </article>
+            }
+
+            <section class="noe-upnext" aria-labelledby="noe-upnext-title">
+                <h3 id="noe-upnext-title" class="noe-upnext__title">Up next</h3>
+                @if (View.UpNext.Count > 0)
+                {
+                    <ul class="noe-upnext__list" role="list">
+                        @foreach (var item in View.UpNext)
+                        {
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="ApproveAsync" OnToggleDone="ToggleDoneAsync" Now="Now" @key="item.WorkItemId" />
+                        }
+                    </ul>
+                }
+                <form class="noe-upnext__add" @onsubmit="AddTodoAsync" @onsubmit:preventDefault>
+                    <label class="noe-sr-only" for="noe-upnext-input">Quick todo</label>
+                    <input id="noe-upnext-input" class="noe-input" placeholder="Add a quick todo…" maxlength="200" autocomplete="off"
+                           @bind="_todo" @bind:event="oninput" />
+                    <button type="submit" class="noe-btn noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_todo)">Add</button>
+                </form>
+            </section>
+
+            @if (View.Completed.Count > 0)
+            {
+                <button type="button" class="noe-checklist__completed noe-blz-touch" aria-expanded="@(_showCompleted ? "true" : "false")"
+                        @onclick="() => _showCompleted = !_showCompleted">
+                    @(_showCompleted ? "Hide completed" : $"Show completed ({View.Completed.Count})")
+                </button>
+                @if (_showCompleted)
+                {
+                    <ul class="noe-upnext__list noe-upnext__list--done" role="list" aria-label="Completed">
+                        @foreach (var item in View.Completed.Where(static c => string.IsNullOrWhiteSpace(c.MissionId)))
+                        {
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnToggleDone="ToggleDoneAsync" Now="Now" @key="item.WorkItemId" />
+                        }
+                    </ul>
+                }
+            }
+
+            <section class="noe-repos" aria-labelledby="noe-repos-title">
+                <h3 id="noe-repos-title" class="noe-upnext__title">Project repositories</h3>
+                <ul class="noe-repos__strip" role="list">
+                    @foreach (var repo in Repositories)
+                    {
+                        <li class="noe-repos__chip" title="@repo.LocalPath" @key="repo.RepoId">
+                            <NoeIcon Name="git-branch" Size="NoeSize.Xs" />
+                            <span class="noe-blz-mono">@repo.Alias</span>
+                            <span class="noe-repos__branch noe-blz-mono">@repo.DefaultBranch</span>
+                            @if (repo.IsPrimary)
+                            {
+                                <span class="noe-repos__primary">primary</span>
+                            }
+                        </li>
+                    }
+                    <li>
+                        <button type="button" class="noe-repos__add noe-blz-touch" aria-expanded="@(_attachOpen ? "true" : "false")"
+                                @onclick="() => _attachOpen = !_attachOpen">+ Attach repo</button>
+                    </li>
+                </ul>
+                @if (_attachOpen)
+                {
+                    <form class="noe-repos__form" @onsubmit="AttachAsync" @onsubmit:preventDefault>
+                        <input class="noe-input noe-blz-mono" aria-label="Alias" placeholder="alias" required maxlength="40" @bind="_alias" />
+                        <input class="noe-input noe-blz-mono" aria-label="Local path" placeholder="/srv/git/repo" required @bind="_path" />
+                        <input class="noe-input noe-blz-mono" aria-label="Branch" placeholder="main" @bind="_branch" />
+                        <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch">Attach</button>
+                    </form>
+                }
+            </section>
+        </div>
+    }
+</section>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Workboard, NoeStateArea.Navigation };
+
+    private bool _expanded;
+    private bool _showCompleted;
+    private bool _attachOpen;
+    private string _todo = string.Empty;
+    private string _alias = string.Empty;
+    private string _path = string.Empty;
+    private string _branch = "main";
+    private bool _initialized;
+
+    /// <summary>Explicit snapshot (tests / previews); defaults to the focused Project's live workboard.</summary>
+    [Parameter] public WorkboardSnapshot? Snapshot { get; set; }
+    [Parameter] public bool Expanded { get; set; }
+    [Parameter] public bool Docked { get; set; }
+    [Parameter] public EventCallback<bool> OnDock { get; set; }
+    [Parameter] public DateTimeOffset? Clock { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private WorkboardSnapshot? Source => Snapshot ?? State.Workboard;
+
+    private NoeChecklistView View => Snapshot is not null ? NoeMissionChecklist.Build(Snapshot) : State.Checklist;
+
+    private IReadOnlyList<ProjectRepoSummary> Repositories => Source?.Repositories ?? [];
+
+    private string Slug => Source?.ProjectSlug ?? State.FocusedProject?.Slug ?? string.Empty;
+
+    private DateTimeOffset Now => Clock ?? DateTimeOffset.UtcNow;
+
+    protected override void OnParametersSet()
+    {
+        if (!_initialized)
+        {
+            _expanded = Expanded || Docked;
+            _initialized = true;
+        }
+    }
+
+    private void ToggleExpanded() => _expanded = !_expanded;
+
+    private Task ApproveAsync(WorkItemSummary item) => State.ApproveWorkItemAsync(item.WorkItemId);
+
+    private Task ToggleDoneAsync(WorkItemSummary item) => State.SetWorkItemDoneAsync(item.WorkItemId, item.Status != WorkItemStatus.Done);
+
+    private async Task AddTodoAsync()
+    {
+        var title = _todo;
+        _todo = string.Empty;
+        await State.AddTodoAsync(title);
+    }
+
+    private async Task AttachAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_alias) || string.IsNullOrWhiteSpace(_path))
+            return;
+
+        await State.AttachRepositoryAsync(new AttachProjectRepoRequest(_alias.Trim(), _path.Trim(),
+            DefaultBranch: string.IsNullOrWhiteSpace(_branch) ? "main" : _branch.Trim(), IsPrimary: Repositories.Count == 0));
+        _alias = _path = string.Empty;
+        _branch = "main";
+        _attachOpen = false;
+    }
+}

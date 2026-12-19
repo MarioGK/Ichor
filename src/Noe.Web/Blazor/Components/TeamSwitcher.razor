@@ -1,0 +1,109 @@
+@* Team Switcher: switch teams, create a team, see the active team's default model / provider. *@
+<div class="noe-team" data-open="@(_open ? "true" : "false")">
+    <button type="button" class="noe-team__current noe-blz-touch" aria-haspopup="listbox" aria-expanded="@(_open ? "true" : "false")"
+            aria-controls="noe-team-list" @onclick="Toggle">
+        <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(Current?.Name ?? State.Catalog?.TeamName ?? "Team")</span>
+        <span class="noe-team__text">
+            <span class="noe-team__name">@(Current?.Name ?? State.Catalog?.TeamName ?? "No team")</span>
+            <span class="noe-team__model" title="Team default model">
+                @if (DefaultModel is { } model)
+                {
+                    <span class="noe-team__provider">@model.Provider</span>
+                    <span class="noe-blz-mono">@model.Model</span>
+                }
+                else
+                {
+                    <span>No default model</span>
+                }
+            </span>
+        </span>
+        <span class="noe-team__chevron" aria-hidden="true"></span>
+    </button>
+
+    @if (_open)
+    {
+        <div class="noe-team__popover" role="dialog" aria-label="Switch team">
+            <ul id="noe-team-list" class="noe-team__list" role="listbox" aria-label="Teams">
+                @foreach (var team in State.Teams)
+                {
+                    <li role="option" aria-selected="@(team.IsCurrent ? "true" : "false")">
+                        <button type="button" class="noe-team__option noe-blz-touch @(team.IsCurrent ? "is-current" : null)"
+                                @onclick="() => SwitchAsync(team.TeamId)">
+                            <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
+                            <span class="noe-team__text">
+                                <span class="noe-team__name">@team.Name</span>
+                                <span class="noe-team__model">
+                                    @team.ProjectCount @(team.ProjectCount == 1 ? "project" : "projects") ·
+                                    @team.SubscriptionCount @(team.SubscriptionCount == 1 ? "subscription" : "subscriptions") ·
+                                    @team.MyRole
+                                </span>
+                            </span>
+                            @if (team.IsCurrent)
+                            {
+                                <NoeIcon Name="check" Size="NoeSize.Sm" AriaLabel="Current team" />
+                            }
+                        </button>
+                    </li>
+                }
+            </ul>
+            <form class="noe-team__create" @onsubmit="CreateAsync" @onsubmit:preventDefault>
+                <label class="noe-sr-only" for="noe-team-new">New team name</label>
+                <input id="noe-team-new" class="noe-input" placeholder="New team name" autocomplete="off" maxlength="80"
+                       @bind="_newTeam" @bind:event="oninput" />
+                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newTeam)">
+                    <NoeIcon Name="plus" Size="NoeSize.Sm" />Create
+                </button>
+            </form>
+            <a class="noe-team__manage" href="/settings/team">Manage subscriptions &amp; models</a>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Teams, NoeStateArea.Shell };
+
+    private bool _open;
+    private string _newTeam = string.Empty;
+
+    /// <summary>Render the team list expanded (tests, Settings).</summary>
+    [Parameter] public bool InitiallyOpen { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private TeamSummaryDto? Current => State.CurrentTeam;
+
+    private (string Provider, string Model)? DefaultModel
+    {
+        get
+        {
+            var provider = State.Catalog?.DefaultProviderKey ?? Current?.DefaultProviderKey;
+            var model = State.Catalog?.DefaultModelId ?? Current?.DefaultModelId;
+            return model is null ? null : (provider ?? "default", model);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (InitiallyOpen)
+            _open = true;
+    }
+
+    private void Toggle() => _open = !_open;
+
+    private async Task SwitchAsync(WorkspaceId teamId)
+    {
+        _open = false;
+        await State.SwitchTeamAsync(teamId);
+    }
+
+    private async Task CreateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newTeam))
+            return;
+
+        var name = _newTeam;
+        _newTeam = string.Empty;
+        _open = false;
+        await State.CreateTeamAsync(name);
+    }
+}

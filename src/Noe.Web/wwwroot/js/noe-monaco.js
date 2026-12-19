@@ -1,0 +1,469 @@
+// Self-hosted Monaco Editor 0.58.0 bridge for Blazor (ES module). Loads the AMD build from /vendor/monaco/vs
+// (zero CDN), defines the noe-oled / noe-light themes (JetBrains Mono, blue / teal / amber / emerald syntax, no
+// violet), and exposes editor, diff editor and colorize helpers with Ctrl+S save, word wrap, dirty tracking,
+// automatic theme sync, ResizeObserver layout and clean disposal.
+
+const VS_BASE = "/vendor/monaco/vs";
+const FONT_FAMILY = '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace';
+const LANGUAGES = new Set([
+  "csharp", "markdown", "razor", "json", "yaml", "typescript", "javascript", "sql", "shell", "dockerfile", "css", "html", "plaintext",
+]);
+
+let monacoPromise = null;
+let themesDefined = false;
+let themeObserver = null;
+let nextId = 1;
+const editors = new Map();
+const diffs = new Map();
+const colorized = new WeakMap();
+
+function language(id) {
+  const value = String(id ?? "plaintext").toLowerCase();
+  return LANGUAGES.has(value) ? value : "plaintext";
+}
+
+function themeName(theme) {
+  return theme === "light" ? "noe-light" : "noe-oled";
+}
+
+function currentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "oled";
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-noe-monaco-loader]`);
+    if (existing) {
+      if (typeof window.require?.config === "function") resolve();
+      else existing.addEventListener("load", () => resolve(), { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.dataset.noeMonacoLoader = "true";
+    script.addEventListener("load", () => resolve(), { once: true });
+    script.addEventListener("error", () => reject(new Error("Monaco loader failed to load")), { once: true });
+    document.head.appendChild(script);
+  });
+}
+
+/** Loads Monaco once from the vendored AMD build. Resolves to window.monaco. */
+export function ensureMonaco() {
+  if (window.monaco?.editor) {
+    defineThemes(window.monaco);
+    return Promise.resolve(window.monaco);
+  }
+  if (monacoPromise) return monacoPromise;
+  // Workers stay same-origin. editor.main.js installs its own local blob-wrapped worker factory on load; this
+  // environment is the pre-load fallback and keeps every URL under /vendor/monaco/vs.
+  window.MonacoEnvironment = window.MonacoEnvironment ?? {
+    baseUrl: VS_BASE,
+    getWorkerUrl: () => `${VS_BASE}/assets/editor.worker-Dpo8bqBT.js`,
+  };
+  monacoPromise = loadScript(`${VS_BASE}/loader.js`)
+    .then(
+      () =>
+        new Promise((resolve, reject) => {
+          const amdRequire = window.require;
+          amdRequire.config({ paths: { vs: VS_BASE } });
+          amdRequire(["vs/editor/editor.main"], () => {
+            const monaco = window.monaco;
+            if (!monaco?.editor) {
+              reject(new Error("Monaco did not initialize"));
+              return;
+            }
+            defineThemes(monaco);
+            // colorize() relies on the active theme's token stylesheet, so install it before first use.
+            monaco.editor.setTheme(themeName(currentTheme()));
+            watchTheme(monaco);
+            resolve(monaco);
+          }, reject);
+        }),
+    )
+    .catch((error) => {
+      monacoPromise = null;
+      throw error;
+    });
+  return monacoPromise;
+}
+
+function defineThemes(monaco) {
+  if (themesDefined) return;
+  themesDefined = true;
+  // OLED: true-black canvas, crisp blue keywords, teal types, amber strings, emerald numbers. Hues 270-330 banned.
+  monaco.editor.defineTheme("noe-oled", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "ededed", background: "000000" },
+      { token: "comment", foreground: "6e7681", fontStyle: "italic" },
+      { token: "keyword", foreground: "3d9cff" },
+      { token: "keyword.flow", foreground: "3d9cff" },
+      { token: "keyword.control", foreground: "3d9cff" },
+      { token: "keyword.json", foreground: "3d9cff" },
+      { token: "keyword.md", foreground: "3d9cff", fontStyle: "bold" },
+      { token: "storage", foreground: "3d9cff" },
+      { token: "type", foreground: "2dd4bf" },
+      { token: "type.identifier", foreground: "2dd4bf" },
+      { token: "namespace", foreground: "5eead4" },
+      { token: "identifier", foreground: "ededed" },
+      { token: "function", foreground: "7cc4ff" },
+      { token: "string", foreground: "f5a524" },
+      { token: "string.escape", foreground: "ffc56b" },
+      { token: "string.link", foreground: "22d3ee", fontStyle: "underline" },
+      { token: "string.key.json", foreground: "7cc4ff" },
+      { token: "string.value.json", foreground: "f5a524" },
+      { token: "number", foreground: "2ee59d" },
+      { token: "constant", foreground: "2ee59d" },
+      { token: "regexp", foreground: "ff8a3d" },
+      { token: "annotation", foreground: "22d3ee" },
+      { token: "attribute.name", foreground: "22d3ee" },
+      { token: "attribute.value", foreground: "f5a524" },
+      { token: "tag", foreground: "3d9cff" },
+      { token: "metatag", foreground: "22d3ee" },
+      { token: "delimiter", foreground: "9a9a9a" },
+      { token: "delimiter.bracket", foreground: "b5b5b5" },
+      { token: "operator", foreground: "b5b5b5" },
+      { token: "predefined", foreground: "2dd4bf" },
+      { token: "variable", foreground: "a3e635" },
+      { token: "variable.predefined", foreground: "2dd4bf" },
+      { token: "emphasis", fontStyle: "italic" },
+      { token: "strong", fontStyle: "bold" },
+      { token: "header", foreground: "3d9cff", fontStyle: "bold" },
+      { token: "invalid", foreground: "ff4f5e" },
+    ],
+    colors: {
+      "editor.background": "#000000",
+      "editor.foreground": "#ededed",
+      "editorLineNumber.foreground": "#4a4a4a",
+      "editorLineNumber.activeForeground": "#9a9a9a",
+      "editorCursor.foreground": "#3d9cff",
+      "editor.selectionBackground": "#3d9cff40",
+      "editor.inactiveSelectionBackground": "#3d9cff22",
+      "editor.lineHighlightBackground": "#0b0b0b",
+      "editor.lineHighlightBorder": "#00000000",
+      "editorIndentGuide.background1": "#161616",
+      "editorIndentGuide.activeBackground1": "#2a2a2a",
+      "editorWhitespace.foreground": "#2a2a2a",
+      "editorWidget.background": "#101010",
+      "editorWidget.border": "#2a2a2a",
+      "editorSuggestWidget.background": "#101010",
+      "editorSuggestWidget.border": "#2a2a2a",
+      "editorSuggestWidget.selectedBackground": "#3d9cff2e",
+      "editorHoverWidget.background": "#101010",
+      "editorHoverWidget.border": "#2a2a2a",
+      "editorGutter.background": "#000000",
+      "editorBracketMatch.background": "#3d9cff26",
+      "editorBracketMatch.border": "#3d9cff",
+      "editorBracketHighlight.foreground1": "#3d9cff",
+      "editorBracketHighlight.foreground2": "#f5a524",
+      "editorBracketHighlight.foreground3": "#2ee59d",
+      "editorBracketHighlight.foreground4": "#22d3ee",
+      "editorBracketHighlight.foreground5": "#ff8a3d",
+      "editorBracketHighlight.foreground6": "#a3e635",
+      "minimap.background": "#000000",
+      "scrollbarSlider.background": "#26262680",
+      "scrollbarSlider.hoverBackground": "#3a3a3a99",
+      "scrollbarSlider.activeBackground": "#3a3a3acc",
+      "diffEditor.insertedTextBackground": "#2ee59d26",
+      "diffEditor.removedTextBackground": "#ff4f5e26",
+      "diffEditor.insertedLineBackground": "#2ee59d12",
+      "diffEditor.removedLineBackground": "#ff4f5e12",
+      "diffEditor.diagonalFill": "#1f1f1f",
+      "focusBorder": "#3d9cff",
+    },
+  });
+  monaco.editor.defineTheme("noe-light", {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "111111", background: "ffffff" },
+      { token: "comment", foreground: "6a737d", fontStyle: "italic" },
+      { token: "keyword", foreground: "0960bd" },
+      { token: "keyword.flow", foreground: "0960bd" },
+      { token: "keyword.control", foreground: "0960bd" },
+      { token: "keyword.json", foreground: "0960bd" },
+      { token: "keyword.md", foreground: "0960bd", fontStyle: "bold" },
+      { token: "storage", foreground: "0960bd" },
+      { token: "type", foreground: "0b6b84" },
+      { token: "type.identifier", foreground: "0b6b84" },
+      { token: "namespace", foreground: "0b6b84" },
+      { token: "identifier", foreground: "111111" },
+      { token: "function", foreground: "2453bc" },
+      { token: "string", foreground: "925600" },
+      { token: "string.escape", foreground: "b33b0a" },
+      { token: "string.link", foreground: "0b6b84", fontStyle: "underline" },
+      { token: "string.key.json", foreground: "2453bc" },
+      { token: "string.value.json", foreground: "925600" },
+      { token: "number", foreground: "087246" },
+      { token: "constant", foreground: "087246" },
+      { token: "regexp", foreground: "b33b0a" },
+      { token: "annotation", foreground: "0b6b84" },
+      { token: "attribute.name", foreground: "0b6b84" },
+      { token: "attribute.value", foreground: "925600" },
+      { token: "tag", foreground: "0960bd" },
+      { token: "metatag", foreground: "0b6b84" },
+      { token: "delimiter", foreground: "555555" },
+      { token: "operator", foreground: "555555" },
+      { token: "predefined", foreground: "0b6b84" },
+      { token: "variable", foreground: "3f6a0b" },
+      { token: "variable.predefined", foreground: "0b6b84" },
+      { token: "emphasis", fontStyle: "italic" },
+      { token: "strong", fontStyle: "bold" },
+      { token: "header", foreground: "0960bd", fontStyle: "bold" },
+      { token: "invalid", foreground: "bd1b2e" },
+    ],
+    colors: {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#111111",
+      "editorLineNumber.foreground": "#9a9a9a",
+      "editorLineNumber.activeForeground": "#555555",
+      "editorCursor.foreground": "#0960bd",
+      "editor.selectionBackground": "#0960bd2e",
+      "editor.inactiveSelectionBackground": "#0960bd1a",
+      "editor.lineHighlightBackground": "#f6f6f6",
+      "editor.lineHighlightBorder": "#00000000",
+      "editorWidget.background": "#fafafa",
+      "editorWidget.border": "#d4d4d4",
+      "editorBracketHighlight.foreground1": "#0960bd",
+      "editorBracketHighlight.foreground2": "#925600",
+      "editorBracketHighlight.foreground3": "#087246",
+      "editorBracketHighlight.foreground4": "#0b6b84",
+      "editorBracketHighlight.foreground5": "#b33b0a",
+      "editorBracketHighlight.foreground6": "#3f6a0b",
+      "diffEditor.insertedTextBackground": "#08724622",
+      "diffEditor.removedTextBackground": "#bd1b2e22",
+      "diffEditor.insertedLineBackground": "#0872460f",
+      "diffEditor.removedLineBackground": "#bd1b2e0f",
+      "focusBorder": "#0960bd",
+    },
+  });
+}
+
+function watchTheme(monaco) {
+  if (themeObserver) return;
+  themeObserver = new MutationObserver(() => monaco.editor.setTheme(themeName(currentTheme())));
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+}
+
+function baseOptions(opts) {
+  return {
+    theme: themeName(opts.theme ?? currentTheme()),
+    fontFamily: FONT_FAMILY,
+    fontSize: 13,
+    lineHeight: 20,
+    fontLigatures: true,
+    automaticLayout: false,
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    smoothScrolling: true,
+    renderLineHighlight: "line",
+    bracketPairColorization: { enabled: true },
+    guides: { bracketPairs: false, indentation: true },
+    padding: { top: 10, bottom: 10 },
+    tabSize: 4,
+    wordWrap: opts.wordWrap ? "on" : "off",
+    readOnly: Boolean(opts.readOnly),
+    ariaLabel: opts.ariaLabel ?? "Code editor",
+    stickyScroll: { enabled: false },
+    fixedOverflowWidgets: true,
+  };
+}
+
+function observeSize(host, layout) {
+  if (typeof ResizeObserver !== "function") return null;
+  let raf = 0;
+  const observer = new ResizeObserver(() => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      layout();
+    });
+  });
+  observer.observe(host);
+  return observer;
+}
+
+/** Creates an editor in an empty, JS-owned host element. Returns an editor id or null when Monaco is unavailable. */
+export async function createEditor(host, dotnetRef, options) {
+  if (!host) return null;
+  const opts = options ?? {};
+  let monaco;
+  try {
+    monaco = await ensureMonaco();
+  } catch {
+    return null;
+  }
+  const lang = language(opts.language);
+  const model = monaco.editor.createModel(String(opts.value ?? ""), lang);
+  const editor = monaco.editor.create(host, { ...baseOptions(opts), model });
+  const id = `noe-ed-${nextId++}`;
+  const entry = { editor, model, dotnetRef, savedVersion: model.getAlternativeVersionId(), dirty: false, wordWrap: Boolean(opts.wordWrap) };
+  entry.resize = observeSize(host, () => editor.layout());
+  entry.change = model.onDidChangeContent(() => {
+    const dirty = model.getAlternativeVersionId() !== entry.savedVersion;
+    if (dirty !== entry.dirty) {
+      entry.dirty = dirty;
+      dotnetRef?.invokeMethodAsync("OnMonacoDirty", dirty).catch(() => {});
+    }
+  });
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+    if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
+    dotnetRef?.invokeMethodAsync("OnMonacoSave", model.getValue()).catch(() => {});
+  });
+  editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => setWordWrap(id, !entry.wordWrap));
+  editors.set(id, entry);
+  editor.layout();
+  return id;
+}
+
+export function getValue(id) {
+  return editors.get(id)?.model.getValue() ?? null;
+}
+
+export function setValue(id, value) {
+  const entry = editors.get(id);
+  if (!entry) return;
+  const text = String(value ?? "");
+  if (entry.model.getValue() !== text) entry.model.setValue(text);
+  markSaved(id);
+}
+
+export function markSaved(id) {
+  const entry = editors.get(id);
+  if (!entry) return;
+  entry.savedVersion = entry.model.getAlternativeVersionId();
+  if (entry.dirty) {
+    entry.dirty = false;
+    entry.dotnetRef?.invokeMethodAsync("OnMonacoDirty", false).catch(() => {});
+  }
+}
+
+export function setLanguage(id, lang) {
+  const entry = editors.get(id);
+  if (entry && window.monaco) window.monaco.editor.setModelLanguage(entry.model, language(lang));
+}
+
+export function setWordWrap(id, enabled) {
+  const entry = editors.get(id);
+  if (!entry) return;
+  entry.wordWrap = Boolean(enabled);
+  entry.editor.updateOptions({ wordWrap: entry.wordWrap ? "on" : "off" });
+}
+
+export function setReadOnly(id, readOnly) {
+  editors.get(id)?.editor.updateOptions({ readOnly: Boolean(readOnly) });
+}
+
+export function focus(id) {
+  editors.get(id)?.editor.focus();
+}
+
+export function setTheme(theme) {
+  window.monaco?.editor.setTheme(themeName(theme === "light" ? "light" : "oled"));
+}
+
+export function dispose(id) {
+  const entry = editors.get(id);
+  if (!entry) return;
+  editors.delete(id);
+  entry.resize?.disconnect();
+  entry.change?.dispose();
+  entry.editor.dispose();
+  entry.model.dispose();
+}
+
+// ---------------------------------------------------------------------------- diff editor
+
+/** Creates a DiffEditor (side-by-side or inline) with full syntax highlighting. Returns a diff id or null. */
+export async function createDiffEditor(host, options) {
+  if (!host) return null;
+  const opts = options ?? {};
+  let monaco;
+  try {
+    monaco = await ensureMonaco();
+  } catch {
+    return null;
+  }
+  const lang = language(opts.language);
+  const original = monaco.editor.createModel(String(opts.original ?? ""), lang);
+  const modified = monaco.editor.createModel(String(opts.modified ?? ""), lang);
+  const editor = monaco.editor.createDiffEditor(host, {
+    ...baseOptions({ ...opts, readOnly: opts.readOnly !== false }),
+    renderSideBySide: opts.renderSideBySide !== false,
+    useInlineViewWhenSpaceIsLimited: true,
+    renderOverviewRuler: true,
+    originalEditable: false,
+    enableSplitViewResizing: true,
+    hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 6 },
+  });
+  editor.setModel({ original, modified });
+  const id = `noe-diff-${nextId++}`;
+  const entry = { editor, original, modified };
+  entry.resize = observeSize(host, () => editor.layout());
+  diffs.set(id, entry);
+  editor.layout();
+  return id;
+}
+
+export function updateDiff(id, originalText, modifiedText, lang) {
+  const entry = diffs.get(id);
+  if (!entry || !window.monaco) return;
+  const resolved = language(lang);
+  window.monaco.editor.setModelLanguage(entry.original, resolved);
+  window.monaco.editor.setModelLanguage(entry.modified, resolved);
+  if (entry.original.getValue() !== originalText) entry.original.setValue(String(originalText ?? ""));
+  if (entry.modified.getValue() !== modifiedText) entry.modified.setValue(String(modifiedText ?? ""));
+}
+
+export function setDiffLayout(id, sideBySide) {
+  diffs.get(id)?.editor.updateOptions({ renderSideBySide: Boolean(sideBySide) });
+}
+
+export function disposeDiff(id) {
+  const entry = diffs.get(id);
+  if (!entry) return;
+  diffs.delete(id);
+  entry.resize?.disconnect();
+  entry.editor.dispose();
+  entry.original.dispose();
+  entry.modified.dispose();
+}
+
+// ---------------------------------------------------------------------------- colorize (chat code blocks)
+
+/**
+ * Colorizes every fenced block under root. Blazor renders an empty, JS-owned [data-noe-colorize] container next to
+ * the plain <pre class="noe-codeblock__source">; we fill only the container so Blazor's DOM is never mutated.
+ */
+export async function colorizeWithin(root) {
+  if (!root) return;
+  const targets = root.querySelectorAll("[data-noe-colorize]");
+  if (targets.length === 0) return;
+  let monaco;
+  try {
+    monaco = await ensureMonaco();
+  } catch {
+    return;
+  }
+  for (const target of targets) {
+    const source = target.parentElement?.querySelector(".noe-codeblock__source code");
+    if (!source) continue;
+    const text = source.textContent ?? "";
+    const lang = language(target.getAttribute("data-noe-colorize"));
+    const key = `${lang}\u0000${text}`;
+    if (colorized.get(target) === key) continue;
+    colorized.set(target, key);
+    try {
+      const html = await monaco.editor.colorize(text, lang, { tabSize: 4 });
+      if (colorized.get(target) !== key) continue;
+      const pre = document.createElement("pre");
+      pre.className = "noe-codeblock__pre";
+      pre.innerHTML = html;
+      target.replaceChildren(pre);
+    } catch {
+      colorized.delete(target);
+    }
+  }
+}

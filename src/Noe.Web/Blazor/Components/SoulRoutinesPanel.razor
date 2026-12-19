@@ -1,0 +1,370 @@
+@* Bot Intelligence: Soul & Instructions (Monaco Markdown), auto-captured `when` / `always` rules with Pin / Toggle /
+   Delete, and Auto-Learning Routines (Run Now) & SKILL.md Skills editable in Monaco. *@
+<section class="noe-soulpanel" data-section="@Section" aria-label="@(Section == "routines" ? "Routines and skills" : "Soul and rules")">
+    @if (Section == "routines")
+    {
+        <header class="noe-soulpanel__head">
+            <h2>Routines</h2>
+            <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="NewRoutine">
+                <NoeIcon Name="plus" Size="NoeSize.Xs" />New routine
+            </button>
+        </header>
+        @if (Routines.Count == 0)
+        {
+            <p class="noe-soulpanel__empty">No routines yet. Routines run on a schedule or event and teach the bot reusable skills.</p>
+        }
+        <ul class="noe-routines" role="list">
+            @foreach (var routine in Routines)
+            {
+                <li class="noe-routine" data-enabled="@(routine.Enabled ? "true" : "false")" @key="routine.RoutineId">
+                    <div class="noe-routine__main">
+                        <span class="noe-routine__name">@routine.Name</span>
+                        <span class="noe-routine__trigger">
+                            @TriggerLabel(routine.TriggerKind)
+                            @if (routine.ScheduleExpression is { Length: > 0 } schedule)
+                            {
+                                <code class="noe-blz-mono">@schedule</code>
+                            }
+                        </span>
+                        @if (!string.IsNullOrWhiteSpace(routine.Description))
+                        {
+                            <span class="noe-routine__desc">@routine.Description</span>
+                        }
+                        <span class="noe-routine__meta">
+                            @if (routine.AutoLearnSkills)
+                            {
+                                <span class="noe-routine__learn">learns skills</span>
+                            }
+                            @if (routine.LastRunAt is { } last)
+                            {
+                                <span>Last run @NoeUiFormat.Relative(last, DateTimeOffset.UtcNow)@(routine.LastOutcome is { } o ? $" · {o}" : null)</span>
+                            }
+                        </span>
+                    </div>
+                    <div class="noe-routine__actions">
+                        <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch" @onclick="() => RunNowAsync(routine)">
+                            <NoeIcon Name="play" Size="NoeSize.Xs" />Run now
+                        </button>
+                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => EditRoutine(routine)">Edit</button>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="@($"Delete routine {routine.Name}")"
+                                @onclick="() => DeleteRoutineAsync(routine)">
+                            <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                        </button>
+                    </div>
+                </li>
+            }
+        </ul>
+
+        @if (_routineDraft is not null)
+        {
+            <form class="noe-soulpanel__editor" @onsubmit="SaveRoutineAsync" @onsubmit:preventDefault>
+                <div class="noe-blz-grid2">
+                    <label class="noe-field"><span class="noe-label">Name</span><input class="noe-input" required @bind="_routineDraft.Name" /></label>
+                    <label class="noe-field">
+                        <span class="noe-label">Trigger</span>
+                        <select class="noe-select" @bind="_routineDraft.Trigger">
+                            @foreach (var kind in Enum.GetValues<RoutineTriggerKind>())
+                            {
+                                <option value="@kind">@TriggerLabel(kind)</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="noe-field"><span class="noe-label">Schedule (cron)</span><input class="noe-input noe-blz-mono" placeholder="0 9 * * 1-5" @bind="_routineDraft.Schedule" /></label>
+                    <label class="noe-field"><span class="noe-label">Description</span><input class="noe-input" @bind="_routineDraft.Description" /></label>
+                </div>
+                <label class="noe-soulpanel__check"><input type="checkbox" class="noe-checkbox" @bind="_routineDraft.AutoLearn" /> Auto-learn skills from runs</label>
+                <NoeMonacoEditor @ref="_routineEditor" Value="@_routineDraft.Instructions" Language="markdown" Path="ROUTINE.md" Height="240px" OnSave="SaveRoutineFromEditorAsync" />
+                <div class="noe-soulpanel__formactions">
+                    <button type="button" class="noe-btn noe-blz-touch" @onclick="() => _routineDraft = null">Cancel</button>
+                    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch">Save routine</button>
+                </div>
+            </form>
+        }
+
+        <header class="noe-soulpanel__head">
+            <h2>Skills</h2>
+            <span class="noe-faint">Auto-learned SKILL.md playbooks</span>
+        </header>
+        @if (Skills.Count == 0)
+        {
+            <p class="noe-soulpanel__empty">No skills learned yet.</p>
+        }
+        <ul class="noe-routines" role="list">
+            @foreach (var skill in Skills)
+            {
+                <li class="noe-routine" data-enabled="@(skill.Enabled ? "true" : "false")" @key="skill.SkillId">
+                    <div class="noe-routine__main">
+                        <span class="noe-routine__name">@skill.Name <code class="noe-blz-mono">@skill.Slug</code></span>
+                        <span class="noe-routine__desc">@skill.Description</span>
+                        @if (skill.AutoLearned)
+                        {
+                            <span class="noe-routine__learn">auto-learned</span>
+                        }
+                    </div>
+                    <div class="noe-routine__actions">
+                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => _editingSkill = skill">Edit SKILL.md</button>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="@($"Delete skill {skill.Name}")"
+                                @onclick="() => DeleteSkillAsync(skill)">
+                            <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                        </button>
+                    </div>
+                </li>
+            }
+        </ul>
+        @if (_editingSkill is { } editing)
+        {
+            <div class="noe-soulpanel__editor">
+                <NoeMonacoEditor Value="@editing.ContentMarkdown" Language="markdown" Path="@($"skills/{editing.Slug}/SKILL.md")" Height="320px"
+                                 OnSave="SaveSkillAsync" />
+                <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => _editingSkill = null">Close</button>
+            </div>
+        }
+    }
+    else
+    {
+        <header class="noe-soulpanel__head">
+            <h2>Soul</h2>
+            <span class="noe-faint">Who this Project Bot is</span>
+        </header>
+        <NoeMonacoEditor Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Height="220px" WordWrap="true"
+                         OnSave="@(v => SaveSoulAsync(v, null))" AriaLabel="Soul markdown" />
+
+        <header class="noe-soulpanel__head">
+            <h2>Instructions</h2>
+            <span class="noe-faint">Pinned into every prompt, across compaction</span>
+        </header>
+        <NoeMonacoEditor Value="@(State.ActiveDocument is { Origin: "soul" } doc ? doc.Content : Soul?.InstructionsMarkdown ?? string.Empty)"
+                         Language="markdown" Path="INSTRUCTIONS.md" Height="260px" WordWrap="true"
+                         OnSave="@(v => SaveSoulAsync(null, v))" AriaLabel="Instructions markdown" />
+
+        <header class="noe-soulpanel__head">
+            <h2>Rules</h2>
+            <span class="noe-faint">Captured from “when…” / “always…” / “sempre…”</span>
+        </header>
+        @if (Rules.Count == 0)
+        {
+            <p class="noe-soulpanel__empty">No rules yet. Say “always run the tests before a PR” and the bot saves it here.</p>
+        }
+        <ul class="noe-rules" role="list">
+            @foreach (var rule in Rules)
+            {
+                <li class="noe-rule" data-enabled="@(rule.Enabled ? "true" : "false")" data-pinned="@(rule.Pinned ? "true" : "false")" @key="rule.RuleId">
+                    <div class="noe-rule__main">
+                        @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
+                        {
+                            <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
+                        }
+                        <span class="noe-rule__text">@rule.RuleText</span>
+                        <span class="noe-rule__source">@SourceLabel(rule.Source)</span>
+                    </div>
+                    <div class="noe-rule__actions">
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-pressed="@(rule.Pinned ? "true" : "false")"
+                                @onclick="() => PinAsync(rule)">@(rule.Pinned ? "Pinned" : "Pin")</button>
+                        <button type="button" role="switch" class="noe-switch @(rule.Enabled ? "is-on" : null)" aria-checked="@(rule.Enabled ? "true" : "false")"
+                                aria-label="@($"Enable rule: {rule.RuleText}")" disabled="@(Optional<INoeBotRuleEditor>() is null)"
+                                @onclick="() => ToggleAsync(rule)"></button>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="@($"Delete rule: {rule.RuleText}")"
+                                @onclick="() => DeleteRuleAsync(rule)">
+                            <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                        </button>
+                    </div>
+                </li>
+            }
+        </ul>
+        <form class="noe-rules__add" @onsubmit="AddRuleAsync" @onsubmit:preventDefault>
+            <label class="noe-sr-only" for="noe-rule-new">New rule</label>
+            <input id="noe-rule-new" class="noe-input" placeholder="Always … / When … / Never …" maxlength="300" @bind="_newRule" @bind:event="oninput" />
+            <button type="submit" class="noe-btn noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newRule)">Add rule</button>
+        </form>
+    }
+</section>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Soul, NoeStateArea.Editor, NoeStateArea.Navigation };
+
+    private string _newRule = string.Empty;
+    private RoutineDraft? _routineDraft;
+    private LearnedSkillSummary? _editingSkill;
+    private NoeMonacoEditor? _routineEditor;
+
+    /// <summary><c>soul</c> (Soul &amp; Rules) or <c>routines</c> (Routines &amp; Skills).</summary>
+    [Parameter] public string Section { get; set; } = "soul";
+    [Parameter] public BotSoulSnapshot? SoulSnapshot { get; set; }
+    [Parameter] public IReadOnlyList<BotRoutineSummary>? RoutineItems { get; set; }
+    [Parameter] public IReadOnlyList<LearnedSkillSummary>? SkillItems { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private BotSoulSnapshot? Soul => SoulSnapshot ?? State.Soul;
+    private IReadOnlyList<BotSoulRule> Rules => (Soul?.Rules ?? []).OrderByDescending(static r => r.Pinned).ThenByDescending(static r => r.UpdatedAt).ToArray();
+    private IReadOnlyList<BotRoutineSummary> Routines => RoutineItems ?? State.Routines;
+    private IReadOnlyList<LearnedSkillSummary> Skills => SkillItems ?? State.Skills;
+
+    private INoeBotIntelligenceService? Intel => Optional<INoeBotIntelligenceService>();
+
+    private bool TryContext(out ViewerContext viewer, out ProjectId projectId, out INoeBotIntelligenceService intel)
+    {
+        viewer = State.Viewer!;
+        projectId = Soul?.ProjectId ?? State.FocusedProject?.ProjectId ?? default;
+        intel = Intel!;
+        if (State.Viewer is null || intel is null || projectId == default)
+        {
+            State.ShowToast("info", "Not available", "Bot intelligence isn't enabled on this host.");
+            return false;
+        }
+
+        return true;
+    }
+
+    private async Task SaveSoulAsync(string? soul, string? instructions)
+    {
+        if (!TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        await intel.UpdateSoulAsync(viewer, projectId, new UpdateBotSoulRequest(soul, instructions));
+        State.ShowToast("success", "Bot Soul saved", null);
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task AddRuleAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newRule) || !TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        var text = _newRule.Trim();
+        _newRule = string.Empty;
+        await intel.AddRuleAsync(viewer, projectId, new CreateBotRuleRequest(text, NoeSoulTriggers.Detect(text)));
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task PinAsync(BotSoulRule rule)
+    {
+        if (!TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        if (Optional<INoeBotRuleEditor>() is { } editor)
+        {
+            await editor.UpdateRuleAsync(viewer, projectId, rule.RuleId, !rule.Pinned, null);
+        }
+        else if (await intel.DeleteRuleAsync(viewer, projectId, rule.RuleId))
+        {
+            await intel.AddRuleAsync(viewer, projectId, new CreateBotRuleRequest(rule.RuleText, rule.TriggerPhrase, rule.Source, !rule.Pinned));
+        }
+
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task ToggleAsync(BotSoulRule rule)
+    {
+        if (!TryContext(out var viewer, out var projectId, out _) || Optional<INoeBotRuleEditor>() is not { } editor)
+            return;
+        await editor.UpdateRuleAsync(viewer, projectId, rule.RuleId, null, !rule.Enabled);
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task DeleteRuleAsync(BotSoulRule rule)
+    {
+        if (!TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        await intel.DeleteRuleAsync(viewer, projectId, rule.RuleId);
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task RunNowAsync(BotRoutineSummary routine)
+    {
+        if (!TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        var result = await intel.RunRoutineNowAsync(viewer, projectId, routine.RoutineId);
+        State.ShowToast(result is null ? "warning" : "success", result is null ? "Routine didn't start" : $"Running “{routine.Name}”", null);
+        await State.ReloadSoulAsync();
+    }
+
+    private void NewRoutine() => _routineDraft = new RoutineDraft();
+
+    private void EditRoutine(BotRoutineSummary routine) => _routineDraft = new RoutineDraft
+    {
+        Id = routine.RoutineId,
+        Name = routine.Name,
+        Description = routine.Description,
+        Trigger = routine.TriggerKind,
+        Schedule = routine.ScheduleExpression,
+        Instructions = routine.InstructionMarkdown,
+        AutoLearn = routine.AutoLearnSkills,
+        Enabled = routine.Enabled
+    };
+
+    private async Task SaveRoutineFromEditorAsync(string instructions)
+    {
+        if (_routineDraft is null)
+            return;
+        _routineDraft.Instructions = instructions;
+        await SaveRoutineAsync();
+    }
+
+    private async Task SaveRoutineAsync()
+    {
+        if (_routineDraft is not { } draft || string.IsNullOrWhiteSpace(draft.Name) || !TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        if (_routineEditor is not null)
+            draft.Instructions = await _routineEditor.GetValueAsync();
+        await intel.SaveRoutineAsync(viewer, projectId, new CreateRoutineRequest(draft.Name.Trim(), draft.Description ?? string.Empty,
+            draft.Trigger, string.IsNullOrWhiteSpace(draft.Schedule) ? null : draft.Schedule.Trim(), draft.Instructions ?? string.Empty,
+            draft.AutoLearn, draft.Enabled), draft.Id);
+        _routineDraft = null;
+        State.ShowToast("success", "Routine saved", null);
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task DeleteRoutineAsync(BotRoutineSummary routine)
+    {
+        if (!TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        await intel.DeleteRoutineAsync(viewer, projectId, routine.RoutineId);
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task SaveSkillAsync(string content)
+    {
+        if (_editingSkill is not { } skill || !TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        await intel.SaveSkillAsync(viewer, projectId, new SaveLearnedSkillRequest(skill.Slug, skill.Name, skill.Description, content,
+            skill.SourceRoutineId, skill.AutoLearned, skill.Enabled));
+        State.ShowToast("success", "Skill saved", skill.Slug);
+        await State.ReloadSoulAsync();
+    }
+
+    private async Task DeleteSkillAsync(LearnedSkillSummary skill)
+    {
+        if (!TryContext(out var viewer, out var projectId, out var intel))
+            return;
+        await intel.DeleteSkillAsync(viewer, projectId, skill.SkillId);
+        if (_editingSkill?.SkillId == skill.SkillId)
+            _editingSkill = null;
+        await State.ReloadSoulAsync();
+    }
+
+    private static string TriggerLabel(RoutineTriggerKind kind) => kind switch
+    {
+        RoutineTriggerKind.Cron => "Scheduled",
+        RoutineTriggerKind.OnTurnComplete => "After each turn",
+        RoutineTriggerKind.OnWorkerComplete => "When a worker finishes",
+        RoutineTriggerKind.Idle => "When idle",
+        _ => "Manual"
+    };
+
+    private static string SourceLabel(BotRuleSource source) => source switch
+    {
+        BotRuleSource.AutoCaptured => "auto-captured",
+        BotRuleSource.RoutineLearned => "learned",
+        _ => "manual"
+    };
+
+    private sealed class RoutineDraft
+    {
+        public string? Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string? Description { get; set; }
+        public RoutineTriggerKind Trigger { get; set; } = RoutineTriggerKind.Cron;
+        public string? Schedule { get; set; }
+        public string? Instructions { get; set; } = "# Routine\n\nDescribe what the bot should do on each run.\n";
+        public bool AutoLearn { get; set; } = true;
+        public bool Enabled { get; set; } = true;
+    }
+}

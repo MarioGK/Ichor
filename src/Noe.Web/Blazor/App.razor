@@ -1,0 +1,76 @@
+@inherits ComponentBase
+@*
+    Root document for the Blazor Interactive Server UI (SignalR circuit).
+    Wave 2: app.MapRazorComponents<Noe.Web.Blazor.App>().AddInteractiveServerRenderMode();
+*@
+<!DOCTYPE html>
+<html lang="en" data-theme="@Theme">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="@(Theme == "light" ? "#ffffff" : "#000000")" />
+    <meta name="noe-build-version" content="@BuildVersion" />
+    <base href="/" />
+    <title>Noe</title>
+    <link rel="preload" href="/fonts/instrument-sans/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/noe.css" />
+    <link rel="stylesheet" href="/css/blazor-app.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+<body>
+    <Routes @rendermode="InteractiveServer" />
+
+    <div id="noe-update-banner" class="noe-update-banner" role="status" aria-live="polite" hidden>Updating to new version…</div>
+
+    <dialog id="components-reconnect-modal" class="noe-reconnect" data-nosnippet aria-labelledby="noe-reconnect-title">
+        <div class="noe-reconnect__card">
+            <span class="noe-reconnect__spinner" aria-hidden="true"></span>
+            <h2 id="noe-reconnect-title" class="noe-reconnect__title">
+                <span class="noe-reconnect__msg noe-reconnect__msg--retrying">Reconnecting to Noe…</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--failed">Connection lost</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--paused">Session paused</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--rejected">Session expired</span>
+            </h2>
+            <p class="noe-reconnect__body">
+                <span class="noe-reconnect__msg noe-reconnect__msg--retrying">Attempt <span id="components-reconnect-current-attempt"></span> of <span id="components-reconnect-max-retries"></span>. Your draft is kept.</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--failed">Retry, or reload to start a fresh session.</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--paused">The server paused this tab to save resources.</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--rejected">Reload to continue where you left off.</span>
+            </p>
+            <div class="noe-reconnect__actions">
+                <button type="button" class="noe-btn noe-btn--accent" data-noe-reconnect="retry">Retry</button>
+                <button type="button" class="noe-btn noe-btn--accent" data-noe-reconnect="resume">Resume</button>
+                <button type="button" class="noe-btn" data-noe-reconnect="reload">Reload</button>
+            </div>
+        </div>
+    </dialog>
+
+    <script src="_framework/blazor.web.js"></script>
+    <script type="module" src="/js/noe-ui.js"></script>
+    <script type="module" src="/js/noe-monaco.js"></script>
+    <script type="module" src="/js/noe-voice.js"></script>
+    <script type="module" src="/js/noe-terminal.js"></script>
+</body>
+</html>
+
+@code {
+    [CascadingParameter] private Microsoft.AspNetCore.Http.HttpContext? HttpContext { get; set; }
+
+    /// <summary>Overrides the build identity rendered into <c>noe-build-version</c> (defaults to <see cref="NoeBuildInfo.Version"/>).</summary>
+    [Parameter] public string? BuildVersion { get; set; }
+
+    private string Theme { get; set; } = "oled";
+
+    protected override void OnParametersSet()
+    {
+        BuildVersion ??= NoeBuildInfo.Version;
+        var cookie = HttpContext?.Request.Cookies["noe-theme"];
+        Theme = cookie is "light" ? "light" : "oled";
+    }
+}

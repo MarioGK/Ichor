@@ -1,0 +1,89 @@
+@* Chat Markdown with Monaco-colorized fenced code blocks (C#, Markdown, …), 1-click Copy and Open in Monaco. *@
+<div class="noe-mdcode md @Class" @ref="_root" data-streaming="@(Streaming ? "true" : null)">
+    @for (var i = 0; i < _segments.Count; i++)
+    {
+        var segment = _segments[i];
+        if (!segment.IsCode)
+        {
+            <div class="noe-mdcode__text" @key="i">@((MarkupString)segment.Html)</div>
+        }
+        else
+        {
+            <figure class="noe-codeblock" data-lang="@segment.Language" @key="i">
+                <figcaption class="noe-codeblock__bar">
+                    <span class="noe-codeblock__lang">@NoeLanguages.Label(segment.Language)</span>
+                    <span class="noe-codeblock__actions">
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => CopyAsync(segment.Code)"
+                                aria-label="@($"Copy {NoeLanguages.Label(segment.Language)} code")">
+                            <NoeIcon Name="copy" Size="NoeSize.Xs" />Copy
+                        </button>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => OpenAsync(segment)"
+                                aria-label="Open in Monaco editor">
+                            <NoeIcon Name="file-code" Size="NoeSize.Xs" />Open in Monaco
+                        </button>
+                    </span>
+                </figcaption>
+                <div class="noe-codeblock__colorized" data-noe-colorize="@segment.Language" aria-hidden="true"></div>
+                <pre class="noe-codeblock__source"><code class="@($"language-{segment.Language}")" data-lang="@segment.Language">@segment.Code</code></pre>
+            </figure>
+        }
+    }
+</div>
+
+@code {
+    private IReadOnlyList<NoeMarkdownSegment> _segments = [];
+    private string? _rendered;
+    private ElementReference _root;
+    private bool _needsColorize;
+
+    [Parameter] public string? Markdown { get; set; }
+    [Parameter] public bool Streaming { get; set; }
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>Raised by "Open in Monaco"; defaults to opening the Code / Drive tab of the side pane.</summary>
+    [Parameter] public EventCallback<NoeEditorDocument> OnOpenInEditor { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    protected override void OnParametersSet()
+    {
+        if (!string.Equals(_rendered, Markdown, StringComparison.Ordinal))
+        {
+            _segments = NoeMarkdownSegments.Split(Markdown);
+            _rendered = Markdown;
+            _needsColorize = _segments.Any(static s => s.IsCode);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_needsColorize)
+            return;
+
+        _needsColorize = false;
+        await InvokeModuleVoidAsync("/js/noe-monaco.js", "colorizeWithin", _root);
+    }
+
+    private Task CopyAsync(string code) => InvokeModuleVoidAsync("/js/noe-ui.js", "copyText", code);
+
+    private async Task OpenAsync(NoeMarkdownSegment segment)
+    {
+        var ext = segment.Language switch
+        {
+            "csharp" => "cs",
+            "markdown" => "md",
+            "typescript" => "ts",
+            "javascript" => "js",
+            "shell" => "sh",
+            "plaintext" => "txt",
+            var other => other
+        };
+        var document = new NoeEditorDocument($"snippet.{ext}", segment.Language, segment.Code, "chat");
+        if (OnOpenInEditor.HasDelegate)
+            await OnOpenInEditor.InvokeAsync(document);
+        else
+            State.OpenInEditor(document);
+    }
+}

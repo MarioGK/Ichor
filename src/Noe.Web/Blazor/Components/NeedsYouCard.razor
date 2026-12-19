@@ -1,0 +1,86 @@
+@* Inline Needs You approval / answer card (Bot stream, Home queue, project panel). *@
+<article class="noe-needscard" data-kind="@Request.Kind.ToString().ToLowerInvariant()" data-urgent="@(Request.Urgent ? "true" : "false")"
+         aria-labelledby="@($"ny-{_id}")">
+    <header class="noe-needscard__head">
+        <span class="noe-blz-needs-pill__diamond" aria-hidden="true"></span>
+        <span class="noe-needscard__kind">@KindLabel(Request.Kind)</span>
+        @if (ShowProject)
+        {
+            <a class="noe-needscard__project" href="@($"/p/{Request.ProjectSlug}")">@Request.ProjectSlug</a>
+        }
+        @if (Request.Urgent)
+        {
+            <span class="noe-needscard__urgent">Urgent</span>
+        }
+    </header>
+    <h3 id="@($"ny-{_id}")" class="noe-needscard__title">@Request.Title</h3>
+    @if (!string.IsNullOrWhiteSpace(Request.Summary))
+    {
+        <p class="noe-needscard__summary">@Request.Summary</p>
+    }
+    @if (Request.State == NeedsYouState.Claimed && Request.ClaimedByUserId is { } claimant && claimant != State.Viewer?.UserId)
+    {
+        <p class="noe-needscard__claimed">Claimed by a teammate</p>
+    }
+    else if (Request.Kind is NeedsYouKind.Approval or NeedsYouKind.Policy)
+    {
+        <div class="noe-needscard__actions">
+            <button type="button" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_busy" @onclick="@(() => AnswerAsync("approve"))">Approve</button>
+            <button type="button" class="noe-btn noe-btn--danger noe-blz-touch" disabled="@_busy" @onclick="@(() => AnswerAsync("deny"))">Deny</button>
+        </div>
+    }
+    else if (Request.Kind is NeedsYouKind.Secret or NeedsYouKind.OAuth)
+    {
+        <p class="noe-needscard__summary">Open the Vault to provide this securely — secrets are never typed into chat.</p>
+        <a class="noe-btn noe-blz-touch" href="/settings/vault">Open Vault</a>
+    }
+    else
+    {
+        <form class="noe-needscard__answer" @onsubmit="() => AnswerAsync(_answer)" @onsubmit:preventDefault>
+            <label class="noe-sr-only" for="@($"ny-a-{_id}")">Your answer</label>
+            <textarea id="@($"ny-a-{_id}")" class="noe-textarea" rows="2" placeholder="Answer the bot…" @bind="_answer" @bind:event="oninput"></textarea>
+            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))">Send answer</button>
+        </form>
+    }
+</article>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private readonly string _id = Guid.NewGuid().ToString("N")[..8];
+    private string _answer = string.Empty;
+    private bool _busy;
+
+    [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
+    [Parameter] public bool ShowProject { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private async Task AnswerAsync(string answer)
+    {
+        if (string.IsNullOrWhiteSpace(answer))
+            return;
+        _busy = true;
+        try
+        {
+            if (await State.AnswerNeedsYouAsync(Request.RequestId, answer))
+                _answer = string.Empty;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string KindLabel(NeedsYouKind kind) => kind switch
+    {
+        NeedsYouKind.Approval => "Approval",
+        NeedsYouKind.Decision => "Decision",
+        NeedsYouKind.Secret => "Secret",
+        NeedsYouKind.OAuth => "Sign-in",
+        NeedsYouKind.Takeover => "Takeover",
+        NeedsYouKind.Error => "Error",
+        NeedsYouKind.Policy => "Policy",
+        NeedsYouKind.LearningProposal => "Learning proposal",
+        _ => kind.ToString()
+    };
+}

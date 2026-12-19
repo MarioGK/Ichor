@@ -1,0 +1,71 @@
+@* Interactive PTY terminal (JetBrains Mono) over /cmd/pty/tickets + /ws/pty via noe-terminal.js. *@
+<div class="noe-term" data-status="@_status">
+    <div class="noe-term__bar">
+        <span class="noe-term__title noe-blz-mono">@(Title ?? $"{SandboxId} · {PtyId}")</span>
+        @if (ReadOnly)
+        {
+            <span class="noe-term__ro">read-only</span>
+        }
+        <span class="noe-term__status" aria-live="polite">@StatusText</span>
+        <span class="noe-monaco__spacer"></span>
+        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="ReconnectAsync">
+            <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Reconnect
+        </button>
+    </div>
+    <div class="noe-term__host" @ref="_host" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="@(ReadOnly ? "true" : "false")"
+         aria-label="Terminal"></div>
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private ElementReference _host;
+    private DotNetObjectReference<TerminalPane>? _self;
+    private string? _terminalId;
+    private string _status = "idle";
+
+    [Parameter, EditorRequired] public string SandboxId { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string PtyId { get; set; } = string.Empty;
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public string? Title { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private string StatusText => _status switch
+    {
+        "open" => "Connected",
+        "connecting" => "Connecting…",
+        "closed" => "Disconnected",
+        "error" => "Connection failed",
+        _ => "Not connected"
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || string.IsNullOrEmpty(SandboxId) || string.IsNullOrEmpty(PtyId))
+            return;
+
+        _self = DotNetObjectReference.Create(this);
+        _terminalId = await InvokeModuleAsync<string>("/js/noe-terminal.js", "connect", _host, _self,
+            new { sandboxId = SandboxId, ptyId = PtyId, readOnly = ReadOnly });
+    }
+
+    [JSInvokable]
+    public Task OnTerminalStatus(string status)
+    {
+        _status = status;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ReconnectAsync()
+    {
+        if (_terminalId is not null)
+            await InvokeModuleVoidAsync("/js/noe-terminal.js", "reconnect", _terminalId);
+    }
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        if (_terminalId is not null)
+            await InvokeModuleVoidAsync("/js/noe-terminal.js", "disconnect", _terminalId);
+        _self?.Dispose();
+    }
+}
