@@ -146,14 +146,16 @@ const STYLES = `
 
 .jump-latest {
   position: absolute;
-  right: 20px;
-  bottom: 16px;
+  right: 12px;
+  bottom: 12px;
+  width: max-content;
+  white-space: nowrap;
   z-index: 8;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 32px;
-  padding: 0 13px;
+  padding: 0 10px;
   border-radius: var(--noe-radius-pill, 999px);
   border: 1px solid var(--noe-border-strong, #2a2a2a);
   background: var(--noe-surface-3, #161616);
@@ -174,6 +176,12 @@ const STYLES = `
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
+}
+
+@media (max-width: 640px) {
+  .scroller:has(+ .jump-latest.is-visible) {
+    margin-bottom: 52px;
+  }
 }
 
 .jump-latest:hover {
@@ -313,7 +321,7 @@ export class NoeStreamScrollElement extends HTMLElement {
     dot.className = "unread-dot";
     dot.hidden = true;
     const label = document.createElement("span");
-    label.textContent = "↓ Jump to latest";
+    label.textContent = "↓ Latest";
     const count = document.createElement("span");
     count.className = "unread-count";
     count.hidden = true;
@@ -716,6 +724,7 @@ export class NoeStreamScrollElement extends HTMLElement {
     const cH = clientHeight ?? this._els.scroller.clientHeight;
     const visible = !this._stickToBottom && sH > cH + 8;
     this._els.jumpBtn.classList.toggle("is-visible", visible);
+    this._els.jumpBtn.disabled = !visible;
     const hasUnread = visible && this._unreadCount > 0;
     this._els.dot.hidden = !hasUnread;
     this._els.count.hidden = !hasUnread;

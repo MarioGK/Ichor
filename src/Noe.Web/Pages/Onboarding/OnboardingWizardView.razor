@@ -299,23 +299,10 @@
                             <span class="noe-help">Write-only credential stored under <code class="noe-mono">AGENT37_MANAGEMENT_TOKEN</code>.</span>
                         </div>
 
-                        <div class="noe-field">
-                            <label class="noe-label" for="onb-vault-pass" style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
-                                <span>Vault wrapping passphrase (optional)</span>
-                                @if (VaultPassphraseConfigured)
-                                {
-                                    <NoeBadge Variant="NoeBadgeVariant.Verified" Icon="key" Text="Wrapped" />
-                                }
-                            </label>
-                            <input id="onb-vault-pass"
-                                   name="vaultPassphrase"
-                                   type="password"
-                                   class="noe-input"
-                                   value=""
-                                   placeholder="Optional wrapping passphrase"
-                                   autocomplete="new-password" />
-                            <span class="noe-help">Wraps the generated random vault key; never sent to sandboxes.</span>
-                        </div>
+                        <p class="noe-help">
+                            Set <code class="noe-mono">NOE_VAULT_KEY_FILE</code> on the Noe host to the path of the vault key file.
+                            Make sure the Noe service can read it, then restart the service.
+                        </p>
                     </div>
 
                     <div style="border-top:1px solid var(--noe-border);padding:var(--noe-space-4);display:flex;flex-direction:column;gap:var(--noe-space-3);">
@@ -723,7 +710,6 @@
     [Parameter] public string? NetBirdValidationMessage { get; set; }
 
     [Parameter] public bool Agent37KeyConfigured { get; set; }
-    [Parameter] public bool VaultPassphraseConfigured { get; set; }
     [Parameter] public decimal MonthlyBudgetUsd { get; set; } = OnboardingCatalog.DefaultMonthlyBudgetUsd;
     [Parameter] public string? Agent37TestMessage { get; set; }
 

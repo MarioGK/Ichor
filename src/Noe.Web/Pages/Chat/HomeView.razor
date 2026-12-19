@@ -163,6 +163,10 @@
                         <label class="noe-field">URL slug
                             <input class="noe-input noe-mono" name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" required />
                         </label>
+                        <label class="noe-field" style="flex:1 1 16rem;min-width:0;">Repository path (optional)
+                            <input class="noe-input noe-mono" name="repoPath" placeholder="/repos/my-app" />
+                            <span class="noe-help">Local Git path on the host. Requires owner and instance admin access.</span>
+                        </label>
                         <button type="submit" class="noe-btn noe-btn--primary">Create project</button>
                         <span role="status"></span>
                     </form>

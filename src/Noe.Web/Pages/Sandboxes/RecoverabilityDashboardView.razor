@@ -66,7 +66,25 @@ else
 
     private NoeRecoverabilityTileModel MapTile(RecoverabilityTileProjection tile)
     {
-        var reasons = ResolveBlockingReasons(tile);
+        IReadOnlyList<string>? reasons = null;
+        BlockingReasonsByTile?.TryGetValue(tile.Key, out reasons);
+        if (Sandboxes is not null && string.Equals(tile.Key, "deletion-eligibility", StringComparison.OrdinalIgnoreCase))
+        {
+            var blockedSandboxes = new List<string>();
+            foreach (var sandbox in Sandboxes)
+            {
+                if (SandboxesDisplayDefaults.GetDeleteBlockedReason(sandbox) is { } reason)
+                    blockedSandboxes.Add($"{sandbox.Name} — {reason}");
+            }
+
+            tile = tile with
+            {
+                Value = $"{blockedSandboxes.Count} blocked",
+                Detail = blockedSandboxes.Count == 0 ? "All sandboxes are eligible for deletion." : "Evacuate blocked sandboxes before deletion."
+            };
+            if (reasons is not { Count: > 0 })
+                reasons = blockedSandboxes;
+        }
         var trend = ResolveTrend(tile);
         var mapped = ProjectionViewModelMapper.ToRecoverabilityTileModel(tile, reasons, trend);
 
@@ -85,41 +103,6 @@ else
         }
 
         return mapped;
-    }
-
-    private IReadOnlyList<string>? ResolveBlockingReasons(RecoverabilityTileProjection tile)
-    {
-        if (BlockingReasonsByTile is not null &&
-            BlockingReasonsByTile.TryGetValue(tile.Key, out var explicitReasons) &&
-            explicitReasons.Count > 0)
-        {
-            return explicitReasons;
-        }
-
-        if (!string.Equals(tile.Key, "deletion-eligibility", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        if (Sandboxes is { Count: > 0 })
-        {
-            var derived = new List<string>();
-            foreach (var sbx in Sandboxes)
-            {
-                var reason = SandboxesDisplayDefaults.GetDeleteBlockedReason(sbx);
-                if (reason is not null)
-                {
-                    derived.Add($"{sbx.Name} — {reason}");
-                }
-            }
-
-            if (derived.Count > 0)
-            {
-                return derived;
-            }
-        }
-
-        return null;
     }
 
     private IReadOnlyList<double>? ResolveTrend(RecoverabilityTileProjection tile)

@@ -11,7 +11,6 @@ import { uuidv7 } from "./noe-uuid.js";
 
 const SINK_SELECTOR = "[data-on\\:noe-nav__window]";
 const NAV_LINK_SELECTOR = "a[data-nav], a[data-on\\:click__prevent], a[data-on\\:click]";
-const NAV_SCOPE_SELECTOR = "[data-nav-scope], nav";
 
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
@@ -44,8 +43,23 @@ export function closeHeaderMenu(restoreFocus = true) {
   return true;
 }
 
+// A server-rendered pane may still have the fallback open marker after a native dismissal.
+export function closePane(pane = document.getElementById("pane")) {
+  if (!pane) return;
+  pane.classList.remove("is-open");
+  pane.removeAttribute("data-open");
+  if (pane.hidePopover && pane.matches(":popover-open")) pane.hidePopover();
+}
+
+document.addEventListener("toggle", (event) => {
+  if (event.target.id === "pane" && event.newState === "closed") closePane(event.target);
+}, true);
+
 document.addEventListener("click", (event) => {
   const target = event.target;
+  if (target.closest('[data-noe-pane-close], [popovertarget="pane"][popovertargetaction="hide"]')) {
+    closePane();
+  }
   const open = document.documentElement.dataset.mobileNav === "open";
   if (target.closest(menuSelector)) {
     setMobileNav(!open);
@@ -132,21 +146,28 @@ function scrollToTargetAfterPatch(targetId) {
   });
 }
 
-/** Marks the sidebar/rail link that best matches the current path with aria-current="page". */
+/** Each sidebar group and the rail can have their own current link, including a thread's parent project. */
 export function syncActiveNav(pathname = location.pathname) {
-  const links = [...document.querySelectorAll(NAV_SCOPE_SELECTOR)].flatMap((s) => [...s.querySelectorAll("a[href]")]);
-  let best = null;
-  let bestLen = -1;
-  for (const a of links) {
-    const p = new URL(a.href, location.href).pathname.replace(/\/+$/, "") || "/";
-    const match = p === pathname || (p !== "/" && pathname.startsWith(p + "/"));
-    if (match && p.length > bestLen) { best = a; bestLen = p.length; }
-  }
-  for (const a of links) {
-    if (a === best) a.setAttribute("aria-current", "page");
-    else if (a.getAttribute("aria-current") === "page") a.removeAttribute("aria-current");
+  const path = pathname.replace(/\/+$/, "") || "/";
+  for (const link of document.querySelectorAll("[data-nav-scope] a[href]")) {
+    // Bot rows link to the bot thread, but represent the project throughout its child routes.
+    const href = link.classList.contains("noe-bot-row") ? link.pathname.split("/t/")[0] : link.pathname;
+    const target = href.replace(/\/+$/, "") || "/";
+    const active = !link.hash && link.origin === location.origin &&
+      (target === path || (target !== "/" && path.startsWith(target + "/")));
+    link.classList.toggle("is-active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
 }
+
+window.navigation?.addEventListener("currententrychange", () => syncActiveNav());
+document.addEventListener("datastar-fetch", ({ detail }) => {
+  if (detail.type === "datastar-patch-elements" && (!detail.argsRaw.selector ||
+      /#(?:main|project-rail|workspace-navigation)\b/.test(detail.argsRaw.selector))) {
+    queueMicrotask(() => syncActiveNav());
+  }
+});
 
 let lastFocus = "";
 /** Tells the server which project/thread this tab is focused on so it can retarget the SSE topic set. */

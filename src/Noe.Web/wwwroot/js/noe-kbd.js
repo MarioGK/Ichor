@@ -9,7 +9,7 @@
 // including inside Web Component shadow roots, and during IME composition.
 // Each action also dispatches `noe-kbd` on window ({ detail: { action } }) so components can react or override.
 
-import { closeHeaderMenu, setMobileNav } from "./noe-nav.js";
+import { closeHeaderMenu, closePane, setMobileNav } from "./noe-nav.js";
 
 const SIDEBAR_KEY = "noe:sidebar";
 const root = document.documentElement;
@@ -38,8 +38,11 @@ function emit(action, extra) {
 
 // --- Command palette ------------------------------------------------------------------------------------------
 
+let pendingPaletteQuery = null;
+
 export function openPalette() {
   if (!emit("palette")) return;
+  pendingPaletteQuery = null;
   const p = document.querySelector("#noe-palette, [data-noe-palette]");
   if (!p) return;
   if (p instanceof HTMLDialogElement) { if (!p.open) p.showModal(); }
@@ -48,7 +51,62 @@ export function openPalette() {
   const input = p.querySelector("input, [contenteditable]");
   input?.focus();
   if (input && "select" in input) input.select();
+  if (input) selectPaletteItem(input);
 }
+
+function selectPaletteItem(input, delta) {
+  const palette = input.closest("#noe-palette");
+  if (!palette) return;
+  const footer = palette.querySelector(".noe-palette__footer");
+  const hint = "↑↓ navigate · Enter open · Esc close";
+  if (footer && footer.textContent !== hint) footer.textContent = hint;
+
+  const items = [...palette.querySelectorAll("[data-kbd-item]")];
+  const results = items.filter(visible);
+  const current = results.findIndex((item) => item.classList.contains("is-selected"));
+  const index = delta == null || current < 0 ? 0 : Math.max(0, Math.min(results.length - 1, current + delta));
+  const selected = results[index];
+  for (const item of items) {
+    item.classList.remove("is-active");
+    item.classList.toggle("is-selected", item === selected);
+    item.toggleAttribute("data-kbd-active", item === selected);
+    item.setAttribute("aria-selected", String(item === selected));
+  }
+  if (selected) {
+    input.setAttribute("aria-activedescendant", selected.id);
+    selected.scrollIntoView({ block: "nearest" });
+  } else input.removeAttribute("aria-activedescendant");
+  return selected;
+}
+
+function openPaletteResult(input) {
+  const query = input.value.trim().slice(0, 200);
+  // Enter can beat the debounced search. Only activate a result rendered for this query.
+  if (query !== input.defaultValue && input.hasAttribute("data-bind")) {
+    pendingPaletteQuery = query;
+    return;
+  }
+  pendingPaletteQuery = null;
+  const item = selectPaletteItem(input, 0);
+  if (!item) return;
+  input.closest("dialog").close();
+  item.click();
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target.id === "noe-palette-input") pendingPaletteQuery = null;
+});
+
+// Search replaces the result set and footer while focus stays in the search box.
+document.addEventListener("datastar-fetch", ({ detail }) => {
+  if (detail.type !== "datastar-patch-elements" || detail.argsRaw.selector !== "#noe-palette") return;
+  queueMicrotask(() => {
+    const input = document.querySelector("#noe-palette[open] #noe-palette-input");
+    if (!input) return;
+    selectPaletteItem(input);
+    if (pendingPaletteQuery === input.defaultValue) openPaletteResult(input);
+  });
+});
 
 // --- Escape: close the top-most overlay -----------------------------------------------------------------------
 
@@ -59,7 +117,13 @@ export function closeTopOverlay() {
   let popovers = [];
   try { popovers = [...document.querySelectorAll(":popover-open")]; } catch { /* no Popover API */ }
   const pop = popovers[popovers.length - 1];
-  if (pop) { pop.hidePopover(); return true; }
+  if (pop) {
+    if (pop.id === "pane") closePane(pop);
+    else pop.hidePopover();
+    return true;
+  }
+  const pane = document.querySelector("#pane.is-open, #pane[data-open]");
+  if (pane) { closePane(pane); return true; }
   if (closeHeaderMenu()) return true;
   if (root.dataset.mobileNav === "open") {
     setMobileNav(false);
@@ -114,8 +178,9 @@ export function toggleSidebar(force) {
 export function togglePane() {
   const pane = document.getElementById("pane");
   if (!pane) return;
-  if (pane.hasAttribute("popover") && "togglePopover" in pane) pane.togglePopover();
-  else pane.toggleAttribute("data-open");
+  if (pane.classList.contains("is-open") || (pane.hidePopover && pane.matches(":popover-open"))) closePane(pane);
+  else if (pane.hasAttribute("popover") && pane.showPopover) pane.showPopover();
+  else pane.classList.add("is-open");
 }
 
 try {
@@ -136,6 +201,16 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !mod && !e.altKey) {
     if (emit("escape") && closeTopOverlay()) e.preventDefault();
+    return;
+  }
+  if (e.target.id === "noe-palette-input" && !mod && !e.altKey) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      selectPaletteItem(e.target, e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      openPaletteResult(e.target);
+    }
     return;
   }
   if (isTextField(deepActive()) || isTextField(e.composedPath?.()[0])) return;

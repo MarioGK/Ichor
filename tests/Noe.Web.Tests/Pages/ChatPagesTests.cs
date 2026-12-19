@@ -36,6 +36,7 @@ public sealed partial class ChatPagesTests
         };
         var empty = await RazorTestHarness.RenderAsync<HomeView>(parameters);
         Assert.Contains("method=\"post\" action=\"/cmd/projects\"", empty, StringComparison.Ordinal);
+        Assert.Contains("name=\"repoPath\"", empty, StringComparison.Ordinal);
         Assert.Contains("Create project", empty, StringComparison.Ordinal);
         Assert.DoesNotContain("/threads\"", empty, StringComparison.Ordinal);
         parameters["Shell"] = shell;
@@ -65,6 +66,7 @@ public sealed partial class ChatPagesTests
 
         AssertCleanStaticSsr(html, decoded);
         AssertNoForbiddenSecretPrefixes(decoded);
+        Assert.Contains("method=\"post\" action=\"/auth/logout\"", html, StringComparison.Ordinal);
         Assert.Contains("data-project-rail", html, StringComparison.Ordinal);
         Assert.Contains("noe-list", html, StringComparison.Ordinal);
         Assert.Contains("karaziaki-lab", decoded, StringComparison.Ordinal);
