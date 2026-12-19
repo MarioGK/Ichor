@@ -528,7 +528,7 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
         _driveDocs =
         [
             new("BOT.md", "Project Bot Charter", Version: 7, Sha256Digest.Compute("bot-md-v7"), "mario", HasConflictCopy: false, _baseTime.AddDays(-1), "Coordinates project tasks. Requests approval for protected paths and design decisions."),
-            new("TEAM.md", "Team Conventions", Version: 12, Sha256Digest.Compute("team-md-v12"), "reviewer", HasConflictCopy: false, _baseTime.AddHours(-5), "Pure Static SSR .razor + Datastar SSE. OLED #000 default. TreatWarningsAsErrors=true. Zero Node build steps."),
+            new("TEAM.md", "Team Conventions", Version: 12, Sha256Digest.Compute("team-md-v12"), "reviewer", HasConflictCopy: false, _baseTime.AddHours(-5), "Blazor Interactive Server + SignalR. OLED #000 default. TreatWarningsAsErrors=true. Zero Node build steps."),
             new("NOTES.md", "Working Notes", Version: 4, Sha256Digest.Compute("notes-md-v4"), "mario", HasConflictCopy: false, _baseTime.AddMinutes(-22), "Verify 10-minute cursor retention with FakeTimeProvider and test duplicate cid cancellation under concurrency."),
             new("DIGEST.md", "Daily Engineering Digest", Version: 19, Sha256Digest.Compute("digest-md-v19"), "noe", HasConflictCopy: false, _baseTime.AddHours(-3), "Merged 6 PRs yesterday ($1.84 LLM spend, 81.4% prompt cache hit). All 7 harness parity suites green.")
         ];

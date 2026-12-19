@@ -64,7 +64,6 @@ public static class NoeAuthEndpoints
             size.MaxRequestBodySize = Math.Min(size.MaxRequestBodySize ?? 16384, 16384);
 
         if (request.HasFormContentType && string.IsNullOrWhiteSpace(request.Headers[options.CsrfHeaderName])
-            && !string.Equals(request.Headers["Datastar-Request"].ToString().Trim(), "true", StringComparison.OrdinalIgnoreCase)
             && !await context.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 

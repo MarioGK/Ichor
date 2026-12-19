@@ -8,7 +8,6 @@ using Noe.Contracts.Events;
 using Noe.Contracts.Policy;
 using Noe.Identity.Sessions;
 using Noe.Primitives;
-using Noe.Web.Pages.Host;
 using Noe.Web.Pages.Onboarding;
 using Noe.Web.Projections.Live;
 
@@ -260,8 +259,8 @@ public static partial class NoeAppEndpoints
             db.Audit(c.Viewer, "onboarding.saved", step, now);
             return true;
         });
-        NoeAppRoute.TryParse("/onboarding", "?step=" + Math.Min(current + 1, OnboardingCatalog.TotalSteps), out var route);
-        return await c.PublishCommittedAsync(new(202, Json(w => w.WriteString("next", route.PathAndQuery)), Navigate: route, ThemeCookie: theme),
+        string next = "/onboarding?step=" + Math.Min(current + 1, OnboardingCatalog.TotalSteps);
+        return await c.PublishCommittedAsync(new(202, Json(w => w.WriteString("next", next)), ThemeCookie: theme),
             async ct => await c.PublishAsync("onboarding.step", Json(w => w.WriteString("step", step)), ct));
     }
 }

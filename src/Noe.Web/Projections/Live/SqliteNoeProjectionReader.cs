@@ -1,7 +1,7 @@
-using System.Text.Json;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
-using Noe.Web.Pages.Host;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Mesh;
 using Noe.Contracts.Policy;
@@ -11,7 +11,6 @@ using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Web.Components.Models;
 using Noe.Web.Middleware;
-using Noe.Web.Pages.Onboarding;
 using Noe.Web.Pty;
 using Noe.Web.Streaming;
 using static Noe.Web.Projections.Live.SqliteLiveWorkspaceStore;
@@ -23,8 +22,22 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
     private HttpContext? Http => services.GetService<IHttpContextAccessor>()?.HttpContext;
     private Principal? Actor => Http?.Items[typeof(SqliteNoeProjectionReader)] as Principal ?? Http?.GetNoePrincipal();
     // The synchronous rich interface omits workspace. Never infer it from another request on this singleton.
-    private WorkspaceId? Scope => Actor?.WorkspaceId ?? (Http is { } http
-        ? services.GetService<NoeSseViewerResolver>()?.ResolveIdentity(http)?.WorkspaceId : null);
+    private WorkspaceId? Scope => Actor?.WorkspaceId ?? ResolveHttpWorkspace(Http);
+
+    private WorkspaceId? ResolveHttpWorkspace(HttpContext? http)
+    {
+        if (http is null) return null;
+        if (http.GetNoeSession() is { RevokedAt: not null } || http.GetNoePrincipal() is { Kind: not PrincipalKind.User })
+            return null;
+        if (http.User.Identity?.IsAuthenticated == true)
+        {
+            var claimType = services.GetService<IOptions<NoeWebOptions>>()?.Value.WorkspaceClaimType ?? "noe:workspace";
+            var claimed = http.User.FindFirstValue(claimType) ?? http.User.FindFirstValue("noe:workspace_id");
+            if (WorkspaceId.TryParse(claimed, out var workspaceId))
+                return workspaceId;
+        }
+        return null;
+    }
     private DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(store.Now);
 
     private static List<NeedsYouSummary> Requests(Unit db, WorkspaceId ws, string? thread = null) =>
@@ -92,37 +105,6 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
                 0, 0, 0, r.Date(4)), projectId.Value);
         return ValueTask.FromResult<ChatPageProjection?>(new(projectId, t.Slug, threadId, t.Title, t.Kind, t.Status, t.Visibility, OwnerEpoch.New(),
             rows, crew, [], null, new("thread", t.Title, null, [], crew, revision), rows.LastOrDefault()?.Seq ?? 0, revision, more));
-    }
-
-    // Drafts are private composer state. Keep them out of transcript pagination, search and snapshots.
-    private NoeMainModel WithQueuedDrafts(NoeMainModel main, ThreadId thread, ViewerContext viewer)
-    {
-        using var db = store.Open();
-        var rows = db.Query("""
-            SELECT message_id,client_command_id,markdown,kind FROM app_messages
-            WHERE workspace_id=$0 AND thread_id=$1 AND author_id=$2 AND status='queued' ORDER BY seq
-            """, r => new { Block = r.GetString(0), Command = r.Optional(1), Text = r.GetString(2), Aside = r.GetString(3) == "aside" },
-            viewer.WorkspaceId.Value, thread.Value, viewer.UserId.Value);
-        var json = JsonSerializer.Serialize(rows.Select(row => new
-        {
-            messageId = row.Block,
-            clientCommandId = row.Command ?? row.Block,
-            threadId = thread.Value,
-            text = row.Text,
-            aside = row.Aside,
-            attachments = db.Attachments(row.Block).Select(a => new { id = a.Id, name = a.Name, sha256 = a.Digest, size = a.Size, contentType = a.ContentType }),
-        }));
-        return main with { Content = builder =>
-        {
-            builder.AddContent(0, main.Content);
-            builder.OpenElement(1, "span");
-            builder.AddAttribute(2, "hidden", true);
-            builder.AddAttribute(3, "data-queued-drafts", json);
-            builder.AddAttribute(4, "data-init", "customElements.whenDefined('noe-composer').then(() => el.closest('main')?.querySelector('noe-composer')?.setQueuedMessages(JSON.parse(el.dataset.queuedDrafts)))");
-            builder.AddAttribute(5, "data-on:noe-queue-action__window",
-                "['discard','edit'].includes(evt.detail.action) && @post('/cmd/threads/' + encodeURIComponent(evt.detail.item.threadId) + '/queue/' + encodeURIComponent(evt.detail.item.clientCommandId) + '/discard', {payload:{}})");
-            builder.CloseElement();
-        } };
     }
 
     public SeededChatEnrichment? GetChatEnrichment(ThreadId threadId)
