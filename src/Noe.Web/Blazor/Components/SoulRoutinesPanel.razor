@@ -126,7 +126,7 @@
             <h2>Soul</h2>
             <span class="noe-faint">Who this Project Bot is</span>
         </header>
-        <NoeMonacoEditor Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Height="220px" WordWrap="true"
+        <NoeMonacoEditor Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Height="168px" Placeholder="Describe the bot’s role in this project…" WordWrap="true"
                          OnSave="@(v => SaveSoulAsync(v, null))" AriaLabel="Soul markdown" />
 
         <header class="noe-soulpanel__head">
@@ -134,7 +134,7 @@
             <span class="noe-faint">Pinned into every prompt, across compaction</span>
         </header>
         <NoeMonacoEditor Value="@(State.ActiveDocument is { Origin: "soul" } doc ? doc.Content : Soul?.InstructionsMarkdown ?? string.Empty)"
-                         Language="markdown" Path="INSTRUCTIONS.md" Height="260px" WordWrap="true"
+                         Language="markdown" Path="INSTRUCTIONS.md" Height="192px" Placeholder="Add project rules, commands or conventions…" WordWrap="true"
                          OnSave="@(v => SaveSoulAsync(null, v))" AriaLabel="Instructions markdown" />
 
         <header class="noe-soulpanel__head">

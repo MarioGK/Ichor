@@ -2185,7 +2185,7 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
 }
 
 @container (max-width: 540px) {
-  .noe-drive__editor .noe-monaco__path { flex: 1 1 65%; }
+  .noe-drive__editor .noe-monaco__path { flex: 1 1 65%; white-space: normal; overflow-wrap: anywhere; }
   .noe-drive__editor .noe-monaco__spacer { flex-basis: 100%; height: 0; }
   .noe-drive__editor .noe-monaco__langpick { margin-right: auto; }
   .noe-drive__editor .noe-monaco__kbd { display: none; }

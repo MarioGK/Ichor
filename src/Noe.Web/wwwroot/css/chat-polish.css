@@ -64,7 +64,13 @@
   }
 }
 
-/* Keep the project toolbar usable when the editor consumes half the window. */
+/* When the side pane is open its tab strip already provides the project tools. */
+.noe-botpage[data-pane-open="true"] .noe-botpage__tools { display: none; }
+.noe-botpage .noe-vcomposer :is(.noe-vcomposer__moretier,.noe-vcomposer__modelname) {
+  font-family: inherit;
+  font-size: 13px;
+}
+.noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn { gap: 6px; }
 .noe-botpage__main { container: conversation / inline-size; }
 .noe-botpage .noe-sidepane__tabs { flex-shrink: 0; }
 .noe-botpage .noe-sidepane__tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; }

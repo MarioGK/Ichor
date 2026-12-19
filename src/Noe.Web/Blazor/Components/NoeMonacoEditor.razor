@@ -53,6 +53,7 @@
     [Parameter] public string Language { get; set; } = "csharp";
     [Parameter] public string? Path { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
     [Parameter] public bool WordWrap { get; set; }
     [Parameter] public bool ShowToolbar { get; set; } = true;
     [Parameter] public string Height { get; set; } = "420px";
@@ -107,6 +108,7 @@
             language = _language,
             readOnly = ReadOnly,
             wordWrap = _wordWrap,
+            placeholder = Placeholder,
             ariaLabel = AriaLabel ?? Path ?? "Code editor"
         });
         if (_disposed)

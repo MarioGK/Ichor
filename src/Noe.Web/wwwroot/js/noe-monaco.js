@@ -218,7 +218,7 @@ export async function createEditor(host, dotnetRef, options) {
   }
   const lang = language(opts.language);
   const model = monaco.editor.createModel(String(opts.value ?? ""), lang);
-  const editor = monaco.editor.create(host, { ...baseOptions(opts), model });
+  const editor = monaco.editor.create(host, { ...baseOptions(opts), model, placeholder: opts.placeholder ?? "" });
   const id = `noe-ed-${nextId++}`;
   const entry = { editor, model, dotnetRef, savedVersion: model.getAlternativeVersionId(), dirty: false, wordWrap: Boolean(opts.wordWrap) };
   entry.resize = observeSize(host, () => editor.layout());

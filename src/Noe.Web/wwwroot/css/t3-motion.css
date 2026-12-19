@@ -96,7 +96,6 @@
 .noe-bpulse,
 .noe-soulchip,
 .noe-mstep,
-.noe-needscard,
 .noe-blz-toast {
   animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
 }

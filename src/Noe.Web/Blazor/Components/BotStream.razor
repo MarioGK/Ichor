@@ -284,11 +284,6 @@
         "file", "file_read", "file-read", "file_edit", "file-edit", "file_write", "file-write",
         "search", "activity", "system"
     };
-    private static readonly Regex FileRefRegex = new(
-        @"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+\.(?:cs|razor|cshtml|ts|tsx|js|jsx|mjs|css|html|json|yml|yaml|md|sql|sh|csproj|slnx|py|go|rs|toml|xml|txt)(?![\w.-])",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(50));
-
     private ElementReference _scroller;
     private ElementReference _root;
     private readonly string _findId = "noe-chat-find-" + Guid.NewGuid().ToString("N")[..8];
@@ -475,7 +470,7 @@
         var slice = text.Length > 2048 ? text[..2048] : text;
         try
         {
-            foreach (Match match in FileRefRegex.Matches(slice))
+            foreach (Match match in FileRefRegex().Matches(slice))
             {
                 if (match.Success && match.Length > 0)
                     files.Add(match.Value);

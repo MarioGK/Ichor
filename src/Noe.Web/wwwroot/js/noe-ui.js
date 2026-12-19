@@ -15,6 +15,17 @@ let keyHandlerInstalled = false;
 
 function onGlobalKeyDown(event) {
   const key = event.key;
+  if (event.target?.matches?.(".noe-sidepane__tab") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    event.preventDefault();
+    const tabs = Array.from(event.target.closest('[role="tablist"]').querySelectorAll(".noe-sidepane__tab"));
+    const step = event.key === "ArrowLeft" ? -1 : 1;
+    const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+      : (tabs.indexOf(event.target) + step + tabs.length) % tabs.length;
+    tabs[index].focus();
+    tabs[index].click();
+    return;
+  }
+
   if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "k" || key === "K")) {
     event.preventDefault();
     paletteRef?.invokeMethodAsync("OpenCommandPalette").catch(() => {});
@@ -155,16 +166,6 @@ export function trapFocus(container) {
   const controller = new AbortController();
   if (container.id === "noe-app-nav") wireDrawer(container, controller.signal);
   const onKey = (event) => {
-    if (event.target.matches(".noe-sidepane__tab") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-      event.preventDefault();
-      const tabs = Array.from(container.querySelectorAll(".noe-sidepane__tab"));
-      const step = event.key === "ArrowLeft" ? -1 : 1;
-      const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
-        : (tabs.indexOf(event.target) + step + tabs.length) % tabs.length;
-      tabs[index].focus();
-      tabs[index].click();
-      return;
-    }
     if (event.key !== "Tab") return;
     const items = Array.from(container.querySelectorAll(FOCUSABLE)).filter((n) => n.tabIndex >= 0 && n.offsetParent !== null);
     if (items.length === 0) return;

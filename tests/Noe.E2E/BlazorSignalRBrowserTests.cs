@@ -246,6 +246,13 @@ public sealed class BlazorSignalRBrowserTests
             if (codeTokens.SpanCount > 0 && codeTokens.DistinctTokenClasses >= 2)
                 csharpVerified = true;
 
+            await Assertions.Expect(page.Locator(".noe-botpage__tools")).ToBeHiddenAsync();
+            var codeTab = page.Locator("#noe-sp-tab-Code");
+            await codeTab.PressAsync("ArrowRight");
+            await Assertions.Expect(page.Locator("#noe-sp-tab-Diffs")).ToHaveAttributeAsync("aria-selected", "true");
+            await page.Locator("#noe-sp-tab-Diffs").PressAsync("ArrowLeft");
+            await Assertions.Expect(codeTab).ToHaveAttributeAsync("aria-selected", "true");
+            await AssertMonacoMountedWithJetBrainsMonoAsync(page);
             await CaptureScreenshotIfEnabledAsync(page, "monaco-code-editor-oled.png");
         }
 
@@ -254,6 +261,7 @@ public sealed class BlazorSignalRBrowserTests
             target,
             triggerSelectors:
             [
+                "#noe-sp-tab-Soul",
                 "[data-testid='tab-soul']",
                 "[data-tab='soul']",
                 "button:has-text('Soul')",
