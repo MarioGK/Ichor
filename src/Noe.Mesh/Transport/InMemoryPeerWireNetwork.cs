@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Noe.Contracts.Mesh;
 using Noe.Primitives;
@@ -128,11 +127,8 @@ public sealed class InMemoryPeerWireNetwork
                 _incoming.Writer.TryWrite(frame);
         }
 
-        public async IAsyncEnumerable<PeerWireFrame> ReadFramesAsync([EnumeratorCancellation] CancellationToken ct)
-        {
-            await foreach (var frame in _incoming.Reader.ReadAllAsync(ct).ConfigureAwait(false))
-                yield return frame;
-        }
+        public IAsyncEnumerable<PeerWireFrame> ReadFramesAsync(CancellationToken ct) =>
+            _incoming.Reader.ReadAllAsync(ct);
 
         public ValueTask CloseAsync(string? reason = null, CancellationToken ct = default)
         {
