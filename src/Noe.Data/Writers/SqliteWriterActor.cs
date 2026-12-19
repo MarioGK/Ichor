@@ -1,7 +1,9 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
+using System.Threading.Tasks.Sources;
 using Microsoft.Data.Sqlite;
 using Noe.Abstractions.Queues;
 using Noe.Primitives;
@@ -67,11 +69,17 @@ public sealed class StreamSqliteWriterActor(string databasePath, ICommitNotifier
 /// </summary>
 public abstract class SqliteWriterActor : IAsyncDisposable
 {
+    private static readonly TimeSpan TimerJitterTolerance = TimeSpan.FromMicroseconds(250);
+
     private readonly ICommitNotifier _notifier;
     private readonly SqliteWriterOptions _options;
     private readonly WriterDiagnostics _diagnostics;
-    private readonly Channel<WorkItem> _channel;
+    private readonly Channel<IWorkItem> _channel;
     private readonly Task _loop;
+    // Scratch topic collections owned exclusively by the single-threaded RunAsync/CommitAsync loop.
+    private readonly List<TopicKey> _itemTopics = [];
+    private readonly List<TopicKey> _batchTopics = [];
+    private readonly HashSet<TopicKey> _batchTopicSet = [];
     private TimeSpan _delay = SqliteWriterOptions.InitialDelay;
 
     public string DatabasePath { get; }
@@ -86,7 +94,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         _options = options ?? new();
         var pragmas = new SqlitePragmaConfigurator(_options);
         _diagnostics = new(stream ? "noe-stream.db" : "noe.db");
-        _channel = Channel.CreateBounded<WorkItem>(new BoundedChannelOptions(_options.ChannelCapacity)
+        _channel = Channel.CreateBounded<IWorkItem>(new BoundedChannelOptions(_options.ChannelCapacity)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.Wait
@@ -115,27 +123,50 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
     }
 
-    private protected async ValueTask<T> EnqueueAsync<T>(
-        Func<WriteUnit, CancellationToken, ValueTask<T>> operation, int estimatedBytes, CancellationToken ct)
+    private protected ValueTask<T> EnqueueAsync<T>(
+        Func<IWriteUnitTarget, CancellationToken, ValueTask<T>> operation, int estimatedBytes, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(operation);
+        if (operation is null)
+            return ValueTask.FromException<T>(new ArgumentNullException(nameof(operation)));
         if (estimatedBytes < 1 || estimatedBytes > _options.MaxBatchBytes)
-            throw new ArgumentOutOfRangeException(nameof(estimatedBytes));
+            return ValueTask.FromException<T>(new ArgumentOutOfRangeException(nameof(estimatedBytes)));
+        if (ct.IsCancellationRequested)
+            return ValueTask.FromCanceled<T>(ct);
 
         var write = new Write<T>(operation, estimatedBytes, ct);
+        if (_channel.Writer.TryWrite(write))
+            return new ValueTask<T>(write.Task);
+
+        return EnqueueSlowAsync(write, ct);
+    }
+
+    private async ValueTask<T> EnqueueSlowAsync<T>(Write<T> write, CancellationToken ct)
+    {
         await _channel.Writer.WriteAsync(write, ct).ConfigureAwait(false);
         // Once admitted, cancellation is cooperative. Never report a cancellation for a durable write.
-        return await write.Receipt.Task.ConfigureAwait(false);
+        return await write.Task.ConfigureAwait(false);
     }
 
     /// <summary>Drain earlier writes, then run exclusively outside any transaction, e.g. for BackupDatabase.</summary>
-    public async ValueTask RunWithBarrierAsync(
+    public ValueTask RunWithBarrierAsync(
         Func<SqliteConnection, CancellationToken, ValueTask> callback, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(callback);
+        if (callback is null)
+            return ValueTask.FromException(new ArgumentNullException(nameof(callback)));
+        if (ct.IsCancellationRequested)
+            return ValueTask.FromCanceled(ct);
+
         var barrier = new Barrier(callback, ct);
+        if (_channel.Writer.TryWrite(barrier))
+            return new ValueTask(barrier.Task);
+
+        return RunWithBarrierSlowAsync(barrier, ct);
+    }
+
+    private async ValueTask RunWithBarrierSlowAsync(Barrier barrier, CancellationToken ct)
+    {
         await _channel.Writer.WriteAsync(barrier, ct).ConfigureAwait(false);
-        await barrier.Receipt.Task.ConfigureAwait(false);
+        await barrier.Task.ConfigureAwait(false);
     }
 
     public ValueTask DisposeAsync()
@@ -149,23 +180,30 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         using var ownership = owner;
         using var database = connection;
         var reader = _channel.Reader;
-        var batch = new List<Write>(_options.MaxBatchSize);
+        using var waiter = new ChannelWaiter(reader);
+        var batch = new List<IWriteItem>(_options.MaxBatchSize);
         try
         {
-            await foreach (var item in reader.ReadAllAsync().ConfigureAwait(false))
+            while (await waiter.WaitToReadAsync().ConfigureAwait(false))
             {
-                if (item is Barrier barrier)
+                while (reader.TryRead(out var item))
                 {
-                    await barrier.RunAsync(connection).ConfigureAwait(false);
-                    continue;
-                }
+                    if (item is Barrier barrier)
+                    {
+                        await barrier.RunAsync(connection).ConfigureAwait(false);
+                        continue;
+                    }
 
-                batch.Add((Write)item);
-                await FillAsync(batch).ConfigureAwait(false);
-                while (batch.Count > 0)
-                {
-                    int processed = await CommitAsync(connection, batch).ConfigureAwait(false);
-                    batch.RemoveRange(0, processed);
+                    batch.Add((IWriteItem)item);
+                    await FillAsync(batch, waiter).ConfigureAwait(false);
+                    while (batch.Count > 0)
+                    {
+                        int processed = await CommitAsync(connection, batch).ConfigureAwait(false);
+                        if (processed == batch.Count)
+                            batch.Clear();
+                        else
+                            batch.RemoveRange(0, processed);
+                    }
                 }
             }
             try { SqlitePragmaConfigurator.Optimize(connection); }
@@ -186,7 +224,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
     }
 
-    private async ValueTask FillAsync(List<Write> batch)
+    private async ValueTask FillAsync(List<IWriteItem> batch, ChannelWaiter waiter)
     {
         var reader = _channel.Reader;
         int bytes = batch[0].Bytes;
@@ -195,7 +233,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         {
             if (reader.TryPeek(out var next))
             {
-                if (next is not Write write || bytes + write.Bytes > _options.MaxBatchBytes)
+                if (next is not IWriteItem write || bytes + write.Bytes > _options.MaxBatchBytes)
                     break;
 
                 reader.TryRead(out _); // This loop owns the only reader.
@@ -213,17 +251,9 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 // Avoid rounding a sub-millisecond delay up to a full timer tick or spinning.
                 await Task.Yield();
             }
-            else
+            else if (!await waiter.WaitToReadOrDelayAsync(_delay).ConfigureAwait(false))
             {
-                using var timeout = new CancellationTokenSource(_delay);
-                try
-                {
-                    await reader.WaitToReadAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-                {
-                    break;
-                }
+                break;
             }
         }
 
@@ -233,17 +263,20 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             _delay = TimeSpan.FromTicks(Math.Min(_options.MaxBatchDelay.Ticks, _delay.Ticks * 2));
     }
 
-    private async ValueTask<int> CommitAsync(SqliteConnection connection, List<Write> batch)
+    private async ValueTask<int> CommitAsync(SqliteConnection connection, List<IWriteItem> batch)
     {
         int count = batch.Count;
-        HashSet<TopicKey> topics = [];
+        bool useSavepoint = count > 1;
         int succeeded = 0;
         long commitStarted = 0;
         bool began = false;
         try
         {
             long started = _options.TimeProvider.GetTimestamp();
-            using var transaction = await RetryBusyAsync(() => connection.BeginTransaction(deferred: false)).ConfigureAwait(false);
+            var beginTask = BeginTransactionWithRetryAsync(connection);
+            using var transaction = beginTask.IsCompletedSuccessfully
+                ? beginTask.Result
+                : await beginTask.ConfigureAwait(false);
             began = true;
             for (int i = 0; i < count; i++)
             {
@@ -257,35 +290,48 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 var write = batch[i];
                 try { _diagnostics.Dequeued(write.QueuedAt); }
                 catch (Exception) { /* An inline listener must not abort the batch. */ }
-                var unit = new WriteUnit(connection, transaction);
+                write.Bind(connection, transaction, _itemTopics);
                 // Reuse the name only after RELEASE. A failed ROLLBACK TO or RELEASE means
                 // isolation was lost, so the outer transaction must fail as a whole.
-                transaction.Save("noe_item");
+                // When count == 1, outer transaction rollback provides identical isolation.
+                if (useSavepoint)
+                    SavepointSave(connection, transaction);
                 try
                 {
                     write.Token.ThrowIfCancellationRequested();
-                    await write.ApplyAsync(unit).ConfigureAwait(false);
+                    var applyTask = write.ApplyAsync();
+                    if (!applyTask.IsCompletedSuccessfully)
+                        await applyTask.ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {
-                    transaction.Rollback("noe_item");
+                    if (useSavepoint)
+                        SavepointRollback(connection, transaction);
                     write.Error = error;
                 }
-                transaction.Release("noe_item");
+                finally
+                {
+                    write.DetachTopics();
+                }
+                if (useSavepoint)
+                    SavepointRelease(connection, transaction);
 
                 if (write.Error is null)
                 {
-                    write.Unit = unit;
                     succeeded++;
-                    if (unit.Topics is not null)
-                        topics.UnionWith(unit.Topics);
+                    if (_itemTopics.Count > 0)
+                        AddBatchTopics();
                 }
+                if (_itemTopics.Count > 0)
+                    _itemTopics.Clear();
             }
 
             if (succeeded > 0)
             {
                 commitStarted = Stopwatch.GetTimestamp();
-                await RetryBusyAsync(() => { transaction.Commit(); return true; }).ConfigureAwait(false);
+                var commitTask = CommitTransactionWithRetryAsync(transaction);
+                if (!commitTask.IsCompletedSuccessfully)
+                    await commitTask.ConfigureAwait(false);
             }
             else
             {
@@ -296,6 +342,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         catch (Exception error)
         {
             // Disposing an incomplete transaction above rolls it back before any receipts are released.
+            ClearScratchTopics();
             if (began)
                 _diagnostics.RolledBack();
             RecordBatch(count);
@@ -312,8 +359,8 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 seq = SqliteCommitSequence.Allocate(_notifier);
                 try { _diagnostics.Committed(seq, commitStarted); }
                 catch (Exception) { /* Always publish committed topics, even if a listener failed. */ }
-                if (topics.Count > 0)
-                    _notifier.Publish([.. topics], seq);
+                if (_batchTopics.Count > 0)
+                    _notifier.Publish(CollectionsMarshal.AsSpan(_batchTopics), seq);
             }
         }
         catch (Exception error)
@@ -323,6 +370,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
         finally
         {
+            ClearScratchTopics();
             RecordBatch(count);
             for (int i = 0; i < count; i++)
             {
@@ -330,13 +378,112 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 if (write.Error is { } error)
                     write.Fail(error);
                 else
-                {
-                    write.Unit!.PostCommitCommitSeq = seq;
-                    write.Succeed();
-                }
+                    write.Succeed(seq);
             }
         }
         return count;
+    }
+
+    private void AddBatchTopics()
+    {
+        int itemCount = _itemTopics.Count;
+        if (_batchTopics.Count == 0 && itemCount == 1)
+        {
+            _batchTopics.Add(_itemTopics[0]);
+            return;
+        }
+
+        if (_batchTopicSet.Count == 0)
+        {
+            if (_batchTopics.Count == 0)
+            {
+                var first = _itemTopics[0];
+                _batchTopics.Add(first);
+                for (int j = 1; j < itemCount; j++)
+                {
+                    var topic = _itemTopics[j];
+                    if (topic == first)
+                        continue;
+
+                    _batchTopicSet.Add(first);
+                    AddUniqueBatchTopic(topic);
+                    for (int k = j + 1; k < itemCount; k++)
+                        AddUniqueBatchTopic(_itemTopics[k]);
+                    return;
+                }
+                return;
+            }
+
+            var existing = _batchTopics[0];
+            for (int j = 0; j < itemCount; j++)
+            {
+                var topic = _itemTopics[j];
+                if (topic == existing)
+                    continue;
+
+                _batchTopicSet.Add(existing);
+                AddUniqueBatchTopic(topic);
+                for (int k = j + 1; k < itemCount; k++)
+                    AddUniqueBatchTopic(_itemTopics[k]);
+                return;
+            }
+            return;
+        }
+
+        for (int j = 0; j < itemCount; j++)
+            AddUniqueBatchTopic(_itemTopics[j]);
+    }
+
+    private void AddUniqueBatchTopic(TopicKey topic)
+    {
+        if (_batchTopicSet.Add(topic))
+            _batchTopics.Add(topic);
+    }
+
+    private void ClearScratchTopics()
+    {
+        if (_itemTopics.Count > 0)
+            _itemTopics.Clear();
+        if (_batchTopics.Count > 0)
+            _batchTopics.Clear();
+        if (_batchTopicSet.Count > 0)
+            _batchTopicSet.Clear();
+    }
+
+    private static void SavepointSave(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+        {
+            int rc = SQLitePCL.raw.sqlite3_exec(handle, "SAVEPOINT noe_item;");
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(rc, handle);
+            return;
+        }
+        transaction.Save("noe_item");
+    }
+
+    private static void SavepointRollback(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+        {
+            int rc = SQLitePCL.raw.sqlite3_exec(handle, "ROLLBACK TO SAVEPOINT noe_item;");
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(rc, handle);
+            return;
+        }
+        transaction.Rollback("noe_item");
+    }
+
+    private static void SavepointRelease(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+        {
+            int rc = SQLitePCL.raw.sqlite3_exec(handle, "RELEASE SAVEPOINT noe_item;");
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(rc, handle);
+            return;
+        }
+        transaction.Release("noe_item");
     }
 
     private void RecordBatch(int count)
@@ -348,14 +495,42 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
     }
 
-    // Retry transaction boundaries only. Re-running a caller's callback could repeat side effects.
-    private async ValueTask<T> RetryBusyAsync<T>(Func<T> action)
+    private ValueTask<SqliteTransaction> BeginTransactionWithRetryAsync(SqliteConnection connection)
     {
-        for (int retry = 0; ; retry++)
+        try
+        {
+            return new ValueTask<SqliteTransaction>(connection.BeginTransaction(deferred: false));
+        }
+        catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+        {
+            return RetryBusySlowAsync(connection, static db => db.BeginTransaction(deferred: false));
+        }
+    }
+
+    private ValueTask CommitTransactionWithRetryAsync(SqliteTransaction transaction)
+    {
+        try
+        {
+            transaction.Commit();
+            return ValueTask.CompletedTask;
+        }
+        catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+        {
+            return RetryBusyCommitSlowAsync(transaction);
+        }
+    }
+
+    // Retry transaction boundaries only. Re-running a caller's callback could repeat side effects.
+    private async ValueTask<T> RetryBusySlowAsync<TState, T>(TState state, Func<TState, T> action)
+    {
+        _diagnostics.Busy();
+        _diagnostics.Retried();
+        await Task.Delay(Random.Shared.Next(1, (2 << 0) + 1)).ConfigureAwait(false);
+        for (int retry = 1; ; retry++)
         {
             try
             {
-                return action();
+                return action(state);
             }
             catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
             {
@@ -369,26 +544,229 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
     }
 
-    private protected sealed class WriteUnit(SqliteConnection connection, SqliteTransaction transaction)
-        : IWriteUnit, IStreamWriteUnit
+    private async ValueTask RetryBusyCommitSlowAsync(SqliteTransaction transaction)
     {
-        public DbConnection Connection => connection;
-        public DbTransaction Transaction => transaction;
-        public long PostCommitCommitSeq { get; set; }
-        public HashSet<TopicKey>? Topics { get; private set; }
-        public void RegisterPostCommitTopic(TopicKey topic) => (Topics ??= []).Add(topic);
+        _diagnostics.Busy();
+        _diagnostics.Retried();
+        await Task.Delay(Random.Shared.Next(1, (2 << 0) + 1)).ConfigureAwait(false);
+        for (int retry = 1; ; retry++)
+        {
+            try
+            {
+                transaction.Commit();
+                return;
+            }
+            catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+            {
+                _diagnostics.Busy();
+                if (retry == 5)
+                    throw;
+
+                _diagnostics.Retried();
+                await Task.Delay(Random.Shared.Next(1, (2 << retry) + 1)).ConfigureAwait(false);
+            }
+        }
     }
 
-    private abstract class WorkItem(CancellationToken token)
+    /// <summary>
+    /// Single-reader waiter combining ChannelReader.WaitToReadAsync with a reusable timer so adaptive
+    /// batch coalescing neither allocates a CancellationTokenSource nor throws OperationCanceledException.
+    /// </summary>
+    private sealed class ChannelWaiter : IValueTaskSource<bool>, IDisposable
     {
-        public CancellationToken Token { get; } = token;
-        public abstract void Fail(Exception error);
+        private readonly ChannelReader<IWorkItem> _reader;
+        private readonly Lock _gate = new();
+        private readonly Timer _timer;
+        private readonly Action _onChannelReady;
+        private ManualResetValueTaskSourceCore<bool> _core;
+        private ValueTask<bool> _pendingWait;
+        private TimeSpan _delay;
+        private long _waitStartedAt;
+        private bool _waitInFlight;
+        private bool _awaiting;
+        private bool _timerActive;
+        private bool _disposed;
+
+        public ChannelWaiter(ChannelReader<IWorkItem> reader)
+        {
+            _reader = reader;
+            _core.RunContinuationsAsynchronously = true;
+            _onChannelReady = OnChannelReady;
+            _timer = new Timer(static state => ((ChannelWaiter)state!).OnTimer(), this, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        public ValueTask<bool> WaitToReadAsync()
+        {
+            if (_reader.TryPeek(out _))
+                return new ValueTask<bool>(true);
+            if (_reader.Completion.IsCompleted)
+                return new ValueTask<bool>(false);
+
+            return WaitCore(Timeout.InfiniteTimeSpan);
+        }
+
+        public ValueTask<bool> WaitToReadOrDelayAsync(TimeSpan delay)
+        {
+            if (_reader.TryPeek(out _))
+                return new ValueTask<bool>(true);
+            if (_reader.Completion.IsCompleted)
+                return new ValueTask<bool>(false);
+
+            return WaitCore(delay);
+        }
+
+        private ValueTask<bool> WaitCore(TimeSpan delay)
+        {
+            short token;
+            bool needStart;
+            lock (_gate)
+            {
+                _core.Reset();
+                token = _core.Version;
+                _awaiting = true;
+                _timerActive = false;
+                needStart = !_waitInFlight;
+                if (needStart)
+                    _waitInFlight = true;
+            }
+
+            if (needStart)
+            {
+                var wait = _reader.WaitToReadAsync();
+                if (wait.IsCompleted)
+                {
+                    try
+                    {
+                        return new ValueTask<bool>(wait.GetAwaiter().GetResult());
+                    }
+                    finally
+                    {
+                        lock (_gate)
+                        {
+                            _waitInFlight = false;
+                            _awaiting = false;
+                        }
+                    }
+                }
+
+                _pendingWait = wait;
+                wait.GetAwaiter().UnsafeOnCompleted(_onChannelReady);
+            }
+
+            if (delay != Timeout.InfiniteTimeSpan)
+            {
+                lock (_gate)
+                {
+                    if (_awaiting && !_disposed)
+                    {
+                        _delay = delay;
+                        _waitStartedAt = Stopwatch.GetTimestamp();
+                        _timerActive = true;
+                        _timer.Change(delay, Timeout.InfiniteTimeSpan);
+                    }
+                }
+            }
+
+            return new ValueTask<bool>(this, token);
+        }
+
+        private void OnChannelReady()
+        {
+            bool result = false;
+            Exception? error = null;
+            try
+            {
+                result = _pendingWait.GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+
+            lock (_gate)
+            {
+                _waitInFlight = false;
+                if (!_awaiting)
+                    return;
+
+                _awaiting = false;
+                if (_timerActive)
+                {
+                    _timerActive = false;
+                    if (!_disposed)
+                        _timer.Change(Timeout.Infinite, Timeout.Infinite);
+                }
+
+                if (error is not null)
+                    _core.SetException(error);
+                else
+                    _core.SetResult(result);
+            }
+        }
+
+        private void OnTimer()
+        {
+            lock (_gate)
+            {
+                if (_disposed || !_awaiting || !_timerActive)
+                    return;
+
+                var remaining = _delay - Stopwatch.GetElapsedTime(_waitStartedAt);
+                if (remaining > TimerJitterTolerance)
+                {
+                    int ms = Math.Max(1, (int)Math.Ceiling(remaining.TotalMilliseconds));
+                    _timer.Change(ms, Timeout.Infinite);
+                    return;
+                }
+
+                _timerActive = false;
+                _awaiting = false;
+                _core.SetResult(false);
+            }
+        }
+
+        bool IValueTaskSource<bool>.GetResult(short token) => _core.GetResult(token);
+
+        ValueTaskSourceStatus IValueTaskSource<bool>.GetStatus(short token) => _core.GetStatus(token);
+
+        void IValueTaskSource<bool>.OnCompleted(
+            Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
+            _core.OnCompleted(continuation, state, token, flags);
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _disposed = true;
+                _timerActive = false;
+                _timer.Dispose();
+            }
+        }
+    }
+
+    private protected interface IWriteUnitTarget : IWriteUnit, IStreamWriteUnit;
+
+    private interface IWorkItem
+    {
+        CancellationToken Token { get; }
+        void Fail(Exception error);
+    }
+
+    private interface IWriteItem : IWorkItem, IWriteUnitTarget
+    {
+        long QueuedAt { get; }
+        int Bytes { get; }
+        Exception? Error { get; set; }
+        void Bind(SqliteConnection connection, SqliteTransaction transaction, List<TopicKey> activeTopics);
+        void DetachTopics();
+        ValueTask ApplyAsync();
+        void Succeed(long commitSeq);
     }
 
     private sealed class Barrier(Func<SqliteConnection, CancellationToken, ValueTask> callback, CancellationToken ct)
-        : WorkItem(ct)
+        : TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), IWorkItem
     {
-        public TaskCompletionSource Receipt { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken Token { get; } = ct;
 
         public async ValueTask RunAsync(SqliteConnection connection)
         {
@@ -396,7 +774,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             {
                 Token.ThrowIfCancellationRequested();
                 await callback(connection, Token).ConfigureAwait(false);
-                Receipt.SetResult();
+                SetResult();
             }
             catch (Exception error)
             {
@@ -404,38 +782,77 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             }
         }
 
-        public override void Fail(Exception error)
+        public void Fail(Exception error)
         {
             if (error is OperationCanceledException canceled)
-                Receipt.TrySetCanceled(canceled.CancellationToken);
+                TrySetCanceled(canceled.CancellationToken);
             else
-                Receipt.TrySetException(error);
+                TrySetException(error);
         }
     }
 
-    private abstract class Write(int bytes, CancellationToken ct) : WorkItem(ct)
+    private sealed class Write<T>(
+        Func<IWriteUnitTarget, CancellationToken, ValueTask<T>> operation, int bytes, CancellationToken ct)
+        : TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously), IWriteItem
     {
+        private Func<IWriteUnitTarget, CancellationToken, ValueTask<T>>? _operation = operation;
+        private T _result = default!;
+        private SqliteConnection? _connection;
+        private SqliteTransaction? _transaction;
+        private List<TopicKey>? _activeTopics;
+
+        public CancellationToken Token { get; } = ct;
         public long QueuedAt { get; } = Stopwatch.GetTimestamp();
         public int Bytes { get; } = bytes;
-        public WriteUnit? Unit { get; set; }
         public Exception? Error { get; set; }
-        public abstract ValueTask ApplyAsync(WriteUnit unit);
-        public abstract void Succeed();
-    }
+        public DbConnection Connection => _connection!;
+        public DbTransaction Transaction => _transaction!;
+        public long PostCommitCommitSeq { get; set; }
 
-    private sealed class Write<T>(Func<WriteUnit, CancellationToken, ValueTask<T>> operation, int bytes, CancellationToken ct)
-        : Write(bytes, ct)
-    {
-        private T _result = default!;
-        public TaskCompletionSource<T> Receipt { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public override async ValueTask ApplyAsync(WriteUnit unit) => _result = await operation(unit, Token).ConfigureAwait(false);
-        public override void Succeed() => Receipt.SetResult(_result);
-        public override void Fail(Exception error)
+        public void Bind(SqliteConnection connection, SqliteTransaction transaction, List<TopicKey> activeTopics)
         {
+            _connection = connection;
+            _transaction = transaction;
+            _activeTopics = activeTopics;
+        }
+
+        public void DetachTopics() => _activeTopics = null;
+
+        public void RegisterPostCommitTopic(TopicKey topic) => _activeTopics?.Add(topic);
+
+        public ValueTask ApplyAsync()
+        {
+            var op = _operation!;
+            _operation = null;
+            var task = op(this, Token);
+            if (task.IsCompletedSuccessfully)
+            {
+                _result = task.Result;
+                return ValueTask.CompletedTask;
+            }
+
+            return AwaitApplyAsync(task);
+        }
+
+        private async ValueTask AwaitApplyAsync(ValueTask<T> task) =>
+            _result = await task.ConfigureAwait(false);
+
+        public void Succeed(long commitSeq)
+        {
+            PostCommitCommitSeq = commitSeq;
+            var result = _result;
+            _result = default!;
+            SetResult(result);
+        }
+
+        public void Fail(Exception error)
+        {
+            _operation = null;
+            _result = default!;
             if (error is OperationCanceledException canceled)
-                Receipt.TrySetCanceled(canceled.CancellationToken);
+                TrySetCanceled(canceled.CancellationToken);
             else
-                Receipt.TrySetException(error);
+                TrySetException(error);
         }
     }
 }
