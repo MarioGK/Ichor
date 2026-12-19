@@ -1,7 +1,7 @@
 using System.Net;
-using System.Text;
+using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using Noe.Provider.OpenCode.Probe;
 
 namespace Noe.Provider.OpenCode.V2;
 
@@ -45,7 +45,8 @@ internal sealed class OpenCodeV2HttpClient
 
     private readonly HttpClient _httpClient;
     private readonly Uri _baseUri;
-    private readonly string? _serverPassword;
+    private readonly AuthenticationHeaderValue? _authorization;
+    private readonly OpenCodeJsonContent _json = new();
     private readonly TimeSpan _requestTimeout;
     private readonly TimeProvider _timeProvider;
 
@@ -58,7 +59,7 @@ internal sealed class OpenCodeV2HttpClient
     {
         _httpClient = httpClient;
         _baseUri = baseUri;
-        _serverPassword = serverPassword;
+        _authorization = string.IsNullOrEmpty(serverPassword) ? null : OpenCodeVersionProbe.CreateBasicAuthHeader(serverPassword);
         _requestTimeout = requestTimeout > TimeSpan.Zero ? requestTimeout : TimeSpan.FromSeconds(30);
         _timeProvider = timeProvider;
     }
@@ -67,13 +68,7 @@ internal sealed class OpenCodeV2HttpClient
 
     public async Task<OpenCodeV2SessionInfo> CreateSessionAsync(string workspacePath, CancellationToken ct)
     {
-        var payload = new JsonObject
-        {
-            ["location"] = new JsonObject
-            {
-                ["directory"] = workspacePath,
-            },
-        };
+        var payload = new { location = new { directory = workspacePath } };
 
         var uri = OpenCodeHttpHelpers.BuildUri(_baseUri, "/api/session");
         using var doc = await SendJsonAsync(HttpMethod.Post, uri, payload, "v2.session.create", allowEmpty: false, ct)
@@ -99,15 +94,7 @@ internal sealed class OpenCodeV2HttpClient
         CancellationToken ct)
     {
         var safeSessionId = OpenCodeHttpHelpers.ValidatePathSegment(sessionId, nameof(sessionId));
-        var payload = new JsonObject
-        {
-            ["text"] = text,
-        };
-
-        if (!string.IsNullOrWhiteSpace(delivery))
-        {
-            payload["delivery"] = delivery;
-        }
+        var payload = new { text, delivery = string.IsNullOrWhiteSpace(delivery) ? null : delivery };
 
         var uri = OpenCodeHttpHelpers.BuildUri(_baseUri, $"/api/session/{safeSessionId}/prompt");
         using var doc = await SendJsonAsync(HttpMethod.Post, uri, payload, "v2.session.prompt", allowEmpty: true, ct)
@@ -126,19 +113,19 @@ internal sealed class OpenCodeV2HttpClient
     {
         var safeSessionId = OpenCodeHttpHelpers.ValidatePathSegment(sessionId, nameof(sessionId));
         var uri = OpenCodeHttpHelpers.BuildUri(_baseUri, $"/api/session/{safeSessionId}/abort");
-        using var _ = await SendJsonAsync(HttpMethod.Post, uri, new JsonObject(), "v2.session.abort", allowEmpty: true, ct)
+        using var _ = await SendJsonAsync(HttpMethod.Post, uri, new { }, "v2.session.abort", allowEmpty: true, ct)
             .ConfigureAwait(false);
     }
 
     public async Task<OpenCodeV2SessionInfo> ForkAsync(string sessionId, string? atMessageId, CancellationToken ct)
     {
         var safeSessionId = OpenCodeHttpHelpers.ValidatePathSegment(sessionId, nameof(sessionId));
-        var payload = new JsonObject();
-        if (!string.IsNullOrWhiteSpace(atMessageId))
+        var payload = new
         {
-            var safeMessageId = OpenCodeHttpHelpers.ValidatePathSegment(atMessageId, nameof(atMessageId));
-            payload["messageID"] = safeMessageId;
-        }
+            messageID = string.IsNullOrWhiteSpace(atMessageId)
+                ? null
+                : OpenCodeHttpHelpers.ValidatePathSegment(atMessageId, nameof(atMessageId)),
+        };
 
         var uri = OpenCodeHttpHelpers.BuildUri(_baseUri, $"/api/session/{safeSessionId}/fork");
         using var doc = await SendJsonAsync(HttpMethod.Post, uri, payload, "v2.session.fork", allowEmpty: false, ct)
@@ -152,9 +139,9 @@ internal sealed class OpenCodeV2HttpClient
         var safeSessionId = OpenCodeHttpHelpers.ValidatePathSegment(sessionId, nameof(sessionId));
         var uri = OpenCodeHttpHelpers.BuildUri(_baseUri, $"/api/session/{safeSessionId}/compact");
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, uri);
-        OpenCodeHttpHelpers.ApplyStandardHeaders(request, _serverPassword);
-        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var bodyBuffer = _json.Serialize(new { });
+        using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = bodyBuffer.CreateContent() };
+        OpenCodeHttpHelpers.ApplyStandardHeaders(request, _authorization);
 
         using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -281,18 +268,15 @@ internal sealed class OpenCodeV2HttpClient
     private async Task<JsonDocument?> SendJsonAsync(
         HttpMethod method,
         Uri uri,
-        JsonNode? payload,
+        object? payload,
         string operation,
         bool allowEmpty,
         CancellationToken ct,
         int maxResponseBytes = OpenCodeHttpHelpers.MaxControlBodyBytes)
     {
-        using var request = new HttpRequestMessage(method, uri);
-        OpenCodeHttpHelpers.ApplyStandardHeaders(request, _serverPassword);
-        if (payload is not null)
-        {
-            request.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
-        }
+        using var body = payload is null ? null : _json.Serialize(payload);
+        using var request = new HttpRequestMessage(method, uri) { Content = body?.CreateContent() };
+        OpenCodeHttpHelpers.ApplyStandardHeaders(request, _authorization);
 
         using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);

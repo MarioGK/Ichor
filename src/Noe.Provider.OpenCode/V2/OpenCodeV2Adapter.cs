@@ -165,7 +165,8 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
             Foreground: false);
 
         long sequence = 0;
-        long NextSeq() => ++sequence;
+        Func<long> nextSeq = () => ++sequence;
+        var frameEvents = new List<ProviderEvent>();
 
         var emittedTextLengths = new Dictionary<string, int>(StringComparer.Ordinal);
         var lastDurableSeqByAggregate = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -209,7 +210,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                     ThreadId = session.ThreadId,
                     OwnerEpoch = session.OwnerEpoch,
                     RunId = runId,
-                    Sequence = NextSeq(),
+                    Sequence = nextSeq(),
                     OccurredAt = _timeProvider.GetUtcNow(),
                 };
                 yield break;
@@ -260,7 +261,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                             ThreadId = session.ThreadId,
                             OwnerEpoch = session.OwnerEpoch,
                             RunId = runId,
-                            Sequence = NextSeq(),
+                            Sequence = nextSeq(),
                             OccurredAt = _timeProvider.GetUtcNow(),
                         };
                     }
@@ -274,6 +275,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                 }
 
                 foreach (var evt in ProcessSseFrame(
+                             frameEvents,
                              frame,
                              session,
                              syntheticTurn,
@@ -283,7 +285,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                              compactionSummaryBuffer,
                              ref latestUsage,
                              ref terminated,
-                             NextSeq))
+                             nextSeq))
                 {
                     yield return evt;
                 }
@@ -400,7 +402,8 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
 
         var sessionId = OpenCodeHttpHelpers.ValidatePathSegment(session.NativeSessionId.Value, nameof(session));
         long sequence = 0;
-        long NextSeq() => ++sequence;
+        Func<long> nextSeq = () => ++sequence;
+        var frameEvents = new List<ProviderEvent>();
 
         var sseUri = _http.BuildEventStreamUri();
         var sseOptions = new OpenCodeSseOptions
@@ -424,7 +427,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
         string? lastEventId = null;
         TimeSpan? lastRetryHint = null;
         var reconnectAttempts = 0;
-        var pendingFrames = new Queue<OpenCodeSseFrame>();
+        Queue<OpenCodeSseFrame>? pendingFrames = null;
 
         // 1. Subscribe to SSE BEFORE dispatching session.prompt (subscribe-before-dispatch, Astra H15).
         OpenCodeSseSubscription? subscription = null;
@@ -479,7 +482,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                     ThreadId = session.ThreadId,
                     OwnerEpoch = session.OwnerEpoch,
                     RunId = turn.RunId,
-                    Sequence = NextSeq(),
+                    Sequence = nextSeq(),
                     OccurredAt = _timeProvider.GetUtcNow(),
                 };
                 yield break;
@@ -499,7 +502,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
 
             if (!IsServerConnectedEvent(first))
             {
-                pendingFrames.Enqueue(first);
+                (pendingFrames ??= new()).Enqueue(first);
             }
 
             // 2. Dispatch prompt AFTER SSE subscription is active and capture returned userMessageId.
@@ -516,7 +519,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                 OpenCodeSseProtocolException? protocolError = null;
                 var wasStalled = false;
 
-                if (pendingFrames.Count > 0)
+                if (pendingFrames is { Count: > 0 })
                 {
                     frame = pendingFrames.Dequeue();
                 }
@@ -559,7 +562,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                         ThreadId = session.ThreadId,
                         OwnerEpoch = session.OwnerEpoch,
                         RunId = turn.RunId,
-                        Sequence = NextSeq(),
+                        Sequence = nextSeq(),
                         OccurredAt = _timeProvider.GetUtcNow(),
                     };
                     yield break;
@@ -582,6 +585,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                     }
 
                     foreach (var evt in ProcessSseFrame(
+                                 frameEvents,
                                  frame,
                                  session,
                                  turn,
@@ -591,7 +595,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                                  compactionSummaryBuffer,
                                  ref latestUsage,
                                  ref turnTerminated,
-                                 NextSeq))
+                                 nextSeq))
                     {
                         yield return evt;
                     }
@@ -657,7 +661,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
 
                             if (!isDuplicate && !IsServerConnectedEvent(reconnectedFrame))
                             {
-                                pendingFrames.Enqueue(reconnectedFrame);
+                                (pendingFrames ??= new()).Enqueue(reconnectedFrame);
                             }
                         }
 
@@ -710,7 +714,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                         ThreadId = session.ThreadId,
                         OwnerEpoch = session.OwnerEpoch,
                         RunId = turn.RunId,
-                        Sequence = NextSeq(),
+                        Sequence = nextSeq(),
                         OccurredAt = _timeProvider.GetUtcNow(),
                     };
                     yield break;
@@ -726,7 +730,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                         ThreadId = session.ThreadId,
                         OwnerEpoch = session.OwnerEpoch,
                         RunId = turn.RunId,
-                        Sequence = NextSeq(),
+                        Sequence = nextSeq(),
                         OccurredAt = _timeProvider.GetUtcNow(),
                     };
                     yield break;
@@ -742,7 +746,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
                                  promptUserMessageId,
                                  emittedTextLengths,
                                  latestUsage,
-                                 NextSeq))
+                                 nextSeq))
                     {
                         yield return evt;
                     }
@@ -980,6 +984,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
     }
 
     private List<ProviderEvent> ProcessSseFrame(
+        List<ProviderEvent> results,
         OpenCodeSseFrame frame,
         ProviderSession session,
         TurnRequest turn,
@@ -991,7 +996,7 @@ public sealed class OpenCodeV2Adapter : INoeProviderAdapter, IAsyncDisposable
         ref bool turnTerminated,
         Func<long> nextSeq)
     {
-        var results = new List<ProviderEvent>();
+        results.Clear();
         if (string.IsNullOrWhiteSpace(frame.Data))
         {
             return results;

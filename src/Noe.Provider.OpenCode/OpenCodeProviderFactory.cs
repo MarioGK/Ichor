@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -222,21 +223,6 @@ internal static partial class OpenCodeHttpHelpers
         return builder.Uri;
     }
 
-    public static HttpClient CreateHttpClient(HttpMessageHandler? handler, bool disposeHandler)
-    {
-        var resolvedHandler = handler ?? new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        };
-        var shouldDispose = handler is null || disposeHandler;
-        return new HttpClient(resolvedHandler, shouldDispose)
-        {
-            Timeout = Timeout.InfiniteTimeSpan,
-        };
-    }
-
     public static string RedactSecrets(string? text, string? serverPassword)
     {
         if (string.IsNullOrEmpty(text))
@@ -309,17 +295,10 @@ internal static partial class OpenCodeHttpHelpers
         return Clamp(TimeSpan.FromMilliseconds(scaledMs));
     }
 
-    public static void ApplyStandardHeaders(HttpRequestMessage request, string? serverPassword, bool acceptJson = true)
+    public static void ApplyStandardHeaders(HttpRequestMessage request, AuthenticationHeaderValue? authorization)
     {
-        if (acceptJson)
-        {
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        }
-
-        if (!string.IsNullOrEmpty(serverPassword))
-        {
-            request.Headers.Authorization = OpenCodeVersionProbe.CreateBasicAuthHeader(serverPassword);
-        }
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Authorization = authorization;
     }
 
     public static bool IsApplicationJson(string? contentType)
@@ -373,38 +352,56 @@ internal static partial class OpenCodeHttpHelpers
         HttpStatusCode? statusCode,
         CancellationToken ct)
     {
-        if (content.Headers.ContentLength is { } contentLength && contentLength > maxBytes)
-        {
-            throw new OpenCodeProtocolException(
+        return await TryReadBoundedStringAsync(content, maxBytes, ct).ConfigureAwait(false)
+            ?? throw new OpenCodeProtocolException(
                 $"OpenCode operation '{operation}' response exceeded maximum allowed size of {maxBytes} bytes.",
                 statusCode);
+    }
+
+    public static async ValueTask<string?> TryReadBoundedStringAsync(
+        HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        var length = content.Headers.ContentLength;
+        if (length > maxBytes)
+        {
+            return null;
         }
 
         await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var ms = new MemoryStream();
-        var buffer = new byte[8192];
-        long totalRead = 0;
-
-        while (true)
+        // Keep room to detect an over-limit body even when Content-Length is absent or inaccurate.
+        var pool = ArrayPool<byte>.Shared;
+        var buffer = pool.Rent(length is { } size ? Math.Min((int)size + 1, 8192) : 4096);
+        var used = 0;
+        try
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
-            if (read == 0)
+            while (true)
             {
-                break;
-            }
+                if (used == buffer.Length)
+                {
+                    var larger = pool.Rent(Math.Min(used * 2, maxBytes + 1));
+                    buffer.AsSpan(0, used).CopyTo(larger);
+                    pool.Return(buffer, clearArray: true);
+                    buffer = larger;
+                }
 
-            totalRead += read;
-            if (totalRead > maxBytes)
-            {
-                throw new OpenCodeProtocolException(
-                    $"OpenCode operation '{operation}' response exceeded maximum allowed size of {maxBytes} bytes.",
-                    statusCode);
-            }
+                var available = Math.Min(buffer.Length, maxBytes + 1) - used;
+                var read = await stream.ReadAsync(buffer.AsMemory(used, available), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return Encoding.UTF8.GetString(buffer, 0, used);
+                }
 
-            ms.Write(buffer, 0, read);
+                used += read;
+                if (used > maxBytes)
+                {
+                    return null;
+                }
+            }
         }
-
-        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        finally
+        {
+            pool.Return(buffer, clearArray: true);
+        }
     }
 
     public static async Task<JsonDocument?> ReadValidatedJsonAsync(
@@ -801,7 +798,7 @@ public sealed class OpenCodeProviderFactory
             var probe = CreateProbe();
             try
             {
-                var probeResult = await probe.ProbeServerAsync(
+                var probeResult = await probe.ProbeWhenReadyAsync(
                     options.BaseUrl,
                     new OpenCodeProbeOptions
                     {
@@ -915,14 +912,21 @@ public sealed class OpenCodeProviderFactory
         HttpClient? httpClient = null;
         try
         {
-            var restHandler = _handlerFactory?.Invoke();
-            var sseHandler = _handlerFactory?.Invoke();
-
-            sseReader = sseHandler is not null
-                ? new OpenCodeSseReader(sseHandler, disposeHandler: false, _timeProvider)
-                : new OpenCodeSseReader(_timeProvider);
-
-            httpClient = OpenCodeHttpHelpers.CreateHttpClient(restHandler, disposeHandler: false);
+            // Keep caller-injected handlers independent for replay and custom transports.
+            // Otherwise the probe owns one client for the entire adapter lifetime.
+            if (_handlerFactory is null)
+            {
+                httpClient = probe.HttpClient;
+                sseReader = new OpenCodeSseReader(httpClient, _timeProvider);
+            }
+            else
+            {
+                httpClient = new HttpClient(_handlerFactory(), disposeHandler: false)
+                {
+                    Timeout = Timeout.InfiniteTimeSpan,
+                };
+                sseReader = new OpenCodeSseReader(_handlerFactory(), disposeHandler: false, _timeProvider);
+            }
 
             return generation switch
             {
@@ -932,7 +936,7 @@ public sealed class OpenCodeProviderFactory
                     serverPassword: serverPassword,
                     version: version,
                     httpClient: httpClient,
-                    ownsHttpClient: true,
+                    ownsHttpClient: _handlerFactory is not null,
                     probe: probe,
                     ownsProbe: true,
                     sseReader: sseReader,
@@ -948,7 +952,7 @@ public sealed class OpenCodeProviderFactory
                     version: version,
                     supportsV2NativeBackgroundCompaction: supportsV2NativeBackgroundCompaction,
                     httpClient: httpClient,
-                    ownsHttpClient: true,
+                    ownsHttpClient: _handlerFactory is not null,
                     probe: probe,
                     ownsProbe: true,
                     sseReader: sseReader,
@@ -964,7 +968,11 @@ public sealed class OpenCodeProviderFactory
         }
         catch
         {
-            httpClient?.Dispose();
+            if (_handlerFactory is not null)
+            {
+                httpClient?.Dispose();
+            }
+
             sseReader?.Dispose();
             throw;
         }

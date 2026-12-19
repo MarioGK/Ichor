@@ -424,7 +424,7 @@ public sealed class OpenCodeServerOwner : IAsyncDisposable
     private async Task<ActiveServerState> AttachExternalUnlockedAsync(CancellationToken cancellationToken)
     {
         var externalUrl = _options.ExternalServerUrl!.Trim();
-        var probeResult = await _probe.ProbeServerAsync(
+        var probeResult = await _probe.ProbeWhenReadyAsync(
             externalUrl,
             new OpenCodeProbeOptions
             {
@@ -484,7 +484,7 @@ public sealed class OpenCodeServerOwner : IAsyncDisposable
                 .ConfigureAwait(false);
 
             var normalizedUrl = listeningUrl.Trim().TrimEnd('/');
-            var probeResult = await _probe.ProbeServerAsync(
+            var probeResult = await _probe.ProbeWhenReadyAsync(
                 normalizedUrl,
                 new OpenCodeProbeOptions
                 {

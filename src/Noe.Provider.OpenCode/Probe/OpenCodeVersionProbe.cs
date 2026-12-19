@@ -50,14 +50,22 @@ public sealed class OpenCodeVersionProbe : IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
+    // A default adapter shares the probe's warm connection pool for REST and SSE.
+    internal HttpClient HttpClient => _httpClient;
+
     /// <summary>
-    /// Creates a standard <see cref="SocketsHttpHandler"/> configured with <c>AllowAutoRedirect = false</c>.
+    /// Creates the direct transport used by OpenCode probes, REST and event streams.
     /// </summary>
     public static SocketsHttpHandler CreateDefaultHandler() => new()
     {
         AllowAutoRedirect = false,
         UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        UseProxy = false,
+        EnableMultipleHttp2Connections = true,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+        AutomaticDecompression = DecompressionMethods.None,
     };
 
     /// <summary>
@@ -68,6 +76,41 @@ public sealed class OpenCodeVersionProbe : IDisposable
         ArgumentNullException.ThrowIfNull(password);
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{BasicAuthUsername}:{password}"));
         return new AuthenticationHeaderValue("Basic", encoded);
+    }
+
+    internal async Task<OpenCodeProbeResult> ProbeWhenReadyAsync(
+        string serverUrl, OpenCodeProbeOptions options, CancellationToken cancellationToken)
+    {
+        // A local listener can announce its URL just before it starts accepting connections.
+        // Only retry transport failures during attachment, never a rejected HTTP response.
+        var start = _timeProvider.GetTimestamp();
+        var result = await ProbeServerAsync(serverUrl, options, cancellationToken).ConfigureAwait(false);
+        if (result.Status != OpenCodeProbeStatus.Unreachable || !new Uri(serverUrl).IsLoopback)
+        {
+            return result;
+        }
+
+        var budget = options.RequestTimeout > TimeSpan.Zero ? options.RequestTimeout : TimeSpan.FromSeconds(5);
+        for (var delayMs = 20; delayMs <= 160 && result.Status == OpenCodeProbeStatus.Unreachable; delayMs *= 2)
+        {
+            var delay = TimeSpan.FromMilliseconds(delayMs);
+            if (_timeProvider.GetElapsedTime(start) + delay >= budget)
+            {
+                break;
+            }
+
+            await Task.Delay(delay, _timeProvider, cancellationToken).ConfigureAwait(false);
+            var remaining = budget - _timeProvider.GetElapsedTime(start);
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+
+            result = await ProbeServerAsync(serverUrl, options with { RequestTimeout = remaining }, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -147,7 +190,7 @@ public sealed class OpenCodeVersionProbe : IDisposable
                 string? body;
                 try
                 {
-                    body = await ReadBodyBoundedAsync(response.Content, MaxProbeResponseBytes, linkedCts.Token)
+                    body = await OpenCodeHttpHelpers.TryReadBoundedStringAsync(response.Content, MaxProbeResponseBytes, linkedCts.Token)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
@@ -334,38 +377,6 @@ public sealed class OpenCodeVersionProbe : IDisposable
 
         var generation = version.Major >= 2 ? OpenCodeGeneration.V2 : OpenCodeGeneration.V1;
         return OpenCodeProbeResult.Succeeded(generation, version, serverPid: null, matchedEndpoint: V1HealthPath);
-    }
-
-    private static async Task<string?> ReadBodyBoundedAsync(
-        HttpContent content,
-        int maxBytes,
-        CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength is { } contentLength && contentLength > maxBytes)
-        {
-            return null;
-        }
-
-        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var ms = new MemoryStream();
-        var buffer = new byte[4096];
-        while (true)
-        {
-            var read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-
-            if (ms.Length + read > maxBytes)
-            {
-                return null;
-            }
-
-            ms.Write(buffer, 0, read);
-        }
-
-        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
     private static bool IsApplicationJsonContentType(string? contentType)

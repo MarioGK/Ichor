@@ -1,15 +1,52 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 
 namespace Noe.Web.Projections.Live;
 
-/// <summary>Companion UI tables. Each operation owns its connection. Writes use BEGIN IMMEDIATE
-/// so checks and their dependent writes share a serializable transaction, even across processes.</summary>
-public sealed class SqliteLiveWorkspaceStore
+/// <summary>Companion UI tables. Operations lease pooled WAL connections tuned once per physical handle.
+/// Writes use BEGIN IMMEDIATE so checks and their dependent writes share a serializable transaction, even across processes;
+/// reads can use pooled read-only / deferred snapshot connections without taking write locks.</summary>
+public sealed class SqliteLiveWorkspaceStore : IDisposable
 {
+    private static readonly ConditionalWeakTable<SQLitePCL.sqlite3, object> ConfiguredHandles = new();
+    private static readonly object ConfiguredSentinel = new();
+    private static readonly string[] ParameterNames =
+        ["$0", "$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15"];
+
+    private const string InitPragmasSql = """
+        PRAGMA busy_timeout=5000;
+        PRAGMA foreign_keys=ON;
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        PRAGMA temp_store=MEMORY;
+        PRAGMA mmap_size=134217728;
+        PRAGMA cache_size=-32768;
+        """;
+
+    private const string WriteConnectionPragmasSql = """
+        PRAGMA foreign_keys=ON;
+        PRAGMA busy_timeout=5000;
+        PRAGMA synchronous=NORMAL;
+        PRAGMA temp_store=MEMORY;
+        PRAGMA mmap_size=134217728;
+        PRAGMA cache_size=-32768;
+        """;
+
+    private const string ReadConnectionPragmasSql = """
+        PRAGMA foreign_keys=ON;
+        PRAGMA busy_timeout=5000;
+        PRAGMA temp_store=MEMORY;
+        PRAGMA mmap_size=134217728;
+        PRAGMA cache_size=-32768;
+        PRAGMA query_only=ON;
+        """;
+
     private readonly string _connection;
+    private readonly string _readConnection;
     private readonly TimeProvider _clock;
+    private int _disposed;
     public string DatabasePath { get; }
     public string DataDirectory => Path.GetDirectoryName(DatabasePath)!;
     internal long Now => _clock.GetUtcNow().ToUnixTimeMilliseconds();
@@ -24,16 +61,28 @@ public sealed class SqliteLiveWorkspaceStore
         {
             DataSource = DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = false,
+            Cache = SqliteCacheMode.Default,
+            Pooling = true,
+            DefaultTimeout = 5,
+            ForeignKeys = true
+        }.ToString();
+        _readConnection = new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Default,
+            Pooling = true,
             DefaultTimeout = 5,
             ForeignKeys = true
         }.ToString();
         using var connection = new SqliteConnection(_connection);
         connection.Open();
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "PRAGMA journal_mode=WAL";
+        cmd.CommandText = InitPragmasSql;
         cmd.ExecuteNonQuery();
         EnsureSchema(connection);
+        if (connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+            ConfiguredHandles.AddOrUpdate(handle, ConfiguredSentinel);
     }
 
     /// <summary>Initialize UI tables on an open connection before starting a CLI or web write.</summary>
@@ -112,7 +161,7 @@ public sealed class SqliteLiveWorkspaceStore
 
     public bool TryGetThreadRepository(ThreadId thread, out string? repoPath)
     {
-        using var db = Open();
+        using var db = OpenRead();
         var row = db.Thread(thread.Value);
         repoPath = row?.Repo;
         return row is not null;
@@ -122,13 +171,22 @@ public sealed class SqliteLiveWorkspaceStore
     {
         try
         {
-            using var db = Open();
+            using var db = OpenRead();
             return db.Text("PRAGMA journal_mode") == "wal" && db.Number("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('app_projects','app_threads','app_messages')") == 3;
         }
         catch (SqliteException) { return false; }
     }
 
-    internal Unit Open() => new(_connection);
+    internal Unit Open() => new(_connection, readOnly: false);
+
+    internal Unit OpenRead() => new(_readConnection, readOnly: true);
+
+    internal T Read<T>(Func<Unit, T> action)
+    {
+        using var db = OpenRead();
+        using var transaction = db.ReadTransaction();
+        return action(db);
+    }
 
     internal T Write<T>(Func<Unit, T> action)
     {
@@ -139,22 +197,58 @@ public sealed class SqliteLiveWorkspaceStore
         return result;
     }
 
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        ClearPool(_connection);
+        ClearPool(_readConnection);
+    }
+
+    private static void ClearPool(string connectionString)
+    {
+        using var connection = new SqliteConnection(connectionString);
+        SqliteConnection.ClearPool(connection);
+    }
+
+    private static void ConfigureConnection(SqliteConnection connection, bool readOnly)
+    {
+        if (connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+        {
+            if (ConfiguredHandles.TryGetValue(handle, out _)) return;
+            string sql = readOnly ? ReadConnectionPragmasSql : WriteConnectionPragmasSql;
+            int rc = SQLitePCL.raw.sqlite3_exec(handle, sql);
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(rc, handle);
+            ConfiguredHandles.AddOrUpdate(handle, ConfiguredSentinel);
+            return;
+        }
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = readOnly ? ReadConnectionPragmasSql : WriteConnectionPragmasSql;
+        cmd.ExecuteNonQuery();
+    }
+
     internal sealed class Unit : IDisposable
     {
         private readonly SqliteConnection _db;
         private SqliteTransaction? _transaction;
-        internal Unit(string connection)
+
+        internal Unit(string connection) : this(connection, readOnly: false) { }
+
+        internal Unit(string connection, bool readOnly)
         {
             _db = new(connection);
             try
             {
                 _db.Open();
-                Execute("PRAGMA busy_timeout=5000");
+                ConfigureConnection(_db, readOnly);
             }
             catch { Dispose(); throw; }
         }
 
         internal SqliteTransaction Begin() => _transaction = _db.BeginTransaction(deferred: false);
+
+        internal SqliteTransaction ReadTransaction() => _transaction = _db.BeginTransaction(deferred: true);
 
         private SqliteCommand Command(string sql, object?[] values)
         {
@@ -162,7 +256,7 @@ public sealed class SqliteLiveWorkspaceStore
             cmd.Transaction = _transaction;
             cmd.CommandText = sql;
             for (int i = 0; i < values.Length; i++)
-                cmd.Parameters.AddWithValue("$" + i, values[i] ?? DBNull.Value);
+                cmd.Parameters.AddWithValue(i < ParameterNames.Length ? ParameterNames[i] : "$" + i, values[i] ?? DBNull.Value);
             return cmd;
         }
 
@@ -228,7 +322,12 @@ public sealed class SqliteLiveWorkspaceStore
                 ON CONFLICT(workspace_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at_ms=excluded.updated_at_ms
                 """, workspace.Value, key, value, now);
 
-        public void Dispose() => _db.Dispose();
+        public void Dispose()
+        {
+            _transaction?.Dispose();
+            _transaction = null;
+            _db.Dispose();
+        }
     }
 
     private const string Schema = """
@@ -237,6 +336,8 @@ public sealed class SqliteLiveWorkspaceStore
           repo_path TEXT, accent TEXT NOT NULL, status TEXT NOT NULL, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
           UNIQUE(workspace_id,slug), UNIQUE(workspace_id,project_id)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_projects_sidebar
+          ON app_projects(workspace_id,updated_at_ms DESC,slug,project_id,name,accent);
         CREATE TABLE IF NOT EXISTS app_threads(
           thread_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, slug TEXT NOT NULL,
           title TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, takeover_by TEXT,
@@ -245,6 +346,14 @@ public sealed class SqliteLiveWorkspaceStore
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS app_bot ON app_threads(project_id) WHERE kind='Bot';
         CREATE INDEX IF NOT EXISTS app_project_threads ON app_threads(workspace_id,project_id,updated_at_ms);
+        CREATE INDEX IF NOT EXISTS app_threads_workspace_project_updated
+          ON app_threads(workspace_id,project_id,updated_at_ms DESC,thread_id,title,status,visibility);
+        CREATE INDEX IF NOT EXISTS app_threads_workspace_updated
+          ON app_threads(workspace_id,updated_at_ms DESC,project_id,thread_id,title,status,visibility);
+        CREATE INDEX IF NOT EXISTS app_threads_workspace_status
+          ON app_threads(workspace_id,status);
+        CREATE INDEX IF NOT EXISTS app_threads_project_kind
+          ON app_threads(project_id,kind,thread_id,title,status,updated_at_ms);
         CREATE TABLE IF NOT EXISTS app_messages(
           seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL UNIQUE, thread_id TEXT NOT NULL,
           workspace_id TEXT NOT NULL, role TEXT NOT NULL, author_id TEXT, author_name TEXT NOT NULL, markdown TEXT NOT NULL,
@@ -254,6 +363,16 @@ public sealed class SqliteLiveWorkspaceStore
         CREATE UNIQUE INDEX IF NOT EXISTS app_message_commands ON app_messages(thread_id,client_command_id)
           WHERE client_command_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS app_transcript ON app_messages(thread_id,seq);
+        CREATE INDEX IF NOT EXISTS app_messages_workspace_thread_seq
+          ON app_messages(workspace_id,thread_id,seq DESC,status,kind,role,author_id,message_id);
+        CREATE INDEX IF NOT EXISTS app_messages_thread_seq_meta
+          ON app_messages(thread_id,seq DESC,status,kind,role,author_id,message_id);
+        CREATE INDEX IF NOT EXISTS app_messages_streaming
+          ON app_messages(thread_id,seq) WHERE status='streaming';
+        CREATE INDEX IF NOT EXISTS app_messages_queued
+          ON app_messages(workspace_id,thread_id,author_id,seq) WHERE status='queued';
+        CREATE INDEX IF NOT EXISTS app_messages_thread_queued
+          ON app_messages(thread_id,author_id,seq) WHERE status='queued';
         CREATE TABLE IF NOT EXISTS app_pending_dispatches(
           message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE
         ) STRICT;
@@ -262,6 +381,8 @@ public sealed class SqliteLiveWorkspaceStore
           position INTEGER NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,
           PRIMARY KEY(message_id,position)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_message_attachments_cover
+          ON app_message_attachments(message_id,position,digest,name,size,content_type);
         CREATE TABLE IF NOT EXISTS app_needs_you(
           id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, thread_id TEXT, kind TEXT NOT NULL,
           title TEXT NOT NULL, body TEXT NOT NULL, urgency INTEGER NOT NULL, status TEXT NOT NULL, claimed_by TEXT,
@@ -270,11 +391,17 @@ public sealed class SqliteLiveWorkspaceStore
           FOREIGN KEY(workspace_id,thread_id) REFERENCES app_threads(workspace_id,thread_id)
         ) STRICT;
         CREATE INDEX IF NOT EXISTS app_requests ON app_needs_you(workspace_id,project_id,status);
+        CREATE INDEX IF NOT EXISTS app_needs_you_workspace_order
+          ON app_needs_you(workspace_id,urgency DESC,updated_at_ms DESC,thread_id,project_id,status);
+        CREATE INDEX IF NOT EXISTS app_needs_you_thread_status
+          ON app_needs_you(thread_id,status);
         CREATE TABLE IF NOT EXISTS app_drive_docs(
           doc_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, path TEXT NOT NULL,
           title TEXT NOT NULL, content TEXT NOT NULL, version INTEGER NOT NULL, updated_by TEXT NOT NULL, updated_at_ms INTEGER NOT NULL,
           UNIQUE(project_id,path), FOREIGN KEY(workspace_id,project_id) REFERENCES app_projects(workspace_id,project_id)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_drive_docs_workspace
+          ON app_drive_docs(workspace_id,project_id,doc_id,path,title);
         CREATE TABLE IF NOT EXISTS app_drive_versions(
           doc_id TEXT NOT NULL REFERENCES app_drive_docs(doc_id), version INTEGER NOT NULL, content TEXT NOT NULL,
           updated_by TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, PRIMARY KEY(doc_id,version)
@@ -283,12 +410,18 @@ public sealed class SqliteLiveWorkspaceStore
           id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES app_projects(project_id), path TEXT NOT NULL,
           content TEXT NOT NULL, expected_version INTEGER NOT NULL, status TEXT NOT NULL
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_drive_proposals_project_status
+          ON app_drive_proposals(project_id,status,id,path,expected_version);
         CREATE TABLE IF NOT EXISTS app_library_pages(
           page_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, slug TEXT NOT NULL,
           title TEXT NOT NULL, content TEXT NOT NULL, pinned INTEGER NOT NULL, version INTEGER NOT NULL,
           updated_by TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, UNIQUE(project_id,slug),
           FOREIGN KEY(workspace_id,project_id) REFERENCES app_projects(workspace_id,project_id)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_library_pages_project_order
+          ON app_library_pages(project_id,pinned DESC,updated_at_ms DESC,page_id,title,updated_by);
+        CREATE INDEX IF NOT EXISTS app_library_pages_workspace
+          ON app_library_pages(workspace_id,project_id,page_id,title);
         CREATE TABLE IF NOT EXISTS app_diff_triages(
           workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, finding_id TEXT NOT NULL, status TEXT NOT NULL,
           updated_by TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, PRIMARY KEY(workspace_id,project_id,finding_id),
@@ -302,15 +435,23 @@ public sealed class SqliteLiveWorkspaceStore
           workspace_id TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL,
           PRIMARY KEY(workspace_id,key)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_settings_workspace_key_value
+          ON app_settings_state(workspace_id,key,value_json);
         CREATE TABLE IF NOT EXISTS app_audit_log(
           id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, actor_id TEXT, actor_name TEXT NOT NULL, action TEXT NOT NULL,
           target TEXT NOT NULL, detail TEXT NOT NULL, created_at_ms INTEGER NOT NULL
         ) STRICT;
         CREATE INDEX IF NOT EXISTS app_audit_workspace ON app_audit_log(workspace_id,id);
+        CREATE INDEX IF NOT EXISTS app_audit_workspace_target_id
+          ON app_audit_log(workspace_id,target,id DESC,action,detail,created_at_ms);
+        CREATE INDEX IF NOT EXISTS app_audit_workspace_target_action
+          ON app_audit_log(workspace_id,target,action,created_at_ms DESC,actor_id,actor_name);
         CREATE TABLE IF NOT EXISTS app_usage(
           workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL,
           output INTEGER NOT NULL, cached INTEGER NOT NULL, cost REAL NOT NULL, created_at_ms INTEGER NOT NULL
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_usage_workspace_time
+          ON app_usage(workspace_id,created_at_ms,model,input,output,cached,cost);
         CREATE TABLE IF NOT EXISTS app_receipts(
           workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, operation TEXT NOT NULL, command_id TEXT NOT NULL,
           fingerprint TEXT NOT NULL, result_id TEXT NOT NULL, PRIMARY KEY(workspace_id,user_id,operation,command_id)
@@ -319,6 +460,8 @@ public sealed class SqliteLiveWorkspaceStore
           workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, event_id TEXT PRIMARY KEY, kind TEXT NOT NULL,
           routing TEXT NOT NULL, operation TEXT NOT NULL, created_at_ms INTEGER NOT NULL
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_events_workspace_time
+          ON app_events(workspace_id,created_at_ms DESC,project_id,event_id,kind,operation,routing);
         """;
 }
 
