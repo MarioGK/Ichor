@@ -97,7 +97,7 @@
                             }
                             <span class="noe-tool-group__pill noe-blz-mono">@FormatGroupMeta(group)</span>
                             <time class="noe-tool-group__time noe-faint noe-blz-mono" datetime="@group[^1].At.ToString("O", CultureInfo.InvariantCulture)">
-                                @group[^1].At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                                @group[^1].At.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) UTC
                             </time>
                         </summary>
                         <div class="noe-tool-group__body">
@@ -122,7 +122,7 @@
                                             <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(step.AuthorLabel)</span>
                                             <span class="noe-bmsg__author">@step.AuthorLabel</span>
                                             <span class="noe-tool-group__stepbadge noe-blz-mono">@NormalizeToolBadge(step)</span>
-                                            <time class="noe-bmsg__time" datetime="@step.At.ToString("O", CultureInfo.InvariantCulture)">@step.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                            <time class="noe-bmsg__time" datetime="@step.At.ToString("O", CultureInfo.InvariantCulture)">@step.At.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) UTC</time>
                                         </header>
                                         <NoeMarkdownCodeView Markdown="@step.ContentMarkdown" Streaming="false" />
                                     </article>
@@ -159,7 +159,7 @@
                                         <span class="noe-bmsg__avatar" aria-hidden="true">@NoeUiFormat.Monogram(entry.AuthorLabel)</span>
                                     }
                                     <span class="noe-bmsg__author">@entry.AuthorLabel</span>
-                                    <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@entry.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                    <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@entry.At.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) UTC</time>
                                     @if (entry.VoiceTier is { } tier)
                                     {
                                         <span class="noe-bmsg__voice">via @tier</span>

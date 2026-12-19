@@ -238,16 +238,13 @@ public static class PtyEndpoints
         Task outputTask = PumpOutputAsync(webSocket, session, sendGate, sessionCts);
         Task inputTask = PumpInputAsync(webSocket, session, readOnly, maxInboundMessageBytes, sendGate, sessionCts);
 
-        await Task.WhenAny(outputTask, inputTask).ConfigureAwait(false);
-
-        try
-        {
+        var finished = await Task.WhenAny(outputTask, inputTask).ConfigureAwait(false);
+        // Cancelling a pending ReceiveAsync aborts the socket, which can discard the last
+        // terminal bytes and close frame. Let the client acknowledge a normal PTY exit.
+        if (finished == outputTask && webSocket.State == WebSocketState.CloseSent)
+            sessionCts.CancelAfter(TimeSpan.FromSeconds(2));
+        else
             await sessionCts.CancelAsync().ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
-            // Already disposed.
-        }
 
         try
         {
@@ -333,7 +330,7 @@ public static class PtyEndpoints
 
         try
         {
-            while (!ct.IsCancellationRequested && webSocket.State == WebSocketState.Open)
+            while (!ct.IsCancellationRequested && webSocket.State is WebSocketState.Open or WebSocketState.CloseSent)
             {
                 ValueWebSocketReceiveResult result = await webSocket
                     .ReceiveAsync(buffer.AsMemory(0, chunkSize), ct)
@@ -349,6 +346,9 @@ public static class PtyEndpoints
                         CancellationToken.None).ConfigureAwait(false);
                     return;
                 }
+
+                if (webSocket.State != WebSocketState.Open)
+                    continue; // Drain until the peer acknowledges close. Never forward more input after exit.
 
                 if (result.EndOfMessage && accumulator is null)
                 {

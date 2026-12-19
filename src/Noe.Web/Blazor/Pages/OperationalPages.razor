@@ -109,7 +109,7 @@
                         <tbody>
                             @foreach (var h in ev.Handlers)
                             {
-                                <tr><td class="is-mono">@h.Name</td><td class="is-num">v@(h.Version)</td><td>@h.Status</td><td class="is-num">@h.RunsLastHour</td><td class="is-num">@h.ConsecutiveFailures</td></tr>
+                                <tr><td data-label="Handler" class="is-mono">@h.Name</td><td data-label="Version" class="is-num">v@(h.Version)</td><td data-label="Status">@h.Status</td><td data-label="Runs / h" class="is-num">@h.RunsLastHour</td><td data-label="Failures" class="is-num">@h.ConsecutiveFailures</td></tr>
                             }
                         </tbody>
                     </table>
@@ -124,7 +124,7 @@
                     {
                         <li class="noe-settings__row">
                             <span class="noe-settings__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-faint">@e.Source · @e.Summary</span></span>
-                            <time class="noe-faint noe-blz-mono">@e.OccurredAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</time>
+                            <time class="noe-faint noe-blz-mono">@e.OccurredAt.UtcDateTime.ToString("HH:mm:ss", CultureInfo.InvariantCulture) UTC</time>
                         </li>
                     }
                 </ul>
@@ -183,22 +183,22 @@
                 }
                 <div class="noe-table-wrap">
                     <table class="noe-table noe-table--compact">
-                        <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col">Authority term</th></tr></thead>
+                        <thead><tr><th scope="col">When (UTC)</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col">Authority term</th></tr></thead>
                         <tbody>
                             @foreach (var entry in _audit)
                             {
                                 <tr>
-                                    <td class="is-mono">@entry.OccurredAt.ToString("MMM d HH:mm", CultureInfo.InvariantCulture)</td>
-                                    <td class="is-mono">@entry.Action</td>
-                                    <td class="is-mono">@entry.TargetRef</td>
-                                    <td>@entry.Outcome</td>
-                                    <td class="is-mono">@(entry.ActorUserId?.Value ?? "system")
+                                    <td data-label="When (UTC)" class="is-mono">@entry.OccurredAt.UtcDateTime.ToString("MMM d HH:mm", CultureInfo.InvariantCulture)</td>
+                                    <td data-label="Action" class="is-mono">@entry.Action</td>
+                                    <td data-label="Target" class="is-mono">@entry.TargetRef</td>
+                                    <td data-label="Outcome">@entry.Outcome</td>
+                                    <td data-label="Actor" class="is-mono">@(entry.ActorUserId?.Value ?? "system")
                                         @if (entry.RunAs is { } runAs && runAs != entry.ActorUserId?.Value)
                                         {
-                                            <span class="noe-faint">as @runAs</span>
+                                            <span class="noe-audit-actor noe-faint">as @runAs</span>
                                         }
                                     </td>
-                                    <td class="is-mono">@(entry.AuthorityTerm.Value > 0 ? entry.AuthorityTerm.ToString() : "—")</td>
+                                    <td data-label="Authority term" class="is-mono">@(entry.AuthorityTerm.Value > 0 ? entry.AuthorityTerm.ToString() : "—")</td>
                                 </tr>
                             }
                         </tbody>

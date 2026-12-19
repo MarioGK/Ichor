@@ -514,7 +514,27 @@ public sealed class BlazorSignalRBrowserTests
                     await AssertOperationsLoadedAsync(page, section);
                 await AssertPageFitsAsync(page);
                 if (section is "team" or "analytics" or "events" or "audit")
+                {
+                    await page.Mouse.MoveAsync(1, 1);
+                    await page.EvaluateAsync("() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})))");
                     await CaptureScreenshotIfEnabledAsync(page, $"settings-{section}-{width}x{height}.png");
+                }
+                if (width == 390 && section is "events" or "audit")
+                    Assert.True(await page.Locator(".noe-ops .noe-table-wrap").EvaluateAsync<bool>("e => e.scrollWidth <= e.clientWidth + 1"));
+                if (section == "team")
+                {
+                    var providers = page.Locator(".noe-providers");
+                    await Assertions.Expect(providers.Locator("button")).ToHaveCountAsync(8);
+                    await providers.GetByRole(AriaRole.Button, new() { Name = "OpenAI", Exact = true }).ClickAsync();
+                    var form = page.Locator(".noe-connect");
+                    await form.Locator("input[type=password]").FillAsync("fake-not-a-credential");
+                    await form.GetByRole(AriaRole.Button, new() { Name = "Back" }).ClickAsync();
+                    await providers.GetByRole(AriaRole.Button, new() { Name = "Custom endpoint" }).ClickAsync();
+                    await Assertions.Expect(form.Locator("input[type=password]")).ToHaveValueAsync("");
+                    await Assertions.Expect(form.Locator("input[type=url]")).ToBeVisibleAsync();
+                    await AssertPageFitsAsync(page);
+                    await form.GetByRole(AriaRole.Button, new() { Name = "Back" }).ClickAsync();
+                }
             }
 
             foreach (string route in operations)

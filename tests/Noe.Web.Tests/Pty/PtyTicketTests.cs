@@ -1069,6 +1069,8 @@ public sealed class PtyTicketTests
         WebSocketReceiveResult closeFrame = await ReceiveCloseFrameAsync(ws);
         Assert.Equal(WebSocketMessageType.Close, closeFrame.MessageType);
         Assert.Equal(WebSocketCloseStatus.NormalClosure, closeFrame.CloseStatus);
+        await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Acknowledged", CancellationToken.None);
+        Assert.Equal(WebSocketState.Closed, ws.State);
         await fakeSession.DisposedTask.WaitAsync(TimeSpan.FromSeconds(5));
     }
 

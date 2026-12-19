@@ -55,7 +55,7 @@ public sealed partial class T3ComposerTimelineTests
         Assert.Contains("class=\"noe-vcomposer__circle\"", idleHtml, StringComparison.Ordinal);
         Assert.Contains("data-action=\"send\"", idleHtml, StringComparison.Ordinal);
         Assert.Contains("data-compact-menu-trigger=\"true\"", idleHtml, StringComparison.Ordinal);
-        Assert.Contains(">T1</span>", idleHtml, StringComparison.Ordinal);
+        Assert.Contains(">Voice T1</span>", idleHtml, StringComparison.Ordinal);
         Assert.Contains("· Med", idleText, StringComparison.Ordinal);
 
         // Strict 1 -> 2 -> 3 voice pipeline order preserved.
@@ -142,7 +142,7 @@ public sealed partial class T3ComposerTimelineTests
         AssertClean(html);
         Assert.Contains("data-compact-menu-trigger=\"true\"", html, StringComparison.Ordinal);
         Assert.Contains("aria-expanded=\"true\"", html, StringComparison.Ordinal);
-        Assert.Contains(">T2</span>", html, StringComparison.Ordinal);
+        Assert.Contains(">Voice T2</span>", html, StringComparison.Ordinal);
         Assert.Contains("data-compact-menu=\"true\"", html, StringComparison.Ordinal);
         Assert.Contains("Controls & voice", text, StringComparison.Ordinal);
         Assert.Contains("Turn actions", text, StringComparison.Ordinal);

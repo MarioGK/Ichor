@@ -146,12 +146,14 @@
 }
 
 /* Workspace provider connections */
-.noe-providers { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(185px,100%),1fr)); gap: 8px; margin: 8px 0 16px; }
+.noe-providers { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(215px,100%),1fr)); gap: 8px; margin: 8px 0 16px; }
 .noe-provider, .noe-provider-key, .noe-provider-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .noe-provider { background: var(--noe-surface-1); color: inherit; font: inherit; font-weight: 500; padding: 10px 14px; min-height: 44px; cursor: pointer; border: 1px solid var(--noe-border); border-radius: 8px; }
 .noe-provider:is(:hover,:focus-visible) { border-color: var(--noe-action); }
 .noe-provider span:last-child { margin-left: auto; color: var(--noe-text-muted); font-size: 18px; }
-.noe-provider-mark { width: 20px; font-weight: 650; color: var(--noe-text-muted); }
+.noe-provider-label { min-width: 0; text-align: left; line-height: 1.4; }
+.noe-provider-label small { display: block; font-size: 12px; font-weight: 400; }
+.noe-provider .noe-icon { flex: none; color: var(--noe-text-muted); }
 .noe-connect fieldset, .noe-challenge { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; padding: 0; margin: 8px 0; min-width: 0; border: 0; max-width: 540px; }
 .noe-connect p { margin: 0; line-height: 1.55; }
 .noe-connect legend { padding: 0 0 8px; font-weight: 600; }
@@ -169,6 +171,7 @@
 .noe-project-toggle .noe-rail-chevron { margin: 0; }
 .noe-vcomposer:not(:focus-within) .noe-vcomposer__hint,
 .noe-vcomposer:has(textarea:not(:placeholder-shown)) .noe-vcomposer__hint { visibility: hidden; }
+.noe-botpage__main > .noe-chat { max-width: none; }
 .noe-botpage__main:has(.noe-chat-tools) > .noe-checklist[data-expanded="false"] .noe-checklist__head { min-height: 44px; padding-right: 190px; }
 .noe-botpage__main > .noe-checklist[data-expanded="false"] + .noe-chat .noe-chat-tools {
   position: absolute; right: 4px; bottom: 100%; padding: 0; width: auto; height: 44px; gap: 0; z-index: calc(var(--noe-z-sticky) + 1);
@@ -178,4 +181,28 @@
 @media (max-width: 768px) {
   .noe-inbox-folder .noe-project-toggle { width: 44px; }
   .noe-botpage .noe-vcomposer__capture { font-size: 12px; line-height: 16px; }
+}
+
+.noe-botpage .noe-checklist__chevron { margin-left: 0; }
+.noe-botpage .noe-chat-tools::before { content: ""; width: 1px; height: 18px; background: var(--noe-border); }
+.noe-needscard button:disabled { opacity: .45; cursor: default; }
+.noe-audit-actor { display: block; margin-top: 2px; }
+.noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table { table-layout: auto; }
+.noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table :is(th,td) {
+  white-space: nowrap; overflow-wrap: normal; word-break: normal; padding-inline: 10px;
+}
+@media (max-width: 960px) {
+  .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table :is(tbody,tr) { display: block; }
+  .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table tr { padding-block: 8px; border-bottom: 1px solid var(--noe-border); }
+  .noe-ops:is([data-section="audit"],[data-section="events"]) .noe-table td[data-label] {
+    display: block; position: relative; padding: 4px 4px 4px 108px; border: 0; text-align: left;
+    white-space: normal; overflow-wrap: anywhere; max-width: none; min-height: 28px;
+  }
+  .noe-ops .noe-table td[data-label]::before {
+    content: attr(data-label); position: absolute; left: 4px; width: 98px; color: var(--noe-text-muted);
+    font-family: var(--noe-font-sans, sans-serif); font-size: 12px;
+  }
 }

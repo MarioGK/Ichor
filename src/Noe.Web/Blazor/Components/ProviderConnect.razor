@@ -5,25 +5,26 @@
 {
     @if (_selected is null)
     {
-        <p class="noe-muted">Sign in with a subscription</p>
-        <div class="noe-providers" role="group" aria-label="Sign in with a subscription">
-            @foreach (var choice in Choices.Where(IsCli))
-            {
-                <button type="button" class="noe-provider" @onclick="() => Choose(choice)">
-                    <span>@choice.Name</span><span aria-hidden="true">›</span>
-                </button>
-            }
-        </div>
-        <p class="noe-muted">Connect with an API key or endpoint</p>
-        <div class="noe-providers" role="group" aria-label="Choose a provider">
-            @foreach (var choice in Choices.Where(c => !IsCli(c)))
-            {
-                <button type="button" class="noe-provider" @onclick="() => Choose(choice)">
-                    <span class="noe-provider-mark" aria-hidden="true">@choice.Mark</span>
-                    <span>@choice.Name</span><span aria-hidden="true">›</span>
-                </button>
-            }
-        </div>
+        @foreach (var cliGroup in new[] { true, false })
+        {
+            var title = cliGroup ? "Sign in with a subscription" : "Connect with an API key or endpoint";
+            <p class="noe-muted">@title</p>
+            <div class="noe-providers" role="group" aria-label="@title">
+                @foreach (var choice in Choices.Where(c => IsCli(c) == cliGroup))
+                {
+                    var added = State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && s.Enabled &&
+                        (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
+                         choice.Key == "openai" && s.ProviderType == "openai-chat")) == true;
+                    <button type="button" class="noe-provider" @onclick="() => Choose(choice)" aria-label="@choice.Name">
+                        <NoeIcon Name="@(cliGroup ? "terminal" : choice.Link is null ? "server" : "key")" Size="NoeSize.Sm" />
+                        <span class="noe-provider-label">@choice.Name
+                            <small class="noe-faint">@(added ? "Configured" : cliGroup ? "Sign in" : "Add connection")</small>
+                        </span>
+                        <span aria-hidden="true">›</span>
+                    </button>
+                }
+            </div>
+        }
         @if (State.Catalog?.Subscriptions.Count > 0)
         {
             <button type="button" class="noe-btn noe-btn--ghost" @onclick="OnClose">Cancel</button>
@@ -171,19 +172,19 @@
 @code {
     [Parameter] public EventCallback OnClose { get; set; }
 
-    private sealed record Choice(string Key, string Name, string Mark, string Type, string? Link = null,
+    private sealed record Choice(string Key, string Name, string Type, string? Link = null,
         TeamSubscriptionKind Kind = TeamSubscriptionKind.ApiKey);
 
     private static readonly Choice[] Choices =
     [
-        new("openai", "OpenAI", "O", "openai-responses", "https://platform.openai.com/api-keys"),
-        new("anthropic", "Anthropic", "A", "anthropic", "https://platform.claude.com/settings/keys"),
-        new("gemini", "Google Gemini", "G", "google-genai", "https://aistudio.google.com/apikey"),
-        new("mistral", "Mistral", "M", "mistral", "https://console.mistral.ai/api-keys"),
-        new("xai", "xAI", "X", "xai", "https://console.x.ai/"),
-        new("custom", "Custom endpoint", "↗", "openai-chat", Kind: TeamSubscriptionKind.OpenAiCompatibleEndpoint),
-        new("codex", "Codex CLI", ">_", "codex-cli", Kind: TeamSubscriptionKind.CodexCli),
-        new("claude", "Claude Code CLI", ">_", "claude-code", Kind: TeamSubscriptionKind.ClaudeCodeCli)
+        new("openai", "OpenAI", "openai-responses", "https://platform.openai.com/api-keys"),
+        new("anthropic", "Anthropic", "anthropic", "https://platform.claude.com/settings/keys"),
+        new("gemini", "Google Gemini", "google-genai", "https://aistudio.google.com/apikey"),
+        new("mistral", "Mistral", "mistral", "https://console.mistral.ai/api-keys"),
+        new("xai", "xAI", "xai", "https://console.x.ai/"),
+        new("custom", "Custom endpoint", "openai-chat", Kind: TeamSubscriptionKind.OpenAiCompatibleEndpoint),
+        new("codex", "Codex CLI", "codex-cli", Kind: TeamSubscriptionKind.CodexCli),
+        new("claude", "Claude Code CLI", "claude-code", Kind: TeamSubscriptionKind.ClaudeCodeCli)
     ];
 
     private readonly CancellationTokenSource _lifetime = new();
@@ -225,8 +226,11 @@
         _selected = choice;
         _type = choice.Type;
         _name = choice.Name;
-        if (IsCli(choice)) _model = "auto";
-        if (IsCli(choice)) CheckCli();
+        if (IsCli(choice))
+        {
+            _model = "auto";
+            CheckCli();
+        }
     }
 
     private void CheckCli()
