@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -155,7 +156,7 @@ public sealed partial class GitHubWebhookIngress : IWebhookIngress
             return GitHubIngressResult.Fail(400, "invalid_payload", "The webhook body is not a JSON object.");
         }
 
-        if (!await TryPersistAsync(() => _payloads.PersistAsync(body, ct), context.DeliveryId).ConfigureAwait(false))
+        if (!await TryPersistAsync(body, context.DeliveryId, ct).ConfigureAwait(false))
             return GitHubIngressResult.Fail(503, "store_unavailable", "The payload could not be stored; it will be reconciled.");
         return await CommitAsync(context, normalized, GitHubInboxStore.StatusAccepted, ct).ConfigureAwait(false);
     }
@@ -180,7 +181,7 @@ public sealed partial class GitHubWebhookIngress : IWebhookIngress
         NormalizedGitHubEvent normalized;
         try
         {
-            using var read = new MemoryStream(payload.ToArray(), writable: false);
+            using var read = CreateReadOnlyStream(payload);
             normalized = await _normalizer.NormalizeAsync(context, read, ct).ConfigureAwait(false);
         }
         catch (JsonException)
@@ -188,17 +189,23 @@ public sealed partial class GitHubWebhookIngress : IWebhookIngress
             return GitHubIngressResult.Fail(400, "invalid_payload", "The payload is not a JSON object.");
         }
 
-        if (!await TryPersistAsync(async () => (await _payloads.PersistAsync(payload, ct).ConfigureAwait(false)).Ref, deliveryId).ConfigureAwait(false))
+        await using var spooled = new SpooledWebhookBody(payload, digest, []);
+        if (!await TryPersistAsync(spooled, deliveryId, ct).ConfigureAwait(false))
             return GitHubIngressResult.Fail(503, "store_unavailable", "The payload could not be stored.");
         return await CommitAsync(context, normalized, GitHubInboxStore.StatusReconciled, ct).ConfigureAwait(false);
     }
 
+    private static MemoryStream CreateReadOnlyStream(ReadOnlyMemory<byte> payload) =>
+        MemoryMarshal.TryGetArray(payload, out var segment) && segment.Array is not null
+            ? new MemoryStream(segment.Array, segment.Offset, segment.Count, writable: false, publiclyVisible: true)
+            : new MemoryStream(payload.ToArray(), 0, payload.Length, writable: false, publiclyVisible: true);
+
     // The payload must be durable before the receipt that references it commits.
-    private async ValueTask<bool> TryPersistAsync(Func<ValueTask<string>> persist, string deliveryId)
+    private async ValueTask<bool> TryPersistAsync(SpooledWebhookBody body, string deliveryId, CancellationToken ct)
     {
         try
         {
-            await persist().ConfigureAwait(false);
+            await _payloads.PersistAsync(body, ct).ConfigureAwait(false);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
