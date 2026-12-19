@@ -10,7 +10,11 @@ namespace Noe.Events.Tests.Runtime;
 /// (M1), and up-front validation of the runtime limits (L3). FX-EVSEC4: native loops over an iterator (B1), the string,
 /// JSON and byte encodings that build one large result (M1), and timer-sized limits (L2). FX-EVSEC5: native loops that do
 /// O(n) work per element (H1), the registration list (H2), ordinary workloads under the default limits (M1), fixed-factor
-/// string expansions (M2) and the unmatched tail of a RegExp replace (L3).
+/// string expansions (M2) and the unmatched tail of a RegExp replace (L3). FX-EVSEC6: generator callbacks (A-H1), the
+/// JSON.parse reviver (A-H2), collection adders and long hashed keys (A-H3), Proxy traps (A-H4), per-element conversions
+/// and long string or BigInt searches and sorts (A-H5), flat through Array.prototype (B-H1), counted RegExp matches
+/// (A-M1), the HTML methods (A-M2), re-entrant and ill-formed registrations (B-L1, B-L3) and the frozen handler context
+/// (B-L4).
 /// </summary>
 public sealed class ResourceGuardTests(ITestOutputHelper output)
 {
@@ -180,6 +184,8 @@ Promise.resolve(obj);
     [InlineData("const s = encodeURIComponent(\"\\u20ac\".repeat(2_000_000));", "encodeURIComponent")]
     [InlineData("const s = encodeURI(\"\\u20ac\".repeat(2_000_000));", "encodeURI")]
     [InlineData("const s = escape(\"\\u20ac\".repeat(3_000_000));", "escape")]
+    [InlineData("const s = \"\".anchor('\"'.repeat(5_000_000));", "String.prototype.anchor")]
+    [InlineData("const s = \"x\".link('\"'.repeat(5_000_000));", "String.prototype.link")]
     public async Task OversizedSingleAllocation_IsRefusedBeforeAnythingIsAllocated(string statement, string intrinsic)
     {
         // As the handler's last statement: no later statement check could see it.
@@ -755,12 +761,13 @@ on("custom.a", async () => {
     /// Every callback call does O(n) native work that runs no statement and no check of its own: <c>copyBig</c> trims
     /// <c>padded</c> (two 400 KB copies) and <c>nanOfBig</c> converts it to a number (the same copies, then a falsy NaN,
     /// so <c>some</c> and <c>find</c> go on). A native loop that calls such a callback per element allocates gigabytes
-    /// between two of its 10,000-element checks.
+    /// between two of its 10,000-element checks. <c>digits</c> converts to 65, through the same O(n) copies.
     /// </summary>
     private const string PerElementKit = """
 const padded = " " + "x".repeat(200_000) + " ";
 const copyBig = String.prototype.trim.bind(padded);
 const nanOfBig = Number.bind(null, padded);
+const digits = " " + "0".repeat(200_000) + "65 ";
 """;
 
     public static TheoryData<string> PerElementNativeWork => new()
@@ -802,6 +809,45 @@ const nanOfBig = Number.bind(null, padded);
 
         // flat over a DAG of shared arrays: 2^24 visits of the same empty array.
         "(() => { let a = []; for (let i = 0; i < 24; i++) { a = [a, a]; } return a.flat(Infinity); })()",
+
+        // FX-EVSEC6 A-H1: a generator callback binds its parameters and runs no statement; each generator object the map
+        // returns is then converted by the replaced valueOf.
+        "(() => { Object.prototype.valueOf = copyBig; return new Uint8Array(2_000).map(function* () {}); })()",
+
+        // A-H2: a native JSON.parse reviver, called once per parsed value.
+        "JSON.parse(\"[\" + \"0,\".repeat(2_000) + \"0]\", copyBig)",
+
+        // A-H3: a replaced adder, called by the constructor once per value.
+        "(() => { Set.prototype.add = copyBig; return new Set(\"x\".repeat(3_000)); })()",
+        "(() => { const m = new Map(Array.from({ length: 3_000 }, (_, i) => [i, 0])); Map.prototype.set = copyBig; return new Map(m); })()",
+        "(() => { const s = new Set(Array.from({ length: 3_000 }, () => ({}))); WeakSet.prototype.add = copyBig; return new WeakSet(s); })()",
+        "(() => { const s = new Set(Array.from({ length: 3_000 }, () => [{}, 0])); WeakMap.prototype.set = copyBig; return new WeakMap(s); })()",
+
+        // A-H4: a native Proxy trap, called by a native loop over the proxy once per element.
+        "Array.prototype.indexOf.call(new Proxy(Array(3_000), { has: copyBig }), 1)",
+
+        // A-H5: natives that convert every argument or element (a long numeric string, or an object with a native valueOf).
+        "Math.max(...Array(3_000).fill(digits))",
+        "Math.min(...Array(3_000).fill(digits))",
+        "Math.hypot(...Array(3_000).fill(digits))",
+        "String.fromCharCode(...Array(3_000).fill(digits))",
+        "String.fromCodePoint(...Array(3_000).fill(digits))",
+        "new Float64Array(Array(3_000).fill(digits))",
+        "new Float64Array(Array(3_000).fill({ valueOf: Number.bind(null, digits) }))",
+        "Float64Array.from(Array(3_000).fill(digits))",
+        "Uint8Array.from(Object.assign({ length: 3_000 }, Array(3_000).fill(digits)))",
+        "BigInt64Array.from(Array(3_000).fill(digits))",
+        "Float64Array.of(...Array(3_000).fill(digits))",
+        "new Float64Array(3_000).set(Array(3_000).fill(digits))",
+
+        // RegExp matches stay native when the host counted that they fit (A-M1), never when a quantified capture sits in a
+        // lookahead: .NET keeps one capture per iteration for every match, O(n^2) in all.
+        "\"a\".repeat(20_000).match(/(?=(a)*)/g)",
+        "\"a\".repeat(20_000).match(/(?=(a)*)/gy)",
+        "\"a\".repeat(20_000).split(/(?=(a)*)/)",
+
+        // B-H1: flat of a DAG that reaches Array.prototype, an array the host used to count as a leaf.
+        "(() => { let d = []; for (let i = 0; i < 20; i++) { d = [d, d]; } Array.prototype.push(d); let a = Array.prototype; for (let i = 0; i < 10; i++) { a = [a, a]; } return a.flat(Infinity); })()",
     };
 
     [Theory]
@@ -976,6 +1022,15 @@ on("custom.a", async () => {
         { "", "\"a\".repeat(1_000_000).normalize(\"NFKD\").length", "1000000" },
         { "", "encodeURIComponent(\"a\".repeat(2_000_000)).length", "2000000" },
         { "const s = \"a\".repeat(6_000_000);", "s.toUpperCase().length", "6000000" },
+
+        // FX-EVSEC6 A-M1: global matches and splits with captures whose matches the host counted, run natively.
+        { "", "\"a\\n\".repeat(100_000).match(/\\n/g).length", "100000" },
+        { "", "\"1,\".repeat(70_000).match(/,/g).length", "70000" },
+        { "", "\"a\\n\".repeat(50_000).split(/(\\n)/).length", "100001" },
+        { "", "\"ab \".repeat(50_000).match(/(\\w+) /g).length", "50000" },
+
+        // A-M2: an HTML method whose escaped attribute fits.
+        { "", "\"x\".anchor(\"a\".repeat(3_000_000)).length", "3000016" },
     };
 
     [Theory]
@@ -1017,5 +1072,402 @@ on("custom.a", async () => {
         var message = result.Error!.Message;
         Assert.True(message.Contains("RegExp.prototype[Symbol.replace]: invalid length", StringComparison.Ordinal), message);
         Assert.Empty(bridge.Calls);
+    }
+
+    // ---- FX-EVSEC6 A-H3/A-H5: native loops that hash or compare long strings or BigInts -----------------------------
+
+    // Each setup builds its strings in slices of their own, under the default per-slice memory budget.
+    private const string LongSearchSetup = """
+const a = "x".repeat(5_000_000);
+await null;
+const b = "x".repeat(4_999_999).concat("y");
+await null;
+const arr = Array(50_000).fill(a);
+""";
+
+    private const string LongSortSetup = """
+const base = "x".repeat(1_000_000);
+await null;
+const vals = [];
+for (let i = 0; i < 16; i++) { vals.push(base.concat(String.fromCharCode(65 + i))); if (i % 8 === 7) { await null; } }
+const arr = Array.from({ length: 50_000 }, (_, i) => vals[(i * 7) % 16]);
+""";
+
+    private const string LongBigIntSetup = """
+const x = BigInt("0x".padEnd(2_000_002, "f"));
+await null;
+const y = BigInt("0xe".padEnd(2_000_002, "f"));
+await null;
+const arr = Array(400_000).fill(x);
+""";
+
+    private const string LongKeySetup = """
+const big = "x".repeat(4_000_000);
+await null;
+const m = new Map();
+for (let i = 0; i < 9_999; i++) { m.set(i, big); }
+""";
+
+    public static TheoryData<string, string> LongValueWork => new()
+    {
+        // A-H5: the dense-array searches compare the 10 MB search string (or a 1 MB BigInt) with each element and never
+        // check; the default sort compares two 2 MB strings in a native sort that never checks.
+        { LongSearchSetup, "arr.includes(b)" },
+        { LongSearchSetup, "arr.indexOf(b)" },
+        { LongSearchSetup, "arr.lastIndexOf(b)" },
+        { LongBigIntSetup, "arr.includes(y)" },
+        { LongBigIntSetup, "arr.lastIndexOf(y)" },
+        { LongSortSetup, "arr.sort()" },
+        { LongSortSetup, "arr.toSorted()" },
+
+        // A-H3: Set hashes each of the Map iterator's 9,999 values, an 8 MB string, below the native loop's first check.
+        { LongKeySetup, "new Set(m.values())" },
+    };
+
+    [Theory]
+    [MemberData(nameof(LongValueWork))]
+    public async Task LongValueWork_InAHandler_StopsPromptly(string setup, string expression)
+    {
+        // Each one runs tens of seconds natively when unguarded: only the 2 s wall clock, checked per item, stops it.
+        var (runtime, bridge, _) = Kit.Create(limits: IterationLimits);
+        var script = EventScriptCompiler.Compile(Kit.Script(
+            "on(\"custom.a\", async () => {\n" + setup + "\nawait bot.postSummary({ text: \"setup\", stepKey: \"setup\" });\n"
+            + "const result = " + expression + ";\n"
+            + "await bot.postSummary({ text: \"not stopped\", stepKey: \"after\" });\n});"));
+        runtime.Register(script);
+
+        var watch = Stopwatch.StartNew();
+        var result = await Task.Run(() => runtime.ExecuteAsync(script, Request())).WaitAsync(Prompt);
+        watch.Stop();
+
+        output.WriteLine($"{watch.ElapsedMilliseconds} ms, {result.Usage.AllocatedBytes / 1024 / 1024} MiB, {result.Usage.Slices} slices: {result.Error?.Message}");
+        Assert.Equal(HandlerRunStatus.Failed, result.Status);
+        Assert.IsType<ResourceLimitExceededException>(result.Error);
+        Assert.True(watch.Elapsed < Stopped, $"stopped after {watch.Elapsed}");
+        Assert.Equal("setup", bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ProxyCollectionAndConversionGuards_KeepTheirStandardBehavior()
+    {
+        const string body = """
+on("custom.a", async () => {
+const results = [];
+const t = (name, f) => { try { const v = f(); results.push(name + ' = ' + (typeof v === 'string' ? v : JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x + 'n' : (Object.is(x, -0) ? '-0' : x)))); } catch (e) { results.push(name + ' ! ' + (e && e.constructor && e.constructor.name)); } };
+// Proxy
+t('proxy-basic', () => { const p = new Proxy({ a: 1 }, {}); return [p.a, 'a' in p, Object.keys(p), delete p.a, p.a]; });
+t('proxy-get', () => { const p = new Proxy({}, { get(t, k, r) { return typeof k === 'string' ? k + '!' : 1; } }); return [p.x, p.y]; });
+t('proxy-this', () => { const h = { get(t, k) { return this === h; } }; return new Proxy({}, h).z; });
+t('proxy-nonfn-trap', () => new Proxy({}, { get: 5 }).x);
+t('proxy-null-trap', () => new Proxy({ x: 3 }, { get: null }).x);
+t('proxy-nonew', () => Proxy({}, {}));
+t('proxy-bad-target', () => new Proxy(1, {}));
+t('proxy-bad-handler', () => new Proxy({}, 1));
+t('proxy-props', () => [Proxy.name, Proxy.length, 'prototype' in Proxy, typeof Proxy, Proxy.revocable.name, Proxy.revocable.length, Object.keys(Proxy).length]);
+t('proxy-revocable', () => { const r = Proxy.revocable({ a: 1 }, {}); const a = r.proxy.a; r.revoke(); let e; try { r.proxy.a; } catch (x) { e = x.constructor.name; } return [a, e, Object.keys(r)]; });
+t('proxy-fn', () => { const p = new Proxy(function (a, b) { return a + b; }, {}); return [p(1, 2), typeof p]; });
+t('proxy-apply', () => new Proxy(function () { return 1; }, { apply(t, th, args) { return args.length + (th === undefined ? 100 : 0); } })(1, 2, 3));
+t('proxy-construct', () => { class A { constructor(x) { this.x = x; } } const P = new Proxy(A, {}); const o = new P(5); return [o.x, o instanceof A]; });
+t('proxy-construct-trap', () => { const P = new Proxy(function () {}, { construct(t, args, nt) { return { n: args.length, same: nt === P }; } }); return new P(1, 2); });
+t('proxy-array', () => { const p = new Proxy([1, 2, 3], {}); return [Array.isArray(p), p.length, [...p], JSON.stringify(p), p.map((x) => x * 2)]; });
+t('proxy-ownKeys', () => Object.keys(new Proxy({ b: 1, a: 2 }, {})));
+t('proxy-gopd', () => Object.getOwnPropertyDescriptor(new Proxy({ a: 1 }, {}), 'a'));
+t('proxy-defineProperty', () => { const o = {}; const p = new Proxy(o, {}); Object.defineProperty(p, 'x', { value: 1 }); return Object.getOwnPropertyDescriptor(o, 'x'); });
+t('proxy-defineProperty-accessor', () => { const o = {}; const p = new Proxy(o, {}); Object.defineProperty(p, 'x', { get() { return 9; }, configurable: true }); return [o.x, Object.getOwnPropertyDescriptor(o, 'x').configurable]; });
+t('proxy-polluted', () => { Object.prototype.get = function () { return 7; }; try { const o = {}; const p = new Proxy(o, {}); Reflect.defineProperty(p, 'x', { value: 1, writable: true }); const d = Object.getOwnPropertyDescriptor(p, 'x'); return [o.x, d.value]; } finally { delete Object.prototype.get; } });
+t('proxy-invariant', () => { const o = {}; Object.defineProperty(o, 'x', { value: 1 }); return new Proxy(o, { get() { return 2; } }).x; });
+t('proxy-proto', () => { const p = new Proxy({}, {}); Object.setPrototypeOf(p, Array.prototype); return [Object.getPrototypeOf(p) === Array.prototype, Object.isExtensible(p), Object.preventExtensions(p) === p, Object.isExtensible(p)]; });
+t('proxy-handler-proxy', () => { const log = []; const h = new Proxy({}, { get(t, k) { log.push(k); return undefined; } }); const p = new Proxy({ a: 1 }, h); return [p.a, 'a' in p, log]; });
+t('proxy-extends', () => { class X extends Proxy {} });
+t('proxy-set', () => { const o = {}; const p = new Proxy(o, {}); p.a = 3; return o; });
+t('proxy-has-trap', () => 'q' in new Proxy({}, { has(t, k) { return k === 'q'; } }));
+// JSON.parse
+t('parse-reviver', () => JSON.parse('{"a":[1,2],"b":{"c":3}}', function (k, v, c) { return typeof v === 'number' ? v * 10 : v; }));
+t('parse-reviver-args', () => { const seen = []; JSON.parse('[1]', function (k, v, c) { seen.push(arguments.length, typeof c, this === undefined); return v; }); return seen; });
+t('parse-reviver-native', () => JSON.parse('[1, 2]', Array.of));
+t('parse-plain', () => [JSON.parse('[1]'), JSON.parse('2', undefined), JSON.parse('3', 5), JSON.parse.name, JSON.parse.length]);
+t('parse-bad', () => JSON.parse('{'));
+// Collections
+t('set-basic', () => [...new Set([1, 2, 2, 3])]);
+t('set-string', () => [...new Set('abca')]);
+t('set-iter', () => [...new Set(new Set([4, 5]).values())]);
+t('set-null', () => [new Set(null).size, new Set(undefined).size, new Set().size]);
+t('set-nonew', () => Set([1]));
+t('set-noniter', () => new Set(5));
+t('map-basic', () => [...new Map([[1, 'a'], [2, 'b']])]);
+t('map-from-map', () => [...new Map(new Map([[1, 2]]))]);
+t('map-bad-entry', () => new Map([1]));
+t('map-entry-getter', () => { const e = {}; Object.defineProperty(e, 0, { get() { return 'k'; } }); e[1] = 'v'; return [...new Map([e])]; });
+t('weakmap', () => { const k = {}; const w = new WeakMap([[k, 1]]); return [w.get(k), w.has({})]; });
+t('weakmap-bad', () => new WeakMap([[1, 2]]));
+t('weakset', () => { const k = {}; return new WeakSet([k]).has(k); });
+t('weakset-bad', () => new WeakSet([1]));
+t('set-subclass', () => { class S extends Set { add(v) { return super.add(v * 2); } } const s = new S([1, 2]); return [[...s], s instanceof S, s instanceof Set, s.constructor === S]; });
+t('map-subclass', () => { class M extends Map {} const m = new M([[1, 2]]); return [m.get(1), m instanceof M]; });
+t('set-custom-add', () => { const orig = Set.prototype.add; const seen = []; Set.prototype.add = function (v) { seen.push(v); return orig.call(this, v); }; try { const s = new Set([1, 2]); return [seen, s.size]; } finally { Set.prototype.add = orig; } });
+t('set-add-nonfn', () => { const orig = Set.prototype.add; Set.prototype.add = 5; try { return new Set([1]); } finally { Set.prototype.add = orig; } });
+t('set-add-nonfn-empty', () => { const orig = Set.prototype.add; Set.prototype.add = 5; try { return new Set().size; } finally { Set.prototype.add = orig; } });
+t('set-close', () => { const log = []; const it = { [Symbol.iterator]() { return { next() { return { done: false, value: 1 }; }, return() { log.push('closed'); return {}; } }; } }; class S extends Set { add() { throw new Error('x'); } } try { new S(it); } catch (e) { log.push(e.message); } return log; });
+t('map-close-bad-entry', () => { const log = []; const it = { [Symbol.iterator]() { return { next() { return { done: false, value: 1 }; }, return() { log.push('closed'); return {}; } }; } }; try { new Map(it); } catch (e) { log.push(e.constructor.name); } return log; });
+t('coll-props', () => [Set.name, Set.length, Map.name, Map.length, WeakMap.length, WeakSet.length, Set.prototype.constructor === Set, typeof Map.groupBy, Object.keys(Map).length, Set[Symbol.species] === Set]);
+t('map-groupby', () => [...Map.groupBy([1, 2, 3], (x) => x % 2)]);
+// Math
+t('math', () => [Math.max(), Math.min(), Math.hypot(), Math.max(1), Math.max(1, '3'), Math.max(1, 2, '7', 3), Math.min(3, 2, 1, -0), Math.max(-0, 0, -0), Math.min(0, -0, 0), Math.hypot(3, 4, 0), Math.max(1, NaN, 3), Math.max('a', 1, 2)]);
+t('math-symbol', () => Math.max(1, 2, Symbol()));
+t('math-bigint', () => Math.min(1, 2, 3n));
+t('math-order', () => { const log = []; const v = (n) => ({ valueOf() { log.push(n); return n; } }); Math.max(v(1), v(2), v(3)); Math.hypot(v(4), v(5), v(6)); return log; });
+t('math-props', () => [Math.max.name, Math.max.length, Math.min.length, Math.hypot.length, Math.hypot.name]);
+// String.fromCharCode / fromCodePoint
+t('fromCharCode', () => [String.fromCharCode(), String.fromCharCode(65), String.fromCharCode(72, 105, 33, 65601, '66')]);
+t('fromCodePoint', () => [String.fromCodePoint(), String.fromCodePoint(0x1F600), String.fromCodePoint(65, 66, 0x1F600, '67', -0)]);
+t('fromCodePoint-bad', () => String.fromCodePoint(65, 66, 1.5));
+t('fromCodePoint-bad2', () => String.fromCodePoint(65, 66, 0x110000));
+t('fromCodePoint-nan', () => String.fromCodePoint(65, 66, 'x'));
+t('fromCodePoint-order', () => { const log = []; try { String.fromCodePoint(1, 2, -1, { valueOf() { log.push('v'); return 1; } }); } catch (e) { log.push(e.constructor.name); } return log; });
+t('fromX-props', () => [String.fromCharCode.length, String.fromCodePoint.length, String.fromCharCode.name, String.fromCodePoint.name]);
+// TypedArrays
+t('ta-ctor', () => [new Float64Array([1, '2', '0x10', ' 3 ', 'x']).join(), new Int8Array([300, -1]).join(), new Uint8ClampedArray([300, 1.5]).join(), new Float64Array(new Set([1, 2])).join()]);
+t('ta-ctor-holes', () => new Float64Array([1, , 3]).join());
+t('ta-ctor-objects', () => new Int32Array([{ valueOf() { return 7; } }, 2, 3]).join());
+t('ta-ctor-arraylike', () => new Int16Array({ length: 3, 0: '5', 2: 9 }).join());
+t('ta-bigint', () => [new BigInt64Array([1n, '2', true]).join(), new BigUint64Array([-1n, '3']).join()]);
+t('ta-bigint-num', () => new BigInt64Array([1n, 2n, 3]));
+t('ta-bigint-badstr', () => new BigInt64Array([1n, 2n, 'x']));
+t('ta-from', () => [Float64Array.from([1, '2', 3]).join(), Float64Array.from('123').join(), Int8Array.from({ length: 2, 0: '4' }).join(), Uint8Array.from(new Uint8Array([7, 8])).join(), Float64Array.from([1, 2], (x) => x * 2).join()]);
+t('ta-from-bigint', () => BigInt64Array.from(['1', 2n]).join());
+t('ta-from-thisarg', () => Float64Array.from([1], function (x) { return this.k + x; }, { k: 10 }).join());
+t('ta-of', () => [Uint8Array.of().length, Uint8Array.of(1).join(), Uint8Array.of(1, 2).join(), Uint8Array.of(1, 2, '3', 300).join(), BigInt64Array.of(1n, 2n, '3').join()]);
+t('ta-of-nonctor', () => Uint8Array.of.call({}, 1, 2, 3));
+t('ta-of-sub', () => { class U extends Uint8Array {} const u = U.of(1, 2, 3); return [u instanceof U, u.join()]; });
+t('ta-of-short', () => Uint8Array.of.call(function () { return new Uint8Array(1); }, 1, 2, 3));
+t('ta-of-props', () => [Uint8Array.of.name, Uint8Array.of.length, Uint8Array.from.length, Uint8Array.prototype.set.length, Uint8Array.prototype.set.name]);
+t('ta-set', () => { const a = new Float64Array(5); a.set([1, 2]); a.set(['3', 4], 2); a.set(new Float64Array([9]), 4); return a.join(); });
+t('ta-set-holes', () => { const a = new Float64Array(3); a.set([1, , 3]); return a.join(); });
+t('ta-set-obj', () => { const a = new Int8Array(3); a.set([{ valueOf() { return 5; } }], 1); return a.join(); });
+t('ta-set-arraylike', () => { const a = new Int8Array(3); a.set({ length: 2, 0: 1, 1: '2' }); return a.join(); });
+t('ta-set-oob', () => new Int8Array(2).set([1, 2, 3]));
+t('ta-set-oob2', () => new Int8Array(2).set({ length: 1 }, 2));
+t('ta-set-neg', () => new Int8Array(2).set({ length: 1 }, -1));
+t('ta-set-inf', () => new Int8Array(2).set({ length: 0 }, Infinity));
+t('ta-set-str', () => { const a = new Int8Array(3); a.set('12'); return a.join(); });
+t('ta-set-bad-this', () => Int8Array.prototype.set.call({}, [1]));
+t('ta-set-bad-this2', () => Int8Array.prototype.set.call({}, { length: 1, 0: {} }));
+t('ta-set-overlap', () => { const a = new Uint8Array([1, 2, 3, 4]); a.set(a.subarray(0, 3), 1); return a.join(); });
+// includes/indexOf/lastIndexOf with long search
+t('search-short', () => [[1, 2, 'a'].includes('a'), [1, 2].indexOf(2), [2, 1, 2].lastIndexOf(2), [NaN].includes(NaN), [NaN].indexOf(NaN)]);
+const L = 'q'.repeat(300), L2 = 'q'.repeat(299) + 'r';
+t('search-long', () => { const a = [1, L, 3, L]; return [a.includes(L), a.includes(L2), a.indexOf(L), a.lastIndexOf(L), a.indexOf(L, 2), a.indexOf(L, -1), a.lastIndexOf(L, 2), a.lastIndexOf(L, -3), a.includes(L, 4), a.indexOf(L, -10), a.lastIndexOf(L, -10), a.indexOf(L, Infinity), a.lastIndexOf(L, -Infinity), a.includes(L, -Infinity)]; });
+t('search-long-negzero', () => [Object.is([L].indexOf(L, -0), 0), Object.is([L].lastIndexOf(L, -0), 0), Object.is([L].indexOf(L), 0)]);
+t('search-long-holes', () => { Array.prototype[1] = L; try { const a = [0, , 2]; return [a.includes(L), a.indexOf(L), a.lastIndexOf(L)]; } finally { delete Array.prototype[1]; } });
+t('search-long-arraylike', () => [Array.prototype.indexOf.call({ length: 2, 1: L }, L), Array.prototype.includes.call('abc', L), Array.prototype.lastIndexOf.call({ length: 3, 0: L }, L)]);
+t('search-long-null', () => Array.prototype.includes.call(null, L));
+t('search-bigint', () => [[1n, 2n, 3n].includes(2n), [1n, 2n].indexOf(2n), [2n, 1n, 2n].lastIndexOf(2n), [0n].includes(0), [1, 2n].indexOf(2n, -1), [2n, , 2n].lastIndexOf(2n, -2), [-0n].includes(0n), Array.prototype.indexOf.call({ length: 2, 1: 5n }, 5n)]);
+t('search-long-lastIndexOf-undef', () => [L, 1].lastIndexOf(L, undefined));
+t('search-props', () => [Array.prototype.includes.length, Array.prototype.indexOf.length, Array.prototype.lastIndexOf.length, Array.prototype.includes.name]);
+// sort
+t('sort', () => [[3, 1, 2].sort(), ['b', 'a', 'c'].sort(), [10, 9, 1].sort(), [1, undefined, , 0].sort(), [3, 1, 2].toSorted(), [2, 1].sort((a, b) => a - b)]);
+const LA = 'a'.repeat(300), LB = 'a'.repeat(299) + 'b';
+t('sort-long', () => { const r = [LB, LA, 'z', undefined, 'a', , LA].sort(); return r.map((x) => x === undefined ? 'U' : x.length + ':' + x.slice(-1)); });
+t('sort-long-toSorted', () => [LB, LA, 1, 10, 2].toSorted().map((x) => typeof x === 'string' ? x.length : x));
+t('sort-objects', () => [{ toString() { return 'b'; } }, { toString() { return 'a'; } }].sort().map(String));
+t('sort-symbol', () => [Symbol(), Symbol()].sort());
+t('sort-bigint', () => [10n, 9n, 1n].sort());
+t('sort-bad-cmp', () => [1, 2].sort(5));
+t('sort-arraylike', () => { const o = { length: 3, 0: 'c', 1: 'a', 2: 'b' }; Array.prototype.sort.call(o); return [o[0], o[1], o[2]]; });
+t('sort-stable', () => [{ k: 1, v: 'x' }, { k: 0, v: 'y' }, { k: 1, v: 'z' }].sort((a, b) => a.k - b.k).map((o) => o.v));
+t('sort-props', () => [Array.prototype.sort.length, Array.prototype.toSorted.length, Array.prototype.sort.name]);
+// HTML
+t('html', () => ['x'.anchor('a"b'), 'x'.fontcolor('red'), 'x'.fontsize(7), 'x'.link('u"'), 'x'.bold(), String.prototype.anchor.call(5, 6)]);
+t('html-null', () => String.prototype.anchor.call(null, 'x'));
+t('html-props', () => [String.prototype.anchor.length, String.prototype.link.name, String.prototype.fontsize.length]);
+// flat
+t('flat-proto', () => [[Array.prototype].flat().length, [[1], [2, [3]]].flat(Infinity)]);
+// Set/Map from string with tampered iterator stays as spec
+t('set-tampered-str-iter', () => { const orig = String.prototype[Symbol.iterator]; String.prototype[Symbol.iterator] = function* () { yield 'z'; }; try { return [...new Set('abc')]; } finally { String.prototype[Symbol.iterator] = orig; } });
+t('set-tampered-arr-iter', () => { const orig = Array.prototype[Symbol.iterator]; Array.prototype[Symbol.iterator] = function* () { yield 'y'; }; try { return Array.from(new Set([1, 2]).values()); } finally { Array.prototype[Symbol.iterator] = orig; } });
+// generator callbacks
+t('gen-callback', () => [1, 2].map(function* (x) { yield x; }).map((g) => g.next().value));
+t('gen-bound', () => [1].map((function* (x) { yield this.k + x; }).bind({ k: 5 })).map((g) => g.next().value));
+  const text = results.join("\n").replace(/[^\x00-\x7f]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  await bot.postSummary({ text, stepKey: "probe" });
+});
+""";
+
+        // The expected lines are what unguarded Jint returns for the same expressions (non-ASCII escaped as \uXXXX).
+        const string expected = """
+proxy-basic = [1,true,["a"],true,null]
+proxy-get = ["x!","y!"]
+proxy-this = true
+proxy-nonfn-trap ! TypeError
+proxy-null-trap = 3
+proxy-nonew ! TypeError
+proxy-bad-target ! TypeError
+proxy-bad-handler ! TypeError
+proxy-props = ["Proxy",2,false,"function","revocable",2,0]
+proxy-revocable = [1,"TypeError",["revoke","proxy"]]
+proxy-fn = [3,"function"]
+proxy-apply = 103
+proxy-construct = [5,true]
+proxy-construct-trap = {"n":2,"same":true}
+proxy-array = [true,3,[1,2,3],"[1,2,3]",[2,4,6]]
+proxy-ownKeys = ["b","a"]
+proxy-gopd = {"value":1,"writable":true,"enumerable":true,"configurable":true}
+proxy-defineProperty = {"value":1,"writable":false,"enumerable":false,"configurable":false}
+proxy-defineProperty-accessor = [9,true]
+proxy-polluted ! TypeError
+proxy-invariant ! TypeError
+proxy-proto = [true,true,true,false]
+proxy-handler-proxy = [1,true,["get","has"]]
+proxy-extends ! TypeError
+proxy-set = {"a":3}
+proxy-has-trap = true
+parse-reviver = {"a":[10,20],"b":{"c":30}}
+parse-reviver-args = [3,"object",false,3,"object",false]
+parse-reviver-native = ["",[["0",1,{"source":"1"}],["1",2,{"source":"2"}]],{}]
+parse-plain = [[1],2,3,"parse",2]
+parse-bad ! SyntaxError
+set-basic = [1,2,3]
+set-string = ["a","b","c"]
+set-iter = [4,5]
+set-null = [0,0,0]
+set-nonew ! TypeError
+set-noniter ! TypeError
+map-basic = [[1,"a"],[2,"b"]]
+map-from-map = [[1,2]]
+map-bad-entry ! TypeError
+map-entry-getter = [["k","v"]]
+weakmap = [1,false]
+weakmap-bad ! TypeError
+weakset = true
+weakset-bad ! TypeError
+set-subclass = [[2,4],true,true,true]
+map-subclass = [2,true]
+set-custom-add = [[1,2],2]
+set-add-nonfn ! TypeError
+set-add-nonfn-empty = 0
+set-close = ["closed","x"]
+map-close-bad-entry = ["closed","TypeError"]
+coll-props = ["Set",0,"Map",0,0,0,true,"function",0,true]
+map-groupby = [[1,[1,3]],[0,[2]]]
+math = [null,null,0,1,3,7,"-0",0,"-0",5,null,null]
+math-symbol ! TypeError
+math-bigint ! TypeError
+math-order = [1,2,3,4,5,6]
+math-props = ["max",2,2,2,"hypot"]
+fromCharCode = ["","A","Hi!AB"]
+fromCodePoint = ["","\ud83d\ude00","AB\ud83d\ude00C\u0000"]
+fromCodePoint-bad ! RangeError
+fromCodePoint-bad2 ! RangeError
+fromCodePoint-nan ! RangeError
+fromCodePoint-order = ["RangeError"]
+fromX-props = [1,1,"fromCharCode","fromCodePoint"]
+ta-ctor = ["1,2,16,3,NaN","44,-1","255,2","1,2"]
+ta-ctor-holes = 1,NaN,3
+ta-ctor-objects = 7,2,3
+ta-ctor-arraylike = 5,0,9
+ta-bigint = ["1,2,1","18446744073709551615,3"]
+ta-bigint-num ! TypeError
+ta-bigint-badstr ! SyntaxError
+ta-from = ["1,2,3","1,2,3","4,0","7,8","2,4"]
+ta-from-bigint = 1,2
+ta-from-thisarg = 11
+ta-of = [0,"1","1,2","1,2,3,44","1,2,3"]
+ta-of-nonctor ! TypeError
+ta-of-sub = [true,"1,2,3"]
+ta-of-short ! TypeError
+ta-of-props = ["of",0,1,1,"set"]
+ta-set = 1,2,3,4,9
+ta-set-holes = 1,NaN,3
+ta-set-obj = 0,5,0
+ta-set-arraylike = 1,2,0
+ta-set-oob ! RangeError
+ta-set-oob2 ! RangeError
+ta-set-neg ! RangeError
+ta-set-inf ! RangeError
+ta-set-str = 1,2,0
+ta-set-bad-this ! TypeError
+ta-set-bad-this2 ! TypeError
+ta-set-overlap = 1,1,2,3
+search-short = [true,1,2,true,-1]
+search-long = [true,false,1,3,3,3,1,1,false,1,-1,-1,-1,true]
+search-long-negzero = [true,true,true]
+search-long-holes = [true,1,1]
+search-long-arraylike = [1,false,0]
+search-long-null ! TypeError
+search-bigint = [true,1,2,false,1,0,true,1]
+search-long-lastIndexOf-undef = 0
+search-props = [1,1,1,"includes"]
+sort = [[1,2,3],["a","b","c"],[1,10,9],[0,1,null,null],[1,2,3],[1,2]]
+sort-long = ["1:a","300:a","300:a","300:b","1:z","U",null]
+sort-long-toSorted = [1,10,2,300,300]
+sort-objects = ["a","b"]
+sort-symbol ! TypeError
+sort-bigint = ["1n","10n","9n"]
+sort-bad-cmp ! TypeError
+sort-arraylike = ["a","b","c"]
+sort-stable = ["y","x","z"]
+sort-props = [1,1,"sort"]
+html = ["<a name=\"a&quot;b\">x</a>","<font color=\"red\">x</font>","<font size=\"7\">x</font>","<a href=\"u&quot;\">x</a>","<b>x</b>","<a name=\"6\">5</a>"]
+html-null ! TypeError
+html-props = [1,"link",1]
+flat-proto = [0,[1,2,3]]
+set-tampered-str-iter = ["z"]
+set-tampered-arr-iter = ["y"]
+gen-callback = [1,2]
+gen-bound = [6]
+""";
+        var (runtime, bridge, _) = Kit.Create();
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", [])));
+
+        var text = bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>();
+        Assert.Equal(expected.ReplaceLineEndings("\n").Split('\n'), text.Split('\n'));
+    }
+
+    // ---- FX-EVSEC6 B-L1/B-L3/B-L4: registrations and the frozen context -------------------------------------------------
+
+    [Fact]
+    public async Task Registrations_MadeByAnOptionsGetter_CountTowardsMaxArraySize()
+    {
+        // on() checked the count before stringify ran the options' getters, which may call on() themselves (B-L1).
+        var (runtime, _, _) = Kit.Create(limits: new EventRuntimeLimits { MaxArraySize = 1_000 });
+        var script = EventScriptCompiler.Compile(Kit.Script(
+            "for (let i = 0; i < 999; i++) { on(\"custom.a\", async () => {}); }\n"
+            + "on(\"custom.a\", { get nested() { on(\"custom.a\", async () => {}); return 1; } }, async () => {});"));
+
+        var ex = await Assert.ThrowsAsync<EventScriptCompileException>(() => Task.Run(() => runtime.Register(script)).WaitAsync(Prompt));
+
+        Assert.Contains("on: more than 1000 registrations", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Registrations_OfATypeWithALoneSurrogate_AreRefused()
+    {
+        // A type that is not well-formed UTF-16 has no UTF-8 form to match or store (B-L3).
+        var (runtime, _, _) = Kit.Create();
+        var script = EventScriptCompiler.Compile(Kit.Script("on(\"custom.\\ud800\", async () => {});"));
+
+        var ex = await Assert.ThrowsAsync<EventScriptCompileException>(() => Task.Run(() => runtime.Register(script)).WaitAsync(Prompt));
+
+        Assert.Contains("on: type must be a well-formed string", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheHandlerContext_IsDeepFrozen_WhateverTheArrayIterator()
+    {
+        // deepFreeze walked each object's keys with for-of, through Array.prototype[Symbol.iterator] (B-L4).
+        const string body = """
+Array.prototype[Symbol.iterator] = function* () {};
+on("custom.a", async (ctx) => {
+  const p = ctx.event.payload;
+  await bot.postSummary({ text: [Object.isFrozen(p), Object.isFrozen(p.nested), Object.isFrozen(p.nested.items), Object.isFrozen(p.nested.items[0])].join(), stepKey: "frozen" });
+});
+""";
+        var (runtime, bridge, _) = Kit.Create();
+        var payload = new JsonObject { ["nested"] = new JsonObject { ["items"] = new JsonArray(new JsonObject { ["x"] = 1 }) } };
+
+        Kit.AssertCompleted(await runtime.RunAsync(EventScriptCompiler.Compile(Kit.Script(body)), Kit.Event("custom.a", payload)));
+
+        Assert.Equal("true,true,true,true", bridge.Single("bot.postSummary").Arguments["text"]!.GetValue<string>());
     }
 }

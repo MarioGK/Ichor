@@ -51,7 +51,7 @@ StoredValidation = (operation, canonicalArgumentDigest, scriptDigest)
 - ≤ **10 min** wall time (excluding persisted waits)
 - ≤ **16 MiB** total host-response bytes
 - Per-slice Jint memory limit + aggregate allocation counter
-- Untrusted-origin handlers can run out-of-process in `noe-events-worker` with OS rlimits/cgroups (`untrusted_handlers_out_of_process = true`).
+- No process isolation yet: `untrusted_handlers_out_of_process` is a reserved flag that does not start an out-of-process worker (no `noe-events-worker` binary exists yet), so every handler, untrusted ones included, runs in the host process under the Jint resource limits above.
 
 ## 4. Capability Vocabulary & SSRF Rules
 

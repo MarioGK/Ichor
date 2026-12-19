@@ -339,6 +339,10 @@ public sealed class NoeEventsConfig
 
     public int AutoDisableAfterFailures { get; set; } = 10;
 
+    /// <summary>
+    /// <c>untrusted_handlers_out_of_process</c>: reserved, not wired yet. No out-of-process worker exists, so every
+    /// handler, untrusted ones included, runs in the host process under the Jint resource limits whatever this says.
+    /// </summary>
     public bool UntrustedHandlersOutOfProcess { get; set; } = true;
 }
 

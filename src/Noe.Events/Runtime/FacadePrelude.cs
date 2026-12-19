@@ -10,8 +10,6 @@ using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
 using BindFunction = Jint.Native.Function.BindFunction;
-using Identifier = Acornima.Ast.Identifier;
-using RestElement = Acornima.Ast.RestElement;
 using ScriptFunction = Jint.Native.Function.ScriptFunction;
 
 namespace Noe.Events.Runtime;
@@ -90,6 +88,27 @@ namespace Noe.Events.Runtime;
 /// a <c>String.prototype.split</c> by a string makes O(1)-sized slices per piece.
 /// </para>
 /// <para>
+/// More per-item native work (FX-EVSEC6). A call of a generator function only binds its parameters, so
+/// <c>scriptCallable</c> answers false for one and the callback methods step it like a native (A-H1); a
+/// <c>JSON.parse</c> reviver is stepped the same way (A-H2). The <c>Map</c>, <c>Set</c>, <c>WeakMap</c> and
+/// <c>WeakSet</c> constructors call a replaced adder (or a subclass's) here, once per value, and hand the native a
+/// metered iterator unless the source is a string or a plain array, so a long string key is hashed one step at a time
+/// (A-H3). <c>Proxy</c> gives the native a handler of script traps that look up and call the caller's traps at each
+/// call: a native trap such as a bound <c>String.prototype.trim</c> ran once per element of a native loop over the
+/// proxy (A-H4). The conversions of <c>Math.max</c>/<c>min</c>/<c>hypot</c>, <c>String.fromCharCode</c>/
+/// <c>fromCodePoint</c> and the typed array constructors, <c>from</c>, <c>of</c> and <c>set</c>, the searches
+/// <c>includes</c>/<c>indexOf</c>/<c>lastIndexOf</c> for a long string or a BigInt and the default comparison of
+/// <c>sort</c>/<c>toSorted</c> run in script, one metered statement per item, whenever an item can cost more than O(1)
+/// (the host reports the kinds of a dense array's elements: see <c>elementKinds</c>) (A-H5). <c>flat</c> walks
+/// <c>Array.prototype</c>, or any other array exotic that is no <c>JsArray</c>, in script (B-H1). A global
+/// <c>match</c> or a <c>split</c> with captures stays native when the host has counted, without allocating, that its
+/// matches fit the single allocation limit (<c>regExpCount</c>, A-M1), unless the pattern has both a lookaround and a
+/// capture (.NET can keep a capture per quantifier iteration for every match). The Annex B HTML methods with an
+/// attribute (<c>anchor</c>, <c>fontcolor</c>, <c>fontsize</c>, <c>link</c>) are refused like the other expansions
+/// (A-M2). <c>on</c> checks the registration count again after the options' getters ran (B-L1) and refuses a type that
+/// is not well-formed UTF-16 (B-L3), and the facade freezes with counted loops (B-L4).
+/// </para>
+/// <para>
 /// The registrations (FX-EVSEC5 H2) live in a prototype-free list of null-prototype records that only the prelude can
 /// reach; <c>on</c> refuses more than <c>MaxArraySize</c> of them or a <c>list()</c> JSON larger than the single
 /// allocation limit, and <c>list()</c> writes that JSON with counted loops over primitive strings only.
@@ -99,11 +118,12 @@ internal static class FacadePrelude
 {
     public const string Source = """
 (function (host, seed, opsJson, allocLimit, maxItems, jsonBrand, jsonQuotedLength, jsonPlainLength, regExpInfo, replaceAllLength,
-  scriptCallable, expandedLength, arrayFromLength, flatLength) {
+  scriptCallable, expandedLength, arrayFromLength, flatLength, elementKinds, regExpCount) {
   'use strict';
   for (const name of ['__noe_host__', '__noe_seed__', '__noe_ops__', '__noe_alloc_limit__', '__noe_max_items__', '__noe_json_brand__',
     '__noe_json_quoted_length__', '__noe_json_plain_length__', '__noe_regexp_info__', '__noe_replace_all_length__',
-    '__noe_script_callable__', '__noe_expanded_length__', '__noe_array_from_length__', '__noe_flat_length__', 'eval', 'Function', 'WeakRef', 'FinalizationRegistry',
+    '__noe_script_callable__', '__noe_expanded_length__', '__noe_array_from_length__', '__noe_flat_length__', '__noe_element_kinds__',
+    '__noe_regexp_count__', 'eval', 'Function', 'WeakRef', 'FinalizationRegistry',
     'SharedArrayBuffer', 'Atomics', 'ShadowRealm', 'importNamespace', 'clrHelper', 'tools', 'alta', 'mcp', 'workflow',
     'console', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'fetch', 'require', 'process']) {
     try { delete globalThis[name]; } catch (e) { /* non-configurable: nothing to strip */ }
@@ -127,6 +147,7 @@ internal static class FacadePrelude
   const toObjectOf = Object, trunc = Math.trunc, isArray = Array.isArray, keys = Object.keys;
   const freeze = Object.freeze, isFrozen = Object.isFrozen, objectPrototype = Object.prototype;
   const parse = JSON.parse, nativeStringify = JSON.stringify, nativeIsRawJSON = JSON.isRawJSON;
+  const bind = apply.bind, asIntN = BigInt.asIntN, nativeIsWellFormed = String.prototype.isWellFormed;
   const RangeErr = RangeError, TypeErr = TypeError, iteratorKey = Symbol.iterator, maxSafe = 9007199254740991;
   const toIntegerOrInfinity = (v) => {
     const n = +v;
@@ -237,6 +258,72 @@ internal static class FacadePrelude
     defineProperty(globalThis, Native.name, { value: Guarded, writable: true, enumerable: false, configurable: true });
   };
 
+  // ---- Proxy (FX-EVSEC6 A-H4) ---------------------------------------------------------------------------------------
+  // Jint calls a proxy's traps from native code, and a native loop over a proxy (indexOf's [[HasProperty]] per element,
+  // a join's [[Get]]) calls a native trap (a bound native doing O(n) work) per element with no statement in between.
+  // Every proxy is created over a null-prototype handler whose 13 traps are script functions: each reads the user's
+  // trap from the user's handler when the operation runs (the specification's GetMethod, once per operation), calls it
+  // with the handler as `this`, or performs the target's own operation through the Reflect function captured here.
+  const reflectOf = create(null);
+  const trapNames = ['apply', 'construct', 'defineProperty', 'deleteProperty', 'get', 'getOwnPropertyDescriptor', 'getPrototypeOf',
+    'has', 'isExtensible', 'ownKeys', 'preventExtensions', 'set', 'setPrototypeOf'];
+  for (let i = 0; i < trapNames.length; i++) reflectOf[trapNames[i]] = Reflect[trapNames[i]];
+  const reflectDefineProperty = reflectOf.defineProperty, reflectGetOwnPropertyDescriptor = reflectOf.getOwnPropertyDescriptor;
+  const descriptorFields = ['value', 'writable', 'get', 'set', 'enumerable', 'configurable'];
+  const proxyHandlerOf = (handler) => {
+    const forward = create(null);
+    for (let i = 0; i < trapNames.length; i++) {
+      const name = trapNames[i], fallback = reflectOf[name];
+      forward[name] = { [name]() {
+        const trap = handler[name];
+        if (trap !== undefined && trap !== null) {
+          if (typeof trap !== 'function') throw new TypeErr("Proxy handler's " + name + ' trap is not a function');
+          return apply(trap, handler, arguments);
+        }
+
+        // The descriptors the proxy passes and expects are read field by field: kept off Object.prototype.
+        if (name === 'defineProperty') {
+          const given = arguments[2], descriptor = create(null);
+          for (let f = 0; f < descriptorFields.length; f++) {
+            const field = descriptorFields[f];
+            if (getOwnPropertyDescriptor(given, field) !== undefined) descriptor[field] = given[field];
+          }
+
+          return reflectDefineProperty(arguments[0], arguments[1], descriptor);
+        }
+
+        if (name === 'getOwnPropertyDescriptor') {
+          const descriptor = reflectGetOwnPropertyDescriptor(arguments[0], arguments[1]);
+          if (descriptor !== undefined) setPrototypeOf(descriptor, null);
+          return descriptor;
+        }
+
+        return apply(fallback, undefined, arguments);
+      } }[name];
+    }
+
+    return forward;
+  };
+  const proxyArguments = (target, handler) => {
+    if (!isObject(target) || !isObject(handler)) throw new TypeErr('Cannot create proxy with a non-object as target or handler');
+    return proxyHandlerOf(handler);
+  };
+  const nativeRevocable = NativeProxy.revocable;
+  // A constructor without a prototype property, like Proxy: a bound function of a script function.
+  const proxyImplementation = function Proxy(target, handler) {
+    if (new.target === undefined) throw new TypeErr("Constructor Proxy requires 'new'");
+    return new NativeProxy(target, proxyArguments(target, handler));
+  };
+  const GuardedProxy = apply(bind, proxyImplementation, [undefined]);
+  defineProperty(GuardedProxy, 'name', { value: 'Proxy', writable: false, enumerable: false, configurable: true });
+  defineProperty(GuardedProxy, 'length', { value: 2, writable: false, enumerable: false, configurable: true });
+  if (typeof nativeRevocable === 'function') {
+    replaceMethod(GuardedProxy, 'revocable', { revocable(target, handler) {
+      return apply(nativeRevocable, undefined, [target, proxyArguments(target, handler)]);
+    } }.revocable, 2);
+  }
+  defineProperty(globalThis, 'Proxy', { value: GuardedProxy, writable: true, enumerable: false, configurable: true });
+
   // ---- Metered iteration (FX-EVSEC4 B1; see the remarks in FacadePrelude.cs) ------------------------------------------
   const doneResult = () => ({ value: undefined, done: true });
   const closeQuietly = (iterator) => {
@@ -298,8 +385,8 @@ internal static class FacadePrelude
 
   // Collect an iterable's values in script (one metered statement per step), at most `max` of them; `check` sees each
   // value and may refuse it (the source is closed first).
-  const drainIterable = (items, what, max, check) => {
-    const iterator = getIterator(items, undefined, what);
+  const drainIterable = (items, what, max, check, method, bytesPerItem) => {
+    const iterator = getIterator(items, method, what);
     const nextMethod = iterator.next;
     const values = newList();
     for (let count = 0; ; count++) {
@@ -309,7 +396,7 @@ internal static class FacadePrelude
       const value = step.value;
       if (count >= max) {
         closeQuietly(iterator);
-        tooMany(what, max, 0, count + 1);
+        tooMany(what, max, bytesPerItem === undefined ? 0 : bytesPerItem, count + 1);
       }
 
       if (check !== undefined) {
@@ -342,6 +429,20 @@ internal static class FacadePrelude
   const arrayIteratorProto = getPrototypeOf([][iteratorKey]());
   const nativeArrayIteratorNext = arrayIteratorProto.next;
   replaceMethod(arrayIteratorProto, 'next', { next() { return apply(nativeArrayIteratorNext, this, []); } }.next, 0);
+  const meteredArrayIteratorNext = arrayIteratorProto.next, arrayValues = arrayProto[iteratorKey];
+  const arrayIterationIntact = () => {
+    const next = getOwnPropertyDescriptor(arrayIteratorProto, 'next');
+    return next !== undefined && next.value === meteredArrayIteratorNext;
+  };
+
+  // elementKinds(O): -1 unless O is an array whose elements the host reads directly; otherwise what they are. A native
+  // that converts or compares an element in O(1) reads plain ones natively; a long string (or BigInt) converts or
+  // compares in O(n), an object runs its conversion (possibly a native one), and a hole reads the prototype chain.
+  const HOLE = 1, LONG = 2, OBJECT = 4;
+  const plainElements = (O) => {
+    const kinds = elementKinds(O);
+    return kinds >= 0 && (kinds & (HOLE | LONG | OBJECT)) === 0;
+  };
 
   const NativePromise = Promise;
   for (const name of ['all', 'allSettled', 'any', 'race']) {
@@ -652,15 +753,46 @@ internal static class FacadePrelude
     } }[name], 1);
   }
 
+  // Annex B CreateHTML with an attribute (FX-EVSEC6 A-M2): <tag attribute="V">S</tag>, every " of V written as &quot;
+  // (six characters). Refused from the exact count of quotes whenever V's worst case could exceed the limit.
+  const htmlMethods = [['anchor', 'a', 'name'], ['fontcolor', 'font', 'color'], ['fontsize', 'font', 'size'], ['link', 'a', 'href']];
+  for (let i = 0; i < htmlMethods.length; i++) {
+    const name = htmlMethods[i][0], native = stringProto[name];
+    if (typeof native !== 'function') continue;
+    const what = 'String.prototype.' + name, fixed = (2 * htmlMethods[i][1].length) + htmlMethods[i][2].length + 9;
+    replaceMethod(stringProto, name, { [name](value) {
+      const S = toStr(coercible(this, what));
+      const V = toStr(value);
+      if ((S.length + fixed + (V.length * 6)) * 2 > allocLimit) {
+        refuse(what, (S.length + fixed + replaceAllLength(V, '"', 6, 0, 0, true)) * 2);
+      }
+
+      return apply(native, S, [V]);
+    } }[name], 1);
+  }
+
   // ---- RegExp (FX-EVSEC4 M1, FX-EVSEC5 H1/L3) ------------------------------------------------------------------------
   // regExpInfo(rx, S) describes a RegExp whose native methods run no script (an own lastIndex only, the original
   // prototype, exec and flag getters): PLAIN, its flags, the engine Jint picks for S (DOTNET: .NET's Regex; otherwise
   // Jint's own engine, used for u/v and as the case-folding fallback CASEFOLD) and whether it captures; SPECIES when the
-  // native's Construct(SpeciesConstructor(rx), …) is the original RegExp and reads no accessor either. The capture count
-  // (exact for DOTNET, an over-count otherwise) is in the bits above 255. A native call that runs no script but could
-  // materialize a capture per match, or a result per match before its first check, is taken over by script that runs
-  // one metered statement per match.
-  const PLAIN = 1, GLOBAL = 2, STICKY = 4, UNICODE = 8, DOTNET = 16, CASEFOLD = 32, CAPTURES = 64, SPECIES = 128;
+  // native's Construct(SpeciesConstructor(rx), …) is the original RegExp and reads no accessor either; LOOKAROUND when
+  // its source may hold a lookaround, inside which a capture can reach past its match (every match of /(?=(a)*)/g keeps
+  // the rest of the subject's captures). The capture count (exact for DOTNET, an over-count otherwise) is in the bits
+  // above 511. A native call that runs no script but could materialize a capture per match, or a result per match
+  // before its first check, is taken over by script that runs one metered statement per match.
+  const PLAIN = 1, GLOBAL = 2, STICKY = 4, UNICODE = 8, DOTNET = 16, CASEFOLD = 32, CAPTURES = 64, SPECIES = 128, LOOKAROUND = 256;
+  const captureCountOf = (info) => trunc(info / 512);
+  const unbounded = (info) => (info & (LOOKAROUND | CAPTURES)) === (LOOKAROUND | CAPTURES);
+
+  // Whether .NET's matching of every match of rx in S, holding about perMatch bytes per match and `fixed` in all, fits
+  // the limit: at once when even a match at every position would, else from the number of matches the host counts
+  // (without allocating, stopping past the most that fit; FX-EVSEC6 A-M1).
+  const matchesFit = (rx, S, perMatch, fixed) => {
+    const room = allocLimit - fixed;
+    if (room < perMatch) return false;
+    const most = trunc(room / perMatch);
+    return S.length + 1 <= most || regExpCount(rx, S, most) <= most;
+  };
   const NativeRegExp = RegExp, regExpProto = NativeRegExp.prototype, nativeExec = regExpProto.exec;
   const replaceKey = Symbol.replace, matchKey = Symbol.match, matchAllKey = Symbol.matchAll, splitKey = Symbol.split;
   const nativeCharCodeAt = stringProto.charCodeAt;
@@ -898,14 +1030,16 @@ internal static class FacadePrelude
       // template character.
       const n = S.length, global = (info & GLOBAL) !== 0, engine = info & (DOTNET | UNICODE | CASEFOLD | STICKY);
       if (!functional && (!global
-        || (literal && (engine === DOTNET || ((engine & (DOTNET | STICKY)) === 0 && (info & CAPTURES) === 0))))) {
+        || (literal && ((engine === DOTNET && !unbounded(info)) || ((engine & (DOTNET | STICKY)) === 0 && (info & CAPTURES) === 0))))) {
         const bound = n + ((global ? n + 1 : 1) * (literal ? template.length : template.length * (n + 1)));
         if (bound * 2 <= allocLimit) return apply(nativeRegExpReplace, rx, [S, template]);
       }
 
       // Any other global match on Jint's engine (sticky, Unicode, case folding) would collect every match, captures
-      // included, before the first check: script.
-      if (global && engine !== DOTNET) return replaceInScript(rx, S, functional, functional ? replaceValue : template, true, what);
+      // included, before the first check, and a capture in a lookaround can grow with every match: script.
+      if (global && (engine !== DOTNET || (!functional && unbounded(info)))) {
+        return replaceInScript(rx, S, functional, functional ? replaceValue : template, true, what);
+      }
 
       // One match, or .NET's Regex.Replace calling back per match: the replacement is computed (a template expanded by
       // GetSubstitution) and metered in the callback, which refuses once the part written so far plus the unmatched
@@ -955,11 +1089,12 @@ internal static class FacadePrelude
       const S = toStr(string);
       const info = regExpInfo(rx, S);
       if ((info & PLAIN) !== 0) {
-        // One exec; a sticky .NET match steps and checks as it goes; .NET's Matches builds every match (a few hundred
-        // bytes each, more per capture group) before the first check; Jint's engine materializes the captures.
+        // One exec; a sticky .NET match steps and checks as it goes; .NET's Matches builds every match (about 288 bytes
+        // each, 64 more per capture group, and the matched text) before the first check; Jint's engine materializes the
+        // captures. A capture in a lookaround keeps a capture per position per match: script.
         const engine = info & (DOTNET | UNICODE | CASEFOLD | STICKY);
-        if ((info & GLOBAL) === 0 || engine === (DOTNET | STICKY)
-          || (engine === DOTNET ? (S.length + 1) * (256 + (64 * trunc(info / 256))) <= allocLimit : (info & CAPTURES) === 0)) {
+        if ((info & GLOBAL) === 0 || (!unbounded(info) && (engine === (DOTNET | STICKY)
+          || (engine === DOTNET ? matchesFit(rx, S, 288 + (64 * captureCountOf(info)), 2 * S.length) : (info & CAPTURES) === 0)))) {
           return apply(nativeRegExpMatch, rx, [S]);
         }
       }
@@ -993,10 +1128,12 @@ internal static class FacadePrelude
       const S = toStr(string);
       const info = regExpInfo(rx, S);
 
-      // .NET's split without captures adds one substring per match and checks as it goes; a primitive limit converts
-      // without script.
-      if ((info & (SPECIES | DOTNET | UNICODE | CASEFOLD | CAPTURES)) === (SPECIES | DOTNET)
-        && (limit === undefined || typeof limit === 'number')) {
+      // .NET's split without captures adds one substring per match and checks as it goes; with captures it allocates a
+      // match and its groups per match (about 400 bytes, 160 more per group), and the pieces and captures (outside a
+      // lookaround, each group's at most S). A primitive limit converts without script.
+      const kind = info & (SPECIES | DOTNET | UNICODE | CASEFOLD | CAPTURES);
+      if ((limit === undefined || typeof limit === 'number') && (kind === (SPECIES | DOTNET) || (kind === (SPECIES | DOTNET | CAPTURES)
+        && !unbounded(info) && matchesFit(rx, S, 400 + (160 * captureCountOf(info)), 2 * S.length * (1 + captureCountOf(info)))))) {
         return apply(nativeRegExpSplit, rx, [S, limit]);
       }
 
@@ -1176,8 +1313,14 @@ internal static class FacadePrelude
     pinned[iteratorKey].value = undefined;
     return create(source, pinned);
   };
+  // ToNumber, or ToBigInt (BigInt.asIntN converts exactly like it), of one element, run as its own metered statement:
+  // the native converts every element of an array, array-like or iterable in one loop, and a long numeric string (or an
+  // object with a native valueOf) costs O(n) to convert (FX-EVSEC6 A-H5). A dense array of primitives that convert in
+  // O(1) is read natively.
+  const converterOf = (bigint) => (bigint ? (v) => apply(asIntN, undefined, [64, v]) : (v) => +v);
+  const isBigIntArray = (name) => name === 'BigInt64Array' || name === 'BigUint64Array';
   const guardTypedArray = (Native) => {
-    const what = Native.name, bytesPerElement = Native.BYTES_PER_ELEMENT;
+    const what = Native.name, bytesPerElement = Native.BYTES_PER_ELEMENT, convert = converterOf(isBigIntArray(what));
     const Guarded = function (...args) {
       if (new.target === undefined) throw new TypeErr('Constructor ' + what + " requires 'new'");
       if (args.length > 0) {
@@ -1188,14 +1331,29 @@ internal static class FacadePrelude
           } else if (!isArrayBuffer(source)) {
             const usingIterator = source[iteratorKey];
             if (usingIterator !== undefined && usingIterator !== null) {
-              // Iterated once, through the method read here, one metered step at a time, refusing (before the native
-              // allocates the array) more elements than the single allocation limit holds.
               if (typeof usingIterator !== 'function') throw new TypeErr('Symbol.iterator is not a function');
-              args[0] = meteredIterable(source, what, trunc(allocLimit / bytesPerElement), bytesPerElement, usingIterator);
+              if (usingIterator === arrayValues && arrayIterationIntact() && plainElements(source)) {
+                // The original iterator over a dense array of plain data reads exactly its elements, in order.
+                const length = toLength(source.length);
+                refuse(what, length * bytesPerElement);
+                args[0] = pinnedArrayLike(source, length);
+              } else {
+                // Iterated once, through the method read here, one metered step at a time, refusing (before the
+                // native allocates the array) more elements than the single allocation limit holds; then converted.
+                const values = drainIterable(source, what, trunc(allocLimit / bytesPerElement), undefined, usingIterator, bytesPerElement);
+                for (let k = 0; k < values.length; k++) values[k] = convert(values[k]);
+                args[0] = values;
+              }
             } else {
               const length = toLength(source.length);
               refuse(what, length * bytesPerElement);
-              args[0] = pinnedArrayLike(source, length);
+              if (plainElements(source)) {
+                args[0] = pinnedArrayLike(source, length);
+              } else {
+                const values = newList();
+                for (let k = 0; k < length; k++) values[k] = convert(source[k]);
+                args[0] = values;
+              }
             }
           }
         } else {
@@ -1215,8 +1373,13 @@ internal static class FacadePrelude
   }
 
   // %TypedArray%.from: an iterable source is metered (its values are collected before the target is created, which the
-  // guarded constructor then refuses when too large); an array-like source has its length pinned.
-  const nativeTypedFrom = TypedArray.from;
+  // guarded constructor then refuses when too large); an array-like source has its length pinned. The native converts
+  // every value after it collected them: unless they are the elements of a typed array or of a dense array of plain
+  // data, an identity map function makes each conversion follow a metered statement. %TypedArray%.of past two
+  // values, and %TypedArray%.prototype.set from anything but a typed array or such an array, set each element here.
+  const nativeTypedFrom = TypedArray.from, nativeTypedOf = TypedArray.of, nativeTypedSet = typedArrayProto.set;
+  const typedValues = typedArrayProto[iteratorKey];
+  const identity = function (value) { return value; };
   const typedStatics = {
     from(source, mapFn, thisArg) {
       const what = '%TypedArray%.from';
@@ -1224,13 +1387,43 @@ internal static class FacadePrelude
       if (mapFn !== undefined && typeof mapFn !== 'function') throw new TypeErr(what + ': the map function is not a function');
       coercible(source, what);
       const usingIterator = source[iteratorKey];
-      const items = usingIterator !== undefined && usingIterator !== null
-        ? meteredIterable(source, what, allocLimit, 1, usingIterator)
-        : pinnedArrayLike(toObjectOf(source), toLength(source.length));
-      return apply(nativeTypedFrom, this, [items, stepped(mapFn, 2), thisArg]);
+      let items, plain = false;
+      if (usingIterator !== undefined && usingIterator !== null) {
+        items = meteredIterable(source, what, allocLimit, 1, usingIterator);
+        plain = arrayIterationIntact() && (usingIterator === typedValues ? isTypedArray(source) : usingIterator === arrayValues && plainElements(source));
+      } else {
+        items = pinnedArrayLike(toObjectOf(source), toLength(source.length));
+      }
+
+      return apply(nativeTypedFrom, this, [items, mapFn !== undefined ? stepped(mapFn, 2) : (plain ? undefined : identity), thisArg]);
+    },
+    of(...items) {
+      const what = '%TypedArray%.of', len = items.length;
+      if (len <= 2) return apply(nativeTypedOf, this, items);
+      const C = this;
+      if (!isConstructor(C)) throw new TypeErr(what + ': this is not a constructor');
+      const target = construct(C, [len]);
+      if (apply(typedLengthOf, target, noArgs) < len) throw new TypeErr(what + ': the constructor made a typed array shorter than ' + len);
+      for (let k = 0; k < len; k++) target[k] = items[k];
+      return target;
     },
   };
   replaceMethod(TypedArray, 'from', typedStatics.from, 1);
+  if (typeof nativeTypedOf === 'function') replaceMethod(TypedArray, 'of', typedStatics.of, 0);
+  const typedSetGuards = {
+    set(source, offset) {
+      if (!isObject(source) || isTypedArray(source) || plainElements(source)) return apply(nativeTypedSet, this, arguments);
+      const what = '%TypedArray%.prototype.set';
+      const targetLength = apply(typedLengthOf, this, noArgs);
+      const targetOffset = toIntegerOrInfinity(offset);
+      if (targetOffset < 0) throw new RangeErr(what + ': offset is out of bounds');
+      const srcLength = toLength(source.length);
+      if (targetOffset === Infinity || srcLength + targetOffset > targetLength) throw new RangeErr(what + ': offset is out of bounds');
+      for (let k = 0; k < srcLength; k++) this[targetOffset + k] = source[k];
+      return undefined;
+    },
+  };
+  if (typeof nativeTypedSet === 'function') replaceMethod(typedArrayProto, 'set', typedSetGuards.set, 1);
 
   const nativeTypedJoin = typedArrayProto.join, nativeTypedToLocaleString = typedArrayProto.toLocaleString;
   const typedTagOf = getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag).get;
@@ -1315,9 +1508,22 @@ internal static class FacadePrelude
     guardCallback(typedArrayProto, name, 0, 4);
   }
 
+  // Without a comparator, Array.prototype.sort/toSorted compare the elements' strings in a native sort that checks
+  // nothing: two long strings (or what an object or a BigInt converts to) compare in O(n) each time (FX-EVSEC6 A-H5).
+  // Unless every element is a primitive that converts to a short string, SortCompare runs here, one statement a call.
+  const defaultCompare = function (x, y) {
+    const a = toStr(x), b = toStr(y);
+    return a < b ? -1 : (b < a ? 1 : 0);
+  };
   for (const name of ['sort', 'toSorted']) {
-    guardCallback(arrayProto, name, 0, 2);
     guardCallback(typedArrayProto, name, 0, 2);
+    const native = arrayProto[name];
+    if (typeof native !== 'function') continue;
+    replaceMethod(arrayProto, name, { [name](comparefn) {
+      if (comparefn !== undefined) return apply(native, this, [stepped(comparefn, 2)]);
+      const kinds = elementKinds(this);
+      return apply(native, this, kinds >= 0 && (kinds & (HOLE | LONG | OBJECT)) === 0 ? noArgs : [defaultCompare]);
+    } }[name], 1);
   }
 
   guardCallback(Map.prototype, 'forEach', 0, 3);
@@ -1325,20 +1531,177 @@ internal static class FacadePrelude
   guardCallback(Object, 'groupBy', 1, 2);
   guardCallback(Map, 'groupBy', 1, 2);
 
+  // ---- Per-element conversions and comparisons (FX-EVSEC6 A-H5) ----------------------------------------------------
+  // Each native below converts or compares every element (or argument) in one loop that checks every 10,000 items at
+  // most: a long numeric string costs O(n) to convert and a long string O(n) to compare. Past a couple of items, or
+  // when an element can cost more than O(1), the loop runs here, one metered statement per item, converting each value
+  // once and in order, and the native gets the converted values.
+  const toNumbers = (args) => {
+    const list = newList();
+    for (let i = 0; i < args.length; i++) list[i] = +args[i];
+    return list;
+  };
+  for (const name of ['max', 'min', 'hypot']) {
+    const native = Math[name];
+    if (typeof native !== 'function') continue;
+    replaceMethod(Math, name, { [name](a, b) {
+      switch (arguments.length) {
+        case 0: return native();
+        case 1: return native(a);
+        case 2: return native(a, b);
+        default: return apply(native, undefined, toNumbers(arguments));
+      }
+    } }[name], 2);
+  }
+
+  const nativeFromCharCode = String.fromCharCode, nativeFromCodePoint = String.fromCodePoint;
+  const codeUnitGuards = {
+    fromCharCode(codeUnit) {
+      const count = arguments.length;
+      if (count <= 2) return apply(nativeFromCharCode, undefined, arguments);
+      refuse('String.fromCharCode', count * 2);
+      return apply(nativeFromCharCode, undefined, toNumbers(arguments));
+    },
+    fromCodePoint(codePoint) {
+      const what = 'String.fromCodePoint', count = arguments.length;
+      if (count <= 2) return apply(nativeFromCodePoint, undefined, arguments);
+      const list = newList();
+      let units = 0;
+      for (let i = 0; i < count; i++) {
+        const next = +arguments[i];
+        if (next !== trunc(next) || next < 0 || next > 0x10FFFF) throw new RangeErr(what + ': invalid code point ' + next);
+        units += next > 0xFFFF ? 2 : 1;
+        list[i] = next;
+      }
+
+      refuse(what, units * 2);
+      return apply(nativeFromCodePoint, undefined, list);
+    },
+  };
+  replaceMethod(String, 'fromCharCode', codeUnitGuards.fromCharCode, 1);
+  if (typeof nativeFromCodePoint === 'function') replaceMethod(String, 'fromCodePoint', codeUnitGuards.fromCodePoint, 1);
+
+  // includes/indexOf/lastIndexOf compare a string in O(its length) per element of the same length, and a BigInt in
+  // O(its size) per BigInt element: a long string or any BigInt is searched for here (HasProperty before Get for
+  // indexOf/lastIndexOf, holes read as undefined by includes; === is SameValueZero for both).
+  const nativeIncludes = arrayProto.includes, nativeArrayIndexOf = arrayProto.indexOf, nativeLastIndexOf = arrayProto.lastIndexOf;
+  const longSearch = (v) => (typeof v === 'string' && v.length > 256) || typeof v === 'bigint';
+  const searchGuards = {
+    includes(searchElement, fromIndex) {
+      if (!longSearch(searchElement)) return apply(nativeIncludes, this, arguments);
+      const O = toObjectOf(coercible(this, 'Array.prototype.includes'));
+      const len = toLength(O.length);
+      if (len === 0) return false;
+      let k = toIntegerOrInfinity(fromIndex);
+      if (k === Infinity) return false;
+      if (k < 0) k = len + k < 0 ? 0 : len + k;
+      for (; k < len; k++) {
+        if (O[k] === searchElement) return true;
+      }
+
+      return false;
+    },
+    indexOf(searchElement, fromIndex) {
+      if (!longSearch(searchElement)) return apply(nativeArrayIndexOf, this, arguments);
+      const O = toObjectOf(coercible(this, 'Array.prototype.indexOf'));
+      const len = toLength(O.length);
+      if (len === 0) return -1;
+      let k = toIntegerOrInfinity(fromIndex);
+      if (k === Infinity) return -1;
+      k = k < 0 ? (len + k < 0 ? 0 : len + k) : k + 0;
+      for (; k < len; k++) {
+        if (k in O && O[k] === searchElement) return k;
+      }
+
+      return -1;
+    },
+    lastIndexOf(searchElement, fromIndex) {
+      if (!longSearch(searchElement)) return apply(nativeLastIndexOf, this, arguments);
+      const O = toObjectOf(coercible(this, 'Array.prototype.lastIndexOf'));
+      const len = toLength(O.length);
+      if (len === 0) return -1;
+      let k = arguments.length > 1 ? toIntegerOrInfinity(fromIndex) : len - 1;
+      if (k === -Infinity) return -1;
+      k = k >= 0 ? (k < len - 1 ? k + 0 : len - 1) : len + k;
+      for (; k >= 0; k--) {
+        if (k in O && O[k] === searchElement) return k;
+      }
+
+      return -1;
+    },
+  };
+  replaceMethod(arrayProto, 'includes', searchGuards.includes, 1);
+  replaceMethod(arrayProto, 'indexOf', searchGuards.indexOf, 1);
+  replaceMethod(arrayProto, 'lastIndexOf', searchGuards.lastIndexOf, 1);
+
+  // ---- Map, Set, WeakMap, WeakSet (FX-EVSEC6 A-H3) -----------------------------------------------------------------
+  // Their constructors call the adder (`add` or `set`, read from the new collection) once per value from a native loop
+  // checked every 10,000 values: a replaced adder doing O(n) native work per call, or (Map and Set) a long string key
+  // hashed per value, ran unchecked in between. The original adder on the original prototype runs natively, over a
+  // string or a plain array (each stepped in O(1) or through the script array iterator next) or else a metered
+  // iterator; any other adder, or a subclass, is called here once per value, one metered statement per step, with the
+  // specification's order (the collection created, the adder read and checked, then the iterator stepped and closed
+  // when an adder call or an entry read throws).
+  const nativeStringIterator = stringProto[iteratorKey];
+  const plainIterable = (items) => {
+    if (typeof items === 'string') {
+      const method = getOwnPropertyDescriptor(stringProto, iteratorKey);
+      return method !== undefined && method.value === nativeStringIterator;
+    }
+
+    return arrayFromLength(items) >= 0 && arrayIterationIntact();
+  };
+  const guardCollection = (Native, adderName, entries, hashed) => {
+    const what = Native.name, proto = Native.prototype, originalAdder = proto[adderName];
+    const Guarded = function (iterable) {
+      if (new.target === undefined) throw new TypeErr('Constructor ' + what + " requires 'new'");
+      if (iterable === undefined || iterable === null) return construct(Native, noArgs, new.target);
+      if (new.target === Guarded) {
+        const adder = getOwnPropertyDescriptor(proto, adderName);
+        if (adder !== undefined && adder.value === originalAdder) {
+          return construct(Native, [hashed && !plainIterable(iterable) ? meteredIterable(iterable, what, Infinity, 0) : iterable], Guarded);
+        }
+      }
+
+      const collection = construct(Native, noArgs, new.target);
+      const adder = collection[adderName];
+      if (typeof adder !== 'function') throw new TypeErr(what + ': ' + adderName + ' is not a function');
+      const iterator = getIterator(iterable, undefined, what);
+      const nextMethod = iterator.next;
+      for (;;) {
+        const step = apply(nextMethod, iterator, noArgs);
+        if (!isObject(step)) throw new TypeErr(what + ': the iterator result is not an object');
+        if (step.done) return collection;
+        const value = step.value;
+        try {
+          if (!entries) {
+            apply(adder, collection, [value]);
+          } else {
+            if (!isObject(value)) throw new TypeErr(what + ': an iterator value is not an entry object');
+            apply(adder, collection, [value[0], value[1]]);
+          }
+        } catch (e) {
+          closeQuietly(iterator);
+          throw e;
+        }
+      }
+    };
+    replaceConstructor(Native, Guarded, 0);
+  };
+  guardCollection(Map, 'set', true, true);
+  guardCollection(NativeSet, 'add', false, true);
+  guardCollection(NativeWeakMap, 'set', true, false);
+  if (typeof WeakSet === 'function') guardCollection(WeakSet, 'add', false, false);
+
   // Array.from: the map function is stepped. Array.from(array) of a genuine dense array of data elements, iterated by
   // the default iterator (FX-EVSEC4 made its next a script function: one statement and one result object per element),
   // is a copy of its elements: the native slice makes it in one pass, with no script to run.
-  const nativeArrayFrom = NativeArray.from, nativeArraySlice = arrayProto.slice, meteredArrayIteratorNext = arrayIteratorProto.next;
+  const nativeArrayFrom = NativeArray.from, nativeArraySlice = arrayProto.slice;
   const arrayStatics = {
     from(items, mapFn, thisArg) {
       if (this === NativeArray && mapFn === undefined) {
         const length = arrayFromLength(items);
-        if (length >= 0) {
-          const next = getOwnPropertyDescriptor(arrayIteratorProto, 'next');
-          if (next !== undefined && next.value === meteredArrayIteratorNext) {
-            return apply(nativeArraySlice, items, noArgs);
-          }
-        }
+        if (length >= 0 && arrayIterationIntact()) return apply(nativeArraySlice, items, noArgs);
       }
 
       return apply(nativeArrayFrom, this, [items, stepped(mapFn, 2), thisArg]);
@@ -1609,11 +1972,25 @@ internal static class FacadePrelude
   replaceMethod(JSON, 'stringify', jsonGuards.stringify, 3);
   const stringify = jsonGuards.stringify;
 
+  // JSON.parse calls a reviver once per parsed value (key, value and the source-text context, the holder as `this`)
+  // from a native walk: a native reviver is stepped like the callbacks above (FX-EVSEC6 A-H2). The facade keeps the
+  // original captured above.
+  const jsonParseGuards = {
+    parse(text, reviver) {
+      return arguments.length >= 2 && typeof reviver === 'function'
+        ? apply(parse, this, [text, stepped(reviver, 3)])
+        : apply(parse, this, arguments);
+    },
+  };
+  replaceMethod(JSON, 'parse', jsonParseGuards.parse, 2);
+
   // ---- The facade -----------------------------------------------------------------------------------------------------
+  // Counted loops: an iterator (Array.prototype[Symbol.iterator]) is the script's to replace (FX-EVSEC6 B-L4).
   const deepFreeze = (value) => {
     if (value !== null && typeof value === 'object' && !isFrozen(value)) {
       freeze(value);
-      for (const key of keys(value)) deepFreeze(value[key]);
+      const ks = keys(value);
+      for (let i = 0; i < ks.length; i++) deepFreeze(value[ks[i]]);
     }
     return value;
   };
@@ -1631,6 +2008,10 @@ internal static class FacadePrelude
     else if (arguments.length === 3) { options = a; callback = b; }
     else { throw new TypeError('on(type, [options], callback) takes 2 or 3 arguments'); }
     if (typeof type !== 'string' || type.length === 0) throw new TypeError('on: type must be a non-empty string');
+    if (nativeIsWellFormed !== undefined && !apply(nativeIsWellFormed, type, noArgs)) {
+      throw new TypeError('on: type must be a well-formed string (no lone surrogate)');
+    }
+
     if (options !== undefined && !isPlainObject(options)) throw new TypeError('on: options must be a plain object');
     if (typeof callback !== 'function') throw new TypeError('on: callback must be a function');
     if (registrationCount >= maxItems) throw new RangeErr('on: more than ' + maxItems + ' registrations');
@@ -1644,6 +2025,9 @@ internal static class FacadePrelude
     record.type = type;
     record.options = optionsJson;
     record.callback = callback;
+
+    // Checked again: stringify above ran the options' getters and toJSON, which may have called on() meanwhile.
+    if (registrationCount >= maxItems) throw new RangeErr('on: more than ' + maxItems + ' registrations');
     registrations[registrationCount++] = record;
     registrationChars = chars;
   };
@@ -1688,7 +2072,7 @@ internal static class FacadePrelude
   });
 })(__noe_host__, __noe_seed__, __noe_ops__, __noe_alloc_limit__, __noe_max_items__, __noe_json_brand__, __noe_json_quoted_length__,
   __noe_json_plain_length__, __noe_regexp_info__, __noe_replace_all_length__, __noe_script_callable__, __noe_expanded_length__,
-  __noe_array_from_length__, __noe_flat_length__)
+  __noe_array_from_length__, __noe_flat_length__, __noe_element_kinds__, __noe_regexp_count__)
 """;
 
     /// <summary>
@@ -1711,6 +2095,8 @@ internal static class FacadePrelude
         engine.SetValue("__noe_expanded_length__", new ClrFunction(engine, "expandedLength", host.ExpandedLength, 2));
         engine.SetValue("__noe_array_from_length__", new ClrFunction(engine, "arrayFromLength", host.ArrayFromLength, 1));
         engine.SetValue("__noe_flat_length__", new ClrFunction(engine, "flatLength", host.FlatLength, 2));
+        engine.SetValue("__noe_element_kinds__", new ClrFunction(engine, "elementKinds", host.ElementKinds, 1));
+        engine.SetValue("__noe_regexp_count__", new ClrFunction(engine, "regExpCount", host.RegExpCount, 3));
     }
 
     /// <summary>
@@ -1732,8 +2118,9 @@ internal static class FacadePrelude
     /// <summary>
     /// <c>scriptCallable(fn)</c>: true when calling <paramref name="arguments"/>[0] (through at most 32 bound functions)
     /// runs a script function's body, which runs a statement and so the runtime's constraint checks on every call: any
-    /// script function but a generator whose parameters could run code before it returns without running its body.
-    /// Natives, proxies and host functions are false: the prelude calls them through a script function instead.
+    /// script function but a generator (sync or async), which binds its parameters (defaults, destructuring) and returns
+    /// without running its body (FX-EVSEC6 A-H1). Natives, proxies, host functions and generators are false: the prelude
+    /// calls them through a script function instead.
     /// </summary>
     private static JsValue ScriptCallable(JsValue self, JsValue[] arguments)
     {
@@ -1743,23 +2130,7 @@ internal static class FacadePrelude
             value = bound.BoundTargetFunction;
         }
 
-        if (value is not ScriptFunction { FunctionDeclaration: { } declaration })
-        {
-            return JsBoolean.False;
-        }
-
-        if (declaration.Generator)
-        {
-            foreach (var parameter in declaration.Params)
-            {
-                if (parameter is not (Identifier or RestElement { Argument: Identifier }))
-                {
-                    return JsBoolean.False;
-                }
-            }
-        }
-
-        return JsBoolean.True;
+        return value is ScriptFunction { FunctionDeclaration: { Generator: false } } ? JsBoolean.True : JsBoolean.False;
     }
 
     /// <summary>The length of QuoteJSONString(<c>s</c>), or -1 when the argument is not a string.</summary>
@@ -1817,7 +2188,15 @@ internal static class FacadePrelude
         private const int RegExpCaseFold = 32;
         private const int RegExpCaptures = 64;
         private const int RegExpSpecies = 128;
-        private const int RegExpCaptureUnit = 256;
+        private const int RegExpLookaround = 256;
+        private const int RegExpCaptureUnit = 512;
+
+        // elementKinds bits; the prelude's HOLE, LONG and OBJECT mirror them. A longer string converts or compares in
+        // more than O(1) as far as a native loop checked every 10,000 elements is concerned.
+        private const int KindHole = 1;
+        private const int KindLong = 2;
+        private const int KindObject = 4;
+        private const int LongString = 256;
 
         // Array.prototype.flat: deeper nesting is flattened in script; more element visits than this many per allowed
         // array element (a DAG of shared arrays) too.
@@ -1951,8 +2330,10 @@ internal static class FacadePrelude
         /// script (an own <c>lastIndex</c> only, the original prototype, its <c>exec</c> and flag getters untouched);
         /// then PLAIN, GLOBAL, STICKY, UNICODE (u or v), DOTNET when Jint matches it with .NET's engine (otherwise with
         /// its own), CASEFOLD when a case-insensitive non-Unicode match of S may fall back to Jint's own engine,
-        /// CAPTURES, and SPECIES when SpeciesConstructor(rx, %RegExp%) and the RegExp constructor's IsRegExp read only
-        /// original data properties; plus 256 times the capture count (exact on .NET's engine, an over-count otherwise).
+        /// CAPTURES, SPECIES when SpeciesConstructor(rx, %RegExp%) and the RegExp constructor's IsRegExp read only
+        /// original data properties, and LOOKAROUND when its source may hold a lookaround (an over-approximation: any
+        /// <c>(?=</c>, <c>(?!</c>, <c>(?&lt;=</c> or <c>(?&lt;!</c>, escaped or in a class too); plus 512 times the
+        /// capture count (exact on .NET's engine, an over-count otherwise).
         /// </summary>
         public JsValue RegExpInfo(JsValue self, JsValue[] arguments)
         {
@@ -1977,8 +2358,45 @@ internal static class FacadePrelude
             info |= IsData(_regExpPrototype, ConstructorKey, _regExpConstructor)
                 && IsGetter(_regExpConstructor, GlobalSymbolRegistry.Species, _regExpSpecies)
                 && _regExpPrototype.GetOwnProperty(GlobalSymbolRegistry.Match).IsDataDescriptor() ? RegExpSpecies : 0;
+            info |= HasLookaround(regex.Source) ? RegExpLookaround : 0;
             return info + ((double)captures * RegExpCaptureUnit);
         }
+
+        /// <summary>
+        /// <c>regExpCount(rx, S, max)</c>: how many matches .NET's engine finds for the plain RegExp
+        /// <paramref name="arguments"/>[0] in S, counting stops past <c>max</c>; -1 when Jint does not match it with
+        /// .NET's engine. Enumerated without allocating a match, under the RegExp's timeout, checking the runtime's
+        /// constraints as it goes (FX-EVSEC6 A-M1).
+        /// </summary>
+        public JsValue RegExpCount(JsValue self, JsValue[] arguments)
+        {
+            if (arguments.Length < 3 || arguments[0] is not JsRegExp regex || !IsPlainRegExp(regex) || regex.ParseResult.Regex is null
+                || !arguments[1].IsString())
+            {
+                return -1;
+            }
+
+            var max = arguments[2].IsNumber() ? arguments[2].AsNumber() : 0;
+            long count = 0;
+            foreach (var _ in regex.Value.EnumerateMatches(arguments[1].AsString()))
+            {
+                if (++count > max)
+                {
+                    break;
+                }
+
+                if ((count & CheckMask) == 0)
+                {
+                    _engine.Constraints.Check();
+                }
+            }
+
+            return count;
+        }
+
+        private static bool HasLookaround(string source) =>
+            source.Contains("(?=", StringComparison.Ordinal) || source.Contains("(?!", StringComparison.Ordinal)
+            || source.Contains("(?<=", StringComparison.Ordinal) || source.Contains("(?<!", StringComparison.Ordinal);
 
         private bool IsPlainRegExp(JsRegExp regex)
         {
@@ -2164,7 +2582,9 @@ internal static class FacadePrelude
                         continue;
                     }
 
-                    if (ProxyType is null || obj.GetType() == ProxyType)
+                    // Any other IsArray object would be flattened too: a proxy (its traps), or Array.prototype, an
+                    // ArrayInstance that is not a JsArray and may hold elements (FX-EVSEC6 B-H1).
+                    if (obj is ArrayInstance || ProxyType is null || obj.GetType() == ProxyType)
                     {
                         return -1;
                     }
@@ -2175,6 +2595,47 @@ internal static class FacadePrelude
                     return count;
                 }
             }
+        }
+
+        /// <summary>
+        /// <c>elementKinds(O)</c>: -1 unless <paramref name="arguments"/>[0] is an array whose elements the host reads
+        /// directly (a <c>JsArray</c> stored densely with only default data properties); otherwise HOLE when an index
+        /// below its length has no element, LONG when an element is a string of more than 256 code units or a BigInt,
+        /// and OBJECT when one is an object (FX-EVSEC6 A-H5).
+        /// </summary>
+        public JsValue ElementKinds(JsValue self, JsValue[] arguments)
+        {
+            if (arguments.Length == 0 || arguments[0] is not JsArray array || DenseElements(array) is not { } elements)
+            {
+                return -1;
+            }
+
+            var length = TypeConverter.ToUint32(array.Get(LengthKey));
+            var end = Math.Min(length, (uint)elements.Length);
+            var kinds = length > end ? KindHole : 0;
+            for (uint i = 0; i < end; i++)
+            {
+                if ((i & CheckMask) == CheckMask)
+                {
+                    _engine.Constraints.Check();
+                }
+
+                var element = elements[i];
+                if (element is null)
+                {
+                    kinds |= KindHole;
+                }
+                else if (element is ObjectInstance)
+                {
+                    kinds |= KindObject;
+                }
+                else if (element is JsString text ? text.Length > LongString : element.IsBigInt())
+                {
+                    kinds |= KindLong;
+                }
+            }
+
+            return kinds;
         }
 
         // ArraySpeciesCreate(array, n) is new Array(n), reading only data properties.
@@ -2260,13 +2721,20 @@ internal static class FacadePrelude
         [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetForInStringKeys")]
         private static extern IReadOnlyList<JsValue> ForInStringKeys(ObjectInstance value);
 
+        // The shape's shared key array must only ever describe enumerable data properties: an object with an accessor
+        // (whose value is a getter the host must never call) must still answer through GetOwnPropertyKeys (FX-EVSEC6 B-L6).
         private static bool CanReadShapeKeys(Engine engine)
         {
             try
             {
                 var probe = new JsObject(engine);
                 probe.FastSetDataProperty("a", JsValue.Null);
-                return ForInStringKeys(probe) is { Count: 1 } keys && keys[0].ToString() == "a";
+                var accessorProbe = new JsObject(engine);
+                accessorProbe.FastSetDataProperty("a", JsValue.Null);
+                var getter = new ClrFunction(engine, "get", static (_, _) => JsValue.Undefined, 0);
+                accessorProbe.DefineOwnProperty("b", new GetSetPropertyDescriptor(getter, JsValue.Undefined, enumerable: true, configurable: true));
+                return ForInStringKeys(probe) is { Count: 1 } keys && keys[0].ToString() == "a"
+                    && ForInStringKeys(accessorProbe) is not JsValue[];
             }
             catch (MissingMethodException)
             {
