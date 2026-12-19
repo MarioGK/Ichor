@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Noe.Contracts.Sandboxes;
+using Noe.Identity.Sessions;
 
 namespace Noe.Host.Config;
 
@@ -152,6 +153,22 @@ public static partial class NoeConfigValidator
         {
             v.Add("web.protocols", "HTTP/3 needs an https private_listen.");
         }
+
+        foreach (var proxy in web.TrustedProxies)
+        {
+            if (!System.Net.IPAddress.TryParse(proxy, out _) && !System.Net.IPNetwork.TryParse(proxy, out _))
+                v.Add("web.trusted_proxies", "Expected an IP address or CIDR network.");
+        }
+        foreach (var host in web.AllowedHosts)
+        {
+            if (!HostOriginCsrfGuard.TryParseAuthority(host, out var name, out _) || name is "0.0.0.0" or "::")
+                v.Add("web.allowed_hosts", "Expected a concrete hostname or IP address with optional port.");
+        }
+        if (web.PublicBaseUrl is { } url && (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https") || uri.PathAndQuery != "/" || uri.Fragment.Length != 0
+            || uri.UserInfo.Length != 0 || !HostOriginCsrfGuard.TryParseAuthority(uri.Authority, out var hostName, out _)
+            || hostName is "0.0.0.0" or "::"))
+            v.Add("web.public_base_url", "Expected an HTTP(S) origin without credentials, path, query or fragment.");
 
         ValidateHostname("web.private_hostname", web.PrivateHostname, v);
         ValidateHostname("web.public_hostname", web.PublicHostname, v);

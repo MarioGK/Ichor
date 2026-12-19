@@ -30,12 +30,16 @@ public sealed class NoeConfigLoadResult
 /// and validates. Precedence: environment &gt; file &gt; built-in defaults.
 /// </summary>
 /// <remarks>
-/// Overrides: <c>NOE_HOME</c> (data dir, and where <c>noe.toml</c> is looked up), <c>NOE_ROLE</c>,
+/// <c>NOE_CONFIG</c> selects the file. <c>NOE_DATA_DIR</c> supersedes <c>NOE_HOME</c>.
+/// <c>NOE_PRIVATE_LISTEN</c> and <c>NOE_PUBLIC_LISTEN</c> select listeners before port overrides.
+/// <c>NOE_TRUSTED_PROXIES</c> and <c>NOE_ALLOWED_HOSTS</c> are comma-separated lists.
+/// Other overrides include <c>NOE_PUBLIC_BASE_URL</c>, <c>NOE_ROLE</c>,
 /// <c>NOE_UI_PORT</c> (private UI listener port), <c>NOE_WEBHOOK_PORT</c> (public webhook listener port;
 /// setting it enables the listener) and <c>NOE_NETBIRD_URL</c> (mesh management URL).
 /// </remarks>
 public sealed class NoeConfigLoader
 {
+    public const string ConfigEnvironmentVariable = "NOE_CONFIG";
     public const string RoleEnvironmentVariable = "NOE_ROLE";
     public const string UiPortEnvironmentVariable = "NOE_UI_PORT";
     public const string WebhookPortEnvironmentVariable = "NOE_WEBHOOK_PORT";
@@ -58,6 +62,7 @@ public sealed class NoeConfigLoader
     /// </summary>
     public NoeConfigLoadResult Load(string? configPath = null)
     {
+        configPath ??= Read(ConfigEnvironmentVariable);
         var explicitPath = configPath is not null;
         var path = explicitPath
             ? Path.GetFullPath(NoePaths.ExpandHome(configPath!, _userHome))
@@ -257,6 +262,9 @@ public sealed class NoeConfigLoader
     {
         c.PrivateListen = web.String("private_listen", c.PrivateListen);
         c.PublicListen = web.OptionalString("public_listen", c.PublicListen);
+        c.TrustedProxies = web.StringList("trusted_proxies", c.TrustedProxies);
+        c.AllowedHosts = web.StringList("allowed_hosts", c.AllowedHosts);
+        c.PublicBaseUrl = web.OptionalString("public_base_url", c.PublicBaseUrl);
         c.PrivateHostname = web.OptionalString("private_hostname", c.PrivateHostname);
         c.PublicHostname = web.OptionalString("public_hostname", c.PublicHostname);
         c.Protocols = web.Enum("protocols", c.Protocols, NoeTomlNames.HttpProtocols);
@@ -364,7 +372,7 @@ public sealed class NoeConfigLoader
 
     private void ApplyEnvironment(NoeConfig config, List<NoeConfigError> errors)
     {
-        if (Read(NoePaths.HomeEnvironmentVariable) is { } home)
+        if ((Read(NoePaths.DataDirEnvironmentVariable) ?? Read(NoePaths.HomeEnvironmentVariable)) is { } home)
         {
             config.Node.DataDir = NoePaths.ExpandHome(home, _userHome);
         }
@@ -380,6 +388,16 @@ public sealed class NoeConfigLoader
                 errors.Add(new NoeConfigError(RoleEnvironmentVariable, "node.role", $"'{role}' is not valid; expected {NoeTomlNames.NodeRole.Allowed}."));
             }
         }
+
+        var web = config.Web;
+        web.PrivateListen = Read("NOE_PRIVATE_LISTEN") ?? web.PrivateListen;
+        web.PublicListen = _environment("NOE_PUBLIC_LISTEN")?.Trim() ?? web.PublicListen;
+        web.PublicBaseUrl = Read("NOE_PUBLIC_BASE_URL") ?? web.PublicBaseUrl;
+        const StringSplitOptions split = StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries;
+        if (_environment("NOE_TRUSTED_PROXIES") is { } proxies)
+            web.TrustedProxies = [.. proxies.Split(',', split)];
+        if (_environment("NOE_ALLOWED_HOSTS") is { } hosts)
+            web.AllowedHosts = [.. hosts.Split(',', split)];
 
         if (ReadPort(UiPortEnvironmentVariable, "web.private_listen", errors) is { } uiPort)
         {

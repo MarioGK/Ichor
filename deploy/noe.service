@@ -15,8 +15,6 @@ StateDirectoryMode=0700
 
 Environment=NOE_HOME=/var/lib/noe
 Environment=NOE_ROLE=anchor
-Environment=NOE_PRIVATE_LISTEN=http://0.0.0.0:8420
-Environment=NOE_PUBLIC_LISTEN=http://0.0.0.0:8421
 Environment=DOTNET_CLI_HOME=/var/lib/noe/.dotnet
 Environment=DOTNET_NOLOGO=1
 # Optional secrets/overrides (mode 0600, owned by root:noe):
@@ -25,7 +23,7 @@ Environment=DOTNET_NOLOGO=1
 #   NOE_VAULT_KEY=...
 EnvironmentFile=-/etc/noe/noe.env
 
-ExecStart=/opt/noe/noe --role anchor
+ExecStart=/usr/local/bin/noe up --config /etc/noe/noe.toml --foreground
 
 Restart=on-failure
 RestartSec=5s

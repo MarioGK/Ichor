@@ -7,14 +7,14 @@
 # - Otherwise, starts the unmodified BSD-3-Clause `netbird` client daemon with state
 #   persisted under $NOE_HOME/.noe/netbird (0700), enrolls using a temporary 0600
 #   setup-key file when NB_SETUP_KEY is set, deletes the temp file and unsets the
-#   env var immediately after enrollment, and hands off PID 1 via `exec dotnet`.
+#   env var immediately after enrollment, and hands off PID 1 via `exec noe`.
 #
 # Note: Non-root containers without NET_ADMIN or writable /dev/net/tun automatically
 # fall back to NetBird userspace netstack mode (NB_USE_NETSTACK_MODE=true).
 
 set -Eeuo pipefail
 
-NOE_HOME="${NOE_HOME:-/data}"
+export NOE_HOME="${NOE_DATA_DIR:-${NOE_HOME:-/data}}"
 NOE_NETBIRD_STATE_DIR="${NOE_NETBIRD_STATE_DIR:-${NOE_HOME}/.noe/netbird}"
 NOE_NETBIRD_WAIT_SECONDS="${NOE_NETBIRD_WAIT_SECONDS:-10}"
 TEMP_KEY_FILE=""
@@ -135,4 +135,8 @@ maybe_start_netbird
 cleanup_temp_key
 trap - EXIT
 
-exec dotnet /app/noe.dll "$@"
+unset NB_SETUP_KEY
+case "${1:-}" in
+  ""|-*) exec noe up --foreground "$@" ;;
+  *)     exec noe "$@" ;;
+esac

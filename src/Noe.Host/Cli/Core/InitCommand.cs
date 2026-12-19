@@ -1,16 +1,12 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using Noe.Host.Config;
-using Noe.Primitives.Serialization;
 using XenoAtom.CommandLine;
 
 namespace Noe.Host.Cli.Core;
 
 internal static class InitCommandBuilder
 {
-    private const int BootstrapTtlMinutes = 15;
-
     public static Command Build(CoreCliServices services, CancellationToken cancellationToken)
     {
         var context = services.Context;
@@ -31,7 +27,7 @@ internal static class InitCommandBuilder
             new CommandUsage(),
             "",
             "Options:",
-            { "data-dir=", "Node data {DIR} (defaults to NOE_HOME or ~/.noe).", v => dataDirArg = v },
+            { "data-dir=", "Node data {DIR} (defaults to NOE_DATA_DIR, NOE_HOME or ~/.noe).", v => dataDirArg = v },
             { "config=", "Destination {PATH} for noe.toml (defaults to <data-dir>/noe.toml).", v => configArg = v },
             { "role=", "Node {ROLE}: anchor | desktop | worker | sandbox (default: anchor).", v => roleArg = v },
             { "name=", "Node {NAME} DNS label (defaults to sanitized host name).", v => nameArg = v },
@@ -189,6 +185,7 @@ internal static class InitCommandBuilder
             Web = new NoeWebConfig
             {
                 PrivateListen = privateListen,
+                AllowedHosts = ["localhost", "127.0.0.1", "[::1]"],
                 PublicListen = publicListen,
                 LoopbackPort = role == NoeNodeRole.Desktop ? NoeWebConfig.DefaultDesktopLoopbackPort : 0,
             },
@@ -220,9 +217,8 @@ internal static class InitCommandBuilder
             return NoeCliExitCodes.UsageOrValidation;
         }
 
-        var bootstrapId = "bs-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
-        var expiresAt = context.TimeProvider.GetUtcNow().AddMinutes(BootstrapTtlMinutes);
-        var bootstrapHint = $"Single-use bootstrap reference '{bootstrapId}' created (expires {NoeJsonConventions.UtcIso8601(expiresAt)}). Run 'noe up' and issue enrollment invites with 'noe peer invite'.";
+        const string bootstrapHint = "Create the first owner with 'noe auth create-owner --handle <handle> --passphrase-file <path> --data-dir <dir>' "
+            + "or start 'noe up' and visit /auth/setup on the private listener before exposing it to others.";
 
         var result = new InitOutput(
             DataDir: paths.Root,
@@ -232,10 +228,10 @@ internal static class InitCommandBuilder
             MeshDeployment: NoeTomlNames.MeshDeployment.Name(meshDeployment),
             PrivateListen: privateListen,
             PublicListen: string.IsNullOrEmpty(publicListen) ? null : publicListen,
-            BootstrapId: bootstrapId,
+            BootstrapId: string.Empty,
             BootstrapHint: bootstrapHint,
-            SingleUse: true,
-            ExpiresAtUtc: NoeJsonConventions.UtcIso8601(expiresAt),
+            SingleUse: false,
+            ExpiresAtUtc: string.Empty,
             Overwritten: existed);
 
         if (json)
@@ -253,7 +249,6 @@ internal static class InitCommandBuilder
                 output.WriteLine($"Public listen:  {result.PublicListen}");
             }
 
-            output.WriteLine($"Bootstrap:      {result.BootstrapId} (single-use, expires {result.ExpiresAtUtc})");
             output.WriteLine(result.BootstrapHint);
         }
 

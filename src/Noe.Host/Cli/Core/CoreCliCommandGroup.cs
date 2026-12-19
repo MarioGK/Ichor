@@ -1,3 +1,4 @@
+using Noe.Host.Config;
 using XenoAtom.CommandLine;
 
 namespace Noe.Host.Cli.Core;
@@ -11,7 +12,28 @@ public static class CoreCliCommandGroup
     public static Command BuildInitCommand(CoreCliServices services, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(services);
-        return InitCommandBuilder.Build(services, cancellationToken);
+        return InitCommandBuilder.Build(WithConfigEnvironment(services), cancellationToken);
+    }
+
+    // Up and status resolve the conventional file before calling the loader. Give NOE_CONFIG
+    // precedence over that file while retaining explicit --config and --data-dir precedence.
+    private static CoreCliServices WithConfigEnvironment(CoreCliServices services)
+    {
+        var context = services.Context;
+        var path = context.GetEnvironmentVariable(NoeConfigLoader.ConfigEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(path) || context.DefaultConfigPath is not null)
+            return services;
+
+        var configured = new NoeCliContext(context.Out, context.Error, context.In, context.DefaultDataDir,
+            path, context.Environment, context.TimeProvider, context.UserHome);
+        return new CoreCliServices(configured, services.ServerRunner, services.DaemonController,
+            services.JoinCoordinator, services.AuthorityService, services.PeerService);
+    }
+
+    public static Command BuildAuthCommand(CoreCliServices services, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return AuthCommandBuilder.Build(services.Context, cancellationToken);
     }
 
     public static Command BuildJoinCommand(CoreCliServices services, CancellationToken cancellationToken = default)
@@ -23,7 +45,7 @@ public static class CoreCliCommandGroup
     public static Command BuildUpCommand(CoreCliServices services, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(services);
-        return UpDownStatusCommandBuilders.BuildUp(services, cancellationToken);
+        return UpDownStatusCommandBuilders.BuildUp(WithConfigEnvironment(services), cancellationToken);
     }
 
     public static Command BuildDownCommand(CoreCliServices services, CancellationToken cancellationToken = default)
@@ -35,7 +57,7 @@ public static class CoreCliCommandGroup
     public static Command BuildStatusCommand(CoreCliServices services, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(services);
-        return UpDownStatusCommandBuilders.BuildStatus(services, cancellationToken);
+        return UpDownStatusCommandBuilders.BuildStatus(WithConfigEnvironment(services), cancellationToken);
     }
 
     public static Command BuildAuthorityCommand(CoreCliServices services, CancellationToken cancellationToken = default)
@@ -56,6 +78,7 @@ public static class CoreCliCommandGroup
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(services);
 
+        root.Add(BuildAuthCommand(services, cancellationToken));
         root.Add(BuildInitCommand(services, cancellationToken));
         root.Add(BuildJoinCommand(services, cancellationToken));
         root.Add(BuildUpCommand(services, cancellationToken));

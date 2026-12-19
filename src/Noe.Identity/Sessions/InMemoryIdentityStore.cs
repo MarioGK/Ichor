@@ -268,6 +268,13 @@ public sealed class InMemoryIdentityStore : IIdentityStore
             Current = s with { BootstrapCodes = s.BootstrapCodes.SetItem(code.CodeHash, code) };
         }
 
+        public void DeleteBootstrapCodesForUser(UserId user)
+        {
+            var s = Read();
+            var keys = s.BootstrapCodes.Values.Where(c => c.UserId == user).Select(c => c.CodeHash);
+            Current = s with { BootstrapCodes = s.BootstrapCodes.RemoveRange(keys) };
+        }
+
         public int DeleteBootstrapCodesExpiredBefore(DateTimeOffset cutoff)
         {
             var s = Read();

@@ -44,6 +44,7 @@ public static class NoeIdentitySessionsServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         var persistence = new AtomicJsonIdentityStorePersistence(path);
+        services.Replace(ServiceDescriptor.Singleton<IIdentityStore>(new SharedJsonIdentityStore(path)));
         services.Replace(ServiceDescriptor.Singleton<IIdentityStorePersistence>(persistence));
         return services;
     }

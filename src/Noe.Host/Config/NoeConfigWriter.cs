@@ -34,6 +34,8 @@ public static class NoeConfigWriter
         AddIfSet(certificate, "token_secret", web.Certificate.TokenSecret);
         var webTable = Table(
             ("private_listen", web.PrivateListen),
+            ("trusted_proxies", Array(web.TrustedProxies)),
+            ("allowed_hosts", Array(web.AllowedHosts)),
             ("public_listen", web.PublicListen ?? string.Empty),
             ("protocols", NoeTomlNames.HttpProtocols.Name(web.Protocols)),
             ("loopback_port", (long)(web.LoopbackPort ?? 0)),
@@ -41,6 +43,7 @@ public static class NoeConfigWriter
             ("theme_default", NoeTomlNames.Theme.Name(web.ThemeDefault)),
             ("max_request_body_bytes", web.MaxRequestBodyBytes),
             ("response_compression", web.ResponseCompression));
+        AddIfSet(webTable, "public_base_url", web.PublicBaseUrl);
         AddIfSet(webTable, "private_hostname", web.PrivateHostname);
         AddIfSet(webTable, "public_hostname", web.PublicHostname);
         webTable["sse"] = Table(

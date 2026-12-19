@@ -92,6 +92,12 @@ public sealed class NoeWebConfig
     /// </summary>
     public string? PublicListen { get; set; }
 
+    public List<string> TrustedProxies { get; set; } = ["127.0.0.1", "::1"];
+
+    public List<string> AllowedHosts { get; set; } = [];
+
+    public string? PublicBaseUrl { get; set; }
+
     public string? PrivateHostname { get; set; }
 
     public string? PublicHostname { get; set; }

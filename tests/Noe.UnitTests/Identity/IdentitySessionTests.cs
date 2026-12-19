@@ -94,6 +94,40 @@ public sealed class IdentitySessionTests
     // ---------------------------------------------------------------------------------------------------------------
 
     [Fact]
+    public async Task FirstOwnerRequiresValidInputAndCommitsOnlyOnceAcrossStoreInstances()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(root.FullName, "identity.json");
+            IdentitySessionService Open() => new(new SharedJsonIdentityStore(path),
+                MsOptions.Create(new IdentitySessionOptions { PassphraseIterations = PassphraseVerifier.MinimumIterations }),
+                TimeProvider.System);
+            var first = Open();
+            var second = Open();
+            Fails(await first.CreateFirstOwnerAsync("Alice", "alice", "Studio", "short".AsMemory(), Ct), NoeErrorCode.ValidationFailed);
+            Fails(await first.CreateFirstOwnerAsync("Alice", "alice", " ", Passphrase.AsMemory(), Ct), NoeErrorCode.ValidationFailed);
+            Assert.False(await first.HasUsersAsync(Ct));
+            Assert.False(await second.HasUsersAsync(Ct));
+            var results = await Task.WhenAll(
+                Task.Run(async () => await first.CreateFirstOwnerAsync("Alice", "alice", "Studio", Passphrase.AsMemory(), Ct)),
+                Task.Run(async () => await second.CreateFirstOwnerAsync("Bob", "bob", "Lab", Passphrase.AsMemory(), Ct)));
+            var owner = Assert.Single(results, r => r.IsSuccess).Value;
+            Fails(Assert.Single(results, r => !r.IsSuccess), NoeErrorCode.Conflict);
+            var snapshot = new AtomicJsonIdentityStorePersistence(path).Load()!;
+            Assert.True(Assert.Single(snapshot.Users).IsInstanceAdmin);
+            Assert.Equal(owner.UserId, Assert.Single(snapshot.Workspaces).OwnerUserId);
+            Assert.Equal(owner.UserId, Assert.Single(snapshot.Members).UserId);
+            Assert.True(await first.HasUsersAsync(Ct));
+            Assert.True(await second.HasUsersAsync(Ct));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task CreateUser_RequiresSystem_NormalizesHandle_AndRejectsDuplicates()
     {
         var h = new Harness();
@@ -1208,7 +1242,7 @@ public sealed class IdentitySessionTests
         var redirecting = new Pipeline(h, middleware: o => o.LoginPath = "/auth/login");
         var navigation = await redirecting.SendAsync("GET", "/p/x", accept: "text/html,application/xhtml+xml");
         Assert.Equal(302, navigation.Response.StatusCode);
-        Assert.Equal("/auth/login", navigation.Response.Headers.Location.ToString());
+        Assert.Equal("/auth/login?next=%2Fp%2Fx", navigation.Response.Headers.Location.ToString());
         Assert.Equal(401, (await redirecting.SendAsync("GET", "/frag/p/x", accept: "text/html", datastar: true)).Response.StatusCode);
     }
 

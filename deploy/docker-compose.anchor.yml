@@ -33,7 +33,10 @@ services:
 
     environment:
       NOE_ROLE: anchor
-      NOE_HOME: /data
+      NOE_DATA_DIR: /data
+      NOE_ALLOWED_HOSTS: "${NOE_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}"
+      NOE_TRUSTED_PROXIES: "${NOE_TRUSTED_PROXIES-127.0.0.1,::1}"
+      NOE_PUBLIC_BASE_URL: "${NOE_PUBLIC_BASE_URL:-}"
       NOE_PRIVATE_LISTEN: http://0.0.0.0:8420
       NOE_PUBLIC_LISTEN: http://0.0.0.0:8421
       NB_SETUP_KEY: ${NB_SETUP_KEY:-}
@@ -45,26 +48,24 @@ services:
       # NOE_VAULT_KEY: ${NOE_VAULT_KEY:-}
 
     # Optional kernel WireGuard support for in-container NetBird CLI.
-    # Comment out `cap_add` and `devices` (and enable NB_USE_NETSTACK_MODE=true
-    # above) if your host restricts NET_ADMIN or lacks /dev/net/tun, or if you
-    # run the NetBird daemon directly on the host instead of in this container.
-    cap_add:
-      - NET_ADMIN
-    devices:
-      - /dev/net/tun:/dev/net/tun
+    # Enable only on hosts that provide /dev/net/tun and allow NET_ADMIN.
+    # cap_add:
+    #   - NET_ADMIN
+    # devices:
+    #   - /dev/net/tun:/dev/net/tun
 
     # Separate listeners (do NOT collapse onto one port):
     # - 8420: private UI/SSE/commands/uploads/PTY (bind to loopback or mesh IP)
     # - 8421: public webhook listener (/hooks/* and optional /s/*)
     ports:
-      - "${NOE_PRIVATE_BIND:-127.0.0.1}:8420:8420"
-      - "${NOE_PUBLIC_BIND:-0.0.0.0}:8421:8421"
+      - "${NOE_PRIVATE_BIND:-127.0.0.1}:${NOE_UI_PORT:-8420}:8420"
+      - "${NOE_PUBLIC_BIND:-0.0.0.0}:${NOE_WEBHOOK_PORT:-8421}:8421"
 
     volumes:
       - noe-data:/data
 
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8420/_noe/readyz"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8420/_noe/livez"]
       interval: 30s
       timeout: 5s
       start_period: 15s
