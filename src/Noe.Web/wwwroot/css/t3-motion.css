@@ -1,0 +1,758 @@
+/* Noe T3 Code-inspired crisp micro-animations & Fleet/Spend OLED surface styles.
+ * Loaded after tokens.css, noe.css, and blazor-app.css.
+ * Pure OLED (#000000 canvas, #080808/#101010 cards, #1f1f1f hairlines), explicit Light theme support,
+ * electric blue actions (#3d9cff OLED / #0960bd Light), Instrument Sans UI + JetBrains Mono metrics.
+ */
+
+:root {
+  --noe-t3-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --noe-t3-ease-spring: cubic-bezier(0.18, 1.12, 0.32, 1);
+  --noe-t3-dur-fast: 140ms;
+  --noe-t3-dur-mid: 180ms;
+  --noe-t3-dur-panel: 220ms;
+  --noe-t3-dur-bar: 260ms;
+}
+
+/* ============================================================================
+ * 1. Core T3 Code-inspired keyframes
+ * ========================================================================= */
+
+@keyframes noe-slide-up-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes noe-t3-scale-fade {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.975) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1) translateY(0);
+  }
+}
+
+@keyframes noe-t3-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes noe-t3-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes noe-t3-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes noe-t3-ring-pulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+/* ============================================================================
+ * 2. Message stream, checklist steps, Needs You cards & toasts
+ * ========================================================================= */
+
+.noe-bmsg,
+.noe-bpulse,
+.noe-soulchip,
+.noe-mstep,
+.noe-needscard,
+.noe-blz-toast {
+  animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
+}
+
+.noe-mstep,
+.noe-needscard {
+  transition:
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-mstep:hover,
+.noe-needscard:hover {
+  border-color: var(--noe-border-strong);
+}
+
+/* ============================================================================
+ * 3. Active worker pulse ring & smooth progress bar transitions
+ * ========================================================================= */
+
+.noe-blz-pulse::after {
+  animation: noe-t3-ring-pulse 1.5s var(--noe-t3-ease) infinite;
+}
+
+.noe-mstep__box[data-state="running"] {
+  position: relative;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--noe-status-working) 28%, transparent);
+  transition:
+    box-shadow var(--noe-t3-dur-mid) var(--noe-t3-ease),
+    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-checklist__bar,
+.noe-mission__progress span,
+.noe-fleet__meterfill,
+.noe-fleet__hbarfill {
+  transition:
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color var(--noe-t3-dur-mid) var(--noe-t3-ease);
+  will-change: width;
+}
+
+/* ============================================================================
+ * 4. Sidebar project pills, nav links, command palette & modals
+ * ========================================================================= */
+
+.noe-projlist__item,
+.noe-app__link,
+.noe-app__needs,
+.noe-team__current,
+.noe-homebot,
+.noe-sidepane__tab,
+.noe-settings__tab {
+  transition:
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-projlist__item:hover,
+.noe-app__link:hover {
+  transform: translateX(2px);
+}
+
+.noe-projlist__item:active,
+.noe-app__link:active {
+  transform: scale(0.99);
+}
+
+.noe-projlist__item.is-active {
+  box-shadow: inset 2px 0 0 var(--noe-project-accent, var(--noe-action));
+}
+
+.noe-blz-overlay {
+  animation: noe-blz-fade var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
+}
+
+.noe-blz-modal,
+.noe-palette {
+  animation: noe-t3-scale-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
+  transform-origin: top center;
+}
+
+.noe-team__popover {
+  animation: noe-t3-popover-in var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
+  transform-origin: top left;
+}
+
+.noe-palette__item {
+  transition:
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    color var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+/* ============================================================================
+ * 5. Side pane, checklist drawer & voice level meter spring
+ * ========================================================================= */
+
+.noe-sidepane {
+  animation: noe-t3-slide-in-right var(--noe-t3-dur-panel) var(--noe-t3-ease) both;
+}
+
+.noe-sidepane__panel {
+  animation: noe-slide-up-fade var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
+}
+
+.noe-checklist__panel {
+  animation: noe-t3-drawer-in var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
+}
+
+.noe-checklist__chevron,
+.noe-team__chevron {
+  transition: transform var(--noe-t3-dur-mid) var(--noe-t3-ease);
+}
+
+.noe-voice__level {
+  transition:
+    width var(--noe-t3-dur-fast) var(--noe-t3-ease-spring),
+    transform var(--noe-t3-dur-fast) var(--noe-t3-ease-spring);
+  will-change: width, transform;
+}
+
+.noe-voice__tier,
+.noe-voice__mic {
+  transition:
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-voice__mic:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* ============================================================================
+ * 6. Fleet & Spend Dashboard (/fleet) — OLED surface & utilization motion
+ * ========================================================================= */
+
+.noe-fleet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-6);
+  font-family: var(--noe-font-sans);
+}
+
+.noe-fleet__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--noe-space-4);
+}
+
+.noe-fleet__head h1 {
+  margin: 0 0 var(--noe-space-1);
+  letter-spacing: var(--noe-tracking-tight);
+}
+
+.noe-fleet__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  height: 26px;
+  padding: 0 var(--noe-space-2);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-1);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__pill[data-mode="live"] {
+  border-color: color-mix(in oklab, var(--noe-verified) 38%, var(--noe-border));
+  color: var(--noe-verified);
+}
+
+.noe-fleet__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: var(--noe-space-3);
+}
+
+.noe-fleet__kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  padding: var(--noe-space-4);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+  animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
+  transition:
+    transform var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-fleet__kpi:hover {
+  transform: translateY(-2px);
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-2);
+}
+
+.noe-fleet__kpival {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-2xl);
+  font-weight: 700;
+  line-height: var(--noe-leading-tight);
+  letter-spacing: var(--noe-tracking-tight);
+  color: var(--noe-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-fleet__kpival--accent {
+  color: var(--noe-action);
+}
+
+.noe-fleet__kpisub {
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-faint);
+}
+
+.noe-fleet__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  min-width: 0;
+}
+
+.noe-fleet__sectionhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__sectionhead h2 {
+  margin: 0;
+  font-size: var(--noe-text-lg);
+  font-weight: 600;
+  letter-spacing: var(--noe-tracking-tight);
+}
+
+.noe-fleet__servers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+  gap: var(--noe-space-3);
+}
+
+.noe-fleet__server {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  padding: var(--noe-space-4);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+  animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
+  transition:
+    transform var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    box-shadow var(--noe-t3-dur-mid) var(--noe-t3-ease);
+}
+
+.noe-fleet__server:hover {
+  transform: translateY(-2px);
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-2);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.35);
+}
+
+.noe-fleet__server[data-status="degraded"] {
+  border-color: color-mix(in oklab, var(--noe-status-waiting) 42%, var(--noe-border));
+}
+
+.noe-fleet__server[data-status="offline"] {
+  opacity: 0.72;
+  border-color: color-mix(in oklab, var(--noe-status-failed) 36%, var(--noe-border));
+}
+
+.noe-fleet__serverhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-fleet__serverid {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-fleet__dot {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--noe-status-idle);
+}
+
+.noe-fleet__dot[data-status="online"] {
+  background: var(--noe-verified);
+}
+
+.noe-fleet__dot[data-status="degraded"] {
+  background: var(--noe-status-waiting);
+}
+
+.noe-fleet__dot[data-status="offline"] {
+  background: var(--noe-status-failed);
+}
+
+.noe-fleet__dot[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--noe-action);
+  opacity: 0;
+  animation: noe-t3-ring-pulse 1.6s var(--noe-t3-ease) infinite;
+}
+
+.noe-fleet__host {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-md);
+  font-weight: 600;
+  color: var(--noe-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-fleet__role {
+  flex: none;
+  font-size: var(--noe-text-2xs);
+  text-transform: lowercase;
+}
+
+.noe-fleet__threads {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--noe-space-3);
+  padding: var(--noe-space-3);
+  border: 1px solid var(--noe-border-subtle);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-bg);
+}
+
+.noe-fleet__threadmain {
+  display: flex;
+  align-items: baseline;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__threadhero {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-2xl);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--noe-action);
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-fleet__threadlabel {
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__threadpills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-faint);
+}
+
+.noe-fleet__meters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+}
+
+.noe-fleet__meterhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__metertrack {
+  position: relative;
+  height: 6px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+  overflow: hidden;
+}
+
+.noe-fleet__meterfill {
+  display: block;
+  height: 100%;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-action);
+}
+
+.noe-fleet__meterfill[data-level="warn"] {
+  background: var(--noe-status-waiting);
+}
+
+.noe-fleet__meterfill[data-level="hot"] {
+  background: var(--noe-status-failed);
+}
+
+.noe-fleet__serverfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  padding-top: var(--noe-space-2);
+  border-top: 1px solid var(--noe-border-subtle);
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-faint);
+}
+
+.noe-fleet__spendgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--noe-space-4);
+  align-items: start;
+}
+
+.noe-fleet__hbars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.noe-fleet__hbarrow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+}
+
+.noe-fleet__hbarhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__hbarname {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  font-weight: 600;
+  color: var(--noe-text);
+}
+
+.noe-fleet__hbardot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--noe-action);
+}
+
+.noe-fleet__hbardot[data-tool="agent37"],
+.noe-fleet__hbarfill[data-tool="agent37"] {
+  background: var(--noe-action);
+}
+
+.noe-fleet__hbardot[data-tool="t3-code"],
+.noe-fleet__hbarfill[data-tool="t3-code"] {
+  background: var(--noe-accent-cyan);
+}
+
+.noe-fleet__hbardot[data-tool="noe"],
+.noe-fleet__hbarfill[data-tool="noe"] {
+  background: var(--noe-verified);
+}
+
+.noe-fleet__hbardot[data-tool="opencode"],
+.noe-fleet__hbarfill[data-tool="opencode"] {
+  background: var(--noe-accent-orange);
+}
+
+.noe-fleet__hbardot[data-tool="claude"],
+.noe-fleet__hbarfill[data-tool="claude"] {
+  background: var(--noe-accent-coral);
+}
+
+.noe-fleet__hbardot[data-tool="codex"],
+.noe-fleet__hbarfill[data-tool="codex"] {
+  background: var(--noe-accent-cobalt);
+}
+
+.noe-fleet__hbardot[data-tool="antigravity"],
+.noe-fleet__hbarfill[data-tool="antigravity"] {
+  background: var(--noe-accent-yellow);
+}
+
+.noe-fleet__hbardot[data-tool="gemini"],
+.noe-fleet__hbarfill[data-tool="gemini"] {
+  background: var(--noe-accent-pink);
+}
+
+.noe-fleet__hbartrack {
+  position: relative;
+  height: 8px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+  overflow: hidden;
+}
+
+.noe-fleet__hbarfill {
+  display: block;
+  height: 100%;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-action);
+}
+
+.noe-fleet__formgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: var(--noe-space-3);
+}
+
+.noe-fleet__formfoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-3);
+  margin-top: var(--noe-space-3);
+}
+
+.noe-fleet__status {
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__status[data-kind="success"] {
+  color: var(--noe-verified);
+}
+
+.noe-fleet__status[data-kind="error"] {
+  color: var(--noe-status-failed);
+}
+
+@media (max-width: 720px) {
+  .noe-fleet__spendgrid {
+    grid-template-columns: 1fr;
+  }
+
+  .noe-fleet__threads {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .noe-fleet__threadpills {
+    justify-content: flex-start;
+  }
+}
+
+/* ============================================================================
+ * 7. Strict prefers-reduced-motion override
+ * ========================================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --noe-t3-dur-fast: 0ms;
+    --noe-t3-dur-mid: 0ms;
+    --noe-t3-dur-panel: 0ms;
+    --noe-t3-dur-bar: 0ms;
+  }
+
+  .noe-bmsg,
+  .noe-bpulse,
+  .noe-soulchip,
+  .noe-mstep,
+  .noe-needscard,
+  .noe-blz-toast,
+  .noe-blz-pulse::after,
+  .noe-blz-overlay,
+  .noe-blz-modal,
+  .noe-palette,
+  .noe-team__popover,
+  .noe-sidepane,
+  .noe-sidepane__panel,
+  .noe-checklist__panel,
+  .noe-fleet__kpi,
+  .noe-fleet__server,
+  .noe-fleet__dot::after {
+    animation: none !important;
+  }
+
+  .noe-mstep,
+  .noe-needscard,
+  .noe-mstep__box,
+  .noe-checklist__bar,
+  .noe-mission__progress span,
+  .noe-projlist__item,
+  .noe-app__link,
+  .noe-app__needs,
+  .noe-team__current,
+  .noe-homebot,
+  .noe-sidepane__tab,
+  .noe-settings__tab,
+  .noe-palette__item,
+  .noe-checklist__chevron,
+  .noe-team__chevron,
+  .noe-voice__level,
+  .noe-voice__tier,
+  .noe-voice__mic,
+  .noe-fleet__kpi,
+  .noe-fleet__server,
+  .noe-fleet__meterfill,
+  .noe-fleet__hbarfill {
+    transition: none !important;
+  }
+
+  .noe-projlist__item:hover,
+  .noe-projlist__item:active,
+  .noe-app__link:hover,
+  .noe-app__link:active,
+  .noe-voice__mic:active,
+  .noe-fleet__kpi:hover,
+  .noe-fleet__server:hover {
+    transform: none !important;
+  }
+}
