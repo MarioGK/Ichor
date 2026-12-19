@@ -19,9 +19,15 @@ public sealed record CodeAltaPromptRequest(ThreadId ThreadId, OwnerEpoch OwnerEp
 public sealed record CodeAltaCommandPayload(string? Text = null, string? Prompt = null, string? Message = null,
     string? ProviderId = null, string? ModelId = null, NoeSessionTarget? Target = null);
 
+/// <summary>Resolve the host-owned workspace at dispatch, without accepting paths in command payloads.</summary>
+public interface ICodeAltaWorkspaceResolver
+{
+    string? GetWorkingDirectory(ThreadId thread);
+}
+
 public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, CodeAltaRuntimeHostedService runtime,
     CodeAltaThreadSessionStore store, CodeAltaSessionEventPump pump, CodeAltaCompactionSessionSource compaction,
-    ICommandAdmissionService? admission = null) : ISessionBridgeDispatcher
+    ICommandAdmissionService? admission = null, ICodeAltaWorkspaceResolver? workspaces = null) : ISessionBridgeDispatcher
 {
     private readonly ConcurrentDictionary<ThreadId, CommandId> _inFlight = new();
     private readonly SemaphoreSlim _projects = new(1);
@@ -146,7 +152,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             var preferred = options.DefaultProvider is null || CodeAltaProviderConfiguration.Canonical(options.DefaultProvider) == key;
             var model = request.ModelId ?? stored?.ModelId ?? (preferred ? options.DefaultModel : null) ?? provider.DefaultModelId;
             if (string.IsNullOrWhiteSpace(model)) return Reject("Configure a default model or supply modelId.");
-            var directory = branchFolder ?? stored?.WorkingDirectory ?? options.Workspace;
+            var directory = branchFolder ?? workspaces?.GetWorkingDirectory(thread) ?? stored?.WorkingDirectory ?? options.Workspace;
             if (stored is not null && stored.WorkingDirectory != directory) return Reject("thread_workspace_mismatch");
             if (!Directory.Exists(directory)) return Reject("workspace_missing");
             var row = new CodeAltaThreadSession(thread, sessionId, directory, key, model, stored?.LastRunId, DateTimeOffset.UtcNow);

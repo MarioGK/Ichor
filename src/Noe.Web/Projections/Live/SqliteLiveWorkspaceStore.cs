@@ -33,7 +33,15 @@ public sealed class SqliteLiveWorkspaceStore
         Write(unit => unit.Execute(Schema));
     }
 
-    internal bool IsReady()
+    public bool TryGetThreadRepository(ThreadId thread, out string? repoPath)
+    {
+        using var db = Open();
+        var row = db.Thread(thread.Value);
+        repoPath = row?.Repo;
+        return row is not null;
+    }
+
+    public bool IsReady()
     {
         try
         {

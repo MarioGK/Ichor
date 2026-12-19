@@ -15,12 +15,15 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Ui;
+using Noe.Agents.Orchestration;
 using Noe.Agents.Stacks;
+using Noe.CodeAlta.Bridge;
 using Noe.Compaction.Background;
 using Noe.Compaction.Claude;
 using Noe.Contracts.Policy;
 using Noe.Data;
 using Noe.Data.Writers;
+using Noe.Execution.Admission;
 using Noe.Git.Worktrees;
 using Noe.GitHub.Ingress;
 using Noe.GitHub.Merge;
@@ -37,6 +40,8 @@ using Noe.Sandboxes.Agent37;
 using Noe.Secrets.Crypto;
 using Noe.Secrets.Service;
 using Noe.Web;
+using Noe.Web.Projections.Live;
+using Noe.Web.Pty;
 using Noe.Web.Streaming;
 using NSubstitute;
 
@@ -49,9 +54,15 @@ public sealed partial class HostWiringTests : IDisposable
 
     private static readonly string[] CommandNames =
     [
-        "init", "join", "up", "down", "status", "authority", "peer",
+        "auth", "init", "join", "up", "down", "status", "authority", "peer",
         "project", "secret", "mcp", "skill", "sandbox", "image", "events", "ledger", "workspace", "share",
         "doctor", "backup", "restore", "drill",
+    ];
+
+    private static readonly string[] FontPaths =
+    [
+        "/fonts/jetbrains-mono-latin-wght-normal.woff2", "/fonts/instrument-sans-latin-wght-normal.woff2",
+        "/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2", "/fonts/instrument-sans/instrument-sans-latin-wght-normal.woff2",
     ];
 
     private static readonly string[] DemoPages =
@@ -300,7 +311,7 @@ public sealed partial class HostWiringTests : IDisposable
             Assert.StartsWith("http://127.0.0.1:", address, StringComparison.Ordinal);
             using var http = new HttpClient { BaseAddress = new Uri(address) };
 
-            foreach (var path in DemoPages.Concat([NoeHostBuilder.LivenessPath, NoeHostBuilder.ReadinessPath]))
+            foreach (var path in DemoPages.Concat(FontPaths).Concat([NoeHostBuilder.LivenessPath, NoeHostBuilder.ReadinessPath]))
             {
                 using var response = await http.GetAsync(path, Ct);
                 Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {path} -> {(int)response.StatusCode}");
@@ -480,10 +491,20 @@ public sealed partial class HostWiringTests : IDisposable
             Assert.IsType<SqliteEventStreamPositionAdapter>(services.GetRequiredService<INoeStreamPosition>());
             Assert.IsType<SqliteEventStream>(services.GetRequiredService<Noe.Abstractions.Queues.IEventStream>());
             Assert.Same(services.GetRequiredService<CloneLockRegistry>(), services.GetRequiredService<CloneLockRegistry>());
-            Assert.IsType<EmptyNoeProjectionReader>(services.GetRequiredService<INoeProjectionReader>());
+            Assert.IsType<SqliteNoeProjectionReader>(services.GetRequiredService<INoeProjectionReader>());
+            Assert.IsType<LocalHostPtySessionBridge>(services.GetRequiredService<IPtySessionBridge>());
+            Assert.IsType<LiveShareSnapshotSourceProvider>(services.GetRequiredService<IShareSnapshotSourceProvider>());
+            Assert.IsType<CodeAltaSessionDispatcher>(services.GetRequiredService<ISessionBridgeDispatcher>());
+            Assert.IsType<CodeAltaBranchRunner>(services.GetRequiredService<IBranchRunner>());
+            var chat = Assert.IsType<CodeAltaWebBridgeAdapter>(services.GetRequiredService<INoeLiveChatDispatcher>());
+            Assert.Same(chat, services.GetRequiredService<ILiveSessionEventObserver>());
+            Assert.Same(chat, services.GetRequiredService<INoeRuntimeReadinessProvider>());
+            Assert.False(chat.IsConfigured);
+            Assert.False(services.GetRequiredService<CodeAltaBridgeOptions>().ReadsUserHome);
+            Assert.Equal(Path.Combine(paths.Root, "workspaces"), services.GetRequiredService<CodeAltaBridgeOptions>().DefaultWorkspaceRoot);
             Assert.IsType<HostFreezeStateProvider>(services.GetRequiredService<IFreezeStateProvider>());
             Assert.IsType<HostMergeContextProvider>(services.GetRequiredService<IMergeContextProvider>());
-            Assert.IsType<HostCompactionSessionSource>(services.GetRequiredService<ICompactionSessionSource>());
+            Assert.IsType<CodeAltaCompactionSessionSource>(services.GetRequiredService<ICompactionSessionSource>());
             Assert.NotNull(services.GetRequiredService<GitHubWebhookIngress>());
             Assert.Equal(
                 Path.Combine(paths.Blobs, "github-webhooks"),
@@ -509,6 +530,15 @@ public sealed partial class HostWiringTests : IDisposable
                     return response.StatusCode;
                 }));
                 Assert.Contains(HttpStatusCode.OK, ready);
+
+                var report = await chat.CheckAsync(Ct);
+                Assert.True(report.Onboarding.Sqlite);
+                Assert.True(report.Onboarding.Agent37);
+                Assert.True(report.Onboarding.GitHub);
+                Assert.False(report.Onboarding.Vault);
+                Assert.False(report.ChatConfigured);
+                Assert.True(services.GetRequiredService<CodeAltaRuntimeHostedService>().GetReadiness().Started);
+                Assert.Empty(await services.GetRequiredService<IGitHubWebhookSecretSource>().GetSecretsAsync(Ct));
 
                 // Every SQLite store shares noe.db; each one initializes (idempotently) against the live writer.
                 await services.GetRequiredService<Noe.Ledger.LedgerSchemaInitializer>().InitializeAsync(Ct);
@@ -562,12 +592,18 @@ public sealed partial class HostWiringTests : IDisposable
         try
         {
             var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;
-            using var http = new HttpClient();
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             var statuses = new List<HttpStatusCode>();
             foreach (var address in addresses)
             {
                 using var response = await http.GetAsync(new Uri(new Uri(address), NoeHostBuilder.ReadinessPath), Ct);
                 statuses.Add(response.StatusCode);
+                if (!response.IsSuccessStatusCode) continue;
+                foreach (var path in FontPaths.Concat(["/auth/setup", "/auth/login"]))
+                {
+                    using var resource = await http.GetAsync(new Uri(new Uri(address), path), Ct);
+                    Assert.Equal(HttpStatusCode.OK, resource.StatusCode);
+                }
             }
 
             Assert.Contains(HttpStatusCode.OK, statuses);
@@ -599,6 +635,60 @@ public sealed partial class HostWiringTests : IDisposable
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => redactor.RedactAsync("sk_live_value", Ct).AsTask());
         Assert.Equal(UnconfiguredSecretRedactor.Message, refused.Message);
         Assert.False(services.GetRequiredService<ShareSnapshotFreezer>().CanFreeze);
+        Assert.False(services.GetRequiredService<IVaultHealthProbe>().IsReady);
+    }
+
+    [Theory]
+    [InlineData("NOE_VAULT_AUTO_KEY", "1")]
+    [InlineData("NOE_VAULT_AUTO_KEY", "true")]
+    [InlineData("NOE_VAULT_MASTER_KEY", "test-only-master-key-for-host-wiring")]
+    public async Task Production_UsesExplicitVaultAndWebhookEnvironment(string name, string value)
+    {
+        var config = ProductionConfig(Path.Combine(_root, "keys"), gitHub: false);
+        var env = new Dictionary<string, string?>
+        {
+            [name] = value, ["NOE_GITHUB_WEBHOOK_SECRET"] = "test-webhook-value", ["NOE_CODEALTA_READ_USER_HOME"] = "1",
+        };
+        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(config, env.GetValueOrDefault, ct: Ct);
+        var services = app.Services;
+        Assert.True(services.GetRequiredService<CodeAltaBridgeOptions>().ReadsUserHome);
+        Assert.True(services.GetRequiredService<IVaultHealthProbe>().IsReady);
+        Assert.IsType<VaultServiceSecretRedactor>(services.GetRequiredService<ISecretRedactor>());
+        Assert.True(services.GetRequiredService<ShareSnapshotFreezer>().CanFreeze);
+        Assert.Equal("test-webhook-value", Assert.Single(services.GetRequiredService<GitHubIngressOptions>().WebhookSecrets));
+        Assert.Equal("test-webhook-value"u8.ToArray(), Assert.Single(
+            await services.GetRequiredService<IGitHubWebhookSecretSource>().GetSecretsAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Production_EnvironmentWebhookAcceptsSignedDeliveryOnlyOnPublicListener()
+    {
+        const string secret = "wiring-test-webhook";
+        const string payload = """{"zen":"Test delivery"}""";
+        var config = ProductionConfig(Path.Combine(_root, "webhook"), gitHub: false);
+        await using var app = await NoeServerRunner.CreateProductionApplicationAsync(config,
+            name => name == "NOE_GITHUB_WEBHOOK_SECRET" ? secret : null, ct: Ct);
+        await app.StartAsync(Ct);
+        try
+        {
+            using var http = new HttpClient();
+            var statuses = new List<HttpStatusCode>();
+            foreach (var address in app.Urls)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(address), GitHubWebhookEndpoint.Route))
+                {
+                    Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json"),
+                };
+                request.Headers.Add(GitHubWebhookHeaders.Event, "ping");
+                request.Headers.Add(GitHubWebhookHeaders.Delivery, "host-delivery");
+                request.Headers.Add(GitHubWebhookHeaders.Signature256,
+                    GitHubWebhookHeaders.ComputeSignature(System.Text.Encoding.UTF8.GetBytes(payload), secret));
+                using var response = await http.SendAsync(request, Ct);
+                statuses.Add(response.StatusCode);
+            }
+            Assert.Equal([HttpStatusCode.Accepted, HttpStatusCode.NotFound], statuses.Order());
+        }
+        finally { await app.StopAsync(Ct); }
     }
 
     [Theory]
@@ -634,8 +724,14 @@ public sealed partial class HostWiringTests : IDisposable
             Assert.Empty(guards.PublicHosts);
         }
 
-        config.Web.PrivateHostname = "noe.internal.example";
         config.Web.PublicHostname = "hooks.example";
+        config.Web.AllowedHosts = ["noe.internal.example"];
+        Assert.Empty(NoeServerRunner.GetHostAllowListWarnings(config));
+        config.Web.AllowedHosts.Clear();
+        config.Web.PublicBaseUrl = "https://noe.internal.example";
+        Assert.Empty(NoeServerRunner.GetHostAllowListWarnings(config));
+        config.Web.PublicBaseUrl = null;
+        config.Web.PrivateHostname = "noe.internal.example";
         Assert.Empty(NoeServerRunner.GetHostAllowListWarnings(config));
         await using (var named = await NoeServerRunner.CreateProductionApplicationAsync(config, static _ => null, null, Ct))
         {

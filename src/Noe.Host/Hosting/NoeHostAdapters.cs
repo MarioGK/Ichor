@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 using Noe.Abstractions.Sandboxes;
 using Noe.Agents.Orchestration;
@@ -9,6 +10,7 @@ using Noe.Compaction.Handoff;
 using Noe.Compaction.Transfer;
 using Noe.Contracts.Events;
 using Noe.Contracts.Mesh;
+using Noe.Contracts.Policy;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
 using Noe.Contracts.Sandboxes;
@@ -16,7 +18,9 @@ using Noe.Contracts.Ui;
 using Noe.Data.Journals;
 using Noe.Execution.Admission;
 using Noe.Execution.Events;
+using Noe.GitHub.Ingress;
 using Noe.GitHub.Merge;
+using Noe.Host.Config;
 using Noe.Identity.Multiplayer;
 using Noe.Identity.Shares;
 using Noe.Mesh.Oplog;
@@ -91,6 +95,28 @@ public sealed class UnconfiguredSecretRedactor : ISecretRedactor
     public bool IsConfigured => false;
 
     public ValueTask<string> RedactAsync(string input, CancellationToken ct) => throw new InvalidOperationException(Message);
+}
+
+internal sealed class UnconfiguredVaultHealthProbe : IVaultHealthProbe
+{
+    public bool IsReady => false;
+}
+
+/// <summary>The configured name references an instance secret. Never use the reference itself as an HMAC key.</summary>
+internal sealed class VaultGitHubWebhookSecretSource(NoeConfig config, IVaultService? vault = null) : IGitHubWebhookSecretSource
+{
+    public async ValueTask<IReadOnlyList<byte[]>> GetSecretsAsync(CancellationToken ct)
+    {
+        if (vault is null) return [];
+        var actor = new Principal(PrincipalKind.System);
+        var entries = await vault.ListAsync(actor, SecretScope.Global, null, ct);
+        if (!entries.IsSuccess || entries.Value.FirstOrDefault(m => m.Name == config.GitHub.WebhookSecret) is not { } key)
+            return [];
+
+        byte[]? secret = null;
+        var read = await vault.ReadAsync(actor, key.Scope, key.ScopeId, key.SecretId, bytes => secret = bytes.ToArray(), ct);
+        return read.IsSuccess && secret is { Length: > 0 } ? [secret] : [];
+    }
 }
 
 /// <summary>
@@ -417,6 +443,11 @@ public sealed class NoeSqliteStoreSchemaInitializer(IServiceProvider services) :
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        if (services.GetService<SqliteEventStream>() is { } stream)
+        {
+            await stream.InitializeAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         if (services.GetService<IJournalReferenceStore>() is SqliteJournalReferenceStore journals)
         {
             await journals.EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);

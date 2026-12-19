@@ -760,6 +760,7 @@ public static partial class NoeAppEndpoints
         Command(endpoints, "/cmd/share/create", ShareCreateAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/share/revoke", ShareRevokeAsync);
         // secret.write: collaborators may store workspace secrets; the vault still keeps global/reserved rows admin-only.
+        Command(endpoints, "/cmd/secrets", SecretSetAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/secrets/set", SecretSetAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/secrets/rotate", SecretRotateAsync, stepUp: true);
         Command(endpoints, "/cmd/secrets/{secretId}/delete", SecretDeleteAsync);

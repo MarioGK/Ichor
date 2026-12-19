@@ -9,6 +9,7 @@ public sealed class CodeAltaBridgeOptions
     public string? DefaultWorkspaceRoot { get; init; }
     public string? DefaultProvider { get; init; }
     public string? DefaultModel { get; init; }
+    public bool ReadsUserHome { get; init; }
     public bool EnableCodexCliPlugin { get; init; }
     public bool EnableGitPlugin { get; init; }
     public bool EnableMcpPlugin { get; init; }
