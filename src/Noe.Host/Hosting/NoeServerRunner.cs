@@ -104,6 +104,8 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     private static readonly string[] RootStaticAssetPrefixes =
         ["/css/", "/js/", "/icons/", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
+    private static readonly string[] LoopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
+
     private const string WebStaticAssetsBase = "_content/Noe.Web";
 
     private readonly NoeCliContext _context;
@@ -857,7 +859,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// </summary>
     private static void UseStaticAssets(WebApplication app)
     {
-        if (!app.Environment.IsDevelopment())
+        if (!app.Environment.IsDevelopment() && HasStaticWebAssetsRuntimeManifest(app))
         {
             StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
         }
@@ -872,6 +874,17 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         {
             app.MapStaticAssets(manifest);
         }
+    }
+
+    private static bool HasStaticWebAssetsRuntimeManifest(WebApplication app)
+    {
+        var configured = app.Configuration[WebHostDefaults.StaticWebAssetsKey];
+        if (!string.IsNullOrEmpty(configured))
+        {
+            return File.Exists(configured);
+        }
+
+        return File.Exists(Path.Combine(AppContext.BaseDirectory, $"{app.Environment.ApplicationName}.staticwebassets.runtime.json"));
     }
 
     private async Task<int> RunUntilShutdownAsync(WebApplication app, string label, bool openBrowser, NoePaths? pidPaths,
@@ -933,7 +946,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         }
 
         // Port 0: the OS picks the port at bind time, so loopback hosts are allowed on any port.
-        foreach (var host in (string[])["127.0.0.1", "localhost", "[::1]"])
+        foreach (var host in LoopbackHosts)
         {
             if (!guards.AllowedHosts.Contains(host))
             {
@@ -1112,7 +1125,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// Serves a fixed set of root paths (<c>/css/*</c>, <c>/sw.js</c>, ...) from <paramref name="basePath"/> of an inner
     /// provider. Any other path is not found, so nothing else under the web root becomes reachable.
     /// </summary>
-    private sealed class RootAliasFileProvider(IFileProvider inner, string basePath, IReadOnlyList<string> prefixes) : IFileProvider
+    private sealed class RootAliasFileProvider(IFileProvider inner, string basePath, string[] prefixes) : IFileProvider
     {
         public IFileInfo GetFileInfo(string subpath) =>
             TryMap(subpath, out var mapped) ? inner.GetFileInfo(mapped) : new NotFoundFileInfo(subpath);

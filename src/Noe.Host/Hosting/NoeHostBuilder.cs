@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Noe.Host.Config;
 using OpenTelemetry.Exporter;
+using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -37,6 +38,25 @@ public static class NoeHostBuilder
     /// <summary>MIME types never compressed: SSE must flush each event immediately.</summary>
     public static readonly IReadOnlyList<string> UncompressedMimeTypes = ["text/event-stream"];
 
+    private static readonly string? HostApplicationName = typeof(NoeHostBuilder).Assembly.GetName().Name;
+
+    private static readonly string? HostAssemblyInformationalVersion =
+        typeof(NoeHostBuilder).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+
+    private static readonly string[] CompressedMimeTypes = ResponseCompressionDefaults.MimeTypes
+        .Concat(["image/svg+xml", "application/manifest+json"])
+        .Except(UncompressedMimeTypes, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
+    private static readonly string[] TelemetrySources = [TelemetrySourcePrefix, TelemetrySourcePrefix + ".*"];
+
+    private static readonly string[] ReadyHealthCheckTags = [ReadyTag];
+
+    private static readonly IConfiguration EmptyConfiguration = new ConfigurationBuilder().Build();
+
+    private static readonly Func<HttpContext, bool> ExcludeNoePathsFromTrace =
+        static context => !context.Request.Path.StartsWithSegments("/_noe", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Creates the configured, built <see cref="WebApplication"/> with host-level middleware and health endpoints mapped.
     /// </summary>
@@ -61,7 +81,7 @@ public static class NoeHostBuilder
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             Args = args,
-            ApplicationName = typeof(NoeHostBuilder).Assembly.GetName().Name,
+            ApplicationName = HostApplicationName,
             EnvironmentName = ResolveEnvironmentName(args),
             ContentRootPath = AppContext.BaseDirectory,
             WebRootPath = ResolveWebRootPath(),
@@ -83,19 +103,19 @@ public static class NoeHostBuilder
 
         builder.WebHost.ConfigureKestrel((context, kestrel) => ConfigureKestrel(kestrel, context.Configuration, config, listeners));
 
-        services.AddResponseCompression(options =>
+        if (config.Web.ResponseCompression)
         {
-            options.EnableForHttps = config.Web.ResponseCompression;
-            options.Providers.Add<BrotliCompressionProvider>();
-            options.Providers.Add<GzipCompressionProvider>();
-            options.MimeTypes = ResponseCompressionDefaults.MimeTypes
-                .Concat(["image/svg+xml", "application/manifest+json"])
-                .Except(UncompressedMimeTypes, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            options.ExcludedMimeTypes = UncompressedMimeTypes;
-        });
+            services.AddResponseCompression(static options =>
+            {
+                options.EnableForHttps = true;
+                options.Providers.Add<BrotliCompressionProvider>();
+                options.Providers.Add<GzipCompressionProvider>();
+                options.MimeTypes = CompressedMimeTypes;
+                options.ExcludedMimeTypes = UncompressedMimeTypes;
+            });
+        }
 
-        services.AddHealthChecks().AddCheck<NoeLifecycleHealthCheck>("lifecycle", tags: [ReadyTag]);
+        services.AddHealthChecks().AddCheck<NoeLifecycleHealthCheck>("lifecycle", tags: ReadyHealthCheckTags);
 
         AddTelemetry(services, config);
 
@@ -184,10 +204,19 @@ public static class NoeHostBuilder
     private static IConfiguration KestrelCertificatesOnly(IConfigurationSection kestrelSection)
     {
         const string certificates = "Certificates";
-        var values = kestrelSection.GetSection(certificates).AsEnumerable(makePathsRelative: true)
-            .Where(static pair => pair.Value is not null)
-            .Select(static pair => new KeyValuePair<string, string?>($"{certificates}:{pair.Key}", pair.Value));
-        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        List<KeyValuePair<string, string?>>? values = null;
+        foreach (var pair in kestrelSection.GetSection(certificates).AsEnumerable(makePathsRelative: true))
+        {
+            if (pair.Value is not null)
+            {
+                values ??= [];
+                values.Add(new KeyValuePair<string, string?>($"{certificates}:{pair.Key}", pair.Value));
+            }
+        }
+
+        return values is null
+            ? EmptyConfiguration
+            : new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
     private static void UseHttps(ListenOptions options, NoeCertificateConfig certificate, IServiceProvider services)
@@ -232,11 +261,22 @@ public static class NoeHostBuilder
             return;
         }
 
-        var version = typeof(NoeHostBuilder).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        var sources = new[] { TelemetrySourcePrefix, TelemetrySourcePrefix + ".*" };
+        // Always configure the /_noe trace filter option when telemetry is enabled so options consumers
+        // and caller-registered exporters observe it, even when no OTLP collector endpoint is configured.
+        services.Configure<AspNetCoreTraceInstrumentationOptions>(static options =>
+            options.Filter = ExcludeNoePathsFromTrace);
+
+        // Skip wiring OTel providers, hosted services and ASP.NET Core / HTTP / Runtime instrumentation
+        // when no OTLP exporter endpoint is configured, avoiding startup and per-request overhead.
+        if (OtlpEndpoint(telemetry, "v1/traces") is not { } traceEndpoint
+            || OtlpEndpoint(telemetry, "v1/metrics") is not { } metricsEndpoint)
+        {
+            return;
+        }
+
         var otel = services.AddOpenTelemetry()
             .ConfigureResource(resource => resource
-                .AddService(telemetry.ServiceName, serviceVersion: version, serviceInstanceId: config.Node.Name)
+                .AddService(telemetry.ServiceName, serviceVersion: HostAssemblyInformationalVersion, serviceInstanceId: config.Node.Name)
                 .AddAttributes([
                     new KeyValuePair<string, object>("noe.node.name", config.Node.Name),
                     new KeyValuePair<string, object>("noe.node.role", NoeTomlNames.NodeRole.Name(config.Node.Role)),
@@ -245,28 +285,21 @@ public static class NoeHostBuilder
         otel.WithTracing(tracing =>
         {
             tracing
-                .AddSource(sources)
+                .AddSource(TelemetrySources)
                 .SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(telemetry.TraceSampleRatio)))
-                .AddAspNetCoreInstrumentation(options =>
-                    options.Filter = context => !context.Request.Path.StartsWithSegments("/_noe", StringComparison.OrdinalIgnoreCase))
-                .AddHttpClientInstrumentation();
-            if (OtlpEndpoint(telemetry, "v1/traces") is { } endpoint)
-            {
-                tracing.AddOtlpExporter(options => ConfigureOtlp(options, telemetry, endpoint));
-            }
+                .AddAspNetCoreInstrumentation()
+                .AddHttpClientInstrumentation()
+                .AddOtlpExporter(options => ConfigureOtlp(options, telemetry, traceEndpoint));
         });
 
         otel.WithMetrics(metrics =>
         {
             metrics
-                .AddMeter(sources)
+                .AddMeter(TelemetrySources)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
-                .AddRuntimeInstrumentation();
-            if (OtlpEndpoint(telemetry, "v1/metrics") is { } endpoint)
-            {
-                metrics.AddOtlpExporter(options => ConfigureOtlp(options, telemetry, endpoint));
-            }
+                .AddRuntimeInstrumentation()
+                .AddOtlpExporter(options => ConfigureOtlp(options, telemetry, metricsEndpoint));
         });
     }
 
@@ -298,13 +331,13 @@ public static class NoeHostBuilder
     {
         app.MapHealthChecks(LivenessPath, new HealthCheckOptions
         {
-            Predicate = _ => false,
+            Predicate = static _ => false,
             ResponseWriter = WriteHealthAsync,
         });
 
         app.MapHealthChecks(ReadinessPath, new HealthCheckOptions
         {
-            Predicate = registration => registration.Tags.Contains(ReadyTag),
+            Predicate = static registration => registration.Tags.Contains(ReadyTag),
             ResponseWriter = WriteHealthAsync,
         });
     }
