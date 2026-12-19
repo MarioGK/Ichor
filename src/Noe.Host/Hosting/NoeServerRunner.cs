@@ -915,12 +915,6 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
         }
 
-        app.MapMethods("/favicon.ico", [HttpMethods.Get, HttpMethods.Head], () =>
-        {
-            var icon = app.Environment.WebRootFileProvider.GetFileInfo(WebStaticAssetsBase + "/icons/icon.svg");
-            return Results.Stream(icon.CreateReadStream(), "image/svg+xml");
-        });
-
         app.UseStaticFiles(new StaticFileOptions
         {
             FileProvider = new RootAliasFileProvider(app.Environment.WebRootFileProvider, WebStaticAssetsBase, RootStaticAssetPrefixes),

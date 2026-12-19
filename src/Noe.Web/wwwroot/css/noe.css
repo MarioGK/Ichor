@@ -2422,21 +2422,28 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   border-radius: var(--noe-radius-md);
   border: 1px solid var(--noe-border);
   background: var(--noe-surface-1);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .noe-swarm-card__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--noe-space-2);
+  min-width: 0;
 }
 
 .noe-swarm-card__summary {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--noe-space-2);
   font-size: var(--noe-text-sm);
   font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .noe-swarm-card__progress {

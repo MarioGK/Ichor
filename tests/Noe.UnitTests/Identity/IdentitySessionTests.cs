@@ -1388,4 +1388,28 @@ public sealed class IdentitySessionTests
         Assert.Equal(421, rebinding.Response.StatusCode);
         Assert.Null(reached);
     }
+
+    [Fact]
+    public void HostGuard_AllowsHttp2WebSocketConnect_WithSameOrigin_ButStillRequiresCsrfOnPost()
+    {
+        var options = new NoeHostGuardOptions();
+        options.AllowedHosts.Add("127.0.0.1:18434");
+        var guard = new HostOriginCsrfGuard(options);
+
+        var h2Ws = guard.Evaluate(new HostGuardRequest(
+            "CONNECT", "/ws/pty", "http", "127.0.0.1:18434", "http://127.0.0.1:18434",
+            NoeRequestSurface.Private, true, null, null, "same-origin", IsWebSocketUpgrade: true));
+        Assert.Equal(HostGuardVerdict.Allow, h2Ws.Verdict);
+        Assert.Equal(SessionRequirement.Required, h2Ws.Session);
+
+        var h2WsCrossOrigin = guard.Evaluate(new HostGuardRequest(
+            "CONNECT", "/ws/pty", "http", "127.0.0.1:18434", "https://evil.example",
+            NoeRequestSurface.Private, true, null, null, "cross-site", IsWebSocketUpgrade: true));
+        Assert.Equal(HostGuardVerdict.CrossOrigin, h2WsCrossOrigin.Verdict);
+
+        var postWithUpgrade = guard.Evaluate(new HostGuardRequest(
+            "POST", "/cmd/secrets", "http", "127.0.0.1:18434", "http://127.0.0.1:18434",
+            NoeRequestSurface.Private, true, null, null, "same-origin", IsWebSocketUpgrade: true));
+        Assert.Equal(HostGuardVerdict.MissingCsrfHeader, postWithUpgrade.Verdict);
+    }
 }

@@ -118,7 +118,19 @@ public static partial class NoeAppEndpoints
         foreach (string pattern in PagePatterns)
             endpoints.MapGet(pattern, static context => RenderPageAsync(context)).WithDisplayName("Noe page " + pattern);
 
-        endpoints.MapMethods("/favicon.ico", ["GET", "HEAD"], static () => Results.NoContent());
+        endpoints.MapMethods("/favicon.ico", ["GET", "HEAD"], static (HttpContext context) =>
+        {
+            var env = context.RequestServices.GetService<IWebHostEnvironment>();
+            if (env is not null)
+            {
+                var icon = env.WebRootFileProvider.GetFileInfo("_content/Noe.Web/icons/icon.svg");
+                if (!icon.Exists)
+                    icon = env.WebRootFileProvider.GetFileInfo("icons/icon.svg");
+                if (icon.Exists)
+                    return Results.Stream(icon.CreateReadStream(), "image/svg+xml");
+            }
+            return Results.NoContent();
+        });
         endpoints.MapMethods("/s/{token}", ["GET", "HEAD"], RenderSharedSnapshotAsync).WithDisplayName("Noe share snapshot");
 
         foreach (string pattern in MainFragmentPatterns)

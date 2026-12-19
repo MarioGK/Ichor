@@ -101,7 +101,8 @@ public sealed partial class NoeHostGuardsMiddleware
         bool nativeForm = request.HasFormContentType && HttpMethods.IsPost(request.Method)
             && context.GetEndpoint()?.Metadata.GetMetadata<NoeAuthForm>() is not null;
         bool websocket = context.WebSockets.IsWebSocketRequest
-            || request.Headers.Upgrade.Any(value => string.Equals(value, "websocket", StringComparison.OrdinalIgnoreCase));
+            || (HttpMethods.IsGet(request.Method)
+                && request.Headers.Upgrade.Any(value => string.Equals(value, "websocket", StringComparison.OrdinalIgnoreCase)));
         var decision = _guard.Evaluate(new HostGuardRequest(
             request.Method,
             string.IsNullOrEmpty(request.Path.Value) ? "/" : request.Path.Value,

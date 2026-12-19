@@ -222,7 +222,9 @@ public sealed class HostOriginCsrfGuard
         {
             if (!OriginAllowed(request, host, effectivePort))
                 return Deny(HostGuardVerdict.CrossOrigin);
-            if (!safe && !request.ValidatesFormToken && !HasCsrfHeader(request))
+            bool websocketConnect = request.IsWebSocketUpgrade
+                && string.Equals(request.Method, "CONNECT", StringComparison.OrdinalIgnoreCase);
+            if (!safe && !websocketConnect && !request.ValidatesFormToken && !HasCsrfHeader(request))
                 return Deny(HostGuardVerdict.MissingCsrfHeader);
         }
 

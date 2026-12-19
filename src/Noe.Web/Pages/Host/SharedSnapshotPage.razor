@@ -66,10 +66,12 @@
         if (sheet.Href != "/css/tokens.css")
             return sheet.InlineCss ?? "body{font:1rem/1.5 system-ui;max-width:54rem;margin:auto;padding:1rem;overflow-wrap:anywhere}";
 
-        // The bundled token sheet starts with external font faces. Use system fallbacks under the snapshot CSP.
+        // Preserve embedded data: font faces prepared by NoeAppEndpoints; only strip un-rewritten external /fonts/ faces.
         const string fallback = ":root{color-scheme:dark;--noe-bg:#000;--noe-text:#ededed}[data-theme=light]{color-scheme:light;--noe-bg:#fff;--noe-text:#111}";
         if (sheet.InlineCss is not { } tokens)
             return fallback;
+        if (!tokens.Contains("/fonts/", StringComparison.Ordinal))
+            return tokens;
         int start = tokens.IndexOf(":root", StringComparison.Ordinal);
         return start >= 0 ? tokens[start..] : tokens;
     }
