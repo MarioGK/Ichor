@@ -1,9 +1,4 @@
 using System.Text.Json;
-using System.Globalization;
-using Noe.Contracts.Events;
-using Microsoft.AspNetCore.Components;
-using Noe.Abstractions.Ui;
-using Noe.Web.Pages.Events;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Policy;
@@ -11,12 +6,9 @@ using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
 using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
-using Noe.Queues.Stream;
-using Noe.Web.Components.Primitives;
 using Noe.Primitives;
-using Noe.Web.Pages.Host;
+using Noe.Queues.Stream;
 using Noe.Web.Pages.Onboarding;
-using Noe.Web.Pages.Settings;
 
 namespace Noe.Web.Projections.Live;
 
@@ -98,7 +90,7 @@ public sealed partial class SqliteNoeProjectionReader
         return active.Values.ToArray();
     }
 
-    private sealed record SettingsData(SeededWorkspaceDetail Detail, List<SecretMetadata> Metadata, List<ShareLinkRowView> Shares);
+    private sealed record SettingsData(SeededWorkspaceDetail Detail, List<SecretMetadata> Metadata);
     private async Task<SettingsData> LoadSettingsAsync(WorkspaceId ws, CancellationToken ct)
     {
         if (Http?.Items[typeof(SettingsData)] is SettingsData cached && Scope == ws) return cached;
@@ -139,7 +131,6 @@ public sealed partial class SqliteNoeProjectionReader
                         skill.Permissions, false));
         }
         List<SeededShareLinkMetadata> links = [];
-        List<ShareLinkRowView> shareRows = [];
         if (services.GetService<IShareSnapshotStore>() is { } snapshots)
             foreach (var (key, threadId) in Keys(ws, "share."))
             {
@@ -148,11 +139,9 @@ public sealed partial class SqliteNoeProjectionReader
                 var frozen = services.GetService<IShareSnapshotContentStore>() is { } contents ? await contents.GetAsync(rec.FrozenHtmlRef, ct) : null;
                 string title = frozen?.Title ?? t.Title;
                 links.Add(new(id, title, t.Project, t.Id, "", "", rec.CreatedBy.Value, frozen?.FrozenAt ?? default, rec.ExpiresAt, rec.RevokedAt is not null));
-                shareRows.Add(new(key, "", title, threadId, rec.CreatedBy.Value, rec.ExpiresAt?.ToString("u") ?? "No expiry",
-                    rec.ViewCount, rec.PublicRoute, rec.RevokedAt is not null));
             }
         var rules = Keys(ws, "policy.").Select(x => x.Key + " = " + x.Value).ToArray();
-        var resultData = new SettingsData(new(secretRows, mcp, skills, directory.Members, directory.Invites, links, rules), secrets, shareRows);
+        var resultData = new SettingsData(new(secretRows, mcp, skills, directory.Members, directory.Invites, links, rules), secrets);
         if (Http is { } http && Scope == ws) http.Items[typeof(SettingsData)] = resultData;
         return resultData;
     }
@@ -183,125 +172,5 @@ public sealed partial class SqliteNoeProjectionReader
         return db.Query("SELECT node_name,authority_mode,theme,completed_steps_json FROM app_onboarding_state WHERE workspace_id=$0",
             r => new Setup(r.GetString(0), Enum.Parse<AuthorityMode>(r.GetString(1)), r.GetString(2), JsonSerializer.Deserialize<int[]>(r.GetString(3)) ?? []),
             ws.Value).SingleOrDefault() ?? new(Environment.MachineName, AuthorityMode.AnchorAuthoritative, "oled", []);
-    }
-
-    // Supply the optional view overrides explicitly. Several component defaults are examples for the demo.
-    internal async ValueTask<NoeMainModel> WithLiveDetailsAsync(NoeMainModel main, ViewerContext viewer, CancellationToken ct)
-    {
-        var ws = viewer.WorkspaceId;
-        var route = main.Route;
-        if (main.ThreadId is { } thread && route.Kind is NoeAppPageKind.Project or NoeAppPageKind.Thread)
-            return WithQueuedDrafts(main, thread, viewer);
-        if (route.Kind is NoeAppPageKind.Events or NoeAppPageKind.EventDebugger)
-        {
-            var handlers = GetEventHandlerDetails();
-            var tab = EventsDisplayHelpers.NormalizeTab(route.Tab);
-            if ((route.Kind == NoeAppPageKind.EventDebugger || tab == "debugger") && handlers.Count == 0)
-                return main with
-                {
-                    Content = NoeFragments.Component<NoeEmptyState>(("Title", "No event handlers"),
-                    ("Body", "Register a handler to inspect runs and test an event."), ("ActionLabel", "View events"), ("ActionHref", "/events"))
-                };
-            var projection = Http?.Items[typeof(EventsPageProjection)] as EventsPageProjection;
-            var trace = GetEventReplayTrace();
-            using var eventsDb = store.Open();
-            if (route.Kind == NoeAppPageKind.EventDebugger)
-                return main with
-                {
-                    Content = NoeFragments.Component<EventDebuggerView>(("Handlers", projection?.Handlers),
-                    ("HandlerDetails", handlers), ("Trace", trace), ("Deliveries", GetWebhookDeliveries()), ("SamplePayloadJson", "{}"),
-                    ("RecentEvents", projection?.RecentEvents), ("SelectedRunId", route.Get("runId")), ("SelectedHandlerId", route.Get("handler")))
-                };
-            var webhookKeys = new List<WebhookSecretMetadataView>();
-            if (tab == "webhooks" && viewer.Role == WorkspaceRole.Owner)
-            {
-                var webhookSettings = await LoadSettingsAsync(ws, ct);
-                webhookKeys.AddRange(webhookSettings.Metadata.Where(m => m.Scope == SecretScope.Webhook || m.Name.EndsWith("_WEBHOOK_SECRET", StringComparison.Ordinal))
-                    .Select(m => new WebhookSecretMetadataView(m.Name, "", m.KeyId.Value, (int)m.Version, "Stored", "", m.UpdatedAt.ToString("u"))));
-            }
-            if (webhookKeys.Count == 0) webhookKeys.Add(new("—", "", "", 0, "No visible webhook keys", "", ""));
-            return main with
-            {
-                Content = NoeFragments.Component<EventsWebhooksView>(("Projection", projection), ("HandlerDetails", handlers),
-                ("ActiveTab", tab), ("ReplayTrace", trace), ("SamplePayloadJson", "{}"), ("WebhookSecrets", webhookKeys), ("Deliveries", GetWebhookDeliveries()),
-                ("PublicWebhookHost", eventsDb.Setting(ws, "publicWebhookHost") ?? ""), ("PrivateUiHost", eventsDb.Setting(ws, "privateUiHost") ?? ""),
-                ("ProjectSlug", route.Get("project")), ("SelectedHandlerId", route.Get("handler")), ("SelectedDeliveryId", route.Get("deliveryId")),
-                ("SelectedRunId", route.Get("runId")))
-            };
-        }
-        if (route.Kind is not (NoeAppPageKind.Settings or NoeAppPageKind.Onboarding)) return main;
-        using var db = store.Open();
-        var setup = ReadSetup(ws);
-        if (route.Kind == NoeAppPageKind.Onboarding)
-        {
-            var readiness = GetOnboardingReadiness();
-            var step = Math.Clamp(route.GetInt("step") ?? 1, 1, OnboardingCatalog.TotalSteps);
-            var credentials = step is 3 or 4 ? (await LoadSettingsAsync(ws, ct)).Metadata.Where(m => m.Scope == SecretScope.Global)
-                .Select(m => m.Name).ToHashSet(StringComparer.Ordinal) : [];
-            var runtime = Http?.Items[typeof(LiveRuntimeReadiness)] as LiveRuntimeReadiness;
-            var protection = Http?.Items[typeof(GitHubBranchProtection)] as GitHubBranchProtection;
-            var budget = decimal.TryParse(db.Setting(ws, "monthlyBudgetUsd"), CultureInfo.InvariantCulture, out var savedBudget)
-                ? savedBudget : OnboardingCatalog.DefaultMonthlyBudgetUsd;
-            static OnboardingReadinessItem Check(string id, string label, string detail, string icon, bool ok) =>
-                new(id, label, detail, icon, ok, ok ? "Ready" : "Unavailable");
-            OnboardingReadinessItem[] checks = [
-                Check("netbird","NetBird","Mesh connection","shield",readiness.NetBird),
-                Check("vault","Vault","Vault health probe","lock",readiness.Vault),
-                Check("agent37","Agent 37","Sandbox inventory","server",readiness.Agent37),
-                Check("github-app","GitHub App","Delivery API","git-merge",readiness.GitHub),
-                Check("sqlite-wal","SQLite","Workspace schema and WAL","layers",readiness.Sqlite),
-                Check("golden-image","Golden Image","Credential-free snapshot","cpu",readiness.GoldenImage),
-                Check("chat","Chat provider",runtime?.ChatStatus ?? "Provider configuration","cpu",runtime?.ChatConfigured==true)
-            ];
-            var wizard = NoeFragments.Component<OnboardingWizardView>(
-                ("ReadinessChecks", checks), ("MonthlyBudgetUsd", budget),
-                ("GitHubProtectionVerified", protection?.Protected == true), ("MergeQueueDetected", protection?.UsesMergeQueue == true),
-                ("Agent37KeyConfigured", credentials.Contains("AGENT37_MANAGEMENT_TOKEN")),
-                ("GitHubSecretsConfigured", credentials.Contains("GITHUB_APP_PRIVATE_KEY") && credentials.Contains("GITHUB_WEBHOOK_SECRET")),
-                ("Step", step), ("CompletedSteps", setup.Steps),
-                ("Theme", viewer.Theme), ("NodeName", setup.NodeName), ("AuthorityMode", setup.Mode), ("Readiness", readiness),
-                ("SelectedRepository", db.Setting(ws, "repository") ?? ""), ("AvailableRepositories", Array.Empty<string>()),
-                ("SelectedProjectSlug", db.Setting(ws, "firstProject")), ("GitHubAppId", db.Setting(ws, "githubAppId")),
-                ("GitHubInstallationId", db.Setting(ws, "githubInstallationId")), ("NetBirdMode", db.Setting(ws, "netbirdMode")),
-                ("NetBirdManagementUrl", db.Setting(ws, "managementUrl")), ("PrivateUiHost", db.Setting(ws, "privateUiHost") ?? ""),
-                ("PublicWebhookHost", db.Setting(ws, "publicWebhookHost") ?? ""), ("NetBirdValidationPassed", readiness.NetBird),
-                ("SelectedFlashProfile", db.Setting(ws, "flashProfile")), ("SelectedAccentHex", db.Setting(ws, "accentColor")),
-                ("TrustGroup", db.Setting(ws, "trustGroup")));
-            // The wizard uses named controls, but its Continue action sends only signals.
-            // Bind this action to the enclosing form so credentials never become shared signals.
-            using var html = new StringWriter();
-            await services.GetRequiredService<IRazorFragmentRenderer>().RenderAsync<FragmentHost>(html,
-                ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(FragmentHost.ChildContent)] = wizard }), ct);
-            var rendered = html.ToString();
-            if (!rendered.Contains("<form", StringComparison.OrdinalIgnoreCase))
-            {
-                string action = $"/cmd/onboarding/step-{step}";
-                rendered = rendered.Replace($"@post(&#x27;{action}&#x27;)", $"@post(&#x27;{action}&#x27;, {{contentType: &#x27;form&#x27;}})", StringComparison.Ordinal)
-                    .Replace($"@post('{action}')", $"@post('{action}', {{contentType: 'form'}})", StringComparison.Ordinal);
-                rendered = $"""<form method="post" action="{action}" autocomplete="off">{rendered}</form>""";
-            }
-            return main with { Content = builder => builder.AddMarkupContent(0, rendered) };
-        }
-        var settings = await GetSettingsPageAsync(ws, ct);
-        var data = await LoadSettingsAsync(ws, ct);
-        var peers = GetMeshPeers();
-        var sessions = DirectoryFor(ws).Sessions.Select(s => new DeviceSessionRowView(s.SessionId.Value, s.DeviceId, "device",
-            s.MeshPeerRef?.Value ?? "", s.CreatedAt.ToString("u"), s.LastSeenAt.ToString("u"), s.ExpiresAt.ToString("u"),
-            s.SessionId == Actor?.SessionId && viewer.StepUpActive, s.UserAgentDigest.Value, s.SessionId == Actor?.SessionId)).ToArray();
-        var secrets = data.Metadata.Select(s => new SecretRowView(s.SecretId.Value, s.Name, s.Scope, s.ScopeId, s.KeyId.Value, (int)s.Version,
-            1, s.Scope == SecretScope.Global, s.UpdatedAt.ToString("u"), "")).ToArray();
-        var policy = new PolicyView(0, "", "", settings.AutoMergeEnabled, settings.AutoMergeFrozen, "", false, false, 0, [], [],
-            settings.DefaultProtectedPaths, data.Detail.PolicyRules, [], []);
-        var authority = services.GetService<IAuthorityLog>();
-        var node = new NodeIdentityView("", setup.NodeName, authority?.IsAuthority == true ? NodeRole.Anchor : NodeRole.Desktop,
-            settings.AuthorityMode, "", typeof(LiveServices).Assembly.GetName().Version?.ToString() ?? "", true, authority?.IsAuthority == true, "");
-        return main with
-        {
-            Content = NoeFragments.Component<SettingsHubView>(
-            ("ActiveTab", route.Tab), ("Settings", settings), ("WorkspaceDetail", data.Detail), ("Viewer", viewer), ("MeshPeers", peers),
-            ("SecretRows", secrets), ("DeviceSessions", sessions), ("NodeIdentity", node), ("PolicyView", policy),
-            ("ShareLinkRows", data.Shares), ("ModelProfiles", Array.Empty<FlashRouterProfileView>()),
-            ("DriveLearningApprovalRequired", db.Setting(ws, "driveApproval") != "false"))
-        };
     }
 }

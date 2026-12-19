@@ -181,20 +181,6 @@ public static partial class NoeDisplayHelpers
             .Replace("\r", string.Empty, StringComparison.Ordinal)
             .Replace("\n", string.Empty, StringComparison.Ordinal);
 
-    public static string BuildDatastarAction(string verb, string? path, string? options = null)
-    {
-        var safePath = SanitizeActionPath(path);
-        if (safePath is null)
-        {
-            return string.Empty;
-        }
-
-        var escaped = EscapeJsSingleQuoted(safePath);
-        return string.IsNullOrWhiteSpace(options)
-            ? $"@{verb}('{escaped}')"
-            : $"@{verb}('{escaped}', {options})";
-    }
-
     public static string? SanitizeActionPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))

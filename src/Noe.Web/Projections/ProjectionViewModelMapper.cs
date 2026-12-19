@@ -75,7 +75,7 @@ public static class ProjectionViewModelMapper
             Monogram: NoeDisplayHelpers.GetInitials(project.Name),
             AccentHex: project.AccentColor,
             Href: $"/p/{project.Slug}",
-            FragUrl: $"/frag/p/{project.Slug}",
+            FragUrl: null,
             Status: ToBotStatus(project.Status),
             StatusDetail: project.AutoMergeFrozen ? "Auto-merge frozen" : project.OpenPrCount > 0 ? $"{project.OpenPrCount} open PR" : null,
             NeedsYouCount: project.OpenNeedsYouCount,
@@ -99,7 +99,7 @@ public static class ProjectionViewModelMapper
             Monogram: NoeDisplayHelpers.GetInitials(project.Name),
             AccentHex: project.AccentColor,
             Href: $"/p/{project.Slug}/t/{project.BotThreadId.Value}",
-            FragUrl: $"/frag/p/{project.Slug}/t/{project.BotThreadId.Value}",
+            FragUrl: null,
             Status: ToBotStatus(project.Status),
             StatusDetail: subtitle,
             NeedsYouCount: project.OpenNeedsYouCount,
@@ -132,7 +132,7 @@ public static class ProjectionViewModelMapper
                 Id: t.ThreadId.Value,
                 Title: t.Title,
                 Href: $"/p/{slug}/t/{t.ThreadId.Value}",
-                FragUrl: $"/frag/p/{slug}/t/{t.ThreadId.Value}",
+                FragUrl: null,
                 Status: ToBotStatus(t.Status),
                 IsActive: string.Equals(t.ThreadId.Value, activeThreadId, StringComparison.Ordinal),
                 UnreadCount: t.UnreadCount,
@@ -142,10 +142,10 @@ public static class ProjectionViewModelMapper
 
         var opsLinks = new NoeSidebarNavLink[]
         {
-            new("Sandboxes & Mesh", "/sandboxes", "/frag/sandboxes", "server", shell.Sidebar.ActiveSandboxCount),
-            new("Events & Webhooks", "/events", "/frag/events", "zap"),
-            new("Analytics", "/analytics", "/frag/analytics", "activity"),
-            new("Settings", "/settings", "/frag/settings", "settings")
+            new("Sandboxes & Mesh", "/sandboxes", null, "server", shell.Sidebar.ActiveSandboxCount),
+            new("Events & Webhooks", "/events", null, "zap"),
+            new("Analytics", "/analytics", null, "activity"),
+            new("Settings", "/settings", null, "settings")
         };
 
         return new NoeSidebarModel(
@@ -156,7 +156,9 @@ public static class ProjectionViewModelMapper
             OperationsLinks: opsLinks,
             GlobalNeedsYouCount: shell.OpenNeedsYouCount,
             NeedsYouHref: "/needs-you",
-            NeedsYouFragUrl: "/frag/needs-you",
+            NeedsYouFragUrl: null,
+            BrandFragUrl: null,
+            SettingsFragUrl: null,
             ActiveProjectSlug: activeProjectSlug,
             FooterLabel: shell.AuthorityMode == AuthorityMode.AnchorAuthoritative ? "Mode A · Anchor" : "Mode B · Quorum",
             FooterMeta: $"{shell.Sidebar.ActiveSandboxCount} awake · {shell.Sidebar.SleepingSandboxCount} asleep");
@@ -230,7 +232,7 @@ public static class ProjectionViewModelMapper
             CostUsd: swarm.EstimatedCostUsd,
             ModelLabel: detail?.ModelLabel,
             Agents: detail?.Agents,
-            InspectFragUrl: inspectFragUrl ?? $"/frag/threads/{threadKey}/subagents");
+            InspectFragUrl: inspectFragUrl);
     }
 
     public static NoePowModel ToPowModel(
@@ -258,7 +260,7 @@ public static class ProjectionViewModelMapper
             Additions: detail?.Additions ?? 0,
             Deletions: detail?.Deletions ?? 0,
             EnvironmentDigest: detail?.EnvironmentDigest,
-            DiffFragUrl: diffFragUrl ?? $"/frag/diff/{pow.PowId.Value}",
+            DiffFragUrl: diffFragUrl,
             PrUrl: detail?.PrUrl,
             MergeActionUrl: mergeActionUrl ?? (pow.MergeEligible ? $"/cmd/prs/{pow.PrNumber}/merge" : null),
             VerifiedAtLabel: pow.UpdatedAt.ToString("HH:mm", CultureInfo.InvariantCulture));
@@ -317,7 +319,7 @@ public static class ProjectionViewModelMapper
             AnswerPlaceholder: placeholder,
             CreatedLabel: item.CreatedAt.ToString("HH:mm", CultureInfo.InvariantCulture),
             ContextHref: item.ThreadId is { } tid ? $"/p/{item.ProjectSlug}/t/{tid.Value}" : $"/p/{item.ProjectSlug}",
-            ContextFragUrl: item.ThreadId is { } ftid ? $"/frag/p/{item.ProjectSlug}/t/{ftid.Value}" : $"/frag/p/{item.ProjectSlug}",
+            ContextFragUrl: null,
             TriageBar: triageBar,
             TriageIndex: triageIndex,
             TriageTotal: triageTotal);
@@ -372,7 +374,7 @@ public static class ProjectionViewModelMapper
                     Id: i.Id,
                     Title: i.Label,
                     Href: i.Href,
-                    FragUrl: i.Href.StartsWith('/') ? $"/frag{i.Href}" : null,
+                    FragUrl: null,
                     ActionUrl: i.CommandEndpoint,
                     Icon: i.Icon,
                     ShortcutKeys: string.IsNullOrWhiteSpace(i.Shortcut) ? null : i.Shortcut.Split(' ', StringSplitOptions.RemoveEmptyEntries))).ToArray()))
