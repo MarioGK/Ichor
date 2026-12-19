@@ -382,6 +382,33 @@ pre.fallback-screen {
 }
 `;
 
+let sharedStyleSheet;
+
+function applyStyles(root) {
+  if (sharedStyleSheet === undefined) {
+    try {
+      if (typeof CSSStyleSheet === "function" && typeof CSSStyleSheet.prototype.replaceSync === "function") {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(STYLES);
+        sharedStyleSheet = sheet;
+      } else {
+        sharedStyleSheet = null;
+      }
+    } catch {
+      sharedStyleSheet = null;
+    }
+  }
+  if (sharedStyleSheet && "adoptedStyleSheets" in root) {
+    try {
+      root.adoptedStyleSheets = [sharedStyleSheet];
+      return;
+    } catch { /* fall back to inline <style> */ }
+  }
+  const style = document.createElement("style");
+  style.textContent = STYLES;
+  root.append(style);
+}
+
 export class NoeTerminalElement extends HTMLElement {
   static get observedAttributes() {
     return ["sandbox-id", "pty-id", "thread-id", "ticket", "ws-base", "readonly", "max-reconnect"];
@@ -417,8 +444,7 @@ export class NoeTerminalElement extends HTMLElement {
   }
 
   _buildDom() {
-    const style = document.createElement("style");
-    style.textContent = STYLES;
+    applyStyles(this._root);
 
     const header = document.createElement("div");
     header.className = "header";
@@ -557,7 +583,7 @@ export class NoeTerminalElement extends HTMLElement {
     probe.textContent = "0123456789";
 
     viewport.append(xtermHost, fallbackWrap, probe);
-    this._root.append(style, header, viewport);
+    this._root.append(header, viewport);
 
     this._els = {
       statusDot,

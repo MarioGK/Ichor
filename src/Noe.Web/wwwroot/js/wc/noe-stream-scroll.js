@@ -205,6 +205,33 @@ const STYLES = `
 }
 `;
 
+let sharedStyleSheet;
+
+function applyStyles(root) {
+  if (sharedStyleSheet === undefined) {
+    try {
+      if (typeof CSSStyleSheet === "function" && typeof CSSStyleSheet.prototype.replaceSync === "function") {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(STYLES);
+        sharedStyleSheet = sheet;
+      } else {
+        sharedStyleSheet = null;
+      }
+    } catch {
+      sharedStyleSheet = null;
+    }
+  }
+  if (sharedStyleSheet && "adoptedStyleSheets" in root) {
+    try {
+      root.adoptedStyleSheets = [sharedStyleSheet];
+      return;
+    } catch { /* fall back to inline <style> */ }
+  }
+  const style = document.createElement("style");
+  style.textContent = STYLES;
+  root.append(style);
+}
+
 export class NoeStreamScrollElement extends HTMLElement {
   static get observedAttributes() {
     return ["stick-threshold", "top-threshold", "thread-id", "label"];
@@ -222,8 +249,13 @@ export class NoeStreamScrollElement extends HTMLElement {
     this._mutationObserver = null;
     this._resizeObserver = null;
     this._syncRaf = 0;
+    this._scrollRaf = 0;
     this._tickTimer = null;
     this._pendingPrependAnchor = null;
+    this._wantAnchorOnScroll = false;
+    this._pendingAddedNodes = new Set();
+    this._pendingRemovedNodes = false;
+    this._pendingAttrMutation = false;
     this._lastScrollHeight = 0;
     this._lastScrollTop = 0;
     this._lastHistoryEmit = 0;
@@ -234,8 +266,7 @@ export class NoeStreamScrollElement extends HTMLElement {
   }
 
   _buildDom() {
-    const style = document.createElement("style");
-    style.textContent = STYLES;
+    applyStyles(this._root);
 
     const scroller = document.createElement("div");
     scroller.className = "scroller";
@@ -282,12 +313,13 @@ export class NoeStreamScrollElement extends HTMLElement {
       this.scrollToBottom(true);
     });
 
-    scroller.addEventListener("scroll", () => this._handleScroll(), { passive: true });
+    scroller.addEventListener("scroll", () => this._scheduleScroll(), { passive: true });
     scroller.addEventListener(
       "wheel",
       (e) => {
-        if (e.deltaY < 0 && this._distanceFromBottom() > this.stickThreshold * 0.25) {
-          this._captureAnchor();
+        if (e.deltaY < 0) {
+          this._wantAnchorOnScroll = true;
+          this._scheduleScroll();
         }
       },
       { passive: true },
@@ -299,7 +331,7 @@ export class NoeStreamScrollElement extends HTMLElement {
       this._scheduleTickRefresh();
     });
 
-    this._root.append(style, rail, tooltip, scroller, jumpBtn);
+    this._root.append(rail, tooltip, scroller, jumpBtn);
     this._els = {
       scroller,
       slot,
@@ -378,10 +410,18 @@ export class NoeStreamScrollElement extends HTMLElement {
       cancelAnimationFrame(this._syncRaf);
       this._syncRaf = 0;
     }
+    if (this._scrollRaf) {
+      cancelAnimationFrame(this._scrollRaf);
+      this._scrollRaf = 0;
+    }
     if (this._tickTimer) {
       clearTimeout(this._tickTimer);
       this._tickTimer = null;
     }
+    this._pendingAddedNodes.clear();
+    this._pendingRemovedNodes = false;
+    this._pendingAttrMutation = false;
+    this._wantAnchorOnScroll = false;
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
@@ -398,7 +438,7 @@ export class NoeStreamScrollElement extends HTMLElement {
       this._scheduleSync(true);
       this._scheduleTickRefresh();
     } else if (name === "stick-threshold" && this._connected) {
-      this._handleScroll();
+      this._scheduleScroll();
     }
   }
 
@@ -410,37 +450,23 @@ export class NoeStreamScrollElement extends HTMLElement {
   _attachObservers() {
     if (typeof MutationObserver !== "undefined" && !this._mutationObserver) {
       this._mutationObserver = new MutationObserver((mutations) => {
-        let addedRows = 0;
-        let tickRelevant = false;
         for (const m of mutations) {
           if (m.type === "childList") {
             if (m.addedNodes.length > 0) {
               for (const node of m.addedNodes) {
                 if (node.nodeType === 1) {
-                  addedRows++;
-                  this._observeElement(node);
-                  if (node.matches?.(HUMAN_SELECTOR) || node.querySelector?.(HUMAN_SELECTOR)) {
-                    tickRelevant = true;
-                  }
+                  this._pendingAddedNodes.add(node);
                 }
               }
             }
             if (m.removedNodes.length > 0) {
-              tickRelevant = true;
+              this._pendingRemovedNodes = true;
             }
           } else if (m.type === "attributes") {
-            tickRelevant = true;
+            this._pendingAttrMutation = true;
           }
         }
-
-        if (!this._stickToBottom && addedRows > 0) {
-          this._unreadCount += addedRows;
-          this._updateJumpButton();
-        }
         this._scheduleSync(false);
-        if (tickRelevant) {
-          this._scheduleTickRefresh();
-        }
       });
 
       this._mutationObserver.observe(this, {
@@ -456,7 +482,6 @@ export class NoeStreamScrollElement extends HTMLElement {
           "data-tick-label",
           "data-label",
           "data-timestamp",
-          "class",
         ],
       });
     }
@@ -472,6 +497,41 @@ export class NoeStreamScrollElement extends HTMLElement {
         this._scheduleTickRefresh();
       });
       this._resizeObserver.observe(this._els.scroller);
+    }
+  }
+
+  _flushPendingMutations() {
+    let addedRows = 0;
+    let tickRelevant = this._pendingRemovedNodes || this._pendingAttrMutation;
+    this._pendingRemovedNodes = false;
+    this._pendingAttrMutation = false;
+
+    if (this._pendingAddedNodes.size > 0) {
+      const nodes = this._pendingAddedNodes;
+      this._pendingAddedNodes = new Set();
+      for (const node of nodes) {
+        if (!node.isConnected) continue;
+        const parent = node.parentElement;
+        if (parent === this || parent?.parentElement === this) {
+          addedRows++;
+          this._observeElement(node);
+        }
+        if (!tickRelevant) {
+          if (
+            node.matches?.(HUMAN_SELECTOR) ||
+            (node.childElementCount > 0 && node.querySelector?.(HUMAN_SELECTOR))
+          ) {
+            tickRelevant = true;
+          }
+        }
+      }
+    }
+
+    if (!this._stickToBottom && addedRows > 0) {
+      this._unreadCount += addedRows;
+    }
+    if (tickRelevant) {
+      this._scheduleTickRefresh();
     }
   }
 
@@ -495,24 +555,26 @@ export class NoeStreamScrollElement extends HTMLElement {
     }
   }
 
-  _captureAnchor() {
+  _captureAnchor(containerRect = null, scrollTop = null) {
     const s = this._els.scroller;
-    const viewTop = s.scrollTop;
+    const sRect = containerRect ?? s.getBoundingClientRect();
+    const viewTop = scrollTop ?? s.scrollTop;
     const candidates = this._getMessageElements();
     for (const el of candidates) {
-      const top = this._offsetTopInScroller(el);
-      if (top + el.offsetHeight >= viewTop) {
-        this._pendingPrependAnchor = { el, top };
+      const eRect = el.getBoundingClientRect();
+      if (eRect.bottom >= sRect.top) {
+        this._pendingPrependAnchor = { el, top: eRect.top - sRect.top + viewTop };
         return;
       }
     }
     this._pendingPrependAnchor = null;
   }
 
-  _offsetTopInScroller(el) {
-    const sRect = this._els.scroller.getBoundingClientRect();
-    const eRect = el.getBoundingClientRect();
-    return eRect.top - sRect.top + this._els.scroller.scrollTop;
+  _offsetTopInScroller(el, containerRect = null, scrollTop = null) {
+    const s = this._els.scroller;
+    const sRect = containerRect ?? s.getBoundingClientRect();
+    const sTop = scrollTop ?? s.scrollTop;
+    return el.getBoundingClientRect().top - sRect.top + sTop;
   }
 
   _scheduleSync(forceBottom) {
@@ -521,39 +583,102 @@ export class NoeStreamScrollElement extends HTMLElement {
     this._syncRaf = requestAnimationFrame(() => {
       this._syncRaf = 0;
       if (!this._connected) return;
+      this._flushPendingMutations();
+
       const s = this._els.scroller;
+      // Read phase: gather all layout metrics before mutating scrollTop or DOM state.
+      const scrollHeight = s.scrollHeight;
+      const clientHeight = s.clientHeight;
+      const scrollTop = s.scrollTop;
+      let nextScrollTop = scrollTop;
+      let nextAnchorTop = null;
+
       if (this._stickToBottom) {
-        s.scrollTop = s.scrollHeight;
+        nextScrollTop = scrollHeight;
+      } else if (this._pendingPrependAnchor && this._pendingPrependAnchor.el.isConnected) {
+        const sRect = s.getBoundingClientRect();
+        const nextTop = this._offsetTopInScroller(this._pendingPrependAnchor.el, sRect, scrollTop);
+        const delta = nextTop - this._pendingPrependAnchor.top;
+        if (delta > 1) {
+          nextScrollTop = scrollTop + delta;
+        }
+        nextAnchorTop = nextTop;
+      }
+
+      // Write phase: apply scroll and UI updates with no subsequent layout reads.
+      if (this._stickToBottom) {
+        if (nextScrollTop !== scrollTop) s.scrollTop = nextScrollTop;
         this._unreadCount = 0;
         this._pendingPrependAnchor = null;
-      } else if (this._pendingPrependAnchor && this._pendingPrependAnchor.el.isConnected) {
-        const nextTop = this._offsetTopInScroller(this._pendingPrependAnchor.el);
-        const delta = nextTop - this._pendingPrependAnchor.top;
-        if (Math.abs(delta) > 1 && delta > 0) {
-          s.scrollTop += delta;
-        }
-        this._pendingPrependAnchor.top = this._offsetTopInScroller(this._pendingPrependAnchor.el);
+      } else if (nextAnchorTop !== null) {
+        if (nextScrollTop !== scrollTop) s.scrollTop = nextScrollTop;
+        this._pendingPrependAnchor.top = nextAnchorTop;
       }
-      this._lastScrollHeight = s.scrollHeight;
-      this._lastScrollTop = s.scrollTop;
-      this._updateJumpButton();
-      this._updateActiveTick();
+
+      const clampedTop = Math.min(nextScrollTop, Math.max(0, scrollHeight - clientHeight));
+      this._lastScrollHeight = scrollHeight;
+      this._lastScrollTop = clampedTop;
+      this._updateJumpButton(scrollHeight, clientHeight);
+      this._updateActiveTick(clampedTop, clientHeight, scrollHeight);
+    });
+  }
+
+  _scheduleScroll() {
+    if (this._scrollRaf) return;
+    this._scrollRaf = requestAnimationFrame(() => {
+      this._scrollRaf = 0;
+      if (!this._connected) return;
+      this._handleScroll();
     });
   }
 
   _handleScroll() {
     const s = this._els.scroller;
-    const dist = this._distanceFromBottom();
+    // Read phase: batch all geometry reads before DOM writes or event dispatch.
+    const scrollHeight = s.scrollHeight;
+    const clientHeight = s.clientHeight;
+    const scrollTop = s.scrollTop;
+    const dist = Math.max(0, scrollHeight - scrollTop - clientHeight);
+    const stickThreshold = this.stickThreshold;
     const prevStick = this._stickToBottom;
-    const nextStick = dist <= this.stickThreshold;
+    const nextStick = dist <= stickThreshold;
+    const scrolledUp = scrollTop < this._lastScrollTop;
+    const wantAnchor = this._wantAnchorOnScroll;
+    this._wantAnchorOnScroll = false;
 
+    if (!nextStick && (scrolledUp || (wantAnchor && dist > stickThreshold * 0.25))) {
+      const sRect = s.getBoundingClientRect();
+      this._captureAnchor(sRect, scrollTop);
+    }
+
+    let historyDetail = null;
+    if (
+      scrollTop <= this.topThreshold &&
+      scrolledUp &&
+      scrollHeight > clientHeight + 20
+    ) {
+      const now = Date.now();
+      if (now - this._lastHistoryEmit > HISTORY_COOLDOWN_MS) {
+        this._lastHistoryEmit = now;
+        const firstMsg = this._getMessageElements()[0];
+        historyDetail = {
+          threadId: this.threadId,
+          scrollTop,
+          firstMessageId: firstMsg?.id || firstMsg?.getAttribute("data-seq") || "",
+        };
+      }
+    }
+
+    // Write phase: update state, DOM classes, and dispatch events.
     this._stickToBottom = nextStick;
     if (nextStick) {
       this._unreadCount = 0;
       this._pendingPrependAnchor = null;
-    } else if (s.scrollTop < this._lastScrollTop) {
-      this._captureAnchor();
     }
+
+    this._lastScrollTop = scrollTop;
+    this._updateJumpButton(scrollHeight, clientHeight);
+    this._updateActiveTick(scrollTop, clientHeight, scrollHeight);
 
     if (prevStick !== nextStick) {
       this.dispatchEvent(
@@ -565,36 +690,21 @@ export class NoeStreamScrollElement extends HTMLElement {
       );
     }
 
-    if (
-      s.scrollTop <= this.topThreshold &&
-      s.scrollTop < this._lastScrollTop &&
-      s.scrollHeight > s.clientHeight + 20
-    ) {
-      const now = Date.now();
-      if (now - this._lastHistoryEmit > HISTORY_COOLDOWN_MS) {
-        this._lastHistoryEmit = now;
-        const firstMsg = this._getMessageElements()[0];
-        this.dispatchEvent(
-          new CustomEvent("noe-load-history", {
-            bubbles: true,
-            composed: true,
-            detail: {
-              threadId: this.threadId,
-              scrollTop: s.scrollTop,
-              firstMessageId: firstMsg?.id || firstMsg?.getAttribute("data-seq") || "",
-            },
-          }),
-        );
-      }
+    if (historyDetail) {
+      this.dispatchEvent(
+        new CustomEvent("noe-load-history", {
+          bubbles: true,
+          composed: true,
+          detail: historyDetail,
+        }),
+      );
     }
-
-    this._lastScrollTop = s.scrollTop;
-    this._updateJumpButton();
-    this._updateActiveTick();
   }
 
-  _updateJumpButton() {
-    const visible = !this._stickToBottom && this._els.scroller.scrollHeight > this._els.scroller.clientHeight + 8;
+  _updateJumpButton(scrollHeight = null, clientHeight = null) {
+    const sH = scrollHeight ?? this._els.scroller.scrollHeight;
+    const cH = clientHeight ?? this._els.scroller.clientHeight;
+    const visible = !this._stickToBottom && sH > cH + 8;
     this._els.jumpBtn.classList.toggle("is-visible", visible);
     const hasUnread = visible && this._unreadCount > 0;
     this._els.dot.hidden = !hasUnread;
@@ -656,13 +766,13 @@ export class NoeStreamScrollElement extends HTMLElement {
   }
 
   _refreshTicks() {
-    const rail = this._els.rail;
-    rail.replaceChildren();
-    this._tickEntries = [];
-    this._hideTooltip();
-
     const s = this._els.scroller;
+    // Read phase: measure scroller geometry once before building or mutating the ticks rail.
     const scrollH = Math.max(s.scrollHeight, 1);
+    const clientH = s.clientHeight;
+    const scrollTop = s.scrollTop;
+    let sRect = null;
+    const getScrollerRect = () => (sRect ??= s.getBoundingClientRect());
     const entries = [];
 
     if (Array.isArray(this._explicitTicks)) {
@@ -680,7 +790,7 @@ export class NoeStreamScrollElement extends HTMLElement {
           typeof tick.ratio === "number" && Number.isFinite(tick.ratio)
             ? Math.max(0, Math.min(1, tick.ratio))
             : target
-              ? Math.max(0, Math.min(1, this._offsetTopInScroller(target) / scrollH))
+              ? Math.max(0, Math.min(1, this._offsetTopInScroller(target, getScrollerRect(), scrollTop) / scrollH))
               : this._explicitTicks.length > 1
                 ? idx / (this._explicitTicks.length - 1)
                 : 0.5;
@@ -694,18 +804,28 @@ export class NoeStreamScrollElement extends HTMLElement {
       });
     } else {
       const nodes = Array.from(this.querySelectorAll(HUMAN_SELECTOR));
-      nodes.forEach((node) => {
-        const offset = this._offsetTopInScroller(node);
-        const ratio = Math.max(0, Math.min(1, offset / scrollH));
-        entries.push({
-          target: node,
-          id: node.id || node.getAttribute("data-message-id") || "",
-          label: summarizeSnippet(node),
-          timestamp: node.getAttribute("data-timestamp") || "",
-          ratio,
+      if (nodes.length > 0) {
+        const containerRect = getScrollerRect();
+        nodes.forEach((node) => {
+          const offset = this._offsetTopInScroller(node, containerRect, scrollTop);
+          const ratio = Math.max(0, Math.min(1, offset / scrollH));
+          entries.push({
+            target: node,
+            id: node.id || node.getAttribute("data-message-id") || "",
+            label: summarizeSnippet(node),
+            timestamp: node.getAttribute("data-timestamp") || "",
+            ratio,
+          });
         });
-      });
+      }
     }
+
+    // Write phase: single DocumentFragment insertion, zero follow-up layout reads.
+    const rail = this._els.rail;
+    const frag = document.createDocumentFragment();
+    this._tickEntries = [];
+    this._activeTickIdx = -1;
+    this._hideTooltip();
 
     entries.forEach((entry, idx) => {
       const pct = (entry.ratio * 96 + 2).toFixed(2);
@@ -740,18 +860,22 @@ export class NoeStreamScrollElement extends HTMLElement {
         );
       });
 
-      rail.append(btn);
+      frag.append(btn);
       this._tickEntries.push({ entry, btn });
     });
 
-    this._updateActiveTick();
+    rail.replaceChildren(frag);
+    this._updateActiveTick(scrollTop, clientH, scrollH);
   }
 
-  _updateActiveTick() {
+  _updateActiveTick(scrollTop = null, clientHeight = null, scrollHeight = null) {
     if (this._tickEntries.length === 0) return;
     const s = this._els.scroller;
-    const viewMid = s.scrollTop + s.clientHeight * 0.35;
-    const ratio = s.scrollHeight > 0 ? viewMid / s.scrollHeight : 0;
+    const sTop = scrollTop ?? s.scrollTop;
+    const cH = clientHeight ?? s.clientHeight;
+    const sH = scrollHeight ?? s.scrollHeight;
+    const viewMid = sTop + cH * 0.35;
+    const ratio = sH > 0 ? viewMid / sH : 0;
     let bestIdx = 0;
     let bestDiff = Infinity;
     this._tickEntries.forEach(({ entry }, idx) => {
