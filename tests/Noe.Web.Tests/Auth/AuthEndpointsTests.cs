@@ -217,4 +217,58 @@ public sealed class AuthEndpointsTests
         using var client = Client(app);
         Assert.Equal(HttpStatusCode.MisdirectedRequest, (await client.GetAsync("/auth/login")).StatusCode);
     }
+
+    [Theory]
+    [InlineData("abcdefghi")]
+    [InlineData("123456789")]
+    public async Task SetupRequiresOnlyHandleAndNineCharLettersOrNumbersPassword(string password)
+    {
+        await using var app = await StartAsync();
+        using var client = Client(app, csrf: false);
+        var page = await client.GetAsync("/auth/setup");
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("name=\"displayName\"", html);
+        Assert.DoesNotContain("name=\"workspace\"", html);
+        Assert.Contains("minlength=\"9\"", html);
+
+        var token = Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
+        client.DefaultRequestHeaders.Add("Cookie", Cookie(page, ".AspNetCore.Antiforgery"));
+
+        var tooShort = await client.PostAsync("/auth/setup", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["handle"] = "mario",
+            ["passphrase"] = password[..8],
+            ["__RequestVerificationToken"] = token,
+        }));
+        Assert.Equal(HttpStatusCode.BadRequest, tooShort.StatusCode);
+
+        var ok = await client.PostAsync("/auth/setup", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["handle"] = "mario",
+            ["passphrase"] = password,
+            ["__RequestVerificationToken"] = token,
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, ok.StatusCode);
+
+        var service = app.Services.GetRequiredService<IdentitySessionService>();
+        var issued = await service.OpenSessionByHandleWithTokenAsync("mario", password.AsMemory(), "test",
+            IdentityTokens.ComputeUserAgentDigest("test"), null, default);
+        Assert.True(issued.IsSuccess);
+        var actor = IdentitySessionService.ToPrincipal(issued.Value.Session);
+        var account = await service.GetUserAsync(actor, issued.Value.Session.UserId, default);
+        Assert.True(account.IsSuccess);
+        Assert.Equal("mario", account.Value.Handle);
+        Assert.Equal("mario", account.Value.DisplayName);
+
+        using var signed = Client(app, Cookie(ok, "__Host-noe_session"));
+        var defaultWsId = new WorkspaceId(await signed.GetStringAsync("/"));
+        var defaultWs = await service.GetWorkspaceAsync(actor, defaultWsId, default);
+        Assert.True(defaultWs.IsSuccess);
+        Assert.Equal("mario", defaultWs.Value.Name);
+
+        var inviteToken = (await service.CreateInviteAsync(actor, defaultWsId, WorkspaceRole.Collaborator, TimeSpan.FromMinutes(5), default)).Value.Token;
+        using var api = Client(app);
+        var inviteAccepted = await api.PostAsJsonAsync("/auth/invite", new { token = inviteToken, handle = "teammate", passphrase = password });
+        Assert.Equal(HttpStatusCode.Redirect, inviteAccepted.StatusCode);
+    }
 }

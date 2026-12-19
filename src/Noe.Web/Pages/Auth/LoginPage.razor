@@ -51,7 +51,7 @@
     }
     else if (Action == "step-up")
     {
-        <p>Enter your passphrase again to continue.</p>
+        <p>Enter your password again to continue.</p>
     }
     @if (Action == "workspaces")
     {
@@ -85,24 +85,12 @@
                            maxlength="32" minlength="2" spellcheck="false" />
                 </label>
             }
-            @if (NewAccount)
-            {
-                <label>Display name
-                    <input name="displayName" value="@DisplayName" required autocomplete="name" maxlength="64" />
-                </label>
-            }
-            @if (Action == "setup")
-            {
-                <label>Workspace name
-                    <input name="workspace" value="@Workspace" required autocomplete="organization" maxlength="80" />
-                </label>
-            }
-            <label>Passphrase
+            <label>Password
                 <input type="password" name="passphrase" autocomplete="@(NewAccount ? "new-password" : "current-password")"
-                       required minlength="@(NewAccount ? 12 : 1)" maxlength="1024" />
+                       required minlength="@(NewAccount ? 9 : 1)" maxlength="1024" />
                 @if (NewAccount)
                 {
-                    <small>Use at least 12 characters.</small>
+                    <small>Use at least 9 characters. Letters or numbers are fine.</small>
                 }
             </label>
             @if (Error is not null)
@@ -148,7 +136,7 @@
     {
         "setup" => "Create owner account",
         "invite" => "Accept invitation",
-        "step-up" => "Confirm passphrase",
+        "step-up" => "Confirm password",
         _ => "Sign in",
     };
 }

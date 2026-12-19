@@ -134,9 +134,11 @@ public static class NoeAuthEndpoints
         NoeResult<IssuedDeviceSession> issued;
         if (action is "setup" or "invite")
         {
+            var displayName = string.IsNullOrWhiteSpace(input.DisplayName) ? handle : input.DisplayName;
+            var workspace = string.IsNullOrWhiteSpace(input.Workspace) ? handle : input.Workspace;
             var account = action == "setup"
-                ? await identity.CreateFirstOwnerAsync(input.DisplayName ?? "", handle, input.Workspace ?? "", passphrase, ct)
-                : await identity.AcceptInviteAsync(input.Token ?? "", input.DisplayName ?? "", handle, passphrase, ct);
+                ? await identity.CreateFirstOwnerAsync(displayName, handle, workspace, passphrase, ct)
+                : await identity.AcceptInviteAsync(input.Token ?? "", displayName, handle, passphrase, ct);
             if (!account.IsSuccess)
                 return Error(account.Error);
             issued = await identity.OpenSessionWithTokenAsync(account.Value.UserId, passphrase, device, agent, null, ct);

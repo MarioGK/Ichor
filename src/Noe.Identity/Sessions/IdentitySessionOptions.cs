@@ -31,7 +31,7 @@ public sealed class IdentitySessionOptions
     public int PassphraseIterations { get; set; } = PassphraseVerifier.DefaultIterations;
 
     /// <summary>Minimum passphrase length in characters.</summary>
-    public int MinPassphraseLength { get; set; } = 12;
+    public int MinPassphraseLength { get; set; } = 9;
 
     /// <summary>Reject a session presented with a different <c>User-Agent</c> digest than it was issued to.</summary>
     public bool BindUserAgent { get; set; } = true;
