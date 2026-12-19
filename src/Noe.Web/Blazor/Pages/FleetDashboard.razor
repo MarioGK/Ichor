@@ -13,7 +13,7 @@
     <header class="noe-fleet__head">
         <div>
             <h1>Fleet &amp; Spend</h1>
-            <p class="noe-muted">Live server utilization, active agent threads, and multi-tool AI spend across the mesh.</p>
+            <p class="noe-muted">Server load and AI usage across your workspace.</p>
         </div>
         <div class="noe-fleet__actions">
             <span class="noe-blz-live" data-live="@(_realtimeConnected ? "on" : "off")"
@@ -43,10 +43,19 @@
             <strong class="noe-fleet__kpival noe-blz-mono noe-num">@Usd(_snapshot.TodaySpendUsd)</strong>
             <span class="noe-fleet__kpisub noe-blz-mono noe-num">@_snapshot.SpendByTool.Count tools tracked</span>
         </article>
-        <article class="noe-fleet__kpi" data-kpi="@(_snapshot.Live is null ? "thirty-day-spend" : "month-spend")">
-            <span class="noe-label">@(_snapshot.Live is null ? "30-Day Spend" : "Spend this month")</span>
-            <strong class="noe-fleet__kpival noe-blz-mono noe-num">@Usd(_snapshot.ThirtyDaySpendUsd)</strong>
-            <span class="noe-fleet__kpisub noe-blz-mono noe-num">@(_snapshot.Live is null ? "" : "All time · ")@CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</span>
+        <article class="noe-fleet__kpi" data-kpi="thirty-day-spend">
+            <span class="noe-label">30-Day Spend</span>
+            <strong class="noe-fleet__kpival noe-blz-mono noe-num">@(_snapshot.Live is not null && _snapshot.Trend is not { Count: > 0 } ? "—" : Usd(_snapshot.ThirtyDaySpendUsd))</strong>
+            <span class="noe-fleet__kpisub noe-blz-mono noe-num">
+                @if (_snapshot.Live is { } live)
+                {
+                    <span>Spend this month · @Usd(live.TotalMonthUsd)</span>
+                }
+                else
+                {
+                    <span>@CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</span>
+                }
+            </span>
         </article>
         <article class="noe-fleet__kpi" data-kpi="running-threads">
             <span class="noe-label">Running Threads</span>
@@ -156,16 +165,18 @@
 
     <section class="noe-fleet__section" aria-labelledby="noe-fleet-spend-heading">
         <div class="noe-fleet__sectionhead">
-            <h2 id="noe-fleet-spend-heading">Multi-Tool Cost &amp; Spend</h2>
-            <span class="noe-faint noe-blz-mono noe-num">Agent37 · T3 Code · Noe · OpenCode · Claude · Codex · Antigravity · Gemini</span>
+            <h2 id="noe-fleet-spend-heading">Multi-Tool Spend Breakdown</h2>
+            <span class="noe-faint noe-blz-mono noe-num">@(_snapshot.Live is null ? "30 days" : "All time") · @CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</span>
         </div>
 
-        @if (_snapshot.Live?.DailyTrendUsd is { Count: > 0 } trend)
+        @if (_snapshot.Trend is { Count: > 0 } trend)
         {
             var peak = trend.Max(point => point.CostUsd);
-            <figure class="noe-card" data-fleet-trend>
-                <figcaption class="noe-card__title">Daily spend · last 30 days (UTC)</figcaption>
-                <svg width="100%" height="56" viewBox="0 0 @(trend.Count * 10) 50" preserveAspectRatio="none"
+            <figure class="noe-card noe-fleet__trend" data-fleet-trend>
+                <figcaption class="noe-card__title">Daily spend · last 30 days (UTC)
+                    <span class="noe-blz-mono">Peak @Usd(peak)</span>
+                </figcaption>
+                <svg width="100%" height="96" viewBox="0 0 @(trend.Count * 10) 50" preserveAspectRatio="none"
                      role="img" aria-label="Daily spend in USD over the last 30 days">
                     @for (var i = 0; i < trend.Count; i++)
                     {
@@ -176,130 +187,95 @@
                         </rect>
                     }
                 </svg>
+                <div class="noe-fleet__axis noe-blz-mono">
+                    <span>@trend[0].DateUtc.ToString("MMM d", CultureInfo.InvariantCulture)</span>
+                    <span>@trend[^1].DateUtc.ToString("MMM d", CultureInfo.InvariantCulture)</span>
+                </div>
             </figure>
         }
 
         <div class="noe-fleet__spendgrid">
-            <article class="noe-card" data-fleet-spend-tools>
-                <header class="noe-card__header">
-                    <div>
-                        <h3 class="noe-card__title">Spend by Tool / Source</h3>
-                        <p class="noe-card__subtitle">@(_snapshot.Live is null ? "30-day spend share by tool." : "Share of this month’s spend by tool.")</p>
-                    </div>
-                </header>
-
-                @if (_snapshot.SpendByTool.Count == 0)
-                {
-                    <p class="noe-faint">No tool spend recorded yet.</p>
-                }
-                else
-                {
-                    var totalToolSpend = Math.Max(0.01m, _snapshot.SpendByTool.Sum(static t => t.ThirtyDayUsd));
-                    <ul class="noe-fleet__hbars" role="list">
-                        @foreach (var row in _snapshot.SpendByTool.OrderByDescending(static t => t.ThirtyDayUsd))
-                        {
-                            var sharePct = ClampPercent((double)(row.ThirtyDayUsd / totalToolSpend * 100m));
-                            var toolKey = NormalizeToolKey(row.Tool);
-                            <li class="noe-fleet__hbarrow" data-tool="@toolKey" @key="row.Tool">
-                                <div class="noe-fleet__hbarhead">
-                                    <span class="noe-fleet__hbarname">
-                                        <span class="noe-fleet__hbardot" data-tool="@toolKey" aria-hidden="true"></span>
-                                        @row.Tool
-                                    </span>
-                                    <span class="noe-blz-mono noe-num">
-                                        @Usd(row.ThirtyDayUsd) <span class="noe-faint">(@sharePct.ToString("0.0", CultureInfo.InvariantCulture)%)</span>
-                                    </span>
-                                </div>
-                                <div class="noe-fleet__hbartrack" role="progressbar"
-                                     aria-label="@($"{row.Tool} {PeriodLabel} spend share")"
-                                     aria-valuemin="0" aria-valuemax="100" aria-valuenow="@((int)Math.Round(sharePct))">
-                                    <span class="noe-fleet__hbarfill" data-tool="@toolKey"
-                                          style="@($"width:{sharePct.ToString("0.#", CultureInfo.InvariantCulture)}%")"></span>
-                                </div>
-                            </li>
-                        }
-                    </ul>
-
-                    <div class="noe-table-wrap">
-                        <table class="noe-table noe-table--compact">
-                            <thead>
-                                <tr>
-                                    <th scope="col">Tool</th>
-                                    <th scope="col" class="is-num">Today</th>
-                                    <th scope="col" class="is-num">@PeriodLabel</th>
-                                    <th scope="col" class="is-num">Requests</th>
-                                    <th scope="col" class="is-num">Tokens</th>
-                                </tr>
-                            </thead>
+            @foreach (var group in SpendGroups())
+            {
+                var total = group.Rows.Sum(row => row.Amount);
+                <article class="noe-card" data-fleet-spend-tools="@group.Tools" data-fleet-spend-models="@(!group.Tools)">
+                    <header>
+                        <h3 class="noe-card__title">@group.Title</h3>
+                        <p class="noe-card__subtitle">@PeriodLabel spend share in USD</p>
+                    </header>
+                    @if (group.Rows.Length == 0)
+                    {
+                        <p class="noe-muted">@(group.Tools
+                            ? "Log a charge from Agent 37, T3 Code or a CLI below. Noe usage appears automatically."
+                            : "Provider totals appear after the first charge.")</p>
+                    }
+                    else
+                    {
+                        <table class="noe-fleet__ledger" aria-label="@group.Title">
                             <tbody>
-                                @foreach (var row in _snapshot.SpendByTool.OrderByDescending(static t => t.ThirtyDayUsd))
+                                @foreach (var row in group.Rows.OrderByDescending(row => row.Amount))
                                 {
-                                    <tr>
-                                        <td><strong>@row.Tool</strong></td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@Usd(row.TodayUsd)</td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@Usd(row.ThirtyDayUsd)</td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@row.Requests.ToString("N0", CultureInfo.InvariantCulture)</td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@CompactTokens(row.TotalTokens)</td>
+                                    var share = total > 0 ? row.Amount / total * 100 : 0;
+                                    var key = NormalizeToolKey(row.Name);
+                                    <tr class="noe-fleet__entry" data-tool="@(group.Tools ? key : null)">
+                                        @if (group.Tools)
+                                        {
+                                            <td class="noe-fleet__source">
+                                                <span class="noe-fleet__hbardot" data-tool="@key" aria-hidden="true"></span>
+                                                @if (ToolLabel(row.Name) is { } label)
+                                                {
+                                                    <span>@label</span>
+                                                    <span class="noe-sr-only">Source ID <strong>@row.Name</strong></span>
+                                                }
+                                                else
+                                                {
+                                                    <strong>@row.Name</strong>
+                                                }
+                                            </td>
+                                        }
+                                        else
+                                        {
+                                            <td class="noe-fleet__provider">@row.Name</td>
+                                            <td class="noe-fleet__model noe-blz-mono">@row.Model</td>
+                                        }
+                                        <td class="is-num is-mono noe-blz-mono noe-num">
+                                            @Usd(row.Amount) <span class="noe-muted">@share.ToString("0.#", CultureInfo.InvariantCulture)%</span>
+                                        </td>
+                                        <td class="noe-fleet__hbartrack" role="progressbar" aria-label="@($"{row.Name} {PeriodLabel} spend share")"
+                                            aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Math.Round(share)">
+                                            <span class="noe-fleet__hbarfill" data-tool="@key" style="@($"width:{share.ToString("0.##", CultureInfo.InvariantCulture)}%")"></span>
+                                        </td>
+                                        <td class="noe-fleet__detail">
+                                            @if (row.Today is { } today)
+                                            {
+                                                <span>Today <b>@Usd(today)</b></span>
+                                            }
+                                            @if (row.Lifetime is { } lifetime)
+                                            {
+                                                <span>All time <b>@lifetime.ToString("N2", CultureInfo.InvariantCulture) USD</b></span>
+                                            }
+                                            <span><b>@CompactTokens(row.Tokens)</b> tokens</span>
+                                            <span><b>@row.Requests.ToString("N0", CultureInfo.InvariantCulture)</b> reqs</span>
+                                        </td>
                                     </tr>
                                 }
                             </tbody>
                         </table>
-                    </div>
-                }
-            </article>
-
-            <article class="noe-card" data-fleet-spend-models>
-                <header class="noe-card__header">
-                    <div>
-                        <h3 class="noe-card__title">Spend by Provider &amp; Model</h3>
-                        <p class="noe-card__subtitle">@(_snapshot.Live is null ? "30-day spend per model." : "Spend this month by provider.")</p>
-                    </div>
-                </header>
-
-                @if (_snapshot.SpendByModel.Count == 0)
-                {
-                    <p class="noe-faint">No provider/model spend recorded yet.</p>
-                }
-                else
-                {
-                    <div class="noe-table-wrap">
-                        <table class="noe-table noe-table--compact">
-                            <thead>
-                                <tr>
-                                    <th scope="col">Provider</th>
-                                    <th scope="col">Model</th>
-                                    <th scope="col" class="is-num">Requests</th>
-                                    <th scope="col" class="is-num">Tokens</th>
-                                    <th scope="col" class="is-num">@PeriodLabel USD</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var model in _snapshot.SpendByModel.OrderByDescending(static m => m.CostUsd))
-                                {
-                                    <tr>
-                                        <td class="is-mono noe-blz-mono">@model.Provider</td>
-                                        <td class="is-mono noe-blz-mono">@model.Model</td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@model.Requests.ToString("N0", CultureInfo.InvariantCulture)</td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@CompactTokens(model.TotalTokens)</td>
-                                        <td class="is-num is-mono noe-blz-mono noe-num">@Usd(model.CostUsd)</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                }
-            </article>
+                    }
+                </article>
+            }
         </div>
     </section>
 
     <section class="noe-fleet__section" aria-labelledby="noe-fleet-log-heading">
-        <article class="noe-card noe-fleet__logform">
-            <header class="noe-card__header">
-                <div>
-                    <h2 id="noe-fleet-log-heading" class="noe-card__title">Log External Spend</h2>
-                    <p class="noe-card__subtitle">Record Agent37, T3 Code, OpenCode, or external CLI usage via <span class="noe-blz-mono">POST /api/fleet/spend</span>.</p>
-                </div>
-            </header>
+        <details class="noe-card noe-fleet__logform">
+            <summary id="noe-fleet-log-heading">Log / Ingest Spend</summary>
+            <h2 class="noe-card__title">Log External Spend</h2>
+            <p class="noe-card__subtitle">Send one charge per request to <code>POST /api/fleet/spend</code>.
+                Use your Noe origin and an authenticated owner or collaborator cookie file. Set source to agent37 or t3-code.</p>
+            <pre class="noe-blz-mono">@SpendExample</pre>
+            <p class="noe-card__subtitle">For local collection, append one JSON object per line to a JSONL file in
+                <code>fleet-feeds</code> under the data directory. Use only one ingestion method per charge.</p>
 
             <form data-fleet-spend-form @onsubmit="SubmitSpendAsync" @onsubmit:preventDefault>
                 <div class="noe-fleet__formgrid">
@@ -355,7 +331,7 @@
                     </button>
                 </div>
             </form>
-        </article>
+        </details>
     </section>
 </div>
 
@@ -381,6 +357,30 @@
     {
         NoeStateArea.Shell,
         NoeStateArea.Connection
+    };
+
+    private const string SpendExample = """
+        curl --fail --cookie "$NOE_COOKIE_FILE" "$NOE_ORIGIN/api/fleet/spend" \
+          -H "Origin: $NOE_ORIGIN" -H 'X-Noe-Csrf: 1' -H 'Content-Type: application/json' \
+          --data '{"source":"agent37","provider":"anthropic","model":"claude-opus-4-6","costUsd":0.42,"inputTokens":1200,"outputTokens":320,"projectSlug":null,"threadRef":null,"occurredAtUtc":null}'
+        """;
+
+    private sealed record SpendRow(string Name, string? Model, decimal Amount, decimal? Today,
+        decimal? Lifetime, long Tokens, long Requests);
+
+    private IEnumerable<(bool Tools, string Title, SpendRow[] Rows)> SpendGroups()
+    {
+        yield return (true, "Spend by Tool / Source", _snapshot.SpendByTool.Select(row =>
+            new SpendRow(row.Tool, null, row.ThirtyDayUsd, row.TodayUsd, row.LifetimeUsd, row.TotalTokens, row.Requests)).ToArray());
+        yield return (false, "Spend by Provider & Model", _snapshot.SpendByModel.Select(row =>
+            new SpendRow(row.Provider, row.Model, row.CostUsd, row.TodayUsd, row.LifetimeUsd, row.TotalTokens, row.Requests)).ToArray());
+    }
+
+    private static string? ToolLabel(string source) => NormalizeToolKey(source) switch
+    {
+        "agent37" or "agent-37" => "Agent 37",
+        "t3code" or "t3-code" => "T3 Code",
+        var key => KnownTools.FirstOrDefault(tool => NormalizeToolKey(tool) == key && source != tool)
     };
 
     private string PeriodLabel => _snapshot.Live is null ? "30-Day" : "Month to date";
@@ -683,7 +683,7 @@
         var requests = Math.Max(1, draft.Requests);
 
         var tools = _snapshot.SpendByTool.ToList();
-        var toolIdx = tools.FindIndex(t => string.Equals(t.Tool, toolName, StringComparison.OrdinalIgnoreCase));
+        var toolIdx = tools.FindIndex(t => NormalizeToolKey(t.Tool) == NormalizeToolKey(toolName));
         if (toolIdx >= 0)
         {
             var cur = tools[toolIdx];
@@ -691,6 +691,7 @@
             {
                 TodayUsd = cur.TodayUsd + draft.CostUsd,
                 ThirtyDayUsd = cur.ThirtyDayUsd + draft.CostUsd,
+                LifetimeUsd = cur.LifetimeUsd + draft.CostUsd,
                 Requests = cur.Requests + requests,
                 TotalTokens = cur.TotalTokens + tokens
             };
@@ -711,6 +712,8 @@
             {
                 Requests = cur.Requests + requests,
                 TotalTokens = cur.TotalTokens + tokens,
+                TodayUsd = cur.TodayUsd + draft.CostUsd,
+                LifetimeUsd = cur.LifetimeUsd + draft.CostUsd,
                 CostUsd = cur.CostUsd + draft.CostUsd
             };
         }
@@ -724,6 +727,9 @@
             CapturedAt = DateTimeOffset.UtcNow,
             TodaySpendUsd = _snapshot.TodaySpendUsd + draft.CostUsd,
             ThirtyDaySpendUsd = _snapshot.ThirtyDaySpendUsd + draft.CostUsd,
+            Live = _snapshot.Live is { } live ? live with { TotalMonthUsd = live.TotalMonthUsd + draft.CostUsd } : null,
+            Trend = _snapshot.Trend?.Select((p, i) => i == _snapshot.Trend.Count - 1
+                ? p with { CostUsd = p.CostUsd + draft.CostUsd } : p).ToArray(),
             SpendByTool = tools,
             SpendByModel = models
         };
@@ -835,7 +841,7 @@
     };
 
     public static FleetSnapshotView FromSnapshot(FleetSnapshotDto snapshot) => new(
-        snapshot.GeneratedAtUtc, snapshot.TotalTodayUsd, snapshot.TotalMonthUsd,
+        snapshot.GeneratedAtUtc, snapshot.TotalTodayUsd, snapshot.DailyTrendUsd?.Sum(p => p.CostUsd) ?? 0m,
         snapshot.TotalRunningThreads, snapshot.TotalOnlineNodes,
         snapshot.Nodes.Select(n => new FleetServerView(n.NodeId, n.Hostname, n.Role,
             n.Online ? "online" : "offline", FormatUptimeSeconds(n.UptimeSeconds),
@@ -845,10 +851,11 @@
             n.DiskUsedGb, n.DiskTotalGb, n.DiskTotalGb > 0 ? 100d * n.DiskUsedGb / n.DiskTotalGb : 0,
             n.Load1m)).ToArray(),
         snapshot.SpendBySource.Select(s => new FleetToolSpendView(s.Source, s.TodayUsd, s.MonthUsd,
-            s.RequestCount, s.InputTokens + s.OutputTokens)).ToArray(),
+            s.RequestCount, s.InputTokens + s.OutputTokens, s.TotalUsd)).ToArray(),
         snapshot.SpendByProvider.Select(s => new FleetModelSpendView(s.Provider, s.Model,
-            s.RequestCount, s.InputTokens + s.OutputTokens, s.MonthUsd)).ToArray())
+            s.RequestCount, s.InputTokens + s.OutputTokens, s.MonthUsd, s.TodayUsd, s.TotalUsd)).ToArray())
     {
+        Trend = snapshot.DailyTrendUsd,
         Live = snapshot
     };
 
@@ -1119,7 +1126,29 @@
             servers.Count(static s => s.IsOnline),
             servers,
             tools,
-            models);
+            models)
+        {
+            Trend = PreviewTrend(now, tools)
+        };
+    }
+
+    private static DailySpendPointDto[] PreviewTrend(DateTimeOffset now, IReadOnlyList<FleetToolSpendView> tools)
+    {
+        // Only the labeled preview uses sample history. Keep it consistent with both preview KPIs.
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var remaining = tools.Sum(t => t.ThirtyDayUsd - t.TodayUsd);
+        var weights = Enumerable.Range(1, 29).Select(i => 12 + i * 17 % 31).ToArray();
+        int sum = weights.Sum();
+        var days = new DailySpendPointDto[30];
+        for (int i = 0; i < weights.Length; i++)
+        {
+            var cost = decimal.Round(remaining * weights[i] / sum, 2);
+            days[i] = new(today.AddDays(i - 29), cost);
+            remaining -= cost;
+            sum -= weights[i];
+        }
+        days[^1] = new(today, tools.Sum(t => t.TodayUsd));
+        return days;
     }
 
     protected override async ValueTask DisposeCoreAsync()
@@ -1379,6 +1408,7 @@
         IReadOnlyList<FleetToolSpendView> SpendByTool,
         IReadOnlyList<FleetModelSpendView> SpendByModel)
     {
+        public IReadOnlyList<DailySpendPointDto>? Trend { get; init; }
         public FleetSnapshotDto? Live { get; init; }
     }
 
@@ -1415,14 +1445,17 @@
         decimal TodayUsd,
         decimal ThirtyDayUsd,
         long Requests,
-        long TotalTokens);
+        long TotalTokens,
+        decimal? LifetimeUsd = null);
 
     public sealed record FleetModelSpendView(
         string Provider,
         string Model,
         long Requests,
         long TotalTokens,
-        decimal CostUsd);
+        decimal CostUsd,
+        decimal? TodayUsd = null,
+        decimal? LifetimeUsd = null);
 
     public sealed class FleetSpendLogDraft
     {
