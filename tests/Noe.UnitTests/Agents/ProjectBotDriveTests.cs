@@ -107,6 +107,24 @@ public sealed class ProjectBotDriveTests : IDisposable
         Assert.Equal("Updated bot scope.", after.Content);
     }
 
+    [Theory]
+    [InlineData("violet", "cobalt", "#588bff")]
+    [InlineData(" --noe-accent-Violet ", "cobalt", "#588bff")]
+    [InlineData("#7C5CFF", "cobalt", "#588bff")]
+    [InlineData("#5e3be0", "cobalt", "#588bff")]
+    [InlineData("fuchsia", "coral", "#ff795f")]
+    [InlineData("--noe-accent-fuchsia", "coral", "#ff795f")]
+    [InlineData("#e879f9", "coral", "#ff795f")]
+    [InlineData("#9619a3", "coral", "#ff795f")]
+    public void OledAccentPalette_NormalizesLegacyColors(string legacy, string name, string hex)
+    {
+        Assert.True(OledAccentPalette.TryNormalizeOrDefault(new ProjectId("proj-alpha"), legacy, out var token));
+        Assert.Equal($"--noe-accent-{name}", token);
+        Assert.True(OledAccentPalette.TryResolve(token, out var entry));
+        Assert.Equal(hex, entry?.Hex);
+        Assert.Equal("#000000", entry?.ContrastHex);
+    }
+
     [Fact]
     public void OledAccentPalette_MatchesTokensCssAndIsDeterministic()
     {
