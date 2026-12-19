@@ -91,34 +91,37 @@ internal static class ModelFamilies
 {
     public static ModelFamily Classify(ModelRef model)
     {
-        var bare = model.BareId.ToLowerInvariant();
-        if (model.Id.Contains("fireworks/", StringComparison.OrdinalIgnoreCase)
-            && bare.Contains("ember", StringComparison.Ordinal))
+        var id = model.Id.AsSpan();
+        var slash = id.IndexOf('/');
+        var bare = slash > 0 ? id[(slash + 1)..] : id;
+
+        if (id.Contains("fireworks/", StringComparison.OrdinalIgnoreCase)
+            && bare.Contains("ember", StringComparison.OrdinalIgnoreCase))
         {
             return ModelFamily.FireworksEmber;
         }
 
-        if (bare.StartsWith("muse-ember", StringComparison.Ordinal))
+        if (bare.StartsWith("muse-ember", StringComparison.OrdinalIgnoreCase))
         {
             return ModelFamily.MuseEmber;
         }
 
-        if (bare.StartsWith("deepseek", StringComparison.Ordinal))
+        if (bare.StartsWith("deepseek", StringComparison.OrdinalIgnoreCase))
         {
-            return bare.Contains("pro", StringComparison.Ordinal) ? ModelFamily.DeepSeekPro : ModelFamily.DeepSeekFlash;
+            return bare.Contains("pro", StringComparison.OrdinalIgnoreCase) ? ModelFamily.DeepSeekPro : ModelFamily.DeepSeekFlash;
         }
 
-        if (bare.StartsWith("gpt-", StringComparison.Ordinal))
+        if (bare.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
         {
             return ModelFamily.Gpt;
         }
 
-        if (bare.StartsWith("claude-", StringComparison.Ordinal))
+        if (bare.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
         {
             return ModelFamily.Claude;
         }
 
-        return bare.StartsWith("gemini-", StringComparison.Ordinal) ? ModelFamily.Gemini : ModelFamily.Unknown;
+        return bare.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase) ? ModelFamily.Gemini : ModelFamily.Unknown;
     }
 }
 

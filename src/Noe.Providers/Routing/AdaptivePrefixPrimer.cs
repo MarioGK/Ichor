@@ -171,7 +171,7 @@ public sealed class AdaptivePrefixPrimer
 
             var reason = state.Primed.Count == 0
                 ? "no measurements yet; priming trial"
-                : $"measured net savings {Fmt(state.Primed.Sum())} miss-token equivalents over {state.Primed.Count} fan-out(s)";
+                : $"measured net savings {Fmt(state.Primed.Sum)} miss-token equivalents over {state.Primed.Count} fan-out(s)";
             return Prime(key, reason);
         }
 
@@ -202,13 +202,13 @@ public sealed class AdaptivePrefixPrimer
             {
                 if (siblingPrompt > 0)
                 {
-                    Push(state.Baseline, (double)observation.SiblingCacheHitTokens / siblingPrompt, Options.BaselineWindowSize);
+                    state.Baseline.Push((double)observation.SiblingCacheHitTokens / siblingPrompt, Options.BaselineWindowSize);
                 }
 
                 return 0;
             }
 
-            var baselineRatio = state.Baseline.Count == 0 ? 0 : state.Baseline.Average();
+            var baselineRatio = state.Baseline.Average;
             var extraHits = observation.SiblingCacheHitTokens - (baselineRatio * siblingPrompt);
             var gross = extraHits * (1 - Options.CacheHitPriceRatio);
             var primerCost = observation.PrimerCacheMissTokens
@@ -216,8 +216,8 @@ public sealed class AdaptivePrefixPrimer
                              + (observation.PrimerOutputTokens * Options.OutputPriceRatio);
             var net = gross - primerCost;
 
-            Push(state.Primed, net, Options.WindowSize);
-            var windowNet = state.Primed.Sum();
+            state.Primed.Push(net, Options.WindowSize);
+            var windowNet = state.Primed.Sum;
             if (state.DisabledUntil is null && state.Primed.Count >= Options.MinSamplesBeforeDisable && windowNet < 0)
             {
                 state.DisabledUntil = _time.GetUtcNow() + Options.CoolDown;
@@ -240,8 +240,8 @@ public sealed class AdaptivePrefixPrimer
                 Enabled: !disabled,
                 DisabledUntil: disabled ? state.DisabledUntil : null,
                 PrimedSamples: state.Primed.Count,
-                NetSavingsMissTokenEquivalents: state.Primed.Sum(),
-                BaselineHitRatio: state.Baseline.Count == 0 ? null : state.Baseline.Average());
+                NetSavingsMissTokenEquivalents: state.Primed.Sum,
+                BaselineHitRatio: state.Baseline.Count == 0 ? null : state.Baseline.Average);
         }
     }
 
@@ -256,22 +256,66 @@ public sealed class AdaptivePrefixPrimer
         return state;
     }
 
-    private static void Push(Queue<double> queue, double value, int capacity)
+    private static string Fmt(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private sealed class RollingWindow
     {
-        queue.Enqueue(value);
-        while (queue.Count > capacity)
+        private const int RecomputeInterval = 64;
+
+        private readonly Queue<double> _values = new();
+        private double _sum;
+        private int _evictionsSinceRecompute;
+
+        public int Count => _values.Count;
+
+        public double Sum => _sum;
+
+        public double Average => _values.Count == 0 ? 0d : _sum / _values.Count;
+
+        public void Push(double value, int capacity)
         {
-            queue.Dequeue();
+            _values.Enqueue(value);
+            _sum += value;
+            var evicted = false;
+            while (_values.Count > capacity)
+            {
+                _sum -= _values.Dequeue();
+                _evictionsSinceRecompute++;
+                evicted = true;
+            }
+
+            if ((evicted && (_values.Count == 0 || _evictionsSinceRecompute >= RecomputeInterval))
+                || !double.IsFinite(_sum))
+            {
+                RecomputeSum();
+            }
+        }
+
+        public void Clear()
+        {
+            _values.Clear();
+            _sum = 0d;
+            _evictionsSinceRecompute = 0;
+        }
+
+        private void RecomputeSum()
+        {
+            var sum = 0d;
+            foreach (var v in _values)
+            {
+                sum += v;
+            }
+
+            _sum = sum;
+            _evictionsSinceRecompute = 0;
         }
     }
 
-    private static string Fmt(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
-
     private sealed class State
     {
-        public Queue<double> Primed { get; } = new();
+        public RollingWindow Primed { get; } = new();
 
-        public Queue<double> Baseline { get; } = new();
+        public RollingWindow Baseline { get; } = new();
 
         public DateTimeOffset? DisabledUntil { get; set; }
 

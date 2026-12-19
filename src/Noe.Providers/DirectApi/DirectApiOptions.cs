@@ -1,3 +1,4 @@
+using System.Net;
 using Noe.Primitives;
 using Noe.Providers.Profiles;
 using Noe.Providers.Routing;
@@ -63,11 +64,18 @@ public sealed record DirectApiOptions
     /// <summary>Optional effective date for wire-profile and pricing lookup (defaults to <c>TimeProvider</c> UTC date).</summary>
     public DateOnly? EffectiveDate { get; init; }
 
-    /// <summary>Creates a hardened HTTP handler that never follows redirects (prevents auth header leakage and SSRF).</summary>
+    /// <summary>
+    /// Creates a hardened HTTP handler that never follows redirects (prevents auth header leakage and SSRF)
+    /// and is tuned for concurrent HTTP/2 streaming SSE traffic.
+    /// </summary>
     public static SocketsHttpHandler CreateNoRedirectHandler() => new()
     {
         AllowAutoRedirect = false,
         UseCookies = false,
+        EnableMultipleHttp2Connections = true,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Brotli | DecompressionMethods.Deflate,
     };
 
     public override string ToString() =>

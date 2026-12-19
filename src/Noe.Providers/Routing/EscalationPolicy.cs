@@ -72,33 +72,33 @@ public sealed class EscalationPolicy(EscalationOptions? options = null)
             return EscalationVerdict.Stay;
         }
 
-        var reasons = ImmutableArray.CreateBuilder<string>();
+        ImmutableArray<string>.Builder? reasons = null;
         if (signals.ConsecutiveFailures >= Options.FailureThreshold)
         {
-            reasons.Add($"(a) {signals.ConsecutiveFailures} consecutive failures ≥ {Options.FailureThreshold}");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add($"(a) {signals.ConsecutiveFailures} consecutive failures ≥ {Options.FailureThreshold}");
         }
 
         if (signals.MaxReturns > 0 && signals.ReworkRound >= signals.MaxReturns - 1)
         {
-            reasons.Add($"(b) rework round {signals.ReworkRound} ≥ maxReturns − 1 ({signals.MaxReturns - 1})");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add($"(b) rework round {signals.ReworkRound} ≥ maxReturns − 1 ({signals.MaxReturns - 1})");
         }
 
         if (signals.TouchesProtectedOrSecurityPaths)
         {
-            reasons.Add("(c) touches protected or security-sensitive paths");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add("(c) touches protected or security-sensitive paths");
         }
 
         if (signals.CrossRepoArchitecture)
         {
-            reasons.Add("(d) cross-repo architecture change");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add("(d) cross-repo architecture change");
         }
 
         if (signals.ExplicitEscalationRequested)
         {
-            reasons.Add("(e) escalation explicitly requested");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add("(e) escalation explicitly requested");
         }
 
-        return reasons.Count == 0
+        return reasons is null
             ? EscalationVerdict.Stay
             : new EscalationVerdict(
                 EscalationKind.EscalateToFrontier,
@@ -116,18 +116,18 @@ public sealed class EscalationPolicy(EscalationOptions? options = null)
             return EscalationVerdict.Stay;
         }
 
-        var reasons = ImmutableArray.CreateBuilder<string>();
+        ImmutableArray<string>.Builder? reasons = null;
         if (quota.RequestsLastMinute >= Options.EmberRequestsPerMinute)
         {
-            reasons.Add($"(f) Ember RPM cap hit: {quota.RequestsLastMinute}/{Options.EmberRequestsPerMinute}");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add($"(f) Ember RPM cap hit: {quota.RequestsLastMinute}/{Options.EmberRequestsPerMinute}");
         }
 
         if (quota.TokensLastMinute + Math.Max(0, estimatedRequestTokens) > Options.EmberTokensPerMinute)
         {
-            reasons.Add($"(f) Ember TPM cap hit: {quota.TokensLastMinute + Math.Max(0, estimatedRequestTokens)}/{Options.EmberTokensPerMinute}");
+            (reasons ??= ImmutableArray.CreateBuilder<string>()).Add($"(f) Ember TPM cap hit: {quota.TokensLastMinute + Math.Max(0, estimatedRequestTokens)}/{Options.EmberTokensPerMinute}");
         }
 
-        return reasons.Count == 0
+        return reasons is null
             ? EscalationVerdict.Stay
             : new EscalationVerdict(EscalationKind.OverflowToFlash, null, KnownModels.DeepSeekFlash, reasons.ToImmutable());
     }
