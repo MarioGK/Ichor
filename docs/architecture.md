@@ -1,6 +1,6 @@
-# Noe Architecture (v2)
+# Noe Architecture
 
-This guide summarizes how Noe's subsystems fit together in v2. For setup, recipes, specialists, and workspaces see [quickstart-homelab.md](quickstart-homelab.md), [events-cookbook.md](events-cookbook.md), [specialists.md](specialists.md), and [multiplayer.md](multiplayer.md).
+This guide summarizes how Noe's subsystems fit together in the web-native **Blazor SSR + SignalR** platform. For setup, recipes, specialists, packaging, and workspaces see [quickstart-homelab.md](quickstart-homelab.md), [packaging.md](packaging.md), [events-cookbook.md](events-cookbook.md), [specialists.md](specialists.md), and [multiplayer.md](multiplayer.md).
 
 ---
 
@@ -8,10 +8,9 @@ This guide summarizes how Noe's subsystems fit together in v2. For setup, recipe
 
 ```mermaid
 flowchart TB
-    subgraph Clients["User surfaces: Blazor Static SSR pages + Datastar 1.0.5 SSE"]
-        Desktop["Desktop shell<br/>(NeoAstra WebView)"]
-        Browser["Browser<br/>(HTTPS + HTTP/2)"]
-        Phone["Mobile PWA<br/>(VAPID Web Push)"]
+    subgraph Clients["User surfaces: Full Web-Native Blazor SSR + Interactive Server (SignalR) & Online-Only PWA"]
+        Browser["Desktop Browser / Installed PWA<br/>(HTTPS + HTTP/2, Monaco 0.58.0)"]
+        Phone["Mobile PWA<br/>(online-only sw.js, /_noe/version, VAPID Push)"]
         Mates["Teammates on the NetBird mesh"]
     end
 
@@ -19,14 +18,15 @@ flowchart TB
         GH["GitHub App<br/>(webhooks, Checks, Merge Queue)"]
         NB["NetBird<br/>(private UI route + public webhook route)"]
         A37["Agent 37 API<br/>(Idempotency-Key creates)"]
-        LLM["LLM APIs<br/>(DeepSeek Flash, Muse Ember, frontier)"]
+        LLM["LLM APIs & Team CLIs<br/>(isolated per Team via CodeAlta)"]
+        STT["HomeLab stt-proxy<br/>(optional Tier 3 Voice Whisper)"]
     end
 
     subgraph AnchorNode["Anchor peer (role=anchor, authority in Mode A, voter in Mode B)"]
-        Pages["Noe.Web pages<br/>(RazorComponentResult)"]
-        Frags["IRazorFragmentRenderer<br/>(pooled HtmlRenderer)"]
-        Sse["GET /sse/app<br/>(1 multiplexed Datastar stream per tab)"]
-        Cmd["POST /cmd/* + /upload/*<br/>(CQRS commands)"]
+        Blazor["Noe.Web<br/>(Blazor SSR + Interactive Server /_blazor)"]
+        Hub["NoeRealtimeHub (/hubs/noe)<br/>+ NoeRealtimeBroker"]
+        Apis["REST & Command APIs<br/>(/api/teams, /api/projects, /api/voice, /cmd/*)"]
+        Bridge["Noe.CodeAlta.Bridge<br/>(CodeAltaTeamRuntimePool -> src/upstream/codealta)"]
         Auth["Authority log + Policy engine<br/>+ Execution ledger"]
         Queue["Noe.Queues<br/>(queue_items, UPDATE ... RETURNING *)"]
         Notify["CommitNotifier<br/>(post-COMMIT wakeup, no polling)"]
@@ -37,7 +37,7 @@ flowchart TB
     end
 
     subgraph Peers["Other peers (same binary)"]
-        Laptop["Laptop (role=desktop)<br/>local threads, voter in Mode B"]
+        Workstation["Workstation (role=desktop)<br/>local loopback browser UI, voter in Mode B"]
         Worker["BYO worker or witness<br/>(voter in Mode B)"]
     end
 
@@ -47,25 +47,28 @@ flowchart TB
         SB3["Sandbox C: default 4/16<br/>sleeping, disk billed only ($0.08/GB-mo)"]
     end
 
-    Desktop -->|"loopback HTTP/1.1, bootstrap cookie"| Pages
     Browser -->|"private hostname"| NB
     Phone -->|"private hostname"| NB
     Mates -->|"private hostname"| NB
-    NB --> Pages
+    NB --> Blazor
+    NB --> Hub
+    NB --> Apis
     GH -->|"public hostname, POST /hooks/github"| NB
-    Pages --> Frags
-    Cmd --> Queue
+    Apis --> Queue
+    Apis --> Bridge
+    Apis -.->|"Tier 3 fallback"| STT
     Queue --> MainDb
     Auth --> MainDb
     MainDb -->|"ui_outbox projection"| StreamDb
     StreamDb --> Notify
     MainDb --> Notify
-    Notify --> Sse
+    Notify --> Hub
     Notify --> Events
     Events --> Merge
     Merge -->|"merge with sha = head"| GH
     Auth -->|"create / start / sleep / delete"| A37
-    AnchorNode <-->|"one logical peer connection per peer"| Laptop
+    Bridge --> LLM
+    AnchorNode <-->|"one logical peer connection per peer"| Workstation
     AnchorNode <-->|"authority log replication"| Worker
     AnchorNode <-->|"sandbox-initiated mesh link or Agent 37 inbound alternate"| SB1
     AnchorNode <-->|"kernel WireGuard"| SB2
@@ -78,16 +81,18 @@ flowchart TB
 
 | Role | Typical host | UI | Authority (Mode A / Mode B) | Holds vault key | Journal replicas |
 |---|---|---|---|---|---|
-| `anchor` | Homelab / small VPS, 24/7 | Primary | **Authority** / voter | Yes (Admin) | **All** (archive) |
-| `desktop` | Laptop | Loopback | Follower (explicit transfer/recover) / voter | Yes if admin | Metadata + pinned |
+| `anchor` | Homelab / small VPS, 24/7 | Primary (HTTPS browser / PWA) | **Authority** / voter | Yes (Admin) | **All** (archive) |
+| `desktop` | Laptop / workstation | Loopback browser UI (`:18400`) | Follower (explicit transfer/recover) / voter | Yes if admin | Metadata + pinned |
 | `worker` | BYO server | Optional | Follower / voter or witness | **No** (assigned grants) | Owned threads |
 | `sandbox` | Agent 37 | No | **Never** | **No** (short-lived grants) | Owned (flushed before sleep/delete) |
 | `builder` | Image builder | No | **Never** | **No** (never joins mesh) | None |
 
+> Noe has **no native desktop shell**. On a `desktop` peer, the local `noe` process serves the same Blazor web UI over loopback HTTP to your browser or installed PWA.
+
 ### Offline Behavior
 
-- **Laptop closed, anchor up:** Webhooks land on the anchor's public listener, commit durably to `inbox_receipts` + `queue_items` before `202`, get verified and merged, and push notifications to phones. Laptop pulls deltas (or a snapshot generation) on reconnect.
-- **Anchor offline (Mode A):** Laptop continues reading replicas and running owned threads under held grants. Authoritative commands (`merge`, sandbox create/delete, policy edits, handler activation, secret rotation, global budget reservations) queue as `pending_authority`. Takeover uses `noe authority transfer` (graceful) or `noe authority recover --force` (owner step-up).
+- **Workstation closed, anchor up:** Webhooks land on the anchor's public listener, commit durably to `inbox_receipts` + `queue_items` before `202`, get verified and merged, and push notifications to phones. Reconnecting browsers reload state over SignalR (`/hubs/noe`); reconnecting peers pull oplog deltas.
+- **Anchor offline (Mode A):** A `desktop` peer continues reading replicas and running owned threads under held grants. Authoritative commands (`merge`, sandbox create/delete, policy edits, handler activation, secret rotation, global budget reservations) queue as `pending_authority`. Takeover uses `noe authority transfer` (graceful) or `noe authority recover --force` (owner step-up).
 - **Anchor offline (Mode B):** The remaining two voters elect a new authority automatically from the majority-committed Raft log.
 
 ---
@@ -111,7 +116,7 @@ flowchart TB
 ### Authority Modes
 
 - **Mode A (default — anchor-authoritative):** Anchor executes all `AUTH` commands under `(authorityEpoch, anchorPeerId)`.
-- **Mode B (3-voter quorum):** Anchor, laptop, and a reliable worker/witness commit a majority-backed Raft log (`DotNext.Net.Cluster`).
+- **Mode B (3-voter quorum):** Anchor, workstation, and a reliable worker/witness commit a majority-backed Raft log (`DotNext.Net.Cluster`).
 - **15 s TTL** is strictly a failure detector (UI hints and Mode B elections), **never** an authority lease.
 - **External fencing:** Every external effect carries an external idempotency handle (Agent 37 `Idempotency-Key`, GitHub merge `sha`, comment marker `<!-- noe:effect:{id} -->`, check-run `external_id`).
 - **Ownership epochs:** Mutations, journal frames, and provider events carry `(threadId, ownerPeerId, ownerEpoch)`. Stale epochs fail terminally with `OwnerEpochMismatch`.
@@ -124,18 +129,18 @@ flowchart TB
 
 | Property | `noe.db` (authoritative) | `noe-stream.db` (hot UI ring) |
 |---|---|---|
-| Contents | EF Core domain entities, oplog, authority log, execution ledger, `inbox_receipts`, `queue_items`, `ui_outbox`, audit, evidence | `stream_events`, `presence`, `stream_meta` (`retention_floor`) |
+| Contents | EF Core domain entities, oplog, authority log, execution ledger, `inbox_receipts`, `queue_items`, `ui_outbox`, audit, evidence, work items, bot soul/routines/skills, team subscriptions | `stream_events`, `presence`, `stream_meta` (`retention_floor`) |
 | `journal_mode` | `WAL` | `WAL` |
 | `synchronous` | **`FULL`** (group-committed) | **`NORMAL`** |
 | Retention | Domain-defined (`dedupe_receipts` ≥ 30 d) | Last **100k events or 24 h**, whichever is smaller |
 | Writer | Dedicated single-writer actor | Dedicated single-writer actor (never blocks `noe.db`) |
 
 - **Process ownership & PRAGMAs:** Single owning process guarded by `<data>/noe.db.lock` (`SqliteDatabaseLockFile`; `NoeLifecycle` also holds `<data>/noe.lock` for host lifecycle). Creation-time PRAGMAs: `page_size=4096`, `auto_vacuum=INCREMENTAL`, `journal_mode=WAL`. Per-connection: `busy_timeout=5000`, `foreign_keys=ON`, `temp_store=MEMORY` (`FILE` during migrations), `cache_size=-65536` (64 MiB), `mmap_size=268435456` (256 MiB), `journal_size_limit=134217728` (128 MiB).
-- **Single-writer group commit + `CommitNotifier`:** Producers write into a bounded `Channel<WriteCommand>` (4096). The writer drains up to **256 commands / 2 ms adaptive delay / 1 MiB** into one `BEGIN IMMEDIATE … COMMIT` transaction (EF Core + prepared raw `Microsoft.Data.Sqlite` statements on the same connection). `CommitNotifier.Publish(topics, maxSeq)` fires **only after `COMMIT` succeeds**, waking SSE and queue consumers in **< 1 ms in-process** with zero polling.
+- **Single-writer group commit + `CommitNotifier`:** Producers write into a bounded `Channel<WriteCommand>` (4096). The writer drains up to **256 commands / 2 ms adaptive delay / 1 MiB** into one `BEGIN IMMEDIATE … COMMIT` transaction (EF Core + prepared raw `Microsoft.Data.Sqlite` statements on the same connection). `CommitNotifier.Publish(topics, maxSeq)` fires **only after `COMMIT` succeeds**, waking `NoeRealtimeBroker` (SignalR) and queue consumers in **< 1 ms in-process** with zero polling.
 - **`Noe.Queues` (`queue_items`, `STRICT`):** Partial covering dispatch index, atomic `UPDATE … WHERE id IN (SELECT … LIMIT @batch) RETURNING *`, per-group FIFO via `ordering_key`, nullable partial unique `idempotency_key`, exponential backoff with jitter, dead-letter state (`dead`), and `lease_token` fencing.
 - **No polling timers (`DeadlineScheduler`):** Delayed work (coalescing flushes, `waitFor` timeouts, push escalation, backoff, idle sleep, retention, lease expiry) uses `visible_at_ms` / `lease_expires_ms` tracked in an in-memory min-heap.
 - **11-queue catalog:** `inbox`, `events`, `handler_runs`, `effects` (4-lane outbox: `control`, `turns`, `titles`, `housekeeping`), `external_effects`, `merge`, `sandbox_lifecycle`, `replication`, `compaction`, `notifications`, `ui_projection`.
-- **Cross-DB atomicity (`ui_outbox` → `stream_events`):** Durable writes emit a `ui_outbox` row inside the `noe.db` transaction; the fast path projects it into `noe-stream.db` deduplicated by `(source_db, source_rev)`. Reconnecting clients behind `retention_floor` receive a revisioned **fat morph**.
+- **Cross-DB atomicity (`ui_outbox` → `stream_events`):** Durable writes emit a `ui_outbox` row inside the `noe.db` transaction; the fast path projects it into `noe-stream.db` deduplicated by `(source_db, source_rev)`. Reconnecting SignalR clients behind `retention_floor` receive a `stream.resync` event and reload a fresh snapshot.
 - **Thread journals:** `<data>/journals/<threadId>/<gen>.jsonl` with SHA-256 frame chaining (`Flush(flushToDisk: true)` before committing `journal_refs` in `noe.db`). Attachments live in content-addressed storage (`attachments/cas/sha256/ab/…`).
 
 ---
@@ -153,15 +158,26 @@ planned ──dispatch──► dispatched ──receipt──► confirmed
 
 - `dispatched` is written and fsynced **before** the network call.
 - Stale `authorityTerm` is rejected at `dispatched`.
-- `ICommandAdmission` sits in front of the `CodeAlta.Orchestration` bridge (`SessionActor`, `OwnedSessionCommandService`) and persists `command_receipts` atomically with domain effects.
+- `ICommandAdmission` sits in front of `Noe.CodeAlta.Bridge` (`CodeAltaSessionDispatcher`, `CodeAltaTeamRuntimePool`) and persists `command_receipts` atomically with domain effects.
 - Every crash point either reconciles to exactly one outcome or stops visibly as `outcome_unknown` / `Needs you`—never silent duplication.
 
 ---
 
-## 5. Trusted Policy & Capability Layer
+## 5. Multi-Team Isolation & Trusted Policy Layer
+
+### Multi-Team Isolation (`CodeAltaTeamRuntimePool`)
+
+Each **Team (= Workspace)** is an isolated execution and credential boundary managed through `/api/teams/*` (`TeamSubscriptionService`) and `CodeAltaTeamRuntimePool`:
+
+- **Vault-encrypted provider subscriptions:** API keys and CLI credentials are stored per team in the AES-256-GCM Vault under scope `team:{workspaceId}` (`team.sub.{id}.secret`). Cross-team resolution is rejected.
+- **Isolated CLI & runtime directories:** `CodeAltaTeamRuntimePool` maintains one lease-counted `CodeAltaHost` per active workspace rooted at `<bridgeRoot>/teams/<teamId>/` with dedicated `workspace/`, `codex/`, `claude/`, and `scratchpad/` directories and `ReadsUserHome = false`.
+- **Per-team enabled models & defaults:** Each team configures its own enabled providers, model allowlists, and defaults for chat, coding, and compaction (`GET /api/teams/current/catalog`, `PUT /api/teams/current/model-defaults`). Updating or removing a subscription drains active turn leases and restarts that team's host cleanly (`InvalidateTeamAsync`).
+- **Session & realtime isolation:** Every `NoeRealtimeBroker` subscription, API endpoint, and Blazor circuit binds to the authenticated viewer's workspace and re-validates membership continuously.
+
+### Trusted Policy & Capability Layer
 
 - **Three credential capability levels:**
-  - **Admin** (anchor, owner desktops): vault keys, GitHub App key, Agent 37 key, NetBird admin token.
+  - **Admin** (anchor, owner workstations): vault keys, GitHub App key, Agent 37 key, NetBird admin token.
   - **Worker** (BYO servers): assigned decrypted project/provider grants only (memory/tmpfs).
   - **Sandbox** (Agent 37 guests): short-lived scoped execution grants (TTL ≤ 12 h, revoked on sleep) + single-repo 1 h GitHub installation tokens. **Never** receives vault rows.
 - **Trusted-base evaluation:** Effective policy merges admin settings with `.noe/policy.toml` from the **trusted base revision**—a PR head never authorizes itself.
@@ -171,15 +187,42 @@ planned ──dispatch──► dispatched ──receipt──► confirmed
 
 ---
 
-## 6. Mesh Sync, NetBird & Agent 37 Sandboxes
+## 6. Multi-Repo Projects, Live Mission Checklist, Bot Intelligence & Voice
+
+### Multi-Repo Projects + 1 Project Bot + Live Mission Checklist (Zero Kanban)
+
+- **Multi-repo projects:** A single project attaches one or more repositories (`/api/projects/{projectId}/repos`, each with alias, local path, and default branch) under **one persistent Project Bot**.
+- **Live Mission Checklist:** Instead of Kanban columns, brain-dump triage (`POST /api/projects/{projectId}/work-items/triage`) splits multi-step requests into ordered checklist items (`MissionId`, `MissionTitle`, `StepOrder`, `TargetRepoAliases`, `LiveStatusLine`, heartbeats via `POST /api/work-items/{workItemId}/heartbeat`) published live over `NoeRealtimeBroker`.
+- **Auto-spawned workers & `Needs You` gate:** Ready checklist items whose dependencies are `Done` auto-spawn scoped worker threads (`POST /api/work-items/{workItemId}/spawn`). Items matching destructive or external-impact actions (`merge`, `push`, `deploy`, `delete`, `drop`, `secret`, `vault`, `rotate`, `prod`, `production`, `release`) or explicit `RequiresApproval` pause at a **`Needs You`** gate until a human approves.
+- **Compaction-proof pinned memory:** `WorkboardOrchestrationService.BuildBotDigestAsync` renders a compact `# Live Mission Checklist & Repo Map Digest` (`ProjectBotDigest` covering attached repos, unchecked mission steps, active workers, and `Needs You` gates). When background compaction runs (`WorkboardCompactionHook`), the fresh digest is re-injected immediately after adoption so the Project Bot never loses track of in-flight work.
+
+### Auto-Capturing Bot Soul, Auto-Learning Routines & `SKILL.md` Skills
+
+- **Auto-Capturing Bot Soul (`/api/projects/{projectId}/soul*`):** `RuleIntentDetector` deterministically scans user messages in **English and PT-BR** (triggers such as `when …`, `always …`, `never …`, `from now on …`, `sempre …`, `nunca …`, `quando …`, ignoring questions and fenced code) and persists new standing rules into the project's Bot Soul (`BotIntelligenceService`), returning captured items so the UI offers instant **Undo**, **Pin**, and **Enable/Disable** controls.
+- **Auto-Learning Routines (`/api/projects/{projectId}/routines*`):** Routines run on demand (`/run`), on `OnTurnComplete`, on `OnWorkerComplete`, or on schedule. When auto-learning is enabled, routine execution distills active rules, recurring request patterns (≥ 3 occurrences), and worker outcomes into structured skills.
+- **`SKILL.md` Skills (`/api/projects/{projectId}/skills*`):** Learned and imported skills are stored as `SKILL.md` documents (bounded local imports verified via `LiveSkillBundle` SHA-256 directory digests, rejecting symlinks and traversal). Active Bot Soul rules and learned `SKILL.md` skills are compiled into prompt context (up to 12,000 chars) injected into every Project Bot turn and spawned worker.
+
+### 3-Tier Voice Pipeline (`/api/voice/*`)
+
+`VoiceCapabilityService` and `VoiceEndpoints` select the highest available voice input tier per thread and workspace:
+
+1. **Tier 1 — Model native audio via CodeAlta (`VoiceInputTier.ModelAudio`):** `CodeAltaAudioCapabilityService` probes the active thread's provider/model runtime (`SupportsAudioInput`) and routes recorded audio snippets (`/api/voice/snippets`) directly to the model.
+2. **Tier 2 — Browser STT (`VoiceInputTier.BrowserStt`):** Client-side Web Speech recognition (`noe-voice.js`) transcribes locally when the active model does not accept audio input.
+3. **Tier 3 — HomeLab `stt-proxy` (`VoiceInputTier.HomeLabSttProxy`):** When neither native model audio nor browser STT is available, `HomeLabSttProxyClient` posts uploaded snippets (`/api/voice/transcribe`, up to 25 MiB) to an operator-configured OpenAI-compatible Whisper proxy (`NOE_STT_PROXY_URL`, `NOE_STT_PROXY_TOKEN`, `NOE_STT_PROXY_MODEL`, default `whisper-large-v3-turbo`), with health checks at `POST /api/voice/proxy/test`.
+
+---
+
+## 7. Mesh Sync, NetBird & Agent 37 Sandboxes
 
 ### Peer Sync & NetBird
+
 - **Oplog sync:** Peers exchange version vectors keyed by `(peerId, incarnation)` in 500-op pages (live fan-out batched every 25 ms).
 - **Generation-bound journals:** Replicated via `PUT /mesh/v1/journals/{threadId}/{gen}` with `evacuation_acks` bound to `(threadId, ownerEpoch, journalGeneration, byteLength, sha256)`. Readers never wake sleeping sandboxes.
 - **One logical peer connection** per peer pair with `connectionGeneration` fencing.
-- **NetBird deployment matrix:** `cloud-byop`, `self-hosted` (embedded proxy with `Private` mode), or `direct` private HTTPS—see [quickstart-homelab.md](quickstart-homelab.md). Two Kestrel listeners keep private UI/SSE/commands/uploads/PTY separated from public `/hooks/*` (and opt-in `/s/*`). Sandbox setup keys are single-use (`usage_limit = 1`, `expires_in ≤ 1 h`), persisted on disk, and peers are explicitly deleted via API on sandbox deletion. Tailscale remains pluggable behind `IMeshProvider`.
+- **NetBird deployment matrix:** `cloud-byop`, `self-hosted` (embedded proxy with `Private` mode), or `direct` private HTTPS—see [quickstart-homelab.md](quickstart-homelab.md). Two Kestrel listeners keep private UI/SignalR/commands/uploads/PTY separated from public `/hooks/*` (and opt-in `/s/*`). Sandbox setup keys are single-use (`usage_limit = 1`, `expires_in ≤ 1 h`), persisted on disk, and peers are explicitly deleted via API on sandbox deletion. Tailscale remains pluggable behind `IMeshProvider`.
 
 ### Agent 37 Lifecycle & Golden Images
+
 - **Two `HttpClient`s** (`AllowAutoRedirect = false`): `Agent37ManagementClient` (`api.agent37.com/v1`) and `Agent37GuestClient` (`X-Agent37-Key` + `X-Noe-Token` to port `18420`). Guest endpoints are `/_noe/livez` and `/_noe/readyz` (never `/health`).
 - **Verified contract:** `Idempotency-Key` honored within 24 h (`201` and replayed `200`); **`$0.08/GB-mo`** for persistent disks and stored snapshots; `default` (4 vCPU / 16 GB) costs **`$14.40/mo`** compute-only (`$15.36` with default 12 GB disk, **`$17.60`** with Noe's explicit 40 GB disk, **`$3.20`** asleep); `vm` max disk **100 GB**; `auto_sleep: true`, `idle_timeout_seconds: 3600`, **`auto_wake: false`**, **`auto_delete_seconds: null`**.
 - **4-stage bootstrap:** `processAlive` → `authenticated` (one-use bootstrap token) → `stateSynchronized` → `executionReady`. `exec` is reserved for fixed recovery commands with zero secrets.
@@ -189,7 +232,7 @@ planned ──dispatch──► dispatched ──receipt──► confirmed
 
 ---
 
-## 7. Proof-of-Work, `VerificationRound` & Auto-Merge
+## 8. Proof-of-Work, `VerificationRound` & Auto-Merge
 
 ```mermaid
 flowchart LR
@@ -218,7 +261,7 @@ flowchart LR
     GM --> CF["Confirm merged state"]
     CF --> CL["Cleanup: verified tip,<br/>merge-tree equality, settle threads"]
     CF --> SE["stream_events row"]
-    SE --> SS["Datastar SSE patch to all viewers"]
+    SE --> SR["SignalR /hubs/noe update<br/>via NoeRealtimeBroker"]
     CF --> PU["VAPID push<br/>(3-minute escalation rules)"]
 ```
 
@@ -229,24 +272,33 @@ flowchart LR
 
 ---
 
-## 8. UI Architecture & OLED Design System
+## 9. Web-Native UI Architecture, Monaco 0.58.0, PWA & OLED Theme
 
-- **Pure Blazor Static SSR (`.razor`):** Registers `AddRazorComponents()` only—no interactive render modes, no persistent circuits, no WASM, no Node/Tailwind build. Full pages return `RazorComponentResult<TPage>`. Static assets use `app.MapStaticAssets()`. Markdown renders via Markdig with `DisableHtml()`.
-- **Pooled `HtmlRenderer` (`IRazorFragmentRenderer`):** Renders viewer-independent fragment components from a bounded pool (recycled every 512 renders) into `StringWriter` or SSE `PipeWriter`.
-- **Datastar 1.0.5 core (MIT, ~14 KB gzip / ~35.7 KB raw) SSE:** Default zero-dependency `PipeDatastarStream` emits `datastar-patch-elements` and `datastar-patch-signals`. One multiplexed stream per tab (`GET /sse/app`) over HTTPS + HTTP/2 (HTTP/1.1 on desktop loopback). Responses disable buffering and compression, include monotonic `id: stream_seq`, send `: keepalive` + `{"_hb": ms}` every 15 s, replay via `Last-Event-ID`, and use a watchdog (`noe-watchdog.js`). Slow sockets > 10k events or 4 MiB behind skip to a fat morph; blocked flushes close after 10 s.
-- **Hot token streaming:** Trailing block appends escape-wrapped spans coalesced every **40 ms** (`30–60 ms`). On block close, one `outer` morph replaces the tail with immutable `HtmlRenderer`-rendered `NoeMarkdownBlock`. Background subagents (18–98) update compact `_swarm` signals every **250–1,000 ms**.
-- **Four `data-ignore-morph` Web Components:**
-  - `<noe-composer>` (IME-safe, `@`/`/` mentions, `Enter`=Steer / `Ctrl+Cmd+Enter`=Interrupt / `Alt+Enter`=Queue, `aside` toggle, `/upload/attachments`, `localStorage` drafts)
-  - `<noe-terminal>` (`xterm.js` over authenticated binary `/ws/pty/{sandboxId}/{ptyId}` with 30 s one-use ticket, viewer output-only, ≤ 1 MiB buffer)
+- **Full Web-Native Blazor SSR + Interactive Server (SignalR):**
+  - Pages render via **Blazor SSR** and connect interactively over **Blazor Interactive Server (`/_blazor`)** plus the dedicated authenticated SignalR hub **`NoeRealtimeHub` (`/hubs/noe`)**.
+  - **`NoeRealtimeBroker`** runs a single background `IEventStream` pump per active workspace, fans committed `StreamEntry` updates and in-process local events (`LocalSequenceBase`) to all subscribed circuits/hubs with strict workspace isolation, coalesces `token.delta` bursts per subscriber (`CoalesceWindow = 16 ms`, `MaxCoalescedChars = 64 KiB`), bounds per-subscription memory (`ChannelCapacity = 512`), emits `stream.resync` when a slow tab or stale cursor falls behind, and supports live focus switching (`SetFocus`) and heartbeat drift checks (`Heartbeat`) without reconnecting.
+  - Session and membership checks fail closed on connect (`OnConnectedAsync`) and periodically re-validate (`RevalidateInterval = 60 s`).
+  - Static assets use `app.MapStaticAssets()`, Markdown renders via Markdig with `DisableHtml()`, and there is **no WASM runtime**, **no Node build step**, and **no native desktop shell**.
+- **Self-Hosted Monaco Editor 0.58.0 (MIT):**
+  - Vendored under `src/Noe.Web/wwwroot/vendor/monaco/` (`vs/loader.js` + workers, zero external CDN requests) for in-browser **C# & Markdown** editing, syntax highlighting, and side-by-side/inline diff review (`DiffEditor`), plus JSON, YAML, TypeScript, and JavaScript.
+- **Lightweight Web Components:**
+  - `<noe-composer>` (IME-safe, `@`/`/` mentions, `Enter`=Steer / `Ctrl+Cmd+Enter`=Interrupt / `Alt+Enter`=Queue, `aside` toggle, `/upload/attachments`, voice capture, `localStorage` drafts)
+  - `<noe-terminal>` (`xterm.js` over authenticated binary `/ws/pty/{sandboxId}/{ptyId}` with 30 s one-use ticket, RFC 8441 HTTP/2 WebSocket support, viewer output-only, ≤ 1 MiB buffer)
   - `<noe-diff>` (virtualized per-hunk diff + inline review finding triage)
   - `<noe-stream-scroll>` (measured heights, ~300 DOM rows, stick-to-bottom within 48 px, prepend history)
-- **Desktop shell & PWA:** Thin WebView (**NeoAstra 1.15.1**) authenticating via a 256-bit one-use loopback bootstrap credential (`#c=…` stripped via `history.replaceState`, exchanged for `HttpOnly; SameSite=Strict` cookie). Minimal `sw.js` caches app shell only—**never** intercepts `/sse/*`, `/cmd/*`, `/upload/*`, `/ws/*`, or `/hooks/*`.
-- **OLED-first theme (`wwwroot/css/tokens.css`, pure CSS):** True-black canvas `#000000`, surfaces `#080808` / `#101010` / `#161616`, hairlines `#1f1f1f` / `#2a2a2a`, body text `#ededed`, muted `#9a9a9a`, system font stacks, vibrant semantic accents (statuses, `Needs you` `#ff3ea5`, specialist badges, swarm `#ffe14d`, verified `#2ee59d`, per-Bot accent override). Status dots encode color + shape. Secondary light theme toggle.
+- **Installable Online-Only PWA & Auto-Refresh:**
+  - `manifest.webmanifest` (`display: "standalone"`, `#000000` canvas/theme) lets desktop and mobile browsers install Noe as a standalone app.
+  - **Network-only `sw.js`:** Handles Web Push notifications and minimal static offline fallback (`/offline.html`), while strictly bypassing `/_blazor`, `/hubs/*`, `/ws/*`, `/cmd/*`, `/api/*`, `/auth/*`, `/upload/*`, `/hooks/*`, and `/_noe/*`—never caching API state or queueing mutations offline.
+  - **Auto-refresh via `/_noe/version`:** Clients check `/_noe/version` so anchor upgrades automatically refresh installed PWAs and open browser tabs without stale script or circuit mismatches.
+- **OLED-first theme (`wwwroot/css/tokens.css`, pure CSS):** True-black canvas `#000000`, surfaces `#080808` / `#101010` / `#161616`, hairlines `#1f1f1f` / `#2a2a2a`, body text `#ededed`, muted `#9a9a9a`, self-hosted `Instrument Sans` & `JetBrains Mono` fonts, vibrant semantic accents (`Needs you` `#ff3ea5`, specialist badges, swarm `#ffe14d`, verified `#2ee59d`, per-Bot accent override). Status dots encode color + shape. Secondary light theme toggle.
 
 ---
 
-## 9. Security, Observability & Codebase Harvest
+## 10. Security, Observability & Zero-Drift Upstream Alignment
 
-- **Security posture:** AES-256-GCM vault (random key generations, optional password wrapping, AAD identity, versioned rotation); device sessions + 10-min step-up; `Host`/`Origin`/CSRF guards; streaming HMAC ingress; SSRF-safe allowlisted HTTP; `ArgumentList` with no shell, leading-`-` guard, and symlink-escape rejection; digest-pinned toolchains; automated restore drills.
-- **Observability:** OpenTelemetry (GenAI conventions, `traceparent` across mesh RPC/MCP/subagents, prompt content off by default), `XenoAtom.Logging` (secret-masked), `RunFact` telemetry, and v2 metrics (`noe.db.writer.*`, `noe.sse.commit_to_flush_ms`, cursor lag, fat-morph count, queue depth/age/dead-letter, `outcome_unknown` count, authority term changes, render cache hit ratio).
-- **Upstream harvest:** `src/upstream/codealta/` holds the harvested CodeAlta projects (BSD-2-Clause; 37 projects currently, trimmed to 31 once finalized: 28 runtime libraries + 3 dev tools staying inside `src/upstream/codealta/`; `tools/upstream/` holds only `.gitkeep`). Algorithms ported from `t3code` (MIT) are unofficial derivatives excluding T3 trademarks (`TRADEMARK.md`); `vmbridge` (MIT) contributes Agent 37 operational patterns; `openbot-hub/openbot` (PolyForm-NC) contributes ideas only with zero code copied. See [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+- **Security posture:** AES-256-GCM vault (random key generations, optional password wrapping, AAD identity, per-team scoping, versioned rotation); device sessions + 10-min step-up; `Host`/`Origin`/CSRF (`X-Noe-Csrf`) guards; streaming HMAC ingress; SSRF-safe allowlisted HTTP; `ArgumentList` with no shell, leading-`-` guard, and symlink-escape rejection; digest-pinned toolchains; automated restore drills.
+- **Observability:** OpenTelemetry (GenAI conventions, `traceparent` across mesh RPC/MCP/subagents, prompt content off by default), `XenoAtom.Logging` (secret-masked), `RunFact` telemetry, and runtime metrics (`noe.db.writer.*`, SignalR broker fan-out latency & resync count, queue depth/age/dead-letter, `outcome_unknown` count, authority term changes).
+- **Zero-drift upstream `src/upstream/codealta` alignment via `Noe.CodeAlta.Bridge`:**
+  - `src/upstream/codealta/` holds the clean BSD-2-Clause CodeAlta harvest (**28 runtime libraries + 3 dev tools**, verified by `scripts/check-closure.py` against `CodeAlta.Upstream.slnx`; `tools/upstream/` holds only `.gitkeep`).
+  - All Noe integration—`CodeAltaTeamRuntimePool`, `CodeAltaSessionDispatcher`, `CodeAltaSessionEventPump`, `CodeAltaCompactionSessionSource`, `CodeAltaAudioCapabilityService`, `CodeAltaBranchRunner`, and `CodeAltaThreadSessionStore`—lives inside the thin **`Noe.CodeAlta.Bridge`** project. `Noe.Web` never references upstream CodeAlta assemblies directly, keeping upstream upgrades clean and zero-drift.
+  - Algorithms ported from `t3code` (MIT) are unofficial derivatives excluding T3 trademarks (`TRADEMARK.md`); `vmbridge` (MIT) contributes Agent 37 operational patterns; `openbot-hub/openbot` (PolyForm-NC) contributes ideas only with zero code copied. See [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

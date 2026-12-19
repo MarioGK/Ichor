@@ -1,19 +1,22 @@
 # Homelab Quickstart
 
-Set up an always-on **anchor** node on your homelab or small VPS, connect it over **NetBird**, optionally wire **Agent 37** sandboxes, join your laptop, and onboard your first GitHub repository.
+Set up an always-on **anchor** node on your homelab or small VPS, connect it over **NetBird**, configure isolated **per-Team** AI provider subscriptions, optionally wire **Agent 37** sandboxes and **HomeLab `stt-proxy`** voice transcription, and onboard your first multi-repo project.
+
+Noe is **full web-native** (**Blazor SSR + Interactive Server** over SignalR) with an installable **online-only PWA**—no native desktop shell and no Node.js build step are required.
 
 ## Prerequisites
 
-- **Anchor host:** 24/7 Linux x64 machine (homelab box, NAS VM, or small VPS) with persistent disk for `/var/lib/noe`.
+- **Anchor host:** 24/7 Linux x64 (or arm64 via Docker) machine (homelab box, NAS VM, or small VPS) with persistent disk for `/var/lib/noe`.
 - **.NET 11 SDK (`11.0.100`)** if building from source (`global.json`). No Node.js or frontend build toolchain is required.
 - **NetBird** account (Cloud free tier supports up to 5 users; self-hosted is unlimited) or your own private HTTPS ingress.
 - **GitHub App** with repository access for webhooks, Check Runs, and PR merging.
-- **Agent 37 API key** *(optional)* for autoscaled cloud sandboxes, plus LLM API keys (e.g., DeepSeek Flash, Meta Muse Ember 1.1, frontier models).
+- **Agent 37 API key** *(optional)* for autoscaled cloud sandboxes, plus LLM API keys or official CLI logins per Team.
+- **HomeLab `stt-proxy`** *(optional)* OpenAI-compatible Whisper endpoint for Tier 3 voice fallback.
 - **DNS control** (e.g., Cloudflare) if using ACME DNS-01 certificates for `noe.<domain>`.
 
 ## 1. Choose Your NetBird Deployment
 
-Noe separates the **private UI listener** (UI, Datastar SSE, commands, uploads, PTY WebSocket) from the **public webhook listener** (`/hooks/*`, plus `/s/*` only if `share.public_route = true`).
+Noe separates the **private UI listener** (Blazor SSR + `/_blazor`, SignalR `/hubs/noe`, `/api/*`, `/cmd/*`, `/upload/*`, PTY WebSocket `/ws/pty/*`, `/_noe/version`) from the **public webhook listener** (`/hooks/*`, plus `/s/*` only if `share.public_route = true`).
 
 | Deployment | Flag | Private UI (mesh-only) | Public webhooks | Notes |
 |---|---|---|---|---|
@@ -21,9 +24,11 @@ Noe separates the **private UI listener** (UI, Datastar SSE, commands, uploads, 
 | **Self-hosted NetBird** | `self-hosted` | Embedded proxy route in `Private` mode → anchor private listener. | Embedded proxy public path route → public listener. | `noe init` verifies the `Private` capability and certificate readiness. |
 | **Direct private HTTPS** | `direct` | Kestrel HTTPS on the mesh IP with a publicly trusted DNS-01 certificate. | Any public ingress/tunnel → public listener. | Simplest trust setup for iOS PWA push notifications. |
 
-Recommended NetBird access groups: `noe-admin` (anchor & owner desktops), `noe-users` (teammate devices), and `noe-sandboxes` (Agent 37 guests). Configure NetBird ACLs to block sandbox-to-user-device traffic.
+Recommended NetBird access groups: `noe-admin` (anchor & owner workstations), `noe-users` (teammate devices), and `noe-sandboxes` (Agent 37 guests). Configure NetBird ACLs to block sandbox-to-user-device traffic.
 
 ## 2. Build and Initialize the Anchor
+
+### From source
 
 ```bash
 git clone https://github.com/MarioGK/Noe.git
@@ -33,11 +38,18 @@ dotnet publish src/Noe.Host -c Release -r linux-x64 --self-contained false -o /o
 noe init --role anchor --mesh-deployment cloud-byop
 ```
 
+### Or with Docker Compose
+
+```bash
+export NB_SETUP_KEY="<single-use-or-bounded-netbird-setup-key>"
+docker compose -f deploy/docker-compose.anchor.yml up -d
+```
+
 `noe init` bootstraps the random vault encryption key (with optional password-derived wrapping key), generates `noe.toml`, registers the private and public Kestrel listeners, and walks through NetBird and GitHub App setup.
 
 ## 3. Review `noe.toml`
 
-Key sections for an anchor node (full reference in the v2 plan §24.1):
+Key sections for an anchor node:
 
 ```toml
 [node]
@@ -52,23 +64,14 @@ recover_requires_step_up = true
 
 [web]
 # Direct Kestrel TLS defaults to 8443/9443 below; reverse-proxied HTTP deployments (Dockerfile, Compose, systemd) default to 8420/8421.
-private_listen = "https://0.0.0.0:8443"         # UI, SSE, commands, uploads, PTY (mesh only)
+private_listen = "https://0.0.0.0:8443"         # Blazor /_blazor, SignalR /hubs/noe, /api/*, /cmd/*, /upload/*, /ws/pty/*
 public_listen  = "https://0.0.0.0:9443"         # /hooks/* (+ /s/* when share.public_route = true)
 private_hostname = "noe.example.dev"
 public_hostname  = "hooks.example.dev"
 protocols = "Http1AndHttp2"                     # or Http1AndHttp2AndHttp3 (requires libmsquic)
-loopback_port = 18400                           # desktop shell (HTTP/1.1, bootstrap cookie)
+loopback_port = 18400                           # local browser UI when running a desktop peer
 certificate = { source = "acme-dns01", provider = "cloudflare", token_secret = "dns-token" }
 theme_default = "oled"                          # oled (#000000) | light
-
-[web.sse]
-keepalive_seconds = 15
-token_flush_ms = 40                             # 30–60
-badge_flush_ms = 500                            # 250–1000
-replay_cursor_ttl_seconds = 600
-max_lag_events = 10000
-max_lag_bytes = 4194304
-flush_timeout_seconds = 10
 
 [storage]
 noe_db_synchronous = "FULL"
@@ -143,11 +146,10 @@ default_expiry_days = 14
 drive_learning_requires_owner_approval = true
 ```
 
-## 4. Store Secrets and Start the Anchor
+## 4. Configure Secrets, Multi-Team Providers, Voice & Start the Anchor
 
 ```bash
-# Secrets are encrypted with AES-256-GCM in noe.db (replicated only to Admin peers)
-noe secret set deepseek-api-key
+# Host-level secrets are encrypted with AES-256-GCM in noe.db (replicated only to Admin peers)
 noe secret set agent37-api-key
 noe secret set github-app-key
 
@@ -157,6 +159,15 @@ noe up
 # Verify everything end to end
 noe doctor
 ```
+
+- **Multi-Team provider isolation:** After signing in to `https://noe.<domain>`, open **Settings → Team & Models** (backed by `/api/teams/current/subscriptions` and `/api/teams/current/model-defaults`). Each **Team (= Workspace)** stores its own AES-256-GCM Vault-encrypted API keys or CLI subscriptions, enabled model catalog, and default chat/coding/compaction models. `CodeAltaTeamRuntimePool` gives each Team its own isolated `CodeAltaHost` and CLI directories (`workspace/`, `codex/`, `claude/`, `scratchpad/`)—credentials and sessions never bleed across teams.
+- **Optional 3-Tier Voice (`stt-proxy`):** Noe automatically cascades voice capture: **1. Model native audio via CodeAlta** → **2. Browser STT** → **3. HomeLab `stt-proxy`**. To enable Tier 3 fallback on the anchor, set:
+  ```bash
+  export NOE_STT_PROXY_URL="https://stt.internal.example.dev/v1"
+  export NOE_STT_PROXY_TOKEN="<bearer-token>"
+  export NOE_STT_PROXY_MODEL="whisper-large-v3-turbo"   # optional; this is the default
+  ```
+  Verify connectivity in Settings or via `POST /api/voice/proxy/test`.
 
 `noe doctor` checks NetBird capability, TLS certificates, Agent 37 balance and RAM tier, SQLite integrity, GitHub branch protection and App bypass rules, orphaned sandboxes or peers, golden image staleness, and harness parity.
 
@@ -180,25 +191,31 @@ Noe configures `auto_sleep: true`, `idle_timeout_seconds: 3600` (safety net), **
 
 **Golden images:** Build private templates from `docker/` (`linux/amd64`, pinned in `docker/manifest/toolchain.lock.json`) using `noe image build` and verify hygiene with `noe image hygiene-test`. Noe never publishes public images containing vendor CLIs. CI warns above **12 GB** and fails at the 15 GB platform limit.
 
-## 6. Join Your Laptop (and Optional Mode B Quorum)
+## 6. Join a Workstation Peer (and Optional Mode B Quorum)
 
 ```bash
-# On the laptop (installs role = desktop, loopback UI on :18400)
+# On a laptop/workstation (installs role = desktop, serving the web UI locally on http://127.0.0.1:18400)
 noe join "<enrollment-uri-from-anchor>"
 noe up
 ```
 
-- **Mode A (default — anchor + laptop):** If your laptop closes, the anchor keeps receiving webhooks, dispatching work, verifying PRs, and merging. If the anchor goes offline, your laptop keeps reading replicas and running owned threads under held grants, while authoritative commands queue as `pending_authority`. Transfer cleanly with `noe authority transfer --to laptop`, or recover when the anchor is confirmed down with `noe authority recover --force` (owner step-up required).
+- **Mode A (default — anchor + workstation):** If your laptop closes, the anchor keeps receiving webhooks, dispatching work, verifying PRs, and merging. If the anchor goes offline, your workstation keeps reading replicas and running owned threads under held grants, while authoritative commands queue as `pending_authority`. Transfer cleanly with `noe authority transfer --to laptop`, or recover when the anchor is confirmed down with `noe authority recover --force` (owner step-up required).
 - **Mode B (optional automatic failover — 3 voters):** Add a reliable worker or witness node, set `mode = "quorum"` and `voters = ["homelab", "laptop", "nas"]` in `noe.toml`. A majority-committed `DotNext.Net.Cluster` Raft log lets the remaining two voters elect a new authority automatically. **Sandboxes never vote.**
 
-## 7. Onboard a Repository
+## 7. Onboard a Multi-Repo Project, Live Mission Checklist & Bot Soul
 
 ```bash
 noe project add https://github.com/you/repo.git
 noe project onboard your-repo
 ```
 
-Add `.noe/policy.toml` to your repository's **default (trusted base) branch**:
+In the web UI you can attach additional repositories to the same project (`/api/projects/{projectId}/repos`), all orchestrated by **1 Project Bot**:
+
+- **Live Mission Checklist (zero Kanban):** Drop a multi-step goal into the Project Bot or workboard triage; Noe creates ordered mission steps, auto-spawns scoped workers per repository, streams live status heartbeats, pauses destructive/external actions (`merge`, `push`, `deploy`, `delete`, `secrets`, `prod`, etc.) behind a **`Needs You`** approval gate, and preserves active state across context compaction via `ProjectBotDigest`.
+- **Auto-Capturing Bot Soul, Routines & `SKILL.md` Skills:** Standing instructions written naturally in chat (`when …`, `always …`, `never …`, or PT-BR `sempre …`, `quando …`, `nunca …`) are automatically captured into **Bot Soul** with one-tap Undo and pin controls. Project **Routines** run manually, on turn/worker completion, or on schedule to distill conventions and worker lessons into reusable **`SKILL.md`** skills.
+- **Self-Hosted Monaco Editor 0.58.0:** Inspect and edit C#, Markdown (Soul, Drive docs, `SKILL.md`), and side-by-side diffs directly in the browser with zero external CDN requests.
+
+Add `.noe/policy.toml` to each repository's **default (trusted base) branch**:
 
 ```toml
 schema = 2
@@ -229,12 +246,15 @@ group = "private"                       # private | public | sensitive
 
 Policy changes, handler changes (`.noe/events/**`), and agent/skill definitions (`.noe/agents/**`, `.noe/skills/**`) take effect **only from the trusted base revision**. A small default protected-path set (`.github/workflows/**`, `CODEOWNERS`, `.noe/**`, `deploy/**`, `infra/**`, etc.) requires a 1-tap owner approval; ordinary PRs merge autonomously.
 
-## 8. Mobile PWA & Push Notifications
+## 8. Installable Online-Only PWA, Auto-Refresh & Push Notifications
 
-1. Open `https://noe.<domain>` on your phone over NetBird.
-2. On **iOS 16.4+**, tap **Share → Add to Home Screen** first, then launch the installed app.
+1. Open `https://noe.<domain>` on desktop or mobile over NetBird.
+2. Install the app (`manifest.webmanifest`, `display: "standalone"`):
+   - **Desktop Chrome/Edge:** click the install icon in the address bar.
+   - **iOS 16.4+:** tap **Share → Add to Home Screen**, then launch the installed app.
 3. Click **Enable notifications** (a user gesture is required for `Notification.requestPermission()`).
-4. `Needs you` pushes escalate after `escalation_delay_seconds` (**180 s**) if your desktop was active within the last 3 minutes. Answering on any device cancels the pending push.
+4. **Online-only by design:** `sw.js` operates network-only for all live routes (`/_blazor`, `/hubs/*`, `/api/*`, `/cmd/*`, `/ws/*`, `/_noe/*`) and never queues offline mutations. When you upgrade your anchor, clients poll `/_noe/version` and auto-refresh cleanly.
+5. `Needs you` pushes escalate after `escalation_delay_seconds` (**180 s**) if your browser session was active within the last 3 minutes. Answering on any device cancels the pending push.
 
 ## 9. Common CLI Commands
 
