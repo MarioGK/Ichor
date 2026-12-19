@@ -1,10 +1,11 @@
 <div id="analytics-audit" class="noe-page">
     <div class="noe-page__inner">
         <header class="noe-page__header">
+            <NoeMobileMenuButton />
             <div>
                 <h1 class="noe-page__title">Analytics &amp; Audit</h1>
                 <p class="noe-page__subtitle">
-                    Cost, adaptive prompt-cache efficiency, token throughput, model/specialist breakdown, and immutable workspace audit log.
+                    Review spending, token use, model performance and workspace activity.
                 </p>
             </div>
             <div class="noe-page__actions">
@@ -267,48 +268,42 @@
                         </div>
                     </div>
 
-                    <div class="noe-grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));">
+                    <div style="display:flex;flex-direction:column;">
                         @foreach (var spec in ResolvedSpecialists)
                         {
                             var shareCss = Math.Clamp(spec.RunSharePercent, 0, 100).ToString("0.0", CultureInfo.InvariantCulture);
-                            <NoeCard Id="@($"spec-{NoeDisplayHelpers.SpecialistKey(spec.Role)}")"
-                                     AriaLabel="@($"{NoeDisplayHelpers.SpecialistLabel(spec.Role)} specialist metrics")">
-                                <ChildContent>
-                                    <div style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
-                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
-                                            <NoeSpecialistBadge Role="@spec.Role" />
-                                            <span class="noe-mono noe-faint" style="font-size:var(--noe-text-2xs);">@AnalyticsDisplayDefaults.FormatPercent(spec.RunSharePercent, 0) runs</span>
-                                        </div>
-
-                                        <div class="noe-mono noe-muted noe-truncate" style="font-size:var(--noe-text-2xs);">@spec.PrimaryModelLabel</div>
-
-                                        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--noe-space-2);padding-top:var(--noe-space-2);border-top:1px solid var(--noe-border);">
-                                            <div style="display:flex;flex-direction:column;gap:2px;">
-                                                <span class="noe-faint" style="font-size:10px;">Runs</span>
-                                                <span class="noe-mono" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@spec.Runs.ToString(CultureInfo.InvariantCulture)</span>
-                                            </div>
-                                            <div style="display:flex;flex-direction:column;gap:2px;">
-                                                <span class="noe-faint" style="font-size:10px;">Median</span>
-                                                <span class="noe-mono" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@NoeDisplayHelpers.FormatDuration(spec.MedianLatency)</span>
-                                            </div>
-                                            <div style="display:flex;flex-direction:column;gap:2px;align-items:flex-end;">
-                                                <span class="noe-faint" style="font-size:10px;">Avg cost</span>
-                                                <span class="noe-mono" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@NoeDisplayHelpers.FormatUsd(spec.AvgCostUsd)</span>
-                                            </div>
-                                        </div>
-
-                                        <div class="noe-meter"
-                                             role="progressbar"
-                                             aria-label="@($"{NoeDisplayHelpers.SpecialistLabel(spec.Role)} share of runs")"
-                                             aria-valuenow="@shareCss"
-                                             aria-valuemin="0"
-                                             aria-valuemax="100">
-                                            <div class="noe-meter__fill"
-                                                 style="width:@shareCss%;background:@spec.AccentVar;"></div>
-                                        </div>
+                            <section id="@($"spec-{NoeDisplayHelpers.SpecialistKey(spec.Role)}")"
+                                     aria-label="@($"{NoeDisplayHelpers.SpecialistLabel(spec.Role)} specialist metrics")"
+                                     style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:var(--noe-space-3);align-items:center;padding-block:var(--noe-space-3);border-top:1px solid var(--noe-border);">
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
+                                    <NoeSpecialistBadge Role="@spec.Role" />
+                                    <span class="noe-mono noe-faint" style="font-size:var(--noe-text-2xs);">@AnalyticsDisplayDefaults.FormatPercent(spec.RunSharePercent, 0) runs</span>
+                                </div>
+                                <div class="noe-mono noe-muted noe-truncate" style="font-size:var(--noe-text-2xs);">@spec.PrimaryModelLabel</div>
+                                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--noe-space-2);">
+                                    <div style="display:flex;flex-direction:column;gap:2px;">
+                                        <span class="noe-faint" style="font-size:10px;">Runs</span>
+                                        <span class="noe-mono" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@spec.Runs.ToString(CultureInfo.InvariantCulture)</span>
                                     </div>
-                                </ChildContent>
-                            </NoeCard>
+                                    <div style="display:flex;flex-direction:column;gap:2px;">
+                                        <span class="noe-faint" style="font-size:10px;">Median</span>
+                                        <span class="noe-mono" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@NoeDisplayHelpers.FormatDuration(spec.MedianLatency)</span>
+                                    </div>
+                                    <div style="display:flex;flex-direction:column;gap:2px;align-items:flex-end;">
+                                        <span class="noe-faint" style="font-size:10px;">Avg cost</span>
+                                        <span class="noe-mono" style="font-size:var(--noe-text-md);font-weight:600;color:var(--noe-text);">@NoeDisplayHelpers.FormatUsd(spec.AvgCostUsd)</span>
+                                    </div>
+                                </div>
+                                <div class="noe-meter"
+                                     role="progressbar"
+                                     aria-label="@($"{NoeDisplayHelpers.SpecialistLabel(spec.Role)} share of runs")"
+                                     aria-valuenow="@shareCss"
+                                     aria-valuemin="0"
+                                     aria-valuemax="100">
+                                    <div class="noe-meter__fill"
+                                         style="width:@shareCss%;background:@spec.AccentVar;"></div>
+                                </div>
+                            </section>
                         }
                     </div>
                 </section>

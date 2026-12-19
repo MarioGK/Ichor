@@ -234,8 +234,7 @@ public sealed partial class SidePanePagesTests
         Assert.Contains("Open 1", html, StringComparison.Ordinal);
         Assert.Contains("Resolved 1", html, StringComparison.Ordinal);
         Assert.Contains("Irrelevant 1", html, StringComparison.Ordinal);
-        Assert.Contains("+64", html, StringComparison.Ordinal);
-        Assert.Contains("-8", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("summary-provided", html, StringComparison.Ordinal);
         Assert.Contains("@post('/cmd/checkpoints/cp-pre-r3/rollback')", html, StringComparison.Ordinal);
 
         // Exactly two <script> elements (plain diff + JSON findings), zero injected breakouts.
@@ -266,6 +265,22 @@ public sealed partial class SidePanePagesTests
     }
 
     [Fact]
+    public async Task SeededDiffTotalsMatchRenderedHunks()
+    {
+        var file = Assert.Single(_reader.GetSidePaneDetail(SeededIds.ThreadNoeBot).DiffFiles);
+        var lines = file.Hunks.SelectMany(h => h.Lines).ToArray();
+        var html = RazorTestHarness.Decode(await RazorTestHarness.RenderAsync<PaneDiffsTab>(new Dictionary<string, object?>
+        {
+            ["DiffFiles"] = new[] { file }
+        }));
+        Assert.Contains("summary-provided", html, StringComparison.Ordinal);
+        Assert.Contains("+4", html, StringComparison.Ordinal);
+        Assert.Contains("-1", html, StringComparison.Ordinal);
+        Assert.Equal(file.Additions, lines.Count(l => l.Kind == '+'));
+        Assert.Equal(file.Deletions, lines.Count(l => l.Kind == '-'));
+    }
+
+    [Fact]
     public async Task PaneTerminalTabHandlesRunningSleepingWakingAndReadOnlyStates()
     {
         var detail = _reader.GetSidePaneDetail(SeededIds.ThreadNoeBot);
@@ -288,8 +303,8 @@ public sealed partial class SidePanePagesTests
         Assert.Contains("ticket=\"tkt-one-use-30s\"", liveHtml, StringComparison.Ordinal);
         Assert.Contains("ws-base=\"wss://anchor.mesh.internal\"", liveHtml, StringComparison.Ordinal);
         Assert.Contains("Interactive", liveHtml, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/pty/attach?", liveHtml, StringComparison.Ordinal);
-        Assert.Contains("@post('/cmd/pty/new?", liveHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("@post('/cmd/pty/attach?", liveHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("@post('/cmd/pty/new?", liveHtml, StringComparison.Ordinal);
 
         var viewerHtml = RazorTestHarness.Decode(await RazorTestHarness.RenderAsync<PaneTerminalTab>(new Dictionary<string, object?>
         {

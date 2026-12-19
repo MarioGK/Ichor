@@ -283,7 +283,7 @@ const STYLES = `
   display: block;
   width: 100%;
   color: var(--noe-text, #ededed);
-  font-family: var(--noe-font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-family: var(--noe-font-sans, "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
   font-size: var(--noe-text-sm, 0.8125rem);
   box-sizing: border-box;
 }
@@ -299,10 +299,7 @@ const STYLES = `
   flex-wrap: wrap;
   gap: var(--noe-space-2, 8px);
   padding: var(--noe-space-2, 8px) var(--noe-space-3, 12px);
-  margin-bottom: var(--noe-space-2, 8px);
-  background: var(--noe-surface-1, #080808);
-  border: 1px solid var(--noe-border, #1f1f1f);
-  border-radius: var(--noe-radius-md, 10px);
+  border-bottom: 1px solid var(--noe-border, #1f1f1f);
 }
 
 .toolbar-group {
@@ -315,7 +312,8 @@ const STYLES = `
 .stat {
   font-size: var(--noe-text-xs, 0.75rem);
   color: var(--noe-text-muted, #9a9a9a);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
 }
 
 .stat-add {
@@ -376,8 +374,7 @@ const STYLES = `
 }
 
 .file {
-  border: 1px solid var(--noe-border, #1f1f1f);
-  border-radius: var(--noe-radius-md, 10px);
+  border-bottom: 1px solid var(--noe-border, #1f1f1f);
   background: var(--noe-bg, #000000);
   overflow: hidden;
 }
@@ -426,7 +423,8 @@ const STYLES = `
 }
 
 .file-path {
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: var(--noe-text-xs, 0.75rem);
   font-weight: 600;
   overflow: hidden;
@@ -474,7 +472,8 @@ const STYLES = `
   border-top: 1px solid var(--noe-border, #1f1f1f);
   border-bottom: 1px solid var(--noe-border, #1f1f1f);
   color: var(--noe-text-muted, #9a9a9a);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: 0.7rem;
   white-space: pre;
 }
@@ -486,7 +485,8 @@ const STYLES = `
 table.diff-table {
   width: 100%;
   border-collapse: collapse;
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: 0.75rem;
   line-height: 1.5;
   table-layout: fixed;
@@ -573,7 +573,7 @@ tr.finding-row td {
   background: var(--noe-surface-1, #080808);
   border-top: 1px solid var(--noe-border, #1f1f1f);
   border-bottom: 1px solid var(--noe-border, #1f1f1f);
-  font-family: var(--noe-font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-family: var(--noe-font-sans, "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
 }
 
 .finding-card {
@@ -581,9 +581,9 @@ tr.finding-row td {
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border-radius: var(--noe-radius-sm, 6px);
-  background: var(--noe-surface-2, #101010);
-  border: 1px solid var(--noe-border-strong, #2a2a2a);
+}
+.finding-card + .finding-card {
+  border-top: 1px solid var(--noe-border, #1f1f1f);
 }
 
 .finding-card.is-resolved,
@@ -726,7 +726,7 @@ tr.finding-row td {
 }
 
 :focus-visible {
-  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
+  outline: var(--noe-focus-width, 2px) solid var(--noe-action, #3d9cff);
   outline-offset: 2px;
 }
 `;
@@ -844,7 +844,8 @@ export class NoeDiffElement extends HTMLElement {
     });
 
     actions.append(seg, expandAllBtn, collapseAllBtn);
-    toolbar.append(stats, actions);
+    if (!this.hasAttribute("summary-provided")) toolbar.append(stats);
+    toolbar.append(actions);
 
     const content = document.createElement("div");
     content.className = "files";

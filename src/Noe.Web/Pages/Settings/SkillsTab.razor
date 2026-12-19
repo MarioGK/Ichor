@@ -28,7 +28,7 @@
         <header class="noe-card__header">
             <div style="display:flex;flex-direction:column;gap:4px;">
                 <h2 class="noe-card__title" style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
-                    <NoeIcon Name="sparkles" Size="NoeSize.Sm" />
+                    <NoeIcon Name="file-code" Size="NoeSize.Sm" />
                     <span>Skill Registry</span>
                 </h2>
                 <p class="noe-card__subtitle">
@@ -60,7 +60,7 @@
                       Compact="true"
                       EmptyTitle="No skills registered"
                       EmptyBody="Register built-in, workspace, repository, or local import skills."
-                      EmptyIcon="sparkles">
+                      EmptyIcon="file-code">
                 <HeaderTemplate>
                     <th scope="col">Skill</th>
                     <th scope="col">Origin</th>
@@ -123,7 +123,7 @@
                                     if (EffectiveIsOwner)
                                     {
                                         <button type="button"
-                                                class="noe-btn noe-btn--primary noe-btn--sm"
+                                                class="noe-btn noe-btn--secondary noe-btn--sm"
                                                 aria-label="@($"Approve shadowed skill {skill.Name}")"
                                                 title="@(StepUpActive ? "Approve privileged built-in shadow" : "Requires step-up verification")"
                                                 data-on:click="@approveAction">
@@ -181,7 +181,7 @@
                 <span class="noe-help">Any skill requesting permissions beyond <code class="noe-mono">read</code> while shadowing a built-in enters Pending owner approval.</span>
             </div>
             <div style="display:flex;justify-content:flex-end;">
-                <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">
+                <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm">
                     <NoeIcon Name="plus" Size="NoeSize.Xs" />
                     <span>Register skill</span>
                 </button>

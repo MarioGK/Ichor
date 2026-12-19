@@ -23,7 +23,7 @@ public static class SettingsTabs
     [
         new(Vault, "Vault", "Encrypted metadata, rotation & peer capability tiers", "key"),
         new(Mcp, "MCP", "Shared server registry & 7-harness compatibility matrix", "plug"),
-        new(Skills, "Skills", "Hash-locked skill manifests & privileged-shadow gates", "sparkles"),
+        new(Skills, "Skills", "Hash-locked skill manifests & privileged-shadow gates", "file-code"),
         new(Policy, "Policy", "Trusted-base rules, protected paths & SSRF allowlist", "shield"),
         new(Members, "Members & Shares", "Teammates, digest-only invites & read-only snapshots", "users"),
         new(General, "General", "Node identity, OLED theme, model profiles & sessions", "settings")
@@ -99,8 +99,8 @@ public static class SettingsDefaults
 
     public static IReadOnlyList<AccentSwatch> AccentPalette { get; } =
     [
-        new("Violet", "--noe-accent-violet", "#7c5cff", "#000000"),
         new("Blue", "--noe-accent-blue", "#3d9cff", "#000000"),
+        new("Cobalt", "--noe-accent-cobalt", "#588bff", "#000000"),
         new("Cyan", "--noe-accent-cyan", "#22d3ee", "#000000"),
         new("Mint", "--noe-accent-mint", "#2ee59d", "#000000"),
         new("Lime", "--noe-accent-lime", "#a3e635", "#000000"),
@@ -108,7 +108,7 @@ public static class SettingsDefaults
         new("Orange", "--noe-accent-orange", "#ff8a3d", "#000000"),
         new("Red", "--noe-accent-red", "#ff4f5e", "#000000"),
         new("Pink", "--noe-accent-pink", "#ff3ea5", "#000000"),
-        new("Fuchsia", "--noe-accent-fuchsia", "#e879f9", "#000000")
+        new("Coral", "--noe-accent-coral", "#ff795f", "#000000")
     ];
 
     public static IReadOnlyList<PeerCapabilityTierCard> PeerTiers { get; } =

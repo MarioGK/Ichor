@@ -9,10 +9,11 @@
         @if (ShowStandaloneHeader)
         {
             <header class="noe-page__header" style="padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
+                <NoeMobileMenuButton />
                 <div style="display:flex;flex-direction:column;gap:var(--noe-space-1);">
                     <div style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
                         <NoeIcon Name="play" Size="NoeSize.Sm" Class="noe-muted" />
-                        <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);letter-spacing:0.04em;text-transform:uppercase;">Event Debugger</span>
+                        <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);">Event Debugger</span>
                     </div>
                     <h1 class="noe-page__title">Replay &amp; Dry-Run Debugger</h1>
                     <p class="noe-page__subtitle">Deterministic @@noe/events trace inspector · Jint 4.18.2 fresh-engine isolation · effects.mode = dry_run</p>
@@ -96,7 +97,7 @@
 
                             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);">
                                 <button type="button"
-                                        class="noe-btn noe-btn--primary"
+                                        class="@(ShowStandaloneHeader ? "noe-btn noe-btn--primary" : "noe-btn noe-btn--secondary")"
                                         data-on:click="@@post('/cmd/events/dry-run')">
                                     <NoeIcon Name="play" Size="NoeSize.Sm" />
                                     <span>Run Dry-Run (0 side effects)</span>
@@ -137,7 +138,7 @@
                     </div>
                 </NoeCard>
 
-                <section class="noe-card" aria-label="Sandbox determinism metadata">
+                <section class="noe-section" style="border-top:1px solid var(--noe-border);" aria-label="Sandbox determinism metadata">
                     <div class="noe-card__body" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
                         <div>
                             <div class="noe-faint">Runtime</div>
@@ -254,7 +255,7 @@
                         </ChildContent>
                     </NoeCard>
 
-                    <section class="noe-card" aria-label="Execution trace timeline">
+                    <section class="noe-section" style="border-top:1px solid var(--noe-border);" aria-label="Execution trace timeline">
                         <header class="noe-card__header">
                             <div>
                                 <h3 class="noe-card__title">Execution Trace Timeline</h3>
@@ -270,7 +271,7 @@
                             }
                             else
                             {
-                                <ol style="list-style:none;margin:0;padding:0 0 0 var(--noe-space-4);border-left:1px solid var(--noe-border-strong);display:flex;flex-direction:column;gap:var(--noe-space-3);">
+                                <ol style="list-style:none;margin:0;padding:0 0 0 var(--noe-space-4);display:flex;flex-direction:column;gap:var(--noe-space-3);">
                                     @foreach (var call in Trace.Calls)
                                     {
                                         DebuggerCallMetadata? meta = null;
@@ -352,7 +353,7 @@
 
                     @if (Trace.Diagnostics.Count > 0)
                     {
-                        <section class="noe-card" aria-label="Debugger diagnostics">
+                        <section class="noe-section" style="border-top:1px solid var(--noe-border);" aria-label="Debugger diagnostics">
                             <header class="noe-card__header">
                                 <h3 class="noe-card__title">Diagnostics</h3>
                             </header>

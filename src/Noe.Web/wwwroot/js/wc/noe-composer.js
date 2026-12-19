@@ -69,7 +69,7 @@ const STYLES = `
 :host {
   display: block;
   position: relative;
-  font-family: var(--noe-font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  font-family: var(--noe-font-sans, "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
   font-size: var(--noe-text-md, 0.875rem);
   color: var(--noe-text, #ededed);
   box-sizing: border-box;
@@ -166,8 +166,8 @@ const STYLES = `
 }
 
 .pill-btn.primary {
-  color: var(--noe-accent, #7c5cff);
-  border-color: color-mix(in oklab, var(--noe-accent, #7c5cff) 45%, transparent);
+  color: var(--noe-action, #3d9cff);
+  border-color: color-mix(in oklab, var(--noe-action, #3d9cff) 45%, transparent);
 }
 
 .pill-btn.danger:hover {
@@ -186,19 +186,19 @@ const STYLES = `
               background var(--noe-dur-fast, 120ms) var(--noe-ease, ease);
 }
 
-.box:focus-within {
-  border-color: var(--noe-border-strong, #2a2a2a);
-}
-
 .box.is-aside {
   background: var(--noe-surface-1, #080808);
   border-style: dashed;
   border-color: var(--noe-border-strong, #2a2a2a);
 }
 
+.box:focus-within {
+  border-color: var(--noe-action, #3d9cff);
+}
+
 .box.is-dragover {
-  border-color: var(--noe-accent, #7c5cff);
-  background: color-mix(in oklab, var(--noe-accent, #7c5cff) 8%, var(--noe-surface-2, #101010));
+  border-color: var(--noe-action, #3d9cff);
+  background: color-mix(in oklab, var(--noe-action, #3d9cff) 8%, var(--noe-surface-2, #101010));
 }
 
 .drop-overlay {
@@ -210,7 +210,7 @@ const STYLES = `
   justify-content: center;
   border-radius: var(--noe-radius-md, 10px);
   background: color-mix(in oklab, var(--noe-bg, #000000) 80%, transparent);
-  color: var(--noe-accent, #7c5cff);
+  color: var(--noe-action, #3d9cff);
   font-size: var(--noe-text-sm, 0.8125rem);
   font-weight: 600;
   pointer-events: none;
@@ -415,8 +415,8 @@ textarea.input:disabled {
   padding: 0 12px;
   border-radius: var(--noe-radius-sm, 6px);
   border: 1px solid transparent;
-  background: var(--noe-accent, #7c5cff);
-  color: var(--noe-accent-contrast, #ffffff);
+  background: var(--noe-action, #3d9cff);
+  color: var(--noe-action-contrast, #000000);
   font: inherit;
   font-size: var(--noe-text-xs, 0.75rem);
   font-weight: 600;
@@ -425,25 +425,26 @@ textarea.input:disabled {
               transform var(--noe-dur-fast, 120ms) var(--noe-ease, ease);
 }
 
-.send-btn.is-aside {
-  background: var(--noe-surface-3, #161616);
-  border-color: var(--noe-border-strong, #2a2a2a);
-  color: var(--noe-text, #ededed);
-}
-
 .send-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
 .hint {
-  font-size: 0.6875rem;
-  color: var(--noe-text-faint, #5c5c5c);
-  display: flex;
-  justify-content: space-between;
-  gap: var(--noe-space-2, 8px);
-  padding: 0 4px;
-  flex-wrap: wrap;
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-size: var(--noe-text-xs, 0.75rem);
+  color: var(--noe-text-muted, #9a9a9a);
+  white-space: nowrap;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  textarea.input { font-size: 16px; }
+  button { min-height: 44px; min-width: 44px; }
+  .toolbar-right { flex: 1 1 auto; justify-content: flex-end; }
+  .hint { display: none; }
 }
 
 .error-banner {
@@ -501,12 +502,13 @@ textarea.input:disabled {
 
 .popup-item:hover,
 .popup-item.is-active {
-  background: var(--noe-accent-soft, color-mix(in oklab, var(--noe-accent, #7c5cff) 18%, transparent));
+  background: color-mix(in oklab, var(--noe-action, #3d9cff) 18%, transparent);
 }
 
 .popup-name {
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
-  color: var(--noe-accent, #7c5cff);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
+  color: var(--noe-action, #3d9cff);
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -525,7 +527,7 @@ textarea.input:disabled {
 }
 
 :focus-visible {
-  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
+  outline: var(--noe-focus-width, 2px) solid var(--noe-action, #3d9cff);
   outline-offset: 2px;
 }
 
@@ -785,11 +787,7 @@ export class NoeComposerElement extends HTMLElement {
 
     const hint = document.createElement("div");
     hint.className = "hint";
-    const hintLeft = document.createElement("span");
-    hintLeft.textContent = "Enter steer · Ctrl/Cmd+Enter interrupt · Alt+Enter queue · Shift+Enter newline";
-    const hintRight = document.createElement("span");
-    hintRight.textContent = "/ commands · @ mentions · A aside";
-    hint.append(hintLeft, hintRight);
+    hint.textContent = "Enter to send · Shift+Enter for a new line · /commands · @mentions";
 
     shell.append(queuedRow, errorBanner, box, hint);
     this._root.append(shell);

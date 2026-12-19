@@ -15,6 +15,55 @@ const NAV_SCOPE_SELECTOR = "[data-nav-scope], nav";
 
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
+const mobile = window.matchMedia("(max-width: 768px)");
+const menuSelector = ".noe-mobile-menu-btn[aria-expanded]";
+const navSelector = "#project-rail, #workspace-navigation";
+
+export function setMobileNav(open, restoreFocus = true) {
+  const shell = document.querySelector(".noe-shell");
+  if (!shell) return;
+  const trigger = shell.querySelector(menuSelector);
+  open = Boolean(open && mobile.matches && trigger);
+  for (const el of [document.documentElement, shell]) {
+    if (open) el.setAttribute("data-mobile-nav", "open");
+    else el.removeAttribute("data-mobile-nav");
+  }
+  trigger?.setAttribute("aria-expanded", String(open));
+  for (const el of shell.querySelectorAll(navSelector)) el.inert = mobile.matches && !open;
+  const main = scroller();
+  if (main) main.inert = open;
+  if (open) shell.querySelector("[data-mobile-nav-close]")?.focus();
+  else if (restoreFocus) trigger?.focus();
+}
+
+export function closeHeaderMenu(restoreFocus = true) {
+  const menu = document.querySelector("details.noe-header-overflow[open]");
+  if (!menu) return false;
+  menu.open = false;
+  if (restoreFocus) menu.querySelector("summary")?.focus();
+  return true;
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  const open = document.documentElement.dataset.mobileNav === "open";
+  if (target.closest(menuSelector)) {
+    setMobileNav(!open);
+  } else if (open && target.closest("[data-mobile-nav-close], [data-mobile-nav-backdrop]")) {
+    setMobileNav(false);
+  } else if (open && target.closest("[data-nav-scope] a, [data-nav-scope] [popovertarget]")) {
+    setMobileNav(false, false);
+  }
+  if (!target.closest(".noe-header-overflow") || target.closest(".noe-header-overflow button")) {
+    closeHeaderMenu(false);
+  }
+}, true);
+
+mobile.addEventListener("change", () => {
+  setMobileNav(false, false);
+  closeHeaderMenu(false);
+});
+
 /** The tab's SSE connection id, from `#noe-sse[data-cid]` or the `cid=` query in its data-init URL. */
 export function connectionId() {
   const sse = document.getElementById("noe-sse");
@@ -149,6 +198,8 @@ document.addEventListener("click", (e) => {
 }, true); // capture: runs before Datastar's own click handler
 
 window.addEventListener("popstate", (e) => {
+  setMobileNav(false, false);
+  closeHeaderMenu(false);
   if (!document.querySelector(SINK_SELECTOR)) { location.reload(); return; }
   const url = new URL(location.href);
   const frag = e.state?.frag || fragFor(url, null);
@@ -161,6 +212,7 @@ window.addEventListener("popstate", (e) => {
 window.addEventListener("pagehide", saveScroll);
 
 if (!history.state?.noe) history.replaceState({ ...(history.state || {}), noe: true, frag: fragFor(new URL(location.href), null) }, "");
+setMobileNav(false, false);
 syncActiveNav();
 lastFocus = location.pathname + location.search; // the full-page render already set the server-side focus
 

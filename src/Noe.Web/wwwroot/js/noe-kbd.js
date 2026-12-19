@@ -9,6 +9,8 @@
 // including inside Web Component shadow roots, and during IME composition.
 // Each action also dispatches `noe-kbd` on window ({ detail: { action } }) so components can react or override.
 
+import { closeHeaderMenu, setMobileNav } from "./noe-nav.js";
+
 const SIDEBAR_KEY = "noe:sidebar";
 const root = document.documentElement;
 
@@ -58,6 +60,11 @@ export function closeTopOverlay() {
   try { popovers = [...document.querySelectorAll(":popover-open")]; } catch { /* no Popover API */ }
   const pop = popovers[popovers.length - 1];
   if (pop) { pop.hidePopover(); return true; }
+  if (closeHeaderMenu()) return true;
+  if (root.dataset.mobileNav === "open") {
+    setMobileNav(false);
+    return true;
+  }
   const drawer = document.querySelector("[data-drawer][data-open]");
   if (drawer) { drawer.removeAttribute("data-open"); return true; }
   return false;
@@ -95,6 +102,10 @@ export function jumpToProject(n) {
 }
 
 export function toggleSidebar(force) {
+  if (window.matchMedia("(max-width: 768px)").matches) {
+    setMobileNav(force == null ? root.dataset.mobileNav !== "open" : !force);
+    return;
+  }
   const collapsed = force ?? root.getAttribute("data-sidebar") !== "collapsed";
   root.setAttribute("data-sidebar", collapsed ? "collapsed" : "expanded");
   try { localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded"); } catch { /* ignore */ }

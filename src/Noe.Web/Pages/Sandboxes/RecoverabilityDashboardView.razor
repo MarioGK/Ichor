@@ -153,6 +153,10 @@ else
     private RenderFragment RenderBody() => __builder =>
     {
         <header class="noe-page__header">
+            @if (!Embedded)
+            {
+                <NoeMobileMenuButton />
+            }
             <div>
                 @if (Embedded)
                 {
@@ -162,7 +166,7 @@ else
                 {
                     <h1 id="recoverability-heading" class="noe-page__title">Recoverability &amp; Safety</h1>
                 }
-                <p class="noe-page__subtitle">Nine live durability checks, execution ledger reconciliation, and verified empty-node restore drills (§21.1).</p>
+                <p class="noe-page__subtitle">Review durability checks, outstanding operations and restore drills.</p>
             </div>
             <div class="noe-page__actions">
                 <button type="button"
@@ -172,7 +176,7 @@ else
                     <span>Create backup</span>
                 </button>
                 <button type="button"
-                        class="noe-btn noe-btn--primary noe-btn--sm"
+                        class="@(Embedded ? "noe-btn noe-btn--secondary noe-btn--sm" : "noe-btn noe-btn--primary noe-btn--sm")"
                         data-on:click="@@post('/cmd/backup/drill')">
                     <NoeIcon Name="shield" Size="NoeSize.Xs" />
                     <span>Run restore drill</span>
@@ -218,7 +222,7 @@ else
 
         <NoeCard Id="harness-parity-matrix"
                  Title="Provider &amp; Image Parity Matrix"
-                 Subtitle="7 day-1 harness parity contracts verified against pinned golden image snapshots (§13).">
+                 Subtitle="Compare provider checks against the pinned image.">
             <HeaderActions>
                 @{
                     var passingCount = EffectiveHarnessParity.Count(static h => h.Passing);
@@ -230,12 +234,12 @@ else
                           Text="@($"{passingCount}/{totalCount} pass")" />
             </HeaderActions>
             <ChildContent>
-                <div class="noe-compat-matrix" style="gap:var(--noe-space-2);">
+                <div class="noe-compat-matrix" style="display:flex;flex-direction:column;gap:0;">
                     @foreach (var harness in EffectiveHarnessParity)
                     {
-                        <span class="noe-chip"
+                        <span class="noe-settings-row"
                               title="@($"{harness.ContractLabel} ({harness.FixtureId} · {harness.PinnedVersion})")"
-                              style="padding:4px 10px;border-color:@(harness.Passing ? "color-mix(in oklab, var(--noe-verified) 36%, var(--noe-border))" : "color-mix(in oklab, var(--noe-status-failed) 48%, var(--noe-border))");background:@(harness.Passing ? "color-mix(in oklab, var(--noe-verified) 6%, var(--noe-surface-2))" : "color-mix(in oklab, var(--noe-status-failed) 8%, var(--noe-surface-2))");">
+                              style="gap:var(--noe-space-2);">
                             <NoeIcon Name="@(harness.Passing ? "check-circle" : "alert-triangle")"
                                      Size="NoeSize.Xs"
                                      style="@(harness.Passing ? "color:var(--noe-verified);" : "color:var(--noe-status-failed);")" />

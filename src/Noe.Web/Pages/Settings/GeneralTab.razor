@@ -14,19 +14,19 @@
         </header>
         <div class="noe-card__body">
             <div class="noe-grid noe-grid--cols-4" style="font-size:var(--noe-text-xs);">
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint">Node name</span>
                     <div class="noe-mono" style="margin-top:4px;font-weight:600;color:var(--noe-text);">@ResolvedIdentity.Name</div>
                 </div>
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint">Peer ID</span>
                     <div class="noe-mono" style="margin-top:4px;color:var(--noe-text);">@ResolvedIdentity.PeerId</div>
                 </div>
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint">Mesh address</span>
                     <div class="noe-mono" style="margin-top:4px;color:var(--noe-text);">@ResolvedIdentity.MeshAddress</div>
                 </div>
-                <div style="padding:var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                <div style="padding:var(--noe-space-3);border-bottom:1px solid var(--noe-border);">
                     <span class="noe-faint">Binary / Authority</span>
                     <div class="noe-mono" style="margin-top:4px;color:var(--noe-text);">v@(ResolvedIdentity.Version) · @(ResolvedIdentity.IsAuthority ? "authority" : "follower")</div>
                 </div>
@@ -47,7 +47,7 @@
             </div>
             <div role="group" aria-label="Theme selector" style="display:inline-flex;align-items:center;gap:var(--noe-space-1-5);">
                 <button type="button"
-                        class="@NoeDisplayHelpers.JoinClasses("noe-btn noe-btn--sm", !IsLight ? "noe-btn--primary" : "noe-btn--secondary")"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
                         aria-pressed="@(!IsLight ? "true" : "false")"
                         data-noe-theme-toggle=""
                         data-theme-value="oled"
@@ -57,7 +57,7 @@
                     <span>OLED #000000</span>
                 </button>
                 <button type="button"
-                        class="@NoeDisplayHelpers.JoinClasses("noe-btn noe-btn--sm", IsLight ? "noe-btn--primary" : "noe-btn--secondary")"
+                        class="noe-btn noe-btn--secondary noe-btn--sm"
                         aria-pressed="@(IsLight ? "true" : "false")"
                         data-noe-theme-toggle=""
                         data-theme-value="light"
@@ -70,8 +70,7 @@
         </header>
         <div class="noe-card__body" style="display:flex;flex-direction:column;gap:var(--noe-space-3);">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
-                <span style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">10-Accent Project Bot Palette</span>
-                <span class="noe-faint" style="font-size:var(--noe-text-2xs);">Tokens defined in <code class="noe-mono">tokens.css</code></span>
+                <span style="font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">Project color</span>
             </div>
             <div role="list"
                  aria-label="Project Bot accent palette swatches"
@@ -80,7 +79,7 @@
                 {
                     <div role="listitem"
                          data-accent-swatch="@swatch.Name.ToLowerInvariant()"
-                         style="display:flex;align-items:center;gap:var(--noe-space-2);padding:var(--noe-space-2);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                         style="display:flex;align-items:center;gap:var(--noe-space-2);padding:var(--noe-space-2);border-bottom:1px solid var(--noe-border);">
                         <span style="@($"width:26px;height:26px;border-radius:var(--noe-radius-sm);background:{swatch.Hex};color:{swatch.ContrastHex};display:grid;place-items:center;font-size:10px;font-weight:700;flex-shrink:0;")"
                               aria-hidden="true">Aa</span>
                         <div style="display:flex;flex-direction:column;min-width:0;">

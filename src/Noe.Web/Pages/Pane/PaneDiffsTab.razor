@@ -1,10 +1,13 @@
 <div class="noe-pane-diffs" style="display:flex;flex-direction:column;gap:var(--noe-space-3);" @attributes="AdditionalAttributes">
     <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
-            <span class="noe-badge noe-badge--mono">@($"{Totals.FileCount.ToString(CultureInfo.InvariantCulture)} {(Totals.FileCount == 1 ? "file" : "files")}")</span>
-            <span class="noe-mono" style="color:var(--noe-diff-add-fg);">+@Totals.Additions.ToString(CultureInfo.InvariantCulture)</span>
-            <span class="noe-mono" style="color:var(--noe-diff-del-fg);">-@Totals.Deletions.ToString(CultureInfo.InvariantCulture)</span>
-        </div>
+        @if (HasServerTotals)
+        {
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
+                <span class="noe-badge noe-badge--mono">@($"{Totals.FileCount.ToString(CultureInfo.InvariantCulture)} {(Totals.FileCount == 1 ? "file" : "files")}")</span>
+                <span class="noe-mono" style="color:var(--noe-diff-add-fg);">+@Totals.Additions.ToString(CultureInfo.InvariantCulture)</span>
+                <span class="noe-mono" style="color:var(--noe-diff-del-fg);">-@Totals.Deletions.ToString(CultureInfo.InvariantCulture)</span>
+            </div>
+        }
 
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--noe-space-1-5);" role="group" aria-label="Review findings summary">
             <NoeBadge Variant="NoeBadgeVariant.Waiting" Text="@($"Open {Totals.OpenFindings.ToString(CultureInfo.InvariantCulture)}")" />
@@ -13,7 +16,7 @@
         </div>
     </div>
 
-    <details class="noe-card" style="padding:var(--noe-space-2) var(--noe-space-3);">
+    <details style="border-block:1px solid var(--noe-border);padding:var(--noe-space-2) var(--noe-space-3);">
         <summary style="cursor:pointer;display:flex;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);font-weight:600;color:var(--noe-text);">
             <NoeIcon Name="undo-2" Size="NoeSize.Xs" />
             <span>Rollback checkpoint</span>
@@ -32,7 +35,7 @@
                 @foreach (var cp in ResolvedCheckpoints)
                 {
                     var rollbackAction = NoeDisplayHelpers.BuildDatastarAction("post", $"/cmd/checkpoints/{SidePaneFormatting.EscapeSegment(cp.CheckpointId)}/rollback");
-                    <li style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-1-5) var(--noe-space-2);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-2);">
+                    <li style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);padding:var(--noe-space-1-5) var(--noe-space-2);border-top:1px solid var(--noe-border);">
                         <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
                             <div style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
                                 <span style="font-size:var(--noe-text-xs);font-weight:500;" class="noe-truncate">@cp.Label</span>
@@ -63,6 +66,7 @@
         <noe-diff id="diff-@SafeThreadDomId"
                   class="noe-diff"
                   data-ignore-morph
+                  summary-provided="@(HasServerTotals ? string.Empty : null)"
                   mode="@Mode"
                   src="@SafeDiffSrc"
                   findings-src="@SafeFindingsSrc">
@@ -108,6 +112,7 @@
             ? UnifiedDiff
             : SidePaneFormatting.BuildUnifiedDiff(DiffFiles);
 
+    private bool HasServerTotals => DiffFiles is { Count: > 0 } && string.IsNullOrEmpty(UnifiedDiff) && SafeDiffSrc is null;
     private bool HasDiffContent => !string.IsNullOrWhiteSpace(EffectiveUnifiedDiff);
     private string EscapedUnifiedDiff => SidePaneFormatting.EscapeInlineScriptText(EffectiveUnifiedDiff);
     private IReadOnlyList<SeededReviewFinding> AllFindings => SidePaneFormatting.CollectFindings(DiffFiles, Findings);

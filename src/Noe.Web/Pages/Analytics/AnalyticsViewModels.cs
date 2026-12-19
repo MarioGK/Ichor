@@ -694,8 +694,8 @@ public static class AnalyticsDisplayDefaults
         return actorUserId.ToLowerInvariant() switch
         {
             "usr-mario" => "Mario Karaziaki",
-            "usr-elena" => "Elena Vance",
-            "usr-kai" => "Kai Tanaka",
+            "usr-elena" => "@reviewer",
+            "usr-kai" => "@ops",
             "system" => "System",
             _ => actorUserId.StartsWith("usr-", StringComparison.OrdinalIgnoreCase)
                 ? actorUserId[4..]

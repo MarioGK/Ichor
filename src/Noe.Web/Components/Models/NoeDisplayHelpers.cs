@@ -128,6 +128,11 @@ public static partial class NoeDisplayHelpers
             return null;
         }
 
+        if (normalizedAccent == "#3d9cff" && contrastHex is null)
+        {
+            return "--noe-accent:var(--noe-accent-blue, #3d9cff);--noe-accent-contrast:var(--noe-accent-blue-contrast, #000000)";
+        }
+
         var normalizedContrast = NormalizeHexColor(contrastHex) ?? AccentContrast(normalizedAccent);
         return $"--noe-accent:{normalizedAccent};--noe-accent-contrast:{normalizedContrast}";
     }

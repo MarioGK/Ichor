@@ -29,13 +29,14 @@ function summarizeSnippet(el) {
 
 const STYLES = `
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
   position: relative;
-  height: 100%;
+  flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
   box-sizing: border-box;
-  font-family: var(--noe-font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-family: var(--noe-font-sans, "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
 }
 
 *, *::before, *::after {
@@ -43,7 +44,8 @@ const STYLES = `
 }
 
 .scroller {
-  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
@@ -63,7 +65,7 @@ const STYLES = `
 }
 
 .scroller:focus-visible {
-  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
+  outline: var(--noe-focus-width, 2px) solid var(--noe-action, #3d9cff);
   outline-offset: -2px;
 }
 
@@ -94,9 +96,7 @@ const STYLES = `
   opacity: 0.72;
   cursor: pointer;
   pointer-events: auto;
-  transition: width var(--noe-dur-fast, 120ms) var(--noe-ease, ease),
-              height var(--noe-dur-fast, 120ms) var(--noe-ease, ease),
-              opacity var(--noe-dur-fast, 120ms) var(--noe-ease, ease),
+  transition: opacity var(--noe-dur-fast, 120ms) var(--noe-ease, ease),
               background var(--noe-dur-fast, 120ms) var(--noe-ease, ease);
 }
 
@@ -109,10 +109,8 @@ const STYLES = `
 .tick-btn:hover,
 .tick-btn:focus-visible,
 .tick-btn.is-active {
-  width: 14px;
-  height: 5px;
   opacity: 1;
-  background: var(--noe-accent, #7c5cff);
+  background: var(--noe-action, #3d9cff);
 }
 
 .tick-tooltip {
@@ -142,7 +140,8 @@ const STYLES = `
   margin-top: 2px;
   font-size: 0.65rem;
   color: var(--noe-text-faint, #5c5c5c);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
 }
 
 .jump-latest {
@@ -178,14 +177,14 @@ const STYLES = `
 }
 
 .jump-latest:hover {
-  border-color: var(--noe-accent, #7c5cff);
+  border-color: var(--noe-action, #3d9cff);
 }
 
 .unread-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: var(--noe-accent, #7c5cff);
+  background: var(--noe-action, #3d9cff);
 }
 
 .unread-dot[hidden] {
@@ -193,8 +192,9 @@ const STYLES = `
 }
 
 .unread-count {
-  color: var(--noe-accent, #7c5cff);
-  font-family: var(--noe-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace);
+  color: var(--noe-action, #3d9cff);
+  font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace);
+  font-variant-ligatures: none;
   font-size: 0.7rem;
 }
 
@@ -210,7 +210,7 @@ const STYLES = `
 }
 
 :focus-visible {
-  outline: var(--noe-focus-width, 2px) solid var(--noe-focus-ring, var(--noe-accent, #7c5cff));
+  outline: var(--noe-focus-width, 2px) solid var(--noe-action, #3d9cff);
   outline-offset: 2px;
 }
 `;

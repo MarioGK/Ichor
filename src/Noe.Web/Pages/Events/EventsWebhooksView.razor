@@ -8,10 +8,11 @@
      @attributes="AdditionalAttributes">
     <div class="noe-page__inner" style="gap:var(--noe-space-5);">
         <header class="noe-page__header" style="padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
+            <NoeMobileMenuButton />
             <div style="display:flex;flex-direction:column;gap:var(--noe-space-1);">
                 <div style="display:inline-flex;align-items:center;gap:var(--noe-space-2);">
                     <NoeIcon Name="zap" Size="NoeSize.Sm" Class="noe-muted" />
-                    <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);letter-spacing:0.04em;text-transform:uppercase;">Reactive Bus</span>
+                    <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);">Reactive Bus</span>
                     @if (!string.IsNullOrWhiteSpace(ProjectSlug))
                     {
                         <NoeBadge Outline="true" Mono="true" Text="@($"/{ProjectSlug}")" />
@@ -90,10 +91,10 @@
                                 var needsApproval = h.Status is EventHandlerStatus.ApprovalRequired or EventHandlerStatus.TranspiledNotTypeChecked or EventHandlerStatus.Draft;
                                 var isAutoDisabled = h.Status == EventHandlerStatus.AutoDisabled;
 
-                                <section class="@NoeDisplayHelpers.JoinClasses("noe-card", isAutoDisabled ? "noe-replay-mismatch" : null)"
+                                <section class="@NoeDisplayHelpers.JoinClasses("noe-section", isAutoDisabled ? "noe-replay-mismatch" : null)"
                                          data-handler-id="@h.HandlerId.Value"
                                          data-handler-status="@h.Status.ToString().ToLowerInvariant()">
-                                    <header class="noe-card__header" style="align-items:flex-start;">
+                                    <header class="noe-card__header" style="align-items:flex-start;border-top:1px solid var(--noe-border);">
                                         <div style="display:flex;flex-direction:column;gap:var(--noe-space-1);min-width:0;">
                                             <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-2);">
                                                 <NoeStatusDot Status="@EventsDisplayHelpers.HandlerDotStatus(h.Status)" Size="NoeSize.Sm" Label="@EventsDisplayHelpers.HandlerStatusLabel(h.Status)" />
@@ -115,7 +116,7 @@
                                             @if (needsApproval)
                                             {
                                                 <button type="button"
-                                                        class="noe-btn noe-btn--primary noe-btn--sm"
+                                                        class="noe-btn noe-btn--secondary noe-btn--sm"
                                                         data-on:click="@NoeDisplayHelpers.BuildDatastarAction("post", approveUrl)">
                                                     <NoeIcon Name="check" Size="NoeSize.Xs" />
                                                     <span>Approve</span>
@@ -350,7 +351,7 @@
                         @if (RecentEvents.Count == 0)
                         {
                             <NoeEmptyState Icon="zap"
-                                           Title="Event bus is quiet"
+                                           Title="No events received"
                                            Body="Events emitted from webhooks, reducers, or custom.* actions appear here in real time." />
                         }
                         else
@@ -518,7 +519,7 @@
                              Subtitle="No polling loops. Runs on startup, authority change, reconnect, uncertain effects, or detected delivery gaps.">
                         <HeaderActions>
                             <button type="button"
-                                    class="noe-btn noe-btn--primary noe-btn--sm"
+                                    class="noe-btn noe-btn--secondary noe-btn--sm"
                                     data-on:click="@@post('/cmd/webhooks/reconcile')">
                                 <NoeIcon Name="refresh-cw" Size="NoeSize.Sm" />
                                 <span>Reconcile gaps</span>
@@ -586,7 +587,7 @@
                 <button type="submit" class="noe-btn noe-btn--ghost noe-btn--sm">Cancel</button>
             </form>
             <button type="button"
-                    class="noe-btn noe-btn--primary noe-btn--sm"
+                    class="noe-btn noe-btn--secondary noe-btn--sm"
                     data-on:click="@@post('/cmd/events/emit')">
                 <NoeIcon Name="send" Size="NoeSize.Sm" />
                 <span>Emit event</span>

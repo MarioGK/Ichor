@@ -48,7 +48,7 @@
             @if (ResolveAction.Length > 0)
             {
                 <button type="button"
-                        class="@(Model.State == NoeRecoverabilityState.Critical ? "noe-btn noe-btn--danger noe-btn--sm" : "noe-btn noe-btn--primary noe-btn--sm")"
+                        class="@(Model.State == NoeRecoverabilityState.Critical ? "noe-btn noe-btn--danger noe-btn--sm" : "noe-btn noe-btn--secondary noe-btn--sm")"
                         data-on:click="@ResolveAction">
                     <NoeIcon Name="check" Size="NoeSize.Xs" />
                     <span>@(Model.ResolveLabel ?? "Mark resolved")</span>

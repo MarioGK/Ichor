@@ -1,6 +1,37 @@
 @namespace Noe.Web.Pages.Chat
 @* Pure Static SSR flagship Project Bot chat view (Packet U03). Centered 820px reading column on pure #000 OLED canvas. *@
 
+<style>
+    /* Keep one set of actions in the tab order at every viewport width. */
+    details.noe-header-overflow { display: block; }
+    @@media (min-width: 1201px) {
+        @@supports selector(details::details-content) {
+            details.noe-header-overflow,
+            details.noe-header-overflow::details-content,
+            .noe-header-overflow__menu { display: contents; content-visibility: visible; }
+            .noe-header-overflow > summary { display: none; }
+        }
+    }
+    @@media (max-width: 1200px) {
+        .noe-header-overflow__menu {
+            position: fixed;
+            min-width: min(200px, calc(100vw - 16px));
+            top: calc(var(--noe-header-h) + env(safe-area-inset-top));
+            right: var(--noe-space-2);
+            z-index: var(--noe-z-drawer);
+            display: grid;
+            background: var(--noe-surface-1);
+            border: 1px solid var(--noe-border-strong);
+            border-radius: var(--noe-radius-md);
+            padding: var(--noe-space-1);
+            max-height: calc(100dvh - var(--noe-header-h) - env(safe-area-inset-top));
+            overflow-y: auto;
+        }
+        .noe-topbar__actions .noe-header-overflow__menu .noe-btn { justify-content: start; min-height: 44px; }
+        .noe-topbar__actions .noe-header-overflow__menu .noe-btn[aria-label] > span { display: inline; }
+    }
+</style>
+
 <div class="noe-chat-view"
      data-view="@(IsSpecialistThread ? "thread" : "project-chat")"
      data-project="@Chat.ProjectSlug"
@@ -10,6 +41,7 @@
 
     <header class="noe-topbar" role="banner" style="min-height:var(--noe-header-h);">
         <div class="noe-topbar__left">
+            <NoeMobileMenuButton />
             @if (IsSpecialistThread)
             {
                 <a class="noe-btn noe-btn--ghost noe-btn--sm"
@@ -19,7 +51,7 @@
                    data-frag="@ResolvedParentFragUrl"
                    data-on:click__prevent="@ParentGetAction">
                     <NoeIcon Name="undo-2" Size="NoeSize.Xs" />
-                    <span>@($"Back to {ResolvedParentBotName}")</span>
+                    <span class="noe-topbar__subtitle">@($"Back to {ResolvedParentBotName}")</span>
                 </a>
                 <span class="noe-topbar__sep" aria-hidden="true"></span>
             }
@@ -67,73 +99,76 @@
                 <span class="noe-mono" data-text="@NeedsYouCountExpression">@ResolvedNeedsYouCount.ToString(CultureInfo.InvariantCulture)</span>
             </button>
 
-            <span class="noe-topbar__sep" aria-hidden="true"></span>
+            <details class="noe-header-overflow">
+                <summary class="noe-btn noe-btn--ghost noe-btn--icon" aria-label="Thread actions">
+                    <span aria-hidden="true">•••</span>
+                </summary>
+                <div class="noe-header-overflow__menu" role="group" aria-label="Thread actions">
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            popovertarget="pane"
+                            aria-controls="pane"
+                            aria-label="Open Inspect pane"
+                            data-on:click="@PaneAction("inspect")">
+                        <NoeIcon Name="eye" Size="NoeSize.Xs" />
+                        <span>Inspect</span>
+                    </button>
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            popovertarget="pane"
+                            aria-controls="pane"
+                            aria-label="Open Diffs pane"
+                            data-on:click="@PaneAction("diffs")">
+                        <NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />
+                        <span>Diffs</span>
+                    </button>
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            popovertarget="pane"
+                            aria-controls="pane"
+                            aria-label="Open Drive pane"
+                            data-on:click="@PaneAction("drive")">
+                        <NoeIcon Name="folder" Size="NoeSize.Xs" />
+                        <span>Drive</span>
+                    </button>
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            popovertarget="pane"
+                            aria-controls="pane"
+                            aria-label="Open Terminal pane"
+                            data-on:click="@PaneAction("terminal")">
+                        <NoeIcon Name="terminal" Size="NoeSize.Xs" />
+                        <span>Terminal</span>
+                    </button>
 
-            <button type="button"
-                    class="noe-btn noe-btn--ghost noe-btn--sm"
-                    popovertarget="pane"
-                    aria-controls="pane"
-                    aria-label="Open Inspect pane"
-                    data-on:click="@PaneAction("inspect")">
-                <NoeIcon Name="eye" Size="NoeSize.Xs" />
-                <span>Inspect</span>
-            </button>
-            <button type="button"
-                    class="noe-btn noe-btn--ghost noe-btn--sm"
-                    popovertarget="pane"
-                    aria-controls="pane"
-                    aria-label="Open Diffs pane"
-                    data-on:click="@PaneAction("diffs")">
-                <NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />
-                <span>Diffs</span>
-            </button>
-            <button type="button"
-                    class="noe-btn noe-btn--ghost noe-btn--sm"
-                    popovertarget="pane"
-                    aria-controls="pane"
-                    aria-label="Open Drive pane"
-                    data-on:click="@PaneAction("drive")">
-                <NoeIcon Name="folder" Size="NoeSize.Xs" />
-                <span>Drive</span>
-            </button>
-            <button type="button"
-                    class="noe-btn noe-btn--ghost noe-btn--sm"
-                    popovertarget="pane"
-                    aria-controls="pane"
-                    aria-label="Open Terminal pane"
-                    data-on:click="@PaneAction("terminal")">
-                <NoeIcon Name="terminal" Size="NoeSize.Xs" />
-                <span>Terminal</span>
-            </button>
+                    <button type="button"
+                            class="noe-btn noe-btn--ghost noe-btn--sm"
+                            aria-label="Create read-only share snapshot"
+                            data-on:click="@ShareAction">
+                        <NoeIcon Name="share-2" Size="NoeSize.Xs" />
+                        <span>Share</span>
+                    </button>
 
-            <span class="noe-topbar__sep" aria-hidden="true"></span>
-
-            <button type="button"
-                    class="noe-btn noe-btn--ghost noe-btn--sm"
-                    aria-label="Create read-only share snapshot"
-                    data-on:click="@ShareAction">
-                <NoeIcon Name="share-2" Size="NoeSize.Xs" />
-                <span>Share</span>
-            </button>
-
-            @if (IsSpecialistThread)
-            {
-                <button type="button"
-                        class="@NoeDisplayHelpers.JoinClasses("noe-btn noe-btn--sm", ViewerHasTakenOver ? "noe-btn--secondary" : "noe-btn--primary")"
-                        data-on:click="@TakeoverAction">
-                    <NoeIcon Name="@(ViewerHasTakenOver ? "undo-2" : "lock")" Size="NoeSize.Xs" />
-                    <span>@(ViewerHasTakenOver ? "Hand back" : "Take over")</span>
-                </button>
-            }
-            else
-            {
-                <button type="button"
-                        class="noe-btn noe-btn--ghost noe-btn--sm"
-                        aria-label="Settle thread"
-                        data-on:click="@SettleAction">
-                    <span>Settle</span>
-                </button>
-            }
+                    @if (IsSpecialistThread)
+                    {
+                        <button type="button"
+                                class="noe-btn noe-btn--secondary noe-btn--sm"
+                                data-on:click="@TakeoverAction">
+                            <NoeIcon Name="@(ViewerHasTakenOver ? "undo-2" : "lock")" Size="NoeSize.Xs" />
+                            <span>@(ViewerHasTakenOver ? "Hand back" : "Take over")</span>
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="button"
+                                class="noe-btn noe-btn--ghost noe-btn--sm"
+                                aria-label="Settle thread"
+                                data-on:click="@SettleAction">
+                            <span>Settle</span>
+                        </button>
+                    }
+                </div>
+            </details>
         </div>
     </header>
 
@@ -193,11 +228,12 @@
             : 0;
         <div style="padding:var(--noe-space-2) var(--noe-space-4) 0;max-width:var(--noe-chat-max);width:100%;margin:0 auto;">
             <NoeWakeBanner SandboxName="@sbxName"
-                           Stage="@(wake is { IsWaking: true } ? wake.StageLabel : "Sleeping — viewing never wakes")"
-                           EtaSeconds="@(wake is not null ? Math.Max(0, wake.MedianWakeSeconds - wake.ElapsedSeconds) : 4)"
+                           Stage="@(wake is { IsWaking: true } ? wake.StageLabel : "Sandbox asleep")"
+                           IsWaking="@(wake?.IsWaking == true)"
+                           EtaSeconds="@(wake is { IsWaking: true } ? wake.MedianWakeSeconds - wake.ElapsedSeconds : null)"
                            ProgressPercent="@progress"
                            ActionLabel="Wake sandbox"
-                           ActionUrl="@wakeUrl" />
+                           ActionUrl="@(wake?.IsWaking == true || Viewer?.Role == WorkspaceRole.Viewer ? null : wakeUrl)" />
         </div>
     }
 
@@ -209,7 +245,7 @@
     <noe-stream-scroll data-ignore-morph=""
                        thread-id="@Chat.ThreadId.Value"
                        label="@($"{BotDisplayName} conversation stream")"
-                       style="flex:1 1 auto;min-height:0;display:block;">
+                       style="flex:1 1 0;min-height:0;display:flex;">
         <div id="messages"
              class="noe-chat__inner"
              role="log"
@@ -376,7 +412,7 @@
     [Parameter] public RenderFragment? HeaderExtra { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
-    private string AccentHex => Enrichment?.AccentHex ?? "#7c5cff";
+    private string AccentHex => Enrichment?.AccentHex ?? "#3d9cff";
     private string WrapperStyle =>
         $"{NoeDisplayHelpers.BuildAccentStyle(AccentHex)};display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--noe-bg);";
 

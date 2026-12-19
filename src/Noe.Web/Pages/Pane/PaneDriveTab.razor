@@ -25,7 +25,7 @@
             <header class="noe-card__header">
                 <div>
                     <h3 class="noe-card__title" style="display:flex;align-items:center;gap:var(--noe-space-1-5);">
-                        <NoeIcon Name="sparkles" Size="NoeSize.Sm" />
+                        <NoeIcon Name="file-code" Size="NoeSize.Sm" />
                         <span>Learning proposals</span>
                     </h3>
                     <p class="noe-card__subtitle">
@@ -54,7 +54,7 @@
                         {
                             <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
                                 <button type="button"
-                                        class="noe-btn noe-btn--primary noe-btn--sm"
+                                        class="noe-btn noe-btn--secondary noe-btn--sm"
                                         aria-label="@($"Approve learning proposal for {prop.Path}")"
                                         data-on:click="@approveAction">
                                     <NoeIcon Name="check" Size="NoeSize.Xs" />
@@ -153,7 +153,7 @@
                                     </div>
                                     <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
                                         <span class="noe-help noe-mono">expectedVersion=@verStr · sha256:@shortDigest</span>
-                                        <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">
+                                        <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm">
                                             <NoeIcon Name="check" Size="NoeSize.Xs" />
                                             <span>Save v@(verStr)</span>
                                         </button>

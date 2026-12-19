@@ -76,7 +76,7 @@
                        required />
             </div>
             <div>
-                <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">
+                <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm">
                     <NoeIcon Name="lock" Size="NoeSize.Xs" />
                     <span>Submit secret</span>
                 </button>
@@ -96,7 +96,7 @@
                    class="noe-input"
                    placeholder="@(Model.AnswerPlaceholder ?? "Write your decision…")"
                    required />
-            <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm">Answer</button>
+            <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm">Answer</button>
         </form>
     }
 
@@ -104,7 +104,7 @@
         @if (Model.State == NoeNeedsYouState.Open && ClaimAction.Length > 0)
         {
             <button type="button"
-                    class="noe-btn noe-btn--primary noe-btn--sm"
+                    class="noe-btn noe-btn--secondary noe-btn--sm"
                     aria-label="@($"Claim {Model.Title}")"
                     data-on:click="@ClaimAction">
                 <NoeIcon Name="lock" Size="NoeSize.Xs" />
@@ -124,7 +124,7 @@
         @if (Model.State != NoeNeedsYouState.Resolved && AnswerPostAction.Length > 0 && Model.Kind is NoeNeedsYouKind.Approval or NoeNeedsYouKind.Review or NoeNeedsYouKind.Escalation)
         {
             <button type="button"
-                    class="noe-btn noe-btn--primary noe-btn--sm"
+                    class="noe-btn noe-btn--secondary noe-btn--sm"
                     aria-label="@($"Answer {Model.Title}")"
                     data-on:click="@AnswerPostAction">
                 <NoeIcon Name="check" Size="NoeSize.Xs" />

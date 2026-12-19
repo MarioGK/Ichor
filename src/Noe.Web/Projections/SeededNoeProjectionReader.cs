@@ -3,6 +3,7 @@ using Noe.Contracts.Events;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Components.Models;
+using Noe.Web.Pages.Onboarding;
 
 namespace Noe.Web.Projections;
 
@@ -11,9 +12,9 @@ namespace Noe.Web.Projections;
 /// and <see cref="ISeededDemoMutator"/> for U02–U15 screens and live demo verification.
 /// Contains zero real or placeholder secret prefixes.
 /// </summary>
-public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDemoMutator
+public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeededDemoMutator
 {
-    public const string NoeAccentViolet = "#7c5cff";
+    public const string NoeAccentBlue = "#3d9cff";
     public const string TerrascaleAccentCyan = "#22d3ee";
     public const string EdgeProxyAccentMint = "#2ee59d";
 
@@ -88,30 +89,30 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
         _members =
         [
             new(SeededIds.UserMario, "Mario Karaziaki", "mario", WorkspaceRole.Owner, PresenceState.Online, _baseTime.AddSeconds(-18)),
-            new(SeededIds.UserElena, "Elena Vance", "elena", WorkspaceRole.Collaborator, PresenceState.Typing, _baseTime.AddSeconds(-4)),
-            new(SeededIds.UserKai, "Kai Tanaka", "kai", WorkspaceRole.Viewer, PresenceState.Online, _baseTime.AddMinutes(-2))
+            new(SeededIds.UserElena, "@reviewer", "reviewer", WorkspaceRole.Collaborator, PresenceState.Typing, _baseTime.AddSeconds(-4)),
+            new(SeededIds.UserKai, "@ops", "ops", WorkspaceRole.Viewer, PresenceState.Online, _baseTime.AddMinutes(-2))
         ];
 
         _presence =
         [
             new(SeededIds.UserMario, "Mario Karaziaki", null, PresenceState.Online, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, null, _baseTime.AddSeconds(-18)),
-            new(SeededIds.UserElena, "Elena Vance", null, PresenceState.Typing, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, _baseTime.AddSeconds(12), _baseTime.AddSeconds(-4)),
-            new(SeededIds.UserKai, "Kai Tanaka", null, PresenceState.Online, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, null, _baseTime.AddMinutes(-2))
+            new(SeededIds.UserElena, "@reviewer", null, PresenceState.Typing, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, _baseTime.AddSeconds(12), _baseTime.AddSeconds(-4)),
+            new(SeededIds.UserKai, "@ops", null, PresenceState.Online, SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, null, _baseTime.AddMinutes(-2))
         ];
 
         _projects =
         [
-            new(SeededIds.ProjectNoe, "noe", "Noe", NoeAccentViolet, SeededIds.ThreadNoeBot, ThreadStatus.Working, ActiveSwarmCount: 1, OpenPrCount: 3, AutoMergeFrozen: false, _baseTime.AddSeconds(-12)),
+            new(SeededIds.ProjectNoe, "noe", "Noe", NoeAccentBlue, SeededIds.ThreadNoeBot, ThreadStatus.Working, ActiveSwarmCount: 1, OpenPrCount: 3, AutoMergeFrozen: false, _baseTime.AddSeconds(-12)),
             new(SeededIds.ProjectTerrascale, "terrascale-core", "TerraScale Core", TerrascaleAccentCyan, SeededIds.ThreadTerrascaleBot, ThreadStatus.Waiting, ActiveSwarmCount: 0, OpenPrCount: 2, AutoMergeFrozen: false, _baseTime.AddMinutes(-9)),
             new(SeededIds.ProjectEdgeProxy, "edge-proxy", "Edge Proxy", EdgeProxyAccentMint, SeededIds.ThreadEdgeProxyBot, ThreadStatus.Idle, ActiveSwarmCount: 0, OpenPrCount: 0, AutoMergeFrozen: false, _baseTime.AddHours(-2))
         ];
 
         _threadNav =
         [
-            new(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, "Project Bot", ThreadStatus.Working, ThreadVisibility.Active, UnreadCount: 0, NeedsYou: true, Group: "Active"),
+            new(SeededIds.ProjectNoe, SeededIds.ThreadNoeBot, "Noe · Bot", ThreadStatus.Working, ThreadVisibility.Active, UnreadCount: 0, NeedsYou: true, Group: "Active"),
             new(SeededIds.ProjectNoe, SeededIds.ThreadNoeSettled, "SQLite WAL group-commit tuning", ThreadStatus.Idle, ThreadVisibility.Settled, UnreadCount: 0, NeedsYou: false, Group: "Settled"),
-            new(SeededIds.ProjectTerrascale, SeededIds.ThreadTerrascaleBot, "Project Bot", ThreadStatus.Waiting, ThreadVisibility.Active, UnreadCount: 1, NeedsYou: true, Group: "Active"),
-            new(SeededIds.ProjectEdgeProxy, SeededIds.ThreadEdgeProxyBot, "Project Bot", ThreadStatus.Idle, ThreadVisibility.Active, UnreadCount: 0, NeedsYou: false, Group: "Active")
+            new(SeededIds.ProjectTerrascale, SeededIds.ThreadTerrascaleBot, "TerraScale Core · Bot", ThreadStatus.Waiting, ThreadVisibility.Active, UnreadCount: 1, NeedsYou: true, Group: "Active"),
+            new(SeededIds.ProjectEdgeProxy, SeededIds.ThreadEdgeProxyBot, "Edge Proxy · Bot", ThreadStatus.Idle, ThreadVisibility.Active, UnreadCount: 0, NeedsYou: false, Group: "Active")
         ];
 
         _needsYou = new Dictionary<RequestId, NeedsYouStateEntry>
@@ -125,7 +126,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                     NeedsYouKind.Decision,
                     NeedsYouState.Open,
                     "Select SSE backpressure skip threshold",
-                    "Should slow tabs trigger a revisioned fat morph at 10,000 events or 4 MiB buffered delta, whichever arrives first?",
+                    "Should slow tabs trigger a full view refresh at 10,000 events or 4 MiB buffered delta, whichever arrives first?",
                     Urgent: true,
                     ClaimedByUserId: null,
                     CreatedAt: _baseTime.AddMinutes(-6),
@@ -148,7 +149,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                     CreatedAt: _baseTime.AddMinutes(-19),
                     ExpiresAt: _baseTime.AddHours(6),
                     Revision: 41),
-                new SeededNeedsYouMeta(SeededIds.NeedsYouClaimedElena, "Elena Vance", "EV")),
+                new SeededNeedsYouMeta(SeededIds.NeedsYouClaimedElena, "@reviewer", "RE")),
 
             [SeededIds.NeedsYouTerrascaleApproval] = new(
                 new NeedsYouSummary(
@@ -249,19 +250,19 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             ],
             Claims:
             [
-                "Cursor retention survives a 10-minute mobile deep sleep before triggering a fat morph.",
+                "Cursor retention survives a 10-minute mobile deep sleep before triggering a full view refresh.",
                 "Duplicate tab reconnects cancel the prior stream synchronously without leaking sockets.",
                 "No token deltas are written to noe.db during 96-agent fan-out."
             ]);
 
         const string assistantMarkdown = """
-            I finished wiring the multiplexed cursor replay path across `TopicConnectionManager` and the SSE fan-out loop. Every tab keeps a single stream and reconnects seamlessly using `Last-Event-ID` or its 10-minute retained cursor.
+            I finished wiring the multiplexed cursor replay path across `TopicConnectionManager` and the SSE fan-out loop. Every tab keeps a single stream and reconnects using Last-Event-ID or its 10-minute retained cursor.
 
             | Path | Behavior | Latency target |
             |---|---|---|
             | Duplicate `cid` reconnect | Cancels prior `CancellationTokenSource` immediately | `< 1 ms` |
             | `POST /cmd/ui/focus` | Atomic `TopicSet` swap, signals loop wakeup | `< 1 ms` |
-            | Cursor behind `retention_floor` | Triggers revisioned fat morph on `#main` | `< 45 ms` |
+            | Cursor behind `retention_floor` | Triggers full view refresh on `#main` | `< 45 ms` |
 
             ```csharp
             var reg = connections.RegisterConnection(
@@ -305,7 +306,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 "blk-noe-103",
                 103,
                 "user",
-                "Elena Vance",
+                "@reviewer",
                 "Flagging for Mario: I already claimed the Markdig package bump approval so we don't double-review it.",
                 null,
                 IsStreaming: false,
@@ -331,7 +332,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
         {
             ["blk-noe-101"] = new("blk-noe-101", DeliveryState: "Sent", AuthorInitials: "MK"),
             ["blk-noe-102"] = new("blk-noe-102", Specialist: NoeSpecialistRole.Coding, ReplyCount: 2, AuthorInitials: "NO"),
-            ["blk-noe-103"] = new("blk-noe-103", AuthorInitials: "EV"),
+            ["blk-noe-103"] = new("blk-noe-103", AuthorInitials: "RE"),
             ["blk-noe-104"] = new("blk-noe-104", RunAs: "merge-executor", Specialist: NoeSpecialistRole.Review, AuthorInitials: "ME")
         };
 
@@ -341,12 +342,12 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 SeededIds.ProjectNoe,
                 "noe",
                 SeededIds.ThreadNoeBot,
-                "Noe Project Bot",
+                "Noe · Bot",
                 ThreadKind.Bot,
                 ThreadStatus.Working,
                 ThreadVisibility.Active,
                 OwnerEpoch.New(),
-                NoeAccentViolet,
+                NoeAccentBlue,
                 noeBlocks,
                 noeMeta,
                 noeCrew,
@@ -358,7 +359,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 StackLabel: "2/3",
                 StackIndex: 2,
                 StackTotal: 3,
-                TypingLabel: "Elena Vance is typing...",
+                TypingLabel: "@reviewer is typing...",
                 Wake: new SeededWakeMeta("sbx-us-01", "ExecutionReady", MedianWakeSeconds: 4, ElapsedSeconds: 4, IsWaking: false, SandboxId: SeededIds.SandboxUs01)),
 
             [SeededIds.ThreadNoeSettled] = new(
@@ -370,7 +371,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 ThreadStatus.Idle,
                 ThreadVisibility.Settled,
                 OwnerEpoch.New(),
-                NoeAccentViolet,
+                NoeAccentBlue,
                 [
                     new("blk-set-201", 201, "user", "Mario Karaziaki", "Measure group-commit batching latency at 64 concurrent enqueues.", null, false, false, true, _baseTime.AddDays(-2), 18),
                     new("blk-set-202", 202, "assistant", "noe", "Batch window 2 ms / 256 commands reduced fsync calls by 19× with p99 queue wait at 3.8 ms.", null, false, false, true, _baseTime.AddDays(-2).AddMinutes(6), 19)
@@ -396,14 +397,14 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 SeededIds.ProjectTerrascale,
                 "terrascale-core",
                 SeededIds.ThreadTerrascaleBot,
-                "TerraScale Core Project Bot",
+                "TerraScale Core · Bot",
                 ThreadKind.Bot,
                 ThreadStatus.Waiting,
                 ThreadVisibility.Active,
                 OwnerEpoch.New(),
                 TerrascaleAccentCyan,
                 [
-                    new("blk-ts-301", 301, "user", "Kai Tanaka", "Prepare eu-west HNSW shard compaction before read-alias switchover.", null, false, false, true, _baseTime.AddMinutes(-42), 34),
+                    new("blk-ts-301", 301, "user", "@ops", "Prepare eu-west HNSW shard compaction before read-alias switchover.", null, false, false, true, _baseTime.AddMinutes(-42), 34),
                     new("blk-ts-302", 302, "assistant", "terrascale-core", "Compaction dry run completed in 4m 12s with 0 recall regression at `ef_search=128`. Waiting on policy approval before flipping the read alias.", null, false, false, true, _baseTime.AddMinutes(-35), 37)
                 ],
                 new Dictionary<string, SeededMessageMeta>(StringComparer.Ordinal)
@@ -429,7 +430,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 SeededIds.ProjectEdgeProxy,
                 "edge-proxy",
                 SeededIds.ThreadEdgeProxyBot,
-                "Edge Proxy Project Bot",
+                "Edge Proxy · Bot",
                 ThreadKind.Bot,
                 ThreadStatus.Idle,
                 ThreadVisibility.Active,
@@ -504,12 +505,12 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
         [
             new(
                 "src/Noe.Web/Projections/TopicConnectionManager.cs",
-                Additions: 64,
-                Deletions: 8,
+                Additions: 4,
+                Deletions: 1,
                 Hunks:
                 [
                     new(
-                        "@@ -134,11 +134,18 @@ public sealed class TopicConnectionManager : ITopicConnectionManager",
+                        "@@ -134,4 +134,7 @@ public sealed class TopicConnectionManager : ITopicConnectionManager",
                         [
                             new(' ', 134, 134, "public bool UpdateFocus(string connectionId, ProjectId? projectId, ThreadId? threadId, TopicSet topics)"),
                             new(' ', 135, 135, "{"),
@@ -526,8 +527,8 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
 
         _driveDocs =
         [
-            new("BOT.md", "Project Bot Charter", Version: 7, Sha256Digest.Compute("bot-md-v7"), "mario", HasConflictCopy: false, _baseTime.AddDays(-1), "Persona-free orchestrator for MarioGK/Noe. Delegates parallel flash swarms and escalates only protected-path or design decisions."),
-            new("TEAM.md", "Team Conventions", Version: 12, Sha256Digest.Compute("team-md-v12"), "elena", HasConflictCopy: false, _baseTime.AddHours(-5), "Pure Static SSR .razor + Datastar SSE. OLED #000 default. TreatWarningsAsErrors=true. Zero Node build steps."),
+            new("BOT.md", "Project Bot Charter", Version: 7, Sha256Digest.Compute("bot-md-v7"), "mario", HasConflictCopy: false, _baseTime.AddDays(-1), "Coordinates project tasks. Requests approval for protected paths and design decisions."),
+            new("TEAM.md", "Team Conventions", Version: 12, Sha256Digest.Compute("team-md-v12"), "reviewer", HasConflictCopy: false, _baseTime.AddHours(-5), "Pure Static SSR .razor + Datastar SSE. OLED #000 default. TreatWarningsAsErrors=true. Zero Node build steps."),
             new("NOTES.md", "Working Notes", Version: 4, Sha256Digest.Compute("notes-md-v4"), "mario", HasConflictCopy: false, _baseTime.AddMinutes(-22), "Verify 10-minute cursor retention with FakeTimeProvider and test duplicate cid cancellation under concurrency."),
             new("DIGEST.md", "Daily Engineering Digest", Version: 19, Sha256Digest.Compute("digest-md-v19"), "noe", HasConflictCopy: false, _baseTime.AddHours(-3), "Merged 6 PRs yesterday ($1.84 LLM spend, 81.4% prompt cache hit). All 7 harness parity suites green.")
         ];
@@ -541,8 +542,8 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
 
         _libraryPages =
         [
-            new("pg-sse-spec", "Multiplexed SSE & Replay Contract", "noe", _baseTime.AddHours(-4), "Single stream per tab, 15s keepalive + _hb signal, revisioned fat morph fallback."),
-            new("pg-recoverability", "Restore Drill Runbook", "elena", _baseTime.AddDays(-2), "Step-by-step verification for Mode A backup restore into a quarantined incarnation.")
+            new("pg-sse-spec", "Multiplexed SSE & Replay Contract", "noe", _baseTime.AddHours(-4), "Single stream per tab, 15s keepalive + _hb signal, full view refresh fallback."),
+            new("pg-recoverability", "Restore Drill Runbook", "reviewer", _baseTime.AddDays(-2), "Step-by-step verification for Mode A backup restore into a quarantined incarnation.")
         ];
 
         _terminal = new SeededTerminalSession(
@@ -609,7 +610,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             new(new EventId("evt-gh-9041"), "pull_request.synchronize", "github", EventRouting.React, "PR #142 updated to c4d8e2f (2/3 stack)", _baseTime.AddMinutes(-2)),
             new(new EventId("evt-gh-9040"), "check_suite.completed", "github", EventRouting.Context, "CI matrix completed green (247 tests)", _baseTime.AddMinutes(-3)),
             new(new EventId("evt-sys-9039"), "sandbox.sleeping", "agent37", EventRouting.Ignore, "sbx-eu-vm-02 entered sleep after 12m idle", _baseTime.AddMinutes(-12)),
-            new(new EventId("evt-gh-9038"), "pull_request_review.submitted", "github", EventRouting.React, "Approved review on PR #141 by elena", _baseTime.AddMinutes(-26))
+            new(new EventId("evt-gh-9038"), "pull_request_review.submitted", "github", EventRouting.React, "Approved review on PR #141 by @reviewer", _baseTime.AddMinutes(-26))
         ];
 
         _webhookDeliveries =
@@ -723,7 +724,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
             new("prj-noe", "Open Project: Noe", "Projects", "g p", "/p/noe", Icon: "bot"),
             new("prj-terrascale-core", "Open Project: TerraScale Core", "Projects", null, "/p/terrascale-core", Icon: "bot"),
             new("prj-edge-proxy", "Open Project: Edge Proxy", "Projects", null, "/p/edge-proxy", Icon: "bot"),
-            new("thr-noe-bot", "Thread: Noe Project Bot", "Threads", "g t", "/p/noe/t/thr-noe-bot", Icon: "sparkles"),
+            new("thr-noe-bot", "Thread: Noe · Bot", "Threads", "g t", "/p/noe/t/thr-noe-bot", Icon: "bot"),
             new("thr-noe-settled-01", "Thread: SQLite WAL group-commit tuning", "Threads", null, "/p/noe/t/thr-noe-settled-01", Icon: "check-circle"),
             new("view-needs-you", "Needs you triage queue", "Views", "g n", "/needs-you", Icon: "bell"),
             new("view-sandboxes", "Sandboxes & Mesh", "Views", null, "/sandboxes", Icon: "server"),
@@ -1009,6 +1010,9 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
     }
 
     // ---- Rich supplementary getters for U02–U15 screens ----
+
+    public OnboardingReadiness GetOnboardingReadiness() => new(
+        NetBird: true, Vault: true, Agent37: true, GitHub: true, Sqlite: true, GoldenImage: true);
 
     public SeededChatEnrichment? GetChatEnrichment(ThreadId threadId)
     {
@@ -1859,7 +1863,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 member.Status,
                 ThreadVisibility.Active,
                 OwnerEpoch.New(),
-                NoeAccentViolet,
+                NoeAccentBlue,
                 blocks,
                 new Dictionary<string, SeededMessageMeta>(StringComparer.Ordinal)
                 {
@@ -1895,7 +1899,7 @@ public sealed class SeededNoeProjectionReader : INoeProjectionReader, ISeededDem
                 agent.Status,
                 ThreadVisibility.Active,
                 OwnerEpoch.New(),
-                NoeAccentViolet,
+                NoeAccentBlue,
                 [new(block, seq++, "assistant", agent.Label, agent.CurrentTask + ".", null, false, false, true, _baseTime.AddMinutes(-3), 40)],
                 new Dictionary<string, SeededMessageMeta>(StringComparer.Ordinal)
                 {

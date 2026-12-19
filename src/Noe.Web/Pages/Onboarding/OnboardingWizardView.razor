@@ -8,6 +8,7 @@
      @attributes="AdditionalAttributes">
     <div class="noe-wizard">
         <header style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:var(--noe-space-2);">
+            <NoeMobileMenuButton />
             <a class="noe-rail__brand"
                href="/"
                aria-label="Noe home"
@@ -244,7 +245,7 @@
                         </div>
                     </div>
 
-                    <div class="noe-card" style="padding:var(--noe-space-3);display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                    <div style="border-top:1px solid var(--noe-border);padding:var(--noe-space-3);display:flex;flex-direction:column;gap:var(--noe-space-2);">
                         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);">
                             <div style="display:flex;align-items:center;gap:var(--noe-space-2);flex-wrap:wrap;">
                                 <NoeStatusDot Status="@(HostnamesDistinct && NetBirdValidationPassed != false ? NoeBotStatus.Idle : NoeBotStatus.Failed)"
@@ -317,7 +318,7 @@
                         </div>
                     </div>
 
-                    <div class="noe-card" style="padding:var(--noe-space-4);display:flex;flex-direction:column;gap:var(--noe-space-3);">
+                    <div style="border-top:1px solid var(--noe-border);padding:var(--noe-space-4);display:flex;flex-direction:column;gap:var(--noe-space-3);">
                         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);">
                             <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
                                 <NoeIcon Name="cpu" Size="NoeSize.Sm" Class="noe-muted" />
@@ -377,7 +378,7 @@
 
                     @if (!string.IsNullOrWhiteSpace(Agent37TestMessage))
                     {
-                        <div class="noe-card" style="padding:var(--noe-space-2) var(--noe-space-3);display:flex;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
+                        <div style="border-top:1px solid var(--noe-border);padding:var(--noe-space-2) var(--noe-space-3);display:flex;align-items:center;gap:var(--noe-space-2);font-size:var(--noe-text-xs);">
                             <NoeIcon Name="check-circle" Size="NoeSize.Sm" Class="noe-muted" />
                             <span>@Agent37TestMessage</span>
                         </div>
@@ -459,7 +460,7 @@
                                style="padding-top:6px;padding-bottom:6px;" />
                     </div>
 
-                    <div class="noe-card" style="padding:var(--noe-space-3);display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                    <div style="border-top:1px solid var(--noe-border);padding:var(--noe-space-3);display:flex;flex-direction:column;gap:var(--noe-space-2);">
                         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);">
                             <span style="font-size:var(--noe-text-xs);font-weight:600;display:inline-flex;align-items:center;gap:var(--noe-space-1-5);">
                                 <NoeIcon Name="git-merge" Size="NoeSize.Sm" Class="noe-muted" />
@@ -484,13 +485,13 @@
                         <div style="display:flex;flex-wrap:wrap;gap:var(--noe-space-2);">
                             <NoeBadge Variant="@(GitHubProtectionVerified ? NoeBadgeVariant.Verified : NoeBadgeVariant.Waiting)"
                                       Icon="@(GitHubProtectionVerified ? "check-circle" : "alert-triangle")"
-                                      Text="Strict up-to-date branch protection" />
+                                      Text="@(GitHubProtectionVerified ? "Strict up-to-date branch protection" : "Protection not verified")" />
                             <NoeBadge Variant="@(MergeQueueDetected ? NoeBadgeVariant.Verified : NoeBadgeVariant.Idle)"
                                       Icon="git-pull-request"
-                                      Text="@(MergeQueueDetected ? "Merge Queue enabled" : "Serialized merge fallback")" />
+                                      Text="@(MergeQueueDetected ? "Merge Queue enabled" : "Merge queue not detected")" />
                             <NoeBadge Variant="@(GitHubProtectionVerified ? NoeBadgeVariant.Verified : NoeBadgeVariant.Waiting)"
                                       Icon="shield"
-                                      Text="App NOT in bypass" />
+                                      Text="@(GitHubProtectionVerified ? "App NOT in bypass" : "Bypass status unknown")" />
                         </div>
                     </div>
                     break;
@@ -499,20 +500,27 @@
                     <div style="display:flex;flex-direction:column;gap:var(--noe-space-1);">
                         <h2 id="onboarding-step-heading" style="font-size:var(--noe-text-lg);">First Project &amp; Policy</h2>
                         <p class="noe-muted" style="font-size:var(--noe-text-sm);">
-                            Choose your first repository, assign an OLED Bot accent, pick a flash profile, and preview <code class="noe-mono">.noe/policy.toml</code>.
+                            Choose a repository, project color and model profile. Preview <code class="noe-mono">.noe/policy.toml</code>.
                         </p>
                     </div>
 
                     <div class="noe-grid noe-grid--cols-2" style="gap:var(--noe-space-3);">
                         <div class="noe-field">
                             <label class="noe-label" for="onb-repo">Repository</label>
-                            <select id="onb-repo" name="repository" class="noe-select noe-mono">
-                                @foreach (var repo in Repositories)
-                                {
-                                    <option value="@repo" selected="@string.Equals(repo, SelectedRepository, StringComparison.OrdinalIgnoreCase)">@repo</option>
-                                }
-                            </select>
-                            <span class="noe-help">Project Bot URL: <code class="noe-mono">/p/@ResolvedProjectSlug</code></span>
+                            @if (Repositories.Count > 0)
+                            {
+                                <select id="onb-repo" name="repository" class="noe-select noe-mono">
+                                    @foreach (var repo in Repositories)
+                                    {
+                                        <option value="@repo" selected="@string.Equals(repo, SelectedRepository, StringComparison.OrdinalIgnoreCase)">@repo</option>
+                                    }
+                                </select>
+                                <span class="noe-help">Project Bot URL: <code class="noe-mono">/p/@ResolvedProjectSlug</code></span>
+                            }
+                            else
+                            {
+                                <input id="onb-repo" name="repository" class="noe-input noe-mono" value="@SelectedRepository" placeholder="owner/repository" />
+                            }
                         </div>
 
                         <fieldset style="border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:var(--noe-space-1-5);">
@@ -541,7 +549,7 @@
                     </div>
 
                     <fieldset style="border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:var(--noe-space-2);">
-                        <legend class="noe-label">Project Bot OLED accent (10 swatches from tokens.css)</legend>
+                        <legend class="noe-label">Project color</legend>
                         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:var(--noe-space-2);">
                             @foreach (var swatch in OnboardingCatalog.AccentSwatches)
                             {
@@ -589,13 +597,13 @@
 
                 default:
                     <div style="display:flex;flex-direction:column;gap:var(--noe-space-1);">
-                        <h2 id="onboarding-step-heading" style="font-size:var(--noe-text-lg);">Ready &amp; Summary</h2>
+                        <h2 id="onboarding-step-heading" style="font-size:var(--noe-text-lg);">Setup status</h2>
                         <p class="noe-muted" style="font-size:var(--noe-text-sm);">
-                            Every subsystem check is ready for <span class="noe-mono">@NodeName</span>. You can re-run any step later from Settings.
+                            Review these checks before starting a project.
                         </p>
                     </div>
 
-                    <div class="noe-card" style="padding:0;overflow:hidden;">
+                    <div style="border-top:1px solid var(--noe-border);padding:0;overflow:hidden;">
                         @foreach (var item in ResolvedReadinessChecks)
                         {
                             <div class="noe-settings-row" data-readiness-item="@item.Id">
@@ -616,7 +624,7 @@
                         }
                     </div>
 
-                    <div class="noe-card" style="padding:var(--noe-space-3);display:flex;flex-direction:column;gap:var(--noe-space-2);">
+                    <div style="border-top:1px solid var(--noe-border);padding:var(--noe-space-3);display:flex;flex-direction:column;gap:var(--noe-space-2);">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--noe-space-2);">
                             <span class="noe-label" style="display:inline-flex;align-items:center;gap:var(--noe-space-1-5);">
                                 <NoeIcon Name="terminal" Size="NoeSize.Xs" />
@@ -625,7 +633,7 @@
                             <NoeBadge Outline="true" Mono="true" Text="noe doctor" />
                         </div>
                         <pre class="noe-mono"
-                             style="margin:0;padding:var(--noe-space-2) var(--noe-space-3);border-radius:var(--noe-radius-sm);border:1px solid var(--noe-border);background:var(--noe-bg);font-size:var(--noe-text-xs);overflow-x:auto;"><code>noe doctor --all --project @ResolvedProjectSlug</code></pre>
+                             style="margin:0;padding:var(--noe-space-2) var(--noe-space-3);border-radius:var(--noe-radius-sm);border:1px solid var(--noe-border);background:var(--noe-bg);font-size:var(--noe-text-xs);overflow-x:auto;"><code>noe doctor --all@(string.IsNullOrWhiteSpace(SelectedProjectSlug) ? "" : $" --project {ResolvedProjectSlug}")</code></pre>
                     </div>
                     break;
             }
@@ -676,8 +684,9 @@
                 }
                 else
                 {
-                    var launchHref = $"/p/{ResolvedProjectSlug}";
-                    var launchFrag = $"/frag/p/{ResolvedProjectSlug}";
+                    bool hasProject = !string.IsNullOrWhiteSpace(SelectedProjectSlug);
+                    var launchHref = hasProject ? $"/p/{ResolvedProjectSlug}" : "/";
+                    var launchFrag = hasProject ? $"/frag/p/{ResolvedProjectSlug}" : "/frag/home";
                     <a class="noe-btn noe-btn--ghost"
                        href="/settings"
                        data-nav=""
@@ -692,7 +701,7 @@
                        data-frag="@launchFrag"
                        data-on:click__prevent="@NoeDisplayHelpers.BuildDatastarAction("get", launchFrag)">
                         <NoeIcon Name="bot" Size="NoeSize.Sm" />
-                        <span>Launch Project Bot</span>
+                        <span>@(hasProject ? "Launch Project Bot" : "Open workspace")</span>
                     </a>
                 }
             </div>
@@ -721,16 +730,17 @@
     [Parameter] public string GitHubAppId { get; set; } = string.Empty;
     [Parameter] public string GitHubInstallationId { get; set; } = string.Empty;
     [Parameter] public bool GitHubSecretsConfigured { get; set; }
-    [Parameter] public bool GitHubProtectionVerified { get; set; } = true;
-    [Parameter] public bool MergeQueueDetected { get; set; } = true;
+    [Parameter] public bool GitHubProtectionVerified { get; set; }
+    [Parameter] public bool MergeQueueDetected { get; set; }
 
-    [Parameter] public string SelectedRepository { get; set; } = "MarioGK/Noe";
+    [Parameter] public string SelectedRepository { get; set; } = string.Empty;
     [Parameter] public string? SelectedProjectSlug { get; set; }
     [Parameter] public IReadOnlyList<string>? AvailableRepositories { get; set; }
-    [Parameter] public string SelectedAccentHex { get; set; } = "#7c5cff";
+    [Parameter] public string SelectedAccentHex { get; set; } = "#3d9cff";
     [Parameter] public string SelectedFlashProfile { get; set; } = "flash-default";
     [Parameter] public string TrustGroup { get; set; } = "private";
 
+    [Parameter] public OnboardingReadiness Readiness { get; set; } = new();
     [Parameter] public IReadOnlyList<OnboardingReadinessItem>? ReadinessChecks { get; set; }
     [Parameter] public IReadOnlyCollection<int>? CompletedSteps { get; set; }
     [Parameter] public int? FailedStep { get; set; }
@@ -757,11 +767,11 @@
     private NoeBadgeVariant NetBirdCapabilityBadgeVariant =>
         NetBirdValidationPassed == false || !HostnamesDistinct
             ? NoeBadgeVariant.Failed
-            : NoeBadgeVariant.Verified;
+            : NetBirdValidationPassed == true ? NoeBadgeVariant.Verified : NoeBadgeVariant.Waiting;
 
     private string NetBirdCapabilityBadgeText => NormalizedNetBirdMode switch
     {
-        "self-hosted" => NetBirdValidationPassed == false ? "Private check failed" : "Private: ready",
+        "self-hosted" => NetBirdValidationPassed switch { true => "Private: ready", false => "Private check failed", null => "Private check pending" },
         "direct-https" => "Private: direct TLS",
         _ => "BYOP · Private not required"
     };
@@ -778,10 +788,10 @@
     private string SoftCapLabel => NoeDisplayHelpers.FormatUsd(MonthlyBudgetUsd * 0.80m);
 
     private IReadOnlyList<string> Repositories =>
-        AvailableRepositories is { Count: > 0 } ? AvailableRepositories : OnboardingCatalog.DefaultRepositories;
+        AvailableRepositories ?? [];
 
     private string NormalizedAccentHex =>
-        NoeDisplayHelpers.NormalizeHexColor(SelectedAccentHex) ?? "#7c5cff";
+        NoeDisplayHelpers.NormalizeHexColor(SelectedAccentHex) ?? "#3d9cff";
 
     private string? ActiveAccentStyle =>
         NoeDisplayHelpers.BuildAccentStyle(NormalizedAccentHex);
@@ -799,61 +809,18 @@
         OnboardingCatalog.BuildPolicyTomlPreview(SelectedRepository, TrustGroup, NormalizedFlashProfile);
 
     private IReadOnlyList<OnboardingReadinessItem> ResolvedReadinessChecks =>
-        ReadinessChecks is { Count: > 0 }
-            ? ReadinessChecks
-            :
-            [
-                new(
-                    "netbird",
-                    "NetBird",
-                    $"{(NormalizedNetBirdMode == "self-hosted" ? "Self-Hosted Embedded Proxy" : NormalizedNetBirdMode == "direct-https" ? "Direct Private HTTPS" : "Cloud + BYOP")} · {PrivateUiHost} ≠ {PublicWebhookHost}",
-                    "shield",
-                    HostnamesDistinct && NetBirdValidationPassed != false,
-                    HostnamesDistinct && NetBirdValidationPassed != false ? "Ready" : "Check"),
-                new(
-                    "vault",
-                    "Vault",
-                    "Random vault key sealed (AES-GCM with AAD); secrets are write-only.",
-                    "lock",
-                    true,
-                    "Ready"),
-                new(
-                    "agent37",
-                    "Agent 37",
-                    $"default gVisor 4×16 · 40 GB disk at $0.08/GB-mo · auto_wake=false · auto_delete=null · ${MonthlyBudgetUsd.ToString("0", CultureInfo.InvariantCulture)} cap",
-                    "server",
-                    true,
-                    "Ready"),
-                new(
-                    "github-app",
-                    "GitHub App",
-                    "Strict up-to-date branch protection verified · App NOT in bypass.",
-                    "git-merge",
-                    GitHubProtectionVerified,
-                    GitHubProtectionVerified ? "Verified" : "Pending"),
-                new(
-                    "sqlite-wal",
-                    "SQLite WAL FULL",
-                    "noe.db (WAL, synchronous=FULL) · noe-stream.db (WAL, synchronous=NORMAL).",
-                    "layers",
-                    true,
-                    "Ready"),
-                new(
-                    "golden-image",
-                    "Golden Image",
-                    "linux/amd64 private template hygiene check passed (credential-free).",
-                    "cpu",
-                    true,
-                    "Ready")
-            ];
+        ReadinessChecks ??
+        [
+            Check("netbird", "NetBird", "Mesh connectivity", "shield", HostnamesDistinct && (NetBirdValidationPassed ?? Readiness.NetBird)),
+            Check("vault", "Vault", "Secret storage", "lock", Readiness.Vault),
+            Check("agent37", "Agent 37", "Sandbox API access", "server", Readiness.Agent37),
+            Check("github-app", "GitHub App", "App installation and branch protection", "git-merge", Readiness.GitHub),
+            Check("sqlite-wal", "SQLite", "WAL and synchronization settings", "layers", Readiness.Sqlite),
+            Check("golden-image", "Golden Image", "Sandbox template", "cpu", Readiness.GoldenImage)
+        ];
 
-    private bool IsStepCompleted(int stepNumber)
-    {
-        if (CompletedSteps is not null)
-        {
-            return CompletedSteps.Contains(stepNumber);
-        }
+    private static OnboardingReadinessItem Check(string id, string label, string detail, string icon, bool ready) =>
+        new(id, label, detail, icon, ready, ready ? "Ready" : "Not configured");
 
-        return stepNumber < CurrentStep;
-    }
+    private bool IsStepCompleted(int stepNumber) => CompletedSteps?.Contains(stepNumber) == true;
 }

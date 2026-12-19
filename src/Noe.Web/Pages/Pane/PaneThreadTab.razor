@@ -48,7 +48,7 @@
                 else
                 {
                     <button type="button"
-                            class="noe-btn noe-btn--primary noe-btn--sm"
+                            class="noe-btn noe-btn--secondary noe-btn--sm"
                             disabled="@(IsViewer ? true : null)"
                             aria-label="Take over thread ownership"
                             data-on:click="@(IsViewer ? null : TakeOverAction)">
@@ -62,7 +62,7 @@
                         disabled="@(IsViewer ? true : null)"
                         aria-label="Compact thread context now"
                         data-on:click="@(IsViewer ? null : CompactAction)">
-                    <NoeIcon Name="sparkles" Size="NoeSize.Xs" />
+                    <NoeIcon Name="bot" Size="NoeSize.Xs" />
                     <span>Compact now</span>
                 </button>
 
