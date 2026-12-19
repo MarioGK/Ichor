@@ -116,6 +116,14 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
             }
             cmd.CommandText = Schema;
             cmd.ExecuteNonQuery();
+            EnsureColumn(cmd, "app_threads", "parent_thread_id", "TEXT");
+            EnsureColumn(cmd, "app_messages", "audio_url", "TEXT");
+            EnsureColumn(cmd, "app_messages", "voice_tier", "TEXT");
+            cmd.CommandText = """
+                CREATE INDEX IF NOT EXISTS app_threads_parent
+                  ON app_threads(workspace_id,project_id,parent_thread_id,updated_at_ms DESC);
+                """;
+            cmd.ExecuteNonQuery();
             if (rebuild)
             {
                 cmd.CommandText = """
@@ -142,6 +150,14 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
                 cmd.ExecuteNonQuery();
             }
         }
+    }
+
+    private static void EnsureColumn(SqliteCommand cmd, string table, string column, string sqlType)
+    {
+        cmd.CommandText = $"SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='{column}')";
+        if (cmd.ExecuteScalar() is 1L) return;
+        cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {sqlType}";
+        cmd.ExecuteNonQuery();
     }
 
     public static void EnsureProjectBots(SqliteTransaction transaction)
@@ -306,12 +322,13 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
 
         internal LiveThread? Thread(string id, WorkspaceId? workspace = null) =>
             Query("""
-                SELECT t.workspace_id,t.project_id,p.slug,t.thread_id,t.title,t.kind,t.status,t.takeover_by,p.repo_path,p.accent,t.visibility
+                SELECT t.workspace_id,t.project_id,p.slug,t.thread_id,t.title,t.kind,t.status,t.takeover_by,p.repo_path,p.accent,t.visibility,t.parent_thread_id
                 FROM app_threads t JOIN app_projects p ON t.project_id=p.project_id AND t.workspace_id=p.workspace_id
                 WHERE t.thread_id=$0 AND ($1 IS NULL OR t.workspace_id=$1)
                 """, r => new LiveThread(new(r.GetString(0)), new(r.GetString(1)), r.GetString(2), new(r.GetString(3)),
                     r.GetString(4), Enum.Parse<ThreadKind>(r.GetString(5)), Enum.Parse<ThreadStatus>(r.GetString(6)),
-                    r.Optional(7), r.Optional(8), r.GetString(9), Enum.Parse<ThreadVisibility>(r.GetString(10))), id, workspace?.Value).SingleOrDefault();
+                    r.Optional(7), r.Optional(8), r.GetString(9), Enum.Parse<ThreadVisibility>(r.GetString(10)),
+                    r.Optional(11) is { } parent ? new ThreadId(parent) : null), id, workspace?.Value).SingleOrDefault();
 
         internal string? Setting(WorkspaceId workspace, string key) =>
             Text("SELECT json_extract(value_json,'$') FROM app_settings_state WHERE workspace_id=$0 AND key=$1", workspace.Value, key);
@@ -342,6 +359,7 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           thread_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, slug TEXT NOT NULL,
           title TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, takeover_by TEXT,
           created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, visibility TEXT NOT NULL DEFAULT 'Active',
+          parent_thread_id TEXT,
           UNIQUE(workspace_id,thread_id), FOREIGN KEY(workspace_id,project_id) REFERENCES app_projects(workspace_id,project_id)
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS app_bot ON app_threads(project_id) WHERE kind='Bot';
@@ -358,6 +376,7 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL UNIQUE, thread_id TEXT NOT NULL,
           workspace_id TEXT NOT NULL, role TEXT NOT NULL, author_id TEXT, author_name TEXT NOT NULL, markdown TEXT NOT NULL,
           kind TEXT NOT NULL, status TEXT NOT NULL, client_command_id TEXT, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
+          audio_url TEXT, voice_tier TEXT,
           FOREIGN KEY(workspace_id,thread_id) REFERENCES app_threads(workspace_id,thread_id)
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS app_message_commands ON app_messages(thread_id,client_command_id)
@@ -466,7 +485,8 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
 }
 
 internal sealed record LiveThread(WorkspaceId Workspace, ProjectId Project, string Slug, ThreadId Id, string Title,
-    ThreadKind Kind, ThreadStatus Status, string? Holder, string? Repo, string Accent, ThreadVisibility Visibility);
+    ThreadKind Kind, ThreadStatus Status, string? Holder, string? Repo, string Accent, ThreadVisibility Visibility,
+    ThreadId? ParentThreadId = null);
 
 internal static class LiveColumns
 {

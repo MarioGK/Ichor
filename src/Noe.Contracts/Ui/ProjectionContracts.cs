@@ -109,7 +109,9 @@ public sealed record MessageBlockProjection(
     bool IsAside,
     bool IsImmutable,
     DateTimeOffset CreatedAt,
-    long Revision);
+    long Revision,
+    string? AudioUrl = null,
+    string? VoiceTier = null);
 
 public sealed record CrewMemberSummary(
     ThreadId ThreadId,
@@ -277,3 +279,35 @@ public sealed record CommandPaletteItem(
     string Href,
     string? CommandEndpoint = null,
     string? Icon = null);
+
+/// <summary>Hierarchical node in the Project Bot -> Agents -> Child Threads tree.</summary>
+public sealed record ProjectThreadTreeNode(
+    ThreadId ThreadId,
+    ThreadId? ParentThreadId,
+    string Title,
+    ThreadKind Kind,
+    ThreadStatus Status,
+    int Depth,
+    string? WorkItemId,
+    string? LiveStatusLine,
+    IReadOnlyList<string> TargetRepoAliases,
+    int MessageCount,
+    DateTimeOffset UpdatedAt,
+    IReadOnlyList<ProjectThreadTreeNode> Children);
+
+/// <summary>Bot-rooted thread hierarchy for a single project (Bot -> Agents -> Child Threads).</summary>
+public sealed record ProjectThreadTreeProjection(
+    ProjectId ProjectId,
+    string ProjectSlug,
+    ThreadId BotThreadId,
+    int AgentCount,
+    int ActiveAgentCount,
+    int TotalThreadCount,
+    IReadOnlyList<ProjectThreadTreeNode> Roots);
+
+/// <summary>Request to spawn an agent under the Project Bot or a child thread under an existing agent/thread.</summary>
+public sealed record SpawnProjectThreadRequest(
+    string Title,
+    ThreadId? ParentThreadId = null,
+    ThreadKind Kind = ThreadKind.Subagent,
+    string? InitialPrompt = null);
