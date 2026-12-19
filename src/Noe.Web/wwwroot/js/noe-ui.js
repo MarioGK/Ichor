@@ -194,8 +194,8 @@ export function focusElement(el) {
 
 const composers = new WeakMap();
 
-function draftKey() {
-  return DRAFT_PREFIX + location.pathname;
+function draftKey(scope) {
+  return DRAFT_PREFIX + (scope || location.pathname);
 }
 
 function autosize(area) {
@@ -204,8 +204,9 @@ function autosize(area) {
 }
 
 /** Enter sends, Shift+Enter inserts a newline. Returns a restored draft (after an auto-update reload), if any. */
-export function bindComposer(area, dotnetRef) {
+export function bindComposer(area, dotnetRef, scope) {
   if (!area || composers.has(area)) return null;
+  const key = draftKey(scope);
   const onKey = (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.altKey) return;
     event.preventDefault();
@@ -215,18 +216,18 @@ export function bindComposer(area, dotnetRef) {
   const onInput = () => {
     autosize(area);
     try {
-      if (area.value) sessionStorage.setItem(draftKey(), area.value);
-      else sessionStorage.removeItem(draftKey());
+      if (area.value) sessionStorage.setItem(key, area.value);
+      else sessionStorage.removeItem(key);
     } catch {
       // Ignore storage failures.
     }
   };
   area.addEventListener("keydown", onKey);
   area.addEventListener("input", onInput);
-  composers.set(area, { onKey, onInput });
+  composers.set(area, { key, onKey, onInput });
   let draft = null;
   try {
-    draft = sessionStorage.getItem(draftKey());
+    draft = sessionStorage.getItem(key);
   } catch {
     draft = null;
   }
@@ -242,9 +243,10 @@ export function unbindComposer(area) {
   composers.delete(area);
 }
 
-export function clearDraft() {
+export function clearDraft(scope) {
+  const key = draftKey(scope);
   try {
-    sessionStorage.removeItem(draftKey());
+    sessionStorage.removeItem(key);
   } catch {
     // Ignore storage failures.
   }
@@ -255,9 +257,10 @@ export function clearDraft() {
 
 function saveComposerDrafts() {
   document.querySelectorAll("[data-noe-composer] textarea").forEach((area) => {
-    if (!area.value) return;
+    const key = composers.get(area)?.key;
+    if (!key || !area.value) return;
     try {
-      sessionStorage.setItem(draftKey(), area.value);
+      sessionStorage.setItem(key, area.value);
     } catch {
       // Ignore storage failures.
     }
@@ -440,16 +443,13 @@ async function stopFallbackRecorder(session, tier) {
   if (!blob || blob.size === 0) return { error: "No audio was captured." };
   if (session.maxBytes && blob.size > session.maxBytes) return { error: "Recording is too long; keep it shorter." };
   const form = new FormData();
-  form.append("audio", blob, `voice-${Date.now()}.webm`);
+  form.append("file", blob, `voice-${Date.now()}.webm`);
   if (session.threadId) form.append("threadId", session.threadId);
   if (tier === 1) {
-    try {
-      const snippet = await postJson("/api/voice/snippets", form);
-      return { kind: "audio", snippet, blob };
-    } catch {
-      return { kind: "audio", blob };
-    }
+    const snippet = await postJson("/api/voice/snippets", form);
+    return { kind: "audio", snippet };
   }
+  if (session.proxyAvailable === false) return { error: "proxy_unconfigured" };
   const result = await postJson("/api/voice/transcribe", form);
   return { kind: "text", text: result?.text ?? "" };
 }
@@ -466,16 +466,21 @@ export async function voiceStart(dotnetRef, options) {
   const opts = options ?? {};
   const tier = Number(opts.tier ?? 0);
   if (tier < 1 || tier > 3) return false;
-  const session = { tier, dotnetRef, meter: opts.meter ?? null, timer: opts.timer ?? null, level: 0, maxBytes: opts.maxBytes, threadId: opts.threadId };
+  const maxAudioBytes = opts.maxAudioBytes ?? opts.maxBytes;
+  const session = { tier, dotnetRef, meter: opts.meter, timer: opts.timer, level: 0,
+    maxBytes: maxAudioBytes, proxyAvailable: opts.proxyAvailable, threadId: opts.threadId, owner: opts.owner };
   voiceSession = session;
   try {
     const voice = await loadVoice();
+    if (voiceSession !== session) return false;
     if (voice?.startRecording) {
       session.external = true;
-      await voice.startRecording({
+      const started = await voice.startRecording({
         tier,
         threadId: opts.threadId,
-        maxBytes: opts.maxBytes,
+        maxAudioBytes,
+        proxyAvailable: opts.proxyAvailable,
+        homeLabProxyConfigured: opts.proxyAvailable,
         onLevel: (rms) => {
           session.level = Number(rms) || 0;
         },
@@ -486,14 +491,19 @@ export async function voiceStart(dotnetRef, options) {
           dotnetRef?.invokeMethodAsync("OnVoiceEnded", normalizeResult(raw, tier, session)).catch(() => {});
         },
       });
+      if (!started) {
+        if (voiceSession === session) voiceSession = null;
+        return false;
+      }
     } else {
       await startFallbackRecorder(session, { tier });
     }
+    if (voiceSession !== session) { releaseMedia(session); return false; }
     startIndicators(session, session.meter, session.timer);
     return true;
   } catch {
     releaseMedia(session);
-    voiceSession = null;
+    if (voiceSession === session) voiceSession = null;
     return false;
   }
 }
@@ -515,8 +525,9 @@ export async function voiceStop() {
   }
 }
 
-export async function voiceCancel() {
+export async function voiceCancel(owner) {
   const session = voiceSession;
+  if (owner && session?.owner !== owner) return;
   voiceSession = null;
   if (!session) return;
   stopIndicators(session);
@@ -605,6 +616,11 @@ export async function checkVersion(reason = "poll") {
     const data = await response.json();
     const version = data?.version ? String(data.version) : "";
     if (version && version !== current) {
+      // Fail closed if session storage is unavailable. A stale shell must not reload forever.
+      if (sessionStorage.getItem("noe-reloaded-version") === version ||
+          sessionStorage.getItem("noe-reloaded-version:" + version)) return false;
+      sessionStorage.setItem("noe-reloaded-version", version);
+      sessionStorage.setItem("noe-reloaded-version:" + version, "1");
       document.dispatchEvent(new CustomEvent("noe:update", { detail: { from: current, to: version, reason } }));
       reloadForUpdate();
       return true;
@@ -635,14 +651,39 @@ function registerServiceWorker() {
   const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     // Only reload when a new build takes over an already-controlled page (not on first install).
-    if (hadController) reloadForUpdate();
+    if (hadController) checkVersion("controllerchange");
   });
   navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------- boot
 
+export async function switchWorkspace(workspaceId) {
+  const response = await fetch("/auth/workspace", {
+    method: "POST", credentials: "same-origin",
+    headers: { "X-Noe-Csrf": "1", Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ workspaceId }),
+  });
+  // The auth endpoint may redirect to the home page after setting the HttpOnly workspace cookie.
+  return response.ok && (!response.redirected || response.url === new URL("/", location.href).href);
+}
+
+async function startBlazor() {
+  if (!window.Blazor?.start || !document.querySelector('script[src="_framework/blazor.web.js"][autostart="false"]')) return;
+  try {
+    await window.Blazor.start({
+      circuit: {
+        configureSignalR: builder => builder.withUrl("/_blazor", { headers: { "X-Noe-Csrf": "1" } }),
+      },
+    });
+  } catch (error) {
+    // Starting twice throws. An existing circuit needs no second, headerless negotiation.
+    if (!/already (?:been )?started/i.test(error?.message)) throw error;
+  }
+}
+
 function boot() {
+  void startBlazor();
   applyStoredTheme();
   wireReconnectModal();
   startVersionWatcher();

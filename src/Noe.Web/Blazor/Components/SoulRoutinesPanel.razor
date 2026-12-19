@@ -57,7 +57,7 @@
 
         @if (_routineDraft is not null)
         {
-            <form class="noe-soulpanel__editor" @onsubmit="SaveRoutineAsync" @onsubmit:preventDefault>
+            <form class="noe-soulpanel__editor" @onsubmit="() => SaveRoutineAsync(null)" @onsubmit:preventDefault>
                 <div class="noe-blz-grid2">
                     <label class="noe-field"><span class="noe-label">Name</span><input class="noe-input" required @bind="_routineDraft.Name" /></label>
                     <label class="noe-field">
@@ -216,13 +216,14 @@
         return true;
     }
 
-    private async Task SaveSoulAsync(string? soul, string? instructions)
+    private async Task<bool> SaveSoulAsync(string? soul, string? instructions)
     {
         if (!TryContext(out var viewer, out var projectId, out var intel))
-            return;
+            return false;
         await intel.UpdateSoulAsync(viewer, projectId, new UpdateBotSoulRequest(soul, instructions));
         State.ShowToast("success", "Bot Soul saved", null);
         await State.ReloadSoulAsync();
+        return true;
     }
 
     private async Task AddRuleAsync()
@@ -290,26 +291,29 @@
         Enabled = routine.Enabled
     };
 
-    private async Task SaveRoutineFromEditorAsync(string instructions)
+    private async Task<bool> SaveRoutineFromEditorAsync(string instructions)
     {
-        if (_routineDraft is null)
-            return;
-        _routineDraft.Instructions = instructions;
-        await SaveRoutineAsync();
+        if (_routineDraft is null || string.IsNullOrWhiteSpace(_routineDraft.Name))
+        {
+            State.ShowToast("warning", "Routine not saved", "Enter a routine name first.");
+            return false;
+        }
+        return await SaveRoutineAsync(instructions);
     }
 
-    private async Task SaveRoutineAsync()
+    private async Task<bool> SaveRoutineAsync(string? instructions)
     {
         if (_routineDraft is not { } draft || string.IsNullOrWhiteSpace(draft.Name) || !TryContext(out var viewer, out var projectId, out var intel))
-            return;
-        if (_routineEditor is not null)
-            draft.Instructions = await _routineEditor.GetValueAsync();
+            return false;
+        if (instructions is null && _routineEditor is not null)
+            instructions = await _routineEditor.GetValueAsync();
         await intel.SaveRoutineAsync(viewer, projectId, new CreateRoutineRequest(draft.Name.Trim(), draft.Description ?? string.Empty,
-            draft.Trigger, string.IsNullOrWhiteSpace(draft.Schedule) ? null : draft.Schedule.Trim(), draft.Instructions ?? string.Empty,
+            draft.Trigger, string.IsNullOrWhiteSpace(draft.Schedule) ? null : draft.Schedule.Trim(), instructions ?? draft.Instructions ?? string.Empty,
             draft.AutoLearn, draft.Enabled), draft.Id);
         _routineDraft = null;
         State.ShowToast("success", "Routine saved", null);
         await State.ReloadSoulAsync();
+        return true;
     }
 
     private async Task DeleteRoutineAsync(BotRoutineSummary routine)
@@ -320,14 +324,17 @@
         await State.ReloadSoulAsync();
     }
 
-    private async Task SaveSkillAsync(string content)
+    private async Task<bool> SaveSkillAsync(string content)
     {
         if (_editingSkill is not { } skill || !TryContext(out var viewer, out var projectId, out var intel))
-            return;
-        await intel.SaveSkillAsync(viewer, projectId, new SaveLearnedSkillRequest(skill.Slug, skill.Name, skill.Description, content,
+            return false;
+        var saved = await intel.SaveSkillAsync(viewer, projectId, new SaveLearnedSkillRequest(skill.Slug, skill.Name, skill.Description, content,
             skill.SourceRoutineId, skill.AutoLearned, skill.Enabled));
+        if (_editingSkill == skill)
+            _editingSkill = saved;
         State.ShowToast("success", "Skill saved", skill.Slug);
         await State.ReloadSoulAsync();
+        return true;
     }
 
     private async Task DeleteSkillAsync(LearnedSkillSummary skill)

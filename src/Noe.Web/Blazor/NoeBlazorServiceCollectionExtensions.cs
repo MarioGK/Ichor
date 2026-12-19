@@ -1,4 +1,3 @@
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Web.Blazor.State;
@@ -26,16 +25,5 @@ public static class NoeBlazorServiceCollectionExtensions
 /// <summary>Build identity rendered into <c>&lt;meta name="noe-build-version"&gt;</c> for the auto-refresh watcher.</summary>
 public static class NoeBuildInfo
 {
-    private static readonly Lazy<string> Cached = new(static () =>
-    {
-        var assembly = typeof(NoeBuildInfo).Assembly;
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        if (!string.IsNullOrWhiteSpace(informational))
-            return informational.Trim();
-
-        return assembly.ManifestModule.ModuleVersionId.ToString("N");
-    });
-
-    /// <summary>Assembly informational version (includes the commit hash when SourceLink stamps it), else the module MVID.</summary>
-    public static string Version => Cached.Value;
+    public static string Version => Noe.Web.Endpoints.NoeBuildVersion.Current;
 }

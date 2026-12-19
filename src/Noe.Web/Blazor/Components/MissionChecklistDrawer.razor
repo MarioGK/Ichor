@@ -1,11 +1,11 @@
 @* Live Mission Checklist (numbered steps, no columns): slim sticky progress header + expandable / dockable panel with numbered
    Missions, live 1-line worker heartbeats, flat Up Next todos, collapsed Completed and the attached repositories. *@
 <section class="noe-checklist @(Docked ? "noe-checklist--docked" : null)" data-noe-checklist data-expanded="@(_expanded ? "true" : "false")"
-         aria-labelledby="noe-checklist-title">
+         aria-labelledby="noe-checklist-title-@_instanceId">
     <header class="noe-checklist__head">
         <button type="button" class="noe-checklist__toggle noe-blz-touch" aria-expanded="@(_expanded ? "true" : "false")"
-                aria-controls="noe-checklist-panel" @onclick="ToggleExpanded">
-            <span id="noe-checklist-title" class="noe-checklist__title">Mission checklist</span>
+                aria-controls="noe-checklist-panel-@_instanceId" @onclick="ToggleExpanded">
+            <span id="noe-checklist-title-@_instanceId" class="noe-checklist__title">Mission checklist</span>
             <span class="noe-checklist__summary noe-num">@View.Summary</span>
             <span class="noe-checklist__chevron" aria-hidden="true"></span>
         </button>
@@ -24,7 +24,7 @@
 
     @if (_expanded)
     {
-        <div id="noe-checklist-panel" class="noe-checklist__panel">
+        <div id="noe-checklist-panel-@_instanceId" class="noe-checklist__panel">
             @if (View.TotalCount == 0)
             {
                 <p class="noe-checklist__empty">Nothing planned yet. Tell the Project Bot what you want done, or add a quick todo below.</p>
@@ -60,8 +60,8 @@
                 </article>
             }
 
-            <section class="noe-upnext" aria-labelledby="noe-upnext-title">
-                <h3 id="noe-upnext-title" class="noe-upnext__title">Up next</h3>
+            <section class="noe-upnext" aria-labelledby="noe-upnext-title-@_instanceId">
+                <h3 id="noe-upnext-title-@_instanceId" class="noe-upnext__title">Up next</h3>
                 @if (View.UpNext.Count > 0)
                 {
                     <ul class="noe-upnext__list" role="list">
@@ -72,8 +72,8 @@
                     </ul>
                 }
                 <form class="noe-upnext__add" @onsubmit="AddTodoAsync" @onsubmit:preventDefault>
-                    <label class="noe-sr-only" for="noe-upnext-input">Quick todo</label>
-                    <input id="noe-upnext-input" class="noe-input" placeholder="Add a quick todo…" maxlength="200" autocomplete="off"
+                    <label class="noe-sr-only" for="noe-upnext-input-@_instanceId">Quick todo</label>
+                    <input id="noe-upnext-input-@_instanceId" class="noe-input" placeholder="Add a quick todo…" maxlength="200" autocomplete="off"
                            @bind="_todo" @bind:event="oninput" />
                     <button type="submit" class="noe-btn noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_todo)">Add</button>
                 </form>
@@ -96,8 +96,8 @@
                 }
             }
 
-            <section class="noe-repos" aria-labelledby="noe-repos-title">
-                <h3 id="noe-repos-title" class="noe-upnext__title">Project repositories</h3>
+            <section class="noe-repos" aria-labelledby="noe-repos-title-@_instanceId">
+                <h3 id="noe-repos-title-@_instanceId" class="noe-upnext__title">Project repositories</h3>
                 <ul class="noe-repos__strip" role="list">
                     @foreach (var repo in Repositories)
                     {
@@ -133,6 +133,7 @@
 @code {
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Workboard, NoeStateArea.Navigation };
 
+    private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private bool _expanded;
     private bool _showCompleted;
     private bool _attachOpen;

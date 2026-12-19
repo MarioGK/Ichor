@@ -50,7 +50,7 @@
                     <div class="noe-drive__editor">
                         @if (State.ActiveDocument is { } doc)
                         {
-                            <NoeMonacoEditor Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" Height="calc(100dvh - 220px)" OnSave="SaveFileAsync" />
+                            <NoeMonacoEditor @key="doc.Path" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" Height="calc(100dvh - 220px)" OnSave="SaveFileAsync" />
                         }
                         else
                         {
@@ -194,6 +194,8 @@
     };
 
     private SeededSidePaneDetail? _detail;
+    private long _fileLoad;
+    private bool _disposed;
     private ThreadId? _detailFor;
     private IReadOnlyList<string>? _files;
     private string? _diffPath;
@@ -252,20 +254,27 @@
         {
             try
             {
-                _files = await files.ListFilesAsync(viewer, project.ProjectId);
+                var paths = await files.ListFilesAsync(viewer, project.ProjectId);
+                if (!_disposed && _detailFor == project.BotThreadId)
+                    _files = paths;
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
-                _files = null;
+                if (_detailFor == project.BotThreadId)
+                    _files = null;
             }
         }
     }
 
     private async Task OpenFileAsync(string path)
     {
+        var load = ++_fileLoad;
+        var scope = State.ProjectScope;
         string? content = null;
         if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } files)
             content = await files.ReadFileAsync(viewer, project.ProjectId, path);
+        if (_disposed || load != _fileLoad || scope != State.ProjectScope)
+            return;
         content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown ?? string.Empty;
         State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), content, "drive"));
     }
@@ -275,27 +284,36 @@
         var path = _newFilePath.Trim().TrimStart('/');
         if (path.Length == 0 || path.Contains("..", StringComparison.Ordinal))
             return;
+        ++_fileLoad;
         _newFileOpen = false;
         _newFilePath = string.Empty;
         _files = [.. Files.Append(path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), string.Empty, "drive"));
     }
 
-    private async Task SaveFileAsync(string content)
+    private async Task<bool> SaveFileAsync(string content)
     {
-        if (State.ActiveDocument is not { } doc)
-            return;
-        if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } files)
+        if (_disposed || State.ActiveDocument is not { } doc)
+            return false;
+        if (State.Viewer is not { } viewer || State.FocusedProject is not { } project || Optional<INoeProjectFileService>() is not { } files)
         {
-            var ok = await files.WriteFileAsync(viewer, project.ProjectId, doc.Path, content);
-            State.ShowToast(ok ? "success" : "error", ok ? "Saved" : "Save failed", doc.Path);
-            if (ok)
-                State.OpenInEditor(doc with { Content = content });
-            return;
+            State.ShowToast("warning", "File not saved", "File storage isn't enabled on this host.");
+            return false;
         }
 
-        State.ShowToast("info", "Kept in this session", "File storage isn't enabled on this host; ask the bot to commit it.");
-        State.OpenInEditor(doc with { Content = content });
+        var ok = await files.WriteFileAsync(viewer, project.ProjectId, doc.Path, content);
+        if (_disposed || !ReferenceEquals(State.ActiveDocument, doc))
+            return false;
+        State.ShowToast(ok ? "success" : "error", ok ? "Saved" : "Save failed", doc.Path);
+        if (ok)
+            State.OpenInEditor(doc with { Content = content });
+        return ok;
+    }
+
+    protected override ValueTask DisposeCoreAsync()
+    {
+        _disposed = true;
+        return ValueTask.CompletedTask;
     }
 
     private Task AskFixAsync(SeededReviewFinding finding) =>

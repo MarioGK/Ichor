@@ -330,14 +330,15 @@ export function setValue(id, value) {
   markSaved(id);
 }
 
-export function markSaved(id) {
+export function markSaved(id, savedText) {
   const entry = editors.get(id);
-  if (!entry) return;
+  if (!entry || (savedText !== undefined && entry.model.getValue() !== savedText)) return false;
   entry.savedVersion = entry.model.getAlternativeVersionId();
   if (entry.dirty) {
     entry.dirty = false;
     entry.dotnetRef?.invokeMethodAsync("OnMonacoDirty", false).catch(() => {});
   }
+  return true;
 }
 
 export function setLanguage(id, lang) {
@@ -362,6 +363,11 @@ export function focus(id) {
 
 export function setTheme(theme) {
   window.monaco?.editor.setTheme(themeName(theme === "light" ? "light" : "oled"));
+}
+
+export function disposeEditor(id) {
+  if (diffs.has(id)) disposeDiff(id);
+  else dispose(id);
 }
 
 export function dispose(id) {

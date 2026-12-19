@@ -1,13 +1,18 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.JSInterop;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Blazor.Adapters;
 using Noe.Web.Projections;
 using Noe.Web.Projections.Live;
+using Noe.Web.Realtime;
+using Noe.Web.Streaming;
 
 namespace Noe.Web.Blazor.State;
 
@@ -29,6 +34,12 @@ public sealed class NoeAppState : IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _initGate = new(1, 1);
+    private readonly SemaphoreSlim _focusGate = new(1, 1);
+    private CancellationTokenSource? _realtimeCts;
+    private long _loadGeneration;
+    private long _workboardLoad;
+    private long _soulLoad;
+    private bool _switchingTeam;
     private Task? _realtimeLoop;
     private INoeRealtimeSubscription? _subscription;
     private bool _initialized;
@@ -65,6 +76,9 @@ public sealed class NoeAppState : IAsyncDisposable
     public int NeedsYouCount { get; private set; }
 
     public ProjectBotSummary? FocusedProject { get; private set; }
+    public string? CurrentWorkspaceId => Viewer?.WorkspaceId.Value;
+    public string? ActiveProjectId => FocusedProject?.ProjectId.Value;
+    public string ProjectScope => $"{CurrentWorkspaceId}:{ActiveProjectId}";
     public WorkboardSnapshot? Workboard { get; private set; }
     public NoeChecklistView Checklist { get; private set; } = NoeChecklistView.Empty;
     public BotSoulSnapshot? Soul { get; private set; }
@@ -158,13 +172,20 @@ public sealed class NoeAppState : IAsyncDisposable
 
     private async Task LoadTeamsAsync(CancellationToken ct)
     {
-        if (Viewer is null || Svc<INoeTeamSubscriptionService>() is not { } teams)
+        if (Viewer is not { } viewer || Svc<INoeTeamSubscriptionService>() is not { } teams)
             return;
 
         try
         {
-            Teams = await teams.ListMyTeamsAsync(Viewer, ct).ConfigureAwait(false);
-            Catalog = await teams.GetTeamCatalogAsync(Viewer, ct).ConfigureAwait(false);
+            var list = await teams.ListMyTeamsAsync(viewer, ct).ConfigureAwait(false);
+            var catalog = await teams.GetTeamCatalogAsync(viewer, ct).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (viewer != Viewer)
+                    return;
+                Teams = list;
+                Catalog = catalog;
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -174,20 +195,26 @@ public sealed class NoeAppState : IAsyncDisposable
 
     private async Task LoadShellAsync(CancellationToken ct)
     {
-        if (Viewer is null || Svc<INoeProjectionReader>() is not { } reader)
+        if (Viewer is not { } viewer || Svc<INoeProjectionReader>() is not { } reader)
             return;
 
-        Sidebar = await reader.GetSidebarAsync(Viewer.WorkspaceId, ct).ConfigureAwait(false);
-        NeedsYouCount = Sidebar.NeedsYou.Count(static n => n.State is NeedsYouState.Open or NeedsYouState.Claimed);
+        var sidebar = await reader.GetSidebarAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (viewer != Viewer)
+                return;
+            Sidebar = sidebar;
+            NeedsYouCount = sidebar.NeedsYou.Count(static n => n.State is NeedsYouState.Open or NeedsYouState.Claimed);
+        }
 
         if (Svc<INoeWorkboardService>() is { } workboard)
         {
             var digests = new Dictionary<string, ProjectBotDigest>(StringComparer.Ordinal);
-            foreach (var project in Sidebar.Projects.Take(64))
+            foreach (var project in sidebar.Projects.Take(64))
             {
                 try
                 {
-                    if (await workboard.BuildBotDigestAsync(Viewer, project.ProjectId, ct).ConfigureAwait(false) is { } digest)
+                    if (await workboard.BuildBotDigestAsync(viewer, project.ProjectId, ct).ConfigureAwait(false) is { } digest)
                         digests[project.ProjectId.Value] = digest;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -197,7 +224,10 @@ public sealed class NoeAppState : IAsyncDisposable
             }
 
             lock (_gate)
-                _digests = digests;
+            {
+                if (Viewer == viewer)
+                    _digests = digests;
+            }
         }
     }
 
@@ -206,61 +236,74 @@ public sealed class NoeAppState : IAsyncDisposable
     /// <summary>Focuses the single eternal Project Bot for <paramref name="slug"/>: workboard, soul, transcript.</summary>
     public async Task<bool> FocusProjectAsync(string? slug, CancellationToken ct = default)
     {
+        long generation;
+        lock (_gate)
+            generation = ++_loadGeneration;
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         var project = Projects.FirstOrDefault(p => string.Equals(p.Slug, slug, StringComparison.OrdinalIgnoreCase));
-        if (project is null || Viewer is null)
+        lock (_gate)
         {
-            FocusedProject = null;
-            Notify(NoeStateArea.Navigation);
-            return false;
+            if (generation != _loadGeneration || _disposed)
+                return false;
+            if (Viewer is null)
+                project = null;
+            if (FocusedProject?.ProjectId != project?.ProjectId)
+                ResetProject();
+            FocusedProject = project;
+            IsNavOpen = false;
         }
 
-        bool changed = FocusedProject?.ProjectId != project.ProjectId;
-        FocusedProject = project;
-        IsNavOpen = false;
-        if (changed)
-        {
-            Volatile.Write(ref _stream, []);
-            Workboard = null;
-            Checklist = NoeChecklistView.Empty;
-            Soul = null;
-            Routines = [];
-            Skills = [];
-            LatestPow = null;
-            Crew = [];
-            ChangedFiles = [];
-        }
+        Notify(NoeStateArea.Navigation);
+        await UpdateRealtimeFocusAsync(ct).ConfigureAwait(false);
+        if (project is null || generation != Volatile.Read(ref _loadGeneration))
+            return false;
 
         await Task.WhenAll(
             ReloadWorkboardAsync(ct),
             ReloadSoulAsync(ct),
-            LoadTranscriptAsync(project, ct)).ConfigureAwait(false);
+            LoadTranscriptAsync(project, generation, ct)).ConfigureAwait(false);
 
-        if (_subscription is not null)
-        {
-            try
-            {
-                await _subscription.UpdateFocusAsync(project.ProjectId, project.BotThreadId, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogDebug(ex, "Realtime focus update failed.");
-            }
-        }
-
+        if (generation != Volatile.Read(ref _loadGeneration))
+            return false;
         Notify(NoeStateArea.Navigation);
         return true;
     }
 
+    private void ResetProject()
+    {
+        FocusedProject = null;
+        ActiveDocument = null;
+        IsSidePaneOpen = false;
+        SidePaneTab = NoeSidePaneTab.Checklist;
+        Volatile.Write(ref _stream, []);
+        Workboard = null;
+        Checklist = NoeChecklistView.Empty;
+        Soul = null;
+        Routines = [];
+        Skills = [];
+        LatestPow = null;
+        Crew = [];
+        ChangedFiles = [];
+    }
+
     public async Task ReloadWorkboardAsync(CancellationToken ct = default)
     {
-        if (Viewer is null || FocusedProject is null || Svc<INoeWorkboardService>() is not { } workboard)
+        var generation = Volatile.Read(ref _loadGeneration);
+        if (Viewer is not { } viewer || FocusedProject is not { } project || Svc<INoeWorkboardService>() is not { } workboard)
             return;
 
+        var load = Interlocked.Increment(ref _workboardLoad);
         try
         {
-            var snapshot = await workboard.GetWorkboardAsync(Viewer, FocusedProject.ProjectId, ct).ConfigureAwait(false);
-            SetWorkboard(snapshot);
+            var snapshot = await workboard.GetWorkboardAsync(viewer, project.ProjectId, ct).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (generation != _loadGeneration || load != _workboardLoad || project != FocusedProject || _disposed)
+                    return;
+                Workboard = snapshot;
+                Checklist = NoeMissionChecklist.Build(snapshot);
+            }
+            Notify(NoeStateArea.Workboard);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -270,15 +313,24 @@ public sealed class NoeAppState : IAsyncDisposable
 
     public async Task ReloadSoulAsync(CancellationToken ct = default)
     {
-        if (Viewer is null || FocusedProject is null || Svc<INoeBotIntelligenceService>() is not { } intel)
+        var generation = Volatile.Read(ref _loadGeneration);
+        if (Viewer is not { } viewer || FocusedProject is not { } project || Svc<INoeBotIntelligenceService>() is not { } intel)
             return;
 
+        var load = Interlocked.Increment(ref _soulLoad);
         try
         {
-            var projectId = FocusedProject.ProjectId;
-            Soul = await intel.GetSoulAsync(Viewer, projectId, ct).ConfigureAwait(false);
-            Routines = await intel.ListRoutinesAsync(Viewer, projectId, ct).ConfigureAwait(false);
-            Skills = await intel.ListSkillsAsync(Viewer, projectId, ct).ConfigureAwait(false);
+            var soul = await intel.GetSoulAsync(viewer, project.ProjectId, ct).ConfigureAwait(false);
+            var routines = await intel.ListRoutinesAsync(viewer, project.ProjectId, ct).ConfigureAwait(false);
+            var skills = await intel.ListSkillsAsync(viewer, project.ProjectId, ct).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (generation != _loadGeneration || load != _soulLoad || project != FocusedProject || _disposed)
+                    return;
+                Soul = soul;
+                Routines = routines;
+                Skills = skills;
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -288,20 +340,18 @@ public sealed class NoeAppState : IAsyncDisposable
         Notify(NoeStateArea.Soul);
     }
 
-    private async Task LoadTranscriptAsync(ProjectBotSummary project, CancellationToken ct)
+    private async Task LoadTranscriptAsync(ProjectBotSummary project, long generation, CancellationToken ct)
     {
         if (Svc<INoeProjectionReader>() is not { } reader)
             return;
 
         try
         {
+            var beforeLoad = Volatile.Read(ref _stream).ToHashSet(ReferenceEqualityComparer.Instance);
             var page = await reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, limit: 100, ct: ct).ConfigureAwait(false);
             if (page is null)
                 return;
 
-            LatestPow = page.LatestPow;
-            Crew = page.Crew;
-            ChangedFiles = page.SidePane?.ChangedFiles ?? [];
             var entries = page.Blocks
                 .OrderBy(static b => b.Seq)
                 .Select(static b => new NoeStreamEntry(
@@ -315,7 +365,18 @@ public sealed class NoeAppState : IAsyncDisposable
                 entries.Add(new NoeStreamEntry("ny-" + request.RequestId.Value, NoeStreamEntryKind.NeedsYou, request.CreatedAt, NeedsYou: request));
             }
 
-            Volatile.Write(ref _stream, [.. entries.OrderBy(static e => e.At).TakeLast(MaxStreamEntries)]);
+            lock (_gate)
+            {
+                if (generation != _loadGeneration || _disposed)
+                    return;
+                LatestPow = page.LatestPow;
+                Crew = page.Crew;
+                ChangedFiles = page.SidePane?.ChangedFiles ?? [];
+                // Keep deltas and locally sent blocks received while the snapshot was loading.
+                var changed = _stream.Where(e => !beforeLoad.Contains(e) || e.AudioUrl is not null);
+                Volatile.Write(ref _stream, [.. changed.Concat(entries).DistinctBy(static e => e.EntryId)
+                    .OrderBy(static e => e.At).TakeLast(MaxStreamEntries)]);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -345,49 +406,94 @@ public sealed class NoeAppState : IAsyncDisposable
         CancellationToken ct = default)
     {
         var body = ComposeBody(text, attachments);
-        if (string.IsNullOrWhiteSpace(body))
+        var audio = attachments?.Where(static a => a.Kind == "audio").ToArray() ?? [];
+        if (string.IsNullOrWhiteSpace(body) && audio.Length == 0)
             return new NoeSendResult(false, "Type a message or attach a snippet first.");
-        if (Viewer is null || FocusedProject is not { } project)
+        if (Viewer is not { } viewer || FocusedProject is not { } project)
             return new NoeSendResult(false, "Open a Project Bot first.");
 
         var token = Linked(ct, out var cts);
-        using var _ = cts;
+        using var lifetime = cts;
         var messageId = "msg-" + Guid.CreateVersion7().ToString("N");
-        var audio = attachments?.FirstOrDefault(static a => a.Kind == "audio");
-        AppendEntry(new NoeStreamEntry(messageId, NoeStreamEntryKind.Message, _time.GetUtcNow(), "user", Viewer.DisplayName,
-            body, IsAside: mode == "aside", VoiceTier: voiceTier, AudioUrl: audio?.PlaybackUrl));
-
-        string? error = null;
+        var at = _time.GetUtcNow();
         try
         {
             if (Svc<INoeLiveChatDispatcher>() is { IsConfigured: true } dispatcher)
             {
-                var result = await dispatcher.DispatchUserMessageAsync(new LiveChatTurnRequest(
-                    Viewer.WorkspaceId.Value, project.ProjectId.Value, project.Slug, project.BotThreadId.Value,
-                    Viewer.UserId.Value, Viewer.DisplayName, body, messageId, messageId, null, mode), token).ConfigureAwait(false);
-                if (!result.Accepted)
-                    error = result.Error ?? "The Project Bot didn't accept the message.";
+                if (viewer.Role == WorkspaceRole.Viewer)
+                    return SendFailed("You need collaborator access to send messages.");
+
+                if (Svc<LiveWorkspaceMutator>() is { } live && Svc<LiveDispatch>() is { } dispatch)
+                {
+                    // The same durable path as /cmd/threads/{threadId}/messages. SubmitAsync reads the
+                    // current primary repo_path and resolves workspace-owned snippets for admission.
+                    var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
+                    var posted = live.Post(viewer, project.BotThreadId.Value, messageId, messageId, mode, body,
+                        mode == "aside", null, [], true, new LiveTurnOptions(VoiceSnippetIds: voiceSnippetIds));
+                    var command = messageId;
+                    messageId = posted.BlockId;
+                    at = posted.At;
+                    if (mode is not ("queue" or "queued") && Svc<NoeStreamPublisher>() is { } publisher)
+                    {
+                        try
+                        {
+                            await LiveTranscriptRecorder.PublishMessageAsync(publisher, posted.Thread,
+                                new(project.BotThreadId.Value, messageId, posted.Seq, "user", viewer.DisplayName, posted.Text,
+                                    at, project.Slug, IsAside: posted.Aside, ClientCommandId: command),
+                                token, posted.Aside ? viewer.UserId : null).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // A notification failure must not prevent delivery of the committed turn.
+                            _logger.LogWarning(ex, "Could not publish chat block {BlockId}.", messageId);
+                        }
+                    }
+                    if (mode is not ("queue" or "queued") && !posted.Aside && posted.Thread.Holder is null)
+                        await dispatch.SubmitAsync(project.BotThreadId.Value, messageId, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    if (audio.Length > 0)
+                        return SendFailed("This host cannot deliver voice snippets.");
+                    var repoPath = Workboard?.Repositories.FirstOrDefault(static r => r.IsPrimary)?.LocalPath;
+                    var result = await dispatcher.DispatchUserMessageAsync(new LiveChatTurnRequest(
+                        viewer.WorkspaceId.Value, project.ProjectId.Value, project.Slug, project.BotThreadId.Value,
+                        viewer.UserId.Value, viewer.DisplayName, body, messageId, messageId, repoPath, mode), token).ConfigureAwait(false);
+                    if (!result.Accepted)
+                        return SendFailed(result.Error ?? "The Project Bot didn't accept the message.");
+                }
             }
             else if (Svc<ISeededDemoMutator>() is { } demo)
             {
-                demo.AppendMessage(project.ProjectId, project.BotThreadId, "user", Viewer.DisplayName, body, mode == "aside");
+                if (audio.Length > 0)
+                    return SendFailed("Voice snippets require a live chat provider.");
+                var block = demo.AppendMessage(project.ProjectId, project.BotThreadId, "user", viewer.DisplayName, body, mode == "aside");
+                messageId = block.BlockId;
+                at = block.CreatedAt;
+            }
+            else
+            {
+                return SendFailed("No live chat provider is configured on this host.");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Sending a message failed.");
-            error = "Sending failed. Your text is still in the composer.";
+            return SendFailed("Sending failed. Your text is still in the composer.");
         }
 
-        if (error is not null)
-        {
-            RemoveEntry(messageId);
-            ShowToast("error", "Message not sent", error);
-            return new NoeSendResult(false, error);
-        }
-
+        if (Viewer != viewer || FocusedProject != project)
+            return new NoeSendResult(true);
+        AppendEntry(new NoeStreamEntry(messageId, NoeStreamEntryKind.Message, at, "user", viewer.DisplayName,
+            body, IsAside: mode == "aside", VoiceTier: voiceTier, AudioUrl: audio.FirstOrDefault()?.PlaybackUrl));
         var captures = await CaptureFromMessageAsync(text, messageId, token).ConfigureAwait(false);
         return new NoeSendResult(true, null, captures);
+    }
+
+    private NoeSendResult SendFailed(string error)
+    {
+        ShowToast("error", "Message not sent", error);
+        return new NoeSendResult(false, error);
     }
 
     private static string ComposeBody(string text, IReadOnlyList<NoeComposerAttachment>? attachments)
@@ -398,11 +504,7 @@ public sealed class NoeAppState : IAsyncDisposable
         var builder = new System.Text.StringBuilder(text.Trim());
         foreach (var attachment in attachments)
         {
-            if (attachment.Kind == "audio")
-            {
-                builder.Append(CultureInfo.InvariantCulture, $"\n\n[voice snippet: {attachment.Name}]({attachment.PlaybackUrl})");
-            }
-            else if (!string.IsNullOrEmpty(attachment.Text))
+            if (attachment.Kind != "audio" && !string.IsNullOrEmpty(attachment.Text))
             {
                 var fence = NoeLanguages.FromPath(attachment.Name) is var lang and not "plaintext" ? lang : string.Empty;
                 builder.Append(CultureInfo.InvariantCulture, $"\n\n`{attachment.Name}`\n```{fence}\n{attachment.Text.TrimEnd()}\n```");
@@ -420,8 +522,9 @@ public sealed class NoeAppState : IAsyncDisposable
 
         try
         {
+            var generation = Volatile.Read(ref _loadGeneration);
             var captures = await intel.InspectAndCaptureFromMessageAsync(Viewer, FocusedProject.ProjectId, text, ct).ConfigureAwait(false);
-            if (captures.HasCaptures)
+            if (captures.HasCaptures && generation == Volatile.Read(ref _loadGeneration))
             {
                 foreach (var rule in captures.CapturedRules)
                     AppendEntry(new NoeStreamEntry("cap-" + rule.RuleId, NoeStreamEntryKind.SoulCapture, _time.GetUtcNow(), Rule: rule));
@@ -448,10 +551,12 @@ public sealed class NoeAppState : IAsyncDisposable
 
         try
         {
+            if (action == "stop")
+                action = "interrupt";
             var ok = await dispatcher.ControlThreadAsync(FocusedProject.BotThreadId.Value, action, text, ct).ConfigureAwait(false);
             ShowToast(ok ? "success" : "warning", ok ? action switch
             {
-                "stop" => "Stopped",
+                "interrupt" => "Stopped",
                 "compact" => "Compaction started",
                 _ => "Steering sent"
             } : "Control rejected", null);
@@ -514,29 +619,33 @@ public sealed class NoeAppState : IAsyncDisposable
         return item;
     }
 
-    public async Task<bool> ApproveWorkItemAsync(string workItemId, CancellationToken ct = default)
+    public Task<bool> ApproveWorkItemAsync(string workItemId, CancellationToken ct = default) =>
+        UpdateWorkItemStatusAsync(workItemId, WorkItemStatus.Queued, ct);
+
+    public Task<bool> SetWorkItemDoneAsync(string workItemId, bool done, CancellationToken ct = default) =>
+        UpdateWorkItemStatusAsync(workItemId, done ? WorkItemStatus.Done : WorkItemStatus.Inbox, ct);
+
+    private async Task<bool> UpdateWorkItemStatusAsync(string workItemId, WorkItemStatus status, CancellationToken ct)
     {
-        if (Viewer is null || Svc<INoeWorkboardService>() is not { } workboard)
+        if (Viewer is not { } viewer || Svc<INoeWorkboardService>() is not { } workboard)
             return false;
 
         var current = Workboard?.Items.FirstOrDefault(i => i.WorkItemId == workItemId);
-        var updated = await workboard.UpdateWorkItemAsync(Viewer, workItemId,
-            new UpdateWorkItemRequest(Status: WorkItemStatus.Queued, ExpectedRevision: current?.Revision), ct).ConfigureAwait(false);
-        if (updated is not null)
-            await workboard.SpawnWorkerForWorkItemAsync(Viewer, workItemId, ct).ConfigureAwait(false);
-        await ReloadWorkboardAsync(ct).ConfigureAwait(false);
-        return updated is not null;
-    }
-
-    public async Task<bool> SetWorkItemDoneAsync(string workItemId, bool done, CancellationToken ct = default)
-    {
-        if (Viewer is null || Svc<INoeWorkboardService>() is not { } workboard)
+        WorkItemSummary? updated;
+        try
+        {
+            updated = await workboard.UpdateWorkItemAsync(viewer, workItemId,
+                new UpdateWorkItemRequest(Status: status, ExpectedRevision: current?.Revision), ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("revision", StringComparison.OrdinalIgnoreCase))
+        {
+            await ReloadWorkboardAsync(ct).ConfigureAwait(false);
+            ShowToast("info", "Checklist updated in background — refreshed.", null);
             return false;
+        }
 
-        var current = Workboard?.Items.FirstOrDefault(i => i.WorkItemId == workItemId);
-        var updated = await workboard.UpdateWorkItemAsync(Viewer, workItemId,
-            new UpdateWorkItemRequest(Status: done ? WorkItemStatus.Done : WorkItemStatus.Inbox, ExpectedRevision: current?.Revision), ct)
-            .ConfigureAwait(false);
+        if (updated is not null && status == WorkItemStatus.Queued)
+            await workboard.SpawnWorkerForWorkItemAsync(viewer, workItemId, ct).ConfigureAwait(false);
         await ReloadWorkboardAsync(ct).ConfigureAwait(false);
         return updated is not null;
     }
@@ -615,22 +724,77 @@ public sealed class NoeAppState : IAsyncDisposable
 
     public async Task SwitchTeamAsync(WorkspaceId teamId, CancellationToken ct = default)
     {
-        if (Viewer is null || Viewer.WorkspaceId == teamId)
+        if (_switchingTeam || Viewer is not { } viewer || viewer.WorkspaceId == teamId)
             return;
 
         var team = Teams.FirstOrDefault(t => t.TeamId == teamId);
-        Viewer = Viewer with { WorkspaceId = teamId, Role = team?.MyRole ?? Viewer.Role };
-        Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
-        FocusedProject = null;
-        Workboard = null;
-        Checklist = NoeChecklistView.Empty;
-        Volatile.Write(ref _stream, []);
-        await LoadTeamsAsync(ct).ConfigureAwait(false);
-        Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
-        await LoadShellAsync(ct).ConfigureAwait(false);
-        await RestartRealtimeAsync().ConfigureAwait(false);
-        ShowToast("success", "Switched team", team?.Name);
-        Notify(NoeStateArea.Teams);
+        if (team is null)
+            return;
+
+        _switchingTeam = true;
+        var persisted = false;
+        try
+        {
+            var next = viewer with { WorkspaceId = teamId, Role = team.MyRole };
+            var demo = Svc<NoeCircuitContext>()?.IsDemo ?? (Svc<ISeededDemoMutator>() is not null);
+            if (!demo)
+            {
+                // Only a browser request can install the HttpOnly workspace cookie for the next circuit.
+                if (Svc<IJSRuntime>() is { } js)
+                {
+                    await using var ui = await js.InvokeAsync<IJSObjectReference>("import", ct, "/js/noe-ui.js");
+                    persisted = await ui.InvokeAsync<bool>("switchWorkspace", ct, teamId.Value);
+                    if (!persisted)
+                    {
+                        ShowToast("error", "Team switch failed", "Could not save the selected workspace.");
+                        return;
+                    }
+                }
+
+                var accessor = Svc<INoeBlazorViewerAccessor>() as NoeCircuitViewerAccessor ?? Svc<NoeCircuitViewerAccessor>();
+                if (accessor is not null)
+                {
+                    var validated = await accessor.SwitchWorkspaceAsync(teamId, ct);
+                    if (validated is null || validated.WorkspaceId != teamId)
+                    {
+                        ShowToast("error", "Team switch failed", "The workspace could not be verified.");
+                        return;
+                    }
+                    next = validated;
+                }
+            }
+
+            await StopRealtimeAsync();
+            lock (_gate)
+            {
+                ++_loadGeneration;
+                ResetProject();
+                Viewer = next;
+                Sidebar = null;
+                Catalog = null;
+                NeedsYouCount = 0;
+                _digests.Clear();
+                Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
+            }
+            Notify(NoeStateArea.Navigation);
+            await LoadTeamsAsync(ct);
+            Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
+            await LoadShellAsync(ct);
+            StartRealtime();
+            ShowToast("success", "Switched team", team.Name);
+            Notify(NoeStateArea.Teams);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Switching teams failed.");
+            ShowToast("error", "Team switch failed", "Check your connection and try again.");
+        }
+        finally
+        {
+            _switchingTeam = false;
+            if (persisted)
+                Svc<NavigationManager>()?.NavigateTo("/", forceLoad: true);
+        }
     }
 
     public async Task<TeamSummaryDto?> CreateTeamAsync(string name, CancellationToken ct = default)
@@ -638,7 +802,7 @@ public sealed class NoeAppState : IAsyncDisposable
         if (Viewer is null || string.IsNullOrWhiteSpace(name) || Svc<INoeTeamSubscriptionService>() is not { } teams)
             return null;
 
-        var team = await teams.CreateTeamAsync(Viewer, new CreateTeamRequest(name.Trim()), ct).ConfigureAwait(false);
+        var team = await teams.CreateTeamAsync(Viewer, new CreateTeamRequest(name.Trim()), ct);
         Teams = [.. Teams, team];
         Notify(NoeStateArea.Teams);
         await SwitchTeamAsync(team.TeamId, ct).ConfigureAwait(false);
@@ -716,43 +880,67 @@ public sealed class NoeAppState : IAsyncDisposable
 
     private void StartRealtime()
     {
-        if (Viewer is null || Svc<INoeRealtimeBroker>() is not { } broker || _realtimeLoop is not null)
+        if (_disposed || Viewer is null || Svc<INoeRealtimeBroker>() is not { } broker || _realtimeLoop is not null)
             return;
 
         var filter = new NoeRealtimeSubscriptionFilter(Viewer.WorkspaceId, Viewer.UserId,
             FocusedProject?.ProjectId, FocusedProject?.BotThreadId);
-        _realtimeLoop = Task.Run(() => RunRealtimeAsync(broker, filter, _lifetime.Token));
+        _realtimeCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = _realtimeCts.Token;
+        _realtimeLoop = Task.Run(() => RunRealtimeAsync(broker, filter, token));
     }
 
-    private async Task RestartRealtimeAsync()
+    private async Task StopRealtimeAsync()
     {
-        if (_subscription is { } sub)
-        {
-            _subscription = null;
-            try
-            {
-                await sub.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Realtime subscription disposal failed.");
-            }
-        }
+        if (_realtimeCts is not { } source || _realtimeLoop is not { } loop)
+            return;
 
-        if (_realtimeLoop is { } loop)
+        lock (_gate)
         {
+            _realtimeCts = null;
             _realtimeLoop = null;
-            try
-            {
-                await loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or ObjectDisposedException)
-            {
-                // The loop observes the disposed subscription and exits.
-            }
+            _subscription = null;
+            IsLive = false;
         }
+        await source.CancelAsync().ConfigureAwait(false);
+        // RunRealtimeAsync owns disposal, including subscriptions that arrive after cancellation.
+        try
+        {
+            await loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogDebug("Realtime subscription is still shutting down.");
+        }
+        finally
+        {
+            source.Dispose();
+        }
+    }
 
-        StartRealtime();
+    private async Task UpdateRealtimeFocusAsync(CancellationToken ct)
+    {
+        await _focusGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            INoeRealtimeSubscription? sub;
+            ProjectBotSummary? project;
+            lock (_gate)
+            {
+                sub = _subscription;
+                project = FocusedProject;
+            }
+            if (sub is not null)
+                await sub.UpdateFocusAsync(project?.ProjectId, project?.BotThreadId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Realtime focus update failed.");
+        }
+        finally
+        {
+            _focusGate.Release();
+        }
     }
 
     private async Task RunRealtimeAsync(INoeRealtimeBroker broker, NoeRealtimeSubscriptionFilter filter, CancellationToken ct)
@@ -762,11 +950,23 @@ public sealed class NoeAppState : IAsyncDisposable
             var subscription = await broker.SubscribeAsync(filter, ct).ConfigureAwait(false);
             await using (subscription.ConfigureAwait(false))
             {
-                _subscription = subscription;
-                IsLive = true;
+                lock (_gate)
+                {
+                    if (_realtimeCts?.Token != ct || ct.IsCancellationRequested)
+                        return;
+                    _subscription = subscription;
+                }
+                await UpdateRealtimeFocusAsync(ct).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (_subscription != subscription || ct.IsCancellationRequested)
+                        return;
+                    IsLive = true;
+                }
                 Notify(NoeStateArea.Connection);
                 await foreach (var evt in subscription.ReadAllAsync(ct).ConfigureAwait(false))
                 {
+                    ct.ThrowIfCancellationRequested();
                     try
                     {
                         ApplyRealtimeEvent(evt);
@@ -790,8 +990,15 @@ public sealed class NoeAppState : IAsyncDisposable
         }
         finally
         {
-            IsLive = false;
-            if (!_disposed)
+            lock (_gate)
+            {
+                if (_realtimeCts?.Token == ct)
+                {
+                    _subscription = null;
+                    IsLive = false;
+                }
+            }
+            if (!_disposed && !ct.IsCancellationRequested)
                 Notify(NoeStateArea.Connection);
         }
     }
@@ -1076,29 +1283,7 @@ public sealed class NoeAppState : IAsyncDisposable
         _disposed = true;
         Changed = null;
         await _lifetime.CancelAsync().ConfigureAwait(false);
-        if (_subscription is { } sub)
-        {
-            try
-            {
-                await sub.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Realtime subscription disposal failed.");
-            }
-        }
-
-        if (_realtimeLoop is { } loop)
-        {
-            try
-            {
-                await loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or ObjectDisposedException)
-            {
-            }
-        }
-
+        await StopRealtimeAsync().ConfigureAwait(false);
         _lifetime.Dispose();
         _initGate.Dispose();
     }
