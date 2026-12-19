@@ -3,7 +3,7 @@ namespace Noe.Desktop;
 /// <summary>
 /// Validated command-line configuration for the thin <c>Noe.Desktop</c> WebView shell.
 /// </summary>
-public sealed class DesktopShellOptions
+public sealed record DesktopShellOptions
 {
     public const int DefaultLoopbackPort = 18400;
     public const string BootstrapPath = "/auth/bootstrap";
@@ -24,6 +24,9 @@ public sealed class DesktopShellOptions
     public string? BootstrapCodeFile { get; init; }
     public string? DataDirectory { get; init; }
     public bool AllowRemoteHttps { get; init; }
+    public bool SaveUrl { get; init; }
+    public bool ResetUrl { get; init; }
+    public bool ConfigureOnly { get; init; }
     public bool DevTools { get; init; }
     public bool SelfCheck { get; init; }
     public bool ShowHelp { get; init; }
@@ -75,6 +78,9 @@ public sealed class DesktopShellOptions
         string? bootstrapCodeFile = null;
         string? dataDirectory = null;
         var allowRemoteHttps = false;
+        var saveUrl = false;
+        var resetUrl = false;
+        var configureOnly = false;
         var devTools = false;
         var selfCheck = false;
         var showHelp = false;
@@ -95,6 +101,18 @@ public sealed class DesktopShellOptions
 
                 case "--allow-remote-https":
                     allowRemoteHttps = true;
+                    break;
+
+                case "--save-url":
+                    saveUrl = true;
+                    break;
+
+                case "--reset-url":
+                    resetUrl = true;
+                    break;
+
+                case "--configure-only":
+                    configureOnly = true;
                     break;
 
                 case "--dev-tools":
@@ -208,6 +226,27 @@ public sealed class DesktopShellOptions
             return false;
         }
 
+        if (resetUrl && (saveUrl || rawUrl is not null || port is not null))
+        {
+            options = null;
+            error = "--reset-url cannot be combined with --save-url, --url or --port.";
+            return false;
+        }
+
+        if (saveUrl && rawUrl is null)
+        {
+            options = null;
+            error = "--save-url requires an explicit --url.";
+            return false;
+        }
+
+        if (configureOnly && (!saveUrl && !resetUrl || selfCheck))
+        {
+            options = null;
+            error = "--configure-only requires --save-url or --reset-url and cannot be combined with --self-check.";
+            return false;
+        }
+
         options = new DesktopShellOptions
         {
             RawUrl = rawUrl,
@@ -215,6 +254,9 @@ public sealed class DesktopShellOptions
             BootstrapCodeFile = bootstrapCodeFile,
             DataDirectory = dataDirectory,
             AllowRemoteHttps = allowRemoteHttps,
+            SaveUrl = saveUrl,
+            ResetUrl = resetUrl,
+            ConfigureOnly = configureOnly,
             DevTools = devTools,
             SelfCheck = selfCheck,
             ShowHelp = showHelp,
@@ -234,6 +276,9 @@ public sealed class DesktopShellOptions
           --port <1-65535>              Loopback Kestrel port (default: 18400).
           --url <uri>                   Explicit target URL (loopback only unless --allow-remote-https is set).
           --allow-remote-https          Allow a non-loopback https:// anchor URL (plain http:// is always rejected).
+          --save-url                    Remember --url without credentials, query or fragment.
+          --reset-url                   Forget the saved URL and use default loopback this launch.
+          --configure-only              Exit after --save-url or --reset-url without opening a window.
           --bootstrap-code-file <path>  Read one-use bootstrap credential from file, zero it, and delete it.
           --data-dir <path>             Override NOE_HOME (default: $NOE_HOME or ~/.noe).
           --dev-tools                   Enable browser DevTools in the WebView.
@@ -241,6 +286,8 @@ public sealed class DesktopShellOptions
           -h, --help                    Show this help message.
 
         Environment:
+          NOE_URL                       Target when neither --url nor --port is set, before desktop.json.
+          NOE_ALLOW_REMOTE_HTTPS        Set to 1 to allow a remote HTTPS NOE_URL.
           NOE_HOME                      Noe data directory (WebView profile stored in <NOE_HOME>/desktop-webview).
           NOE_BOOTSTRAP_CODE            One-use bootstrap credential (read once and immediately unset).
         """;

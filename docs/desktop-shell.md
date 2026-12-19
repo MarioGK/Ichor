@@ -18,27 +18,46 @@ Selection rationale and package forensics live in [docs/spikes/F02-desktop-shell
 - **Origin pinning & external links:**
   - `NavigationRequested`: allows same-origin navigations; sends user-initiated external `http://`/`https://` links (no userinfo credentials, bounded length) to the OS default browser via `NeoNavigationDecision.OpenExternal`; cancels everything else.
   - `NewWindowRequested`: routes user-initiated same-origin popups to the current view (`NavigateCurrent`); sends user-initiated external `http://`/`https://` links to the OS default browser (`OpenExternal`); cancels non-user-initiated popups and non-HTTP(S) schemes (`file:`, `javascript:`, `data:`, `app:`, `mailto:`, etc.).
-- **Target validation:** Loopback (`127.0.0.1`, `[::1]`, `localhost`) allows `http://` or `https://`. Non-loopback targets reject plain `http://` unconditionally and require `--allow-remote-https` for `https://`.
+- **Target validation:** Loopback (`127.0.0.1`, `[::1]`, `localhost`) allows `http://` or `https://`. Remote targets require HTTPS and explicit consent from the selected configuration source.
 - **OLED-first window framing:** True-black `#000000` background before first paint (`IsVisible = false` until initial `NavigationCompleted` or 2 s fallback), dark title-bar polish where supported, title `"Noe"`, default `1440×900`, minimum client size `420×600`.
 
-## CLI Usage
+## Connect to a remote brain
 
-```text
-noe-desktop [--port <1-65535>] [--url <uri>] [--allow-remote-https]
-            [--bootstrap-code-file <path>] [--data-dir <path>]
-            [--dev-tools] [--self-check] [--help]
-```
-
-| Environment Variable | Purpose |
-|---|---|
-| `NOE_HOME` | Base Noe data directory (default `~/.noe`); WebView data is stored in `<NOE_HOME>/desktop-webview`. |
-| `NOE_BOOTSTRAP_CODE` | One-use bootstrap credential for loopback `/auth/bootstrap#c=...` (read once and immediately unset). |
-
-Run offline verification on any host (including headless CI):
+Save a URL once, then start Noe from the launcher or terminal.
 
 ```bash
-dotnet run --project src/Noe.Desktop/Noe.Desktop.csproj -c Release -- --self-check
+noe-desktop --url https://brain.example/ --allow-remote-https --save-url --configure-only
+noe-desktop --self-check
+noe-desktop
 ```
+
+Sign in at `/auth/login` inside the WebView. Remote targets reject `--bootstrap-code-file`, `NOE_BOOTSTRAP_CODE` and bootstrap fragments. The WebView keeps its own cookie profile under `<NOE_HOME>/desktop-webview`.
+
+The first applicable source wins. Invalid settings in that source stop startup.
+
+1. `--url` with `--allow-remote-https` for remote HTTPS, or `--port` for loopback.
+2. `NOE_URL` with `NOE_ALLOW_REMOTE_HTTPS=1` for remote HTTPS.
+3. `<NOE_HOME>/desktop.json`, for example `{"url":"https://brain.example/","allowRemoteHttps":true}`.
+4. `http://127.0.0.1:18400/`.
+
+`--data-dir` overrides `NOE_HOME`, which defaults to `~/.noe`. Saving requires an explicit `--url` free of userinfo, query strings and fragments. The shell atomically replaces the file with Unix mode `0600`. Omit `--configure-only` to launch immediately.
+
+Use `noe-desktop --reset-url --configure-only` to forget the URL while keeping cookies. Without `--configure-only`, reset selects default loopback for that launch. Environment settings apply again on the next launch.
+
+`--self-check` prints the redacted target, source and profile directory. On Linux it reports GTK 4 and WebKitGTK 6.0 availability. Missing libraries or a missing display do not fail the offline check.
+
+## Install on Omarchy or Arch Linux
+
+With the .NET 11 SDK, Python 3, GTK 4 and WebKitGTK 6.0 installed, run from the repository root.
+
+```bash
+dotnet publish src/Noe.Host -c Release -p:PublishReadyToRun=false
+dotnet publish src/Noe.Desktop -c Release
+python3 packaging/linux/install-user.py --dry-run
+python3 packaging/linux/install-user.py --brain-url https://brain.example/ --allow-remote-https
+```
+
+Omit both URL flags to keep the current configuration. The installer copies both publish trees to `~/.local/lib/noe/`, installs wrappers in `~/.local/bin`, installs the launcher and icon under `~/.local/share`, and runs the offline check. For custom builds, pass `--host-publish-dir` and `--desktop-publish-dir` pointing to the folders containing `noe` and `noe-desktop`. The graphical session needs the wrapper directory (overridable with `--bin-dir`) on its `PATH` for `Exec=noe-desktop`.
 
 ## Platform Runtime Dependencies
 

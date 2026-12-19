@@ -82,6 +82,7 @@ public static class DesktopShellRunner
         var environmentOptions = new NeoEnvironmentOptions
         {
             UserDataRoot = userDataRoot,
+            IsPrivate = false, // Reuse the profile and its persistent cookies across launches.
             CustomSchemes = [],
         };
 

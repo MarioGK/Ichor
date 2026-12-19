@@ -95,6 +95,7 @@ public static class DesktopRuntimeDiagnostics
 
         if (OperatingSystem.IsLinux())
         {
+            lines.Add($"GTK 4: {ProbeLibrary("libgtk-4.so.1")}, WebKitGTK 6.0: {ProbeLibrary("libwebkitgtk-6.0.so.4")}");
             var display = Environment.GetEnvironmentVariable("DISPLAY");
             var wayland = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
             var headless = IsHeadlessLinux();
@@ -102,5 +103,16 @@ public static class DesktopRuntimeDiagnostics
         }
 
         return lines;
+    }
+
+    private static string ProbeLibrary(string name)
+    {
+        if (!NativeLibrary.TryLoad(name, out var handle))
+        {
+            return "unavailable";
+        }
+
+        NativeLibrary.Free(handle);
+        return "available";
     }
 }
