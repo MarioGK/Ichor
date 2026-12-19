@@ -10,13 +10,13 @@
 #      matching the HomeLab Incus idmap convention).
 #
 # Example:
-#   buildah bud --layers \
+#   docker build \
 #     -f docker/noe-brain.Containerfile \
 #     --build-arg NOE_BUILD_VERSION="$(git rev-parse --short HEAD)" \
-#     -t registry.mariogk.com/homelab/noe-brain:dev .
+#     -t ghcr.io/mariogk/noe-brain:dev .
 
-ARG SDK_IMAGE=registry.mariogk.com/mcr/dotnet/sdk:11.0.100-resolute
-ARG RUNTIME_IMAGE=registry.mariogk.com/mcr/dotnet/aspnet:11.0.0-resolute
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute
 ARG NOE_BUILD_VERSION=dev
 
 # ---------------------------------------------------------------------------

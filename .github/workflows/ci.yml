@@ -4,11 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Let an in-progress main run finish building and publishing its image.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -18,13 +20,28 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
   DOTNET_NOLOGO: "1"
 
+# Every push to main runs `checks`, `test`, and `build` (publishing the verified
+# linux/amd64 OCI image to Harbor via repository secrets and to public GHCR).
+# homelab-deployer on alpha polls main, verifies all three check runs succeeded,
+# snapshots SQLite, rolls the noe-brain instance with health gating + automatic
+# rollback, and reports the deploy/alpha commit status.
 jobs:
   checks:
-    name: Static, License, Script & Notice Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          else
+            git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          fi
+          git checkout --detach FETCH_HEAD
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -46,7 +63,20 @@ jobs:
         run: python3 scripts/check-licenses.py --inventory docs/licenses-inventory.json
 
       - name: Check CodeAlta dependency closure
-        run: python3 scripts/check-closure.py
+        run: python3 scripts/check-closure.py --verify
+
+      - name: Validate Containerfile fast-build layers
+        shell: bash
+        run: bash scripts/fast-build-check.sh
+
+      - name: Enforce zero Datastar in src/
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnEi 'datastar|data-on:|data-bind|data-signals' src/ --exclude-dir=vendor --exclude-dir=upstream; then
+            echo "ERROR: Legacy Datastar reference found in src/." >&2
+            exit 1
+          fi
 
       - name: ShellCheck scripts
         shell: bash
@@ -59,8 +89,6 @@ jobs:
           sh_files=(scripts/*.sh docker/*.sh)
           if [ "${#sh_files[@]}" -gt 0 ]; then
             shellcheck "${sh_files[@]}"
-          else
-            echo "No shell scripts found under scripts/*.sh or docker/*.sh."
           fi
 
       - name: Check toolchain lockfile digests
@@ -72,9 +100,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s globstar nullglob
-          js_files=(src/Noe.Web/wwwroot/js/**/*.js)
+          js_files=(src/Noe.Web/wwwroot/js/**/*.js src/Noe.Web/wwwroot/sw.js)
           if [ "${#js_files[@]}" -eq 0 ]; then
-            echo "ERROR: No JS files found under src/Noe.Web/wwwroot/js." >&2
+            echo "ERROR: No JS files found." >&2
             exit 1
           fi
           for js in "${js_files[@]}"; do
@@ -86,40 +114,48 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -s THIRD_PARTY_NOTICES.md ]; then
-            echo "ERROR: THIRD_PARTY_NOTICES.md is missing or empty." >&2
-            exit 1
-          fi
-          if [ ! -f scripts/generate-notices.py ] || [ ! -f docs/licenses-inventory.json ]; then
-            echo "ERROR: scripts/generate-notices.py and docs/licenses-inventory.json are required." >&2
-            exit 1
-          fi
           tmp_notices="$(mktemp)"
           trap 'rm -f "$tmp_notices"' EXIT
           python3 scripts/generate-notices.py --inventory docs/licenses-inventory.json --output "$tmp_notices"
-          if ! diff -u THIRD_PARTY_NOTICES.md "$tmp_notices"; then
-            echo "ERROR: THIRD_PARTY_NOTICES.md is stale. Re-run scripts/generate-notices.py." >&2
-            exit 1
-          fi
-          echo "THIRD_PARTY_NOTICES.md matches generated output."
+          diff -u THIRD_PARTY_NOTICES.md "$tmp_notices"
 
-  build-and-test:
-    name: Build, Test & linux-x64 ReadyToRun Publish
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          else
+            git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          fi
+          git checkout --detach FETCH_HEAD
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', 'src/**/*.csproj', 'tests/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
       - name: Restore solution
         run: dotnet restore Noe.slnx
 
       - name: Build solution (Release)
-        run: dotnet build Noe.slnx --configuration Release --no-restore
+        run: dotnet build Noe.slnx --configuration Release --no-restore -m:4
+
+      - name: Run CodeAlta Bridge tests
+        run: dotnet test tests/Noe.CodeAlta.Bridge.Tests/Noe.CodeAlta.Bridge.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=bridge-tests.trx"
 
       - name: Run Unit tests
         run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build --logger "trx;LogFileName=unit-tests.trx"
@@ -136,18 +172,72 @@ jobs:
       - name: Run Integration tests
         run: dotnet test tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj --configuration Release --no-build --logger "trx;LogFileName=integration-tests.trx"
 
-      - name: Publish linux-x64 ReadyToRun host
-        run: |
-          dotnet publish src/Noe.Host/Noe.Host.csproj \
-            --configuration Release \
-            --runtime linux-x64 \
-            --self-contained false \
-            -p:PublishReadyToRun=true \
-            --output artifacts/publish/linux-x64
-
-      - name: Verify published binary
+  build:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout (SHA-256)
         shell: bash
         run: |
           set -euo pipefail
-          test -x artifacts/publish/linux-x64/noe
-          ls -lh artifacts/publish/linux-x64/noe
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+
+      - name: Compute image metadata & validate secrets
+        id: meta
+        shell: bash
+        env:
+          HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
+          HARBOR_IMAGE_REPO: ${{ secrets.HARBOR_IMAGE_REPO }}
+          HARBOR_USER: ${{ secrets.HARBOR_USER }}
+          HARBOR_TOKEN: ${{ secrets.HARBOR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HARBOR_REGISTRY}" ] || [ -z "${HARBOR_IMAGE_REPO}" ] || [ -z "${HARBOR_USER}" ] || [ -z "${HARBOR_TOKEN}" ]; then
+            echo "::error::Missing required Harbor secrets (HARBOR_REGISTRY, HARBOR_IMAGE_REPO, HARBOR_USER, HARBOR_TOKEN)." >&2
+            exit 1
+          fi
+          echo "sha12=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Log in to Harbor
+        env:
+          HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
+          HARBOR_USER: ${{ secrets.HARBOR_USER }}
+          HARBOR_TOKEN: ${{ secrets.HARBOR_TOKEN }}
+        run: printf '%s' "$HARBOR_TOKEN" | docker login "$HARBOR_REGISTRY" --username "$HARBOR_USER" --password-stdin
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push noe-brain OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/noe-brain.Containerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          build-args: |
+            SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute
+            RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute
+            NOE_BUILD_VERSION=${{ steps.meta.outputs.sha12 }}
+          tags: |
+            ${{ secrets.HARBOR_REGISTRY }}/${{ secrets.HARBOR_IMAGE_REPO }}:${{ github.sha }}
+            ${{ secrets.HARBOR_REGISTRY }}/${{ secrets.HARBOR_IMAGE_REPO }}:${{ steps.meta.outputs.sha12 }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ steps.meta.outputs.sha12 }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:latest
+          cache-from: type=gha,scope=noe-brain
+          cache-to: type=gha,mode=max,scope=noe-brain
