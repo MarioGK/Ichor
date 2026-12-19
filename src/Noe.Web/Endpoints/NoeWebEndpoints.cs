@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Web.Rendering;
+using Noe.Web.Projections.Live;
 using Noe.Web.Sse;
 
 namespace Noe.Web.Endpoints;
@@ -46,6 +47,9 @@ public static class NoeWebEndpoints
             endpoints.MapGet(ReadinessPattern, static context =>
                 {
                     bool ready = context.RequestServices.GetService<PooledFragmentRenderer>() is not { IsDisposed: true };
+                    if (ready && context.RequestServices.GetService<SqliteLiveWorkspaceStore>() is { } live
+                        && !live.IsReady())
+                        return WritePlainAsync(context, StatusCodes.Status503ServiceUnavailable, "workspace database unavailable");
                     return ready
                         ? WritePlainAsync(context, StatusCodes.Status200OK, "ready")
                         : WritePlainAsync(context, StatusCodes.Status503ServiceUnavailable, "renderer unavailable");

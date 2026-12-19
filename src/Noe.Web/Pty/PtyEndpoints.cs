@@ -27,6 +27,10 @@ public static class PtyEndpoints
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        endpoints.MapPost("/api/pty/ticket", IssueTicketAsync)
+            .AddEndpointFilter(NoeAppEndpoints.GuardBrowserMutationAsync)
+            .WithDisplayName("Noe PTY ticket API");
+
         endpoints.MapPost(IssueTicketRoute, IssueTicketAsync)
             .AddEndpointFilter(NoeAppEndpoints.GuardBrowserMutationAsync)
             .WithDisplayName("Noe PTY ticket issuer");

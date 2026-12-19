@@ -20,6 +20,9 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Noe.Abstractions.Policy;
+using Noe.Abstractions.Mesh;
+using Noe.Abstractions.Sandboxes;
+using Noe.Queues.Stream;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
@@ -35,6 +38,7 @@ using Noe.Web.Pages.Host;
 using Noe.Web.Pages.Onboarding;
 using Noe.Web.Pages.Pane;
 using Noe.Web.Projections;
+using Noe.Web.Projections.Live;
 using Noe.Web.Sse;
 using Noe.Web.Streaming;
 using SameSiteMode = Microsoft.AspNetCore.Http.SameSiteMode;
@@ -46,7 +50,7 @@ namespace Noe.Web.Endpoints;
 /// the share snapshot page and a few utilities. The base transport (<c>/sse/app</c>, <c>/cmd/ui/*</c>,
 /// <c>/_noe/livez</c>, <c>/_noe/readyz</c>) is mapped by <see cref="NoeWebEndpoints.MapNoeWebCore"/>.
 /// </summary>
-public static class NoeAppEndpoints
+public static partial class NoeAppEndpoints
 {
     public const string AuditExportPattern = "/api/audit/export.jsonl";
     public const string AnalyticsCsvExportPattern = "/api/analytics/export.csv";
@@ -125,7 +129,10 @@ public static class NoeAppEndpoints
         endpoints.MapGet("/frag/needs-you", static context => RenderNeedsYouFragmentAsync(context)).WithDisplayName("Noe fragment needs-you");
         endpoints.MapGet("/frag/palette", static context => RenderPaletteFragmentAsync(context)).WithDisplayName("Noe fragment palette");
 
+        endpoints.MapGet("/api/search", SearchAsync);
         MapCommands(endpoints);
+        if (endpoints.ServiceProvider.GetService<LiveWorkspaceMutator>() is not null)
+            MapLiveCommands(endpoints);
 
         endpoints.MapGet(AuditExportPattern, static context => ExportAuditAsync(context)).WithDisplayName("Noe audit export");
         endpoints.MapGet(AnalyticsCsvExportPattern, static context => ExportAnalyticsAsync(context, csv: true)).WithDisplayName("Noe analytics export (CSV)");
@@ -157,6 +164,9 @@ public static class NoeAppEndpoints
         NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
         string cid = NoeConnectionIds.New();
         NoeAppPageModel page = await composer.ComposePageAsync(route, viewer, cid, context.RequestAborted).ConfigureAwait(false);
+
+        if (composer.Reader is SqliteNoeProjectionReader live)
+            page = page with { Main = await live.WithLiveDetailsAsync(page.Main, viewer, context.RequestAborted) };
 
         // The tab's SSE connection (/sse/app?cid=) starts focused on what this page shows (scoped to this viewer).
         services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, page.Main.ProjectId, page.Main.ThreadId);
@@ -309,6 +319,8 @@ public static class NoeAppEndpoints
         NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
         NoeMainModel main = await composer.ComposeMainAsync(route, viewer, context.RequestAborted).ConfigureAwait(false);
 
+        if (composer.Reader is SqliteNoeProjectionReader live)
+            main = await live.WithLiveDetailsAsync(main, viewer, context.RequestAborted);
         string? cid = request.Query["cid"];
         if (NoeConnectionIds.IsValid(cid))
             services.GetRequiredService<NoeTabRouteRegistry>().Record(viewer.UserId, cid, route, main.ProjectId, main.ThreadId);
@@ -419,7 +431,9 @@ public static class NoeAppEndpoints
 
             (slug, tab, selected, requestedPow) = (found.Project.Slug, SidePaneTabs.Diffs, found.Thread.Value, found.Pow);
         }
-        RenderFragment? pane = await composer.ComposePaneAsync(
+        RenderFragment? pane = composer.Reader is SqliteNoeProjectionReader live && tab is SidePaneTabs.Drive or SidePaneTabs.Library
+            ? await live.DocumentPaneAsync(viewer, slug, selected, tab, request.Query["open"] == "1", context.RequestAborted)
+            : await composer.ComposePaneAsync(
                 slug,
                 tab,
                 selected,
@@ -522,7 +536,14 @@ public static class NoeAppEndpoints
         if (await ResolveAccessAsync(context).ConfigureAwait(false) is not { } access)
             return null;
 
-        return services.GetRequiredService<NoeAppViewComposer>().CreateViewer(access, NoeThemeSelection.Resolve(context.Request));
+        string theme = NoeThemeSelection.Resolve(context.Request);
+        if (NoeThemeSelection.FromQuery(context.Request) is null && !context.Request.Cookies.ContainsKey(NoeThemeSelection.CookieName)
+            && services.GetService<SqliteLiveWorkspaceStore>() is { } store)
+        {
+            using var db = store.Open();
+            theme = db.Setting(access.WorkspaceId, "theme") ?? theme;
+        }
+        return services.GetRequiredService<NoeAppViewComposer>().CreateViewer(access, theme);
     }
 
     private static async ValueTask<NoeSseViewerResolver.Access?> ResolveAccessAsync(HttpContext context)
@@ -539,6 +560,8 @@ public static class NoeAppEndpoints
             };
             await WriteJsonAsync(context, status, Json(w => w.WriteString("error", code))).ConfigureAwait(false);
         }
+        if (access is not null)
+            context.Items[typeof(SqliteNoeProjectionReader)] = access.Actor;
         return access;
     }
 
@@ -621,6 +644,8 @@ public static class NoeAppEndpoints
         public CancellationToken Ct => http.RequestAborted;
         public IServiceProvider Services => http.RequestServices;
         public INoeProjectionReader Reader => Services.GetRequiredService<INoeProjectionReader>();
+        public LiveWorkspaceMutator? Live => IsDemo ? null : Services.GetService<LiveWorkspaceMutator>();
+        public SqliteLiveWorkspaceStore Store => Services.GetRequiredService<SqliteLiveWorkspaceStore>();
         public ISeededDemoMutator? Mutator => Services.GetService<ISeededDemoMutator>();
         public NoeStreamPublisher Publisher => Services.GetRequiredService<NoeStreamPublisher>();
         public NoeDemoState Demo => Services.GetRequiredService<NoeDemoState>();
@@ -730,7 +755,8 @@ public static class NoeAppEndpoints
         Command(endpoints, "/cmd/events/replay", static c => AcknowledgeAsync(c, "events.replay", "deliveryId", "handlerId"));
         Command(endpoints, "/cmd/events/emit", static c => AcknowledgeAsync(c, "events.emit", "kind"), WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/webhooks/reconcile", static c => AcknowledgeAsync(c, "webhooks.reconcile"));
-        Command(endpoints, "/cmd/drive/{slug}/save", DriveSaveAsync);
+        Command(endpoints, "/cmd/drive/{slug}/save", DriveSaveAsync,
+            endpoints.ServiceProvider.GetService<LiveWorkspaceMutator>() is null ? WorkspaceRole.Owner : WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/share/create", ShareCreateAsync, WorkspaceRole.Collaborator);
         Command(endpoints, "/cmd/share/revoke", ShareRevokeAsync);
         // secret.write: collaborators may store workspace secrets; the vault still keeps global/reserved rows admin-only.
@@ -793,6 +819,8 @@ public static class NoeAppEndpoints
 
         NoeAppViewComposer composer = services.GetRequiredService<NoeAppViewComposer>();
         ViewerContext viewer = composer.CreateViewer(access, NoeThemeSelection.Resolve(request));
+        if (services.GetService<LiveWorkspaceMutator>() is not null && handler == SecretDeleteAsync)
+            stepUp = true;
         if (handler == FallbackAsync && IsUnconfiguredCommand(request.RouteValues["path"] as string))
             minimum = WorkspaceRole.Owner;
         bool allowed = minimum switch
@@ -879,6 +907,14 @@ public static class NoeAppEndpoints
             {
                 reply = await handler(command).ConfigureAwait(false);
             }
+            catch (LiveCommandException ex)
+            {
+                reply = command.Committed ?? CommandReply.Error(ex.Status, ex.Message);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+            {
+                reply = command.Committed ?? CommandReply.Error(503, "busy");
+            }
             catch (KeyNotFoundException)
             {
                 reply = command.Committed ?? CommandReply.NotFound;
@@ -947,7 +983,11 @@ public static class NoeAppEndpoints
         long? revision = composer.CurrentStreamHead();
         if (target is not null)
         {
+            if (command.Live is not null) SqliteNoeProjectionReader.InvalidateSettings(context);
             NoeMainModel main = await composer.ComposeMainAsync(target, command.Viewer, ct).ConfigureAwait(false);
+
+            if (composer.Reader is SqliteNoeProjectionReader live)
+                main = await live.WithLiveDetailsAsync(main, command.Viewer, ct);
 
             // Refresh morphs (the live stream island and composer keep their state); navigation swaps.
             result.PatchComponent<MainRegion>(
@@ -1002,6 +1042,8 @@ public static class NoeAppEndpoints
         string mode = c.Input.Get("mode")?.Trim().ToLowerInvariant() ?? "send";
         if (mode is not ("queue" or "queued" or "send" or "steer" or "aside" or "interrupt"))
             return CommandReply.Error(400, "bad_mode");
+        if (c.Live is not null)
+            return await LiveMessageAsync(c, thread, mode);
         // Interrupting needs a turn runtime that can stop a running turn; only the demo reply loop is cancellable here.
         if (mode == "interrupt" && !c.IsDemo)
             return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "interrupt_unavailable");
@@ -1105,7 +1147,7 @@ public static class NoeAppEndpoints
             return CommandReply.NotFound;
         }
 
-        bool removed = c.Demo.CancelQueued(c.WorkspaceId, c.UserId, thread, messageId);
+        bool removed = c.Live?.Discard(c.Viewer, thread.Value, messageId) ?? c.Demo.CancelQueued(c.WorkspaceId, c.UserId, thread, messageId);
         return c.Commit(CommandReply.Accepted(refresh: false, bodyJson: Json(w =>
         {
             w.WriteString("status", removed ? "discarded" : "absent");
@@ -1160,6 +1202,13 @@ public static class NoeAppEndpoints
         }
 
         var payload = new TypingPayload(thread.Value, c.UserId.Value, c.Viewer.DisplayName, c.Input.GetBool("typing") ?? true, c.Input.GetBool("aside") ?? false);
+        if (c.Live is not null && c.Services.GetService<SqliteEventStream>() is { } stream)
+        {
+            var now = c.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+            await stream.UpdatePresenceAsync(new PresenceEntry(c.WorkspaceId, c.UserId, c.Actor.SessionId?.Value ?? c.UserId.Value,
+                payload.Typing ? PresenceState.Typing : PresenceState.Online, now, project.ProjectId, thread,
+                payload.Typing ? now.AddSeconds(6) : null), c.Ct);
+        }
         await c.Publisher.PublishAsync(NoeStreamKinds.Typing, payload, NoeStreamingJsonContext.Default.TypingPayload,
             c.WorkspaceId, project.ProjectId, thread, ct: c.Ct).ConfigureAwait(false);
         return new CommandReply(StatusCodes.Status204NoContent);
@@ -1167,6 +1216,8 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> TakeoverAsync(CommandContext c, bool takeOver)
     {
+        if (c.Live is not null)
+            return await LiveControlAsync(c, takeOver ? "takeover" : "handback");
         // Takeover is simulated in-process; without a turn runtime that honours it, claiming success would be a lie.
         if (!c.IsDemo)
             return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "takeover_unavailable");
@@ -1185,6 +1236,8 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> CompactAsync(CommandContext c)
     {
+        if (c.Live is not null)
+            return await LiveControlAsync(c, "compact");
         // Only the demo simulates compaction (a status flash); a real host has no compactor wired to this command.
         if (!c.IsDemo)
             return CommandReply.Error(StatusCodes.Status503ServiceUnavailable, "compact_unavailable");
@@ -1216,7 +1269,7 @@ public static class NoeAppEndpoints
     {
         if (!RequestId.TryParse(c.Route("requestId"), out RequestId requestId))
             return CommandReply.NotFound;
-        if (c.Mutator is not { } mutator)
+        if (c.Live is null && c.Mutator is null)
             return CommandReply.Unavailable;
 
         string? answer = null;
@@ -1260,29 +1313,37 @@ public static class NoeAppEndpoints
                 return NeedsYouConflict("claimed_by_other", current);
             }
 
-            string? error;
-            bool applied;
-            switch (action)
+            if (c.Live is { } live)
             {
-                case "claim":
-                    applied = mutator.TryClaimNeedsYou(requestId, c.UserId, out updated, out error);
-                    break;
-                case "release":
-                    applied = mutator.TryReleaseNeedsYou(requestId, c.UserId, out updated, out error);
-                    break;
-                case "answer":
-                    applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, answer!, out updated, out error);
-                    break;
-                case "approve":
-                    applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Approved.", out updated, out error);
-                    break;
-                default: // dismiss: a state transition of its own, never a synthetic answer
-                    applied = mutator.DismissNeedsYou(requestId, c.UserId, out updated, out error);
-                    break;
+                updated = live.UpdateRequest(c.Viewer, current, action, answer);
             }
+            else
+            {
+                var mutator = c.Mutator!;
+                string? error;
+                bool applied;
+                switch (action)
+                {
+                    case "claim":
+                        applied = mutator.TryClaimNeedsYou(requestId, c.UserId, out updated, out error);
+                        break;
+                    case "release":
+                        applied = mutator.TryReleaseNeedsYou(requestId, c.UserId, out updated, out error);
+                        break;
+                    case "answer":
+                        applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, answer!, out updated, out error);
+                        break;
+                    case "approve":
+                        applied = mutator.TryAnswerNeedsYou(requestId, c.UserId, "Approved.", out updated, out error);
+                        break;
+                    default: // dismiss: a state transition of its own, never a synthetic answer
+                        applied = mutator.DismissNeedsYou(requestId, c.UserId, out updated, out error);
+                        break;
+                }
 
-            if (!applied || updated is null)
-                return NeedsYouFailure(error);
+                if (!applied || updated is null)
+                    return NeedsYouFailure(error);
+            }
         }
         finally
         {
@@ -1342,9 +1403,11 @@ public static class NoeAppEndpoints
         };
         if (triage is not { } status)
             return CommandReply.Error(StatusCodes.Status400BadRequest, "bad_status");
-        if (c.Mutator is not { } mutator)
+        if (c.Live is { } live)
+            live.Triage(c.Viewer, (await LiveProjectAsync(c, findingId))?.ProjectId ?? throw new KeyNotFoundException(), findingId, status);
+        else if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
-        if (!mutator.TryTriageFinding(findingId, status, c.UserId, out _))
+        else if (!mutator.TryTriageFinding(findingId, status, c.UserId, out _))
             return CommandReply.NotFound;
 
         string statusName = status.ToString().ToLowerInvariant();
@@ -1391,7 +1454,27 @@ public static class NoeAppEndpoints
             _ => null,
         };
 
-        if (target is { } desired)
+        if (c.Live is not null && target is not null)
+        {
+            if (sandboxId.Value == "local") return CommandReply.Error(409, "local_host");
+            if (c.Services.GetService<ISandboxLifecycleArbiter>() is not { } lifecycle
+                || c.Services.GetService<IAuthorityLog>() is not { IsAuthority: true } authority)
+                return CommandReply.Unavailable;
+            if (action == "wake")
+            {
+                var result = await lifecycle.WakeAsync(sandboxId, authority.CurrentTerm, "Web request", c.Ct);
+                if (!result.IsSuccess) return ServiceFailure(result.Error);
+                state = result.Value.CurrentState;
+            }
+            else
+            {
+                var result = await lifecycle.TryAtomicSleepAsync(sandboxId, authority.CurrentTerm, c.Ct);
+                if (!result.IsSuccess) return ServiceFailure(result.Error);
+                if (!result.Value.Slept) return CommandReply.Error(409, "sleep_blocked");
+                state = result.Value.ResultingState;
+            }
+        }
+        else if (target is { } desired)
         {
             if (c.Mutator is not { } mutator)
                 return CommandReply.Unavailable;
@@ -1423,10 +1506,22 @@ public static class NoeAppEndpoints
         // Only uncertain effects have a reconcile operation; any other tile is rejected before anything is dispatched.
         if (tile is not null && !string.Equals(tile.Trim(), ReconcilableTile, StringComparison.OrdinalIgnoreCase))
             return CommandReply.Error(StatusCodes.Status400BadRequest, "unsupported_tile");
-        if (c.Mutator is not { } mutator)
+        if (c.Reader is SqliteNoeProjectionReader live && c.Services.GetService<IExecutionLedger>() is { } ledger)
+        {
+            var pending = await live.UnknownEffectsAsync(c.WorkspaceId, ledger, c.Ct);
+            foreach (var effect in pending)
+            {
+                var outcome = await ledger.ReconcileAsync(effect.EffectId, c.Ct);
+                c.Store.Write(db =>
+                {
+                    db.Audit(c.Viewer, "ledger.reconciled", effect.EffectId.Value, c.Store.Now, outcome.Outcome.ToString());
+                    return true;
+                });
+            }
+        }
+        else if (c.Mutator is not { } mutator)
             return CommandReply.Unavailable;
-
-        if (!mutator.ReconcileTile(ReconcilableTile, out _))
+        else if (!mutator.ReconcileTile(ReconcilableTile, out _))
             return CommandReply.NotFound;
         string json = Json(static w =>
         {
@@ -1442,6 +1537,7 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> DriveSaveAsync(CommandContext c)
     {
+        if (c.Live is not null) return await DocumentAsync(c, "save");
         if (!c.IsDemo)
             return CommandReply.Unavailable;
         if (await c.Projects.FindBySlugAsync(c.WorkspaceId, c.Route("slug"), c.Ct).ConfigureAwait(false) is not { } project)
@@ -1502,6 +1598,7 @@ public static class NoeAppEndpoints
             if (!token.IsSuccess)
                 return ServiceFailure(token.Error);
             url = "/s/" + Uri.EscapeDataString(token.Value);
+            c.Live?.Set(c.Viewer, "share." + id.Value, thread.Value);
         }
         else if (c.IsDemo && c.Mutator is { } mutator && !IsPublicShare(c))
         {
@@ -1518,7 +1615,7 @@ public static class NoeAppEndpoints
             w.WriteString("url", url);
             if (expiry is { } expires)
                 w.WriteString("expiresAt", expires);
-        }), Refresh: true);
+        }), Refresh: true, Script: c.Live is null ? null : CopyShareScript(url));
         string created = Json(w => w.WriteString("snapshotId", id.Value));
         return await c.PublishCommittedAsync(reply,
             async ct => await c.PublishAsync("share.created", created, ct, project.ProjectId).ConfigureAwait(false)).ConfigureAwait(false);
@@ -1526,7 +1623,7 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> ShareRevokeAsync(CommandContext c)
     {
-        string? raw = c.Input.Get("snapshotId") ?? c.Input.Get("shareId") ?? c.Input.Get("id") ?? c.Query("snapshotId") ?? c.Query("id");
+        string? raw = c.Route("snapshotId") ?? c.Input.Get("snapshotId") ?? c.Input.Get("shareId") ?? c.Input.Get("id") ?? c.Query("snapshotId") ?? c.Query("id");
         if (!ShareSnapshotId.TryParse(raw, out ShareSnapshotId id))
             return CommandReply.Error(400, "missing_snapshot");
         if (c.Services.GetService<IShareSnapshotService>() is { } shares)
@@ -1591,6 +1688,8 @@ public static class NoeAppEndpoints
                 CryptographicOperations.ZeroMemory(bytes);
             }
         }
+        if (scope.Scope is not (SecretScope.Project or SecretScope.Global))
+            c.Live?.Set(c.Viewer, $"scope.{scope.Scope}." + Sha256Digest.Compute(scope.Id ?? "").Value, scope.Id ?? "");
         string json = Json(w =>
         {
             w.WriteString("name", name);
@@ -1840,6 +1939,8 @@ public static class NoeAppEndpoints
 
         if (c.IsDemo)
             c.Mutator?.SetDefaultTheme(requested);
+        else if (c.Viewer.Role == WorkspaceRole.Owner)
+            c.Live?.Set(c.Viewer, "theme", requested);
         // The cookie travels with the reply, so a replayed idempotent retry sets it too.
         return ValueTask.FromResult(c.Commit(new CommandReply(
             StatusCodes.Status200OK,
@@ -1851,6 +1952,7 @@ public static class NoeAppEndpoints
 
     private static async ValueTask<CommandReply> OnboardingAsync(CommandContext c)
     {
+        if (c.Live is not null) return await LiveOnboardingAsync(c);
         if (!c.IsDemo)
             return CommandReply.Unavailable;
         string step = c.Route("step") ?? string.Empty;
@@ -1881,6 +1983,8 @@ public static class NoeAppEndpoints
     /// </summary>
     private static async ValueTask<CommandReply> SettleThreadAsync(CommandContext c)
     {
+        if (c.Live is not null)
+            return await LiveControlAsync(c, "settle");
         if (!ThreadId.TryParse(c.Route("threadId"), out ThreadId thread))
             return CommandReply.NotFound;
         if (!c.IsDemo)
@@ -1931,6 +2035,7 @@ public static class NoeAppEndpoints
     /// <summary>Commands whose effects land in later packets: recorded on the stream and acknowledged.</summary>
     private static async ValueTask<CommandReply> AcknowledgeAsync(CommandContext c, string kind, params string[] echoFields)
     {
+        if (c.Live is not null) return await LiveActionAsync(c, kind);
         if (!c.IsDemo)
             return CommandReply.Unavailable;
         string json = Json(w =>
@@ -2657,6 +2762,8 @@ public static class NoeAppEndpoints
                 return (null, StatusCodes.Status400BadRequest);
             }
         }
+
+        public IFormFile? FileField(string name) => _form?.Files[name];
 
         public string? Get(string name)
         {
