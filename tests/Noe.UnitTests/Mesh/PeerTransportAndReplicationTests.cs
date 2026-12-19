@@ -117,8 +117,9 @@ public sealed partial class PeerTransportAndReplicationTests : IDisposable
         Assert.True(bIn.IsClosed);
         Assert.False(bOut.IsClosed);
         Assert.False(aIn.IsClosed);
-        Assert.True(txA.Snapshot.ClosedDuplicates >= 1);
-        Assert.True(txB.Snapshot.ClosedDuplicates >= 1);
+        // When B rejects bIn first, the shared in-memory pair closes aOut before A attaches aIn,
+        // so either one or both peers record the duplicate close depending on scheduling order.
+        Assert.True(txA.Snapshot.ClosedDuplicates + txB.Snapshot.ClosedDuplicates >= 1);
 
         // Verify the surviving single link carries traffic cleanly both ways.
         await txA.SendAsync(MakeEnvelope(peerA, 1, PeerStream.Rpc, "hello-from-a"), CancellationToken.None);
