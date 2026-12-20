@@ -28,6 +28,8 @@ public sealed partial class LiveProjectFileService
         RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
     private static readonly Regex HtmlAttribute = new("""\s+(rel|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
         RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex SafeLocalUrl = new("""^url\(\s*#[A-Za-z_][A-Za-z0-9_.-]*\s*\)$""",
+        RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
 
     public Task<string?> ReadProjectIconAsync(ViewerContext viewer, ProjectId project, CancellationToken ct = default) =>
         Task.Run(() => ReadProjectIcon(viewer, project, ct), ct);
@@ -144,7 +146,8 @@ public sealed partial class LiveProjectFileService
                     element.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
                         (!attribute.Name.LocalName.StartsWith("on", StringComparison.OrdinalIgnoreCase) &&
                          !attribute.Name.LocalName.Equals("style", StringComparison.OrdinalIgnoreCase) &&
-                         !attribute.Value.Contains("url(", StringComparison.OrdinalIgnoreCase) &&
+                         (!attribute.Value.Contains("url(", StringComparison.OrdinalIgnoreCase) ||
+                          SafeLocalUrl.IsMatch(attribute.Value.Trim())) &&
                          (attribute.Name.LocalName != "href" || attribute.Value.StartsWith('#')))));
         }
         catch (XmlException) { return false; }

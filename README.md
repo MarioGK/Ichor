@@ -1,3 +1,11 @@
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icon.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="src/Noe.Web/wwwroot/icons/icon-maskable.svg" />
+    <img src="assets/icon.svg" width="56" height="56" alt="Noe" />
+  </picture>
+</p>
+
 # Noe
 
 **Noe** is a self-hosted, symmetric-mesh, **full web-native** AI software-engineering platform built on **Blazor SSR + Interactive Server (SignalR)**. Each **multi-repo project** is owned by **one persistent, persona-free Project Bot** driven by a **Live Mission Checklist** (zero Kanban)—accessible from any desktop or mobile browser and installable as an **online-only PWA** (zero native desktop shell). Under the Project Bot, scoped workers and functional specialists (**PM, Coding, QA, Review**) execute across a shared, autoscaled **Agent 37** sandbox pool or your own homelab and servers, while gating destructive actions behind **Needs You**.

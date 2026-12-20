@@ -1,6 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
-  <rect width="512" height="512" fill="#000000" />
-  <path d="M160 148H205V364H160V148Z" fill="#ededed" />
-  <path d="M307 148H352V364H307V148Z" fill="#ededed" />
-  <path d="M160 148H208L352 364H304L160 148Z" fill="#3d9cff" />
+  <title>Noe</title>
+  <defs>
+    <linearGradient id="noe-mw" x1="120.1" y1="122.8" x2="264.1" y2="389.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="72%" stop-color="#ededed"/>
+      <stop offset="100%" stop-color="#d2d2d2"/>
+    </linearGradient>
+    <linearGradient id="noe-mb" x1="241.6" y1="248.8" x2="391.9" y2="389.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4ee2ff"/>
+      <stop offset="44%" stop-color="#3d9cff"/>
+      <stop offset="100%" stop-color="#1966e6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#000000"/>
+  <path d="M 120.1 376.6 V 135.4 Q 120.1 122.8 132.7 122.8 H 186.7 Q 193 122.8 196.6 128.2 L 271.48 228.64 L 225.4 263.2 L 177.7 199.6 V 376.6 Q 177.7 389.2 165.1 389.2 H 132.7 Q 120.1 389.2 120.1 376.6 Z" fill="url(#noe-mw)"/>
+  <path d="M 391.9 135.4 V 376.6 Q 391.9 389.2 379.3 389.2 H 325.3 Q 319 389.2 315.4 383.8 L 240.52 283.36 L 286.6 248.8 L 334.3 312.4 V 135.4 Q 334.3 122.8 346.9 122.8 H 379.3 Q 391.9 122.8 391.9 135.4 Z" fill="url(#noe-mb)"/>
 </svg>

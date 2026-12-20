@@ -73,6 +73,21 @@ public sealed class LiveProjectFileServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AllowsLocalGradientFragmentUrlsInSvgIconsAndRejectsExternalUrls()
+    {
+        const string localGradientSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="noe-b"><stop offset="0%" stop-color="#4ee2ff"/></linearGradient></defs><path d="M0 0h16v16H0z" fill="url(#noe-b)"/></svg>""";
+        const string externalUrlSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16H0z" fill="url(https://evil.example/a.svg#g)"/></svg>""";
+        File.WriteAllText(Local("api/favicon.svg"), externalUrlSvg);
+        _dir.CreateSubdirectory("api/assets");
+        File.WriteAllText(Local("api/assets/icon.svg"), localGradientSvg);
+
+        var live = Assert.IsType<LiveProjectFileService>(_files);
+        var icon = await live.ReadProjectIconAsync(Owner, Project);
+        var expected = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(localGradientSvg));
+        Assert.Equal("data:image/svg+xml;base64," + expected, icon);
+    }
+
+    [Fact]
     public async Task ContentSearchIsScopedAndSkipsProtectedAndBinaryFiles()
     {
         _dir.CreateSubdirectory("api/deploy");

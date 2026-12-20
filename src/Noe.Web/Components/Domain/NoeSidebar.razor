@@ -8,7 +8,9 @@
        data-nav="@(Model.BrandFragUrl is not null ? string.Empty : null)"
        data-frag="@Model.BrandFragUrl"
        @onclick="() => HandleNavigateAsync(brandHref)"
-       @onclick:preventDefault="@OnNavigate.HasDelegate">N</a>
+       @onclick:preventDefault="@OnNavigate.HasDelegate">
+        <img src="/icons/icon.svg" width="20" height="20" alt="" aria-hidden="true" />
+    </a>
 
     <div class="noe-rail__divider" role="separator" aria-hidden="true"></div>
 

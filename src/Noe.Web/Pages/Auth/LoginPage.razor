@@ -10,6 +10,7 @@
     <meta name="theme-color" content="#000000" />
     <title>@Title · Noe</title>
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="stylesheet" href="/css/tokens.css" />
     <style>
@@ -39,8 +40,21 @@
 <body>
 <main>
     <header>
-        <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none">
-            <path d="M4 22V2l16 20V2" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" />
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 512 512" fill="none">
+            <defs>
+                <linearGradient id="login-noe-w" x1="47.62" y1="51.76" x2="268.42" y2="460.24" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#ffffff" />
+                    <stop offset="72%" stop-color="#ededed" />
+                    <stop offset="100%" stop-color="#d2d2d2" />
+                </linearGradient>
+                <linearGradient id="login-noe-b" x1="233.92" y1="244.96" x2="464.38" y2="460.24" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#4ee2ff" />
+                    <stop offset="44%" stop-color="#3d9cff" />
+                    <stop offset="100%" stop-color="#1966e6" />
+                </linearGradient>
+            </defs>
+            <path d="M 47.62 440.92 V 71.08 Q 47.62 51.76 66.94 51.76 H 149.74 Q 159.4 51.76 164.92 60.04 L 279.74 214.05 L 209.08 267.04 L 135.94 169.52 V 440.92 Q 135.94 460.24 116.62 460.24 H 66.94 Q 47.62 460.24 47.62 440.92 Z" fill="url(#login-noe-w)" />
+            <path d="M 464.38 71.08 V 440.92 Q 464.38 460.24 445.06 460.24 H 362.26 Q 352.6 460.24 347.08 451.96 L 232.26 297.95 L 302.92 244.96 L 376.06 342.48 V 71.08 Q 376.06 51.76 395.38 51.76 H 445.06 Q 464.38 51.76 464.38 71.08 Z" fill="url(#login-noe-b)" />
         </svg>
         Noe
     </header>
