@@ -26,29 +26,7 @@
 
         @if (_current == Sections[0] || _current == Sections[1])
         {
-            <section class="noe-card noe-shared-limits" aria-label="Shared account limits">
-                <h3>Shared account limits</h3>
-                <p class="noe-muted">Models in the same provider pool share these limits.</p>
-                <div class="noe-shared-limits__providers">
-                    @foreach (var pool in Pools)
-                    {
-                        <section class="noe-shared-limits__pool">
-                            <h3><ProviderBrand Provider="@pool.Provider" Compact="true" /> @pool.Name</h3>
-                            @foreach (var window in pool.Windows)
-                            {
-                                <div class="noe-shared-limits__window">
-                                    <div class="noe-shared-limits__row"><span>@window.Name</span><strong>@(100 - window.Used)% left</strong></div>
-                                    <meter min="0" max="100" value="@(100 - window.Used)" aria-label="@($"{pool.Name}, {window.Name} remaining")"></meter>
-                                    <div class="noe-shared-limits__row noe-muted">
-                                        <span>Resets @window.Reset UTC</span>
-                                        <span class="noe-shared-limits__checked">Checked 17:20 UTC</span>
-                                    </div>
-                                </div>
-                            }
-                        </section>
-                    }
-                </div>
-            </section>
+            <SharedLimits Workspace="@DemoWorkspace" Demo="true" />
         }
 
         <ul class="showcase-settings__rows" role="list">
@@ -76,14 +54,7 @@
 @code {
     private sealed record Row(string Title, string Detail, string Status, string Tone = "good", string? Provider = null);
     private sealed record Section(string Title, string Description, string Icon, Row[] Rows);
-    private sealed record Window(string Name, int Used, string Reset);
-    private sealed record Pool(string Name, string Provider, Window[] Windows);
-
-    private static readonly Pool[] Pools =
-    [
-        new("Codex", "codex", [new("5-hour window", 32, "19:10"), new("Weekly window", 61, "Dec 23, 08:00")]),
-        new("Claude", "claude", [new("5-hour window", 20, "18:45"), new("Weekly window", 47, "Dec 25, 09:30")])
-    ];
+    private static readonly WorkspaceId DemoWorkspace = new("demo");
 
     private static readonly Section[] Sections =
     [

@@ -837,6 +837,71 @@ public sealed class BlazorSignalRBrowserTests
         }
     }
 
+    [PlaywrightFact]
+    public async Task SharedLimits_ShowPacingScheduleAndAgenda_OnDesktopAndMobile()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+
+        foreach (var (width, height) in new[] { (1440, 900), (390, 844) })
+        {
+            await using IBrowserContext context = await browser.NewContextAsync(new BrowserNewContextOptions
+            {
+                ViewportSize = new ViewportSize { Width = width, Height = height },
+            });
+            IPage page = await context.NewPageAsync();
+            using var tracker = new BrowserSessionTracker(page);
+            page.SetDefaultTimeout((float)DefaultTimeout.TotalMilliseconds);
+            var missing = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            page.Response += (_, response) => { if (response.Status >= 400) missing.Enqueue($"{response.Status} {response.Url}"); };
+
+            await GotoAndWaitForBlazorAsync(page, target, "/settings/analytics", tracker);
+            await page.Locator("body[data-noe-interactive]").WaitForAsync();
+            ILocator limits = page.Locator(".noe-quota");
+            await Assertions.Expect(limits.GetByRole(AriaRole.Heading, new() { Name = "Shared account limits" })).ToBeVisibleAsync();
+            await Assertions.Expect(limits.GetByText("Use next", new() { Exact = true })).ToBeVisibleAsync();
+            await Assertions.Expect(limits.GetByText("Shift suggested", new() { Exact = true })).ToBeVisibleAsync();
+            await Assertions.Expect(limits.Locator(".noe-quota__pace-badge", new() { HasText = "USE LESS" })).ToBeVisibleAsync();
+            Assert.True(await limits.Locator(".noe-quota__tick").CountAsync() >= 4);
+            await Assertions.Expect(limits.GetByRole(AriaRole.Region, new() { Name = "Antigravity limits" })).ToBeVisibleAsync();
+            await Assertions.Expect(limits.Locator(".noe-quota__note[data-kind='reset']")).ToHaveCountAsync(2);
+            await AssertPageFitsAsync(page);
+            await limits.Locator(".noe-quota__matrix").ScrollIntoViewIfNeededAsync();
+            await CaptureScreenshotIfEnabledAsync(page, $"limits-overview-{width}x{height}.png");
+
+            await limits.GetByRole(AriaRole.Button, new() { Name = "Show details for Claude · Opus" }).ClickAsync();
+            await Assertions.Expect(limits.GetByText("Pacing analysis", new() { Exact = true })).ToBeVisibleAsync();
+            await AssertPageFitsAsync(page);
+
+            await limits.GetByRole(AriaRole.Button, new() { Name = "Reset schedule", Exact = true }).ClickAsync();
+            await Assertions.Expect(limits.GetByRole(AriaRole.Heading, new() { Name = "Reset schedule and quota windows" })).ToBeVisibleAsync();
+            if (width >= 1024)
+            {
+                await Assertions.Expect(limits.Locator(".noe-quota__timeline")).ToBeVisibleAsync();
+                await Assertions.Expect(limits.Locator(".noe-quota__exhaust")).ToHaveCountAsync(1);
+                await Assertions.Expect(limits.Locator(".noe-quota__agenda")).ToBeHiddenAsync();
+            }
+            else
+            {
+                await Assertions.Expect(limits.Locator(".noe-quota__timeline")).ToBeHiddenAsync();
+                await Assertions.Expect(limits.Locator(".noe-quota__agenda-item")).ToHaveCountAsync(4);
+                await Assertions.Expect(limits.Locator(".noe-quota__agenda-alert")).ToHaveCountAsync(1);
+            }
+            await AssertPageFitsAsync(page);
+            await limits.Locator(".noe-quota__schedule").ScrollIntoViewIfNeededAsync();
+            await CaptureScreenshotIfEnabledAsync(page, $"limits-schedule-{width}x{height}.png");
+
+            await limits.GetByRole(AriaRole.Button, new() { Name = "Session (5h)", Exact = true }).ClickAsync();
+            await Assertions.Expect(limits.GetByText("three days", new() { Exact = false })).ToBeVisibleAsync();
+            await limits.GetByRole(AriaRole.Button, new() { Name = "Overview", Exact = true }).ClickAsync();
+            await Assertions.Expect(limits.Locator(".noe-quota__headline-sub", new() { HasText = "5h left" }).First).ToBeVisibleAsync();
+
+            Assert.True(missing.IsEmpty, string.Join(", ", missing));
+            tracker.AssertNoClientErrors();
+        }
+    }
+
     private static async Task AssertOperationsLoadedAsync(IPage page, string section)
     {
         ILocator operations = page.Locator($".noe-ops[data-section='{section}']");

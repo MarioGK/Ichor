@@ -1,3 +1,4 @@
+using Noe.Abstractions.Ui;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Agents.Orchestration;
 using Noe.Execution.Admission;
@@ -20,13 +21,22 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<INoeModelClient, UnavailableModelClient>();
         services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
         services.TryAddSingleton<Providers.NativeCliAccountHomes>();
-        services.TryAddSingleton<Providers.ClaudeWorkspaceRateLimits>();
+        services.TryAddSingleton(sp => new Providers.ClaudeUsageProbe(
+            sp.GetRequiredService<Providers.NativeCliAccountHomes>(), handler: null, sp.GetService<TimeProvider>()));
+        services.TryAddSingleton(sp => new Providers.ClaudeWorkspaceRateLimits(
+            sp.GetRequiredService<Providers.NativeCliAccountHomes>(), sp.GetService<TimeProvider>(),
+            sp.GetRequiredService<Providers.ClaudeUsageProbe>()));
         services.AddSingleton<IWorkspaceRateLimits>(sp => sp.GetRequiredService<Providers.ClaudeWorkspaceRateLimits>());
         services.TryAddSingleton<IWorkspaceCliLogin, Providers.WorkspaceCliLogin>();
         services.TryAddSingleton<IOpenCodeModelDiscovery, Providers.OpenCodeModelDiscovery>();
         services.TryAddSingleton<Providers.CodexModelDiscovery>();
         services.TryAddSingleton<ICodexModelDiscovery>(sp => sp.GetRequiredService<Providers.CodexModelDiscovery>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.CodexWorkspaceRateLimits>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.AntigravityWorkspaceRateLimits>(
+            sp => new Providers.AntigravityWorkspaceRateLimits(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
+                sp.GetService<Providers.NativeCliOptions>())));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.GlmWorkspaceRateLimits>(
+            sp => new Providers.GlmWorkspaceRateLimits(sp.GetService<INoeTeamSubscriptionService>())));
         services.TryAddSingleton(new NoeCompactionOptions());
         services.TryAddSingleton<NoeAgentTools>();
         services.TryAddSingleton<NoeAgentCompactor>();

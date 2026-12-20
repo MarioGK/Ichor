@@ -31,6 +31,7 @@ public sealed class ClaudeWorkspaceRateLimitsTests
             var window = Assert.Single(await limits.ReadAsync(first, false, default));
             Assert.Equal(42d, window.UsedPercent);
             Assert.Equal("5-hour", window.Window);
+            Assert.Equal(TimeSpan.FromHours(5), window.Period);
             Assert.Empty(await limits.ReadAsync(second, true, default));
 
             clock.Now += TimeSpan.FromMinutes(31);

@@ -189,6 +189,34 @@ public sealed partial class BlazorUiComponentsTests
         Assert.DoesNotContain("0% used", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SharedLimitsDemoShowsPacingRecommendationsAndShift()
+    {
+        var html = Text(await RenderIsolatedAsync<SharedLimits>(new Dictionary<string, object?>
+        {
+            [nameof(SharedLimits.Workspace)] = new WorkspaceId("demo"),
+            [nameof(SharedLimits.Demo)] = true
+        }));
+
+        Assert.Contains("4 active", html, StringComparison.Ordinal);
+        Assert.Contains("Antigravity", html, StringComparison.Ordinal);
+        Assert.Contains("1 reset grant", html, StringComparison.Ordinal);
+        Assert.Contains("2 reset credits", html, StringComparison.Ordinal);
+        Assert.Contains("Renews ", html, StringComparison.Ordinal);
+        Assert.Contains("Use next", html, StringComparison.Ordinal);
+        Assert.Contains("Shift suggested", html, StringComparison.Ordinal);
+        Assert.Contains("+7.4%/d headroom", html, StringComparison.Ordinal);
+        Assert.Contains("USE LESS", html, StringComparison.Ordinal);
+        Assert.Contains("USE MORE", html, StringComparison.Ordinal);
+        Assert.Contains("Hits 100% 1.5d early", html, StringComparison.Ordinal);
+        Assert.Contains("noe-quota__tick", html, StringComparison.Ordinal);
+        Assert.Contains("Next reset:", html, StringComparison.Ordinal);
+        Assert.Contains("Demo data.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Limit data unavailable", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<a ", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<input", html, StringComparison.Ordinal);
+    }
+
     [GeneratedRegex(@"data-on[:-]|data-bind|data-signals|datastar|/sse/app", RegexOptions.IgnoreCase)]
     private static partial Regex DatastarPattern();
 

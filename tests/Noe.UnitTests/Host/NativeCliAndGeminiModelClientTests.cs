@@ -227,8 +227,9 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
         Assert.Equal("codex", primary.ProviderKey);
         Assert.Equal(25d, primary.UsedPercent);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(4102444800), primary.ResetsAt);
-        Assert.Contains(windows, w => w.Pool == "codex" && w.Window == "7 d");
-        Assert.Contains(windows, w => w.Pool == "spark" && w.UsedPercent == 1);
+        Assert.Equal(TimeSpan.FromHours(5), primary.Period);
+        Assert.Contains(windows, w => w.Pool == "codex" && w.Window == "7 d" && w.Period == TimeSpan.FromDays(7));
+        Assert.Contains(windows, w => w.Pool == "spark" && w.UsedPercent == 1 && w.Period == null);
         Assert.Empty(await limits.ReadAsync(s_teamB, refresh: false, default));
 
         File.Delete(executable);

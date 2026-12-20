@@ -1,53 +1,210 @@
 @using Microsoft.Extensions.DependencyInjection
 @using Noe.Web.Projections.Live
 
-<section class="noe-card noe-shared-limits" aria-label="Shared account limits" aria-busy="@(_loading ? "true" : "false")">
+@{
+    var now = Now;
+    var session = _mode == QuotaPaceMode.Session;
+    var providers = _accounts.Select(a => a.ProviderKey).Distinct().ToArray();
+    if (_filter != "all" && !providers.Contains(_filter)) _filter = "all";
+    var filtered = _accounts.Where(a => _filter == "all" || a.ProviderKey == _filter).ToArray();
+    var health = QuotaAdvice.Health(_accounts);
+    var useNext = QuotaAdvice.UseNext(_accounts, _mode, now);
+    var advice = QuotaAdvice.Build(filtered, _mode, now);
+}
+<section class="noe-card noe-shared-limits noe-quota" aria-label="Shared account limits" aria-busy="@(_loading ? "true" : "false")">
     <header class="noe-card__header noe-shared-limits__header">
         <div>
             <h2 class="noe-card__title">Shared account limits</h2>
             <p class="noe-card__subtitle">Models in the same provider pool draw from one allowance.</p>
         </div>
-        <button type="button" class="noe-btn noe-btn--sm" disabled="@(_loading || State.IsDemo)"
-                @onclick="() => LoadAsync(true)">Refresh limits</button>
-    </header>
-    @if (_windows.Count > 0)
-    {
-        var now = DateTimeOffset.UtcNow;
-        <div class="noe-shared-limits__providers">
-            @foreach (var group in _windows.GroupBy(w => (w.ProviderKey, w.Pool)))
+        <div class="noe-quota__toolbar">
+            @if (_accounts.Count > 0)
             {
-                <section class="noe-shared-limits__pool">
-                    <h3><ProviderBrand Provider="@group.Key.ProviderKey" Compact="true" /> @ProviderName(group.Key.ProviderKey) <small>@group.Key.Pool</small></h3>
-                    @foreach (var window in group)
+                <p class="noe-quota__summary">
+                    <span><span class="noe-quota__dot" data-tone="ok"></span>@health.Active active</span>
+                    @if (health.Warning > 0)
                     {
-                        var resetPassed = window.ResetsAt is { } resetTime && resetTime <= now;
-                        var remaining = 100 - window.UsedPercent;
-                        var tone = resetPassed ? "stale" : remaining <= 0 ? "empty" : remaining <= 10 ? "low" : null;
-                        var label = $"{ProviderName(window.ProviderKey)} {window.Pool} {window.Window} remaining";
-                        var percent = remaining.ToString(CultureInfo.InvariantCulture);
-                        <div class="noe-shared-limits__window" data-tone="@tone">
-                            <div class="noe-shared-limits__row">
-                                <span>@window.Window</span>
-                                <strong>@(resetPassed ? $"{Percent(remaining)} left at last check" : $"{Percent(remaining)} left")</strong>
-                            </div>
-                            <meter min="0" max="100" value="@percent" aria-label="@label"></meter>
-                            <div class="noe-shared-limits__row noe-muted">
-                                @if (window.ResetsAt is { } reset)
-                                {
-                                    <span>@(resetPassed ? "Reported reset passed" : "Resets") <time datetime="@reset.ToString("O")">@Utc(reset)</time></span>
-                                }
-                                else
-                                {
-                                    <span>Reset time unavailable</span>
-                                }
-                                <span class="noe-shared-limits__checked">Checked <time datetime="@window.ObservedAt.ToString("O")">@Utc(window.ObservedAt)</time></span>
-                            </div>
-                        </div>
+                        <span><span class="noe-quota__dot" data-tone="warn"></span>@health.Warning low</span>
                     }
-                </section>
+                    @if (health.Critical > 0)
+                    {
+                        <span><span class="noe-quota__dot" data-tone="crit"></span>@health.Critical critical</span>
+                    }
+                </p>
             }
+            <span class="noe-quota__updated noe-muted">@UpdatedText</span>
+            <button type="button" class="noe-quota__auto" aria-pressed="@Bool(_autoRefresh)" disabled="@IsDemoMode"
+                    title="Refresh limits every 5 minutes" @onclick="ToggleAutoRefreshAsync">
+                <span class="noe-quota__auto-dot" aria-hidden="true"></span>Auto 5m
+            </button>
+            <button type="button" class="noe-btn noe-btn--sm" disabled="@(_loading || IsDemoMode)"
+                    @onclick="() => LoadAsync(true)">Refresh limits</button>
         </div>
+    </header>
+
+    @if (_accounts.Count > 0)
+    {
+        <div class="noe-quota__controls">
+            <div class="noe-quota__seg" role="group" aria-label="Limits view">
+                <button type="button" aria-pressed="@Bool(!_schedule)" @onclick="() => SetViewAsync(false)">Overview</button>
+                <button type="button" aria-pressed="@Bool(_schedule)" @onclick="() => SetViewAsync(true)">Reset schedule</button>
+            </div>
+            @if (providers.Length > 1)
+            {
+                <div class="noe-quota__filters" role="group" aria-label="Filter by provider">
+                    <button type="button" aria-pressed="@Bool(_filter == "all")" @onclick="@(() => SetFilterAsync("all"))">
+                        All <span class="noe-quota__count">@_accounts.Count</span>
+                    </button>
+                    @foreach (var provider in providers)
+                    {
+                        <button type="button" aria-pressed="@Bool(_filter == provider)" @onclick="() => SetFilterAsync(provider)">
+                            <ProviderBrand Provider="@provider" Compact="true" /> @QuotaAdvice.ProviderLabel(provider)
+                            <span class="noe-quota__count">@_accounts.Count(a => a.ProviderKey == provider)</span>
+                        </button>
+                    }
+                </div>
+            }
+            <div class="noe-quota__mode">
+                <span class="noe-muted">Headline &amp; pace</span>
+                <div class="noe-quota__seg" role="group" aria-label="Headline and pacing window">
+                    <button type="button" aria-pressed="@Bool(!session)" @onclick="() => SetModeAsync(QuotaPaceMode.Weekly)">7d weekly</button>
+                    <button type="button" aria-pressed="@Bool(session)" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">5h session</button>
+                </div>
+            </div>
+        </div>
+
+        @if (useNext.Count > 0)
+        {
+            <div class="noe-quota__use-next">
+                <span class="noe-quota__use-next-label"><span class="noe-quota__dot" data-tone="ok"></span>Use next</span>
+                <div class="noe-quota__chips">
+                    @foreach (var provider in providers)
+                    {
+                        if (!useNext.TryGetValue(provider, out var pick)) continue;
+                        var rate = pick.Pacing?.SafeBudgetText.Replace(" left", "", StringComparison.Ordinal);
+                        var tip = $"Recommended {pick.Account.ProviderLabel} pool: {pick.Account.PoolLabel}\n" +
+                            $"{Pct(pick.Remaining)} remaining" +
+                            (pick.Pacing is { } p ? $" · {p.SafeBudgetText} · {p.StatusLabel}" : "") +
+                            $"\nSelect to filter to {pick.Account.ProviderLabel}";
+                        <button type="button" class="noe-quota__chip" aria-pressed="@Bool(_filter == provider)" title="@tip"
+                                @onclick="() => ToggleFilterAsync(provider)">
+                            <ProviderBrand Provider="@provider" Compact="true" />
+                            <span class="noe-quota__chip-provider">@pick.Account.ProviderLabel</span>
+                            <span class="noe-quota__chip-pool">@pick.Account.PoolLabel</span>
+                            <strong data-tone="@ToneOf(pick.Remaining)">@Pct(pick.Remaining)</strong>
+                            @if (!string.IsNullOrEmpty(rate))
+                            {
+                                <span class="noe-quota__chip-rate">@rate</span>
+                            }
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (advice.Shifts.Count > 0)
+        {
+            <div class="noe-quota__shift" role="note">
+                <span class="noe-quota__shift-tag">Shift suggested</span>
+                @foreach (var shift in advice.Shifts.Take(2))
+                {
+                    <span class="noe-quota__shift-item" title="@($"{shift.From.Account.DisplayName} → {shift.To.Account.DisplayName} ({shift.FromCue} / {shift.ToCue})")">
+                        <strong>@shift.From.Account.ShortName</strong>
+                        <span aria-label="to">→</span>
+                        <strong>@shift.To.Account.ShortName</strong>
+                        <span class="noe-quota__shift-gain">@shift.DeltaText</span>
+                    </span>
+                }
+            </div>
+        }
+
+        @if (!_schedule)
+        {
+            <div class="noe-quota__matrix">
+                @foreach (var group in filtered.GroupBy(a => a.ProviderKey))
+                {
+                    var pick = useNext.GetValueOrDefault(group.Key);
+                    var several = group.Count() > 1;
+                    <section class="noe-quota__group" aria-label="@($"{QuotaAdvice.ProviderLabel(group.Key)} limits")">
+                        <div class="noe-quota__head">
+                            <h3 class="noe-quota__provider">
+                                <ProviderBrand Provider="@group.Key" Compact="true" /> @QuotaAdvice.ProviderLabel(group.Key)
+                                <span class="noe-quota__count">@group.Count()</span>
+                            </h3>
+                            <span class="noe-quota__col" aria-hidden="true">Remaining</span>
+                            <span class="noe-quota__col" data-active="@Bool(session)" aria-hidden="true">5h session</span>
+                            <span class="noe-quota__col" data-active="@Bool(!session)" aria-hidden="true">7d weekly</span>
+                            <span class="noe-quota__col" aria-hidden="true">Pace &amp; burn</span>
+                            <span aria-hidden="true"></span>
+                        </div>
+                        @foreach (var account in group)
+                        {
+                            var recommended = several && pick?.Account.Key == account.Key;
+                            var expanded = _expanded.Contains(account.Key);
+                            var detailsId = "noe-quota-" + Slug(account.Key);
+                            <div class="noe-quota__row-wrap">
+                                <div class="noe-quota__row" data-recommended="@Bool(recommended)">
+                                    <div class="noe-quota__identity">
+                                        <div class="noe-quota__name-line">
+                                            <strong class="noe-quota__name">@account.PoolLabel</strong>
+                                            @if (account.Plan is { } plan)
+                                            {
+                                                <span class="noe-quota__plan">@plan</span>
+                                            }
+                                            @StatusBadge(account, recommended)
+                                        </div>
+                                        @{ var others = account.OtherWindows.ToArray(); var notes = NotesFor(account); }
+                                        @if (others.Length > 0 || notes.Length > 0)
+                                        {
+                                            <div class="noe-quota__pills">
+                                                @foreach (var other in others)
+                                                {
+                                                    var left = 100 - other.UsedPercent;
+                                                    <span class="noe-quota__pill" data-tone="@ToneOf(left)">@other.Window <b>@Pct(left)</b></span>
+                                                }
+                                                @foreach (var note in notes)
+                                                {
+                                                    <span class="noe-quota__pill noe-quota__note" data-kind="@note.Kind" title="@note.Detail">@note.Text</span>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                    @Headline(account)
+                                    @Meter(account.FiveHour, "5h session", now)
+                                    @Meter(account.Weekly, "7d weekly", now)
+                                    @PaceCell(account, now)
+                                    <button type="button" class="noe-quota__expand" aria-expanded="@Bool(expanded)" aria-controls="@detailsId"
+                                            aria-label="@($"{(expanded ? "Hide" : "Show")} details for {account.DisplayName}")"
+                                            title="@(expanded ? "Hide details" : "Show details")" @onclick="() => ToggleExpanded(account.Key)">
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                                    </button>
+                                </div>
+                                @if (expanded)
+                                {
+                                    @Details(account, detailsId, now)
+                                }
+                            </div>
+                        }
+                    </section>
+                }
+            </div>
+
+            @if (NextReset(filtered, now) is { } next)
+            {
+                <div class="noe-quota__teaser">
+                    <span><span class="noe-quota__dot" data-tone="under"></span>Next reset:
+                        <strong>@next.Account.ShortName (@QuotaSchedule.ShortLabel(next.Window))</strong>
+                        @QuotaPacing.Countdown(next.Window.ResetsAt!.Value, now) · @QuotaSchedule.FullDateTime(next.Window.ResetsAt!.Value)</span>
+                    <button type="button" class="noe-btn noe-btn--sm" @onclick="() => SetViewAsync(true)">Open reset schedule →</button>
+                </div>
+            }
+        }
+        else
+        {
+            @Schedule(filtered, now)
+        }
     }
+
     <div class="noe-muted noe-shared-limits__status" role="status">
         @if (_loading)
         {
@@ -55,28 +212,79 @@
         }
         else if (_windows.Count == 0)
         {
-            <span>Limit data unavailable. Codex can report limits after sign-in. Claude limits appear when its CLI reports them during a run.</span>
+            <span>Limit data unavailable. Claude, Codex and Antigravity report limits after sign-in, and GLM after a z.ai endpoint is added. If the Claude sign-in has expired, its limits return after its next run.</span>
+        }
+        else if (IsDemoMode)
+        {
+            <span>Demo data. Pace compares usage with time elapsed in each window.</span>
         }
         else
         {
-            <span>Percentages reflect the latest provider report.</span>
+            <span>Percentages reflect the latest provider report. Pace compares usage with time elapsed in each window.</span>
         }
     </div>
 </section>
 
 @code {
+    private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ClockTick = TimeSpan.FromSeconds(30);
+    private const string PrefsModule = "/js/quota-prefs.js";
+
     [Parameter, EditorRequired] public WorkspaceId Workspace { get; set; }
 
-    private readonly CancellationTokenSource _lifetime = new();
-    private IReadOnlyList<WorkspaceRateWindow> _windows = [];
-    private bool _loading;
+    /// <summary>Show sample limits for the read-only Demo, whatever workspace is signed in.</summary>
+    [Parameter] public bool Demo { get; set; }
 
-    protected override Task OnAfterRenderAsync(bool firstRender) =>
-        firstRender && !State.IsDemo ? LoadAsync(false) : Task.CompletedTask;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
+    private IReadOnlyList<WorkspaceRateWindow> _windows = [];
+    private IReadOnlyList<QuotaAccount> _accounts = [];
+    private IReadOnlyList<WorkspaceQuotaNote> _notes = [];
+    private bool _loading;
+    private bool _schedule;
+    private bool _autoRefresh = true;
+    private string _filter = "all";
+    private QuotaPaceMode _mode = QuotaPaceMode.Weekly;
+    private int _offset;
+    private DateTimeOffset? _lastRefreshed;
+    private DateTimeOffset? _demoNow;
+
+    private sealed record QuotaPrefs(string? Mode, string? View, string? Filter, bool? Auto);
+
+    private bool IsDemoMode => Demo || State.IsDemo;
+    private TimeProvider Clock => Optional<TimeProvider>() ?? TimeProvider.System;
+    private DateTimeOffset Now => Clock.GetUtcNow();
+
+    private string UpdatedText => _lastRefreshed is { } at
+        ? "Updated " + at.ToUniversalTime().ToString("HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
+        : _loading ? "Refreshing…" : "Not refreshed yet";
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsDemoMode) ShowDemo();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await RestorePrefsAsync();
+        _ = TickAsync(_lifetime.Token);
+        if (!IsDemoMode) await LoadAsync(false);
+    }
+
+    private void ShowDemo()
+    {
+        var now = _demoNow ??= Now;
+        _windows = DemoWindows(now);
+        _notes = DemoNotes(now);
+        _accounts = QuotaAdvice.Accounts(_windows);
+        _lastRefreshed = now;
+    }
 
     private async Task LoadAsync(bool refresh)
     {
-        if (_loading || State.Viewer?.WorkspaceId != Workspace || State.IsDemo) return;
+        if (_loading || IsDemoMode || State.Viewer?.WorkspaceId != Workspace) return;
         _loading = true;
         StateHasChanged();
         var ct = _lifetime.Token;
@@ -87,10 +295,13 @@
             var results = await Task.WhenAll(providers.Select(p => ReadAsync(p, workspace, refresh, ct)));
             if (!ct.IsCancellationRequested && State.Viewer?.WorkspaceId == workspace && Workspace == workspace)
             {
-                _windows = results.SelectMany(r => r)
+                _notes = results.SelectMany(r => r.Notes).ToArray();
+                _windows = results.SelectMany(r => r.Windows)
                     .Where(w => double.IsFinite(w.UsedPercent) && w.UsedPercent is >= 0 and <= 100)
                     .OrderBy(w => w.ProviderKey, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
+                _accounts = QuotaAdvice.Accounts(_windows);
+                _lastRefreshed = Now;
             }
         }
         finally
@@ -100,24 +311,486 @@
         }
     }
 
-    private static async Task<IReadOnlyList<WorkspaceRateWindow>> ReadAsync(
+    private static async Task<WorkspaceQuotaReport> ReadAsync(
         IWorkspaceRateLimits provider, WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
-        try { return await provider.ReadAsync(workspace, refresh, ct); }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return []; }
+        try { return await provider.ReadReportAsync(workspace, refresh, ct); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return WorkspaceQuotaReport.Empty; }
     }
 
-    private static string ProviderName(string key) => key switch
-    {
-        "codex" => "Codex",
-        "claude" => "Claude",
-        _ => key
-    };
+    private WorkspaceQuotaNote[] NotesFor(QuotaAccount account) =>
+        _notes.Where(n => n.ProviderKey == account.ProviderKey && n.Pool == account.Pool).ToArray();
 
-    private static string Percent(double value) =>
+    /// <summary>Re-renders countdowns every 30 seconds and refreshes limits every 5 minutes when Auto is on.</summary>
+    private async Task TickAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(ClockTick, Clock);
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (_autoRefresh && !IsDemoMode && !_loading &&
+                        (_lastRefreshed is not { } last || Now - last >= AutoRefreshInterval))
+                        await LoadAsync(false);
+                    else
+                        StateHasChanged();
+                });
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task RestorePrefsAsync()
+    {
+        if (await InvokeModuleAsync<QuotaPrefs>(PrefsModule, "read") is not { } prefs) return;
+        _mode = prefs.Mode == "session" ? QuotaPaceMode.Session : QuotaPaceMode.Weekly;
+        _schedule = prefs.View == "schedule";
+        _filter = prefs.Filter is { Length: > 0 and <= 64 } filter ? filter : "all";
+        _autoRefresh = prefs.Auto ?? true;
+        StateHasChanged();
+    }
+
+    private Task SavePrefsAsync() => InvokeModuleVoidAsync(PrefsModule, "write", new QuotaPrefs(
+        _mode == QuotaPaceMode.Session ? "session" : "weekly", _schedule ? "schedule" : "overview", _filter, _autoRefresh));
+
+    private Task SetViewAsync(bool schedule)
+    {
+        _schedule = schedule;
+        return SavePrefsAsync();
+    }
+
+    private Task SetModeAsync(QuotaPaceMode mode)
+    {
+        if (_mode == mode) return Task.CompletedTask;
+        _mode = mode;
+        _offset = 0;
+        return SavePrefsAsync();
+    }
+
+    private Task SetFilterAsync(string filter)
+    {
+        _filter = filter;
+        return SavePrefsAsync();
+    }
+
+    private Task ToggleFilterAsync(string provider) => SetFilterAsync(_filter == provider ? "all" : provider);
+
+    private Task ToggleAutoRefreshAsync()
+    {
+        _autoRefresh = !_autoRefresh;
+        return SavePrefsAsync();
+    }
+
+    private void ToggleExpanded(string key)
+    {
+        if (!_expanded.Remove(key)) _expanded.Add(key);
+    }
+
+    // ---------------------------------------------------------------- cells
+
+    private RenderFragment StatusBadge(QuotaAccount account, bool recommended)
+    {
+        var lowest = account.LowestRemaining;
+        var tone = QuotaPacing.Tone(lowest);
+        var (text, toneName) = lowest is { } low && QuotaPacing.Round(low) <= 0 ? ("Limit hit", "crit")
+            : tone == QuotaTone.Crit ? ("Critical", "crit")
+            : tone == QuotaTone.Warn ? ("Low", "warn")
+            : recommended ? ("Use next", "ok")
+            : ("Ready", "ok");
+        return @<span class="noe-quota__badge" data-tone="@toneName">@text</span>;
+    }
+
+    private RenderFragment Headline(QuotaAccount account)
+    {
+        var session = _mode == QuotaPaceMode.Session;
+        var primary = session ? account.FiveHour : account.Weekly;
+        var sub = session ? "5h left" : "7d left";
+        if (primary is null)
+        {
+            if (session && account.Weekly is not null) { primary = account.Weekly; sub = "5h idle / 7d"; }
+            else if (!session && account.FiveHour is not null) { primary = account.FiveHour; sub = "5h left"; }
+            else if (account.OtherWindows.FirstOrDefault() is { } other) { primary = other; sub = other.Window + " left"; }
+        }
+        if (primary is null)
+        {
+            return @<div class="noe-quota__headline"><span class="noe-quota__headline-value" data-tone="muted">--</span><span class="noe-quota__headline-sub">no meter</span></div>;
+        }
+        var remaining = QuotaPacing.Round(100 - primary.UsedPercent);
+        if (remaining <= 0) sub = session && account.FiveHour is not null ? "5h limit hit" : "limit hit";
+        return @<div class="noe-quota__headline">
+            <span class="noe-quota__headline-value" data-tone="@ToneOf(remaining)">@Pct(remaining)</span>
+            <span class="noe-quota__headline-sub">@sub</span>
+        </div>;
+    }
+
+    private RenderFragment Meter(WorkspaceRateWindow? window, string title, DateTimeOffset now)
+    {
+        var column = title.StartsWith("5h", StringComparison.Ordinal) ? "five" : "week";
+        if (window is null)
+        {
+            var empty = column == "five" ? "Idle" : "--";
+            return @<div class="noe-quota__meter" data-col="@column">
+                <span class="noe-quota__mobile-label">@title</span>
+                <div class="noe-quota__meter-top"><span class="noe-quota__meter-pct" data-tone="muted">@empty</span></div>
+                <div class="noe-quota__bar"><div class="noe-quota__track"><div class="noe-quota__fill" data-tone="muted" style="width:0%"></div></div></div>
+            </div>;
+        }
+
+        var remaining = QuotaPacing.Round(100 - window.UsedPercent);
+        var tone = ToneOf(remaining);
+        var pacing = QuotaPacing.Compute(window, now);
+        var resetPassed = window.ResetsAt is { } r && r <= now;
+        var width = remaining <= 0 ? 0 : Math.Max(3, remaining);
+        var label = $"{window.Window}: {Pct(remaining)} remaining" + (pacing is { } p ? $", {p.StatusLabel}, {p.SafeBudgetText}" : "");
+        return @<div class="noe-quota__meter" data-col="@column" data-stale="@Bool(resetPassed)">
+            <span class="noe-quota__mobile-label">@title</span>
+            <div class="noe-quota__meter-top">
+                <span class="noe-quota__meter-pct" data-tone="@tone">@(resetPassed ? $"{Pct(remaining)} at last check" : $"{Pct(remaining)} left")</span>
+                @if (window.ResetsAt is { } reset)
+                {
+                    <span class="noe-quota__meter-reset">
+                        @(resetPassed ? "reset passed" : QuotaPacing.Countdown(reset, now))
+                        <time datetime="@reset.ToString("O")">@(window.Period <= QuotaPacing.SessionPeriod ? QuotaSchedule.Clock(reset) : QuotaSchedule.MonthDay(reset))</time>
+                    </span>
+                }
+            </div>
+            <div class="noe-quota__bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Num(remaining)"
+                 aria-label="@label" title="@pacing?.TooltipText">
+                <div class="noe-quota__track"><div class="noe-quota__fill" data-tone="@tone" style="width:@Num(width)%"></div></div>
+                @if (pacing is not null && !resetPassed)
+                {
+                    <span class="noe-quota__tick" data-status="@QuotaPacing.StatusClass(pacing.Status)" style="left:@Num(pacing.TargetRemainingPct)%"
+                          title="@($"Target pace marker: {QuotaPacing.RoundText(pacing.TargetRemainingPct)}% expected remaining right now\n{pacing.TooltipText}")"
+                          aria-hidden="true"></span>
+                }
+            </div>
+        </div>;
+    }
+
+    private RenderFragment PaceCell(QuotaAccount account, DateTimeOffset now)
+    {
+        var pacing = account.PacingWindow(_mode) is { } window ? QuotaPacing.Compute(window, now) : null;
+        if (pacing is null)
+        {
+            var idle = _mode == QuotaPaceMode.Session ? "Session idle (ready)" : "No active window";
+            return @<div class="noe-quota__pace"><span class="noe-muted">@idle</span></div>;
+        }
+        var budget = pacing.SafeBudgetText.EndsWith(" left", StringComparison.Ordinal)
+            ? pacing.SafeBudgetText[..^5] + " safe" : pacing.SafeBudgetText;
+        return @<div class="noe-quota__pace" title="@pacing.TooltipText">
+            <div class="noe-quota__pace-top">
+                <span class="noe-quota__pace-badge" data-status="@QuotaPacing.StatusClass(pacing.Status)">@pacing.StatusBadge</span>
+                <span class="noe-quota__pace-budget">@budget</span>
+            </div>
+            @if (pacing.ProjectionText.Length > 0)
+            {
+                <span class="noe-quota__pace-projection">@pacing.ProjectionText</span>
+            }
+        </div>;
+    }
+
+    private RenderFragment Details(QuotaAccount account, string id, DateTimeOffset now)
+    {
+        var windows = account.Windows.Select(w =>
+        {
+            var left = Pct(QuotaPacing.Round(100 - w.UsedPercent)) + " left";
+            var reset = w.ResetsAt is { } r
+                ? r <= now ? " · reported reset passed " + QuotaSchedule.FullDateTime(r)
+                    : $" · resets {QuotaSchedule.FullDateTime(r)} ({QuotaPacing.Countdown(r, now)})"
+                : " · reset time unavailable";
+            return (w.Window, left + reset);
+        }).ToArray();
+
+        var pacingRows = new List<(string Key, string Value)>();
+        foreach (var (label, window) in new[] { ("Weekly pace", account.Weekly), ("Session pace", account.FiveHour) })
+        {
+            if (window is null || QuotaPacing.Compute(window, now) is not { } p) continue;
+            var actual = p.ActualRatePerUnit is { } rate ? QuotaPacing.RateExact(rate, p.UnitLabel) + " actual" : "early window";
+            var safe = p.RemainingUnits >= 1 ? QuotaPacing.RateExact(p.SafeBudgetPerUnit, p.UnitLabel) + " safe" : p.SafeBudgetText;
+            pacingRows.Add(($"{label} ({p.StatusLabel})",
+                $"Target {QuotaPacing.RoundText(p.ElapsedPct)}% · Actual {QuotaPacing.RoundText(p.UsedPct)}% · {actual} · {safe} · {p.TargetRateText}" +
+                (p.ProjectionText.Length > 0 ? " · " + p.ProjectionText : "")));
+        }
+
+        return @<div class="noe-quota__details" id="@id">
+            <div class="noe-quota__detail-block">
+                <h4>Windows and resets</h4>
+                <dl>
+                    @foreach (var (key, value) in windows)
+                    {
+                        <div><dt>@key</dt><dd>@value</dd></div>
+                    }
+                </dl>
+            </div>
+            @if (NotesFor(account) is { Length: > 0 } accountNotes)
+            {
+                <div class="noe-quota__detail-block">
+                    <h4>Account</h4>
+                    <dl>
+                        @foreach (var note in accountNotes)
+                        {
+                            <div><dt>@note.Text</dt><dd>@(note.Detail ?? note.Text)</dd></div>
+                        }
+                    </dl>
+                </div>
+            }
+            @if (pacingRows.Count > 0)
+            {
+                <div class="noe-quota__detail-block">
+                    <h4>Pacing analysis</h4>
+                    <dl>
+                        @foreach (var (key, value) in pacingRows)
+                        {
+                            <div><dt>@key</dt><dd>@value</dd></div>
+                        }
+                    </dl>
+                </div>
+            }
+            <div class="noe-quota__detail-block">
+                <h4>Source</h4>
+                <dl>
+                    <div><dt>Provider</dt><dd>@account.ProviderLabel</dd></div>
+                    <div><dt>Pool</dt><dd>@account.Pool</dd></div>
+                    @if (account.Plan is { } detailPlan)
+                    {
+                        <div><dt>Plan</dt><dd>@detailPlan</dd></div>
+                    }
+                    <div><dt>Checked</dt><dd><time datetime="@account.ObservedAt.ToString("O")">@QuotaSchedule.FullDateTime(account.ObservedAt)</time></dd></div>
+                </dl>
+            </div>
+        </div>;
+    }
+
+    // ---------------------------------------------------------------- schedule
+
+    private RenderFragment Schedule(IReadOnlyList<QuotaAccount> accounts, DateTimeOffset now)
+    {
+        var session = _mode == QuotaPaceMode.Session;
+        var span = QuotaSchedule.Span(_mode, _offset, now);
+        var columns = QuotaSchedule.Columns(_mode, span, now);
+        var lanes = QuotaSchedule.Lanes(accounts, _mode);
+        double? nowPct = now >= span.Start && now < span.End ? (now - span.Start) / (span.End - span.Start) * 100 : null;
+        var template = string.Join(' ', columns.Select(c => $"minmax(0, {Num(c.Duration.TotalHours)}fr)"));
+        var range = $"{QuotaSchedule.MonthDay(span.Start)} to {QuotaSchedule.MonthDay(span.End.AddTicks(-1))} · " +
+            (session ? "three days" : "two weeks") + (_offset == 0 ? " · current" : "") + " · UTC";
+        string? lastProvider = null;
+
+        return @<section class="noe-quota__schedule" aria-labelledby="noe-quota-schedule-title">
+            <div class="noe-quota__schedule-head">
+                <div>
+                    <h3 id="noe-quota-schedule-title">Reset schedule and quota windows</h3>
+                    <span class="noe-muted">@range</span>
+                </div>
+                <div class="noe-quota__schedule-controls">
+                    <div class="noe-quota__seg" role="group" aria-label="Timeline window span">
+                        <button type="button" aria-pressed="@Bool(!session)" @onclick="() => SetModeAsync(QuotaPaceMode.Weekly)">Weekly (7d)</button>
+                        <button type="button" aria-pressed="@Bool(session)" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">Session (5h)</button>
+                    </div>
+                    <div class="noe-quota__nav" role="group" aria-label="Navigate schedule">
+                        <button type="button" aria-label="Previous period" title="Previous period" @onclick="() => _offset--">‹</button>
+                        <button type="button" aria-label="Jump to current period" disabled="@(_offset == 0)" @onclick="() => _offset = 0">@(_offset == 0 ? "Today" : QuotaSchedule.MonthDay(span.Start))</button>
+                        <button type="button" aria-label="Next period" title="Next period" @onclick="() => _offset++">›</button>
+                    </div>
+                </div>
+            </div>
+
+            @if (lanes.Count == 0)
+            {
+                <p class="noe-quota__empty" role="status">@(session
+                    ? "No pool reports a running 5-hour session window."
+                    : "No pool reports a scheduled reset window.")</p>
+            }
+            else
+            {
+                <div class="noe-quota__timeline" style="--noe-quota-cols:@template">
+                    <div class="noe-quota__axis" aria-hidden="true">
+                        <div class="noe-quota__axis-label">Pool</div>
+                        <div class="noe-quota__axis-wrap">
+                            <div class="noe-quota__cells">
+                                @foreach (var col in columns)
+                                {
+                                    <div class="noe-quota__cell" data-today="@Bool(col.IsToday)" data-weekend="@Bool(col.IsWeekend)" data-daystart="@Bool(col.IsDayStart)">
+                                        <span>@(col.IsDayStart ? col.Weekday : "")</span><span>@col.Label</span>
+                                    </div>
+                                }
+                            </div>
+                            @if (nowPct is { } np)
+                            {
+                                <span class="noe-quota__now-badge" style="left:@Num(np)%">NOW</span>
+                            }
+                        </div>
+                    </div>
+
+                    @foreach (var lane in lanes)
+                    {
+                        var sliver = !session && lane.Period < TimeSpan.FromHours(24);
+                        var bars = sliver ? Array.Empty<QuotaBar>() : QuotaSchedule.Bars(lane, span, now, _mode);
+                        var exhaust = sliver ? null : QuotaSchedule.Exhaustion(lane, span, now);
+                        var pacing = lane.Pacing(now);
+                        if (lane.Account.ProviderKey != lastProvider)
+                        {
+                            lastProvider = lane.Account.ProviderKey;
+                            <div class="noe-quota__lane-divider">
+                                <ProviderBrand Provider="@lane.Account.ProviderKey" Compact="true" /> @lane.Account.ProviderLabel
+                            </div>
+                        }
+                        <div class="noe-quota__lane">
+                            <div class="noe-quota__lane-head">
+                                <div class="noe-quota__lane-top">
+                                    <span class="noe-quota__lane-name" title="@lane.Account.DisplayName">@lane.Account.PoolLabel</span>
+                                    <span class="noe-quota__period">@(session ? "5h" : QuotaSchedule.PeriodText(lane.Period))</span>
+                                </div>
+                                <div class="noe-quota__lane-limits">
+                                    @foreach (var limit in lane.Limits)
+                                    {
+                                        <span>@limit.Label <b>@Pct(limit.Remaining)</b></span>
+                                    }
+                                </div>
+                            </div>
+                            <div class="noe-quota__track-lane">
+                                <div class="noe-quota__grid" aria-hidden="true">
+                                    @foreach (var col in columns)
+                                    {
+                                        <span data-today="@Bool(col.IsToday)" data-weekend="@Bool(col.IsWeekend)" data-daystart="@Bool(col.IsDayStart)"></span>
+                                    }
+                                </div>
+                                @if (nowPct is { } lineAt)
+                                {
+                                    <div class="noe-quota__now-line" style="left:@Num(lineAt)%" aria-hidden="true"></div>
+                                }
+                                @if (sliver)
+                                {
+                                    <div class="noe-quota__sliver-note">
+                                        <span>5h rolling timer only (@Pct(lane.Remaining) left)</span>
+                                        <button type="button" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">Switch to session (5h)</button>
+                                    </div>
+                                }
+                                @foreach (var bar in bars)
+                                {
+                                    var end = session ? QuotaSchedule.Clock(bar.End) : QuotaSchedule.ShortDateTime(bar.End);
+                                    var text = bar.Remaining is { } rem ? $"{Pct(rem)} left · resets {end}" : end;
+                                    var tip = $"{lane.Account.DisplayName}\n{QuotaSchedule.ShortDateTime(bar.Start)} to {QuotaSchedule.ShortDateTime(bar.End)} UTC\n" +
+                                        (bar.Remaining is { } r ? $"{Pct(r)} remaining ({Pct(100 - r)} used)" : bar.State == QuotaBarState.Past ? "Elapsed window" : "Upcoming window") +
+                                        (bar.State == QuotaBarState.Live && pacing is { } p
+                                            ? $"\nPace: {p.StatusLabel} · {p.SafeBudgetText} ({p.TargetRateText})" + (p.ProjectionText.Length > 0 ? " · " + p.ProjectionText : "")
+                                            : "");
+                                    <div class="noe-quota__window" data-state="@bar.State.ToString().ToLowerInvariant()"
+                                         data-tone="@(bar.State == QuotaBarState.Live ? ToneOf(lane.Remaining) : null)"
+                                         style="left:@Num(bar.LeftPercent)%;width:@Num(bar.WidthPercent)%" title="@tip">
+                                        @if (bar.UsedFillPercent is { } fill && fill > 0)
+                                        {
+                                            <span class="noe-quota__window-fill" style="width:@Num(fill)%"></span>
+                                        }
+                                        @if (bar.WidthPercent > (session ? 5.5 : 10))
+                                        {
+                                            <span class="noe-quota__window-label">@text</span>
+                                        }
+                                    </div>
+                                }
+                                @if (exhaust is not null)
+                                {
+                                    var exTime = session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.ShortDateTime(exhaust.ExhaustsAt);
+                                    var pill = "Runs out " + (session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.MonthDay(exhaust.ExhaustsAt));
+                                    <span class="noe-quota__exhaust" data-align="@(exhaust.LeftPercent > 78 ? "left" : "right")" style="left:@Num(exhaust.LeftPercent)%"
+                                          role="img" aria-label="@($"Projected 100% exhaustion at {exTime} UTC, {exhaust.EarlyLabel} early")"
+                                          title="@($"Projected 100% exhaustion ({lane.Account.DisplayName})\nEstimated run-out: {exTime} UTC ({exhaust.EarlyLabel} early)\nWindow resets: {QuotaSchedule.ShortDateTime(exhaust.ResetsAt)} UTC")">
+                                        <span class="noe-quota__exhaust-pill">@pill</span>
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <ol class="noe-quota__agenda" aria-label="Chronological reset schedule">
+                    @foreach (var lane in QuotaSchedule.Agenda(lanes, _mode))
+                    {
+                        var sliver = !session && lane.Period < TimeSpan.FromHours(24);
+                        var exhaust = sliver ? null : QuotaSchedule.Exhaustion(lane, span, now);
+                        <li class="noe-quota__agenda-item">
+                            <div class="noe-quota__agenda-top">
+                                <span><ProviderBrand Provider="@lane.Account.ProviderKey" Compact="true" /> <strong>@lane.Account.ShortName</strong>
+                                    <span class="noe-quota__period">@(session ? "5h" : QuotaSchedule.PeriodText(lane.Period))</span></span>
+                                <strong data-tone="@ToneOf(lane.Remaining)">@Pct(lane.Remaining)</strong>
+                            </div>
+                            @if (sliver)
+                            {
+                                <div class="noe-quota__agenda-meta"><span>5h rolling timer only</span>
+                                    <button type="button" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">Switch to session (5h)</button></div>
+                            }
+                            else
+                            {
+                                <div class="noe-quota__agenda-meta">Resets @QuotaPacing.Countdown(lane.Anchor, now) · @QuotaSchedule.FullDateTime(lane.Anchor)</div>
+                            }
+                            @if (exhaust is not null)
+                            {
+                                <span class="noe-quota__agenda-alert">Runs out @(session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.MonthDay(exhaust.ExhaustsAt)) (@exhaust.EarlyLabel early)</span>
+                            }
+                        </li>
+                    }
+                </ol>
+
+                <div class="noe-quota__legend">
+                    <span><span class="noe-quota__swatch" data-kind="live"></span>Current window (used portion shaded)</span>
+                    <span><span class="noe-quota__swatch" data-kind="next"></span>Upcoming</span>
+                    <span><span class="noe-quota__swatch" data-kind="past"></span>Elapsed</span>
+                    <span><span class="noe-quota__swatch" data-kind="exhaust"></span>Projected 100% run-out</span>
+                    <span><span class="noe-quota__swatch" data-kind="now"></span>Now</span>
+                </div>
+            }
+        </section>;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static (QuotaAccount Account, WorkspaceRateWindow Window)? NextReset(IEnumerable<QuotaAccount> accounts, DateTimeOffset now) =>
+        accounts.SelectMany(a => new[] { a.FiveHour, a.Weekly }.OfType<WorkspaceRateWindow>().Select(w => (Account: a, Window: w)))
+            .Where(x => x.Window.ResetsAt > now)
+            .OrderBy(x => x.Window.ResetsAt)
+            .Select(x => ((QuotaAccount, WorkspaceRateWindow)?)x)
+            .FirstOrDefault();
+
+    private static IReadOnlyList<WorkspaceRateWindow> DemoWindows(DateTimeOffset now)
+    {
+        var session = QuotaPacing.SessionPeriod;
+        var week = QuotaPacing.WeeklyPeriod;
+        var checkedAt = now.AddMinutes(-2);
+        return
+        [
+            new("claude", "All models", "5-hour", 71, now.AddHours(2), checkedAt, session, "Max 5x"),
+            new("claude", "All models", "7-day", 38, now.AddHours(84), checkedAt, week, "Max 5x"),
+            new("claude", "Opus", "7-day", 64, now.AddHours(84), checkedAt, week, "Max 5x"),
+            new("codex", "codex", "5 h", 20, now.AddHours(4), checkedAt, session, "Pro"),
+            new("codex", "codex", "7 d", 55, now.AddHours(48), checkedAt, week, "Pro"),
+            new("antigravity", "Gemini", "5-hour", 12, now.AddHours(3), checkedAt, session),
+            new("antigravity", "Gemini", "7-day", 30, now.AddHours(110), checkedAt, week)
+        ];
+    }
+
+    private static IReadOnlyList<WorkspaceQuotaNote> DemoNotes(DateTimeOffset now) =>
+    [
+        new("claude", "All models", "reset", "1 reset grant", "Weekly reset: 1 of 2 left", now.AddDays(11)),
+        new("codex", "codex", "reset", $"2 reset credits · exp {now.AddDays(9):MMM d}",
+            $"Credit 1 expires {now.AddDays(9):MMM d, HH:mm} UTC; Credit 2 expires {now.AddDays(20):MMM d, HH:mm} UTC", now.AddDays(9)),
+        new("codex", "codex", "renewal", $"Renews {now.AddDays(22):MMM d}",
+            $"Subscription active until {now.AddDays(22):MMM d, yyyy, HH:mm} UTC", now.AddDays(22)),
+    ];
+
+    private static string ToneOf(double? remaining) => QuotaPacing.ToneName(QuotaPacing.Tone(remaining));
+
+    private static string Bool(bool value) => value ? "true" : "false";
+
+    private static string Num(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+    private static string Pct(double value) =>
         value is > 0 and < 0.1 ? "<0.1%" : $"{value.ToString("0.#", CultureInfo.CurrentCulture)}%";
 
-    private static string Utc(DateTimeOffset time) => time.ToUniversalTime().ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);
+    private static string Slug(string key) =>
+        new(key.Select(c => char.IsAsciiLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-').ToArray());
 
     protected override ValueTask DisposeCoreAsync()
     {
