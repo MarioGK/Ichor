@@ -111,7 +111,15 @@ async function check() {
       assert.equal(await demo.getByText("Project repositories").count(), 0);
       await demo.getByRole("button", { name: "Settings", exact: true }).click();
       await demo.getByRole("heading", { name: "Shared account limits" }).waitFor();
-      assert.ok(await demo.evaluate(root => root.scrollWidth <= root.clientWidth + 1));
+      const sections = demo.locator(".showcase-settings__nav button");
+      assert.equal(await sections.count(), 16);
+      for (const section of await sections.all()) {
+        const name = (await section.innerText()).trim();
+        await section.click();
+        await demo.getByRole("heading", { name, exact: true, level: 2 }).waitFor();
+        assert.equal(await demo.locator("a, form, input, textarea, button[type=submit]").count(), 0, name);
+        assert.ok(await demo.evaluate(root => root.scrollWidth <= root.clientWidth + 1), name);
+      }
       await demo.getByRole("button", { name: "Bot", exact: true }).click();
       await demo.locator(".noe-showcase-chat").waitFor();
     }

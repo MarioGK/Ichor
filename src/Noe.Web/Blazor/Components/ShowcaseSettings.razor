@@ -95,7 +95,7 @@
             [new("Proof verified", "17:18 UTC · QA Bot · Search latency under 120 ms", "Verified"),
              new("Deployment started", "17:12 UTC · Demo Bot · Instant search preview", "Running", "info"),
              new("Preview retired", "17:03 UTC · Sandbox manager · Earlier search preview", "Complete")]),
-        new("Fleet & spend", "Host utilization and estimated monthly cost.", "server",
+        new("Fleet & Spend", "Host utilization and estimated monthly cost.", "server",
             [new("demo-beta", "Tailscale · 4 threads · CPU 34% · RAM 5.1 / 16 GiB", "Healthy"),
              new("demo-gamma", "SSH · 2 threads · CPU 16% · RAM 3.2 / 8 GiB", "Healthy"),
              new("Agent37", "14 sandbox hours · Month to date", "$4.20", "neutral")]),
@@ -119,7 +119,27 @@
         new("Preferences", "Display and input options for this example workspace.", "settings",
             [new("Message sending", "Enter steers · Ctrl+Enter queues", "Steer", "neutral"),
              new("Inbox notifications", "Show new requests for your attention", "Enabled"),
-             new("Theme", "Appearance across the workspace", "Dark", "neutral")])
+             new("Theme", "Appearance across the workspace", "Dark", "neutral")]),
+        new("Voice", "Voice input for Demo Bot.", "activity",
+            [new("Transcription", "Local speech recognition · English", "Ready"),
+             new("Microphone", "No recording in the demo", "Off", "neutral")]),
+        new("Repositories", "Source code attached to the example project.", "git-branch",
+            [new("demo/search", "main · feat/instant-search", "Primary"),
+             new("demo/search-docs", "main · Release notes", "Connected")]),
+        new("Reviews", "Pull requests and evidence for the search release.", "git-pull-request",
+            [new("PR #42 · Instant search", "3 files changed · 24 tests passed", "In review", "info"),
+             new("Search ranking", "One cold-start baseline needs attention", "Follow up", "warning")]),
+        new("Members & Shares", "Example team and shared previews.", "users",
+            [new("alex", "Release lead", "Owner", "neutral"),
+             new("sam", "Reviewing search quality", "Member", "neutral"),
+             new("Search preview", "Read-only review · expires in 2 days", "Shared")]),
+        new("Recoverability", "Backups and restore checks for the example workspace.", "undo-2",
+            [new("Workspace snapshot", "Before instant search rollout · 12.4 MB", "Verified"),
+             new("Restore rehearsal", "6 projects · 18 threads recovered", "Passed")]),
+        new("Onboarding", "Example project setup progress.", "check-circle",
+            [new("Connect a model", "Codex and Claude connected", "Done"),
+             new("Attach source", "2 repositories linked", "Done"),
+             new("Review the first release", "PR #42 is waiting for a decision", "Next", "info")])
     ];
 
     private Section _current = Sections[0];
