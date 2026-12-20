@@ -98,7 +98,7 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
       const close = page.locator('a.noe-settings__close[href="/"]');
       await (await close.isVisible() ? close : page.locator(home)).click();
       await page.waitForURL(new URL('/', baseUrl).href);
-      await page.locator(inbox).waitFor();
+      await page.locator(inbox).first().waitFor();
     }
     console.log(JSON.stringify({
       browser: browser.version(), warmupIterations: warmup, iterations,
