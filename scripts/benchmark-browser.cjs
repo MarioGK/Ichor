@@ -69,6 +69,8 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
     await page.locator('body[data-noe-interactive]').waitFor();
     const project = 'a.noe-rail-row[href="/p/noe"]';
     const composer = 'textarea[aria-label="Message the Project Bot"]';
+    // The original picker was a menu. The new one is a dialog with search and radio groups.
+    const modelPicker = ':is([role="menu"],[role="dialog"])[aria-label="Model and reasoning effort"]';
     const home = 'a.noe-rail-row[href="/"]';
     const inbox = '.noe-needscard[data-kind="policy"]';
     for (let iteration = 0; iteration < warmup + iterations; iteration++) {
@@ -76,10 +78,10 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
       // The prerendered textarea may be replaced during initial hydration.
       await page.locator(composer + '[data-composer-ready]').waitFor();
       await measure(page, 'Open model picker', {
-        trigger: '.noe-vcomposer__modelbtn', ready: '[role="menu"][aria-label="Model and reasoning effort"]'
+        trigger: '.noe-vcomposer__modelbtn', ready: modelPicker
       });
       await page.getByRole('button', { name: 'Close model picker' }).click();
-      await page.getByRole('menu', { name: 'Model and reasoning effort' }).waitFor({ state: 'hidden' });
+      await page.locator(modelPicker).waitFor({ state: 'hidden' });
       await measure(page, 'Composer input enables Send', {
         trigger: composer, key: 'a', ready: 'button[data-action="send"]:enabled'
       });
