@@ -651,7 +651,8 @@ public sealed class OpenCodeProbeTests
     [Fact]
     public async Task SseReader_HeartbeatCommentsResetStallTimer()
     {
-        var stream = new ControlledChunkStream();
+        var clock = new ReadClock();
+        var stream = new ControlledChunkStream { BeforeRead = () => clock.Advance(TimeSpan.FromMilliseconds(40)) };
         var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StreamContent(stream)
@@ -660,20 +661,14 @@ public sealed class OpenCodeProbeTests
             },
         });
 
-        using var reader = new OpenCodeSseReader(handler);
+        using var reader = new OpenCodeSseReader(handler, timeProvider: clock);
 
-        // Emit heartbeats every 50ms over ~150ms (> 100ms StallTimeout), then emit a real event and close.
-        var producer = Task.Run(async () =>
-        {
-            for (var i = 0; i < 3; i++)
-            {
-                await Task.Delay(40);
-                stream.EnqueueText(": keepalive\n");
-            }
-
-            stream.EnqueueText("id: 88\ndata: still-alive\n\n");
-            stream.Complete();
-        });
+        // Three distinct 40 ms reads span more than the 110 ms stall budget.
+        // Advance on each read so runner scheduling cannot delay a heartbeat.
+        for (var i = 0; i < 3; i++)
+            stream.EnqueueText(": keepalive\n");
+        stream.EnqueueText("id: 88\ndata: still-alive\n\n");
+        stream.Complete();
 
         var frames = new List<OpenCodeSseFrame>();
         await foreach (var frame in reader.ReadAsync(
@@ -683,7 +678,6 @@ public sealed class OpenCodeProbeTests
             frames.Add(frame);
         }
 
-        await producer;
         Assert.Single(frames);
         Assert.Equal("88", frames[0].Id);
         Assert.Equal("still-alive", frames[0].Data);
@@ -924,8 +918,17 @@ public sealed class OpenCodeProbeTests
         }
     }
 
+    private sealed class ReadClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+        public void Advance(TimeSpan elapsed) => _ticks += elapsed.Ticks;
+    }
+
     private sealed class ControlledChunkStream : Stream
     {
+        public Action? BeforeRead { get; init; }
         private readonly Channel<byte[]> _chunks = Channel.CreateUnbounded<byte[]>();
         private byte[]? _current;
         private int _offset;
@@ -948,6 +951,7 @@ public sealed class OpenCodeProbeTests
             Memory<byte> buffer,
             CancellationToken cancellationToken = default)
         {
+            BeforeRead?.Invoke();
             while (_current is null || _offset >= _current.Length)
             {
                 if (!await _chunks.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
